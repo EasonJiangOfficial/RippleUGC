@@ -1,0 +1,314 @@
+/**
+ * Plan enforcement helpers.
+ * Call these in API routes before creating posts or campaigns.
+ *
+ * New model:
+ * - Every user gets a 7-day free trial with full Pro features (no credit card)
+ * - After trial: $30/mo or $240/yr
+ * - FREE plan = trial or expired trial
+ * - PRO plan = active Stripe subscription
+ */
+import { prisma } from "@/lib/prisma";
+import { stripe } from "@/lib/stripe";
+
+export type LimitCheckResult =
+  | { allowed: true }
+  | { allowed: false; reason: string };
+
+const PRO_DAILY_UPLOAD_LIMIT = 30;
+
+/** Check whether a user's trial is still active. */
+function isTrialActive(trialEndsAt: Date | null): boolean {
+  if (!trialEndsAt) return false;
+  return trialEndsAt.getTime() > Date.now();
+}
+
+export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { plan: true, trialEndsAt: true },
+  });
+  if (!user) return { allowed: false, reason: "User not found" };
+
+  if (user.plan === "PRO") return { allowed: true };
+
+  // During trial: full access
+  if (isTrialActive(user.trialEndsAt)) return { allowed: true };
+
+  return {
+    allowed: false,
+    reason: "Your free trial has expired. Subscribe to Pro to continue creating posts.",
+  };
+}
+
+const MAX_CAMPAIGNS = 5;
+
+export async function canCreateCampaign(userId: string): Promise<LimitCheckResult> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { plan: true, trialEndsAt: true },
+  });
+  if (!user) return { allowed: false, reason: "User not found" };
+
+  const hasAccess = user.plan === "PRO" || isTrialActive(user.trialEndsAt);
+  if (!hasAccess) {
+    return {
+      allowed: false,
+      reason: "Your free trial has expired. Subscribe to Pro to continue creating campaigns.",
+    };
+  }
+
+  // Enforce max 5 campaigns
+  const campaignCount = await prisma.campaign.count({ where: { userId } });
+  if (campaignCount >= MAX_CAMPAIGNS) {
+    return {
+      allowed: false,
+      reason: `Campaign limit reached (${MAX_CAMPAIGNS} max). Delete a campaign to create a new one.`,
+    };
+  }
+
+  return { allowed: true };
+}
+
+/** Call after successfully creating a post on a FREE plan (legacy tracking). */
+export async function incrementPostUsage(userId: string): Promise<void> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { plan: true },
+  });
+  if (user?.plan !== "PRO") {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { trialPostsUsed: { increment: 1 } },
+    });
+  }
+}
+
+/** Call after successfully creating a campaign on a FREE plan (legacy tracking). */
+export async function incrementCampaignUsage(userId: string): Promise<void> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { plan: true },
+  });
+  if (user?.plan !== "PRO") {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { trialCampaignsUsed: { increment: 1 } },
+    });
+  }
+}
+
+/** Check whether a user can upload a video (PRO / active trial: 30/day). */
+export async function canUploadVideo(userId: string): Promise<LimitCheckResult> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      plan: true,
+      trialEndsAt: true,
+      dailyUploadCount: true,
+      dailyUploadDate: true,
+    },
+  });
+  if (!user) return { allowed: false, reason: "User not found" };
+
+  const hasAccess = user.plan === "PRO" || isTrialActive(user.trialEndsAt);
+  if (!hasAccess) {
+    return {
+      allowed: false,
+      reason: "Your free trial has expired. Subscribe to Pro to upload videos.",
+    };
+  }
+
+  // Reset count if the stored date is not today (UTC)
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const storedDate = user.dailyUploadDate ? new Date(user.dailyUploadDate) : null;
+  const isToday =
+    storedDate !== null &&
+    storedDate.getUTCFullYear() === today.getUTCFullYear() &&
+    storedDate.getUTCMonth() === today.getUTCMonth() &&
+    storedDate.getUTCDate() === today.getUTCDate();
+
+  const currentCount = isToday ? user.dailyUploadCount : 0;
+
+  if (currentCount >= PRO_DAILY_UPLOAD_LIMIT) {
+    return {
+      allowed: false,
+      reason: `Daily upload limit reached (${PRO_DAILY_UPLOAD_LIMIT}/day). Try again tomorrow.`,
+    };
+  }
+
+  return { allowed: true };
+}
+
+/** Increment the daily upload counter after a successful presign. */
+export async function incrementUploadCount(userId: string): Promise<void> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { dailyUploadDate: true },
+  });
+
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const storedDate = user?.dailyUploadDate ? new Date(user.dailyUploadDate) : null;
+  const isToday =
+    storedDate !== null &&
+    storedDate.getUTCFullYear() === today.getUTCFullYear() &&
+    storedDate.getUTCMonth() === today.getUTCMonth() &&
+    storedDate.getUTCDate() === today.getUTCDate();
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      dailyUploadCount: isToday ? { increment: 1 } : 1,
+      dailyUploadDate: new Date(),
+    },
+  });
+}
+
+/**
+ * Syncs the user's plan from Stripe if they have a stripeCustomerId but
+ * the DB shows FREE with no subscription. Handles missed webhooks.
+ */
+export async function syncPlanFromStripe(userId: string): Promise<void> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { plan: true, stripeCustomerId: true, stripeSubscriptionId: true },
+  });
+  if (!user?.stripeCustomerId) return;
+
+  // If DB already shows PRO with a subscription, nothing to sync
+  if (user.plan === "PRO" && user.stripeSubscriptionId) return;
+
+  // If plan is FREE and subscriptionId was explicitly cleared (admin override),
+  // don't re-sync from Stripe — respect the manual override
+  if (user.plan === "FREE" && !user.stripeSubscriptionId) return;
+
+  try {
+    const subscriptions = await stripe.subscriptions.list({
+      customer: user.stripeCustomerId,
+      status: "active",
+      limit: 1,
+    });
+
+    const activeSub = subscriptions.data[0];
+    if (activeSub) {
+      const priceId = activeSub.items.data[0]?.price.id ?? null;
+      const planExpiresAt = activeSub.cancel_at
+        ? new Date(activeSub.cancel_at * 1000)
+        : null;
+
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          plan: "PRO",
+          stripeSubscriptionId: activeSub.id,
+          stripePriceId: priceId,
+          planExpiresAt,
+        },
+      });
+    } else if (user.plan === "PRO") {
+      // No active subscription but DB says PRO — downgrade
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          plan: "FREE",
+          stripeSubscriptionId: null,
+          stripePriceId: null,
+          planExpiresAt: null,
+        },
+      });
+    }
+  } catch (err) {
+    // Don't break the request if Stripe is unreachable
+    console.error("[syncPlanFromStripe] Failed:", err);
+  }
+}
+
+/**
+ * Cancel any active Stripe subscription for a user.
+ * Call this before deleting a user to avoid orphaned billing.
+ */
+export async function cancelStripeSubscription(userId: string): Promise<void> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { stripeCustomerId: true, stripeSubscriptionId: true },
+  });
+  if (!user) return;
+
+  try {
+    // Cancel known subscription ID if present
+    if (user.stripeSubscriptionId) {
+      await stripe.subscriptions.cancel(user.stripeSubscriptionId);
+    } else if (user.stripeCustomerId) {
+      // Fallback: check Stripe for any active subscriptions
+      const subs = await stripe.subscriptions.list({
+        customer: user.stripeCustomerId,
+        status: "active",
+        limit: 10,
+      });
+      await Promise.all(
+        subs.data.map((sub) => stripe.subscriptions.cancel(sub.id))
+      );
+    }
+  } catch (err) {
+    console.error("[cancelStripeSubscription] Failed:", err);
+    // Don't block deletion — log and continue
+  }
+}
+
+/** Returns the user's current plan status — used by the frontend. */
+export async function getPlanStatus(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      plan: true,
+      planExpiresAt: true,
+      trialEndsAt: true,
+      trialPostsUsed: true,
+      trialCampaignsUsed: true,
+      dailyUploadCount: true,
+      dailyUploadDate: true,
+    },
+  });
+  if (!user) return null;
+
+  const now = Date.now();
+  const trialEndsAt = user.trialEndsAt ? user.trialEndsAt.getTime() : null;
+  const isTrialing = trialEndsAt !== null && trialEndsAt > now;
+  const trialExpired = trialEndsAt !== null && trialEndsAt <= now;
+  const daysLeft = isTrialing
+    ? Math.max(0, Math.ceil((trialEndsAt! - now) / (1000 * 60 * 60 * 24)))
+    : 0;
+
+  // Calculate today's upload count (reset if date rolled over)
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const storedDate = user.dailyUploadDate ? new Date(user.dailyUploadDate) : null;
+  const isUploadToday =
+    storedDate !== null &&
+    storedDate.getUTCFullYear() === today.getUTCFullYear() &&
+    storedDate.getUTCMonth() === today.getUTCMonth() &&
+    storedDate.getUTCDate() === today.getUTCDate();
+  const uploadsToday = isUploadToday ? user.dailyUploadCount : 0;
+
+  return {
+    plan: user.plan,
+    planExpiresAt: user.planExpiresAt,
+    isPro: user.plan === "PRO",
+    trial: {
+      isTrialing,
+      trialExpired: user.plan !== "PRO" && trialExpired,
+      daysLeft,
+      trialEndsAt: user.trialEndsAt,
+      postsUsed: user.trialPostsUsed,
+      postsLimit: Infinity,
+      campaignsUsed: user.trialCampaignsUsed,
+      campaignsLimit: Infinity,
+    },
+    uploads: {
+      today: uploadsToday,
+      limit: PRO_DAILY_UPLOAD_LIMIT,
+    },
+  };
+}

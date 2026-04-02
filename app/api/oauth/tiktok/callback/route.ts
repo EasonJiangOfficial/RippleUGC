@@ -1,0 +1,120 @@
+/**
+ * GET /api/oauth/tiktok/callback
+ * Exchanges auth code for tokens, saves ConnectedAccount with optional campaignId.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import axios from "axios";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { cookies } from "next/headers";
+import dayjs from "dayjs";
+import { encrypt } from "@/lib/encrypt";
+import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
+import { requireDefined } from "@/lib/guards";
+
+const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
+const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
+
+export async function GET(req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { searchParams } = new URL(req.url);
+  const code = searchParams.get("code");
+  const state = searchParams.get("state");
+  const errorParam = searchParams.get("error");
+
+  const cookieStore = await cookies();
+  const savedState = cookieStore.get("tiktok_oauth_state")?.value;
+  const campaignId = cookieStore.get("tiktok_oauth_campaign")?.value ?? null;
+  cookieStore.delete("tiktok_oauth_state");
+  cookieStore.delete("tiktok_oauth_campaign");
+
+  requireDefined(code, 'OAuth authorization code');
+  requireDefined(userId, 'authenticated session');
+
+  if (errorParam || !code || state !== savedState) {
+    return NextResponse.redirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_denied`
+    );
+  }
+
+  try {
+    const tokenRes = await axios.post(
+      TIKTOK_TOKEN_URL,
+      new URLSearchParams({
+        client_key: process.env.TIKTOK_CLIENT_KEY!,
+        client_secret: process.env.TIKTOK_CLIENT_SECRET!,
+        code,
+        grant_type: "authorization_code",
+        redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/tiktok/callback`,
+      }),
+      { headers: { "Content-Type": "application/x-www-form-urlencoded" } }
+    );
+
+    const { access_token, refresh_token, expires_in, open_id } = tokenRes.data;
+
+    const userRes = await axios.get(TIKTOK_USER_URL, {
+      params: { fields: "open_id,union_id,display_name,username,avatar_url" },
+      headers: { Authorization: `Bearer ${access_token}` },
+    });
+
+    console.log("[tiktok/callback] user data:", JSON.stringify(userRes.data));
+    const username: string =
+      userRes.data.data?.user?.username ?? userRes.data.data?.user?.display_name ?? "TikTok User";
+
+    const encryptedAccessToken = encrypt(access_token);
+    const encryptedRefreshToken = refresh_token ? encrypt(refresh_token) : null;
+
+    await prisma.connectedAccount.upsert({
+      where: {
+        userId_platform_platformUserId: {
+          userId: userId!,
+          platform: "TIKTOK",
+          platformUserId: open_id,
+        },
+      },
+      create: {
+        userId: userId!,
+        platform: "TIKTOK",
+        platformUserId: open_id,
+        username: username,
+        accessToken: encryptedAccessToken,
+        refreshToken: encryptedRefreshToken,
+        tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),
+        ...(campaignId ? { campaignId } : {}),
+      },
+      update: {
+        username: username,
+        accessToken: encryptedAccessToken,
+        refreshToken: encryptedRefreshToken,
+        tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),
+        ...(campaignId ? { campaignId } : {}),
+      },
+    });
+
+    // Fire-and-forget initial sync of all TikTok posts
+    const savedAccount = await prisma.connectedAccount.findFirst({
+      where: { userId: userId!, platform: "TIKTOK", platformUserId: open_id },
+    });
+    if (savedAccount) {
+      syncTikTokPosts(savedAccount.id, access_token).catch((err) =>
+        console.error("[tiktok/callback] Initial sync failed:", err)
+      );
+    }
+
+    const redirect = campaignId
+      ? `/campaigns/${campaignId}?success=tiktok`
+      : `/accounts?success=tiktok`;
+    return NextResponse.redirect(`${process.env.NEXTAUTH_URL}${redirect}`);
+  } catch (err: any) {
+    const detail = err?.response?.data?.error_description
+      ?? err?.response?.data?.message
+      ?? err?.message
+      ?? "Unknown error";
+    console.error("[tiktok/callback]", detail, err?.response?.data ?? err);
+    return NextResponse.redirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_failed`
+    );
+  }
+}

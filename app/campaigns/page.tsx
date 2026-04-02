@@ -1,0 +1,804 @@
+"use client";
+
+import { useEffect, useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Spinner } from "@/components/ui/Spinner";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Folders,
+  Plus,
+  Instagram,
+  CalendarClock,
+  X,
+  AlertCircle,
+  CheckCircle2,
+  Video as VideoIcon,
+  TriangleAlert,
+  Link2,
+} from "lucide-react";
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Legend,
+} from "recharts";
+import dayjs from "dayjs";
+import {
+  isTutorialActive,
+  setTutorialCampaignId,
+  advancePhase,
+  getCurrentPhase,
+} from "@/lib/tutorial-state";
+import { useToast } from "@/lib/toast-context";
+
+const CAMPAIGN_COLORS = [
+  "#2563eb", "#3b82f6", "#8b5cf6", "#10b981",
+  "#f59e0b", "#ef4444", "#06b6d4", "#84cc16",
+];
+
+type TimeRange = "7d" | "30d" | "90d";
+type ChartPlatform = "ALL" | "instagram" | "tiktok";
+
+interface ConnectedAccount {
+  id: string;
+  platform: string;
+  username: string;
+}
+
+interface Campaign {
+  id: string;
+  name: string;
+  color: string | null;
+  description: string | null;
+  createdAt: string;
+  brandId: string | null;
+  brand: { id: string; brandName: string | null; brandLogo: string | null } | null;
+  connectedAccounts: ConnectedAccount[];
+  _count: {
+    scheduledPosts: number;
+  };
+}
+
+interface Post {
+  id: string;
+  status: string;
+  scheduledAt: string;
+  targets: { connectedAccount: { platform: string } }[];
+}
+
+// Build chart data from posts
+function buildChartData(posts: Post[], range: TimeRange, platform: ChartPlatform) {
+  const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
+  const now = dayjs();
+
+  const data: { date: string; instagram: number; tiktok: number }[] = [];
+
+  for (let i = days - 1; i >= 0; i--) {
+    const day = now.subtract(i, "day");
+    const label = days <= 30 ? day.format("MMM D") : day.format("MMM D");
+
+    let instagram = 0;
+    let tiktok = 0;
+
+    for (const post of posts) {
+      if (!["PUBLISHED", "SCHEDULED"].includes(post.status)) continue;
+      const postDay = dayjs(post.scheduledAt);
+      if (!postDay.isSame(day, "day")) continue;
+
+      for (const t of post.targets) {
+        const p = t.connectedAccount.platform.toLowerCase();
+        if (p === "instagram") instagram++;
+        else if (p === "tiktok") tiktok++;
+      }
+    }
+
+    if (platform === "instagram") tiktok = 0;
+    if (platform === "tiktok") instagram = 0;
+
+    data.push({ date: label, instagram, tiktok });
+  }
+
+  return data;
+}
+
+const CustomTooltip = ({ active, payload, label }: any) => {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="bg-white/95 dark:bg-[#09090b]/95 border border-themed rounded-xl p-3 text-sm shadow-xl">
+      <p className="text-themed-muted mb-2 text-xs">{label}</p>
+      {payload.map((entry: any) => (
+        <div key={entry.name} className="flex items-center gap-2">
+          <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
+          <span className="text-themed capitalize">{entry.name}</span>
+          <span className="text-themed font-bold ml-1">{entry.value}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+function CampaignCard({
+  campaign,
+  onDeleteRequest,
+}: {
+  campaign: Campaign;
+  onDeleteRequest: (campaign: Campaign) => void;
+}) {
+  const router = useRouter();
+  const [hovered, setHovered] = useState(false);
+
+  return (
+    <div
+      className="relative z-0"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <AnimatePresence>
+        {hovered && (
+          <motion.button
+            initial={{ opacity: 0, scale: 0.7 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.7 }}
+            transition={{ duration: 0.15 }}
+            onClick={(e) => { e.stopPropagation(); onDeleteRequest(campaign); }}
+            className="absolute -top-2 -right-2 z-50 w-7 h-7 rounded-full bg-red-500 hover:bg-red-400 border-2 border-white dark:border-[#09090b] flex items-center justify-center shadow-lg transition-colors"
+          >
+            <X className="w-3.5 h-3.5 text-white" />
+          </motion.button>
+        )}
+      </AnimatePresence>
+
+      <GlassCard
+        className="h-full flex flex-col p-6 hover:border-black/20 hover:dark:border-white/20 transition-colors cursor-pointer"
+        onClick={() => router.push(`/campaigns/${campaign.id}`)}
+      >
+        <div
+          className="w-full h-1 rounded-full mb-5 opacity-80"
+          style={{ backgroundColor: campaign.color ?? "#2563eb" }}
+        />
+
+        <div className="flex items-start justify-between mb-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-lg font-bold text-themed">{campaign.name}</h3>
+              {campaign.brand && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-500 dark:text-blue-300 border border-blue-500/20">
+                  {campaign.brand.brandLogo && (
+                    <img src={campaign.brand.brandLogo} alt="" className="w-3 h-3 rounded-full" />
+                  )}
+                  {campaign.brand.brandName ?? "Brand"}
+                </span>
+              )}
+            </div>
+            {campaign.description && (
+              <p className="text-sm text-themed-dim mt-1 line-clamp-2">{campaign.description}</p>
+            )}
+          </div>
+          <div
+            className="w-3 h-3 rounded-full shrink-0 mt-1.5"
+            style={{ backgroundColor: campaign.color ?? "#2563eb" }}
+          />
+        </div>
+
+        <div className="flex-1 space-y-3">
+          <div className="flex items-center gap-2 text-sm text-themed-muted">
+            <CalendarClock className="w-4 h-4 text-blue-400" />
+            <span>{campaign._count?.scheduledPosts ?? 0} scheduled posts</span>
+          </div>
+
+          {(campaign.connectedAccounts?.length ?? 0) > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {campaign.connectedAccounts!.map((account) => (
+                <div
+                  key={account.id}
+                  className="flex items-center gap-1.5 bg-black/5 dark:bg-white/5 border border-themed rounded-full px-2.5 py-1 text-xs text-themed-muted"
+                >
+                  {account.platform === "instagram" || account.platform === "INSTAGRAM" ? (
+                    <Instagram className="w-3 h-3 text-blue-400" />
+                  ) : (
+                    <svg className="w-3 h-3 fill-black dark:fill-white" viewBox="0 0 448 512">
+                      <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+                    </svg>
+                  )}
+                  @{account.username}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-themed-dim italic">No accounts linked</p>
+          )}
+        </div>
+
+      </GlassCard>
+    </div>
+  );
+}
+
+export default function CampaignsPage() {
+  const router = useRouter();
+  const toast = useToast();
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [showCreate, setShowCreate] = useState(false);
+  const [showJoinBrand, setShowJoinBrand] = useState(false);
+  const [inviteCode, setInviteCode] = useState("");
+  const [joinLoading, setJoinLoading] = useState(false);
+  const [joinMessage, setJoinMessage] = useState("");
+
+  // Delete confirmation modal
+  const [campaignToDelete, setCampaignToDelete] = useState<Campaign | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  // Chart controls
+  const [timeRange, setTimeRange] = useState<TimeRange>("30d");
+  const [chartPlatform, setChartPlatform] = useState<ChartPlatform>("ALL");
+
+  // Create form
+  const [name, setName] = useState("");
+  const [color, setColor] = useState(CAMPAIGN_COLORS[0]);
+  const [isCreating, setIsCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
+
+  useEffect(() => {
+    Promise.all([
+      fetch("/api/campaigns").then((r) => r.json()),
+      fetch("/api/posts").then((r) => r.json()),
+    ])
+      .then(([c, p]) => {
+        if (Array.isArray(c)) setCampaigns(c);
+        if (Array.isArray(p)) setPosts(p);
+      })
+      .catch(() => {
+        toast.error("Failed to load campaigns");
+      })
+      .finally(() => setIsLoading(false));
+  }, []);
+
+  const chartData = useMemo(
+    () => buildChartData(posts, timeRange, chartPlatform),
+    [posts, timeRange, chartPlatform]
+  );
+
+  // Summary stats
+  const totalPublished = posts.filter((p) => p.status === "PUBLISHED").length;
+  const totalScheduled = posts.filter((p) => p.status === "SCHEDULED").length;
+  const totalVideos = posts.length;
+  const igPosts = posts.filter((p) =>
+    p.targets.some((t) => t.connectedAccount.platform.toLowerCase() === "instagram")
+  ).length;
+  const ttPosts = posts.filter((p) =>
+    p.targets.some((t) => t.connectedAccount.platform.toLowerCase() === "tiktok")
+  ).length;
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsCreating(true);
+    setCreateError("");
+    try {
+      const body: Record<string, any> = { name, color };
+      const res = await fetch("/api/campaigns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to create campaign");
+      setCampaigns((prev) => [...prev, data]);
+      toast.success("Campaign created");
+      // reset
+      setName(""); setColor(CAMPAIGN_COLORS[0]);
+      setShowCreate(false);
+
+      // If in tutorial mode, seed demo data into this campaign and advance
+      if (isTutorialActive() && getCurrentPhase() === "campaigns") {
+        setTutorialCampaignId(data.id);
+        // Seed fake accounts, videos, posts into the new campaign
+        fetch("/api/tutorial/seed", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ campaignId: data.id }),
+        })
+          .then((r) => r.json())
+          .then(() => {
+            // Advance to campaign-detail phase and navigate
+            advancePhase();
+            router.push(`/campaigns/${data.id}`);
+          })
+          .catch(() => {
+            // Still navigate even if seed fails
+            advancePhase();
+            router.push(`/campaigns/${data.id}`);
+          });
+      }
+    } catch (err: any) {
+      setCreateError(err.message);
+      toast.error(err.message || "Failed to create campaign");
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!campaignToDelete) return;
+    setIsDeleting(true);
+    try {
+      const res = await fetch(`/api/campaigns/${campaignToDelete.id}`, { method: "DELETE" });
+      if (res.ok) {
+        setCampaigns((prev) => prev.filter((c) => c.id !== campaignToDelete.id));
+        toast.success("Campaign deleted");
+      } else {
+        const d = await res.json().catch(() => ({}));
+        toast.error(d.error || "Failed to delete campaign");
+      }
+    } catch {
+      toast.error("Failed to delete campaign");
+    } finally {
+      setIsDeleting(false);
+      setCampaignToDelete(null);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex h-[50vh] items-center justify-center">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold text-black dark:text-white">
+            Campaigns
+          </h1>
+          <p className="mt-2 text-themed-muted">
+            Track your posts and manage your campaigns.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          {/* BRAND FEATURE — commented out
+          <Button variant="secondary" onClick={() => setShowJoinBrand(true)}>
+            <Link2 className="w-4 h-4 mr-2" />
+            Join Brand
+          </Button>
+          */}
+          <Button data-tutorial="new-campaign-btn" variant="primary" onClick={() => setShowCreate(true)}>
+            <Plus className="w-4 h-4 mr-2" />
+            New Campaign
+          </Button>
+        </div>
+      </div>
+
+      {/* Campaign count bar */}
+      <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/20">
+          <span className={`text-xs font-semibold ${campaigns.length >= 5 ? "text-red-500" : "text-blue-600 dark:text-blue-400"}`}>
+            {campaigns.length}/5 campaigns
+          </span>
+        </div>
+        <div className="flex-1 max-w-[200px] h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${
+              campaigns.length >= 5
+                ? "bg-red-500"
+                : campaigns.length >= 4
+                  ? "bg-amber-500"
+                  : "bg-gradient-to-r from-blue-600 to-cyan-500"
+            }`}
+            style={{ width: `${Math.min(100, (campaigns.length / 5) * 100)}%` }}
+          />
+        </div>
+      </div>
+
+      {/* ── Analytics Section ── */}
+      <GlassCard className="p-6 space-y-6">
+        {/* Stats row */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          {[
+            { label: "Total Videos", value: totalVideos, icon: VideoIcon, color: "text-blue-500" },
+            { label: "Published", value: totalPublished, icon: CheckCircle2, color: "text-emerald-400" },
+            { label: "Instagram", value: igPosts, icon: Instagram, color: "text-blue-400" },
+            {
+              label: "TikTok",
+              value: ttPosts,
+              icon: () => (
+                <svg className="w-4 h-4 fill-current" viewBox="0 0 448 512">
+                  <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+                </svg>
+              ),
+              color: "text-themed",
+            },
+          ].map((stat) => {
+            const Icon = stat.icon as any;
+            return (
+              <div key={stat.label} className="bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl p-4 flex items-center gap-3">
+                <div className={`shrink-0 ${stat.color}`}>
+                  <Icon className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs text-themed-dim">{stat.label}</p>
+                  <p className="text-2xl font-bold text-themed">{stat.value}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Chart controls */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-themed-muted uppercase tracking-wider">
+            Post Activity
+          </h2>
+          <div className="flex gap-2">
+            {/* Platform filter */}
+            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+              {(["ALL", "instagram", "tiktok"] as ChartPlatform[]).map((p) => (
+                <button
+                  key={p}
+                  onClick={() => setChartPlatform(p)}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${
+                    chartPlatform === p
+                      ? "bg-black/10 dark:bg-white/10 text-themed"
+                      : "text-themed-dim hover:text-themed-muted"
+                  }`}
+                >
+                  {p === "ALL" ? "All" : p.charAt(0).toUpperCase() + p.slice(1)}
+                </button>
+              ))}
+            </div>
+
+            {/* Time range */}
+            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+              {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
+                <button
+                  key={r}
+                  onClick={() => setTimeRange(r)}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${
+                    timeRange === r
+                      ? "bg-black/10 dark:bg-white/10 text-themed"
+                      : "text-themed-dim hover:text-themed-muted"
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Chart */}
+        <div className="h-52">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+              <defs>
+                <linearGradient id="igGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                </linearGradient>
+                <linearGradient id="ttGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <XAxis
+                dataKey="date"
+                tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13}
+              />
+              <YAxis
+                allowDecimals={false}
+                tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <Tooltip content={<CustomTooltip />} />
+              {(chartPlatform === "ALL" || chartPlatform === "instagram") && (
+                <Area
+                  type="monotone"
+                  dataKey="instagram"
+                  stroke="#3b82f6"
+                  strokeWidth={2}
+                  fill="url(#igGrad)"
+                  dot={false}
+                  activeDot={{ r: 4, fill: "#3b82f6" }}
+                />
+              )}
+              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && (
+                <Area
+                  type="monotone"
+                  dataKey="tiktok"
+                  stroke="#3b82f6"
+                  strokeWidth={2}
+                  fill="url(#ttGrad)"
+                  dot={false}
+                  activeDot={{ r: 4, fill: "#3b82f6" }}
+                />
+              )}
+              {chartPlatform === "ALL" && (
+                <Legend
+                  wrapperStyle={{ paddingTop: 12, fontSize: 12, color: "var(--glass-text-muted)" }}
+                />
+              )}
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      </GlassCard>
+
+      {/* ── Campaign grid ── */}
+      <div>
+        <h2 className="text-lg font-semibold text-themed-muted mb-4">Your Campaigns</h2>
+        <div data-tutorial="campaign-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {campaigns.length === 0 ? (
+            <div className="col-span-full py-16 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
+              <Folders className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
+              <p className="text-lg">No campaigns yet.</p>
+              <p className="text-sm mt-1">Create one to organize your posts and accounts.</p>
+              <button
+                onClick={() => setShowCreate(true)}
+                className="inline-block mt-4 text-blue-500 hover:text-blue-400 transition-colors"
+              >
+                Create your first campaign →
+              </button>
+            </div>
+          ) : (
+            campaigns.map((campaign, i) => (
+              <motion.div
+                key={campaign.id}
+                initial={{ opacity: 0, scale: 0.95 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ delay: i * 0.05 }}
+              >
+                <CampaignCard campaign={campaign} onDeleteRequest={setCampaignToDelete} />
+              </motion.div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Delete confirmation modal */}
+      <AnimatePresence>
+        {campaignToDelete && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+            onClick={(e) => e.target === e.currentTarget && setCampaignToDelete(null)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              transition={{ duration: 0.2 }}
+              className="w-full max-w-sm"
+            >
+              <GlassCard glowColor="secondary" className="p-7">
+                <div className="flex flex-col items-center text-center gap-4">
+                  <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
+                    <TriangleAlert className="w-6 h-6 text-red-400" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-themed">Delete Campaign?</h2>
+                    <p className="text-themed-muted text-sm mt-2">
+                      <span className="font-semibold text-themed">&ldquo;{campaignToDelete.name}&rdquo;</span> will be permanently deleted.
+                    </p>
+                    {campaignToDelete.connectedAccounts.length > 0 && (
+                      <div className="mt-3 p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-xl text-left">
+                        <p className="text-xs text-yellow-400 font-medium mb-1">Connected accounts will be unlinked:</p>
+                        {campaignToDelete.connectedAccounts.map((a) => (
+                          <p key={a.id} className="text-xs text-yellow-300/70">• @{a.username} ({a.platform})</p>
+                        ))}
+                      </div>
+                    )}
+                    <p className="text-xs text-themed-dim mt-3">This action cannot be undone.</p>
+                  </div>
+                  <div className="flex gap-3 w-full pt-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="flex-1"
+                      onClick={() => setCampaignToDelete(null)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      className="flex-1"
+                      isLoading={isDeleting}
+                      onClick={handleConfirmDelete}
+                    >
+                      Delete
+                    </Button>
+                  </div>
+                </div>
+              </GlassCard>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Create campaign modal */}
+      <AnimatePresence>
+        {showCreate && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            onClick={(e) => e.target === e.currentTarget && setShowCreate(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              transition={{ duration: 0.2 }}
+              className="w-full max-w-lg"
+            >
+              <GlassCard glowColor="primary" className="p-8 max-h-[90vh] overflow-y-auto">
+                <div className="flex items-center justify-between mb-6">
+                  <h2 className="text-xl font-bold text-themed">New Campaign</h2>
+                  <button
+                    onClick={() => setShowCreate(false)}
+                    className="text-themed-dim hover:text-themed transition-colors"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <form onSubmit={handleCreate} className="space-y-5">
+                  {createError && (
+                    <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm">
+                      <AlertCircle size={16} />
+                      <p>{createError}</p>
+                    </div>
+                  )}
+
+                  <Input
+                    type="text"
+                    placeholder="Campaign name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                  />
+
+                  <div>
+                    <p className="text-xs text-themed-dim mb-2">Pick a color</p>
+                    <div className="flex gap-2 flex-wrap">
+                      {CAMPAIGN_COLORS.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setColor(c)}
+                          className="w-8 h-8 rounded-full transition-all border-2"
+                          style={{
+                            backgroundColor: c,
+                            borderColor: color === c ? "white" : "transparent",
+                            transform: color === c ? "scale(1.15)" : "scale(1)",
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex gap-3 pt-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="flex-1"
+                      onClick={() => setShowCreate(false)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      className="flex-1"
+                      isLoading={isCreating}
+                    >
+                      Create
+                    </Button>
+                  </div>
+                </form>
+              </GlassCard>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Join Brand modal */}
+      <AnimatePresence>
+        {showJoinBrand && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            onClick={(e) => e.target === e.currentTarget && setShowJoinBrand(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              transition={{ duration: 0.2 }}
+              className="w-full max-w-md"
+            >
+              <GlassCard glowColor="accent" className="p-8">
+                <div className="flex items-center justify-between mb-6">
+                  <h2 className="text-xl font-bold text-themed">Join a Brand Campaign</h2>
+                  <button
+                    onClick={() => { setShowJoinBrand(false); setJoinMessage(""); setInviteCode(""); }}
+                    className="text-themed-dim hover:text-themed transition-colors"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                <p className="text-sm text-themed-muted mb-4">
+                  Enter the invite code shared by your brand to link their campaign.
+                </p>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setJoinLoading(true);
+                    setJoinMessage("");
+                    try {
+                      const res = await fetch("/api/campaigns/connect", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ inviteCode: inviteCode.trim() }),
+                      });
+                      const data = await res.json();
+                      if (!res.ok) throw new Error(data.error || "Failed to join");
+                      setJoinMessage(data.message);
+                      // Refresh campaigns list
+                      const refreshed = await fetch("/api/campaigns").then((r) => r.json());
+                      if (Array.isArray(refreshed)) setCampaigns(refreshed);
+                    } catch (err: any) {
+                      setJoinMessage(err.message || "Failed to join campaign");
+                    } finally {
+                      setJoinLoading(false);
+                    }
+                  }}
+                  className="space-y-4"
+                >
+                  <Input
+                    type="text"
+                    placeholder="Paste invite code"
+                    icon={Link2}
+                    value={inviteCode}
+                    onChange={(e) => setInviteCode(e.target.value)}
+                    required
+                  />
+                  {joinMessage && (
+                    <p className={`text-sm ${joinMessage.includes("Failed") || joinMessage.includes("Invalid") ? "text-red-400" : "text-emerald-400"}`}>
+                      {joinMessage}
+                    </p>
+                  )}
+                  <Button type="submit" variant="primary" className="w-full" isLoading={joinLoading}>
+                    Join Campaign
+                  </Button>
+                </form>
+              </GlassCard>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+
+    </div>
+  );
+}

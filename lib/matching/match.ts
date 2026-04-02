@@ -1,0 +1,201 @@
+/**
+ * Pairwise matching of PlatformPosts by dHash similarity.
+ *
+ * Compares hashes across different ConnectedAccounts belonging to the
+ * same user. When two posts match (Hamming distance ≤ threshold), they
+ * are grouped into a UnifiedVideo.
+ */
+import { prisma } from "@/lib/prisma";
+import { hammingDistance, MATCH_THRESHOLD } from "./utils";
+
+interface MatchResult {
+  groupsCreated: number;
+  linksCreated: number;
+  groupsMerged: number;
+}
+
+/**
+ * Run pairwise matching for all hashed PlatformPosts of a user.
+ */
+export async function matchByHash(userId: string): Promise<MatchResult> {
+  // Load all successful hashes with their account info and existing links
+  const hashes = await prisma.platformPostHash.findMany({
+    where: {
+      hashFailed: false,
+      hashValue: { not: "" },
+      platformPost: {
+        connectedAccount: { userId },
+      },
+    },
+    select: {
+      id: true,
+      platformPostId: true,
+      hashValue: true,
+      platformPost: {
+        select: {
+          id: true,
+          connectedAccountId: true,
+          unifiedVideoLink: {
+            select: {
+              id: true,
+              unifiedVideoId: true,
+              manualOverride: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  // Load match exclusions for this user
+  const exclusions = await prisma.matchExclusion.findMany({
+    where: { userId },
+    select: { platformPostIdA: true, platformPostIdB: true },
+  });
+
+  const excludedPairs = new Set(
+    exclusions.map((e) => pairKey(e.platformPostIdA, e.platformPostIdB))
+  );
+
+  let groupsCreated = 0;
+  let linksCreated = 0;
+  let groupsMerged = 0;
+
+  // Compare all pairs — O(n^2) but fine for <1000 videos per user
+  for (let i = 0; i < hashes.length; i++) {
+    for (let j = i + 1; j < hashes.length; j++) {
+      const a = hashes[i];
+      const b = hashes[j];
+
+      // Skip same account (we're looking for cross-platform duplicates)
+      if (
+        a.platformPost.connectedAccountId ===
+        b.platformPost.connectedAccountId
+      ) {
+        continue;
+      }
+
+      // Check if this pair is excluded by user
+      if (excludedPairs.has(pairKey(a.platformPostId, b.platformPostId))) {
+        continue;
+      }
+
+      // Check Hamming distance
+      const dist = hammingDistance(a.hashValue, b.hashValue);
+      if (dist > MATCH_THRESHOLD) continue;
+
+      // Both have manual override — don't touch
+      const linkA = a.platformPost.unifiedVideoLink;
+      const linkB = b.platformPost.unifiedVideoLink;
+      if (linkA?.manualOverride || linkB?.manualOverride) continue;
+
+      // Already in the same group
+      if (
+        linkA &&
+        linkB &&
+        linkA.unifiedVideoId === linkB.unifiedVideoId
+      ) {
+        continue;
+      }
+
+      // Both in different groups → merge
+      if (linkA && linkB) {
+        await mergeGroups(linkA.unifiedVideoId, linkB.unifiedVideoId);
+        // Update in-memory reference so subsequent iterations see the merge
+        b.platformPost.unifiedVideoLink = {
+          ...linkB,
+          unifiedVideoId: linkA.unifiedVideoId,
+        };
+        groupsMerged++;
+        continue;
+      }
+
+      // One in a group, other not → add to existing group
+      if (linkA && !linkB) {
+        await addToGroup(linkA.unifiedVideoId, b.platformPostId);
+        b.platformPost.unifiedVideoLink = {
+          id: "",
+          unifiedVideoId: linkA.unifiedVideoId,
+          manualOverride: false,
+        };
+        linksCreated++;
+        continue;
+      }
+
+      if (!linkA && linkB) {
+        await addToGroup(linkB.unifiedVideoId, a.platformPostId);
+        a.platformPost.unifiedVideoLink = {
+          id: "",
+          unifiedVideoId: linkB.unifiedVideoId,
+          manualOverride: false,
+        };
+        linksCreated++;
+        continue;
+      }
+
+      // Neither in a group → create new UnifiedVideo
+      const group = await prisma.unifiedVideo.create({
+        data: {
+          userId,
+          links: {
+            create: [
+              { platformPostId: a.platformPostId },
+              { platformPostId: b.platformPostId },
+            ],
+          },
+        },
+        include: { links: true },
+      });
+
+      a.platformPost.unifiedVideoLink = {
+        id: group.links[0].id,
+        unifiedVideoId: group.id,
+        manualOverride: false,
+      };
+      b.platformPost.unifiedVideoLink = {
+        id: group.links[1].id,
+        unifiedVideoId: group.id,
+        manualOverride: false,
+      };
+      groupsCreated++;
+      linksCreated += 2;
+    }
+  }
+
+  console.log(
+    `[Matching] Pairwise complete: ${groupsCreated} groups created, ${linksCreated} links, ${groupsMerged} merges`
+  );
+  return { groupsCreated, linksCreated, groupsMerged };
+}
+
+/** Canonical pair key for exclusion lookup (sorted so order doesn't matter). */
+function pairKey(idA: string, idB: string): string {
+  return idA < idB ? `${idA}:${idB}` : `${idB}:${idA}`;
+}
+
+/** Move all links from groupB into groupA and delete groupB. */
+async function mergeGroups(
+  keepGroupId: string,
+  mergeGroupId: string
+): Promise<void> {
+  await prisma.$transaction([
+    prisma.unifiedVideoLink.updateMany({
+      where: { unifiedVideoId: mergeGroupId },
+      data: { unifiedVideoId: keepGroupId },
+    }),
+    prisma.unifiedVideo.delete({ where: { id: mergeGroupId } }),
+  ]);
+}
+
+/** Add a PlatformPost to an existing UnifiedVideo group. */
+async function addToGroup(
+  groupId: string,
+  platformPostId: string
+): Promise<void> {
+  await prisma.unifiedVideoLink.create({
+    data: {
+      unifiedVideoId: groupId,
+      platformPostId,
+    },
+  });
+}

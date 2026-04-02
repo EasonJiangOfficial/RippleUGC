@@ -1,0 +1,65 @@
+import { Queue } from "bullmq";
+
+// Use parsed URL options to avoid ioredis version conflicts with BullMQ's bundled copy
+function getRedisConnection() {
+  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
+  const parsed = new URL(url);
+  return {
+    host: parsed.hostname,
+    port: Number(parsed.port) || 6379,
+    password: parsed.password || undefined,
+    tls: parsed.protocol === "rediss:" ? {} : undefined,
+  };
+}
+
+export const postQueue = new Queue("publish-post", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 3,
+    backoff: {
+      type: "exponential",
+      delay: 10_000, // 10s → 20s → 40s
+    },
+    removeOnComplete: { count: 200 },
+    removeOnFail: { count: 500 },
+  },
+});
+
+export interface PublishJobData {
+  scheduledPostId: string;
+}
+
+// ─── Engagement queue ─────────────────────────────────────────────────────────
+
+export const engagementQueue = new Queue("engagement-session", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 1, // engagement sessions should not auto-retry
+    removeOnComplete: { count: 200 },
+    removeOnFail: { count: 500 },
+  },
+});
+
+export interface EngagementJobData {
+  sessionId: string;
+  connectedAccountId: string;
+  platform: "INSTAGRAM" | "TIKTOK";
+  username: string;
+}
+
+// ─── Video matching queue ───────────────────────────────────────────────────
+
+export const matchQueue = new Queue("match-videos", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 2,
+    backoff: { type: "exponential", delay: 30_000 },
+    removeOnComplete: { count: 50 },
+    removeOnFail: { count: 100 },
+  },
+});
+
+export interface MatchJobData {
+  userId: string;
+  force?: boolean; // re-hash even if hash exists
+}

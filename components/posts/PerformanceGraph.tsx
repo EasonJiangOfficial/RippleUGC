@@ -1,0 +1,159 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from "recharts";
+import dayjs from "dayjs";
+
+// ─── Types ──────────────────────────────────────────────────────────────────
+
+type TimeRange = "7d" | "30d" | "90d";
+
+interface PostData {
+  readonly scheduledAt: string;
+  readonly status: string;
+  readonly targets?: ReadonlyArray<{ viewCount?: number | null }>;
+}
+
+interface PerformanceGraphProps {
+  readonly posts: readonly PostData[];
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+function fmtViews(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString();
+}
+
+const CustomTooltip = ({ active, payload, label }: any) => {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="bg-white/95 dark:bg-[#09090b]/95 border border-themed rounded-xl p-3 text-sm shadow-xl">
+      <p className="text-themed-muted mb-2 text-xs">{label}</p>
+      {payload.map((entry: any) => (
+        <div key={entry.name} className="flex items-center gap-2">
+          <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
+          <span className="text-themed capitalize">{entry.name}</span>
+          <span className="text-themed font-bold ml-1">{entry.value.toLocaleString()}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+// ─── Component ──────────────────────────────────────────────────────────────
+
+export function PerformanceGraph({ posts }: PerformanceGraphProps) {
+  const [timeRange, setTimeRange] = useState<TimeRange>("30d");
+
+  const chartData = useMemo(() => {
+    const days = timeRange === "7d" ? 7 : timeRange === "30d" ? 30 : 90;
+    const now = dayjs();
+    return Array.from({ length: days }, (_, i) => {
+      const day = now.subtract(days - 1 - i, "day");
+      let postsCount = 0;
+      let views = 0;
+      for (const post of posts) {
+        if (!dayjs(post.scheduledAt).isSame(day, "day")) continue;
+        postsCount++;
+        for (const t of post.targets ?? []) {
+          views += t.viewCount ?? 0;
+        }
+      }
+      return { date: day.format("MMM D"), posts: postsCount, views };
+    });
+  }, [posts, timeRange]);
+
+  const totalViews = useMemo(
+    () =>
+      posts.reduce(
+        (s, p) =>
+          s + (p.targets ?? []).reduce((ts, t) => ts + (t.viewCount ?? 0), 0),
+        0
+      ),
+    [posts]
+  );
+
+  const publishedCount = posts.filter((p) => p.status === "PUBLISHED").length;
+  const scheduledCount = posts.filter((p) => p.status === "SCHEDULED").length;
+
+  return (
+    <GlassCard className="p-6 space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex gap-6">
+          <div>
+            <p className="text-xs text-themed-dim">Published</p>
+            <p className="text-2xl font-bold text-themed">{publishedCount}</p>
+          </div>
+          <div>
+            <p className="text-xs text-themed-dim">Scheduled</p>
+            <p className="text-2xl font-bold text-themed">{scheduledCount}</p>
+          </div>
+          <div>
+            <p className="text-xs text-themed-dim">Total Views</p>
+            <p className="text-2xl font-bold text-themed">{fmtViews(totalViews)}</p>
+          </div>
+        </div>
+        <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+          {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
+            <button
+              key={r}
+              onClick={() => setTimeRange(r)}
+              className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${
+                timeRange === r
+                  ? "bg-black/10 dark:bg-white/10 text-themed"
+                  : "text-themed-dim bg-themed-hover"
+              }`}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="h-52">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+            <defs>
+              <linearGradient id="postsGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
+                <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+              </linearGradient>
+              <linearGradient id="viewsGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#34d399" stopOpacity={0.3} />
+                <stop offset="95%" stopColor="#34d399" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+            <XAxis
+              dataKey="date"
+              tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13}
+            />
+            <YAxis
+              allowDecimals={false}
+              tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+            />
+            <Tooltip content={<CustomTooltip />} />
+            <Area type="monotone" dataKey="posts" stroke="#3b82f6" strokeWidth={2} fill="url(#postsGrad)" dot={false} />
+            <Area type="monotone" dataKey="views" stroke="#34d399" strokeWidth={2} fill="url(#viewsGrad)" dot={false} />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+    </GlassCard>
+  );
+}

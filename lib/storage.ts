@@ -1,0 +1,91 @@
+/**
+ * Supabase Storage helpers — replaces the former S3 module.
+ *
+ * Bucket: "videos" (must be created in the Supabase dashboard or via API).
+ * All paths are relative to this bucket.
+ */
+import { supabase, STORAGE_BUCKET } from "@/lib/supabase";
+
+/**
+ * Generate a signed upload URL so the browser can upload directly to Supabase Storage.
+ * The URL expires in 15 minutes (900 seconds).
+ */
+export async function createSignedUploadUrl(
+  path: string
+): Promise<string> {
+  const { data, error } = await supabase.storage
+    .from(STORAGE_BUCKET)
+    .createSignedUploadUrl(path);
+
+  if (error || !data) {
+    throw new Error(`Failed to create signed upload URL: ${error?.message ?? "unknown error"}`);
+  }
+
+  return data.signedUrl;
+}
+
+/**
+ * Generate a signed download URL so the worker can fetch the video
+ * and stream it to Instagram/TikTok. Expires in 1 hour (3600 seconds).
+ */
+export async function createSignedDownloadUrl(path: string): Promise<string> {
+  const { data, error } = await supabase.storage
+    .from(STORAGE_BUCKET)
+    .createSignedUrl(path, 3600);
+
+  if (error || !data) {
+    throw new Error(`Failed to create signed download URL: ${error?.message ?? "unknown error"}`);
+  }
+
+  return data.signedUrl;
+}
+
+/**
+ * Delete a file from Supabase Storage.
+ */
+export async function deleteStorageObject(path: string): Promise<void> {
+  const { error } = await supabase.storage
+    .from(STORAGE_BUCKET)
+    .remove([path]);
+
+  if (error) {
+    throw new Error(`Failed to delete storage object: ${error.message}`);
+  }
+}
+
+/**
+ * Upload a buffer directly to Supabase Storage (server-side upload).
+ * Used for Google Drive imports where the server downloads and re-uploads.
+ */
+export async function uploadBuffer(
+  path: string,
+  buffer: Buffer,
+  contentType: string
+): Promise<void> {
+  const { error } = await supabase.storage
+    .from(STORAGE_BUCKET)
+    .upload(path, buffer, {
+      contentType,
+      upsert: false,
+    });
+
+  if (error) {
+    throw new Error(`Failed to upload to storage: ${error.message}`);
+  }
+}
+
+/**
+ * Download a file from Supabase Storage as a Blob.
+ * Used for streaming video content to the client.
+ */
+export async function downloadFile(path: string): Promise<Blob> {
+  const { data, error } = await supabase.storage
+    .from(STORAGE_BUCKET)
+    .download(path);
+
+  if (error || !data) {
+    throw new Error(`Failed to download from storage: ${error?.message ?? "unknown error"}`);
+  }
+
+  return data;
+}

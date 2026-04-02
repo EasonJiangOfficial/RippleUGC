@@ -1,0 +1,1463 @@
+"use client";
+
+import { useEffect, useState, useMemo, useRef } from "react";
+import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Badge } from "@/components/ui/Badge";
+import { Spinner } from "@/components/ui/Spinner";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import { VideoLinks } from "@/components/ui/VideoLinks";
+import { PostCard } from "@/components/posts/PostCard";
+import { InspirationSection } from "@/components/campaigns/InspirationSection";
+import { MessagingIntegrations } from "@/components/campaigns/MessagingIntegrations";
+import { LinkCookiesModal } from "@/components/engagement/LinkCookiesModal";
+import { useToast } from "@/lib/toast-context";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  ChevronLeft,
+  ChevronDown,
+  Instagram,
+  CalendarClock,
+  CheckCircle2,
+  AlertOctagon,
+  Clock,
+  Video as VideoIcon,
+  Plus,
+  Trash2,
+  ShieldAlert,
+  DollarSign,
+  Eye,
+  TrendingUp,
+  Pencil,
+  Check,
+  X,
+  RefreshCw,
+  Link2,
+  Loader2,
+  Hash,
+  Cookie,
+} from "lucide-react";
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from "recharts";
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+
+dayjs.extend(relativeTime);
+
+type SortOption = "recent" | "upcoming" | "oldest";
+type PlatformFilter = "ALL" | "instagram" | "tiktok";
+type TimeRange = "7d" | "30d" | "90d";
+
+interface ViewBonusTier {
+  views: number;
+  bonus: number;
+}
+
+interface PostTarget {
+  id: string;
+  connectedAccount: { platform: string; username: string };
+  viewCount: number | null;
+}
+
+interface Post {
+  id: string;
+  description: string;
+  status: string;
+  scheduledAt: string;
+  createdAt: string;
+  video: { id?: string; filename: string; thumbnailUrl?: string };
+  targets: PostTarget[];
+}
+
+interface ConnectedAccount {
+  id: string;
+  platform: string;
+  username: string;
+  platformUserId: string;
+  tokenExpiresAt: string | null;
+  tokenExpired?: boolean;
+  cookieLinked: boolean;
+  cookieExpired: boolean;
+  cookieExpiresInDays: number | null;
+  createdAt: string;
+}
+
+interface Campaign {
+  id: string;
+  name: string;
+  color: string | null;
+  description: string | null;
+  createdAt: string;
+  paymentPerVideo: number | null;
+  viewBonuses: ViewBonusTier[] | null;
+  defaultHashtags: string | null;
+  dailyVideos: number;
+  connectedAccounts: ConnectedAccount[];
+  scheduledPosts: Post[];
+  _count: { scheduledPosts: number; connectedAccounts: number };
+}
+
+interface CampaignVideoPost {
+  id: string;
+  platform: string;
+  platformPostId: string;
+  caption: string | null;
+  mediaUrl: string | null;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: string;
+  username: string;
+}
+
+interface CampaignVideo {
+  id: string;
+  posts: CampaignVideoPost[];
+  totalViews: number;
+  totalLikes: number;
+  totalComments: number;
+  caption: string | null;
+  mediaUrl: string | null;
+  postedAt: string | null;
+}
+
+const TikTokIcon = ({ className }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
+    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+  </svg>
+);
+
+function formatCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+function buildChartData(posts: Post[], range: TimeRange, platform: PlatformFilter) {
+  const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
+  const now = dayjs();
+  return Array.from({ length: days }, (_, i) => {
+    const day = now.subtract(days - 1 - i, "day");
+    let instagram = 0;
+    let tiktok = 0;
+    for (const post of posts) {
+      if (!["PUBLISHED", "SCHEDULED"].includes(post.status)) continue;
+      if (!dayjs(post.scheduledAt).isSame(day, "day")) continue;
+      for (const t of post.targets) {
+        const p = t.connectedAccount.platform.toLowerCase();
+        if (p === "instagram") instagram++;
+        else if (p === "tiktok") tiktok++;
+      }
+    }
+    if (platform === "instagram") tiktok = 0;
+    if (platform === "tiktok") instagram = 0;
+    return { date: day.format("MMM D"), instagram, tiktok };
+  });
+}
+
+function buildPlaceholderData() {
+  return Array.from({ length: 30 }, (_, i) => ({
+    date: dayjs().subtract(29 - i, "day").format("MMM D"),
+    instagram: Math.round(Math.sin(i / 4) * 1.5 + 2),
+    tiktok: Math.round(Math.cos(i / 3.5) * 1.2 + 1.8),
+  }));
+}
+
+/** Returns the applicable pay for a video — uses the highest single-platform view count for tier matching */
+function calcPay(perPlatformViews: number[], basePayPerVideo: number, tiers: ViewBonusTier[]): { pay: number; tier: ViewBonusTier | null } {
+  const bestViews = Math.max(0, ...perPlatformViews);
+  const sorted = [...tiers].sort((a, b) => a.views - b.views);
+  let pay = basePayPerVideo;
+  let matchedTier: ViewBonusTier | null = null;
+  for (const tier of sorted) {
+    if (bestViews >= tier.views) { pay = tier.bonus; matchedTier = tier; }
+  }
+  return { pay, tier: matchedTier };
+}
+
+function fmt(n: number) {
+  return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtViews(n: number) {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString();
+}
+
+const CustomTooltip = ({ active, payload, label }: any) => {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="bg-white/95 dark:bg-[#09090b]/95 border border-themed rounded-xl p-3 text-sm shadow-xl">
+      <p className="text-themed-muted mb-2 text-xs">{label}</p>
+      {payload.map((entry: any) => (
+        <div key={entry.name} className="flex items-center gap-2">
+          <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
+          <span className="text-themed capitalize">{entry.name}</span>
+          <span className="text-themed font-bold ml-1">{entry.value}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+/** Inline editable view count field */
+function ViewCountInput({
+  targetId,
+  initial,
+  onSave,
+}: {
+  targetId: string;
+  initial: number | null;
+  onSave: (targetId: string, value: number) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [val, setVal] = useState(String(initial ?? ""));
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editing) inputRef.current?.focus();
+  }, [editing]);
+
+  const commit = () => {
+    const n = parseInt(val, 10);
+    if (!isNaN(n) && n >= 0) onSave(targetId, n);
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <form
+        onSubmit={(e) => { e.preventDefault(); commit(); }}
+        className="flex items-center gap-1"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <input
+          ref={inputRef}
+          type="number"
+          min="0"
+          value={val}
+          onChange={(e) => setVal(e.target.value)}
+          className="w-20 bg-black/10 dark:bg-white/10 border border-black/20 dark:border-white/20 rounded-lg px-2 py-0.5 text-xs text-themed focus:outline-none focus:border-blue-600"
+          onBlur={commit}
+        />
+        <button type="submit" className="text-emerald-400 hover:text-emerald-300">
+          <Check className="w-3.5 h-3.5" />
+        </button>
+        <button type="button" onClick={() => setEditing(false)} className="text-themed-dim hover:text-themed-muted">
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </form>
+    );
+  }
+
+  return (
+    <button
+      onClick={(e) => { e.stopPropagation(); setEditing(true); }}
+      className="flex items-center gap-1 text-xs text-themed-muted hover:text-themed transition-colors group"
+      title="Click to update views"
+    >
+      <Eye className="w-3 h-3" />
+      <span>{initial !== null ? fmtViews(initial) : "—"}</span>
+      <Pencil className="w-2.5 h-2.5 opacity-0 group-hover:opacity-60 transition-opacity" />
+    </button>
+  );
+}
+
+export default function CampaignDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const toast = useToast();
+  const [campaign, setCampaign] = useState<Campaign | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [platformFilter, setPlatformFilter] = useState<PlatformFilter>("ALL");
+  const [sort, setSort] = useState<SortOption>("recent");
+  const [timeRange, setTimeRange] = useState<TimeRange>("30d");
+  const [chartPlatform, setChartPlatform] = useState<PlatformFilter>("ALL");
+  const [disconnecting, setDisconnecting] = useState<string | null>(null);
+  const [linkingAccountId, setLinkingAccountId] = useState<string | null>(null);
+
+  // Default hashtags
+  const [editingHashtags, setEditingHashtags] = useState(false);
+  const [draftHashtags, setDraftHashtags] = useState("");
+  const [savingHashtags, setSavingHashtags] = useState(false);
+  const [editingDailyVideos, setEditingDailyVideos] = useState(false);
+  const [draftDailyVideos, setDraftDailyVideos] = useState<number | string>(1);
+  const [savingDailyVideos, setSavingDailyVideos] = useState(false);
+  // hashtagsToast removed — using global toast instead
+
+  // Synced videos (unified + standalone)
+  const [campaignVideos, setCampaignVideos] = useState<CampaignVideo[]>([]);
+
+  // Section collapse
+  const [postsOpen, setPostsOpen] = useState(true);
+  const [videosOpen, setVideosOpen] = useState(true);
+  const [videosPage, setVideosPage] = useState(1);
+  const [videosSortBy, setVideosSortBy] = useState<"views" | "likes" | "comments" | "newest" | "oldest">("views");
+  const [videosSortDir, setVideosSortDir] = useState<"desc" | "asc">("desc");
+
+  // Reschedule failed posts
+  const [reschedulePostId, setReschedulePostId] = useState<string | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState("");
+  const [rescheduling, setRescheduling] = useState(false);
+
+
+  // View refresh
+  const [refreshingViews, setRefreshingViews] = useState(false);
+  const [refreshesRemaining, setRefreshesRemaining] = useState<number>(3);
+  const [maxRefreshes, setMaxRefreshes] = useState<number>(3);
+
+  // Revenue editing
+  const [editingRevenue, setEditingRevenue] = useState(false);
+  const [draftPayment, setDraftPayment] = useState("");
+  const [draftTiers, setDraftTiers] = useState<ViewBonusTier[]>([]);
+  const [savingRevenue, setSavingRevenue] = useState(false);
+
+  useEffect(() => {
+    fetchCampaign();
+  }, [id]);
+
+  const fetchCampaign = async () => {
+    try {
+      const [campaignRes, refreshRes, videosRes] = await Promise.all([
+        fetch(`/api/campaigns/${id}`),
+        fetch(`/api/campaigns/${id}/refresh-views`),
+        fetch(`/api/campaigns/${id}/videos`),
+      ]);
+      if (campaignRes.ok) {
+        const data = await campaignRes.json();
+        setCampaign(data);
+        setDraftPayment(String(data.paymentPerVideo ?? ""));
+        setDraftTiers(data.viewBonuses ?? []);
+        setDraftHashtags(data.defaultHashtags ?? "");
+        setDraftDailyVideos(data.dailyVideos ?? 1);
+      } else {
+        router.push("/campaigns");
+      }
+      if (refreshRes.ok) {
+        const rd = await refreshRes.json();
+        setRefreshesRemaining(rd.refreshesRemaining);
+        setMaxRefreshes(rd.maxRefreshes);
+      }
+      if (videosRes.ok) {
+        const vd = await videosRes.json();
+        setCampaignVideos(vd.videos ?? []);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+
+  const handleReschedule = async () => {
+    if (!reschedulePostId || !rescheduleDate) return;
+    setRescheduling(true);
+    try {
+      const res = await fetch(`/api/posts/${reschedulePostId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scheduledAt: new Date(rescheduleDate).toISOString(),
+        }),
+      });
+      if (res.ok) {
+        setReschedulePostId(null);
+        toast.success("Post rescheduled");
+        fetchCampaign();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        toast.error(d.error || "Failed to reschedule post");
+      }
+    } catch {
+      toast.error("Failed to reschedule post");
+    } finally {
+      setRescheduling(false);
+    }
+  };
+
+  const handleSaveHashtags = async () => {
+    setSavingHashtags(true);
+    try {
+      const res = await fetch(`/api/campaigns/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ defaultHashtags: draftHashtags.trim() || null }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setCampaign((prev) => prev ? { ...prev, defaultHashtags: data.defaultHashtags } : prev);
+        setEditingHashtags(false);
+        toast.success("Default hashtags saved");
+      } else {
+        const msg = typeof data.error === "string" ? data.error : "Failed to save hashtags";
+        toast.error(msg);
+      }
+    } catch {
+      toast.error("Network error — could not save hashtags");
+    } finally {
+      setSavingHashtags(false);
+    }
+  };
+
+  const handleSaveDailyVideos = async () => {
+    setSavingDailyVideos(true);
+    try {
+      const res = await fetch(`/api/campaigns/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dailyVideos: Number(draftDailyVideos) || 1 }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setCampaign((prev) => prev ? { ...prev, dailyVideos: data.dailyVideos } : prev);
+        setEditingDailyVideos(false);
+        toast.success("Daily video target saved");
+      } else {
+        toast.error(data.error || "Failed to save daily video target");
+      }
+    } catch {
+      toast.error("Failed to save daily video target");
+    } finally {
+      setSavingDailyVideos(false);
+    }
+  };
+
+  const handleRefreshViews = async () => {
+    if (refreshingViews || refreshesRemaining <= 0) return;
+    setRefreshingViews(true);
+    try {
+      const res = await fetch(`/api/campaigns/${id}/refresh-views`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        toast.error(data.error ?? "Refresh failed");
+        return;
+      }
+      setRefreshesRemaining(data.refreshesRemaining);
+      if (data.maxRefreshes) setMaxRefreshes(data.maxRefreshes);
+      const errors = data.syncErrors?.length > 0 ? ` (${data.syncErrors.join(", ")})` : "";
+      toast.success(`Synced ${data.synced} videos${errors} — ${data.refreshesRemaining} refresh${data.refreshesRemaining !== 1 ? "es" : ""} remaining`);
+
+      // Re-fetch videos after a delay to allow matching job to complete
+      setTimeout(async () => {
+        const videosRes = await fetch(`/api/campaigns/${id}/videos`);
+        if (videosRes.ok) {
+          const vd = await videosRes.json();
+          setCampaignVideos(vd.videos ?? []);
+        }
+      }, 5000);
+    } finally {
+      setRefreshingViews(false);
+    }
+  };
+
+  const handleDisconnect = async (accountId: string) => {
+    if (!confirm("Unlink this account from the campaign? The account will remain in your database for easy re-linking.")) return;
+    setDisconnecting(accountId);
+    try {
+      const res = await fetch(`/api/campaigns/${campaign!.id}/accounts/${accountId}`, { method: "DELETE" });
+      if (res.ok) {
+        setCampaign((prev) =>
+          prev ? { ...prev, connectedAccounts: prev.connectedAccounts.filter((a) => a.id !== accountId), _count: { ...prev._count, connectedAccounts: prev._count.connectedAccounts - 1 } } : prev
+        );
+        toast.success("Account unlinked");
+      } else {
+        const d = await res.json().catch(() => ({}));
+        toast.error(d.error || "Failed to unlink account");
+      }
+    } catch {
+      toast.error("Failed to unlink account");
+    } finally {
+      setDisconnecting(null);
+    }
+  };
+
+  const handleDisableBotCookies = async (accountId: string) => {
+    if (!confirm("Disable the auto warmup scroll bot for this account? This will clear the stored cookies.")) return;
+    try {
+      const res = await fetch(`/api/accounts/${accountId}/cookies`, { method: "DELETE" });
+      if (res.ok) fetchCampaign();
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleSaveRevenue = async () => {
+    if (!campaign) return;
+    setSavingRevenue(true);
+    try {
+      const payment = parseFloat(draftPayment);
+      const body: Record<string, any> = {
+        paymentPerVideo: isNaN(payment) ? null : payment,
+        viewBonuses: draftTiers.filter((t) => t.views > 0 || t.bonus > 0),
+      };
+      const res = await fetch(`/api/campaigns/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, viewBonuses: updated.viewBonuses } : prev);
+        setEditingRevenue(false);
+        toast.success("Revenue settings saved");
+      } else {
+        const d = await res.json().catch(() => ({}));
+        toast.error(d.error || "Failed to save revenue settings");
+      }
+    } catch {
+      toast.error("Failed to save revenue settings");
+    } finally {
+      setSavingRevenue(false);
+    }
+  };
+
+  const handleUpdateViews = async (targetId: string, viewCount: number) => {
+    const res = await fetch(`/api/targets/${targetId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ viewCount }),
+    });
+    if (res.ok) {
+      setCampaign((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          scheduledPosts: prev.scheduledPosts.map((post) => ({
+            ...post,
+            targets: post.targets.map((t) =>
+              t.id === targetId ? { ...t, viewCount } : t
+            ),
+          })),
+        };
+      });
+    }
+  };
+
+  const sortedVideos = useMemo(() => {
+    if (videosSortBy === "newest") {
+      return [...campaignVideos].sort((a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime());
+    }
+    if (videosSortBy === "oldest") {
+      return [...campaignVideos].sort((a, b) => new Date(a.postedAt).getTime() - new Date(b.postedAt).getTime());
+    }
+    const key = videosSortBy === "views" ? "totalViews" : videosSortBy === "likes" ? "totalLikes" : "totalComments";
+    const sorted = [...campaignVideos].sort((a, b) => a[key] - b[key]);
+    return videosSortDir === "desc" ? sorted.reverse() : sorted;
+  }, [campaignVideos, videosSortBy, videosSortDir]);
+
+  // Revenue calculations — must be before early returns to satisfy Rules of Hooks
+  const payPerVideo = campaign?.paymentPerVideo ?? 0;
+  const bonusTiers = (campaign?.viewBonuses ?? []) as ViewBonusTier[];
+  const revenueByVideo = useMemo(() => {
+    return campaignVideos.map((video) => {
+      const igViews = video.posts.filter((p) => p.platform === "INSTAGRAM").reduce((s, p) => s + p.viewCount, 0);
+      const ttViews = video.posts.filter((p) => p.platform === "TIKTOK").reduce((s, p) => s + p.viewCount, 0);
+      const { pay, tier } = calcPay([igViews, ttViews], payPerVideo, bonusTiers);
+      return { video, igViews, ttViews, totalViews: video.totalViews, pay, total: pay, tier };
+    });
+  }, [campaignVideos, payPerVideo, bonusTiers]);
+  const grandTotal = revenueByVideo.reduce((s, r) => s + r.total, 0);
+
+  // Group videos by tier for the earnings breakdown summary
+  const tierSummary = useMemo(() => {
+    const baseTierVideos = revenueByVideo.filter((r) => !r.tier);
+    const sortedTiers = [...bonusTiers].sort((a, b) => a.views - b.views);
+    const tiers = sortedTiers.map((t) => {
+      const videos = revenueByVideo.filter((r) => r.tier && r.tier.views === t.views);
+      return { tier: t, count: videos.length, subtotal: videos.reduce((s, v) => s + v.pay, 0) };
+    });
+    return {
+      base: { count: baseTierVideos.length, subtotal: baseTierVideos.reduce((s, v) => s + v.pay, 0) },
+      tiers,
+    };
+  }, [revenueByVideo, bonusTiers]);
+
+  if (isLoading) {
+    return (
+      <div className="flex h-[50vh] items-center justify-center">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  if (!campaign) return null;
+
+  const posts = campaign.scheduledPosts;
+  const hasPosts = posts.length > 0;
+
+  // Published = unique videos across all connected platforms (deduplicated via thumbnail matching)
+  const publishedCount = campaignVideos.length;
+  const scheduledCount = posts.filter((p) => p.status === "SCHEDULED").length;
+  const failedCount = posts.filter((p) => p.status === "FAILED").length;
+
+  const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
+  const tiktokAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
+
+  const filteredPosts = posts.filter((post) => {
+    if (platformFilter === "ALL") return true;
+    return post.targets.some((t) => t.connectedAccount.platform.toLowerCase() === platformFilter);
+  });
+
+  const sortedPosts = [...filteredPosts].sort((a, b) => {
+    if (sort === "upcoming") {
+      const aS = a.status === "SCHEDULED" ? 0 : 1;
+      const bS = b.status === "SCHEDULED" ? 0 : 1;
+      if (aS !== bS) return aS - bS;
+      return new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime();
+    }
+    if (sort === "oldest") return new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime();
+    return new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime();
+  });
+
+  const chartData = hasPosts ? buildChartData(posts, timeRange, chartPlatform) : buildPlaceholderData();
+  const accentColor = campaign.color ?? "#2563eb";
+
+  return (
+    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {/* Header */}
+      <div>
+        <Link href="/campaigns" className="inline-flex items-center gap-1.5 text-sm text-themed-dim hover:text-themed-muted transition-colors mb-4">
+          <ChevronLeft className="w-4 h-4" />
+          Campaigns
+        </Link>
+        <div className="flex items-center gap-4">
+          <div className="w-4 h-12 rounded-full shrink-0" style={{ backgroundColor: accentColor }} />
+          <div>
+            <h1 className="text-3xl font-bold text-black dark:text-white">{campaign.name}</h1>
+            {campaign.description && <p className="mt-1 text-themed-dim">{campaign.description}</p>}
+          </div>
+        </div>
+      </div>
+
+      {/* Default Hashtags */}
+      <GlassCard className="p-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Hash className="w-4 h-4 text-blue-500" />
+            <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
+          </div>
+          {!editingHashtags && (
+            <button
+              onClick={() => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); }}
+              className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
+            >
+              <Pencil className="w-3 h-3" />
+              Edit
+            </button>
+          )}
+        </div>
+        {editingHashtags ? (
+          <div className="mt-3 space-y-2">
+            <textarea
+              value={draftHashtags}
+              onChange={(e) => {
+                const val = e.target.value;
+                const count = (val.match(/#\S+/g) ?? []).length;
+                if (count <= 5) setDraftHashtags(val);
+              }}
+              placeholder="#brand #marketing #ugc"
+              rows={2}
+              className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all resize-none"
+            />
+            <div className="flex items-center justify-between">
+              <span className={`text-xs ${(draftHashtags.match(/#\S+/g) ?? []).length >= 5 ? "text-amber-400" : "text-themed-dim"}`}>
+                {(draftHashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
+              </span>
+              <div className="flex gap-2">
+                <button onClick={() => setEditingHashtags(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSaveHashtags}
+                  disabled={savingHashtags}
+                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                >
+                  {savingHashtags ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                  Save
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="mt-1 text-sm text-themed-dim">
+            {campaign.defaultHashtags || "No default hashtags set"}
+          </p>
+        )}
+      </GlassCard>
+
+      {/* Daily Video Target */}
+      <GlassCard className="p-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <CalendarClock className="w-4 h-4 text-blue-500" />
+            <span className="text-sm font-medium text-themed-muted">Daily Video Target</span>
+          </div>
+          {!editingDailyVideos && (
+            <button
+              onClick={() => { setDraftDailyVideos(campaign.dailyVideos ?? 1); setEditingDailyVideos(true); }}
+              className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
+            >
+              <Pencil className="w-3 h-3" />
+              Edit
+            </button>
+          )}
+        </div>
+        {editingDailyVideos ? (
+          <div className="mt-3 flex items-center gap-3">
+            <input
+              type="number"
+              min={1}
+              max={30}
+              value={draftDailyVideos}
+              onChange={(e) => setDraftDailyVideos(e.target.value === "" ? "" : parseInt(e.target.value) || "")}
+              onBlur={() => setDraftDailyVideos((v) => Math.min(30, Math.max(1, Number(v) || 1)))}
+              className="w-20 bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-xl px-3 py-2 text-sm text-themed focus:outline-none transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <span className="text-xs text-themed-dim">videos per day</span>
+            <div className="flex gap-2 ml-auto">
+              <button onClick={() => setEditingDailyVideos(false)} className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors">
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveDailyVideos}
+                disabled={savingDailyVideos}
+                className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+              >
+                {savingDailyVideos ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                Save
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="mt-1 text-sm text-themed-dim">
+            {campaign.dailyVideos ?? 1} video{(campaign.dailyVideos ?? 1) !== 1 ? "s" : ""} per day
+          </p>
+        )}
+      </GlassCard>
+
+      {/* Stats */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4" data-tutorial="campaign-stats">
+        {[
+          { label: "Published", value: publishedCount, icon: CheckCircle2, color: "text-emerald-400", bg: "bg-emerald-400/10" },
+          { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-blue-400", bg: "bg-blue-400/10" },
+          { label: "Failed", value: failedCount, icon: AlertOctagon, color: "text-red-400", bg: "bg-red-400/10" },
+          { label: "Total Earnings", value: `$${fmt(grandTotal)}`, icon: DollarSign, color: "text-emerald-400", bg: "bg-emerald-400/10" },
+        ].map((stat, i) => {
+          const Icon = stat.icon;
+          return (
+            <motion.div key={stat.label} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}>
+              <GlassCard className="flex items-center gap-4 p-5">
+                <div className={`p-3 rounded-xl ${stat.bg} border border-black/5 dark:border-white/5`}>
+                  <Icon className={`w-5 h-5 ${stat.color}`} />
+                </div>
+                <div>
+                  <p className="text-xs text-themed-dim">{stat.label}</p>
+                  <p className="text-2xl font-bold text-themed">{stat.value}</p>
+                </div>
+              </GlassCard>
+            </motion.div>
+          );
+        })}
+      </div>
+
+      {/* Activity Chart */}
+      <GlassCard className="p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-themed">Post Activity</h2>
+            {!hasPosts && <p className="text-xs text-themed-dim mt-0.5">Schedule posts to see real data</p>}
+          </div>
+          <div className="flex gap-2">
+            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+              {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((p) => (
+                <button key={p} onClick={() => setChartPlatform(p)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${chartPlatform === p ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                  {p === "ALL" ? "All" : p.charAt(0).toUpperCase() + p.slice(1)}
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+              {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
+                <button key={r} onClick={() => setTimeRange(r)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                  {r}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className={`h-52 relative ${!hasPosts ? "opacity-25 pointer-events-none select-none" : ""}`}>
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+              <defs>
+                <linearGradient id="igGradD" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                </linearGradient>
+                <linearGradient id="ttGradD" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
+                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <XAxis dataKey="date" tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13} />
+              <YAxis allowDecimals={false} tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
+              {hasPosts && <Tooltip content={<CustomTooltip />} />}
+              {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="#3b82f6" strokeWidth={2} fill="url(#igGradD)" dot={false} />}
+              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="#3b82f6" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
+            </AreaChart>
+          </ResponsiveContainer>
+          {!hasPosts && (
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="text-center">
+                <VideoIcon className="w-8 h-8 mx-auto mb-2 text-themed-muted" />
+                <p className="text-sm text-themed-muted font-medium">No posts yet</p>
+                <Link href="/posts/create" className="text-xs text-blue-500 hover:text-blue-400 transition-colors mt-1 inline-block">Schedule your first post →</Link>
+              </div>
+            </div>
+          )}
+        </div>
+      </GlassCard>
+
+      {/* Scheduled Posts */}
+      <div data-tutorial="campaign-posts">
+        <button
+          onClick={() => setPostsOpen(!postsOpen)}
+          className="flex items-center gap-3 w-full mb-5"
+        >
+          <ChevronDown className={`w-5 h-5 text-themed-dim transition-transform ${postsOpen ? "" : "-rotate-90"}`} />
+          <h2 className="text-xl font-bold text-themed flex-1 text-left">Scheduled Posts</h2>
+          <span className="text-xs text-themed-dim">{sortedPosts.length} post{sortedPosts.length !== 1 ? "s" : ""}</span>
+        </button>
+
+        <AnimatePresence initial={false}>
+          {postsOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              className="overflow-hidden"
+            >
+              <div className="flex flex-wrap gap-2 mb-4">
+                <div className="flex gap-1 p-1 glass-panel rounded-xl">
+                  {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((f) => (
+                    <button key={f} onClick={() => setPlatformFilter(f)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${platformFilter === f ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                      {f === "ALL" ? "All Platforms" : f.charAt(0).toUpperCase() + f.slice(1)}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-1 p-1 glass-panel rounded-xl">
+                  {([{ value: "recent", label: "Recent" }, { value: "upcoming", label: "Upcoming" }, { value: "oldest", label: "Oldest" }] as { value: SortOption; label: string }[]).map((s) => (
+                    <button key={s.value} onClick={() => setSort(s.value)} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${sort === s.value ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {sortedPosts.length === 0 ? (
+                  <div className="py-16 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
+                    <VideoIcon className="w-10 h-10 mx-auto mb-3 text-themed-dim" />
+                    <p>No scheduled posts found.</p>
+                    <Link href="/posts/create" className="inline-block mt-3 text-blue-500 hover:text-blue-400 text-sm transition-colors">Schedule a post →</Link>
+                  </div>
+                ) : (
+                  sortedPosts.map((post, i) => (
+                    <motion.div
+                      key={post.id}
+                      initial={{ opacity: 0, x: -10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ delay: i * 0.04 }}
+                    >
+                      <PostCard
+                        id={post.id}
+                        description={post.description}
+                        status={post.status}
+                        video={post.video}
+                        targets={post.targets}
+                      />
+                    </motion.div>
+                  ))
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Revenue Tracking */}
+      <GlassCard className="p-6">
+        <div className="flex items-center justify-between mb-5">
+          <div className="flex items-center gap-3">
+            <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
+              <DollarSign className="w-5 h-5 text-emerald-400" />
+            </div>
+            <h2 className="text-base font-semibold text-themed">Revenue Tracking</h2>
+          </div>
+          {!editingRevenue ? (
+            <button onClick={() => setEditingRevenue(true)} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-3 py-1.5">
+              <Pencil className="w-3.5 h-3.5" />
+              Edit
+            </button>
+          ) : (
+            <div className="flex gap-2">
+              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftTiers(campaign.viewBonuses ?? []); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
+                Cancel
+              </button>
+              <button onClick={handleSaveRevenue} disabled={savingRevenue} className="flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
+                <Check className="w-3.5 h-3.5" />
+                {savingRevenue ? "Saving…" : "Save"}
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Settings */}
+          <div className="space-y-4">
+            <div>
+              <label className="text-xs text-themed-dim mb-1.5 block">Base pay per video</label>
+              {editingRevenue ? (
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-themed-dim text-sm">$</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="0.00"
+                    value={draftPayment}
+                    onChange={(e) => setDraftPayment(e.target.value)}
+                    className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 focus:ring-1 focus:ring-black/30 dark:focus:ring-white/30 rounded-xl pl-7 pr-4 py-2.5 text-themed text-sm focus:outline-none transition-all"
+                  />
+                </div>
+              ) : (
+                <p className="text-2xl font-bold text-themed">${fmt(payPerVideo)}</p>
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <div>
+                  <label className="text-xs text-themed-dim">View pay tiers</label>
+                  <p className="text-xs text-themed-dim mt-0.5">Replaces base pay when views threshold is met</p>
+                </div>
+                {editingRevenue && (
+                  <button
+                    type="button"
+                    onClick={() => setDraftTiers((t) => [...t, { views: 0, bonus: 0 }])}
+                    className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add tier
+                  </button>
+                )}
+              </div>
+
+              {editingRevenue ? (
+                <div className="space-y-2">
+                  {draftTiers.length === 0 && (
+                    <p className="text-xs text-themed-dim italic">No view pay tiers yet. Click "Add tier" to create one.</p>
+                  )}
+                  {draftTiers.map((tier, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <Eye className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-dim" />
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="Views"
+                          value={tier.views || ""}
+                          onChange={(e) => setDraftTiers((ts) => ts.map((t, j) => j === i ? { ...t, views: parseInt(e.target.value) || 0 } : t))}
+                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-8 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                        />
+                      </div>
+                      <span className="text-themed-dim text-xs shrink-0">→</span>
+                      <div className="relative flex-1">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-themed-dim text-xs">$</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          placeholder="Pay"
+                          value={tier.bonus || ""}
+                          onChange={(e) => setDraftTiers((ts) => ts.map((t, j) => j === i ? { ...t, bonus: parseFloat(e.target.value) || 0 } : t))}
+                          className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl pl-7 pr-3 py-2 text-themed text-xs focus:outline-none transition-all"
+                        />
+                      </div>
+                      <button onClick={() => setDraftTiers((ts) => ts.filter((_, j) => j !== i))} className="text-themed-dim hover:text-red-400 transition-colors shrink-0">
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {bonusTiers.length === 0 ? (
+                    <p className="text-sm text-themed-dim italic">No view pay tiers set</p>
+                  ) : (
+                    [...bonusTiers].sort((a, b) => a.views - b.views).map((tier, i) => (
+                      <div key={i} className="flex items-center gap-3 text-sm">
+                        <div className="flex items-center gap-1.5 text-themed-muted">
+                          <Eye className="w-3.5 h-3.5 text-blue-500" />
+                          <span>{fmtViews(tier.views)} views</span>
+                        </div>
+                        <span className="text-themed-dim">→</span>
+                        <span className="text-emerald-400 font-medium">${fmt(tier.bonus)}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Earnings breakdown — grouped by tier */}
+          <div className="bg-black/[0.03] dark:bg-white/[0.03] border border-black/5 dark:border-white/5 rounded-xl p-4 space-y-3">
+            <h3 className="text-xs text-themed-dim uppercase tracking-wider mb-3">Earnings breakdown</h3>
+
+            {revenueByVideo.length === 0 ? (
+              <p className="text-sm text-themed-dim italic">No posted videos yet</p>
+            ) : (
+              <div className="space-y-2">
+                {/* Base pay tier */}
+                {tierSummary.base.count > 0 && (
+                  <div className="flex justify-between items-center text-sm">
+                    <div className="flex items-center gap-2 text-themed-muted">
+                      <span className="text-xs px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/5 border border-themed font-medium">Base</span>
+                      <span>{tierSummary.base.count} video{tierSummary.base.count !== 1 ? "s" : ""} × ${fmt(payPerVideo)}</span>
+                    </div>
+                    <span className="text-themed font-medium">${fmt(tierSummary.base.subtotal)}</span>
+                  </div>
+                )}
+                {/* View bonus tiers */}
+                {tierSummary.tiers.map((t) => (
+                  t.count > 0 && (
+                    <div key={t.tier.views} className="flex justify-between items-center text-sm">
+                      <div className="flex items-center gap-2 text-themed-muted">
+                        <span className="text-xs px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-medium">{fmtViews(t.tier.views)}+</span>
+                        <span>{t.count} video{t.count !== 1 ? "s" : ""} × ${fmt(t.tier.bonus)}</span>
+                      </div>
+                      <span className="text-emerald-400 font-medium">${fmt(t.subtotal)}</span>
+                    </div>
+                  )
+                ))}
+              </div>
+            )}
+
+            <div className="border-t border-themed pt-3 flex justify-between">
+              <span className="font-semibold text-themed-muted">Total Earned</span>
+              <span className="font-bold text-xl text-emerald-400">${fmt(grandTotal)}</span>
+            </div>
+          </div>
+        </div>
+      </GlassCard>
+
+      {/* Video Inspiration */}
+      <InspirationSection campaignId={campaign.id} />
+
+      {/* Auto Feedback (Discord/Slack) */}
+      <MessagingIntegrations campaignId={campaign.id} campaignName={campaign.name} />
+
+      {/* Connected Accounts */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
+        {/* Instagram */}
+        <GlassCard className="p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-gradient-to-br from-blue-600/20 to-blue-500/20 border border-themed">
+                <Instagram className="w-5 h-5 text-blue-400" />
+              </div>
+              <h3 className="font-semibold text-themed">Instagram</h3>
+            </div>
+            <button onClick={() => (window.location.href = `/api/oauth/instagram?campaignId=${id}`)} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {instagramAccounts.length === 0 ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
+              <button onClick={() => (window.location.href = `/api/oauth/instagram?campaignId=${id}`)} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {instagramAccounts.map((a) => {
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? dayjs(a.tokenExpiresAt).isBefore(dayjs()) : false);
+                return (
+                  <div key={a.id} className="p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
+                        <span className="text-sm text-themed-muted">@{a.username}</span>
+                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
+                      </div>
+                      {expired ? (
+                        <button
+                          onClick={() => (window.location.href = `/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`)}
+                          className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} className="text-themed-dim hover:text-red-400 transition-colors disabled:opacity-50">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    {/* Auto warmup scroll bot status */}
+                    <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
+                      <div className="flex items-center gap-1.5">
+                        <Cookie className="w-3 h-3 text-themed-dim" />
+                        <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
+                        {a.cookieExpired ? (
+                          <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4 animate-pulse">Expired</Badge>
+                        ) : a.cookieLinked ? (
+                          a.cookieExpiresInDays !== null && a.cookieExpiresInDays <= 7 ? (
+                            <Badge variant="warning" className="text-[10px] px-1.5 py-0 h-4">{a.cookieExpiresInDays}d left</Badge>
+                          ) : (
+                            <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
+                          )
+                        ) : (
+                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {a.cookieLinked && !a.cookieExpired && (
+                          <button
+                            onClick={() => handleDisableBotCookies(a.id)}
+                            className="text-[10px] text-red-400 hover:text-red-300 transition-colors"
+                          >
+                            Disable
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setLinkingAccountId(a.id)}
+                          className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
+                        >
+                          {a.cookieLinked ? "Re-link" : "Link Session"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <p className="text-xs text-themed-dim mt-3">{posts.filter((p) => p.targets.some((t) => t.connectedAccount.platform.toLowerCase() === "instagram")).length} posts via Instagram</p>
+        </GlassCard>
+
+        {/* TikTok */}
+        <GlassCard className="p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-black/40 dark:bg-black/40 border border-themed">
+                <TikTokIcon className="w-5 h-5 text-white" />
+              </div>
+              <h3 className="font-semibold text-themed">TikTok</h3>
+            </div>
+            <button onClick={() => (window.location.href = `/api/oauth/tiktok?campaignId=${id}`)} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {tiktokAccounts.length === 0 ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No TikTok accounts linked</p>
+              <button onClick={() => (window.location.href = `/api/oauth/tiktok?campaignId=${id}`)} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {tiktokAccounts.map((a) => {
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? dayjs(a.tokenExpiresAt).isBefore(dayjs()) : false);
+                return (
+                  <div key={a.id} className="p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
+                        <span className="text-sm text-themed-muted">@{a.username}</span>
+                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
+                      </div>
+                      {expired ? (
+                        <button
+                          onClick={() => (window.location.href = `/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`)}
+                          className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} className="text-themed-dim hover:text-red-400 transition-colors disabled:opacity-50">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                    {/* Auto warmup scroll bot status */}
+                    <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
+                      <div className="flex items-center gap-1.5">
+                        <Cookie className="w-3 h-3 text-themed-dim" />
+                        <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
+                        {a.cookieExpired ? (
+                          <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4 animate-pulse">Expired</Badge>
+                        ) : a.cookieLinked ? (
+                          a.cookieExpiresInDays !== null && a.cookieExpiresInDays <= 7 ? (
+                            <Badge variant="warning" className="text-[10px] px-1.5 py-0 h-4">{a.cookieExpiresInDays}d left</Badge>
+                          ) : (
+                            <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
+                          )
+                        ) : (
+                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {a.cookieLinked && !a.cookieExpired && (
+                          <button
+                            onClick={() => handleDisableBotCookies(a.id)}
+                            className="text-[10px] text-red-400 hover:text-red-300 transition-colors"
+                          >
+                            Disable
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setLinkingAccountId(a.id)}
+                          className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
+                        >
+                          {a.cookieLinked ? "Re-link" : "Link Session"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <p className="text-xs text-themed-dim mt-3">{posts.filter((p) => p.targets.some((t) => t.connectedAccount.platform.toLowerCase() === "tiktok")).length} posts via TikTok</p>
+        </GlassCard>
+      </div>
+
+      {/* Posted Videos */}
+      <div>
+        <button
+          onClick={() => setVideosOpen(!videosOpen)}
+          className="flex items-center gap-3 w-full mb-5"
+        >
+          <ChevronDown className={`w-5 h-5 text-themed-dim transition-transform ${videosOpen ? "" : "-rotate-90"}`} />
+          <h2 className="text-xl font-bold text-themed flex-1 text-left">Posted Videos</h2>
+          <span className="text-xs text-themed-dim">{campaignVideos.length} video{campaignVideos.length !== 1 ? "s" : ""}</span>
+        </button>
+
+        <AnimatePresence initial={false}>
+          {videosOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              className="overflow-hidden"
+            >
+              <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <select
+                    value={videosSortBy}
+                    onChange={(e) => { setVideosSortBy(e.target.value as "views" | "likes" | "comments" | "newest" | "oldest"); setVideosPage(1); }}
+                    className="text-xs bg-white dark:bg-white/10 border border-themed rounded-lg px-3 py-2 text-themed font-medium focus:outline-none focus:border-blue-500/50 cursor-pointer"
+                  >
+                    <option value="newest">Newest First</option>
+                    <option value="oldest">Oldest First</option>
+                    <option value="views">Most Views</option>
+                    <option value="likes">Most Likes</option>
+                    <option value="comments">Most Comments</option>
+                  </select>
+                </div>
+                <button
+                  onClick={handleRefreshViews}
+                  disabled={refreshingViews || refreshesRemaining <= 0}
+                  className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed disabled:opacity-40 disabled:pointer-events-none transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-3 py-1.5"
+                  title={`${refreshesRemaining} refresh${refreshesRemaining !== 1 ? "es" : ""} remaining today`}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${refreshingViews ? "animate-spin" : ""}`} />
+                  {refreshingViews ? "Syncing…" : "Sync & Refresh"}
+                  <span className="text-themed-dim ml-0.5">({refreshesRemaining}/{maxRefreshes})</span>
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                {campaignVideos.length === 0 ? (
+                  <div className="py-16 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
+                    <VideoIcon className="w-10 h-10 mx-auto mb-3 text-themed-dim" />
+                    <p>No posted videos yet.</p>
+                    <p className="text-xs text-themed-dim mt-1">
+                      Click &quot;Sync &amp; Refresh&quot; to pull videos from your connected accounts.
+                    </p>
+                  </div>
+                ) : (
+                  sortedVideos
+                    .slice((videosPage - 1) * 5, videosPage * 5)
+                    .map((video, i) => {
+                    const igPost = video.posts.find((p) => p.platform === "INSTAGRAM");
+                    const ttPost = video.posts.find((p) => p.platform === "TIKTOK");
+                    return (
+                      <motion.div
+                        key={video.id}
+                        initial={{ opacity: 0, x: -10 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: i * 0.04 }}
+                      >
+                        <div
+                          onClick={() => router.push(`/campaigns/${id}/videos/${video.id}`)}
+                          className="flex gap-4 p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-black/8 dark:border-white/8 hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors cursor-pointer"
+                        >
+                          {video.mediaUrl ? (
+                            <div className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-white/5">
+                              <img
+                                src={video.mediaUrl}
+                                alt={video.caption || "Video"}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                          ) : (
+                            <div className="shrink-0 w-16 h-28 rounded-lg bg-black/5 dark:bg-white/5 border border-themed flex items-center justify-center">
+                              <VideoIcon className="w-5 h-5 text-blue-500/70" />
+                            </div>
+                          )}
+
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-start justify-between gap-3 mb-3">
+                              <p className="text-themed text-sm leading-relaxed line-clamp-2">
+                                {video.caption || <span className="text-themed-dim italic">No caption</span>}
+                              </p>
+                              {video.posts.length > 1 && (
+                                <Badge variant="default">
+                                  <Link2 className="w-3 h-3 mr-1" />
+                                  Matched
+                                </Badge>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-4 flex-wrap">
+                              {igPost && (
+                                <div className="flex items-center gap-1 text-xs text-themed-muted">
+                                  <Instagram className="w-3.5 h-3.5 text-blue-400" />
+                                  <span>@{igPost.username}</span>
+                                  <span className="text-themed-dim ml-1 flex items-center gap-0.5">
+                                    <Eye className="w-3 h-3" />{formatCount(igPost.viewCount)}
+                                  </span>
+                                </div>
+                              )}
+                              {ttPost && (
+                                <div className="flex items-center gap-1 text-xs text-themed-muted">
+                                  <TikTokIcon className="w-3 h-3 text-themed-muted" />
+                                  <span>@{ttPost.username}</span>
+                                  <span className="text-themed-dim ml-1 flex items-center gap-0.5">
+                                    <Eye className="w-3 h-3" />{formatCount(ttPost.viewCount)}
+                                  </span>
+                                </div>
+                              )}
+                              {video.totalViews > 0 && (
+                                <div className="flex items-center gap-1 text-xs text-emerald-400/80 ml-auto">
+                                  <TrendingUp className="w-3.5 h-3.5" />
+                                  <span>{formatCount(video.totalViews)} total views</span>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </motion.div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Page selector */}
+              {campaignVideos.length > 5 && (
+                <div className="flex items-center justify-center gap-2 mt-4">
+                  <button
+                    onClick={() => setVideosPage((p) => Math.max(1, p - 1))}
+                    disabled={videosPage === 1}
+                    className="px-2.5 py-1 text-xs rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                  >
+                    Prev
+                  </button>
+                  {Array.from({ length: Math.ceil(campaignVideos.length / 5) }, (_, i) => (
+                    <button
+                      key={i + 1}
+                      onClick={() => setVideosPage(i + 1)}
+                      className={`w-7 h-7 text-xs rounded-lg border transition-colors ${
+                        videosPage === i + 1
+                          ? "border-blue-500 bg-blue-500/20 text-blue-400 font-medium"
+                          : "border-themed text-themed-muted hover:text-themed"
+                      }`}
+                    >
+                      {i + 1}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => setVideosPage((p) => Math.min(Math.ceil(campaignVideos.length / 5), p + 1))}
+                    disabled={videosPage === Math.ceil(campaignVideos.length / 5)}
+                    className="px-2.5 py-1 text-xs rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Reschedule modal */}
+      {reschedulePostId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setReschedulePostId(null)}>
+          <div className="bg-white dark:bg-neutral-900 rounded-2xl p-6 w-full max-w-sm shadow-xl border border-themed" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-bold text-themed mb-4 flex items-center gap-2">
+              <CalendarClock className="w-5 h-5 text-amber-400" />
+              Reschedule Post
+            </h3>
+            <label className="block text-sm text-themed-muted mb-2">New date &amp; time</label>
+            <DateTimePicker
+              value={rescheduleDate}
+              onChange={(v) => setRescheduleDate(v)}
+              min={dayjs().format("YYYY-MM-DDTHH:mm")}
+              className="w-full mb-4"
+            />
+            <div className="flex gap-3 justify-end">
+              <button
+                onClick={() => setReschedulePostId(null)}
+                className="px-4 py-2 text-sm text-themed-muted hover:text-themed transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleReschedule}
+                disabled={rescheduling || !rescheduleDate}
+                className="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded-lg disabled:opacity-50 transition-colors flex items-center gap-2"
+              >
+                {rescheduling && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Reschedule
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {linkingAccountId && (
+        <LinkCookiesModal
+          accountId={linkingAccountId}
+          platform={campaign.connectedAccounts.find((a) => a.id === linkingAccountId)?.platform ?? "INSTAGRAM"}
+          onClose={() => setLinkingAccountId(null)}
+          onSuccess={() => {
+            setLinkingAccountId(null);
+            fetchCampaign();
+          }}
+        />
+      )}
+    </div>
+  );
+}

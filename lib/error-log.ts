@@ -1,0 +1,120 @@
+/**
+ * Client-side error log buffer.
+ * Captures console.error, unhandled errors/rejections, and failed fetch responses
+ * so they can be attached to debug reports.
+ *
+ * Call `initErrorCapture()` once at app startup.
+ * Call `getErrorLogs()` to retrieve the buffered log entries.
+ * Call `clearErrorLogs()` after a report is submitted.
+ */
+
+export interface ErrorLogEntry {
+  timestamp: string;
+  type: "console" | "error" | "rejection" | "fetch";
+  message: string;
+  stack?: string;
+  url?: string;
+  status?: number;
+}
+
+const MAX_ENTRIES = 50;
+const logs: ErrorLogEntry[] = [];
+
+function push(entry: ErrorLogEntry) {
+  logs.push(entry);
+  if (logs.length > MAX_ENTRIES) logs.shift();
+}
+
+let initialized = false;
+
+export function initErrorCapture() {
+  if (typeof window === "undefined" || initialized) return;
+  initialized = true;
+
+  // ── Capture console.error ────────────────────────────────
+  const origConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    origConsoleError.apply(console, args);
+    const message = args
+      .map((a) => {
+        if (a instanceof Error) return `${a.message}\n${a.stack ?? ""}`;
+        if (typeof a === "string") return a;
+        try { return JSON.stringify(a); } catch { return String(a); }
+      })
+      .join(" ");
+    push({ timestamp: new Date().toISOString(), type: "console", message });
+  };
+
+  // ── Capture unhandled errors ─────────────────────────────
+  window.addEventListener("error", (event) => {
+    push({
+      timestamp: new Date().toISOString(),
+      type: "error",
+      message: event.message || String(event.error),
+      stack: event.error?.stack,
+      url: event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : undefined,
+    });
+  });
+
+  // ── Capture unhandled promise rejections ──────────────────
+  window.addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason;
+    const message = reason instanceof Error
+      ? reason.message
+      : typeof reason === "string" ? reason : JSON.stringify(reason);
+    push({
+      timestamp: new Date().toISOString(),
+      type: "rejection",
+      message,
+      stack: reason instanceof Error ? reason.stack : undefined,
+    });
+  });
+
+  // ── Intercept fetch to log failed calls ─────────────────
+  const origFetch = window.fetch;
+  window.fetch = async (...args: Parameters<typeof origFetch>) => {
+    const url = typeof args[0] === "string" ? args[0] : args[0] instanceof Request ? args[0].url : "";
+
+    let response: Response;
+    try {
+      response = await origFetch(...args);
+    } catch (err) {
+      // Network error (CORS, DNS failure, connection refused, etc.)
+      push({
+        timestamp: new Date().toISOString(),
+        type: "fetch",
+        message: `Network error: ${err instanceof Error ? err.message : String(err)}`,
+        url,
+        stack: err instanceof Error ? err.stack : undefined,
+      });
+      throw err;
+    }
+
+    if (!response.ok) {
+      let body = "";
+      try {
+        body = await response.clone().text();
+        if (body.length > 500) body = body.slice(0, 500) + "...";
+      } catch { /* ignore */ }
+
+      push({
+        timestamp: new Date().toISOString(),
+        type: "fetch",
+        message: `${response.status} ${response.statusText} — ${url}`,
+        url,
+        status: response.status,
+        stack: body,
+      });
+    }
+
+    return response;
+  };
+}
+
+export function getErrorLogs(): ErrorLogEntry[] {
+  return [...logs];
+}
+
+export function clearErrorLogs() {
+  logs.length = 0;
+}

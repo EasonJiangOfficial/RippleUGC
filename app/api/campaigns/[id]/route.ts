@@ -1,0 +1,169 @@
+/**
+ * GET    /api/campaigns/[id] — get a single campaign with full account + post details
+ * PATCH  /api/campaigns/[id] — rename / recolor a campaign
+ * DELETE /api/campaigns/[id] — delete a campaign (accounts become unassigned)
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import dayjs from "dayjs";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { createSignedDownloadUrl } from "@/lib/storage";
+
+const viewBonusTierSchema = z.object({
+  views: z.number().int().nonnegative(),
+  bonus: z.number().nonnegative(),
+});
+
+const patchSchema = z.object({
+  name: z.string().min(1).max(80).optional(),
+  description: z.string().max(500).optional(),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .optional(),
+  paymentPerVideo: z.number().nonnegative().nullable().optional(),
+  viewBonuses: z.array(viewBonusTierSchema).optional(),
+  dailyVideos: z.number().int().min(1).optional(),
+  defaultHashtags: z.string().max(2200).nullable().optional().refine(
+    (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,
+    { message: "Maximum 5 hashtags allowed" }
+  ),
+});
+
+type Params = { params: Promise<{ id: string }> };
+
+export async function GET(_req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id } = await params;
+
+  const campaign = await prisma.campaign.findFirst({
+    where: { id, userId: userId! },
+    include: {
+      connectedAccounts: {
+        select: {
+          id: true,
+          platform: true,
+          username: true,
+          platformUserId: true,
+          tokenExpiresAt: true,
+          cookieLinkedAt: true,
+          cookieExpiresAt: true,
+          createdAt: true,
+        },
+      },
+      scheduledPosts: {
+        orderBy: { scheduledAt: "desc" },
+        take: 20,
+        include: {
+          video: { select: { id: true, filename: true, storagePath: true } },
+          targets: {
+            include: {
+              connectedAccount: { select: { platform: true, username: true } },
+            },
+          },
+        },
+      },
+      _count: { select: { scheduledPosts: true, connectedAccounts: true } },
+    },
+  });
+
+  if (!campaign) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Generate presigned video URLs for thumbnails (non-fatal — page loads even if Storage is down)
+  const postsWithThumbnails = await Promise.all(
+    campaign.scheduledPosts.map(async (post) => {
+      let thumbnailUrl: string | null = null;
+      if (post.video?.storagePath) {
+        try {
+          thumbnailUrl = await createSignedDownloadUrl(post.video.storagePath);
+        } catch {
+          // Storage not configured or file missing — skip thumbnail
+        }
+      }
+      return {
+        ...post,
+        video: post.video
+          ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
+          : post.video,
+      };
+    })
+  );
+
+  // Compute cookie status fields for connected accounts
+  const enrichedCampaign = {
+    ...campaign,
+    scheduledPosts: postsWithThumbnails,
+    connectedAccounts: campaign.connectedAccounts.map((a) => ({
+      ...a,
+      // TikTok access tokens expire every 24h but auto-refresh via refresh token — don't mark as expired
+      tokenExpired: a.platform.toUpperCase() === "TIKTOK"
+        ? false
+        : a.tokenExpiresAt
+          ? dayjs(a.tokenExpiresAt).isBefore(dayjs())
+          : false,
+      cookieLinked: !!a.cookieLinkedAt,
+      cookieExpired: a.cookieExpiresAt
+        ? dayjs(a.cookieExpiresAt).isBefore(dayjs())
+        : false,
+      cookieExpiresInDays: a.cookieExpiresAt
+        ? dayjs(a.cookieExpiresAt).diff(dayjs(), "day")
+        : null,
+    })),
+  };
+
+  return NextResponse.json(enrichedCampaign);
+}
+
+export async function PATCH(req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id } = await params;
+
+  const campaign = await prisma.campaign.findFirst({
+    where: { id, userId: userId! },
+  });
+  if (!campaign) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  const body = await req.json();
+  const parsed = patchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 }
+    );
+  }
+
+  const updated = await prisma.campaign.update({
+    where: { id },
+    data: parsed.data,
+    include: { connectedAccounts: true },
+  });
+
+  return NextResponse.json(updated);
+}
+
+export async function DELETE(_req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id } = await params;
+
+  const campaign = await prisma.campaign.findFirst({
+    where: { id, userId: userId! },
+  });
+  if (!campaign) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Accounts become unassigned (campaignId → null) via schema's onDelete: SetNull
+  await prisma.campaign.delete({ where: { id } });
+  return NextResponse.json({ success: true });
+}

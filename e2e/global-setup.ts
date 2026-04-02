@@ -1,0 +1,73 @@
+/**
+ * Playwright global setup — runs once before all tests.
+ * Seeds a verified test user so login-dependent tests work.
+ */
+
+import dotenv from "dotenv";
+import path from "path";
+
+// Load .env.local so DATABASE_URL is available
+dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
+
+import { PrismaClient } from "@prisma/client";
+import bcrypt from "bcryptjs";
+
+const TEST_EMAIL = process.env.TEST_USER_EMAIL || "e2e-test@example.com";
+const TEST_PASSWORD = process.env.TEST_USER_PASSWORD || "TestPassword123!";
+const TEST_NAME = process.env.TEST_USER_NAME || "E2E Test User";
+
+async function globalSetup() {
+  const prisma = new PrismaClient();
+
+  try {
+    const passwordHash = await bcrypt.hash(TEST_PASSWORD, 12);
+
+    const user = await prisma.user.upsert({
+      where: { email: TEST_EMAIL },
+      update: {
+        passwordHash,
+        name: TEST_NAME,
+        emailVerified: true,
+        verificationCode: null,
+        verificationExpiry: null,
+        plan: "PRO", // PRO so plan limits don't block E2E tests
+      },
+      create: {
+        email: TEST_EMAIL,
+        passwordHash,
+        name: TEST_NAME,
+        role: "CREATOR",
+        plan: "PRO",
+        emailVerified: true,
+        verificationCode: null,
+        verificationExpiry: null,
+      },
+    });
+
+    // Ensure at least one campaign exists so the app doesn't redirect to /onboarding
+    const existingCampaign = await prisma.campaign.findFirst({
+      where: { userId: user.id },
+    });
+    if (!existingCampaign) {
+      await prisma.campaign.create({
+        data: {
+          userId: user.id,
+          name: "E2E Test Campaign",
+          color: "#2563eb",
+          dailyVideos: 3,
+          paymentPerVideo: 25,
+        },
+      });
+      console.log("✅ Seeded test campaign");
+    }
+
+    console.log(`\n✅ Test user ready: ${user.email}\n`);
+  } catch (err) {
+    console.error("❌ Failed to seed test user:", err);
+    throw err;
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+export default globalSetup;

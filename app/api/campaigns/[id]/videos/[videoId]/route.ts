@@ -1,0 +1,169 @@
+/**
+ * GET /api/campaigns/[id]/videos/[videoId]
+ *
+ * Returns detail for a single posted video (either a UnifiedVideo group or
+ * a standalone PlatformPost). Includes per-platform metrics breakdown.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+
+type Params = { params: Promise<{ id: string; videoId: string }> };
+
+function buildPostDetail(p: {
+  id: string;
+  platform: string;
+  platformPostId: string;
+  caption: string | null;
+  mediaUrl: string | null;
+  mediaType: string | null;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: Date;
+  connectedAccount: { username: string; platform: string };
+}) {
+  return {
+    id: p.id,
+    platform: p.platform,
+    platformPostId: p.platformPostId,
+    caption: p.caption,
+    mediaUrl: p.mediaUrl,
+    mediaType: p.mediaType,
+    viewCount: p.viewCount,
+    likeCount: p.likeCount,
+    commentCount: p.commentCount,
+    postedAt: p.postedAt,
+    username: p.connectedAccount.username,
+  };
+}
+
+const postSelect = {
+  id: true,
+  platform: true,
+  platformPostId: true,
+  caption: true,
+  mediaUrl: true,
+  mediaType: true,
+  viewCount: true,
+  likeCount: true,
+  commentCount: true,
+  postedAt: true,
+  connectedAccount: { select: { username: true, platform: true } },
+} as const;
+
+export async function GET(_req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id: campaignId, videoId } = await params;
+
+  // Verify campaign ownership
+  const campaign = await prisma.campaign.findFirst({
+    where: { id: campaignId, userId: userId! },
+    select: { id: true, name: true, color: true, connectedAccounts: { select: { id: true } } },
+  });
+
+  if (!campaign) {
+    return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+  }
+
+  const accountIds = campaign.connectedAccounts.map((a) => a.id);
+
+  // Try as UnifiedVideo first (grouped match)
+  const unified = await prisma.unifiedVideo.findFirst({
+    where: { id: videoId, userId: userId! },
+    select: {
+      id: true,
+      label: true,
+      links: {
+        select: {
+          platformPost: { select: postSelect },
+        },
+      },
+    },
+  });
+
+  if (unified) {
+    const posts = unified.links
+      .map((l) => l.platformPost)
+      .map(buildPostDetail);
+
+    return NextResponse.json({
+      id: unified.id,
+      type: "unified",
+      label: unified.label,
+      posts,
+      totalViews: posts.reduce((s, p) => s + p.viewCount, 0),
+      totalLikes: posts.reduce((s, p) => s + p.likeCount, 0),
+      totalComments: posts.reduce((s, p) => s + p.commentCount, 0),
+      caption: posts.find((p) => p.caption)?.caption ?? null,
+      mediaUrl: posts.find((p) => p.mediaUrl)?.mediaUrl ?? null,
+      postedAt: posts[0]?.postedAt ?? null,
+      campaign: { id: campaign.id, name: campaign.name, color: campaign.color },
+    });
+  }
+
+  // Try as standalone PlatformPost
+  const post = await prisma.platformPost.findFirst({
+    where: { id: videoId, connectedAccountId: { in: accountIds } },
+    select: postSelect,
+  });
+
+  if (post) {
+    const detail = buildPostDetail(post);
+
+    return NextResponse.json({
+      id: post.id,
+      type: "standalone",
+      label: null,
+      posts: [detail],
+      totalViews: detail.viewCount,
+      totalLikes: detail.likeCount,
+      totalComments: detail.commentCount,
+      caption: detail.caption,
+      mediaUrl: detail.mediaUrl,
+      postedAt: detail.postedAt,
+      campaign: { id: campaign.id, name: campaign.name, color: campaign.color },
+    });
+  }
+
+  // Try as PublicCreatorVideo (inspiration video)
+  const inspirationVideo = await prisma.publicCreatorVideo.findFirst({
+    where: { id: videoId },
+    include: { creator: true },
+  });
+
+  if (inspirationVideo) {
+    const inspPost = {
+      id: inspirationVideo.id,
+      platform: inspirationVideo.creator.platform,
+      platformPostId: inspirationVideo.platformVideoId,
+      caption: inspirationVideo.caption,
+      mediaUrl: inspirationVideo.thumbnailUrl,
+      mediaType: "VIDEO",
+      viewCount: inspirationVideo.viewCount,
+      likeCount: inspirationVideo.likeCount,
+      commentCount: inspirationVideo.commentCount,
+      postedAt: inspirationVideo.postedAt,
+      username: inspirationVideo.creator.username,
+    };
+
+    return NextResponse.json({
+      id: inspirationVideo.id,
+      type: "inspiration",
+      label: null,
+      posts: [inspPost],
+      totalViews: inspPost.viewCount,
+      totalLikes: inspPost.likeCount,
+      totalComments: inspPost.commentCount,
+      caption: inspPost.caption,
+      mediaUrl: inspPost.mediaUrl,
+      postedAt: inspPost.postedAt,
+      postUrl: inspirationVideo.postUrl,
+      campaign: { id: campaign.id, name: campaign.name, color: campaign.color },
+    });
+  }
+
+  return NextResponse.json({ error: "Video not found" }, { status: 404 });
+}

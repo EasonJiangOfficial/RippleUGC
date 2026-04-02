@@ -1,0 +1,460 @@
+/**
+ * GET    /api/posts/[id] — get a single post with full details, platform metrics & revenue
+ * PATCH  /api/posts/[id] — update description/scheduledAt/videoId (only if SCHEDULED)
+ * DELETE /api/posts/[id] — cancel a scheduled post
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { postQueue, engagementQueue } from "@/lib/queue";
+import { createSignedDownloadUrl, deleteStorageObject } from "@/lib/storage";
+
+const patchSchema = z.object({
+  description: z.string().min(1).max(2200).optional(),
+  scheduledAt: z.string().datetime().optional(),
+  videoId: z.string().optional(),
+});
+
+type Params = { params: Promise<{ id: string }> };
+
+// ─── Revenue calculation ──────────────────────────────────────────────────────
+
+interface ViewBonus {
+  readonly views: number;
+  readonly bonus: number;
+}
+
+function calcRevenue(
+  totalViews: number,
+  paymentPerVideo: number | null,
+  viewBonuses: ViewBonus[] | null
+): { readonly base: number; readonly bonus: number; readonly total: number } {
+  const base = paymentPerVideo ?? 0;
+  let bonus = 0;
+  if (viewBonuses && viewBonuses.length > 0) {
+    // viewBonuses sorted by views asc — pick the highest tier the post qualifies for
+    for (const vb of viewBonuses) {
+      if (totalViews >= vb.views) bonus = vb.bonus;
+    }
+  }
+  return { base, bonus, total: base + bonus };
+}
+
+// ─── GET ──────────────────────────────────────────────────────────────────────
+
+export async function GET(_req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id } = await params;
+
+  const post = await prisma.scheduledPost.findFirst({
+    where: { id, userId: userId! },
+    include: {
+      video: true,
+      campaign: {
+        select: {
+          id: true,
+          name: true,
+          color: true,
+          paymentPerVideo: true,
+          viewBonuses: true,
+        },
+      },
+      targets: {
+        include: { connectedAccount: true },
+      },
+      logs: { orderBy: { createdAt: "desc" } },
+    },
+  });
+
+  if (!post) {
+    // Fall back to PlatformPost or UnifiedVideo (for synced videos from finances)
+    return handlePlatformPostFallback(id, userId!);
+  }
+
+  // Fetch PlatformPost metrics for each published target
+  const platformPostIds = post.targets
+    .map((t) => t.platformPostId)
+    .filter((id): id is string => !!id);
+
+  const platformPosts = platformPostIds.length > 0
+    ? await prisma.platformPost.findMany({
+        where: { platformPostId: { in: platformPostIds } },
+        select: {
+          platformPostId: true,
+          viewCount: true,
+          likeCount: true,
+          commentCount: true,
+          mediaUrl: true,
+        },
+      })
+    : [];
+
+  const metricsMap = new Map(platformPosts.map((pp) => [pp.platformPostId, pp]));
+
+  // Build enriched targets with metrics
+  const enrichedTargets = post.targets.map((t) => {
+    const metrics = t.platformPostId ? metricsMap.get(t.platformPostId) : null;
+    return {
+      ...t,
+      metrics: metrics
+        ? {
+            viewCount: metrics.viewCount,
+            likeCount: metrics.likeCount,
+            commentCount: metrics.commentCount,
+            mediaUrl: metrics.mediaUrl,
+          }
+        : null,
+    };
+  });
+
+  // Compute total views across all targets
+  const totalViews = enrichedTargets.reduce(
+    (sum, t) => sum + (t.metrics?.viewCount ?? t.viewCount ?? 0),
+    0
+  );
+
+  // Revenue calculation from campaign pay details
+  const revenue = post.campaign
+    ? calcRevenue(
+        totalViews,
+        post.campaign.paymentPerVideo,
+        post.campaign.viewBonuses as ViewBonus[] | null
+      )
+    : null;
+
+  // Generate presigned video URL for preview
+  let videoUrl: string | null = null;
+  if (post.video) {
+    try {
+      videoUrl = await createSignedDownloadUrl(post.video.storagePath);
+    } catch {
+      // Non-critical — video preview just won't load
+    }
+  }
+
+  // Convert BigInt fields before JSON serialization
+  const safeVideo = post.video
+    ? { ...post.video, sizeBytes: post.video.sizeBytes.toString() }
+    : null;
+
+  return NextResponse.json({
+    ...post,
+    video: safeVideo,
+    targets: enrichedTargets,
+    totalViews,
+    revenue,
+    videoUrl,
+  });
+}
+
+// ─── Fallback: PlatformPost / UnifiedVideo ───────────────────────────────────
+
+async function handlePlatformPostFallback(id: string, userId: string) {
+  // Try as UnifiedVideo (cross-platform matched group)
+  const unified = await prisma.unifiedVideo.findFirst({
+    where: { id, userId },
+    select: {
+      id: true,
+      label: true,
+      links: {
+        select: {
+          platformPost: {
+            select: {
+              id: true,
+              platform: true,
+              platformPostId: true,
+              caption: true,
+              mediaUrl: true,
+              viewCount: true,
+              likeCount: true,
+              commentCount: true,
+              postedAt: true,
+              connectedAccount: {
+                select: {
+                  id: true,
+                  platform: true,
+                  username: true,
+                  campaign: {
+                    select: {
+                      id: true,
+                      name: true,
+                      color: true,
+                      paymentPerVideo: true,
+                      viewBonuses: true,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (unified && unified.links.length > 0) {
+    const posts = unified.links.map((l) => l.platformPost);
+    const firstPost = posts[0];
+    const campaign = firstPost.connectedAccount.campaign;
+
+    const targets = posts.map((p) => ({
+      id: p.id,
+      platformPostId: p.platformPostId,
+      status: "PUBLISHED",
+      publishedAt: p.postedAt.toISOString(),
+      viewCount: p.viewCount,
+      connectedAccount: {
+        platform: p.connectedAccount.platform,
+        username: p.connectedAccount.username,
+      },
+      metrics: {
+        viewCount: p.viewCount,
+        likeCount: p.likeCount,
+        commentCount: p.commentCount,
+        mediaUrl: p.mediaUrl,
+      },
+    }));
+
+    const totalViews = posts.reduce((s, p) => s + p.viewCount, 0);
+    const revenue = campaign
+      ? calcRevenue(totalViews, campaign.paymentPerVideo, campaign.viewBonuses as ViewBonus[] | null)
+      : null;
+
+    return NextResponse.json({
+      id: unified.id,
+      description: firstPost.caption,
+      hashtags: null,
+      firstComment: null,
+      status: "PUBLISHED",
+      scheduledAt: firstPost.postedAt.toISOString(),
+      createdAt: firstPost.postedAt.toISOString(),
+      video: null,
+      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: campaign.paymentPerVideo, viewBonuses: campaign.viewBonuses } : null,
+      targets,
+      logs: [],
+      totalViews,
+      revenue,
+      videoUrl: null,
+      _type: "synced",
+    });
+  }
+
+  // Try as standalone PlatformPost
+  const platformPost = await prisma.platformPost.findFirst({
+    where: { id },
+    select: {
+      id: true,
+      platform: true,
+      platformPostId: true,
+      caption: true,
+      mediaUrl: true,
+      viewCount: true,
+      likeCount: true,
+      commentCount: true,
+      postedAt: true,
+      connectedAccount: {
+        select: {
+          id: true,
+          platform: true,
+          username: true,
+          userId: true,
+          campaign: {
+            select: {
+              id: true,
+              name: true,
+              color: true,
+              paymentPerVideo: true,
+              viewBonuses: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (platformPost && platformPost.connectedAccount.userId === userId) {
+    const campaign = platformPost.connectedAccount.campaign;
+
+    const targets = [{
+      id: platformPost.id,
+      platformPostId: platformPost.platformPostId,
+      status: "PUBLISHED",
+      publishedAt: platformPost.postedAt.toISOString(),
+      viewCount: platformPost.viewCount,
+      connectedAccount: {
+        platform: platformPost.connectedAccount.platform,
+        username: platformPost.connectedAccount.username,
+      },
+      metrics: {
+        viewCount: platformPost.viewCount,
+        likeCount: platformPost.likeCount,
+        commentCount: platformPost.commentCount,
+        mediaUrl: platformPost.mediaUrl,
+      },
+    }];
+
+    const revenue = campaign
+      ? calcRevenue(platformPost.viewCount, campaign.paymentPerVideo, campaign.viewBonuses as ViewBonus[] | null)
+      : null;
+
+    return NextResponse.json({
+      id: platformPost.id,
+      description: platformPost.caption,
+      hashtags: null,
+      firstComment: null,
+      status: "PUBLISHED",
+      scheduledAt: platformPost.postedAt.toISOString(),
+      createdAt: platformPost.postedAt.toISOString(),
+      video: null,
+      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: campaign.paymentPerVideo, viewBonuses: campaign.viewBonuses } : null,
+      targets,
+      logs: [],
+      totalViews: platformPost.viewCount,
+      revenue,
+      videoUrl: null,
+      _type: "synced",
+    });
+  }
+
+  return NextResponse.json({ error: "Not found" }, { status: 404 });
+}
+
+// ─── PATCH ────────────────────────────────────────────────────────────────────
+
+export async function PATCH(req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id } = await params;
+  const post = await prisma.scheduledPost.findFirst({
+    where: { id, userId: userId! },
+  });
+  if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  const isReschedule = post.status === "FAILED";
+  if (post.status !== "SCHEDULED" && !isReschedule) {
+    return NextResponse.json(
+      { error: "Only SCHEDULED or FAILED posts can be edited" },
+      { status: 409 }
+    );
+  }
+
+  const body = await req.json();
+  const parsed = patchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 }
+    );
+  }
+
+  const { description, scheduledAt, videoId } = parsed.data;
+  const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
+
+  if (newDate && newDate <= new Date()) {
+    return NextResponse.json(
+      { error: "scheduledAt must be in the future" },
+      { status: 400 }
+    );
+  }
+
+  // Rescheduling a failed post requires a new date
+  if (isReschedule && !newDate) {
+    return NextResponse.json(
+      { error: "A new scheduledAt is required when rescheduling a failed post" },
+      { status: 400 }
+    );
+  }
+
+  // Validate video ownership if replacing
+  if (videoId) {
+    const video = await prisma.video.findFirst({
+      where: { id: videoId, userId: userId! },
+    });
+    if (!video) {
+      return NextResponse.json({ error: "Video not found" }, { status: 404 });
+    }
+  }
+
+  const updated = await prisma.scheduledPost.update({
+    where: { id },
+    data: {
+      ...(description ? { description } : {}),
+      ...(newDate ? { scheduledAt: newDate } : {}),
+      ...(videoId ? { videoId } : {}),
+      // Reset status to SCHEDULED when rescheduling a failed post
+      ...(isReschedule ? { status: "SCHEDULED" } : {}),
+    },
+  });
+
+  // Reset failed targets back to SCHEDULED when rescheduling
+  if (isReschedule) {
+    await prisma.postTarget.updateMany({
+      where: { scheduledPostId: id, status: "FAILED" },
+      data: { status: "SCHEDULED" },
+    });
+  }
+
+  // If the time changed, (re)schedule the BullMQ job
+  if (newDate) {
+    const job = await postQueue.getJob(`post-${id}`);
+    if (job) await job.remove();
+
+    const delayMs = Math.max(0, newDate.getTime() - Date.now());
+    await postQueue.add(
+      "publish-post",
+      { scheduledPostId: id },
+      { delay: delayMs, jobId: `post-${id}` }
+    );
+  }
+
+  return NextResponse.json(updated);
+}
+
+// ─── DELETE ───────────────────────────────────────────────────────────────────
+
+export async function DELETE(_req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id } = await params;
+  const post = await prisma.scheduledPost.findFirst({
+    where: { id, userId: userId! },
+    include: {
+      video: { select: { id: true, storagePath: true } },
+      engagementSessions: { select: { id: true } },
+    },
+  });
+  if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
+
+  // Remove queued publish job
+  const publishJob = await postQueue.getJob(`post-${id}`);
+  if (publishJob) await publishJob.remove();
+
+  // Remove queued engagement jobs
+  for (const session of post.engagementSessions) {
+    const preJob = await engagementQueue.getJob(`engagement-pre-${session.id}`);
+    if (preJob) await preJob.remove();
+    const postJob = await engagementQueue.getJob(`engagement-post-${session.id}`);
+    if (postJob) await postJob.remove();
+  }
+
+  // Delete the post first — cascades to targets, logs, approval records
+  await prisma.scheduledPost.delete({ where: { id } });
+
+  // Then delete the video from storage and database
+  if (post.video) {
+    try {
+      await deleteStorageObject(post.video.storagePath);
+    } catch (err) {
+      console.error(`[posts] Failed to delete storage object ${post.video.storagePath}:`, err);
+    }
+    await prisma.video.delete({ where: { id: post.video.id } }).catch(() => {
+      // Video may already be gone if cascade fired
+    });
+  }
+
+  return NextResponse.json({ success: true });
+}

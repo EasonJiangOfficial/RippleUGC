@@ -1,0 +1,434 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Sparkles,
+  Plus,
+  Trash2,
+  ChevronDown,
+  ChevronUp,
+  Instagram,
+  Loader2,
+  AlertCircle,
+  Clock,
+} from "lucide-react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Badge } from "@/components/ui/Badge";
+import { InspirationCard } from "./InspirationCard";
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+
+dayjs.extend(relativeTime);
+
+// TikTok icon
+function TikTokIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
+      <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.5a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3.15 15a6.34 6.34 0 0 0 6.34 6.34 6.34 6.34 0 0 0 6.34-6.34V8.6a8.21 8.21 0 0 0 4.76 1.52v-3.4a4.85 4.85 0 0 1-1-.03z" />
+    </svg>
+  );
+}
+
+interface InspirationVideo {
+  id: string;
+  platformVideoId: string;
+  caption: string | null;
+  thumbnailUrl: string | null;
+  postUrl: string;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: string;
+  transcript: string | null;
+}
+
+interface InspirationSourceData {
+  id: string;
+  platform: "INSTAGRAM" | "TIKTOK";
+  username: string;
+  lastScrapedAt: string | null;
+  scrapeError: string | null;
+  videos: InspirationVideo[];
+}
+
+interface InspirationSectionProps {
+  campaignId: string;
+}
+
+export function InspirationSection({ campaignId }: InspirationSectionProps) {
+  const [expanded, setExpanded] = useState(true);
+  const [sources, setSources] = useState<InspirationSourceData[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Add source form
+  const [newUsername, setNewUsername] = useState("");
+  const [newPlatform, setNewPlatform] = useState<"INSTAGRAM" | "TIKTOK">("INSTAGRAM");
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+
+  // Scraping state (only used for initial scrape on add)
+  const [scrapingSourceId, setScrapingSourceId] = useState<string | null>(null);
+  const [deletingSourceId, setDeletingSourceId] = useState<string | null>(null);
+
+  // Filter, sort & pagination
+  const [filterCreator, setFilterCreator] = useState<string>("all");
+  const [sortBy, setSortBy] = useState<"recent" | "views">("recent");
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 10;
+
+  const fetchSources = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/campaigns/${campaignId}/inspiration`);
+      if (!res.ok) throw new Error("Failed to load inspiration sources");
+      const data = await res.json();
+      setSources(data.sources);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [campaignId]);
+
+  useEffect(() => {
+    fetchSources();
+  }, [fetchSources]);
+
+  const handleAddSource = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUsername.trim()) return;
+
+    setAdding(true);
+    setAddError(null);
+
+    try {
+      const res = await fetch(`/api/campaigns/${campaignId}/inspiration`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: newUsername.trim(), platform: newPlatform }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAddError(typeof data.error === "string" ? data.error : "Failed to add source");
+        return;
+      }
+      setNewUsername("");
+      // Re-fetch all sources from server to ensure consistency
+      // (avoids race conditions with stale local state)
+      await fetchSources();
+    } catch {
+      setAddError("Network error");
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const handleDeleteSource = async (sourceId: string) => {
+    setDeletingSourceId(sourceId);
+    try {
+      const res = await fetch(
+        `/api/campaigns/${campaignId}/inspiration/${sourceId}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        setSources((prev) => prev.filter((s) => s.id !== sourceId));
+      }
+    } finally {
+      setDeletingSourceId(null);
+    }
+  };
+
+  const allVideos = sources.flatMap((s) =>
+    s.videos.map((v) => ({ ...v, platform: s.platform, username: s.username }))
+  );
+
+  // Filter by creator
+  const filteredVideos =
+    filterCreator === "all"
+      ? allVideos
+      : allVideos.filter((v) => v.username === filterCreator);
+
+  // Sort
+  if (sortBy === "views") {
+    filteredVideos.sort((a, b) => b.viewCount - a.viewCount);
+  } else {
+    filteredVideos.sort(
+      (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime()
+    );
+  }
+
+  // Find most recent scrape time across all sources
+  const lastUpdated = sources
+    .map((s) => s.lastScrapedAt)
+    .filter(Boolean)
+    .sort()
+    .pop();
+
+  return (
+    <GlassCard className="!p-0 overflow-hidden">
+      {/* Header */}
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="w-full flex items-center justify-between p-5 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+      >
+        <div className="flex items-center gap-2">
+          <Sparkles className="w-5 h-5 text-amber-400" />
+          <h3 className="text-lg font-semibold text-themed">Video Inspiration</h3>
+          {sources.length > 0 && (
+            <Badge variant="default" className="ml-2">
+              {allVideos.length} videos
+            </Badge>
+          )}
+        </div>
+        {expanded ? (
+          <ChevronUp className="w-5 h-5 text-themed/50" />
+        ) : (
+          <ChevronDown className="w-5 h-5 text-themed/50" />
+        )}
+      </button>
+
+      <AnimatePresence>
+        {expanded && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="overflow-hidden"
+          >
+            <div className="px-5 pb-5 space-y-4">
+              {/* Error banner */}
+              {error && (
+                <div className="flex items-center gap-2 bg-red-500/10 text-red-400 rounded-lg px-3 py-2 text-sm">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  {error}
+                </div>
+              )}
+
+              {/* Add Source Form */}
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddSource(e as unknown as React.FormEvent);
+                    }
+                  }}
+                  placeholder="Enter username (e.g. @brandname)"
+                  className="flex-1 bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                />
+                <select
+                  value={newPlatform}
+                  onChange={(e) =>
+                    setNewPlatform(e.target.value as "INSTAGRAM" | "TIKTOK")
+                  }
+                  className="bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                >
+                  <option value="INSTAGRAM">Instagram</option>
+                  <option value="TIKTOK">TikTok</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleAddSource}
+                  disabled={adding || !newUsername.trim()}
+                  className="flex items-center gap-1 bg-blue-700 hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed text-white px-3 py-2 rounded-lg text-sm font-medium transition-colors"
+                >
+                  {adding ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Plus className="w-4 h-4" />
+                  )}
+                  Add
+                </button>
+              </div>
+              {addError && (
+                <p className="text-xs text-red-400">{addError}</p>
+              )}
+
+              {/* Sources list */}
+              {sources.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs text-themed/50 font-medium uppercase tracking-wider">
+                      Tracked Accounts
+                    </p>
+                    {lastUpdated && (
+                      <span className="flex items-center gap-1 text-[10px] text-themed/40">
+                        <Clock className="w-3 h-3" />
+                        Updated {dayjs(lastUpdated).fromNow()}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {sources.map((source) => (
+                      <div
+                        key={source.id}
+                        className="flex items-center gap-2 bg-black/5 dark:bg-white/5 border border-themed rounded-full px-3 py-1.5"
+                      >
+                        {source.platform === "INSTAGRAM" ? (
+                          <Instagram className="w-3.5 h-3.5 text-blue-400" />
+                        ) : (
+                          <TikTokIcon className="w-3.5 h-3.5 text-themed" />
+                        )}
+                        <span className="text-sm text-themed">
+                          @{source.username}
+                        </span>
+                        <span className="text-[10px] text-themed/40">
+                          {source.videos.length} videos
+                        </span>
+                        {scrapingSourceId === source.id && (
+                          <Loader2 className="w-3 h-3 animate-spin text-blue-500" />
+                        )}
+                        {source.scrapeError && scrapingSourceId !== source.id && (
+                          <span title={source.scrapeError}>
+                            <AlertCircle className="w-3 h-3 text-red-400" />
+                          </span>
+                        )}
+                        <button
+                          onClick={() => handleDeleteSource(source.id)}
+                          disabled={deletingSourceId === source.id}
+                          className="text-themed/40 hover:text-red-400 disabled:cursor-not-allowed transition-colors"
+                          title="Remove source"
+                        >
+                          {deletingSourceId === source.id ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3 h-3" />
+                          )}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Filter & Sort Controls */}
+              {allVideos.length > 0 && (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <select
+                    value={filterCreator}
+                    onChange={(e) => { setFilterCreator(e.target.value); setCurrentPage(1); }}
+                    className="bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                  >
+                    <option value="all">All Creators</option>
+                    {sources.map((s) => (
+                      <option key={s.id} value={s.username}>
+                        @{s.username} ({s.videos.length})
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center bg-black/5 dark:bg-white/5 border border-themed rounded-lg overflow-hidden">
+                    <button
+                      onClick={() => setSortBy("recent")}
+                      className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        sortBy === "recent"
+                          ? "bg-blue-600 text-white"
+                          : "text-themed/60 hover:text-themed"
+                      }`}
+                    >
+                      Most Recent
+                    </button>
+                    <button
+                      onClick={() => setSortBy("views")}
+                      className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        sortBy === "views"
+                          ? "bg-blue-600 text-white"
+                          : "text-themed/60 hover:text-themed"
+                      }`}
+                    >
+                      Most Viewed
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Video Grid */}
+              {(() => {
+                const totalPages = Math.max(1, Math.ceil(filteredVideos.length / PAGE_SIZE));
+                const safePage = Math.min(currentPage, totalPages);
+                const paginatedVideos = filteredVideos.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
+                return loading ? (
+                <div className="flex items-center justify-center py-8">
+                  <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
+                </div>
+              ) : filteredVideos.length > 0 ? (
+                <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {paginatedVideos.map((video) => (
+                    <InspirationCard
+                      key={video.id}
+                      id={video.id}
+                      campaignId={campaignId}
+                      thumbnailUrl={video.thumbnailUrl}
+                      platform={video.platform}
+                      viewCount={video.viewCount}
+                      likeCount={video.likeCount}
+                      commentCount={video.commentCount}
+                      postedAt={video.postedAt}
+                      caption={video.caption}
+                      postUrl={video.postUrl}
+                      cachedTranscript={video.transcript}
+                    />
+                  ))}
+                </div>
+                {totalPages > 1 && (
+                  <div className="flex items-center justify-center gap-1.5 pt-2">
+                    <button
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      disabled={safePage <= 1}
+                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                    >
+                      Prev
+                    </button>
+                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+                      <button
+                        key={page}
+                        onClick={() => setCurrentPage(page)}
+                        className={`w-8 h-8 text-xs font-medium rounded-lg transition-colors ${
+                          page === safePage
+                            ? "bg-blue-600 text-white"
+                            : "border border-themed text-themed-muted hover:text-themed"
+                        }`}
+                      >
+                        {page}
+                      </button>
+                    ))}
+                    <button
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      disabled={safePage >= totalPages}
+                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
+                </>
+              ) : allVideos.length > 0 ? (
+                <div className="text-center py-8 text-themed/40 text-sm">
+                  <p>No videos match this filter.</p>
+                </div>
+              ) : sources.length > 0 ? (
+                <div className="text-center py-8 text-themed/40 text-sm">
+                  <Sparkles className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                  <p>Videos will appear after the next daily refresh.</p>
+                </div>
+              ) : (
+                <div className="text-center py-8 text-themed/40 text-sm">
+                  <Sparkles className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                  <p>Add a competitor&apos;s username above to see their video content for inspiration.</p>
+                </div>
+              );
+              })()}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </GlassCard>
+  );
+}

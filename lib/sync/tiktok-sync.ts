@@ -1,0 +1,210 @@
+/**
+ * Sync all TikTok videos for a connected account.
+ *
+ * - Initial sync: fetches all videos via /v2/video/list/
+ * - Refresh: updates view counts for non-frozen posts
+ *
+ * Docs: https://developers.tiktok.com/doc/content-posting-api-reference-get-video-list
+ */
+import axios from "axios";
+import { prisma } from "@/lib/prisma";
+import dayjs from "dayjs";
+
+const TIKTOK_API = "https://open.tiktokapis.com/v2";
+const DEFAULT_VIEW_FREEZE_DAYS = 30;
+
+interface TikTokVideo {
+  id: string;
+  title?: string;
+  cover_image_url?: string;
+  create_time: number; // unix timestamp
+  view_count?: number;
+  like_count?: number;
+  comment_count?: number;
+}
+
+/**
+ * Fetch all videos from a TikTok account (paginated via cursor).
+ */
+async function fetchAllVideos(accessToken: string): Promise<TikTokVideo[]> {
+  const allVideos: TikTokVideo[] = [];
+  let cursor: number | null = null;
+  let hasMore = true;
+
+  while (hasMore) {
+    const body: Record<string, unknown> = { max_count: 20 };
+    if (cursor !== null) body.cursor = cursor;
+
+    const res = await axios.post(`${TIKTOK_API}/video/list/`, body, {
+      params: {
+        fields: "id,title,cover_image_url,create_time,view_count,like_count,comment_count",
+      },
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json; charset=UTF-8",
+      },
+      timeout: 15_000,
+    });
+
+    const data = res.data?.data;
+    const videos: TikTokVideo[] = data?.videos ?? [];
+    allVideos.push(...videos);
+
+    hasMore = data?.has_more ?? false;
+    cursor = data?.cursor ?? null;
+  }
+
+  return allVideos;
+}
+
+/**
+ * Fetch view counts for specific video IDs via the query API.
+ */
+async function fetchVideoViews(
+  videoIds: string[],
+  accessToken: string
+): Promise<Map<string, number>> {
+  const viewMap = new Map<string, number>();
+  if (videoIds.length === 0) return viewMap;
+
+  try {
+    const res = await axios.post(
+      `${TIKTOK_API}/video/query/`,
+      { filters: { video_ids: videoIds } },
+      {
+        params: { fields: "id,view_count,like_count,comment_count" },
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json; charset=UTF-8",
+        },
+        timeout: 15_000,
+      }
+    );
+
+    const videos: any[] = res.data?.data?.videos ?? [];
+    for (const v of videos) {
+      if (v.id && typeof v.view_count === "number") {
+        viewMap.set(String(v.id), v.view_count);
+      }
+    }
+  } catch (err) {
+    console.error("[TT Sync] Error fetching video views:", err);
+  }
+
+  return viewMap;
+}
+
+/**
+ * Full sync: fetch all videos, upsert into PlatformPost.
+ */
+export async function syncTikTokPosts(
+  connectedAccountId: string,
+  accessToken: string,
+  viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS
+): Promise<{ synced: number; errors: number }> {
+  console.log(`[TT Sync] Starting for account ${connectedAccountId}`);
+  const videos = await fetchAllVideos(accessToken);
+  console.log(`[TT Sync] Fetched ${videos.length} videos from TikTok`);
+
+  let synced = 0;
+  let errors = 0;
+
+  for (const video of videos) {
+    try {
+      const postedAt = new Date(video.create_time * 1000);
+      const isFrozen = dayjs().diff(dayjs(postedAt), "day") > viewFreezeDays;
+
+      await prisma.platformPost.upsert({
+        where: {
+          connectedAccountId_platformPostId: {
+            connectedAccountId,
+            platformPostId: video.id,
+          },
+        },
+        create: {
+          connectedAccountId,
+          platformPostId: video.id,
+          platform: "TIKTOK",
+          caption: video.title ?? null,
+          mediaUrl: video.cover_image_url ?? null,
+          mediaType: "VIDEO",
+          viewCount: video.view_count ?? 0,
+          likeCount: video.like_count ?? 0,
+          commentCount: video.comment_count ?? 0,
+          postedAt,
+          viewsFrozen: isFrozen,
+        },
+        update: {
+          caption: video.title ?? null,
+          mediaUrl: video.cover_image_url ?? null,
+          likeCount: video.like_count ?? 0,
+          commentCount: video.comment_count ?? 0,
+          ...(isFrozen
+            ? { viewsFrozen: true }
+            : { viewCount: video.view_count ?? 0 }),
+        },
+      });
+      synced++;
+    } catch (err) {
+      console.error(`[TT Sync] Error syncing video ${video.id}:`, err);
+      errors++;
+    }
+  }
+
+  console.log(`[TT Sync] Complete: ${synced} synced, ${errors} errors`);
+  return { synced, errors };
+}
+
+/**
+ * Refresh view counts only for non-frozen posts.
+ */
+export async function refreshTikTokViews(
+  connectedAccountId: string,
+  accessToken: string,
+  viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS
+): Promise<number> {
+  const posts = await prisma.platformPost.findMany({
+    where: {
+      connectedAccountId,
+      platform: "TIKTOK",
+      viewsFrozen: false,
+    },
+    select: { id: true, platformPostId: true, postedAt: true },
+  });
+
+  console.log(`[TT Refresh] Refreshing views for ${posts.length} posts`);
+
+  // Check for newly frozen posts
+  const toFreeze = posts.filter(
+    (p) => dayjs().diff(dayjs(p.postedAt), "day") > viewFreezeDays
+  );
+  if (toFreeze.length > 0) {
+    await prisma.platformPost.updateMany({
+      where: { id: { in: toFreeze.map((p) => p.id) } },
+      data: { viewsFrozen: true },
+    });
+  }
+
+  const activeIds = posts
+    .filter((p) => dayjs().diff(dayjs(p.postedAt), "day") <= viewFreezeDays)
+    .map((p) => p.platformPostId);
+
+  if (activeIds.length === 0) return 0;
+
+  // Batch fetch views
+  const viewMap = await fetchVideoViews(activeIds, accessToken);
+
+  let updated = 0;
+  for (const post of posts) {
+    const views = viewMap.get(post.platformPostId);
+    if (views !== undefined && views > 0) {
+      await prisma.platformPost.update({
+        where: { id: post.id },
+        data: { viewCount: views },
+      });
+      updated++;
+    }
+  }
+
+  return updated;
+}

@@ -1,0 +1,248 @@
+/**
+ * POST /api/posts  — create a scheduled post and enqueue the BullMQ job
+ * GET  /api/posts  — list all scheduled posts for the user
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { postQueue, engagementQueue } from "@/lib/queue";
+import type { PublishJobData, EngagementJobData } from "@/lib/queue";
+import { canCreatePost, incrementPostUsage } from "@/lib/plan";
+import { getSiteSettings } from "@/lib/site-settings";
+import { notifyNewPost } from "@/lib/messaging";
+import dayjs from "dayjs";
+
+const createSchema = z.object({
+  videoId: z.string().min(1),
+  description: z.string().min(1).max(2200),
+  scheduledAt: z.string().datetime(), // ISO 8601
+  accountIds: z.array(z.string()).min(1, "Select at least one account"),
+  campaignId: z.string().optional(),
+  feedback: z.boolean().default(true),
+  hashtags: z.string().max(2200).optional().refine(
+    (val) => !val || (val.match(/#\S+/g) ?? []).length <= 5,
+    { message: "Maximum 5 hashtags allowed" }
+  ),
+  firstComment: z.string().max(2200).optional(),
+});
+
+// ─── POST ─────────────────────────────────────────────────────────────────────
+
+export async function POST(req: NextRequest) {
+  try {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const body = await req.json();
+  const parsed = createSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 }
+    );
+  }
+
+  const { videoId, description, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment } = parsed.data;
+  const scheduledDate = new Date(scheduledAt);
+
+  if (scheduledDate <= new Date()) {
+    return NextResponse.json(
+      { error: "scheduledAt must be in the future" },
+      { status: 400 }
+    );
+  }
+
+  // Check plan limits
+  const planCheck = await canCreatePost(userId!);
+  if (!planCheck.allowed) {
+    return NextResponse.json({ error: planCheck.reason, upgradeRequired: true }, { status: 403 });
+  }
+
+  // Verify the video belongs to the user
+  const video = await prisma.video.findFirst({
+    where: { id: videoId, userId: userId! },
+  });
+  if (!video) {
+    return NextResponse.json({ error: "Video not found" }, { status: 404 });
+  }
+
+  // Verify all account IDs belong to the user
+  const accounts = await prisma.connectedAccount.findMany({
+    where: { id: { in: accountIds }, userId: userId! },
+  });
+  if (accounts.length !== accountIds.length) {
+    const foundIds = new Set(accounts.map((a) => a.id));
+    const missingIds = accountIds.filter((id) => !foundIds.has(id));
+    console.warn(`[posts] Missing account IDs: ${missingIds.join(", ")}`);
+    return NextResponse.json(
+      { error: `${missingIds.length} account(s) not found — they may have been disconnected. Please re-select your accounts.` },
+      { status: 404 }
+    );
+  }
+
+  // If campaignId provided, verify it belongs to the user
+  let hasMessagingConnected = false;
+  if (campaignId) {
+    const campaign = await prisma.campaign.findFirst({
+      where: { id: campaignId, userId: userId! },
+      include: { messagingIntegrations: true },
+    });
+    if (!campaign) {
+      return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    }
+    hasMessagingConnected = campaign.messagingIntegrations.length > 0;
+  }
+
+  // If feedback is requested, ensure a messaging channel is connected
+  if (feedback && !hasMessagingConnected) {
+    return NextResponse.json(
+      { error: "Feedback requires a Discord or Slack channel connected to this campaign. Connect one in campaign settings or turn off feedback." },
+      { status: 400 }
+    );
+  }
+
+  const initialStatus = feedback ? "PENDING_APPROVAL" : "SCHEDULED";
+
+  const post = await prisma.scheduledPost.create({
+    data: {
+      userId: userId!,
+      videoId,
+      description,
+      scheduledAt: scheduledDate,
+      status: initialStatus,
+      ...(hashtags ? { hashtags } : {}),
+      ...(firstComment ? { firstComment } : {}),
+      ...(campaignId ? { campaignId } : {}),
+      targets: {
+        create: accounts.map((a) => ({
+          connectedAccountId: a.id,
+          status: initialStatus,
+        })),
+      },
+    },
+    include: {
+      targets: true,
+      campaign: true,
+      user: { select: { name: true, email: true } },
+    },
+  });
+
+  await incrementPostUsage(userId!);
+
+  // Send Discord/Slack notifications when feedback is enabled
+  if (feedback && campaignId) {
+    notifyNewPost(post).catch((err) =>
+      console.error("[posts] Failed to send messaging notification:", err)
+    );
+  }
+
+  // Only enqueue BullMQ job if feedback is off (post goes straight to SCHEDULED)
+  if (!feedback) {
+    const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
+    await postQueue.add(
+      "publish-post",
+      { scheduledPostId: post.id } satisfies PublishJobData,
+      { delay: delayMs, jobId: `post-${post.id}` }
+    );
+
+    // Schedule engagement sessions only for accounts with cookies linked
+    const accountsWithCookies = accounts.filter((a) => !!a.browserCookies);
+
+    if (accountsWithCookies.length > 0) {
+    const siteSettings = await getSiteSettings();
+    const PRE_POST_OFFSET_MS = siteSettings.prePostScrollMin * 60 * 1000;
+    const prePostDelayMs = Math.max(0, delayMs - PRE_POST_OFFSET_MS);
+
+    for (const account of accountsWithCookies) {
+      const preSession = await prisma.engagementSession.create({
+        data: {
+          connectedAccountId: account.id,
+          platform: account.platform,
+          sessionType: "pre-post",
+          scheduledPostId: post.id,
+          status: "PENDING",
+        },
+      });
+      await engagementQueue.add(
+        "engagement-session",
+        {
+          sessionId: preSession.id,
+          connectedAccountId: account.id,
+          platform: account.platform,
+          username: account.username,
+        } satisfies EngagementJobData,
+        { delay: prePostDelayMs, jobId: `engagement-pre-${preSession.id}` }
+      );
+
+      const postSession = await prisma.engagementSession.create({
+        data: {
+          connectedAccountId: account.id,
+          platform: account.platform,
+          sessionType: "post-post",
+          scheduledPostId: post.id,
+          status: "PENDING",
+        },
+      });
+      await engagementQueue.add(
+        "engagement-session",
+        {
+          sessionId: postSession.id,
+          connectedAccountId: account.id,
+          platform: account.platform,
+          username: account.username,
+        } satisfies EngagementJobData,
+        { delay: delayMs, jobId: `engagement-post-${postSession.id}` }
+      );
+    }
+    } // end accountsWithCookies check
+  }
+
+  return NextResponse.json(post, { status: 201 });
+  } catch (err) {
+    console.error("[posts] POST error:", err);
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Internal server error" },
+      { status: 500 }
+    );
+  }
+}
+
+// ─── GET ──────────────────────────────────────────────────────────────────────
+
+export async function GET(req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { searchParams } = new URL(req.url);
+  const status = searchParams.get("status"); // optional filter
+
+  const validStatuses = ["PENDING_APPROVAL", "SCHEDULED", "PUBLISHING", "PUBLISHED", "FAILED", "CANCELLED", "REJECTED"] as const;
+  if (status && !validStatuses.includes(status as typeof validStatuses[number])) {
+    return NextResponse.json({ error: "Invalid status filter" }, { status: 400 });
+  }
+
+  const posts = await prisma.scheduledPost.findMany({
+    where: {
+      userId: userId!,
+      ...(status ? { status: status as typeof validStatuses[number] } : {}),
+    },
+    orderBy: { scheduledAt: "asc" },
+    include: {
+      video: { select: { id: true, filename: true, storagePath: true } },
+      targets: {
+        select: {
+          id: true,
+          viewCount: true,
+          status: true,
+          platformPostId: true,
+          connectedAccount: {
+            select: { id: true, platform: true, username: true },
+          },
+        },
+      },
+    },
+  });
+
+  return NextResponse.json(posts);
+}

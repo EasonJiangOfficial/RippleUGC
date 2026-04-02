@@ -1,0 +1,882 @@
+"use client";
+
+import { useEffect, useState, useCallback, useRef } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Spinner } from "@/components/ui/Spinner";
+import { Badge } from "@/components/ui/Badge";
+import { useToast } from "@/lib/toast-context";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Instagram,
+  CalendarDays,
+  Plus,
+  Video,
+  Eye,
+  GripVertical,
+  Calendar as CalendarIcon,
+  LayoutGrid,
+  List,
+} from "lucide-react";
+import dayjs from "dayjs";
+
+// ─── Types ──────────────────────────────────────────────────────────────────
+
+interface Post {
+  readonly id: string;
+  readonly description: string | null;
+  readonly status: string;
+  readonly scheduledAt: string;
+  readonly video?: { readonly id: string; readonly filename: string };
+  readonly targets: readonly {
+    readonly id: string;
+    readonly connectedAccount: { readonly platform: string; readonly username: string };
+  }[];
+}
+
+type ViewMode = "month" | "week" | "day";
+
+// ─── TikTok Icon ────────────────────────────────────────────────────────────
+
+const TikTokIcon = ({ className }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
+    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+  </svg>
+);
+
+// ─── Status color helpers ───────────────────────────────────────────────────
+
+const STATUS_COLORS: Record<string, string> = {
+  PUBLISHED: "bg-emerald-500/20 border-emerald-500/40 text-emerald-400",
+  FAILED: "bg-red-500/20 border-red-500/40 text-red-400",
+  SCHEDULED: "bg-blue-600/20 border-blue-600/40 text-blue-500",
+  PUBLISHING: "bg-amber-500/20 border-amber-500/40 text-amber-400",
+  CANCELLED: "bg-zinc-500/20 border-zinc-500/40 text-zinc-400",
+};
+
+const STATUS_DOT_COLORS: Record<string, string> = {
+  PUBLISHED: "bg-emerald-400",
+  FAILED: "bg-red-400",
+  SCHEDULED: "bg-blue-500",
+  PUBLISHING: "bg-amber-400",
+  CANCELLED: "bg-zinc-400",
+};
+
+function getStatusBadgeVariant(status: string) {
+  switch (status) {
+    case "PUBLISHED": return "success" as const;
+    case "FAILED": return "error" as const;
+    case "SCHEDULED": return "default" as const;
+    default: return "glass" as const;
+  }
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+function getDaysInMonth(year: number, month: number) {
+  return new Date(year, month + 1, 0).getDate();
+}
+
+function getFirstDayOfMonth(year: number, month: number) {
+  return new Date(year, month, 1).getDay();
+}
+
+function getWeekDays(date: dayjs.Dayjs): dayjs.Dayjs[] {
+  const start = date.startOf("week");
+  return Array.from({ length: 7 }, (_, i) => start.add(i, "day"));
+}
+
+function getHours(): number[] {
+  return Array.from({ length: 24 }, (_, i) => i);
+}
+
+// ─── Post Card (used in week/day views) ─────────────────────────────────────
+
+function PostCard({
+  post,
+  onDragStart,
+  compact = false,
+}: {
+  readonly post: Post;
+  readonly onDragStart?: (e: React.DragEvent, post: Post) => void;
+  readonly compact?: boolean;
+}) {
+  const statusColor = STATUS_COLORS[post.status] ?? STATUS_COLORS.SCHEDULED;
+
+  return (
+    <div
+      draggable={post.status === "SCHEDULED"}
+      onDragStart={(e) => onDragStart?.(e, post)}
+      className={`group relative rounded-lg border px-2 py-1.5 text-xs transition-all ${statusColor} ${
+        post.status === "SCHEDULED" ? "cursor-grab active:cursor-grabbing hover:scale-[1.02]" : ""
+      }`}
+    >
+      <div className="flex items-center gap-1.5">
+        {post.status === "SCHEDULED" && (
+          <GripVertical className="w-3 h-3 opacity-0 group-hover:opacity-60 transition-opacity shrink-0" />
+        )}
+        {post.video && (
+          <Video className="w-3 h-3 shrink-0 opacity-60" />
+        )}
+        <span className="truncate font-medium">
+          {compact
+            ? dayjs(post.scheduledAt).format("h:mm A")
+            : post.description || "No description"}
+        </span>
+      </div>
+      {!compact && (
+        <div className="flex items-center gap-1.5 mt-1">
+          <span className="text-[10px] opacity-70">
+            {dayjs(post.scheduledAt).format("h:mm A")}
+          </span>
+          <div className="flex gap-1">
+            {post.targets.map((t) => (
+              <span key={t.id}>
+                {t.connectedAccount.platform === "INSTAGRAM" || t.connectedAccount.platform === "instagram" ? (
+                  <Instagram className="w-2.5 h-2.5" />
+                ) : (
+                  <TikTokIcon className="w-2.5 h-2.5" />
+                )}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Main Component ─────────────────────────────────────────────────────────
+
+export default function CalendarPage() {
+  const router = useRouter();
+  const toast = useToast();
+  const today = dayjs();
+  const [currentDate, setCurrentDate] = useState(today);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [viewMode, setViewMode] = useState<ViewMode>("month");
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [draggedPost, setDraggedPost] = useState<Post | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  const fetchPosts = useCallback(async () => {
+    setFetchError(null);
+    try {
+      const res = await fetch("/api/posts");
+      if (!res.ok) {
+        setFetchError("Failed to load posts. Please try again.");
+        return;
+      }
+      const data = await res.json();
+      setPosts(data);
+    } catch (err) {
+      console.error("Failed to fetch posts:", err);
+      setFetchError("Could not connect to the server. Please check your connection and try again.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchPosts();
+  }, [fetchPosts]);
+
+  // ─── Reschedule via PATCH ───────────────────────────────────────────────
+
+  const reschedulePost = async (postId: string, newDate: Date) => {
+    if (newDate <= new Date()) {
+      toast.warning("Can't reschedule to a past time.");
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/posts/${postId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scheduledAt: newDate.toISOString() }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json();
+        toast.error(data.error ?? "Failed to reschedule post.");
+        return;
+      }
+
+      toast.success("Post rescheduled!");
+      await fetchPosts();
+    } catch {
+      toast.error("Failed to reschedule post.");
+    }
+  };
+
+  // ─── Drag handlers ─────────────────────────────────────────────────────
+
+  const handleDragStart = (_e: React.DragEvent, post: Post) => {
+    setDraggedPost(post);
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+  };
+
+  const handleDropOnDate = (targetDate: dayjs.Dayjs) => {
+    if (!draggedPost) return;
+
+    // Keep the original time but change the date
+    const original = dayjs(draggedPost.scheduledAt);
+    const newDate = targetDate
+      .hour(original.hour())
+      .minute(original.minute())
+      .second(0)
+      .toDate();
+
+    reschedulePost(draggedPost.id, newDate);
+    setDraggedPost(null);
+  };
+
+  const handleDropOnHour = (targetDate: dayjs.Dayjs, hour: number) => {
+    if (!draggedPost) return;
+
+    const original = dayjs(draggedPost.scheduledAt);
+    const newDate = targetDate
+      .hour(hour)
+      .minute(original.minute())
+      .second(0)
+      .toDate();
+
+    reschedulePost(draggedPost.id, newDate);
+    setDraggedPost(null);
+  };
+
+  // ─── Click-to-create ───────────────────────────────────────────────────
+
+  const handleCreateOnDate = (date: dayjs.Dayjs) => {
+    const scheduledAt = date.hour(12).minute(0).second(0).toISOString();
+    router.push(`/posts/create?scheduledAt=${encodeURIComponent(scheduledAt)}`);
+  };
+
+  const handleCreateOnHour = (date: dayjs.Dayjs, hour: number) => {
+    const scheduledAt = date.hour(hour).minute(0).second(0).toISOString();
+    router.push(`/posts/create?scheduledAt=${encodeURIComponent(scheduledAt)}`);
+  };
+
+  // ─── Navigation ────────────────────────────────────────────────────────
+
+  const goBack = () => {
+    setSelectedDay(null);
+    if (viewMode === "month") setCurrentDate((d) => d.subtract(1, "month"));
+    else if (viewMode === "week") setCurrentDate((d) => d.subtract(1, "week"));
+    else setCurrentDate((d) => d.subtract(1, "day"));
+  };
+
+  const goForward = () => {
+    setSelectedDay(null);
+    if (viewMode === "month") setCurrentDate((d) => d.add(1, "month"));
+    else if (viewMode === "week") setCurrentDate((d) => d.add(1, "week"));
+    else setCurrentDate((d) => d.add(1, "day"));
+  };
+
+  const goToday = () => {
+    setCurrentDate(dayjs());
+    setSelectedDay(null);
+  };
+
+  const headerLabel = () => {
+    if (viewMode === "month") return currentDate.format("MMMM YYYY");
+    if (viewMode === "week") {
+      const weekDays = getWeekDays(currentDate);
+      return `${weekDays[0].format("MMM D")} – ${weekDays[6].format("MMM D, YYYY")}`;
+    }
+    return currentDate.format("dddd, MMMM D, YYYY");
+  };
+
+  // ─── Post grouping helpers ─────────────────────────────────────────────
+
+  const getPostsForDate = (date: dayjs.Dayjs): Post[] =>
+    posts.filter((p) => dayjs(p.scheduledAt).isSame(date, "day"));
+
+  const getPostsForHour = (date: dayjs.Dayjs, hour: number): Post[] =>
+    posts.filter(
+      (p) => dayjs(p.scheduledAt).isSame(date, "day") && dayjs(p.scheduledAt).hour() === hour
+    );
+
+  // ─── Month view data ──────────────────────────────────────────────────
+
+  const year = currentDate.year();
+  const month = currentDate.month();
+  const daysInMonth = getDaysInMonth(year, month);
+  const firstDay = getFirstDayOfMonth(year, month);
+
+  const postsByDay: Record<number, Post[]> = {};
+  for (const post of posts) {
+    const d = dayjs(post.scheduledAt);
+    if (d.year() === year && d.month() === month) {
+      const day = d.date();
+      if (!postsByDay[day]) postsByDay[day] = [];
+      postsByDay[day].push(post);
+    }
+  }
+
+  const selectedPosts = selectedDay ? (postsByDay[selectedDay] ?? []) : [];
+
+  const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const HOURS = getHours();
+
+  if (isLoading) {
+    return (
+      <div className="flex h-[50vh] items-center justify-center">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  if (fetchError) {
+    return (
+      <div className="flex h-[50vh] items-center justify-center animate-in fade-in duration-500">
+        <GlassCard className="!p-8 max-w-md text-center">
+          <div className="w-12 h-12 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto mb-4">
+            <CalendarDays className="w-6 h-6 text-red-400" />
+          </div>
+          <h2 className="text-lg font-semibold text-themed mb-2">Something went wrong</h2>
+          <p className="text-sm text-themed-muted mb-5">{fetchError}</p>
+          <button
+            onClick={() => {
+              setIsLoading(true);
+              fetchPosts();
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium glass-button-primary text-white transition-all"
+          >
+            Try again
+          </button>
+        </GlassCard>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold text-black dark:text-white">
+            Calendar
+          </h1>
+          <p className="mt-1 text-themed-muted text-sm">
+            {posts.filter((p) => p.status === "SCHEDULED").length} upcoming ·{" "}
+            {posts.filter((p) => p.status === "PUBLISHED").length} published
+          </p>
+        </div>
+
+        {/* View mode switcher */}
+        <div className="flex items-center gap-2">
+          <div className="flex rounded-xl overflow-hidden border border-themed">
+            {(["month", "week", "day"] as const).map((mode) => (
+              <button
+                key={mode}
+                onClick={() => setViewMode(mode)}
+                className={`px-3 py-1.5 text-xs font-medium transition-all capitalize ${
+                  viewMode === mode
+                    ? "bg-blue-600/20 text-blue-500"
+                    : "text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                }`}
+              >
+                {mode === "month" && <LayoutGrid className="w-3.5 h-3.5 inline mr-1" />}
+                {mode === "week" && <CalendarIcon className="w-3.5 h-3.5 inline mr-1" />}
+                {mode === "day" && <List className="w-3.5 h-3.5 inline mr-1" />}
+                {mode}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Navigation bar */}
+      <GlassCard className="!p-3">
+        <div className="flex items-center justify-between">
+          <button
+            onClick={goBack}
+            className="p-2 rounded-xl bg-themed-hover text-themed-muted hover:text-themed transition-all"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+
+          <div className="flex items-center gap-3">
+            <h2 className="text-lg font-bold text-themed">{headerLabel()}</h2>
+            <button
+              onClick={goToday}
+              className="text-xs px-2.5 py-1 rounded-lg border border-themed text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5 transition-all"
+            >
+              Today
+            </button>
+          </div>
+
+          <button
+            onClick={goForward}
+            className="p-2 rounded-xl bg-themed-hover text-themed-muted hover:text-themed transition-all"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
+      </GlassCard>
+
+      {/* ═══════════ EMPTY STATE ═══════════ */}
+      {posts.length === 0 && (
+        <GlassCard className="!p-10 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-blue-600/10 border border-blue-600/20 flex items-center justify-center mx-auto mb-4">
+            <CalendarDays className="w-7 h-7 text-blue-500" />
+          </div>
+          <h3 className="text-lg font-semibold text-themed mb-2">
+            No posts scheduled yet
+          </h3>
+          <p className="text-sm text-themed-muted mb-6 max-w-sm mx-auto">
+            Your calendar is empty. Schedule your first post and it will appear here so you can
+            track and manage your content.
+          </p>
+          <Link
+            href="/posts/create"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-medium glass-button-primary text-white transition-all"
+          >
+            <Plus className="w-4 h-4" />
+            Schedule a Post
+          </Link>
+        </GlassCard>
+      )}
+
+      {/* ═══════════ MONTH VIEW ═══════════ */}
+      {viewMode === "month" && (
+        <>
+          <GlassCard data-tutorial="calendar-grid" className="!p-4">
+            {/* Weekday headers */}
+            <div className="grid grid-cols-7 mb-2">
+              {WEEKDAYS.map((day) => (
+                <div key={day} className="text-center text-xs font-medium text-themed-dim py-2">
+                  {day}
+                </div>
+              ))}
+            </div>
+
+            {/* Calendar grid */}
+            <div className="grid grid-cols-7 gap-1">
+              {/* Empty cells */}
+              {Array.from({ length: firstDay }).map((_, i) => (
+                <div key={`empty-${i}`} className="aspect-square" />
+              ))}
+
+              {/* Day cells */}
+              {Array.from({ length: daysInMonth }).map((_, i) => {
+                const day = i + 1;
+                const isToday =
+                  today.year() === year && today.month() === month && today.date() === day;
+                const hasPosts = !!postsByDay[day];
+                const isSelected = selectedDay === day;
+                const dayPosts = postsByDay[day] ?? [];
+                const cellDate = dayjs(new Date(year, month, day));
+
+                return (
+                  <button
+                    key={day}
+                    onClick={() => setSelectedDay(isSelected ? null : day)}
+                    onDoubleClick={() => handleCreateOnDate(cellDate)}
+                    onDragOver={handleDragOver}
+                    onDrop={() => handleDropOnDate(cellDate)}
+                    className={`aspect-square rounded-xl flex flex-col items-center justify-start pt-2 gap-1 transition-all relative border ${
+                      isSelected
+                        ? "bg-blue-600/30 border-blue-600/50"
+                        : isToday
+                        ? "bg-black/10 dark:bg-white/10 border-black/20 dark:border-white/20"
+                        : "hover:bg-black/5 dark:hover:bg-white/5 border-transparent"
+                    }`}
+                  >
+                    <span
+                      className={`text-sm font-medium leading-none ${
+                        isToday ? "text-themed" : "text-themed-muted"
+                      }`}
+                    >
+                      {day}
+                    </span>
+                    {hasPosts && (
+                      <div className="flex gap-0.5 flex-wrap justify-center px-1">
+                        {dayPosts.slice(0, 4).map((p) => (
+                          <div
+                            key={p.id}
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              STATUS_DOT_COLORS[p.status] ?? "bg-blue-500"
+                            }`}
+                            title={`${p.status} — ${p.description ?? "No description"}`}
+                          />
+                        ))}
+                        {dayPosts.length > 4 && (
+                          <span className="text-[9px] text-themed-dim">
+                            +{dayPosts.length - 4}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Legend */}
+            <div className="flex items-center gap-4 mt-4 pt-3 border-t border-themed">
+              {Object.entries(STATUS_DOT_COLORS).map(([status, color]) => (
+                <div key={status} className="flex items-center gap-1.5">
+                  <div className={`w-2 h-2 rounded-full ${color}`} />
+                  <span className="text-[10px] text-themed-dim capitalize">
+                    {status.toLowerCase()}
+                  </span>
+                </div>
+              ))}
+              <div className="ml-auto text-[10px] text-themed-dim">
+                Double-click to create · Drag to reschedule
+              </div>
+            </div>
+          </GlassCard>
+
+          {/* Selected day detail panel */}
+          <AnimatePresence>
+            {selectedDay !== null && (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.2 }}
+              >
+                <GlassCard className="!p-5">
+                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-themed">
+                    <div className="flex items-center gap-3">
+                      <CalendarDays className="w-5 h-5 text-blue-500" />
+                      <h3 className="text-lg font-semibold text-themed">
+                        {currentDate.date(selectedDay).format("MMMM D, YYYY")}
+                      </h3>
+                      <span className="text-sm text-themed-dim">
+                        {selectedPosts.length} post{selectedPosts.length !== 1 ? "s" : ""}
+                      </span>
+                    </div>
+                    <button
+                      onClick={() =>
+                        handleCreateOnDate(dayjs(new Date(year, month, selectedDay)))
+                      }
+                      className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      New Post
+                    </button>
+                  </div>
+
+                  {selectedPosts.length === 0 ? (
+                    <div className="py-8 text-center text-themed-dim">
+                      <p>No posts scheduled for this day.</p>
+                      <Link
+                        href="/posts/create"
+                        className="inline-block mt-3 text-blue-500 hover:text-blue-400 text-sm transition-colors"
+                      >
+                        Schedule a post →
+                      </Link>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {selectedPosts
+                        .sort(
+                          (a, b) =>
+                            new Date(a.scheduledAt).getTime() -
+                            new Date(b.scheduledAt).getTime()
+                        )
+                        .map((post) => (
+                          <Link
+                            key={post.id}
+                            href={`/posts/${post.id}`}
+                            className="flex items-center justify-between p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 hover:border-blue-600/30 transition-all group"
+                          >
+                            <div className="flex items-center gap-3 flex-1 min-w-0">
+                              {post.video && (
+                                <div className="w-8 h-8 rounded-lg bg-blue-600/10 border border-blue-600/20 flex items-center justify-center shrink-0">
+                                  <Video className="w-4 h-4 text-blue-500" />
+                                </div>
+                              )}
+                              <div className="flex-1 min-w-0">
+                                <p className="text-themed-muted text-sm truncate">
+                                  {post.description || (
+                                    <span className="italic text-themed-dim">No description</span>
+                                  )}
+                                </p>
+                                <div className="flex items-center gap-3 mt-0.5">
+                                  <span className="text-xs text-themed-dim">
+                                    {dayjs(post.scheduledAt).format("h:mm A")}
+                                  </span>
+                                  <div className="flex gap-1.5">
+                                    {post.targets.map((t) => (
+                                      <div
+                                        key={t.id}
+                                        className="flex items-center gap-1 text-xs text-themed-muted"
+                                      >
+                                        {t.connectedAccount.platform === "INSTAGRAM" ||
+                                        t.connectedAccount.platform === "instagram" ? (
+                                          <Instagram className="w-3 h-3 text-blue-400" />
+                                        ) : (
+                                          <TikTokIcon className="w-3 h-3" />
+                                        )}
+                                        <span className="hidden sm:inline">
+                                          @{t.connectedAccount.username}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                            <Badge variant={getStatusBadgeVariant(post.status)}>
+                              {post.status}
+                            </Badge>
+                          </Link>
+                        ))}
+                    </div>
+                  )}
+                </GlassCard>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </>
+      )}
+
+      {/* ═══════════ WEEK VIEW ═══════════ */}
+      {viewMode === "week" && (
+        <GlassCard className="!p-4 overflow-x-auto">
+          <div className="min-w-[700px]">
+            {/* Day headers */}
+            <div className="grid grid-cols-8 gap-1 mb-2">
+              <div className="text-xs text-themed-dim py-2 text-center">Time</div>
+              {getWeekDays(currentDate).map((d) => {
+                const isToday = d.isSame(today, "day");
+                return (
+                  <div
+                    key={d.toString()}
+                    className={`text-center py-2 rounded-lg ${
+                      isToday ? "bg-blue-600/10" : ""
+                    }`}
+                  >
+                    <div className="text-xs font-medium text-themed-dim">{d.format("ddd")}</div>
+                    <div
+                      className={`text-sm font-bold ${
+                        isToday ? "text-blue-500" : "text-themed-muted"
+                      }`}
+                    >
+                      {d.format("D")}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Hour rows */}
+            <div className="max-h-[600px] overflow-y-auto space-y-0">
+              {HOURS.map((hour) => (
+                <div key={hour} className="grid grid-cols-8 gap-1 group/row">
+                  {/* Time label */}
+                  <div className="text-[10px] text-themed-dim text-right pr-2 py-2 leading-none">
+                    {dayjs().hour(hour).format("h A")}
+                  </div>
+
+                  {/* Day columns */}
+                  {getWeekDays(currentDate).map((d) => {
+                    const hourPosts = getPostsForHour(d, hour);
+                    return (
+                      <div
+                        key={`${d.toString()}-${hour}`}
+                        className="min-h-[40px] border-t border-themed/30 py-0.5 px-0.5 hover:bg-blue-600/5 transition-colors relative"
+                        onDragOver={handleDragOver}
+                        onDrop={() => handleDropOnHour(d, hour)}
+                        onDoubleClick={() => handleCreateOnHour(d, hour)}
+                      >
+                        {hourPosts.map((post) => (
+                          <PostCard
+                            key={post.id}
+                            post={post}
+                            onDragStart={handleDragStart}
+                            compact
+                          />
+                        ))}
+                        {hourPosts.length === 0 && (
+                          <button
+                            onClick={() => handleCreateOnHour(d, hour)}
+                            className="absolute inset-0 opacity-0 group-hover/row:opacity-100 flex items-center justify-center transition-opacity"
+                          >
+                            <Plus className="w-3 h-3 text-themed-dim" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+
+            {/* Legend */}
+            <div className="flex items-center gap-4 mt-3 pt-3 border-t border-themed">
+              {Object.entries(STATUS_DOT_COLORS).map(([status, color]) => (
+                <div key={status} className="flex items-center gap-1.5">
+                  <div className={`w-2 h-2 rounded-full ${color}`} />
+                  <span className="text-[10px] text-themed-dim capitalize">
+                    {status.toLowerCase()}
+                  </span>
+                </div>
+              ))}
+              <div className="ml-auto text-[10px] text-themed-dim">
+                Click to create · Drag to reschedule
+              </div>
+            </div>
+          </div>
+        </GlassCard>
+      )}
+
+      {/* ═══════════ DAY VIEW ═══════════ */}
+      {viewMode === "day" && (
+        <GlassCard className="!p-4">
+          {/* Day summary */}
+          <div className="flex items-center justify-between mb-4 pb-3 border-b border-themed">
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-themed-muted">
+                {getPostsForDate(currentDate).length} post
+                {getPostsForDate(currentDate).length !== 1 ? "s" : ""}
+              </span>
+            </div>
+            <button
+              onClick={() => handleCreateOnDate(currentDate)}
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg glass-button-primary text-white"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New Post
+            </button>
+          </div>
+
+          {/* Hour blocks */}
+          <div className="max-h-[600px] overflow-y-auto space-y-0">
+            {HOURS.map((hour) => {
+              const hourPosts = getPostsForHour(currentDate, hour);
+              const isCurrentHour = today.isSame(currentDate, "day") && today.hour() === hour;
+
+              return (
+                <div
+                  key={hour}
+                  className={`flex gap-3 border-t border-themed/30 min-h-[60px] ${
+                    isCurrentHour ? "bg-blue-600/5" : ""
+                  }`}
+                  onDragOver={handleDragOver}
+                  onDrop={() => handleDropOnHour(currentDate, hour)}
+                >
+                  {/* Time label */}
+                  <div className="w-16 shrink-0 text-right pr-3 py-3">
+                    <span
+                      className={`text-xs font-medium ${
+                        isCurrentHour ? "text-blue-500" : "text-themed-dim"
+                      }`}
+                    >
+                      {dayjs().hour(hour).format("h:00 A")}
+                    </span>
+                  </div>
+
+                  {/* Posts */}
+                  <div
+                    className="flex-1 py-1.5 space-y-1 hover:bg-blue-600/5 transition-colors rounded-lg px-2"
+                    onDoubleClick={() => handleCreateOnHour(currentDate, hour)}
+                  >
+                    {hourPosts.length > 0 ? (
+                      hourPosts.map((post) => (
+                        <Link
+                          key={post.id}
+                          href={`/posts/${post.id}`}
+                          className="block"
+                          draggable={false}
+                        >
+                          <div
+                            draggable={post.status === "SCHEDULED"}
+                            onDragStart={(e) => handleDragStart(e, post)}
+                            className={`flex items-center justify-between p-3 rounded-xl border transition-all hover:scale-[1.01] ${
+                              STATUS_COLORS[post.status] ?? STATUS_COLORS.SCHEDULED
+                            } ${
+                              post.status === "SCHEDULED"
+                                ? "cursor-grab active:cursor-grabbing"
+                                : ""
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 flex-1 min-w-0">
+                              {post.status === "SCHEDULED" && (
+                                <GripVertical className="w-4 h-4 opacity-40 shrink-0" />
+                              )}
+                              {post.video && (
+                                <div className="w-8 h-8 rounded-lg bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                                  <Video className="w-4 h-4" />
+                                </div>
+                              )}
+                              <div className="flex-1 min-w-0">
+                                <p className="text-sm font-medium truncate">
+                                  {post.description || "No description"}
+                                </p>
+                                <div className="flex items-center gap-2 mt-0.5">
+                                  <span className="text-[10px] opacity-70">
+                                    {dayjs(post.scheduledAt).format("h:mm A")}
+                                  </span>
+                                  <div className="flex gap-1">
+                                    {post.targets.map((t) => (
+                                      <div
+                                        key={t.id}
+                                        className="flex items-center gap-1 text-[10px] opacity-70"
+                                      >
+                                        {t.connectedAccount.platform === "INSTAGRAM" ||
+                                        t.connectedAccount.platform === "instagram" ? (
+                                          <Instagram className="w-3 h-3" />
+                                        ) : (
+                                          <TikTokIcon className="w-3 h-3" />
+                                        )}
+                                        @{t.connectedAccount.username}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                            <Badge variant={getStatusBadgeVariant(post.status)}>
+                              {post.status}
+                            </Badge>
+                          </div>
+                        </Link>
+                      ))
+                    ) : (
+                      <button
+                        onClick={() => handleCreateOnHour(currentDate, hour)}
+                        className="w-full h-full min-h-[40px] flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-themed-dim" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Legend */}
+          <div className="flex items-center gap-4 mt-3 pt-3 border-t border-themed">
+            {Object.entries(STATUS_DOT_COLORS).map(([status, color]) => (
+              <div key={status} className="flex items-center gap-1.5">
+                <div className={`w-2 h-2 rounded-full ${color}`} />
+                <span className="text-[10px] text-themed-dim capitalize">
+                  {status.toLowerCase()}
+                </span>
+              </div>
+            ))}
+            <div className="ml-auto text-[10px] text-themed-dim">
+              Double-click to create · Drag to reschedule
+            </div>
+          </div>
+        </GlassCard>
+      )}
+
+    </div>
+  );
+}

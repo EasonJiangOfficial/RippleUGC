@@ -1,0 +1,63 @@
+/**
+ * GET /api/unified-videos/unmatched — PlatformPosts not in any unified group
+ *
+ * Returns video-type PlatformPosts that haven't been matched yet,
+ * useful for the UI to show "orphan" posts for manual linking.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+
+const VIDEO_TYPES = ["VIDEO", "REELS", "REEL"];
+
+export async function GET(req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { searchParams } = req.nextUrl;
+  const page = Math.max(1, Number(searchParams.get("page") ?? "1"));
+  const limit = Math.min(50, Math.max(1, Number(searchParams.get("limit") ?? "20")));
+
+  const where = {
+    connectedAccount: { userId: userId! },
+    mediaType: { in: VIDEO_TYPES },
+    unifiedVideoLink: null,
+  };
+
+  const [total, posts] = await Promise.all([
+    prisma.platformPost.count({ where }),
+    prisma.platformPost.findMany({
+      where,
+      include: {
+        connectedAccount: {
+          select: { username: true, platform: true },
+        },
+        hash: {
+          select: { hashValue: true, hashFailed: true },
+        },
+      },
+      orderBy: { postedAt: "desc" },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+  ]);
+
+  const items = posts.map((p) => ({
+    id: p.id,
+    platform: p.platform,
+    username: p.connectedAccount.username,
+    caption: p.caption,
+    mediaUrl: p.mediaUrl,
+    viewCount: p.viewCount,
+    likeCount: p.likeCount,
+    commentCount: p.commentCount,
+    postedAt: p.postedAt,
+    hashStatus: p.hash
+      ? p.hash.hashFailed
+        ? "failed"
+        : "hashed"
+      : "pending",
+  }));
+
+  return NextResponse.json({ items, total, page, limit });
+}

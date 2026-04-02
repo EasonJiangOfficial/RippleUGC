@@ -1,0 +1,826 @@
+"use client";
+
+import { useEffect, useState, useCallback, useRef } from "react";
+import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/Spinner";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import { useToast } from "@/lib/toast-context";
+import { motion } from "framer-motion";
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+import {
+  ArrowLeft,
+  Eye,
+  Heart,
+  MessageCircle,
+  DollarSign,
+  Clock,
+  CalendarDays,
+  Upload,
+  Link2,
+  Video,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Instagram,
+  FileText,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
+
+dayjs.extend(relativeTime);
+
+// ─── Types ──────────────────────────────────────────────────────────────────
+
+interface TargetMetrics {
+  readonly viewCount: number;
+  readonly likeCount: number;
+  readonly commentCount: number;
+  readonly mediaUrl: string | null;
+}
+
+interface PostTarget {
+  readonly id: string;
+  readonly platformPostId: string | null;
+  readonly status: string;
+  readonly publishedAt: string | null;
+  readonly viewCount: number | null;
+  readonly connectedAccount: {
+    readonly platform: string;
+    readonly username: string;
+  };
+  readonly metrics: TargetMetrics | null;
+}
+
+interface PostLog {
+  readonly id: string;
+  readonly level: string;
+  readonly message: string;
+  readonly createdAt: string;
+}
+
+interface PostData {
+  readonly id: string;
+  readonly description: string | null;
+  readonly hashtags: string | null;
+  readonly firstComment: string | null;
+  readonly status: string;
+  readonly scheduledAt: string;
+  readonly createdAt: string;
+  readonly video: {
+    readonly id: string;
+    readonly filename: string;
+    readonly storagePath: string;
+    readonly mimeType: string;
+    readonly sizeBytes: string;
+  } | null;
+  readonly campaign: {
+    readonly id: string;
+    readonly name: string;
+    readonly color: string;
+    readonly paymentPerVideo: number | null;
+    readonly viewBonuses: { views: number; bonus: number }[] | null;
+  } | null;
+  readonly targets: readonly PostTarget[];
+  readonly logs: readonly PostLog[];
+  readonly totalViews: number;
+  readonly revenue: {
+    readonly base: number;
+    readonly bonus: number;
+    readonly total: number;
+  } | null;
+  readonly videoUrl: string | null;
+}
+
+// ─── Icons ──────────────────────────────────────────────────────────────────
+
+const TikTokIcon = ({ className }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
+    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+  </svg>
+);
+
+function PlatformIcon({ platform, className }: { platform: string; className?: string }) {
+  if (platform === "INSTAGRAM" || platform === "instagram") {
+    return <Instagram className={className} />;
+  }
+  return <TikTokIcon className={className} />;
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+function fmtNumber(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString();
+}
+
+function fmtMoney(n: number): string {
+  return `$${n.toFixed(2)}`;
+}
+
+function fmtBytes(bytes: number): string {
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
+  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
+  return `${(bytes / 1_000).toFixed(1)} KB`;
+}
+
+function getStatusBadgeVariant(status: string) {
+  switch (status) {
+    case "PUBLISHED": return "success" as const;
+    case "FAILED": return "error" as const;
+    case "REJECTED": return "error" as const;
+    case "SCHEDULED": return "default" as const;
+    case "PUBLISHING": return "warning" as const;
+    case "PENDING_APPROVAL": return "warning" as const;
+    default: return "glass" as const;
+  }
+}
+
+function getLogIcon(level: string) {
+  switch (level) {
+    case "ERROR": return <XCircle className="w-4 h-4 text-red-400 shrink-0" />;
+    case "WARN": return <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />;
+    default: return <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />;
+  }
+}
+
+// ─── Main Component ─────────────────────────────────────────────────────────
+
+export default function PostDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const toast = useToast();
+
+  const [post, setPost] = useState<PostData | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Video replacement state
+  const [showReplace, setShowReplace] = useState(false);
+  const [replaceMode, setReplaceMode] = useState<"upload" | "drive">("upload");
+  const [driveUrl, setDriveUrl] = useState("");
+  const [isReplacing, setIsReplacing] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+
+  // Reschedule state
+  const [showReschedule, setShowReschedule] = useState(false);
+  const [rescheduleDate, setRescheduleDate] = useState("");
+  const [isRescheduling, setIsRescheduling] = useState(false);
+
+  // Delete state
+  const [isDeleting, setIsDeleting] = useState(false);
+  const deletedRef = useRef(false);
+
+  const fetchPost = useCallback(async () => {
+    if (!id || deletedRef.current) return;
+    try {
+      const res = await fetch(`/api/posts/${id}`);
+      if (!res.ok) {
+        // Don't show error if we just deleted this post
+        if (deletedRef.current) return;
+        const body = await res.json().catch(() => ({}));
+        console.error("[PostDetail] API error:", res.status, body);
+        toast.error(body.error ?? "Post not found");
+        router.push("/posts/create");
+        return;
+      }
+      const data = await res.json();
+      setPost(data);
+    } catch (err) {
+      console.error("[PostDetail] fetch error:", err);
+      toast.error("Failed to load post");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [id, router, toast]);
+
+  useEffect(() => {
+    fetchPost();
+  }, [fetchPost]);
+
+  // Auto-refresh every 3s while publishing
+  useEffect(() => {
+    if (!post || (post.status !== "PUBLISHING" && post.status !== "SCHEDULED")) return;
+    const interval = setInterval(fetchPost, 3_000);
+    return () => clearInterval(interval);
+  }, [post?.status, fetchPost]);
+
+  const canEdit = post?.status === "SCHEDULED" && new Date(post.scheduledAt) > new Date();
+  const canReschedule = post?.status === "FAILED" || canEdit;
+
+  // ─── Video replacement via file upload ──────────────────────────────────
+
+  const handleFileUpload = async (file: File) => {
+    setIsReplacing(true);
+    setUploadProgress(0);
+    try {
+      // Step 1: Get presigned URL
+      const presignRes = await fetch("/api/videos/presign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: file.name,
+          contentType: file.type,
+          sizeBytes: file.size,
+        }),
+      });
+      if (!presignRes.ok) {
+        const err = await presignRes.json();
+        throw new Error(err.error ?? "Failed to get upload URL");
+      }
+      const { videoId, uploadUrl } = await presignRes.json();
+
+      // Step 2: Upload to Supabase Storage
+      const xhr = new XMLHttpRequest();
+      await new Promise<void>((resolve, reject) => {
+        xhr.upload.addEventListener("progress", (e) => {
+          if (e.lengthComputable) setUploadProgress(Math.round((e.loaded / e.total) * 100));
+        });
+        xhr.addEventListener("load", () => {
+          if (xhr.status >= 200 && xhr.status < 300) resolve();
+          else reject(new Error("Upload failed"));
+        });
+        xhr.addEventListener("error", () => reject(new Error("Upload failed")));
+        xhr.open("PUT", uploadUrl);
+        xhr.setRequestHeader("Content-Type", file.type);
+        xhr.send(file);
+      });
+
+      // Step 3: Update post with new video
+      const patchRes = await fetch(`/api/posts/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoId }),
+      });
+      if (!patchRes.ok) {
+        const err = await patchRes.json();
+        throw new Error(err.error ?? "Failed to update post");
+      }
+
+      toast.success("Video replaced successfully!");
+      setShowReplace(false);
+      await fetchPost();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to replace video");
+    } finally {
+      setIsReplacing(false);
+      setUploadProgress(0);
+    }
+  };
+
+  // ─── Video replacement via Google Drive ────────────────────────────────
+
+  const handleDriveReplace = async () => {
+    if (!driveUrl.trim()) return;
+    setIsReplacing(true);
+    try {
+      const driveRes = await fetch("/api/videos/from-drive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ driveUrl }),
+      });
+      if (!driveRes.ok) {
+        const err = await driveRes.json();
+        throw new Error(err.error ?? "Failed to download from Drive");
+      }
+      const { videoId } = await driveRes.json();
+
+      const patchRes = await fetch(`/api/posts/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoId }),
+      });
+      if (!patchRes.ok) {
+        const err = await patchRes.json();
+        throw new Error(err.error ?? "Failed to update post");
+      }
+
+      toast.success("Video replaced from Google Drive!");
+      setShowReplace(false);
+      setDriveUrl("");
+      await fetchPost();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to replace video");
+    } finally {
+      setIsReplacing(false);
+    }
+  };
+
+  // ─── Reschedule handler ────────────────────────────────────────────────
+
+  const handleReschedule = async () => {
+    if (!rescheduleDate) return;
+    setIsRescheduling(true);
+    try {
+      const res = await fetch(`/api/posts/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scheduledAt: new Date(rescheduleDate).toISOString(),
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to reschedule");
+      }
+      toast.success("Post rescheduled successfully!");
+      setShowReschedule(false);
+      await fetchPost();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to reschedule");
+    } finally {
+      setIsRescheduling(false);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex h-[50vh] items-center justify-center">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  if (!post) return null;
+
+  const totalLikes = post.targets.reduce((s, t) => s + (t.metrics?.likeCount ?? 0), 0);
+  const totalComments = post.targets.reduce((s, t) => s + (t.metrics?.commentCount ?? 0), 0);
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      {/* Back + Header */}
+      <div className="flex items-center justify-between">
+        <button
+          onClick={() => router.back()}
+          className="flex items-center gap-2 text-themed-muted hover:text-themed transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span className="text-sm">Back</span>
+        </button>
+        <div className="flex items-center gap-2">
+          <Badge variant={getStatusBadgeVariant(post.status)}>
+            {post.status === "PENDING_APPROVAL" ? "PENDING APPROVAL" : post.status}
+          </Badge>
+          {post.status === "PENDING_APPROVAL" && (
+            <button
+              onClick={async () => {
+                try {
+                  const res = await fetch(`/api/posts/${post.id}/resend-approval`, { method: "POST" });
+                  const data = await res.json();
+                  if (res.ok) {
+                    toast.success("Approval request resent to Discord/Slack");
+                  } else {
+                    toast.error(data.error || "Failed to resend");
+                  }
+                } catch {
+                  toast.error("Failed to resend approval request");
+                }
+              }}
+              className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 border border-themed rounded-lg transition-all"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Resend Approval
+            </button>
+          )}
+          <button
+            disabled={isDeleting}
+            onClick={async () => {
+              if (!confirm("Are you sure you want to delete this post? This will remove the video and all data permanently.")) return;
+              setIsDeleting(true);
+              try {
+                const res = await fetch(`/api/posts/${post.id}`, { method: "DELETE" });
+                const data = await res.json();
+                if (res.ok) {
+                  deletedRef.current = true;
+                  toast.success("Post deleted");
+                  router.replace("/posts/create");
+                  router.refresh();
+                } else {
+                  toast.error(data.error || "Failed to delete");
+                }
+              } catch {
+                toast.error("Failed to delete post");
+              } finally {
+                setIsDeleting(false);
+              }
+            }}
+            className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-all"
+          >
+            <Trash2 className="w-3 h-3" />
+            {isDeleting ? "Deleting..." : "Delete"}
+          </button>
+        </div>
+      </div>
+
+      {/* ─── Top section: Video + Info ─────────────────────────────────────── */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        {/* Video preview */}
+        <GlassCard className="!p-0 overflow-hidden md:col-span-1">
+          <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
+            {post.video ? (
+              <video
+                src={`/api/videos/${post.video.id}/stream`}
+                className="w-full h-full object-cover"
+                controls
+                playsInline
+                preload="metadata"
+              />
+            ) : (() => {
+              const thumbUrl = post.targets.find((t) => t.metrics?.mediaUrl)?.metrics?.mediaUrl;
+              return thumbUrl ? (
+                <img src={thumbUrl} alt="Video thumbnail" className="w-full h-full object-cover" />
+              ) : (
+                <div className="flex items-center justify-center h-full">
+                  <Video className="w-12 h-12 text-themed-dim" />
+                </div>
+              );
+            })()}
+          </div>
+          {post.video && (
+            <div className="p-3 border-t border-themed">
+              <p className="text-xs text-themed-dim truncate">{post.video.filename}</p>
+              <p className="text-[10px] text-themed-dim mt-0.5">
+                {fmtBytes(Number(post.video.sizeBytes))} · {post.video.mimeType}
+              </p>
+            </div>
+          )}
+          {canEdit && (
+            <div className="p-3 border-t border-themed">
+              <button
+                onClick={() => setShowReplace(!showReplace)}
+                className="w-full flex items-center justify-center gap-2 text-xs text-blue-500 hover:text-blue-400 transition-colors py-1.5"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Replace Video
+              </button>
+            </div>
+          )}
+        </GlassCard>
+
+        {/* Post info */}
+        <div className="md:col-span-2 space-y-4">
+          {/* Description */}
+          <GlassCard className="!p-5">
+            <div className="space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex-1">
+                  <p className="text-themed leading-relaxed">
+                    {post.description || <span className="text-themed-dim italic">No description</span>}
+                  </p>
+                  {post.hashtags && (
+                    <p className="mt-2 text-sm text-blue-500">{post.hashtags}</p>
+                  )}
+                  {post.firstComment && (
+                    <div className="mt-3 p-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
+                      <p className="text-xs text-themed-dim mb-1">First Comment</p>
+                      <p className="text-sm text-themed-muted">{post.firstComment}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Time info */}
+              <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
+                <div className="flex items-center gap-2 text-sm text-themed-muted">
+                  <CalendarDays className="w-4 h-4 text-blue-500" />
+                  <span>Scheduled: {dayjs(post.scheduledAt).format("MMM D, YYYY · h:mm A")}</span>
+                </div>
+                <div className="flex items-center gap-2 text-sm text-themed-muted">
+                  <Clock className="w-4 h-4 text-themed-dim" />
+                  <span>Created: {dayjs(post.createdAt).fromNow()}</span>
+                </div>
+                {canReschedule && (
+                  <button
+                    onClick={() => {
+                      setRescheduleDate(dayjs(post.scheduledAt).format("YYYY-MM-DDTHH:mm"));
+                      setShowReschedule(!showReschedule);
+                    }}
+                    className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors ml-auto"
+                  >
+                    <CalendarDays className="w-3.5 h-3.5" />
+                    {post.status === "FAILED" ? "Reschedule" : "Change Time"}
+                  </button>
+                )}
+              </div>
+
+              {/* Reschedule panel */}
+              {showReschedule && canReschedule && (
+                <div className="flex items-center gap-3 pt-3 border-t border-themed">
+                  <DateTimePicker
+                    value={rescheduleDate}
+                    onChange={(v) => setRescheduleDate(v)}
+                    min={dayjs().format("YYYY-MM-DDTHH:mm")}
+                    size="sm"
+                    className="flex-1"
+                  />
+                  <Button
+                    size="sm"
+                    onClick={handleReschedule}
+                    isLoading={isRescheduling}
+                    disabled={!rescheduleDate}
+                  >
+                    {post.status === "FAILED" ? "Reschedule" : "Update"}
+                  </Button>
+                  <button
+                    onClick={() => setShowReschedule(false)}
+                    className="text-xs text-themed-dim hover:text-themed transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              {/* Campaign */}
+              {post.campaign && (
+                <div className="flex items-center gap-2 pt-2">
+                  <div
+                    className="w-3 h-3 rounded-full"
+                    style={{ backgroundColor: post.campaign.color }}
+                  />
+                  <Link
+                    href={`/campaigns/${post.campaign.id}`}
+                    className="text-sm text-themed-muted hover:text-themed transition-colors"
+                  >
+                    {post.campaign.name}
+                  </Link>
+                </div>
+              )}
+            </div>
+          </GlassCard>
+
+          {/* Stats overview */}
+          <div className="grid grid-cols-3 gap-3">
+            <GlassCard className="!p-4 text-center">
+              <Eye className="w-5 h-5 mx-auto mb-1.5 text-blue-500" />
+              <p className="text-2xl font-bold text-themed">{fmtNumber(post.totalViews)}</p>
+              <p className="text-xs text-themed-dim mt-0.5">Views</p>
+            </GlassCard>
+            <GlassCard className="!p-4 text-center">
+              <Heart className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <p className="text-2xl font-bold text-themed">{fmtNumber(totalLikes)}</p>
+              <p className="text-xs text-themed-dim mt-0.5">Likes</p>
+            </GlassCard>
+            <GlassCard className="!p-4 text-center">
+              <MessageCircle className="w-5 h-5 mx-auto mb-1.5 text-blue-400" />
+              <p className="text-2xl font-bold text-themed">{fmtNumber(totalComments)}</p>
+              <p className="text-xs text-themed-dim mt-0.5">Comments</p>
+            </GlassCard>
+          </div>
+        </div>
+      </div>
+
+      {/* ─── Video replacement panel ──────────────────────────────────────── */}
+      {showReplace && canEdit && (
+        <motion.div
+          initial={{ opacity: 0, height: 0 }}
+          animate={{ opacity: 1, height: "auto" }}
+          exit={{ opacity: 0, height: 0 }}
+        >
+          <GlassCard className="!p-5">
+            <h3 className="text-sm font-semibold text-themed mb-4">Replace Video</h3>
+
+            {/* Mode tabs */}
+            <div className="flex gap-2 mb-4">
+              <button
+                onClick={() => setReplaceMode("upload")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                  replaceMode === "upload"
+                    ? "bg-blue-600/20 text-blue-500 border border-blue-600/30"
+                    : "text-themed-muted hover:text-themed"
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                File Upload
+              </button>
+              <button
+                onClick={() => setReplaceMode("drive")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                  replaceMode === "drive"
+                    ? "bg-blue-600/20 text-blue-500 border border-blue-600/30"
+                    : "text-themed-muted hover:text-themed"
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                Google Drive
+              </button>
+            </div>
+
+            {replaceMode === "upload" ? (
+              <div>
+                <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-blue-600/50 transition-colors">
+                  <Upload className="w-8 h-8 text-themed-dim mb-2" />
+                  <span className="text-sm text-themed-muted">Click to select video</span>
+                  <span className="text-xs text-themed-dim mt-1">MP4, MOV, AVI, WebM — max 500 MB</span>
+                  <input
+                    type="file"
+                    className="hidden"
+                    accept="video/mp4,video/quicktime,video/x-msvideo,video/webm"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleFileUpload(file);
+                    }}
+                    disabled={isReplacing}
+                  />
+                </label>
+                {isReplacing && uploadProgress > 0 && (
+                  <div className="mt-3">
+                    <div className="flex justify-between text-xs text-themed-dim mb-1">
+                      <span>Uploading...</span>
+                      <span>{uploadProgress}%</span>
+                    </div>
+                    <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-blue-600 to-cyan-500 transition-all duration-300"
+                        style={{ width: `${uploadProgress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={driveUrl}
+                  onChange={(e) => setDriveUrl(e.target.value)}
+                  placeholder="https://drive.google.com/file/d/..."
+                  className="flex-1 px-3 py-2 rounded-lg bg-black/5 dark:bg-white/5 border border-themed text-themed text-sm placeholder:text-themed-dim focus:outline-none focus:border-blue-600/50"
+                  disabled={isReplacing}
+                />
+                <Button
+                  size="sm"
+                  onClick={handleDriveReplace}
+                  isLoading={isReplacing}
+                  disabled={!driveUrl.trim()}
+                >
+                  Replace
+                </Button>
+              </div>
+            )}
+          </GlassCard>
+        </motion.div>
+      )}
+
+      {/* ─── Revenue card ─────────────────────────────────────────────────── */}
+      {post.revenue && post.revenue.total > 0 && (
+        <GlassCard className="!p-5">
+          <div className="flex items-center gap-2 mb-4">
+            <DollarSign className="w-5 h-5 text-emerald-400" />
+            <h3 className="text-sm font-semibold text-themed">Estimated Revenue</h3>
+          </div>
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <p className="text-xs text-themed-dim">Base Payment</p>
+              <p className="text-lg font-bold text-themed">{fmtMoney(post.revenue.base)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-themed-dim">View Bonus</p>
+              <p className="text-lg font-bold text-emerald-400">{fmtMoney(post.revenue.bonus)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-themed-dim">Total</p>
+              <p className="text-2xl font-bold text-emerald-500 dark:text-emerald-400">
+                {fmtMoney(post.revenue.total)}
+              </p>
+            </div>
+          </div>
+        </GlassCard>
+      )}
+
+      {/* ─── Publishing progress bar ─────────────────────────────────────── */}
+      {post.status === "PUBLISHING" && (
+        <GlassCard className="!p-5">
+          <div className="flex items-center gap-3 mb-3">
+            <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+            <h3 className="text-sm font-semibold text-themed">Publishing in progress...</h3>
+          </div>
+          {(() => {
+            const total = post.targets.length;
+            const done = post.targets.filter(
+              (t) => t.status === "PUBLISHED" || t.status === "FAILED"
+            ).length;
+            const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+            return (
+              <div>
+                <div className="flex justify-between text-xs text-themed-muted mb-1.5">
+                  <span>{done} of {total} targets complete</span>
+                  <span>{pct}%</span>
+                </div>
+                <div className="w-full h-2.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                  <motion.div
+                    className="h-full bg-gradient-to-r from-blue-600 to-cyan-500 rounded-full"
+                    initial={{ width: 0 }}
+                    animate={{ width: `${pct}%` }}
+                    transition={{ duration: 0.5 }}
+                  />
+                </div>
+                <p className="text-xs text-themed-dim mt-2">Auto-refreshing every 3 seconds...</p>
+              </div>
+            );
+          })()}
+        </GlassCard>
+      )}
+
+      {/* ─── Platform breakdown ───────────────────────────────────────────── */}
+      <GlassCard className="!p-5">
+        <h3 className="text-sm font-semibold text-themed mb-4">Platform Performance</h3>
+        <div className="space-y-3">
+          {post.targets.map((target) => {
+            const views = target.metrics?.viewCount ?? target.viewCount ?? 0;
+            const likes = target.metrics?.likeCount ?? 0;
+            const comments = target.metrics?.commentCount ?? 0;
+
+            return (
+              <div
+                key={target.id}
+                className="flex items-center gap-4 p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-black/8 dark:border-white/8"
+              >
+                {/* Platform icon + username */}
+                <div className="flex items-center gap-2.5 min-w-[160px]">
+                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${
+                    target.connectedAccount.platform === "INSTAGRAM"
+                      ? "bg-blue-500/10 border border-blue-500/20"
+                      : "bg-white/10 border border-white/20"
+                  }`}>
+                    <PlatformIcon
+                      platform={target.connectedAccount.platform}
+                      className={`w-4 h-4 ${
+                        target.connectedAccount.platform === "INSTAGRAM" ? "text-blue-400" : "text-themed-muted"
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-themed">
+                      @{target.connectedAccount.username}
+                    </p>
+                    <p className="text-[10px] text-themed-dim capitalize">
+                      {target.connectedAccount.platform.toLowerCase()}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Status — hide for PENDING_APPROVAL since the post-level badge already shows it */}
+                {target.status !== "PENDING_APPROVAL" && (
+                  <Badge variant={getStatusBadgeVariant(target.status)}>{target.status}</Badge>
+                )}
+
+                {/* Metrics */}
+                <div className="flex items-center gap-5 ml-auto">
+                  <div className="flex items-center gap-1 text-sm text-themed-muted">
+                    <Eye className="w-3.5 h-3.5 text-blue-500" />
+                    <span>{fmtNumber(views)}</span>
+                  </div>
+                  <div className="flex items-center gap-1 text-sm text-themed-muted">
+                    <Heart className="w-3.5 h-3.5 text-blue-400" />
+                    <span>{fmtNumber(likes)}</span>
+                  </div>
+                  <div className="flex items-center gap-1 text-sm text-themed-muted">
+                    <MessageCircle className="w-3.5 h-3.5 text-blue-400" />
+                    <span>{fmtNumber(comments)}</span>
+                  </div>
+                </div>
+
+                {/* Published time */}
+                {target.publishedAt && (
+                  <div className="text-xs text-themed-dim shrink-0">
+                    {dayjs(target.publishedAt).format("MMM D, h:mm A")}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </GlassCard>
+
+      {/* ─── Activity log ──────────────────────────────────────────────────── */}
+      {post.logs.length > 0 && (
+        <GlassCard className="!p-5">
+          <div className="flex items-center gap-2 mb-4">
+            <FileText className="w-4 h-4 text-themed-dim" />
+            <h3 className="text-sm font-semibold text-themed">Activity Log</h3>
+          </div>
+          <div className="space-y-2">
+            {post.logs.map((log) => (
+              <div
+                key={log.id}
+                className="flex items-start gap-3 text-sm p-2.5 rounded-lg bg-black/3 dark:bg-white/3"
+              >
+                {getLogIcon(log.level)}
+                <div className="flex-1 min-w-0">
+                  <p className="text-themed-muted">{log.message}</p>
+                  <p className="text-[10px] text-themed-dim mt-0.5">
+                    {dayjs(log.createdAt).format("MMM D, h:mm:ss A")}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </GlassCard>
+      )}
+    </div>
+  );
+}

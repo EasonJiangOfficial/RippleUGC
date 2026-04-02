@@ -1,0 +1,76 @@
+/**
+ * PATCH  /api/accounts/[id] — update account (e.g. assign to campaign)
+ * DELETE /api/accounts/[id] — disconnect a social account
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { z } from "zod";
+
+const patchSchema = z.object({
+  campaignId: z.string().optional(),
+});
+
+type Params = { params: Promise<{ id: string }> };
+
+export async function PATCH(req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id } = await params;
+  const body = await req.json();
+  const parsed = patchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+  }
+  const { campaignId } = parsed.data;
+
+  const account = await prisma.connectedAccount.findFirst({
+    where: { id, userId: userId! },
+  });
+  if (!account) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Verify the campaign belongs to this user (if setting one)
+  if (campaignId) {
+    const campaign = await prisma.campaign.findFirst({
+      where: { id: campaignId, userId: userId! },
+    });
+    if (!campaign) {
+      return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    }
+  }
+
+  const updated = await prisma.connectedAccount.update({
+    where: { id },
+    data: { campaignId: campaignId || null },
+    select: {
+      id: true,
+      campaignId: true,
+      campaign: { select: { id: true, name: true, color: true } },
+    },
+  });
+
+  return NextResponse.json(updated);
+}
+
+export async function DELETE(
+  _req: NextRequest,
+  { params }: Params
+) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id } = await params;
+
+  const account = await prisma.connectedAccount.findFirst({
+    where: { id, userId: userId! },
+  });
+  if (!account) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  await prisma.connectedAccount.delete({ where: { id } });
+  return NextResponse.json({ success: true });
+}

@@ -1,0 +1,130 @@
+/**
+ * GET /api/campaigns/[id]/videos
+ *
+ * Returns all synced videos for this campaign's connected accounts.
+ * Videos matched across platforms (via thumbnail matching) are grouped
+ * into a single card with per-platform metrics. Unmatched videos appear
+ * as standalone cards.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+
+type Params = { params: Promise<{ id: string }> };
+
+export async function GET(_req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id } = await params;
+
+  // Verify campaign ownership and get its account IDs
+  const campaign = await prisma.campaign.findFirst({
+    where: { id, userId: userId! },
+    select: {
+      connectedAccounts: { select: { id: true } },
+    },
+  });
+
+  if (!campaign) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  const accountIds = campaign.connectedAccounts.map((a) => a.id);
+  if (accountIds.length === 0) {
+    return NextResponse.json({ videos: [] });
+  }
+
+  // Get all platform posts for this campaign's accounts
+  const allPosts = await prisma.platformPost.findMany({
+    where: { connectedAccountId: { in: accountIds } },
+    orderBy: { postedAt: "desc" },
+    select: {
+      id: true,
+      platform: true,
+      platformPostId: true,
+      caption: true,
+      mediaUrl: true,
+      mediaType: true,
+      viewCount: true,
+      likeCount: true,
+      commentCount: true,
+      postedAt: true,
+      connectedAccount: {
+        select: { username: true, platform: true },
+      },
+      unifiedVideoLink: {
+        select: { unifiedVideoId: true },
+      },
+    },
+  });
+
+  // Group posts by UnifiedVideo ID
+  const groupedByUnified = new Map<string, typeof allPosts>();
+  const standalonePosts: typeof allPosts = [];
+
+  for (const post of allPosts) {
+    const uvId = post.unifiedVideoLink?.unifiedVideoId;
+    if (uvId) {
+      const group = groupedByUnified.get(uvId) ?? [];
+      group.push(post);
+      groupedByUnified.set(uvId, group);
+    } else {
+      standalonePosts.push(post);
+    }
+  }
+
+  // Build video cards
+  const videos = [
+    // Matched groups
+    ...[...groupedByUnified.entries()].map(([uvId, posts]) => ({
+      id: uvId,
+      posts: posts.map((p) => ({
+        id: p.id,
+        platform: p.platform,
+        platformPostId: p.platformPostId,
+        caption: p.caption,
+        mediaUrl: p.mediaUrl,
+        viewCount: p.viewCount,
+        likeCount: p.likeCount,
+        commentCount: p.commentCount,
+        postedAt: p.postedAt,
+        username: p.connectedAccount.username,
+      })),
+      totalViews: posts.reduce((s, p) => s + p.viewCount, 0),
+      totalLikes: posts.reduce((s, p) => s + p.likeCount, 0),
+      totalComments: posts.reduce((s, p) => s + p.commentCount, 0),
+      caption: posts.find((p) => p.caption)?.caption ?? null,
+      mediaUrl: posts.find((p) => p.mediaUrl)?.mediaUrl ?? null,
+      postedAt: posts[0]?.postedAt ?? null,
+    })),
+    // Standalone singles
+    ...standalonePosts.map((p) => ({
+      id: p.id,
+      posts: [{
+        id: p.id,
+        platform: p.platform,
+        platformPostId: p.platformPostId,
+        caption: p.caption,
+        mediaUrl: p.mediaUrl,
+        viewCount: p.viewCount,
+        likeCount: p.likeCount,
+        commentCount: p.commentCount,
+        postedAt: p.postedAt,
+        username: p.connectedAccount.username,
+      }],
+      totalViews: p.viewCount,
+      totalLikes: p.likeCount,
+      totalComments: p.commentCount,
+      caption: p.caption,
+      mediaUrl: p.mediaUrl,
+      postedAt: p.postedAt,
+    })),
+  ].sort((a, b) => {
+    const dateA = a.postedAt ? new Date(a.postedAt).getTime() : 0;
+    const dateB = b.postedAt ? new Date(b.postedAt).getTime() : 0;
+    return dateB - dateA;
+  });
+
+  return NextResponse.json({ videos });
+}

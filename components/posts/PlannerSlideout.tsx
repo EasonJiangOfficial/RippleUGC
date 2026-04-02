@@ -1,0 +1,1428 @@
+"use client";
+
+import { useState, useEffect, useRef } from "react";
+import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
+import { InspirationSection } from "@/components/campaigns/InspirationSection";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Spinner } from "@/components/ui/Spinner";
+import { useToast } from "@/lib/toast-context";
+import {
+  UploadCloud,
+  X,
+  Video as VideoIcon,
+  Instagram,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Hash,
+  Clock,
+  Link,
+  MessageSquare,
+  Eye,
+  Heart,
+  MessageCircle,
+  DollarSign,
+  CalendarDays,
+  Trash2,
+  ExternalLink,
+} from "lucide-react";
+import { useRouter } from "next/navigation";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime";
+
+dayjs.extend(relativeTime);
+
+// ─── Types ──────────────────────────────────────────────────────────────────
+
+interface CampaignAccountInfo {
+  id: string;
+  platform: string;
+  username: string;
+  tokenExpiresAt: string | null;
+}
+
+interface MessagingIntegrationInfo {
+  id: string;
+  platform: string;
+  approvalRequired: boolean;
+}
+
+interface CampaignOption {
+  id: string;
+  name: string;
+  color: string;
+  defaultHashtags?: string;
+  connectedAccounts: CampaignAccountInfo[];
+  messagingIntegrations?: MessagingIntegrationInfo[];
+}
+
+interface PlannerSlideoutProps {
+  open: boolean;
+  onClose: () => void;
+  /** Pre-selected campaign ID. Empty string = let user pick. */
+  campaignId: string;
+  campaignName: string;
+  campaignColor: string;
+  campaignDefaultHashtags?: string;
+  campaignAccounts: CampaignAccountInfo[];
+  campaignMessagingIntegrations?: MessagingIntegrationInfo[];
+  /** All campaigns — needed when campaignId is empty so user can pick */
+  campaigns?: CampaignOption[];
+  prefillDate: string;
+  existingPostId?: string;
+  /** Slot index within the day — used to key drafts separately for each block */
+  slotIndex?: number;
+  onPostCreated: () => void;
+}
+
+interface TargetMetrics {
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  mediaUrl: string | null;
+}
+
+interface ExistingPost {
+  id: string;
+  description: string | null;
+  hashtags: string | null;
+  status: string;
+  scheduledAt: string;
+  createdAt: string;
+  video: { id: string; filename: string; sizeBytes: string; mimeType: string } | null;
+  videoUrl: string | null;
+  campaign: { id: string; name: string; color: string } | null;
+  targets: Array<{
+    id: string;
+    status: string;
+    publishedAt: string | null;
+    viewCount: number | null;
+    connectedAccount: { id: string; platform: string; username: string };
+    metrics: TargetMetrics | null;
+  }>;
+  totalViews: number;
+  revenue: { base: number; bonus: number; total: number } | null;
+  logs: Array<{ id: string; level: string; message: string; createdAt: string }>;
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+function fmtNumber(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString();
+}
+
+function fmtMoney(n: number): string {
+  return `$${n.toFixed(2)}`;
+}
+
+const TikTokIcon = ({ className }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
+    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+  </svg>
+);
+
+function toLocalDatetimeString(d: Date): string {
+  const offset = d.getTimezoneOffset();
+  const local = new Date(d.getTime() - offset * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+function getLocalNow(): string {
+  return toLocalDatetimeString(new Date());
+}
+
+const MAX_DESC_LENGTH = 2200;
+const MAX_HASHTAGS = 5;
+
+const STATUS_BADGE_VARIANT: Record<string, "default" | "success" | "warning" | "error" | "glass"> = {
+  SCHEDULED: "default",
+  PENDING_APPROVAL: "warning",
+  PUBLISHED: "success",
+  FAILED: "error",
+  REJECTED: "error",
+  POSTING: "glass",
+};
+
+// ─── Component ──────────────────────────────────────────────────────────────
+
+export function PlannerSlideout({
+  open,
+  onClose,
+  campaignId: initialCampaignId,
+  campaignName: initialCampaignName,
+  campaignColor: initialCampaignColor,
+  campaignDefaultHashtags: initialDefaultHashtags,
+  campaignAccounts: initialAccounts,
+  campaignMessagingIntegrations: initialMessaging,
+  campaigns: allCampaigns,
+  prefillDate,
+  existingPostId,
+  slotIndex = 0,
+  onPostCreated,
+}: PlannerSlideoutProps) {
+  const toast = useToast();
+  const router = useRouter();
+
+  // ─── Delete state ──────────────────────────────────────────────────────────
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  // ─── Reschedule state ─────────────────────────────────────────────────────
+  const [showReschedule, setShowReschedule] = useState(false);
+  const [rescheduleDate, setRescheduleDate] = useState("");
+  const [isRescheduling, setIsRescheduling] = useState(false);
+
+  // ─── Video replace state ──────────────────────────────────────────────────
+  const [showReplace, setShowReplace] = useState(false);
+  const [replaceMode, setReplaceMode] = useState<"upload" | "drive">("upload");
+  const [replaceDriveUrl, setReplaceDriveUrl] = useState("");
+  const [isReplacing, setIsReplacing] = useState(false);
+  const [replaceProgress, setReplaceProgress] = useState(0);
+
+  // ─── Expanded logs state ──────────────────────────────────────────────────
+  const [showAllLogs, setShowAllLogs] = useState(false);
+
+  // ─── Campaign selection (when no campaign pre-assigned) ───────────────────
+
+  const [selectedCampaignId, setSelectedCampaignId] = useState(initialCampaignId);
+
+  // Derive active campaign props from selection
+  const activeCampaign = selectedCampaignId && allCampaigns
+    ? allCampaigns.find((c) => c.id === selectedCampaignId)
+    : null;
+
+  const campaignId = selectedCampaignId || initialCampaignId;
+  const campaignName = activeCampaign?.name ?? initialCampaignName;
+  const campaignColor = activeCampaign?.color ?? initialCampaignColor;
+  const campaignDefaultHashtags = activeCampaign?.defaultHashtags ?? initialDefaultHashtags;
+  const campaignAccounts = activeCampaign?.connectedAccounts ?? initialAccounts;
+  const campaignMessagingIntegrations = activeCampaign?.messagingIntegrations ?? initialMessaging;
+
+  const needsCampaignPicker = !initialCampaignId && !existingPostId;
+
+  // ─── Existing post view state ───────────────────────────────────────────────
+
+  const [existingPost, setExistingPost] = useState<ExistingPost | null>(null);
+  const [loadingPost, setLoadingPost] = useState(false);
+
+  // ─── Feedback state ─────────────────────────────────────────────────────────
+
+  const [feedbackEnabled, setFeedbackEnabled] = useState(true);
+  const hasMessagingConnected = (campaignMessagingIntegrations?.length ?? 0) > 0;
+
+  // ─── Draft persistence ──────────────────────────────────────────────────────
+
+  const draftKey = `planner-draft:${campaignId}:${prefillDate}:${slotIndex}`;
+  const submittedRef = useRef(false);
+
+  function getSavedDraft() {
+    try {
+      const raw = localStorage.getItem(draftKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveDraft() {
+    if (existingPostId || submittedRef.current) return;
+    const hasContent = description.trim() || hashtags.trim() || driveUrl.trim() || scheduledAt;
+    if (!hasContent) {
+      localStorage.removeItem(draftKey);
+      return;
+    }
+    const draft = {
+      uploadMode,
+      driveUrl,
+      description,
+      hashtags,
+      scheduledAt,
+      selectedAccounts: Array.from(selectedAccounts),
+      feedbackEnabled,
+      selectedCampaignId,
+    };
+    localStorage.setItem(draftKey, JSON.stringify(draft));
+  }
+
+  function clearDraft() {
+    localStorage.removeItem(draftKey);
+  }
+
+  // ─── Create form state ──────────────────────────────────────────────────────
+
+  const [uploadMode, setUploadMode] = useState<"file" | "drive">("file");
+  const [file, setFile] = useState<File | null>(null);
+  const [driveUrl, setDriveUrl] = useState("");
+  const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  const [description, setDescription] = useState("");
+  const [hashtags, setHashtags] = useState(campaignDefaultHashtags ?? "");
+  const [scheduledAt, setScheduledAt] = useState("");
+  const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(
+    new Set()
+  );
+  const [isDragging, setIsDragging] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ─── Filter valid accounts ──────────────────────────────────────────────────
+
+  const validAccounts = campaignAccounts.filter((a) => {
+    if (!a.tokenExpiresAt) return true;
+    return new Date(a.tokenExpiresAt) > new Date();
+  });
+
+  // ─── Initialize form when panel opens ───────────────────────────────────────
+
+  useEffect(() => {
+    if (!open) return;
+
+    submittedRef.current = false;
+
+    // Reset transient state
+    setFile(null);
+    setIsUploading(false);
+    setUploadProgress(0);
+    setIsSubmitting(false);
+    setExistingPost(null);
+
+    // Try restoring a saved draft for this slot
+    const draft = !existingPostId ? getSavedDraft() : null;
+
+    if (draft) {
+      setUploadMode(draft.uploadMode ?? "file");
+      setDriveUrl(draft.driveUrl ?? "");
+      setDescription(draft.description ?? "");
+      setHashtags(draft.hashtags ?? campaignDefaultHashtags ?? "");
+      setScheduledAt(draft.scheduledAt ?? "");
+      setFeedbackEnabled(draft.feedbackEnabled ?? true);
+      setSelectedCampaignId(draft.selectedCampaignId ?? initialCampaignId);
+      if (draft.selectedAccounts?.length) {
+        setSelectedAccounts(new Set(draft.selectedAccounts));
+      } else {
+        setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
+      }
+    } else {
+      setUploadMode("file");
+      setDriveUrl("");
+      setDescription("");
+      setHashtags(campaignDefaultHashtags ?? "");
+      setFeedbackEnabled(true);
+      setSelectedCampaignId(initialCampaignId);
+
+      // Pre-fill schedule with the day at 9:00 AM
+      if (prefillDate) {
+        const d = new Date(prefillDate);
+        d.setHours(9, 0, 0, 0);
+        setScheduledAt(toLocalDatetimeString(d));
+      }
+
+      // Pre-select all valid accounts
+      setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
+    }
+
+    // Fetch existing post if editing
+    if (existingPostId) {
+      setLoadingPost(true);
+      fetch(`/api/posts/${existingPostId}`)
+        .then((res) => {
+          if (!res.ok) throw new Error("Failed to load post");
+          return res.json();
+        })
+        .then((data: ExistingPost) => {
+          setExistingPost(data);
+        })
+        .catch((err) => {
+          console.error(err);
+          toast.error("Failed to load post details.");
+        })
+        .finally(() => setLoadingPost(false));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, existingPostId, prefillDate, initialCampaignId]);
+
+  // ─── Auto-refresh while publishing ─────────────────────────────────────────
+
+  useEffect(() => {
+    if (!existingPost || existingPost.status !== "PUBLISHING") return;
+    const interval = setInterval(() => {
+      fetch(`/api/posts/${existingPost.id}`)
+        .then((res) => res.ok ? res.json() : null)
+        .then((data) => { if (data) setExistingPost(data); })
+        .catch(() => {});
+    }, 3000);
+    return () => clearInterval(interval);
+  }, [existingPost?.status, existingPost?.id]);
+
+  // ─── Reschedule handler ───────────────────────────────────────────────────
+
+  const handleReschedule = async () => {
+    if (!rescheduleDate || !existingPost) return;
+    setIsRescheduling(true);
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scheduledAt: new Date(rescheduleDate).toISOString() }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to reschedule");
+      }
+      toast.success("Post rescheduled!");
+      setShowReschedule(false);
+      // Re-fetch post data
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
+      onPostCreated();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to reschedule");
+    } finally {
+      setIsRescheduling(false);
+    }
+  };
+
+  // ─── Video replace handlers ───────────────────────────────────────────────
+
+  const handleReplaceFile = async (replaceFile: File) => {
+    if (!existingPost) return;
+    setIsReplacing(true);
+    setReplaceProgress(0);
+    try {
+      const presignRes = await fetch("/api/videos/presign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: replaceFile.name, contentType: replaceFile.type, sizeBytes: replaceFile.size }),
+      });
+      if (!presignRes.ok) throw new Error("Failed to get upload URL");
+      const { videoId, uploadUrl } = await presignRes.json();
+
+      const xhr = new XMLHttpRequest();
+      await new Promise<void>((resolve, reject) => {
+        xhr.upload.addEventListener("progress", (e) => {
+          if (e.lengthComputable) setReplaceProgress(Math.round((e.loaded / e.total) * 100));
+        });
+        xhr.addEventListener("load", () => xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error("Upload failed")));
+        xhr.addEventListener("error", () => reject(new Error("Upload failed")));
+        xhr.open("PUT", uploadUrl);
+        xhr.setRequestHeader("Content-Type", replaceFile.type);
+        xhr.send(replaceFile);
+      });
+
+      const patchRes = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoId }),
+      });
+      if (!patchRes.ok) throw new Error("Failed to update post");
+
+      toast.success("Video replaced!");
+      setShowReplace(false);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to replace video");
+    } finally {
+      setIsReplacing(false);
+      setReplaceProgress(0);
+    }
+  };
+
+  const handleReplaceDrive = async () => {
+    if (!replaceDriveUrl.trim() || !existingPost) return;
+    setIsReplacing(true);
+    try {
+      const driveRes = await fetch("/api/videos/from-drive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ driveUrl: replaceDriveUrl }),
+      });
+      if (!driveRes.ok) throw new Error("Failed to download from Drive");
+      const { videoId } = await driveRes.json();
+
+      const patchRes = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoId }),
+      });
+      if (!patchRes.ok) throw new Error("Failed to update post");
+
+      toast.success("Video replaced from Drive!");
+      setShowReplace(false);
+      setReplaceDriveUrl("");
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to replace video");
+    } finally {
+      setIsReplacing(false);
+    }
+  };
+
+  // ─── Video preview URL management ──────────────────────────────────────────
+
+  useEffect(() => {
+    if (file) {
+      const url = URL.createObjectURL(file);
+      setVideoPreviewUrl(url);
+      return () => URL.revokeObjectURL(url);
+    }
+    setVideoPreviewUrl(null);
+  }, [file]);
+
+  // ─── Handlers ─────────────────────────────────────────────────────────────
+
+  const toggleAccount = (id: string) => {
+    const next = new Set(selectedAccounts);
+    if (next.has(id)) {
+      if (next.size <= 1) return; // Must keep at least one
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+    setSelectedAccounts(next);
+  };
+
+  const handleFileDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const droppedFile = e.dataTransfer.files[0];
+    if (droppedFile?.type.startsWith("video/")) {
+      setFile(droppedFile);
+    } else {
+      toast.error("Please drop a valid video file.");
+    }
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFile = e.target.files?.[0];
+    if (selectedFile?.type.startsWith("video/")) {
+      setFile(selectedFile);
+    } else {
+      toast.error("Please select a valid video file.");
+    }
+  };
+
+  const hasVideo = uploadMode === "file" ? !!file : !!driveUrl.trim();
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (uploadMode === "file" && !file) {
+      return toast.error("Please select a video file.");
+    }
+    if (uploadMode === "drive" && !driveUrl.trim()) {
+      return toast.error("Please enter a Google Drive link.");
+    }
+    if (selectedAccounts.size === 0) {
+      return toast.error("Select at least one account.");
+    }
+    if (!scheduledAt) {
+      return toast.error("Please select a schedule time.");
+    }
+
+    const scheduleDate = new Date(scheduledAt);
+    if (isNaN(scheduleDate.getTime()) || scheduleDate <= new Date()) {
+      return toast.error("Schedule time must be in the future.");
+    }
+
+    try {
+      setIsUploading(true);
+      setUploadProgress(10);
+
+      let videoId: string;
+
+      if (uploadMode === "drive") {
+        const progressInterval = setInterval(() => {
+          setUploadProgress((prev) => Math.min(prev + 8, 85));
+        }, 500);
+
+        try {
+          const driveRes = await fetch("/api/videos/from-drive", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ driveUrl }),
+          });
+          if (!driveRes.ok) {
+            const d = await driveRes.json();
+            throw new Error(d.error || "Failed to download from Google Drive");
+          }
+          ({ videoId } = await driveRes.json());
+        } finally {
+          clearInterval(progressInterval);
+        }
+      } else {
+        const presignRes = await fetch("/api/videos/presign", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            filename: file!.name,
+            contentType: file!.type,
+            sizeBytes: file!.size,
+          }),
+        });
+        if (!presignRes.ok) {
+          const d = await presignRes.json();
+          throw new Error(d.error || "Failed to get upload URL");
+        }
+        const presignData = await presignRes.json();
+        videoId = presignData.videoId;
+        const uploadUrl = presignData.uploadUrl;
+
+        setUploadProgress(40);
+
+        const uploadRes = await fetch(uploadUrl, {
+          method: "PUT",
+          headers: { "Content-Type": file!.type },
+          body: file,
+        });
+        if (!uploadRes.ok) throw new Error("Failed to upload video");
+      }
+
+      setUploadProgress(90);
+      setIsSubmitting(true);
+
+      const postRes = await fetch("/api/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          videoId,
+          description,
+          ...(hashtags.trim() ? { hashtags: hashtags.trim() } : {}),
+          scheduledAt: scheduleDate.toISOString(),
+          accountIds: Array.from(selectedAccounts),
+          campaignId,
+          feedback: feedbackEnabled,
+        }),
+      });
+
+      if (!postRes.ok) {
+        const d = await postRes.json();
+        throw new Error(d.error || "Failed to schedule post");
+      }
+
+      setUploadProgress(100);
+      submittedRef.current = true;
+      clearDraft();
+      toast.success("Post scheduled successfully!");
+      onPostCreated();
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "An unexpected error occurred";
+      toast.error(message);
+    } finally {
+      setIsUploading(false);
+      setIsSubmitting(false);
+    }
+  };
+
+  // ─── Existing post read-only view ─────────────────────────────────────────
+
+  function renderExistingPost() {
+    if (loadingPost) {
+      return (
+        <div className="flex items-center justify-center py-12">
+          <Spinner size="md" />
+        </div>
+      );
+    }
+
+    if (!existingPost) return null;
+
+    const totalLikes = existingPost.targets.reduce((s, t) => s + (t.metrics?.likeCount ?? 0), 0);
+    const totalComments = existingPost.targets.reduce((s, t) => s + (t.metrics?.commentCount ?? 0), 0);
+    const isPending = existingPost.status === "PENDING_APPROVAL";
+    const isPublishing = existingPost.status === "PUBLISHING";
+    const canEdit = existingPost.status === "SCHEDULED" && new Date(existingPost.scheduledAt) > new Date();
+    const canReschedule = existingPost.status === "FAILED" || canEdit;
+
+    return (
+      <div className="space-y-5">
+        {/* Header: Campaign + Status + Actions */}
+        <div className="flex items-center justify-between">
+          <Badge
+            className="text-xs"
+            style={{
+              backgroundColor: `${existingPost.campaign?.color ?? campaignColor}20`,
+              borderColor: `${existingPost.campaign?.color ?? campaignColor}40`,
+              color: existingPost.campaign?.color ?? campaignColor,
+            }}
+          >
+            {existingPost.campaign?.name ?? campaignName}
+          </Badge>
+          <div className="flex items-center gap-2">
+            <Badge variant={STATUS_BADGE_VARIANT[existingPost.status] ?? "default"}>
+              {existingPost.status.replace("_", " ")}
+            </Badge>
+            {isPending && (
+              <button
+                onClick={async () => {
+                  try {
+                    const res = await fetch(`/api/posts/${existingPost.id}/resend-approval`, { method: "POST" });
+                    if (res.ok) toast.success("Approval request resent");
+                    else toast.error("Failed to resend");
+                  } catch { toast.error("Failed to resend"); }
+                }}
+                className="text-[10px] px-2 py-1 text-blue-500 hover:text-blue-400 bg-blue-500/10 border border-blue-500/30 rounded-lg transition-all"
+              >
+                Resend
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Publishing progress */}
+        {isPublishing && (
+          <div className="rounded-xl bg-amber-500/5 border border-amber-500/20 p-4">
+            <div className="flex items-center gap-2 mb-2">
+              <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+              <span className="text-xs font-semibold text-themed">Publishing...</span>
+            </div>
+            {(() => {
+              const total = existingPost.targets.length;
+              const done = existingPost.targets.filter((t) => t.status === "PUBLISHED" || t.status === "FAILED").length;
+              const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+              return (
+                <div>
+                  <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                    <div className="h-full bg-amber-400 transition-all duration-500" style={{ width: `${pct}%` }} />
+                  </div>
+                  <p className="text-[10px] text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
+        {/* Video preview */}
+        {existingPost.video && (
+          <div className="rounded-xl overflow-hidden bg-black/20 dark:bg-white/5">
+            <div className="aspect-video relative">
+              <video
+                src={`/api/videos/${existingPost.video.id}/stream`}
+                className="w-full h-full object-contain"
+                controls
+                playsInline
+                preload="metadata"
+              />
+            </div>
+            <div className="px-3 py-2 border-t border-themed flex items-center justify-between">
+              <p className="text-xs text-themed-dim truncate">{existingPost.video.filename}</p>
+              {canEdit && (
+                <button
+                  onClick={() => setShowReplace(!showReplace)}
+                  className="text-[10px] text-blue-500 hover:text-blue-400 transition-colors"
+                >
+                  Replace
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Video replace panel */}
+        {showReplace && canEdit && (
+          <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-4 space-y-3">
+            <div className="flex gap-2">
+              <button
+                onClick={() => setReplaceMode("upload")}
+                className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                  replaceMode === "upload" ? "bg-blue-600/20 text-blue-500 border border-blue-600/30" : "text-themed-muted"
+                }`}
+              >
+                File Upload
+              </button>
+              <button
+                onClick={() => setReplaceMode("drive")}
+                className={`flex-1 px-2 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                  replaceMode === "drive" ? "bg-blue-600/20 text-blue-500 border border-blue-600/30" : "text-themed-muted"
+                }`}
+              >
+                Google Drive
+              </button>
+            </div>
+            {replaceMode === "upload" ? (
+              <label className="flex flex-col items-center justify-center w-full h-24 border-2 border-dashed border-themed rounded-xl cursor-pointer hover:border-blue-600/50 transition-colors">
+                <UploadCloud className="w-6 h-6 text-themed-dim mb-1" />
+                <span className="text-xs text-themed-muted">Click to select video</span>
+                <input
+                  type="file"
+                  className="hidden"
+                  accept="video/*"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleReplaceFile(f);
+                  }}
+                  disabled={isReplacing}
+                />
+              </label>
+            ) : (
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={replaceDriveUrl}
+                  onChange={(e) => setReplaceDriveUrl(e.target.value)}
+                  placeholder="https://drive.google.com/..."
+                  className="flex-1 px-3 py-2 rounded-lg bg-black/5 dark:bg-white/5 border border-themed text-themed text-xs"
+                  disabled={isReplacing}
+                />
+                <Button size="sm" onClick={handleReplaceDrive} isLoading={isReplacing} disabled={!replaceDriveUrl.trim()}>
+                  Replace
+                </Button>
+              </div>
+            )}
+            {isReplacing && replaceProgress > 0 && (
+              <div className="w-full h-1.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                <div className="h-full bg-blue-500 transition-all duration-300" style={{ width: `${replaceProgress}%` }} />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Metrics cards (only when there's data) */}
+        {existingPost.totalViews > 0 && (
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-3 text-center">
+              <Eye className="w-4 h-4 mx-auto mb-1 text-blue-500" />
+              <p className="text-lg font-bold text-themed">{fmtNumber(existingPost.totalViews)}</p>
+              <p className="text-[10px] text-themed-dim">Views</p>
+            </div>
+            <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-3 text-center">
+              <Heart className="w-4 h-4 mx-auto mb-1 text-pink-500" />
+              <p className="text-lg font-bold text-themed">{fmtNumber(totalLikes)}</p>
+              <p className="text-[10px] text-themed-dim">Likes</p>
+            </div>
+            <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-3 text-center">
+              <MessageCircle className="w-4 h-4 mx-auto mb-1 text-blue-400" />
+              <p className="text-lg font-bold text-themed">{fmtNumber(totalComments)}</p>
+              <p className="text-[10px] text-themed-dim">Comments</p>
+            </div>
+          </div>
+        )}
+
+        {/* Revenue */}
+        {existingPost.revenue && existingPost.revenue.total > 0 && (
+          <div className="rounded-xl bg-emerald-500/5 border border-emerald-500/20 p-4">
+            <div className="flex items-center gap-2 mb-3">
+              <DollarSign className="w-4 h-4 text-emerald-400" />
+              <span className="text-xs font-semibold text-themed">Revenue</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div>
+                <p className="text-[10px] text-themed-dim">Base</p>
+                <p className="text-sm font-bold text-themed">{fmtMoney(existingPost.revenue.base)}</p>
+              </div>
+              <div>
+                <p className="text-[10px] text-themed-dim">Bonus</p>
+                <p className="text-sm font-bold text-emerald-400">{fmtMoney(existingPost.revenue.bonus)}</p>
+              </div>
+              <div>
+                <p className="text-[10px] text-themed-dim">Total</p>
+                <p className="text-sm font-bold text-emerald-500">{fmtMoney(existingPost.revenue.total)}</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Description */}
+        <div>
+          <label className="block text-xs font-medium text-themed-dim mb-1.5">
+            Script / Caption
+          </label>
+          <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
+            {existingPost.description || "No description"}
+          </div>
+        </div>
+
+        {/* Hashtags */}
+        {existingPost.hashtags && (
+          <div>
+            <label className="block text-xs font-medium text-themed-dim mb-1.5">
+              Hashtags
+            </label>
+            <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-4 text-sm text-blue-500">
+              {existingPost.hashtags}
+            </div>
+          </div>
+        )}
+
+        {/* Schedule info */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 text-sm text-themed-muted">
+            <CalendarDays className="w-4 h-4 text-blue-500" />
+            <span>{dayjs(existingPost.scheduledAt).format("MMM D, YYYY · h:mm A")}</span>
+          </div>
+          {existingPost.createdAt && (
+            <div className="flex items-center gap-2 text-xs text-themed-dim">
+              <Clock className="w-3 h-3" />
+              <span>Created {dayjs(existingPost.createdAt).fromNow()}</span>
+            </div>
+          )}
+          {canReschedule && (
+            <button
+              onClick={() => {
+                setRescheduleDate(dayjs(existingPost.scheduledAt).format("YYYY-MM-DDTHH:mm"));
+                setShowReschedule(!showReschedule);
+              }}
+              className="text-xs text-blue-500 hover:text-blue-400 transition-colors ml-auto"
+            >
+              {existingPost.status === "FAILED" ? "Reschedule" : "Change Time"}
+            </button>
+          )}
+        </div>
+
+        {/* Reschedule panel */}
+        {showReschedule && canReschedule && (
+          <div className="flex items-center gap-2">
+            <DateTimePicker
+              value={rescheduleDate}
+              onChange={(v) => setRescheduleDate(v)}
+              min={dayjs().format("YYYY-MM-DDTHH:mm")}
+              size="sm"
+              className="flex-1"
+            />
+            <Button size="sm" onClick={handleReschedule} isLoading={isRescheduling} disabled={!rescheduleDate}>
+              {existingPost.status === "FAILED" ? "Reschedule" : "Update"}
+            </Button>
+            <button onClick={() => setShowReschedule(false)} className="text-xs text-themed-dim hover:text-themed">
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {/* Per-target status */}
+        {existingPost.targets.length > 0 && (
+          <div>
+            <label className="block text-xs font-medium text-themed-dim mb-2">
+              Accounts
+            </label>
+            <div className="space-y-2">
+              {existingPost.targets.map((t) => (
+                <div
+                  key={t.id}
+                  className="flex items-center gap-3 p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-themed"
+                >
+                  <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                    {t.connectedAccount.platform.toLowerCase() === "instagram" ? (
+                      <Instagram className="w-3.5 h-3.5 text-blue-400" />
+                    ) : (
+                      <TikTokIcon className="w-3.5 h-3.5 fill-white" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-themed truncate">
+                      @{t.connectedAccount.username}
+                    </p>
+                    {t.metrics && (
+                      <p className="text-[10px] text-themed-dim mt-0.5">
+                        {fmtNumber(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
+                      </p>
+                    )}
+                  </div>
+                  <Badge
+                    variant={STATUS_BADGE_VARIANT[t.status] ?? "default"}
+                    className="text-[10px] shrink-0"
+                  >
+                    {t.status.replace("_", " ")}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Activity Logs */}
+        {existingPost.logs && existingPost.logs.length > 0 && (
+          <div>
+            <label className="block text-xs font-medium text-themed-dim mb-2">
+              Activity Log
+            </label>
+            <div className="space-y-1.5">
+              {(showAllLogs ? existingPost.logs : existingPost.logs.slice(0, 5)).map((log) => (
+                <div key={log.id} className="flex items-start gap-2 text-xs">
+                  {log.level === "ERROR" ? (
+                    <XCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                  ) : log.level === "WARN" ? (
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <p className="text-themed-muted">{log.message}</p>
+                    <p className="text-themed-dim text-[10px]">{dayjs(log.createdAt).fromNow()}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {existingPost.logs.length > 5 && (
+              <button
+                onClick={() => setShowAllLogs(!showAllLogs)}
+                className="text-[10px] text-blue-500 hover:text-blue-400 mt-1.5 transition-colors"
+              >
+                {showAllLogs ? "Show less" : `Show all ${existingPost.logs.length} entries`}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Actions */}
+        <div className="flex items-center gap-2 pt-2 border-t border-themed">
+          <button
+            disabled={isDeleting}
+            onClick={async () => {
+              if (!confirm("Delete this post? This removes the video and all data permanently.")) return;
+              setIsDeleting(true);
+              try {
+                const res = await fetch(`/api/posts/${existingPost.id}`, { method: "DELETE" });
+                if (res.ok) {
+                  toast.success("Post deleted");
+                  onPostCreated(); // triggers planner refresh
+                } else {
+                  const data = await res.json().catch(() => ({}));
+                  toast.error(data.error || "Failed to delete");
+                }
+              } catch {
+                toast.error("Failed to delete post");
+              } finally {
+                setIsDeleting(false);
+              }
+            }}
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-all ml-auto"
+          >
+            <Trash2 className="w-3 h-3" />
+            {isDeleting ? "Deleting..." : "Delete"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ─── Create form ──────────────────────────────────────────────────────────
+
+  function renderCreateForm() {
+    return (
+      <form onSubmit={handleSubmit} className="space-y-5">
+        {/* Campaign selector or tag */}
+        <div>
+          {needsCampaignPicker && allCampaigns && allCampaigns.length > 0 ? (
+            <div>
+              <label className="block text-sm font-medium text-themed-muted mb-2">
+                Campaign
+              </label>
+              <div className="grid gap-2">
+                {allCampaigns.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCampaignId(c.id);
+                      setHashtags(c.defaultHashtags ?? "");
+                      setSelectedAccounts(
+                        new Set(
+                          c.connectedAccounts
+                            .filter((a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date())
+                            .map((a) => a.id)
+                        )
+                      );
+                    }}
+                    className={`flex items-center gap-3 p-3 rounded-xl border transition-all text-left ${
+                      selectedCampaignId === c.id
+                        ? "bg-blue-600/20 border-blue-600/40"
+                        : "bg-black/5 dark:bg-white/5 border-themed hover:bg-black/10 dark:hover:bg-white/10"
+                    }`}
+                  >
+                    <span
+                      className="w-3 h-3 rounded-full shrink-0"
+                      style={{ backgroundColor: c.color ?? "#3b82f6" }}
+                    />
+                    <span className="text-sm font-medium text-themed">{c.name}</span>
+                    {selectedCampaignId === c.id && (
+                      <CheckCircle2 className="w-4 h-4 text-blue-500 ml-auto" />
+                    )}
+                  </button>
+                ))}
+              </div>
+              {!selectedCampaignId && (
+                <p className="text-xs text-amber-400 mt-2">Select a campaign to continue</p>
+              )}
+            </div>
+          ) : campaignId ? (
+            <Badge
+              className="text-xs"
+              style={{
+                backgroundColor: `${campaignColor}20`,
+                borderColor: `${campaignColor}40`,
+                color: campaignColor,
+              }}
+            >
+              {campaignName}
+            </Badge>
+          ) : null}
+        </div>
+
+        {/* Script / Caption */}
+        <div>
+          <label className="block text-sm font-medium text-themed-muted mb-2">
+            Script / Caption
+          </label>
+          <textarea
+            className="w-full h-28 glass-input resize-none p-4 text-sm"
+            placeholder="Write an engaging caption..."
+            value={description}
+            onChange={(e) => {
+              if (e.target.value.length <= MAX_DESC_LENGTH) {
+                setDescription(e.target.value);
+              }
+            }}
+          />
+          <div
+            className={`text-right text-xs mt-1 ${
+              description.length > MAX_DESC_LENGTH * 0.9
+                ? "text-amber-400"
+                : "text-themed-dim"
+            }`}
+          >
+            {description.length} / {MAX_DESC_LENGTH}
+          </div>
+        </div>
+
+        {/* Hashtags */}
+        <div>
+          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
+            <Hash className="w-4 h-4" />
+            Hashtags
+          </label>
+          <textarea
+            className="w-full h-16 glass-input resize-none p-4 text-sm"
+            placeholder="#brand #marketing #ugc"
+            value={hashtags}
+            onChange={(e) => {
+              const val = e.target.value;
+              const count = (val.match(/#\S+/g) ?? []).length;
+              if (count <= MAX_HASHTAGS) setHashtags(val);
+            }}
+            maxLength={2200}
+          />
+          <div className="flex justify-between text-xs mt-1">
+            <span className="text-themed-dim">
+              Appended to description at posting time
+            </span>
+            <span
+              className={
+                (hashtags.match(/#\S+/g) ?? []).length >= MAX_HASHTAGS
+                  ? "text-amber-400"
+                  : "text-themed-dim"
+              }
+            >
+              {(hashtags.match(/#\S+/g) ?? []).length} / {MAX_HASHTAGS}
+            </span>
+          </div>
+        </div>
+
+        {/* Video upload */}
+        <div>
+          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
+            <VideoIcon className="w-4 h-4" />
+            Video
+          </label>
+
+          {/* Upload mode toggle */}
+          <div className="flex gap-2 mb-3">
+            <button
+              type="button"
+              onClick={() => setUploadMode("file")}
+              className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
+                uploadMode === "file"
+                  ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
+                  : "bg-black/5 dark:bg-white/5 border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+              }`}
+            >
+              <UploadCloud className="w-4 h-4" />
+              File
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadMode("drive")}
+              className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
+                uploadMode === "drive"
+                  ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
+                  : "bg-black/5 dark:bg-white/5 border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+              }`}
+            >
+              <Link className="w-4 h-4" />
+              Drive
+            </button>
+          </div>
+
+          {uploadMode === "file" ? (
+            <>
+              {!file ? (
+                <div
+                  className={`relative border-2 border-dashed rounded-2xl p-6 text-center transition-all cursor-pointer group ${
+                    isDragging
+                      ? "border-blue-500 bg-blue-600/10 scale-[1.02]"
+                      : "border-black/20 dark:border-white/20 hover:bg-black/5 dark:hover:bg-white/5 hover:border-blue-500/50"
+                  }`}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDragging(true);
+                  }}
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={handleFileDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <input
+                    type="file"
+                    accept="video/*"
+                    className="hidden"
+                    ref={fileInputRef}
+                    onChange={handleFileSelect}
+                  />
+                  <UploadCloud
+                    className={`w-8 h-8 mx-auto mb-2 ${
+                      isDragging
+                        ? "text-blue-500"
+                        : "text-themed-muted group-hover:text-blue-500"
+                    }`}
+                  />
+                  <p className="text-themed font-medium text-sm mb-1">
+                    {isDragging
+                      ? "Drop your video here"
+                      : "Click or drag to upload"}
+                  </p>
+                  <p className="text-xs text-themed-dim">
+                    MP4, MOV, WebM up to 500MB
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {videoPreviewUrl && (
+                    <div className="relative rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[200px] mx-auto">
+                      <video
+                        src={videoPreviewUrl}
+                        className="w-full h-full object-contain"
+                        controls
+                        muted
+                      />
+                    </div>
+                  )}
+
+                  <div className="relative rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-3 flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-700/30 to-blue-500/30 flex justify-center items-center border border-themed shrink-0">
+                      <VideoIcon className="w-4 h-4 text-themed-muted" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm text-themed font-medium truncate">
+                        {file.name}
+                      </p>
+                      <p className="text-xs text-themed-dim">
+                        {(file.size / (1024 * 1024)).toFixed(2)} MB
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => !isUploading && setFile(null)}
+                      disabled={isUploading}
+                      className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors disabled:opacity-50"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="space-y-2">
+              <Input
+                type="url"
+                placeholder="https://drive.google.com/file/d/..."
+                value={driveUrl}
+                onChange={(e) => setDriveUrl(e.target.value)}
+                className="w-full"
+              />
+              <p className="text-xs text-themed-dim">
+                Paste a Google Drive share link. File must be publicly
+                accessible.
+              </p>
+            </div>
+          )}
+
+          {/* Upload progress */}
+          {isUploading && (
+            <div className="space-y-1.5 mt-2">
+              <div className="h-1.5 w-full bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-blue-600 to-cyan-500 transition-[width] duration-500 ease-out"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+              <p className="text-xs text-blue-400 font-medium text-right">
+                {uploadProgress}%
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Schedule date/time */}
+        <div>
+          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
+            <Clock className="w-4 h-4" />
+            Schedule
+          </label>
+          <DateTimePicker
+            value={scheduledAt}
+            onChange={(val) => setScheduledAt(val)}
+            min={getLocalNow()}
+            className="w-full"
+          />
+        </div>
+
+        {/* Account checkboxes */}
+        <div>
+          <label className="block text-sm font-medium text-themed-muted mb-2">
+            Accounts
+          </label>
+          {validAccounts.length === 0 ? (
+            <div className="py-4 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">
+                No connected accounts.
+              </p>
+              <a
+                href={`/campaigns/${campaignId}`}
+                className="text-xs text-blue-500 hover:text-blue-400 mt-1 inline-block"
+              >
+                Connect accounts
+              </a>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {validAccounts.map((acc) => (
+                <label
+                  key={acc.id}
+                  className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
+                    selectedAccounts.has(acc.id)
+                      ? "bg-blue-600/20 border-blue-600/40"
+                      : "bg-black/5 dark:bg-white/5 border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-white/10"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    className="hidden"
+                    checked={selectedAccounts.has(acc.id)}
+                    onChange={() => toggleAccount(acc.id)}
+                  />
+                  <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                    {acc.platform.toLowerCase() === "instagram" ? (
+                      <Instagram className="w-3.5 h-3.5 text-blue-400" />
+                    ) : (
+                      <TikTokIcon className="w-3.5 h-3.5 fill-white" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-themed truncate">
+                      @{acc.username}
+                    </p>
+                    <p className="text-xs text-themed-dim capitalize">
+                      {acc.platform}
+                    </p>
+                  </div>
+                  {selectedAccounts.has(acc.id) && (
+                    <CheckCircle2 className="w-4 h-4 text-blue-500 shrink-0" />
+                  )}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Feedback toggle */}
+        <div className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-lg bg-blue-600/10 flex items-center justify-center">
+                <MessageSquare className="w-4 h-4 text-blue-500" />
+              </div>
+              <div>
+                <p className="text-sm font-medium text-themed">Feedback</p>
+                <p className="text-xs text-themed-dim">
+                  Get approval via Discord/Slack
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFeedbackEnabled(!feedbackEnabled)}
+              className={`relative w-11 h-6 rounded-full transition-colors ${
+                feedbackEnabled
+                  ? "bg-blue-600"
+                  : "bg-black/10 dark:bg-white/10"
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
+                  feedbackEnabled
+                    ? "bg-white translate-x-5.5"
+                    : "bg-black/30 dark:bg-white/30 translate-x-0.5"
+                }`}
+              />
+            </button>
+          </div>
+          {feedbackEnabled && !hasMessagingConnected && (
+            <p className="mt-3 text-xs text-amber-400">
+              Connect a Discord or Slack channel in{" "}
+              <a href={`/campaigns/${campaignId}`} className="underline hover:text-amber-300">
+                campaign settings
+              </a>{" "}
+              to use feedback.
+            </p>
+          )}
+        </div>
+
+        {/* Submit */}
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          className="w-full"
+          isLoading={isUploading || isSubmitting}
+          disabled={!hasVideo || !campaignId || selectedAccounts.size === 0 || !scheduledAt || (feedbackEnabled && !hasMessagingConnected)}
+        >
+          {feedbackEnabled ? "Submit for Approval" : "Schedule Post"}
+        </Button>
+
+        {/* Inspiration section */}
+        <div className="pt-4">
+          <InspirationSection campaignId={campaignId} />
+        </div>
+      </form>
+    );
+  }
+
+  // ─── Close handler (save draft if not submitted) ────────────────────────────
+
+  const handleClose = () => {
+    if (!existingPostId) {
+      saveDraft();
+    }
+    onClose();
+  };
+
+  // ─── Render ───────────────────────────────────────────────────────────────
+
+  return (
+    <SlideoutPanel
+      open={open}
+      onClose={handleClose}
+      title={existingPostId ? "Post Details" : "New Post"}
+      width="max-w-lg"
+    >
+      {existingPostId ? renderExistingPost() : renderCreateForm()}
+    </SlideoutPanel>
+  );
+}

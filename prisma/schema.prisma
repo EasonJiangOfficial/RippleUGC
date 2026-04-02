@@ -1,0 +1,637 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")       // pooler URL (used at runtime)
+  directUrl = env("DIRECT_URL")         // direct URL (used for migrations)
+}
+
+// ─── Users ────────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  image         String?   // Supabase Storage path for profile picture
+  passwordHash  String?
+  plan                 String    @default("FREE") // FREE | PRO
+  stripeCustomerId     String?   @unique
+  stripeSubscriptionId String?
+  stripePriceId        String?
+  planExpiresAt        DateTime?
+  trialEndsAt          DateTime? // 7-day free trial end date, set on registration
+  trialPostsUsed       Int       @default(0)
+  trialCampaignsUsed   Int       @default(0)
+  emailVerified        Boolean   @default(false)
+  onboardingCompleted  Boolean   @default(false)
+  verificationCode     String?
+  verificationExpiry   DateTime?
+
+  // Dashboard refresh rate-limiting
+  dashboardRefreshCount Int       @default(0)
+  dashboardRefreshDate  DateTime?
+
+  // Daily video upload rate-limiting
+  dailyUploadCount      Int       @default(0)
+  dailyUploadDate       DateTime?
+
+  // Gamification
+  xp             Int       @default(0)
+  level          Int       @default(1)
+  tier           Int       @default(1)     // 1=Rookie, 2=Creator, 3=Rising Star, 4=Influencer, 5=Viral, 6=Legend
+  streak         Int       @default(0)     // consecutive days with at least one post scheduled
+  lastActiveDate DateTime?                 // last day the user scheduled/published a post
+  soundEnabled   Boolean   @default(true)  // celebration sounds toggle
+
+  // Admin role — separate from the CREATOR/BRAND role field below
+  adminRole      UserRole  @default(USER)
+
+  // Brand fields (only used when role == BRAND)
+  role           String    @default("CREATOR") // CREATOR | BRAND
+  brandName      String?
+  brandLogo      String?   // Supabase Storage path
+  brandColors    Json?     // { primary: "#hex", secondary: "#hex" }
+  brandWebsite   String?
+  brandRole      String?   // e.g. "CMO", "Marketing Manager", "Founder"
+  brandCompanySize String? // e.g. "1-10", "11-50", "51-200", "201-500", "500+"
+  brandSeats     Int       @default(1) // number of seats for brand pricing
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions          Session[]
+  accounts          Account[]
+  connectedAccounts ConnectedAccount[]
+  videos            Video[]
+  scheduledPosts    ScheduledPost[]
+  campaigns         Campaign[]
+  paymentMethods    PaymentMethod[]
+  brandPayments     Payment[]       @relation("BrandPayments")
+  creatorPayments   Payment[]       @relation("CreatorPayments")
+  brandCampaigns    Campaign[]      @relation("BrandCampaigns")
+  unifiedVideos     UnifiedVideo[]
+  matchExclusions   MatchExclusion[]
+  debugRequests     DebugRequest[]
+}
+
+// ─── NextAuth ─────────────────────────────────────────────────────────────────
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Campaigns ────────────────────────────────────────────────────────────────
+
+model Campaign {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  description String?  @db.Text
+  color       String   @default("#6366f1")
+
+  // Brand integration
+  brandId     String?              // null for creator-only campaigns, set for brand campaigns
+  inviteCode  String?   @unique    // shareable invite link code
+
+  // Hashtags
+  defaultHashtags  String? @db.Text // space-separated default hashtags for posts in this campaign
+
+  // Revenue tracking
+  paymentPerVideo Float? // base payment per video posted
+  viewBonuses     Json?  // [{views: number, bonus: number}] sorted by views asc
+
+  // View count refresh rate-limiting (3 per day per campaign)
+  viewsRefreshCount Int       @default(0)
+  viewsRefreshDate  DateTime?
+
+  // Post planner: target number of videos per day
+  dailyVideos       Int       @default(1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user                User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  brand               User?              @relation("BrandCampaigns", fields: [brandId], references: [id], onDelete: SetNull)
+  connectedAccounts        ConnectedAccount[]
+  scheduledPosts           ScheduledPost[]
+  payments                 Payment[]
+  inspirationSources       InspirationSource[]
+  messagingIntegrations    CampaignMessaging[]
+
+  @@unique([userId, name])
+}
+
+// ─── Connected Social Accounts ───────────────────────────────────────────────
+
+enum Platform {
+  INSTAGRAM
+  TIKTOK
+}
+
+model ConnectedAccount {
+  id             String    @id @default(cuid())
+  userId         String
+  campaignId     String?
+  platform       Platform
+  platformUserId String
+  username       String
+  accessToken    String    @db.Text
+  refreshToken   String?   @db.Text
+  tokenExpiresAt DateTime?
+
+  // Browser cookies for engagement bot (encrypted JSON)
+  browserCookies   String?   @db.Text  // AES-256-GCM encrypted JSON array of cookies
+  cookieLinkedAt   DateTime?           // when cookies were last saved
+  cookieExpiresAt  DateTime?           // estimated expiry (IG: 90d, TikTok: 30d)
+
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaign       Campaign?       @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  scheduledPosts      PostTarget[]
+  platformPosts       PlatformPost[]
+  engagementSessions  EngagementSession[]
+
+  @@unique([userId, platform, platformUserId])
+}
+
+// ─── Videos ───────────────────────────────────────────────────────────────────
+
+model Video {
+  id          String   @id @default(cuid())
+  userId      String
+  filename    String
+  storagePath String   @unique   // path within Supabase Storage "videos" bucket
+  sizeBytes   BigInt
+  mimeType    String
+  durationSec Float?
+  createdAt   DateTime @default(now())
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scheduledPosts ScheduledPost[]
+  unifiedVideos  UnifiedVideo[]
+}
+
+// ─── Scheduled Posts ──────────────────────────────────────────────────────────
+
+enum PostStatus {
+  PENDING_APPROVAL
+  SCHEDULED
+  PUBLISHING
+  PUBLISHED
+  FAILED
+  CANCELLED
+  REJECTED
+}
+
+model ScheduledPost {
+  id          String     @id @default(cuid())
+  userId      String
+  campaignId  String?
+  videoId     String
+  description  String     @db.Text
+  hashtags     String?    @db.Text
+  firstComment String?    @db.Text
+  scheduledAt  DateTime
+  status      PostStatus @default(SCHEDULED)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  video    Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  targets             PostTarget[]
+  logs                PostLog[]
+  engagementSessions  EngagementSession[]
+  approvalRecords     ApprovalRecord[]
+}
+
+model PostTarget {
+  id                 String     @id @default(cuid())
+  scheduledPostId    String
+  connectedAccountId String
+  platformPostId     String?
+  status             PostStatus @default(SCHEDULED)
+  publishedAt        DateTime?
+  viewCount          Int?       // platform-specific view count (manually updated or fetched)
+
+  scheduledPost    ScheduledPost    @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+  connectedAccount ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([scheduledPostId, connectedAccountId])
+}
+
+// ─── Post Logs ────────────────────────────────────────────────────────────────
+
+enum LogLevel {
+  INFO
+  WARN
+  ERROR
+}
+
+model PostLog {
+  id              String   @id @default(cuid())
+  scheduledPostId String
+  level           LogLevel @default(INFO)
+  message         String   @db.Text
+  createdAt       DateTime @default(now())
+
+  scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+}
+
+// ─── Engagement Bot ─────────────────────────────────────────────────────────
+
+enum EngagementSessionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+  SKIPPED
+}
+
+model EngagementSession {
+  id                 String                  @id @default(cuid())
+  connectedAccountId String
+  scheduledPostId    String?                 // linked post that triggered this session
+  platform           Platform
+  sessionType        String                  // "pre-post" | "post-post"
+  status             EngagementSessionStatus @default(PENDING)
+  startedAt          DateTime?
+  endedAt            DateTime?
+  error              String?                 @db.Text
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+
+  connectedAccount ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  scheduledPost    ScheduledPost?    @relation(fields: [scheduledPostId], references: [id], onDelete: SetNull)
+  actions          EngagementAction[]
+}
+
+enum EngagementActionType {
+  LIKE
+  COPY_LINK
+  FOLLOW
+  RESHARE
+  COMMENT
+  SCROLL
+}
+
+model EngagementAction {
+  id        String               @id @default(cuid())
+  sessionId String
+  action    EngagementActionType
+  detail    String?              @db.Text // e.g. comment text, username followed
+  createdAt DateTime             @default(now())
+
+  session EngagementSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+// ─── Site Settings (admin-configurable, single row) ─────────────────────────
+
+model SiteSettings {
+  id                  String   @id @default("default")
+  prePostScrollMin    Int      @default(5)
+  postPostScrollMin   Int      @default(5)
+  maxFreeRefreshes    Int      @default(3)
+  maxProRefreshes     Int      @default(10)
+  viewFreezeDays      Int      @default(30)
+  maintenanceMode     Boolean  @default(false)
+
+  // Public creator inspiration settings
+  inspirationAutoRefresh Boolean @default(true)  // enable daily auto-refresh
+  inspirationRefreshHour Int     @default(3)      // hour of day (0-23) to run refresh
+  inspirationMaxScrapePerRun Int @default(100)    // max creators to refresh per cron run
+
+  updatedAt           DateTime @updatedAt
+}
+
+// ─── Platform Posts (synced from IG/TikTok) ─────────────────────────────────
+
+model PlatformPost {
+  id                 String   @id @default(cuid())
+  connectedAccountId String
+  platformPostId     String   // IG media ID or TikTok video ID
+  platform           Platform // INSTAGRAM | TIKTOK
+  caption            String?  @db.Text
+  mediaUrl           String?  // thumbnail or video URL
+  mediaType          String?  // IMAGE | VIDEO | REEL | CAROUSEL
+  viewCount          Int      @default(0)
+  likeCount          Int      @default(0)
+  commentCount       Int      @default(0)
+  postedAt           DateTime // when it was posted on the platform
+  viewsFrozen        Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  connectedAccount ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  hash             PlatformPostHash?
+  unifiedVideoLink UnifiedVideoLink?
+
+  @@unique([connectedAccountId, platformPostId])
+}
+
+// ─── Public Creators (shared across all users) ──────────────────────────────
+
+model PublicCreator {
+  id            String    @id @default(cuid())
+  platform      Platform  // INSTAGRAM | TIKTOK
+  username      String    // public account username
+  displayName   String?
+  profilePicUrl String?   @db.Text
+  followerCount Int?
+  lastScrapedAt DateTime?
+  scrapeError   String?   @db.Text // last scrape error message, null if OK
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  videos              PublicCreatorVideo[]
+  inspirationSources  InspirationSource[]
+
+  @@unique([platform, username])
+}
+
+model PublicCreatorVideo {
+  id              String   @id @default(cuid())
+  creatorId       String
+  platformVideoId String   // IG media ID or TikTok video ID
+  caption         String?  @db.Text
+  thumbnailUrl    String?  @db.Text
+  postUrl         String   @db.Text // direct link to the post
+  viewCount       Int      @default(0)
+  likeCount       Int      @default(0)
+  commentCount    Int      @default(0)
+  postedAt        DateTime
+  transcript      String?  @db.Text
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  creator PublicCreator @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@unique([creatorId, platformVideoId])
+}
+
+// ─── Competitor Video Inspiration (per-campaign links to PublicCreator) ──────
+
+model InspirationSource {
+  id              String    @id @default(cuid())
+  campaignId      String
+  publicCreatorId String?   // shared creator reference (nullable during migration)
+  // Legacy fields kept temporarily for data migration
+  platform        Platform?
+  username        String?
+  lastScrapedAt   DateTime?
+  createdAt       DateTime  @default(now())
+
+  campaign       Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  publicCreator  PublicCreator?  @relation(fields: [publicCreatorId], references: [id], onDelete: Cascade)
+  videos         InspirationVideo[]
+
+  @@unique([campaignId, publicCreatorId])
+}
+
+// Legacy model — will be removed after migration to PublicCreatorVideo
+model InspirationVideo {
+  id              String   @id @default(cuid())
+  sourceId        String
+  platformVideoId String
+  caption         String?  @db.Text
+  thumbnailUrl    String?  @db.Text
+  postUrl         String   @db.Text
+  viewCount       Int      @default(0)
+  likeCount       Int      @default(0)
+  commentCount    Int      @default(0)
+  postedAt        DateTime
+  transcript      String?  @db.Text
+  createdAt       DateTime @default(now())
+
+  source InspirationSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, platformVideoId])
+}
+
+// ─── Brand Payment Methods ──────────────────────────────────────────────────
+
+model PaymentMethod {
+  id        String   @id @default(cuid())
+  brandId   String
+  type      String   // PAYPAL | WISE | GUSTO | WIRE
+  config    String   @db.Text // encrypted JSON: { email, apiKey, accountId, etc. }
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  brand User @relation(fields: [brandId], references: [id], onDelete: Cascade)
+}
+
+// ─── Payments (Brand → Creator) ─────────────────────────────────────────────
+
+model Payment {
+  id          String    @id @default(cuid())
+  brandId     String
+  creatorId   String
+  campaignId  String
+  amount      Float
+  currency    String    @default("USD")
+  method      String    // PAYPAL | WISE | GUSTO | WIRE
+  status      String    @default("PENDING") // PENDING | APPROVED | SENT | CONFIRMED | FAILED
+  referenceId String?   // external payment ID from PayPal/Wise/etc.
+  approvedAt  DateTime?
+  sentAt      DateTime?
+  confirmedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  brand    User     @relation("BrandPayments", fields: [brandId], references: [id])
+  creator  User     @relation("CreatorPayments", fields: [creatorId], references: [id])
+  campaign Campaign @relation(fields: [campaignId], references: [id])
+}
+
+// ─── Unified Videos (cross-platform video deduplication) ────────────────────
+
+model UnifiedVideo {
+  id        String   @id @default(cuid())
+  userId    String
+  label     String?  // optional user-provided name
+  videoId   String?  // FK to Video (for platform-uploaded videos)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user  User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  video Video?             @relation(fields: [videoId], references: [id], onDelete: SetNull)
+  links UnifiedVideoLink[]
+
+  @@index([userId])
+}
+
+model UnifiedVideoLink {
+  id              String  @id @default(cuid())
+  unifiedVideoId  String
+  platformPostId  String  @unique // each PlatformPost belongs to at most one group
+  manualOverride  Boolean @default(false) // true if user manually linked/unlinked
+
+  unifiedVideo UnifiedVideo @relation(fields: [unifiedVideoId], references: [id], onDelete: Cascade)
+  platformPost PlatformPost @relation(fields: [platformPostId], references: [id], onDelete: Cascade)
+
+  @@unique([unifiedVideoId, platformPostId])
+  @@index([unifiedVideoId])
+}
+
+model PlatformPostHash {
+  id             String   @id @default(cuid())
+  platformPostId String   @unique
+  hashAlgorithm  String   @default("dhash")
+  hashValue      String   // 16-char hex-encoded 64-bit hash
+  hashFailed     Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  platformPost PlatformPost @relation(fields: [platformPostId], references: [id], onDelete: Cascade)
+
+  @@index([hashValue])
+}
+
+model MatchExclusion {
+  id              String   @id @default(cuid())
+  userId          String
+  platformPostIdA String
+  platformPostIdB String
+  createdAt       DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([platformPostIdA, platformPostIdB])
+  @@index([userId])
+}
+
+// ─── Debug Requests (user-submitted error reports) ──────────────────────────
+
+enum DebugRequestStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  DISMISSED
+}
+
+model DebugRequest {
+  id              String             @id @default(cuid())
+  userId          String
+  userEmail       String
+  userName        String?
+  userPlan        String             // FREE | PRO at time of report
+  userAgent       String?            @db.Text
+  pageUrl         String             @db.Text
+  errorMessage    String             @db.Text
+  userNote        String?            @db.Text
+  errorLogs       Json?              // Array of ErrorLogEntry captured from the client
+  status          DebugRequestStatus @default(OPEN)
+  adminNote       String?            @db.Text
+
+  // User context at time of report
+  totalPosts      Int                @default(0)
+  totalVideos     Int                @default(0)
+  connectedAccounts Int              @default(0)
+  totalCampaigns  Int                @default(0)
+  accountAge      Int                @default(0) // days since signup
+
+  occurredAt      DateTime           // when the error happened (client-side)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([userId])
+}
+
+// ─── Messaging Integrations (Discord/Slack per campaign) ─────────────────────
+
+enum MessagingPlatform {
+  DISCORD
+  SLACK
+}
+
+model CampaignMessaging {
+  id                    String            @id @default(cuid())
+  campaignId            String
+  platform              MessagingPlatform
+
+  // Discord-specific
+  guildId               String?
+  guildName             String?
+  channelId             String?
+  channelName           String?
+  botAccessToken        String?           @db.Text  // encrypted
+
+  // Slack-specific
+  slackTeamId           String?
+  slackTeamName         String?
+  slackChannelId        String?
+  slackChannelName      String?
+  slackBotToken         String?           @db.Text  // encrypted
+
+  // Shared config
+  approvalRequired      Boolean           @default(false)
+  approvalTimeoutAction String            @default("AUTO_APPROVE") // AUTO_APPROVE | AUTO_REJECT
+  mentionUserIds        String[]          // Discord/Slack user IDs to @
+  mentionRoleIds        String[]          // Discord role IDs to @
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, platform])
+}
+
+model ApprovalRecord {
+  id              String            @id @default(cuid())
+  scheduledPostId String
+  platform        MessagingPlatform
+  messageId       String            // Discord/Slack message ID (to update after decision)
+  channelId       String            // Where the message was sent
+  status          String            @default("PENDING") // PENDING | APPROVED | REJECTED
+  decidedBy       String?           // Platform user ID who clicked the button
+  decidedByName   String?
+  decidedAt       DateTime?
+  createdAt       DateTime          @default(now())
+
+  scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+}

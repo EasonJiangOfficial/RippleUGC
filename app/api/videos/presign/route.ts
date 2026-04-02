@@ -1,0 +1,72 @@
+/**
+ * POST /api/videos/presign
+ *
+ * Step 1 of the upload flow.
+ * Client sends { filename, contentType, sizeBytes } and receives a
+ * signed Supabase Storage upload URL + the videoId to reference after upload.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { createId } from "@paralleldrive/cuid2";
+import { requireSession } from "@/lib/session";
+import { createSignedUploadUrl } from "@/lib/storage";
+import { prisma } from "@/lib/prisma";
+import { canUploadVideo, incrementUploadCount } from "@/lib/plan";
+
+const ALLOWED_MIME = ["video/mp4", "video/quicktime", "video/x-msvideo", "video/webm"];
+const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
+
+const schema = z.object({
+  filename: z.string().min(1),
+  contentType: z.string(),
+  sizeBytes: z.number().int().positive(),
+});
+
+export async function POST(req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const body = await req.json();
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+  }
+
+  const { filename, contentType, sizeBytes } = parsed.data;
+
+  if (!ALLOWED_MIME.includes(contentType)) {
+    return NextResponse.json({ error: "Unsupported video format" }, { status: 415 });
+  }
+  if (sizeBytes > MAX_SIZE) {
+    return NextResponse.json({ error: "File exceeds 500 MB limit" }, { status: 413 });
+  }
+
+  // Enforce daily upload limit (30/day for PRO / active trial)
+  const uploadCheck = await canUploadVideo(userId!);
+  if (!uploadCheck.allowed) {
+    return NextResponse.json({ error: uploadCheck.reason }, { status: 429 });
+  }
+
+  const videoId = createId();
+  const ext = filename.split(".").pop() ?? "mp4";
+  const storagePath = `${userId!}/${videoId}.${ext}`;
+
+  // Pre-create the video record so we have an ID to reference
+  await prisma.video.create({
+    data: {
+      id: videoId,
+      userId: userId!,
+      filename,
+      storagePath,
+      sizeBytes: BigInt(sizeBytes),
+      mimeType: contentType,
+    },
+  });
+
+  const uploadUrl = await createSignedUploadUrl(storagePath);
+
+  // Track the upload against the daily limit
+  await incrementUploadCount(userId!);
+
+  return NextResponse.json({ videoId, uploadUrl });
+}

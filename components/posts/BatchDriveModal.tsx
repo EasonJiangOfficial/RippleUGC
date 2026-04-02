@@ -1,0 +1,1039 @@
+"use client";
+
+import React, { useState, useCallback, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  X,
+  FolderSearch,
+  CheckSquare,
+  Square,
+  Upload,
+  Clock,
+  ChevronDown,
+  ChevronLeft,
+  CheckCircle,
+  AlertCircle,
+  Film,
+  Pencil,
+  MessageSquare,
+  Loader2,
+} from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Spinner } from "@/components/ui/Spinner";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { useToast } from "@/lib/toast-context";
+import { DateTimePicker } from "@/components/ui/DateTimePicker";
+
+/* ─── Types ──────────────────────────────────────────────────────────────────── */
+
+interface DriveFile {
+  readonly id: string;
+  readonly name: string;
+  readonly size: string;
+  readonly mimeType: string;
+}
+
+interface ConnectedAccount {
+  readonly id: string;
+  readonly platform: string;
+  readonly username: string;
+  readonly tokenExpiresAt: string | null;
+}
+
+interface Campaign {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+  readonly defaultHashtags?: string | null;
+  readonly connectedAccounts: readonly ConnectedAccount[];
+  readonly hasMessaging?: boolean;
+}
+
+interface UploadResult {
+  readonly filename: string;
+  readonly videoId: string;
+  readonly postId: string;
+  readonly status: "success" | "error";
+  readonly error?: string;
+}
+
+interface ScheduleEntry {
+  readonly fileId: string;
+  readonly scheduledAt: string;
+}
+
+interface VideoMeta {
+  description: string;
+  hashtags: string;
+}
+
+type FileUploadStatus = "queued" | "uploading" | "success" | "error";
+
+interface FileStatus {
+  readonly status: FileUploadStatus;
+  readonly error?: string;
+}
+
+interface BatchDriveModalProps {
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly campaigns: readonly Campaign[];
+  readonly onBatchComplete: () => void;
+}
+
+/* ─── localStorage persistence ───────────────────────────────────────────────── */
+
+const STORAGE_KEY = "batch-drive-draft";
+
+interface SavedDraft {
+  folderUrl: string;
+  files: DriveFile[];
+  selectedFileIds: string[];
+  campaignId: string;
+  selectedAccountIds: string[];
+  startDate: string;
+  intervalHours: string;
+  schedules: ScheduleEntry[];
+  videoMetas: Record<string, VideoMeta>;
+  sendFeedback: boolean;
+}
+
+function saveDraft(state: SavedDraft): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch { /* quota exceeded — ignore */ }
+}
+
+function loadDraft(): SavedDraft | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as SavedDraft;
+  } catch {
+    return null;
+  }
+}
+
+function clearDraft(): void {
+  localStorage.removeItem(STORAGE_KEY);
+}
+
+/* ─── Helpers ────────────────────────────────────────────────────────────────── */
+
+function formatBytes(bytes: number): string {
+  if (bytes === 0) return "0 B";
+  const k = 1024;
+  const sizes = ["B", "KB", "MB", "GB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
+}
+
+function toDatetimeLocal(date: Date): string {
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/* ─── Status badge colors ────────────────────────────────────────────────────── */
+
+function statusBorderClass(status: FileUploadStatus): string {
+  switch (status) {
+    case "queued": return "border-black/5 dark:border-white/5";
+    case "uploading": return "border-blue-500/40";
+    case "success": return "border-emerald-500/40";
+    case "error": return "border-red-500/40";
+  }
+}
+
+function statusBgClass(status: FileUploadStatus): string {
+  switch (status) {
+    case "queued": return "";
+    case "uploading": return "bg-blue-500/5";
+    case "success": return "bg-emerald-500/5";
+    case "error": return "bg-red-500/5";
+  }
+}
+
+/* ─── Component ──────────────────────────────────────────────────────────────── */
+
+export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: BatchDriveModalProps) {
+  const { success, error: showError } = useToast();
+
+  // Step 1: folder scan
+  const [folderUrl, setFolderUrl] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState("");
+  const [files, setFiles] = useState<readonly DriveFile[]>([]);
+
+  // Step 2: config
+  const [selectedFileIds, setSelectedFileIds] = useState<ReadonlySet<string>>(new Set());
+  const [campaignId, setCampaignId] = useState("");
+  const [selectedAccountIds, setSelectedAccountIds] = useState<ReadonlySet<string>>(new Set());
+  const [startDate, setStartDate] = useState("");
+  const [intervalHours, setIntervalHours] = useState("2");
+  const [schedules, setSchedules] = useState<readonly ScheduleEntry[]>([]);
+
+  // Per-video captions & hashtags
+  const [videoMetas, setVideoMetas] = useState<Record<string, VideoMeta>>({});
+
+  // Detail view: which file is being edited (null = list view)
+  const [editingFileId, setEditingFileId] = useState<string | null>(null);
+
+  // Feedback toggle
+  const [sendFeedback, setSendFeedback] = useState(false);
+
+  // Step 3: upload progress — per-file status tracking
+  const [uploading, setUploading] = useState(false);
+  const [fileStatuses, setFileStatuses] = useState<Record<string, FileStatus>>({});
+  const [uploadedCount, setUploadedCount] = useState(0);
+  const [totalToUpload, setTotalToUpload] = useState(0);
+  const [results, setResults] = useState<readonly UploadResult[]>([]);
+
+  // Track if we loaded from draft to avoid re-loading
+  const draftLoadedRef = useRef(false);
+
+  // Load draft on first open
+  useEffect(() => {
+    if (open && !draftLoadedRef.current) {
+      draftLoadedRef.current = true;
+      const draft = loadDraft();
+      if (draft && draft.files.length > 0) {
+        setFolderUrl(draft.folderUrl);
+        setFiles(draft.files);
+        setSelectedFileIds(new Set(draft.selectedFileIds));
+        setCampaignId(draft.campaignId);
+        setSelectedAccountIds(new Set(draft.selectedAccountIds));
+        setStartDate(draft.startDate);
+        setIntervalHours(draft.intervalHours);
+        setSchedules(draft.schedules);
+        setVideoMetas(draft.videoMetas);
+        setSendFeedback(draft.sendFeedback ?? false);
+      }
+    }
+    if (!open) {
+      draftLoadedRef.current = false;
+    }
+  }, [open]);
+
+  // Save draft on close (if there are files and no results yet)
+  const handleClose = useCallback(() => {
+    if (files.length > 0 && results.length === 0) {
+      saveDraft({
+        folderUrl,
+        files: files as DriveFile[],
+        selectedFileIds: Array.from(selectedFileIds),
+        campaignId,
+        selectedAccountIds: Array.from(selectedAccountIds),
+        startDate,
+        intervalHours,
+        schedules: schedules as ScheduleEntry[],
+        videoMetas,
+        sendFeedback,
+      });
+    }
+    setEditingFileId(null);
+    onClose();
+  }, [files, results, folderUrl, selectedFileIds, campaignId, selectedAccountIds, startDate, intervalHours, schedules, videoMetas, sendFeedback, onClose]);
+
+  // Prevent body scroll when open
+  useEffect(() => {
+    if (open) {
+      document.body.style.overflow = "hidden";
+    } else {
+      document.body.style.overflow = "unset";
+    }
+    return () => {
+      document.body.style.overflow = "unset";
+    };
+  }, [open]);
+
+  /* ── Derived ────────────────────────────────────────────────────────────────── */
+
+  const selectedCampaign = campaigns.find((c) => c.id === campaignId);
+  const availableAccounts = selectedCampaign?.connectedAccounts ?? [];
+  const hasMessaging = selectedCampaign?.hasMessaging ?? false;
+
+  /* ── Per-video meta helpers ─────────────────────────────────────────────────── */
+
+  const getVideoMeta = useCallback((fileId: string): VideoMeta => {
+    if (videoMetas[fileId]) return videoMetas[fileId];
+    return {
+      description: "",
+      hashtags: selectedCampaign?.defaultHashtags ?? "",
+    };
+  }, [videoMetas, selectedCampaign]);
+
+  const setVideoMetaFn = useCallback((fileId: string, updates: Partial<VideoMeta>) => {
+    setVideoMetas((prev) => ({
+      ...prev,
+      [fileId]: { ...getVideoMeta(fileId), ...updates },
+    }));
+  }, [getVideoMeta]);
+
+  // When campaign changes, reset metas that haven't been customized
+  const prevCampaignIdRef = useRef(campaignId);
+  useEffect(() => {
+    if (campaignId !== prevCampaignIdRef.current) {
+      prevCampaignIdRef.current = campaignId;
+      const campaign = campaigns.find((c) => c.id === campaignId);
+      const defaults = campaign?.defaultHashtags ?? "";
+      setVideoMetas((prev) => {
+        const next = { ...prev };
+        for (const file of files) {
+          if (!next[file.id] || (next[file.id].description === "" && (next[file.id].hashtags === "" || next[file.id].hashtags === prevCampaignIdRef.current))) {
+            next[file.id] = { description: "", hashtags: defaults };
+          }
+        }
+        return next;
+      });
+    }
+  }, [campaignId, campaigns, files]);
+
+  /* ── Handlers ───────────────────────────────────────────────────────────────── */
+
+  const handleScan = useCallback(async () => {
+    setScanError("");
+    setScanning(true);
+    setFiles([]);
+    setSelectedFileIds(new Set());
+    setSchedules([]);
+    setVideoMetas({});
+    setFileStatuses({});
+    setResults([]);
+
+    try {
+      const res = await fetch("/api/videos/from-drive-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folderUrl }),
+      });
+
+      let data: Record<string, unknown>;
+      try {
+        data = await res.json();
+      } catch {
+        setScanError(`Server returned an invalid response (HTTP ${res.status}). Check server logs.`);
+        return;
+      }
+
+      if (!res.ok) {
+        const errMsg =
+          typeof data.error === "string"
+            ? data.error
+            : typeof data.error === "object" && data.error !== null
+              ? JSON.stringify(data.error)
+              : `Failed to scan folder (HTTP ${res.status})`;
+        setScanError(errMsg);
+        return;
+      }
+
+      const scannedFiles = (data.files ?? []) as DriveFile[];
+      setFiles(scannedFiles);
+
+      if (scannedFiles.length === 0) {
+        setScanError(
+          "No video files found in this folder. Make sure the folder is publicly shared (\"Anyone with the link\") and contains video files (mp4, mov, etc.)."
+        );
+        return;
+      }
+
+      // Select all by default
+      setSelectedFileIds(new Set(scannedFiles.map((f) => f.id)));
+
+      // Initialize metas with campaign defaults
+      const defaults = selectedCampaign?.defaultHashtags ?? "";
+      const metas: Record<string, VideoMeta> = {};
+      for (const f of scannedFiles) {
+        metas[f.id] = { description: "", hashtags: defaults };
+      }
+      setVideoMetas(metas);
+    } catch (err) {
+      console.error("[BatchDriveModal] scan error:", err);
+      setScanError("Network error — could not reach the server. Please try again.");
+    } finally {
+      setScanning(false);
+    }
+  }, [folderUrl, selectedCampaign]);
+
+  const toggleFile = useCallback((fileId: string) => {
+    setSelectedFileIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(fileId)) {
+        next.delete(fileId);
+      } else {
+        next.add(fileId);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleAllFiles = useCallback(() => {
+    setSelectedFileIds((prev) => {
+      if (prev.size === files.length) {
+        return new Set();
+      }
+      return new Set(files.map((f) => f.id));
+    });
+  }, [files]);
+
+  const toggleAccount = useCallback((accountId: string) => {
+    setSelectedAccountIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(accountId)) {
+        next.delete(accountId);
+      } else {
+        next.add(accountId);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleAutoFillSchedules = useCallback(() => {
+    if (!startDate) return;
+
+    const start = new Date(startDate);
+    const interval = parseFloat(intervalHours) || 2;
+    const selectedFiles = files.filter((f) => selectedFileIds.has(f.id));
+
+    const newSchedules = selectedFiles.map((f, i) => {
+      const scheduled = new Date(start.getTime() + i * interval * 60 * 60 * 1000);
+      return { fileId: f.id, scheduledAt: scheduled.toISOString() };
+    });
+
+    setSchedules(newSchedules);
+  }, [startDate, intervalHours, files, selectedFileIds]);
+
+  const updateSchedule = useCallback((fileId: string, datetimeLocal: string) => {
+    const isoDate = new Date(datetimeLocal).toISOString();
+    setSchedules((prev) => {
+      const existing = prev.find((s) => s.fileId === fileId);
+      if (existing) {
+        return prev.map((s) => (s.fileId === fileId ? { ...s, scheduledAt: isoDate } : s));
+      }
+      return [...prev, { fileId, scheduledAt: isoDate }];
+    });
+  }, []);
+
+  /* ── Sequential per-file upload ──────────────────────────────────────────────── */
+
+  const handleSubmit = useCallback(async () => {
+    if (selectedFileIds.size === 0) {
+      showError("Select at least one video.");
+      return;
+    }
+    if (!campaignId) {
+      showError("Select a campaign.");
+      return;
+    }
+    if (selectedAccountIds.size === 0) {
+      showError("Select at least one account.");
+      return;
+    }
+
+    const selectedFiles = files.filter((f) => selectedFileIds.has(f.id));
+    const missingSchedule = selectedFiles.find((f) => !schedules.find((s) => s.fileId === f.id));
+    if (missingSchedule) {
+      showError(`Missing schedule for "${missingSchedule.name}". Use "Auto-fill schedules" or set individual times.`);
+      return;
+    }
+
+    setUploading(true);
+    setResults([]);
+    setUploadedCount(0);
+    setTotalToUpload(selectedFiles.length);
+
+    // Initialize all files as queued
+    const initialStatuses: Record<string, FileStatus> = {};
+    for (const f of selectedFiles) {
+      initialStatuses[f.id] = { status: "queued" };
+    }
+    setFileStatuses(initialStatuses);
+
+    const allResults: UploadResult[] = [];
+
+    // Upload one file at a time for real-time progress
+    for (let i = 0; i < selectedFiles.length; i++) {
+      const file = selectedFiles[i];
+      const schedule = schedules.find((s) => s.fileId === file.id)!;
+      const meta = getVideoMeta(file.id);
+
+      // Mark as uploading
+      setFileStatuses((prev) => ({
+        ...prev,
+        [file.id]: { status: "uploading" },
+      }));
+
+      try {
+        const res = await fetch("/api/videos/from-drive-batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            files: [{
+              driveFileId: file.id,
+              filename: file.name,
+              description: meta.description,
+              hashtags: meta.hashtags,
+              scheduledAt: schedule.scheduledAt,
+              campaignId,
+              accountIds: Array.from(selectedAccountIds),
+            }],
+          }),
+        });
+
+        const data = await res.json();
+
+        if (!res.ok) {
+          const errMsg = typeof data.error === "string" ? data.error : "Upload failed";
+          setFileStatuses((prev) => ({
+            ...prev,
+            [file.id]: { status: "error", error: errMsg },
+          }));
+          allResults.push({
+            filename: file.name,
+            videoId: "",
+            postId: "",
+            status: "error",
+            error: errMsg,
+          });
+        } else {
+          const result = (data.results as UploadResult[])[0];
+          setFileStatuses((prev) => ({
+            ...prev,
+            [file.id]: result.status === "success"
+              ? { status: "success" }
+              : { status: "error", error: result.error },
+          }));
+          allResults.push(result);
+        }
+      } catch {
+        setFileStatuses((prev) => ({
+          ...prev,
+          [file.id]: { status: "error", error: "Network error" },
+        }));
+        allResults.push({
+          filename: file.name,
+          videoId: "",
+          postId: "",
+          status: "error",
+          error: "Network error",
+        });
+      }
+
+      setUploadedCount(i + 1);
+    }
+
+    setResults(allResults);
+
+    const successCount = allResults.filter((r) => r.status === "success").length;
+    const failCount = allResults.filter((r) => r.status === "error").length;
+
+    if (successCount > 0) {
+      clearDraft();
+      success(`${successCount} video(s) scheduled successfully${failCount > 0 ? `, ${failCount} failed` : ""}.`);
+
+      // Send folder link feedback if enabled
+      if (sendFeedback && hasMessaging) {
+        try {
+          const successfulFiles = selectedFiles.filter((f) =>
+            allResults.find((r) => r.filename === f.name && r.status === "success")
+          );
+          await fetch("/api/videos/from-drive-batch/notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              campaignId,
+              folderUrl,
+              videos: successfulFiles.map((f) => ({
+                filename: f.name,
+                scheduledAt: schedules.find((s) => s.fileId === f.id)!.scheduledAt,
+              })),
+            }),
+          });
+        } catch {
+          // Non-critical — don't block completion
+          console.error("[BatchDriveModal] Failed to send feedback notification");
+        }
+      }
+
+      onBatchComplete();
+    } else {
+      showError("All uploads failed. Check the errors below.");
+    }
+
+    setUploading(false);
+  }, [files, selectedFileIds, campaignId, selectedAccountIds, schedules, videoMetas, getVideoMeta, sendFeedback, hasMessaging, folderUrl, showError, success, onBatchComplete]);
+
+  /* ── Render ─────────────────────────────────────────────────────────────────── */
+
+  const hasFiles = files.length > 0;
+  const hasResults = results.length > 0;
+  const editingFile = editingFileId ? files.find((f) => f.id === editingFileId) : null;
+  const editingMeta = editingFileId ? getVideoMeta(editingFileId) : null;
+  const progressPercent = totalToUpload > 0 ? Math.round((uploadedCount / totalToUpload) * 100) : 0;
+
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
+    <AnimatePresence>
+      {open && (
+        <div className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto">
+          {/* Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={handleClose}
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+          />
+
+          {/* Content */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 30 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: 30 }}
+            transition={{ type: "spring", duration: 0.5, bounce: 0.25 }}
+            className="relative z-10 w-full max-w-4xl mx-4 my-8"
+          >
+            <GlassCard className="!p-0 overflow-hidden">
+              {/* Header */}
+              <div className="flex items-center justify-between p-6 border-b border-black/10 dark:border-white/10">
+                <div className="flex items-center gap-3">
+                  {editingFile ? (
+                    <button
+                      onClick={() => setEditingFileId(null)}
+                      className="flex items-center justify-center w-10 h-10 rounded-xl bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/20 transition-colors"
+                    >
+                      <ChevronLeft className="w-5 h-5 text-themed" />
+                    </button>
+                  ) : (
+                    <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-blue-500/20">
+                      <Upload className="w-5 h-5 text-blue-400" />
+                    </div>
+                  )}
+                  <div>
+                    <h2 className="text-xl font-semibold text-themed">
+                      {editingFile ? editingFile.name : "Batch Upload from Google Drive"}
+                    </h2>
+                    <p className="text-sm text-themed-muted">
+                      {editingFile ? "Edit caption & hashtags for this video" : "Import and schedule multiple videos at once"}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={handleClose}
+                  className="rounded-full p-2 text-themed-muted bg-themed-hover hover:text-themed transition-colors"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              {/* ─── Detail view: per-video caption/hashtag editing ──────────── */}
+              {editingFile && editingMeta ? (
+                <div className="p-6 space-y-5">
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium text-themed">Caption</label>
+                    <textarea
+                      value={editingMeta.description}
+                      onChange={(e) => setVideoMetaFn(editingFileId!, { description: e.target.value })}
+                      placeholder="Write an engaging caption for this video..."
+                      rows={4}
+                      maxLength={2200}
+                      className="glass-input w-full px-4 py-3 text-sm resize-none"
+                    />
+                    <p className="text-xs text-themed-muted text-right">
+                      {editingMeta.description.length} / 2200
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium text-themed">Hashtags</label>
+                    <input
+                      type="text"
+                      value={editingMeta.hashtags}
+                      onChange={(e) => setVideoMetaFn(editingFileId!, { hashtags: e.target.value })}
+                      placeholder="#brand #marketing #ugc"
+                      className="glass-input w-full h-12 px-4 text-sm"
+                    />
+                    <p className="text-xs text-themed-muted">
+                      {(editingMeta.hashtags.match(/#\S+/g) ?? []).length} / 5 hashtags
+                    </p>
+                  </div>
+
+                  <div className="flex justify-end pt-2 border-t border-black/10 dark:border-white/10">
+                    <Button onClick={() => setEditingFileId(null)}>
+                      <ChevronLeft size={16} />
+                      Back to all videos
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                /* ─── List view ──────────────────────────────────────────────── */
+                <div className="p-6 space-y-6">
+                  {/* ─── Step 1: Folder Input ─────────────────────────────────── */}
+                  <div className="space-y-3">
+                    <label className="text-sm font-medium text-themed">Google Drive Folder Link</label>
+                    <div className="flex gap-3">
+                      <div className="flex-1">
+                        <Input
+                          icon={FolderSearch}
+                          placeholder="https://drive.google.com/drive/folders/..."
+                          value={folderUrl}
+                          onChange={(e) => setFolderUrl(e.target.value)}
+                          disabled={scanning || uploading}
+                        />
+                      </div>
+                      <Button
+                        onClick={handleScan}
+                        disabled={!folderUrl.trim() || scanning || uploading}
+                        isLoading={scanning}
+                      >
+                        {scanning ? "Scanning..." : "Scan Folder"}
+                      </Button>
+                    </div>
+                    {scanError && (
+                      <motion.p
+                        initial={{ opacity: 0, y: -5 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className="text-sm text-red-400 flex items-center gap-1.5"
+                      >
+                        <AlertCircle size={14} />
+                        {scanError}
+                      </motion.p>
+                    )}
+                  </div>
+
+                  {/* ─── Scanning spinner ──────────────────────────────────── */}
+                  {scanning && (
+                    <div className="flex flex-col items-center justify-center py-12 gap-3">
+                      <Spinner size="lg" />
+                      <p className="text-sm text-themed-muted">Scanning folder for videos...</p>
+                    </div>
+                  )}
+
+                  {/* ─── Step 2: Video List + Config ──────────────────────── */}
+                  {hasFiles && !scanning && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      className="space-y-6"
+                    >
+                      {/* Campaign selector */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <label className="text-sm font-medium text-themed">Campaign</label>
+                          <div className="relative">
+                            <select
+                              value={campaignId}
+                              onChange={(e) => {
+                                setCampaignId(e.target.value);
+                                setSelectedAccountIds(new Set());
+                              }}
+                              disabled={uploading}
+                              className="glass-input w-full h-12 px-4 pr-10 text-sm appearance-none cursor-pointer"
+                            >
+                              <option value="">Select a campaign...</option>
+                              {campaigns.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-muted pointer-events-none" />
+                          </div>
+                        </div>
+
+                        {/* Accounts */}
+                        {selectedCampaign && (
+                          <div className="space-y-2">
+                            <label className="text-sm font-medium text-themed">Post to accounts</label>
+                            <div className="flex flex-wrap gap-2">
+                              {availableAccounts.map((account) => {
+                                const isSelected = selectedAccountIds.has(account.id);
+                                return (
+                                  <button
+                                    key={account.id}
+                                    onClick={() => toggleAccount(account.id)}
+                                    disabled={uploading}
+                                    className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-sm transition-all ${
+                                      isSelected
+                                        ? "border-blue-500/50 bg-blue-500/20 text-blue-700 dark:text-blue-300"
+                                        : "border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 text-themed-muted hover:border-black/20 dark:hover:border-white/20"
+                                    }`}
+                                  >
+                                    {isSelected ? <CheckSquare size={14} /> : <Square size={14} />}
+                                    <span className="capitalize">{account.platform.toLowerCase()}</span>
+                                    <span className={isSelected ? "text-blue-600 dark:text-blue-400" : "text-themed-muted"}>@{account.username}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Batch scheduling */}
+                      <div className="space-y-3">
+                        <label className="text-sm font-medium text-themed">Batch Scheduling</label>
+                        <div className="flex flex-wrap items-end gap-3">
+                          <div className="space-y-1">
+                            <span className="text-xs text-themed-muted">Start date/time</span>
+                            <DateTimePicker
+                              value={startDate}
+                              onChange={setStartDate}
+                              disabled={uploading}
+                              className="w-56"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <span className="text-xs text-themed-muted">Interval (hours)</span>
+                            <Input
+                              type="number"
+                              icon={Clock}
+                              min="0.5"
+                              step="0.5"
+                              value={intervalHours}
+                              onChange={(e) => setIntervalHours(e.target.value)}
+                              disabled={uploading}
+                              className="w-36"
+                            />
+                          </div>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={handleAutoFillSchedules}
+                            disabled={!startDate || uploading}
+                          >
+                            Auto-fill schedules
+                          </Button>
+                        </div>
+                      </div>
+
+                      {/* Feedback toggle */}
+                      {hasMessaging && (
+                        <div className="flex items-center gap-3 px-4 py-3 rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02]">
+                          <button
+                            onClick={() => setSendFeedback((v) => !v)}
+                            disabled={uploading}
+                            className="shrink-0 text-themed-muted hover:text-themed transition-colors"
+                          >
+                            {sendFeedback ? (
+                              <CheckSquare size={18} className="text-blue-400" />
+                            ) : (
+                              <Square size={18} />
+                            )}
+                          </button>
+                          <MessageSquare size={16} className="shrink-0 text-themed-muted" />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm text-themed">Send folder link to Discord/Slack</p>
+                            <p className="text-xs text-themed-muted">
+                              Posts a summary with the Drive folder link and scheduled video list to your connected channels
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Overall progress bar (during upload) */}
+                      {uploading && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -5 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="space-y-2"
+                        >
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="text-themed-muted">
+                              Uploading {uploadedCount}/{totalToUpload} videos...
+                            </span>
+                            <span className="text-themed font-medium">{progressPercent}%</span>
+                          </div>
+                          <div className="h-2 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                            <motion.div
+                              className="h-full rounded-full bg-gradient-to-r from-blue-500 to-cyan-400"
+                              initial={{ width: 0 }}
+                              animate={{ width: `${progressPercent}%` }}
+                              transition={{ duration: 0.3 }}
+                            />
+                          </div>
+                        </motion.div>
+                      )}
+
+                      {/* Video list */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="text-sm font-medium text-themed">
+                            Videos ({selectedFileIds.size}/{files.length} selected)
+                          </label>
+                          <button
+                            onClick={toggleAllFiles}
+                            disabled={uploading}
+                            className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                          >
+                            {selectedFileIds.size === files.length ? "Deselect all" : "Select all"}
+                          </button>
+                        </div>
+
+                        <div className="space-y-1 max-h-80 overflow-y-auto rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02]">
+                          {files.map((file) => {
+                            const isSelected = selectedFileIds.has(file.id);
+                            const schedule = schedules.find((s) => s.fileId === file.id);
+                            const fileStatus = fileStatuses[file.id];
+                            const meta = getVideoMeta(file.id);
+                            const hasCustomMeta = meta.description.length > 0 || (meta.hashtags !== (selectedCampaign?.defaultHashtags ?? ""));
+
+                            return (
+                              <div
+                                key={file.id}
+                                className={`flex items-center gap-3 px-4 py-3 border-b last:border-b-0 transition-all duration-300 ${
+                                  fileStatus
+                                    ? `${statusBorderClass(fileStatus.status)} ${statusBgClass(fileStatus.status)}`
+                                    : `border-black/5 dark:border-white/5 ${isSelected ? "bg-blue-500/5" : ""}`
+                                } ${fileStatus?.status === "uploading" ? "animate-pulse" : ""}`}
+                              >
+                                {/* Status indicator or checkbox */}
+                                {fileStatus ? (
+                                  <div className="shrink-0 w-[18px] flex items-center justify-center">
+                                    {fileStatus.status === "queued" && (
+                                      <div className="w-2.5 h-2.5 rounded-full bg-gray-300 dark:bg-gray-600" />
+                                    )}
+                                    {fileStatus.status === "uploading" && (
+                                      <Loader2 size={18} className="text-blue-400 animate-spin" />
+                                    )}
+                                    {fileStatus.status === "success" && (
+                                      <CheckCircle size={18} className="text-emerald-400" />
+                                    )}
+                                    {fileStatus.status === "error" && (
+                                      <AlertCircle size={18} className="text-red-400" />
+                                    )}
+                                  </div>
+                                ) : (
+                                  <button
+                                    onClick={() => toggleFile(file.id)}
+                                    disabled={uploading}
+                                    className="shrink-0 text-themed-muted hover:text-themed transition-colors"
+                                  >
+                                    {isSelected ? (
+                                      <CheckSquare size={18} className="text-blue-400" />
+                                    ) : (
+                                      <Square size={18} />
+                                    )}
+                                  </button>
+                                )}
+
+                                {/* File info */}
+                                <Film size={16} className="shrink-0 text-themed-muted" />
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-sm text-themed truncate">{file.name}</p>
+                                  <p className="text-xs text-themed-muted">
+                                    {formatBytes(parseInt(file.size, 10))} &middot; {file.mimeType}
+                                    {hasCustomMeta && !fileStatus && (
+                                      <span className="ml-2 text-blue-500 dark:text-blue-400">
+                                        &middot; custom caption
+                                      </span>
+                                    )}
+                                    {fileStatus?.status === "error" && fileStatus.error && (
+                                      <span className="ml-2 text-red-400">
+                                        &middot; {fileStatus.error}
+                                      </span>
+                                    )}
+                                  </p>
+                                </div>
+
+                                {/* Edit caption button (only when not uploading) */}
+                                {isSelected && !fileStatus && (
+                                  <button
+                                    onClick={() => setEditingFileId(file.id)}
+                                    disabled={uploading}
+                                    className="shrink-0 p-1.5 rounded-lg text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                                    title="Edit caption & hashtags"
+                                  >
+                                    <Pencil size={14} />
+                                  </button>
+                                )}
+
+                                {/* Schedule picker (only when not uploading) */}
+                                {isSelected && !fileStatus && (
+                                  <div className="shrink-0">
+                                    <DateTimePicker
+                                      value={schedule ? toDatetimeLocal(new Date(schedule.scheduledAt)) : ""}
+                                      onChange={(val) => updateSchedule(file.id, val)}
+                                      disabled={uploading}
+                                      size="sm"
+                                      className="w-48"
+                                    />
+                                  </div>
+                                )}
+
+                                {/* Schedule display (during/after upload) */}
+                                {fileStatus && schedule && (
+                                  <span className="shrink-0 text-xs text-themed-muted">
+                                    {new Date(schedule.scheduledAt).toLocaleString("en-US", {
+                                      month: "short",
+                                      day: "numeric",
+                                      hour: "numeric",
+                                      minute: "2-digit",
+                                    })}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Upload results summary */}
+                      {hasResults && !uploading && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 5 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] p-4 space-y-2"
+                        >
+                          <p className="text-sm font-medium text-themed">
+                            Upload Complete — {results.filter((r) => r.status === "success").length} succeeded
+                            {results.some((r) => r.status === "error") && `, ${results.filter((r) => r.status === "error").length} failed`}
+                          </p>
+                        </motion.div>
+                      )}
+
+                      {/* Submit */}
+                      <div className="flex items-center justify-between pt-2 border-t border-black/10 dark:border-white/10">
+                        <p className="text-sm text-themed-muted">
+                          {uploading
+                            ? `Uploading ${uploadedCount}/${totalToUpload}...`
+                            : hasResults
+                              ? "Upload complete"
+                              : `${selectedFileIds.size} video(s) will be uploaded and scheduled`
+                          }
+                        </p>
+                        <div className="flex gap-3">
+                          <Button variant="ghost" onClick={handleClose} disabled={uploading}>
+                            {hasResults ? "Close" : "Cancel"}
+                          </Button>
+                          {!hasResults && (
+                            <Button
+                              onClick={handleSubmit}
+                              disabled={uploading || selectedFileIds.size === 0}
+                            >
+                              {uploading ? (
+                                <>
+                                  <Loader2 size={16} className="animate-spin" />
+                                  Uploading {uploadedCount}/{totalToUpload}...
+                                </>
+                              ) : (
+                                `Upload & Schedule ${selectedFileIds.size > 0 ? `(${selectedFileIds.size})` : "All"}`
+                              )}
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </div>
+              )}
+            </GlassCard>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>,
+    document.body,
+  );
+}

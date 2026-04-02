@@ -1,0 +1,110 @@
+/**
+ * GET  /api/unified-videos       — list unified videos with aggregated stats
+ * POST /api/unified-videos/match — enqueue a match job for the current user
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { matchQueue } from "@/lib/queue";
+
+export async function GET(req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { searchParams } = req.nextUrl;
+  const page = Math.max(1, Number(searchParams.get("page") ?? "1"));
+  const limit = Math.min(50, Math.max(1, Number(searchParams.get("limit") ?? "20")));
+  const campaignId = searchParams.get("campaignId") ?? undefined;
+
+  const where = {
+    userId: userId!,
+    ...(campaignId
+      ? {
+          links: {
+            some: {
+              platformPost: {
+                connectedAccount: { campaignId },
+              },
+            },
+          },
+        }
+      : {}),
+  };
+
+  const [total, unifiedVideos] = await Promise.all([
+    prisma.unifiedVideo.count({ where }),
+    prisma.unifiedVideo.findMany({
+      where,
+      include: {
+        links: {
+          include: {
+            platformPost: {
+              include: {
+                connectedAccount: {
+                  select: { username: true, platform: true },
+                },
+              },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+  ]);
+
+  const items = unifiedVideos.map((uv) => {
+    const posts = uv.links.map((link) => ({
+      linkId: link.id,
+      platformPostId: link.platformPost.id,
+      platform: link.platformPost.platform,
+      username: link.platformPost.connectedAccount.username,
+      caption: link.platformPost.caption,
+      mediaUrl: link.platformPost.mediaUrl,
+      viewCount: link.platformPost.viewCount,
+      likeCount: link.platformPost.likeCount,
+      commentCount: link.platformPost.commentCount,
+      postedAt: link.platformPost.postedAt,
+      manualOverride: link.manualOverride,
+    }));
+
+    return {
+      id: uv.id,
+      label: uv.label,
+      videoId: uv.videoId,
+      createdAt: uv.createdAt,
+      platformPosts: posts,
+      aggregated: {
+        totalViews: posts.reduce((sum, p) => sum + p.viewCount, 0),
+        totalLikes: posts.reduce((sum, p) => sum + p.likeCount, 0),
+        totalComments: posts.reduce((sum, p) => sum + p.commentCount, 0),
+        platformCount: new Set(posts.map((p) => p.platform)).size,
+        postCount: posts.length,
+      },
+    };
+  });
+
+  return NextResponse.json({ items, total, page, limit });
+}
+
+export async function POST() {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  // Rate limit: 1 match job per user at a time
+  const activeJobs = await matchQueue.getJobs(["active", "waiting"]);
+  const hasActive = activeJobs.some(
+    (j) => j.data?.userId === userId
+  );
+  if (hasActive) {
+    return NextResponse.json(
+      { error: "A matching job is already running" },
+      { status: 429 }
+    );
+  }
+
+  const job = await matchQueue.add("match", { userId: userId! });
+
+  return NextResponse.json({ jobId: job.id, status: "queued" });
+}

@@ -1,0 +1,284 @@
+/**
+ * GET /api/admin — return platform-wide stats (requires ADMIN session)
+ *
+ * The old POST /api/admin password-login endpoint has been removed.
+ * Admin access is now granted by setting adminRole = "ADMIN" on the User row
+ * in the database. Authentication goes through the normal NextAuth session flow.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import dayjs from "dayjs";
+import { requireAdmin } from "@/lib/admin-auth";
+import { cancelStripeSubscription } from "@/lib/plan";
+import { z } from "zod";
+
+// ─── GET — return stats ──────────────────────────────────────────────────────
+
+export async function GET(_req: NextRequest) {
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const now = dayjs();
+  const sevenDaysAgo = now.subtract(7, "day").toDate();
+  const thirtyDaysAgo = now.subtract(30, "day").toDate();
+
+  // Run all queries in parallel
+  const [
+    totalUsers,
+    freeUsers,
+    proUsers,
+    activeUsers7d,
+    newUsersToday,
+    newUsersWeek,
+    newUsersMonth,
+    totalPosts,
+    scheduledPosts,
+    publishedPosts,
+    failedPosts,
+    topUsers,
+    totalSessions,
+    completedSessions,
+    failedSessions,
+    activeSubscriptions,
+    // Signup trend (last 30 days, grouped by date)
+    signupTrend,
+    // Brand analytics
+    totalBrands,
+    brandUsers,
+    totalPayments,
+    sentPayments,
+    pendingPayments,
+    totalPaymentVolume,
+    sentPaymentVolume,
+  ] = await Promise.all([
+    // User analytics
+    prisma.user.count(),
+    prisma.user.count({ where: { plan: "FREE" } }),
+    prisma.user.count({ where: { plan: "PRO" } }),
+    prisma.user.count({
+      where: {
+        scheduledPosts: {
+          some: { createdAt: { gte: sevenDaysAgo } },
+        },
+      },
+    }),
+    prisma.user.count({
+      where: {
+        createdAt: { gte: now.startOf("day").toDate() },
+      },
+    }),
+    prisma.user.count({
+      where: { createdAt: { gte: sevenDaysAgo } },
+    }),
+    prisma.user.count({
+      where: { createdAt: { gte: thirtyDaysAgo } },
+    }),
+
+    // Posting analytics
+    prisma.scheduledPost.count(),
+    prisma.scheduledPost.count({ where: { status: "SCHEDULED" } }),
+    prisma.scheduledPost.count({ where: { status: "PUBLISHED" } }),
+    prisma.scheduledPost.count({ where: { status: "FAILED" } }),
+
+    // Top 10 most active users
+    prisma.user.findMany({
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        plan: true,
+        onboardingCompleted: true,
+        _count: { select: { scheduledPosts: true } },
+      },
+      orderBy: { scheduledPosts: { _count: "desc" } },
+      take: 10,
+    }),
+
+    // Bot analytics
+    prisma.engagementSession.count(),
+    prisma.engagementSession.count({ where: { status: "COMPLETED" } }),
+    prisma.engagementSession.count({ where: { status: "FAILED" } }),
+
+    // Revenue
+    prisma.user.count({
+      where: {
+        plan: "PRO",
+        stripeSubscriptionId: { not: null },
+      },
+    }),
+
+    // Signup trend — raw query to group by date
+    prisma.$queryRaw<{ date: string; count: bigint }[]>`
+      SELECT DATE("createdAt") as date, COUNT(*)::bigint as count
+      FROM "User"
+      WHERE "createdAt" >= ${thirtyDaysAgo}
+      GROUP BY DATE("createdAt")
+      ORDER BY date ASC
+    `,
+
+    // Brand analytics
+    prisma.user.count({ where: { role: "BRAND" } }),
+    prisma.user.findMany({
+      where: { role: "BRAND" },
+      select: {
+        id: true,
+        email: true,
+        brandName: true,
+        createdAt: true,
+        _count: {
+          select: {
+            brandCampaigns: true,
+          },
+        },
+        brandCampaigns: {
+          select: {
+            id: true,
+            name: true,
+            _count: {
+              select: {
+                scheduledPosts: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+    }),
+    prisma.payment.count(),
+    prisma.payment.count({ where: { status: "SENT" } }),
+    prisma.payment.count({ where: { status: "PENDING" } }),
+    prisma.payment.aggregate({ _sum: { amount: true } }),
+    prisma.payment.aggregate({
+      where: { status: "SENT" },
+      _sum: { amount: true },
+    }),
+  ]);
+
+  // Average posts per user
+  const avgPostsPerUser =
+    totalUsers > 0 ? Math.round((totalPosts / totalUsers) * 10) / 10 : 0;
+
+  return NextResponse.json({
+    users: {
+      total: totalUsers,
+      free: freeUsers,
+      pro: proUsers,
+      active7d: activeUsers7d,
+      newToday: newUsersToday,
+      newThisWeek: newUsersWeek,
+      newThisMonth: newUsersMonth,
+      signupTrend: signupTrend.map((r) => ({
+        date: r.date,
+        count: Number(r.count),
+      })),
+    },
+    posts: {
+      total: totalPosts,
+      scheduled: scheduledPosts,
+      published: publishedPosts,
+      failed: failedPosts,
+      avgPerUser: avgPostsPerUser,
+      topUsers: topUsers.map((u) => ({
+        id: u.id,
+        email: u.email,
+        name: u.name,
+        plan: u.plan,
+        onboardingCompleted: u.onboardingCompleted,
+        postCount: u._count.scheduledPosts,
+      })),
+    },
+    bot: {
+      totalSessions,
+      completed: completedSessions,
+      failed: failedSessions,
+    },
+    revenue: {
+      activeSubscriptions,
+      mrr: activeSubscriptions * 30, // $30/mo per PRO user
+    },
+    brands: {
+      total: totalBrands,
+      brandList: brandUsers.map((b) => ({
+        id: b.id,
+        email: b.email,
+        brandName: b.brandName,
+        createdAt: b.createdAt,
+        campaignCount: b._count.brandCampaigns,
+        campaigns: b.brandCampaigns.map((c) => ({
+          id: c.id,
+          name: c.name,
+          postCount: c._count.scheduledPosts,
+        })),
+      })),
+      payments: {
+        total: totalPayments,
+        sent: sentPayments,
+        pending: pendingPayments,
+        totalVolume: totalPaymentVolume._sum.amount ?? 0,
+        sentVolume: sentPaymentVolume._sum.amount ?? 0,
+      },
+    },
+  });
+}
+
+// ─── PATCH — update a user's plan (admin only) ───────────────────────────────
+
+const updateUserSchema = z.object({
+  userId: z.string().min(1),
+  plan: z.enum(["FREE", "PRO"]).optional(),
+  onboardingCompleted: z.boolean().optional(),
+}).refine(
+  (data) => data.plan !== undefined || data.onboardingCompleted !== undefined,
+  { message: "At least one of 'plan' or 'onboardingCompleted' must be provided" },
+);
+
+export async function PATCH(req: NextRequest) {
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const body = await req.json();
+  const parsed = updateUserSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+  }
+
+  const { userId, plan, onboardingCompleted } = parsed.data;
+
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, plan: true } });
+  if (!user) {
+    return NextResponse.json({ error: "User not found" }, { status: 404 });
+  }
+
+  // Build the update payload
+  const updateData: Record<string, unknown> = {};
+
+  if (plan !== undefined) {
+    updateData.plan = plan;
+    // Cancel the active Stripe subscription before clearing DB fields
+    if (plan === "FREE") {
+      await cancelStripeSubscription(userId);
+      updateData.stripeSubscriptionId = null;
+      updateData.stripePriceId = null;
+      updateData.planExpiresAt = null;
+    }
+  }
+
+  if (onboardingCompleted !== undefined) {
+    updateData.onboardingCompleted = onboardingCompleted;
+  }
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: updateData,
+  });
+
+  if (plan !== undefined) {
+    console.log(`[Admin] Set user ${userId} plan to ${plan}`);
+  }
+  if (onboardingCompleted !== undefined) {
+    console.log(`[Admin] Set user ${userId} onboardingCompleted to ${onboardingCompleted}`);
+  }
+
+  return NextResponse.json({ success: true, plan, onboardingCompleted });
+}

@@ -1,0 +1,141 @@
+/**
+ * Tests for lib/rate-limit.ts — in-memory sliding window rate limiter.
+ *
+ * The module exports:
+ *   - checkRateLimit(key, { maxRequests, windowSec }) → { allowed, remaining, retryAfterSec }
+ *   - getClientIp(req) → string
+ */
+import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
+
+// We need to isolate module state between tests because `requestCounts` is a
+// module-level Map. We use `vi.resetModules()` + dynamic import.
+
+async function freshImport() {
+  vi.resetModules();
+  // Suppress the setInterval from polluting the test runner
+  vi.useFakeTimers();
+  const mod = await import("@/lib/rate-limit");
+  return mod;
+}
+
+describe("checkRateLimit", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.resetModules();
+  });
+
+  it("allows the first request and reports remaining = maxRequests - 1", async () => {
+    const { checkRateLimit } = await freshImport();
+    const result = checkRateLimit("ip-1", { maxRequests: 5, windowSec: 60 });
+    expect(result.allowed).toBe(true);
+    expect(result.remaining).toBe(4);
+    expect(result.retryAfterSec).toBe(0);
+  });
+
+  it("allows up to maxRequests in a window", async () => {
+    const { checkRateLimit } = await freshImport();
+    const opts = { maxRequests: 3, windowSec: 60 };
+
+    const r1 = checkRateLimit("ip-2", opts);
+    const r2 = checkRateLimit("ip-2", opts);
+    const r3 = checkRateLimit("ip-2", opts);
+
+    expect(r1.allowed).toBe(true);
+    expect(r1.remaining).toBe(2);
+    expect(r2.allowed).toBe(true);
+    expect(r2.remaining).toBe(1);
+    expect(r3.allowed).toBe(true);
+    expect(r3.remaining).toBe(0);
+  });
+
+  it("rejects the N+1 request", async () => {
+    const { checkRateLimit } = await freshImport();
+    const opts = { maxRequests: 2, windowSec: 60 };
+
+    checkRateLimit("ip-3", opts);
+    checkRateLimit("ip-3", opts);
+    const r3 = checkRateLimit("ip-3", opts);
+
+    expect(r3.allowed).toBe(false);
+    expect(r3.remaining).toBe(0);
+    expect(r3.retryAfterSec).toBeGreaterThan(0);
+  });
+
+  it("allows requests again after the window expires", async () => {
+    const { checkRateLimit } = await freshImport();
+    const opts = { maxRequests: 1, windowSec: 10 };
+
+    const r1 = checkRateLimit("ip-4", opts);
+    expect(r1.allowed).toBe(true);
+
+    const r2 = checkRateLimit("ip-4", opts);
+    expect(r2.allowed).toBe(false);
+
+    // Advance time past the window
+    vi.advanceTimersByTime(11_000);
+
+    const r3 = checkRateLimit("ip-4", opts);
+    expect(r3.allowed).toBe(true);
+    expect(r3.remaining).toBe(0); // maxRequests - 1 = 0
+  });
+
+  it("different keys have independent limits", async () => {
+    const { checkRateLimit } = await freshImport();
+    const opts = { maxRequests: 1, windowSec: 60 };
+
+    const rA = checkRateLimit("ip-a", opts);
+    const rB = checkRateLimit("ip-b", opts);
+
+    expect(rA.allowed).toBe(true);
+    expect(rB.allowed).toBe(true);
+
+    // Both are now exhausted
+    const rA2 = checkRateLimit("ip-a", opts);
+    const rB2 = checkRateLimit("ip-b", opts);
+    expect(rA2.allowed).toBe(false);
+    expect(rB2.allowed).toBe(false);
+  });
+
+  it("retryAfterSec is positive and <= windowSec when limited", async () => {
+    const { checkRateLimit } = await freshImport();
+    const opts = { maxRequests: 1, windowSec: 30 };
+
+    checkRateLimit("ip-5", opts);
+    const r = checkRateLimit("ip-5", opts);
+
+    expect(r.retryAfterSec).toBeGreaterThan(0);
+    expect(r.retryAfterSec).toBeLessThanOrEqual(30);
+  });
+});
+
+describe("getClientIp", () => {
+  it("extracts IP from x-forwarded-for header", async () => {
+    const { getClientIp } = await freshImport();
+    const req = new Request("http://localhost", {
+      headers: { "x-forwarded-for": "1.2.3.4, 5.6.7.8" },
+    });
+    expect(getClientIp(req)).toBe("1.2.3.4");
+  });
+
+  it("falls back to x-real-ip", async () => {
+    const { getClientIp } = await freshImport();
+    const req = new Request("http://localhost", {
+      headers: { "x-real-ip": "10.0.0.1" },
+    });
+    expect(getClientIp(req)).toBe("10.0.0.1");
+  });
+
+  it("returns 'unknown' when no IP headers present", async () => {
+    const { getClientIp } = await freshImport();
+    const req = new Request("http://localhost");
+    expect(getClientIp(req)).toBe("unknown");
+  });
+
+  it("trims whitespace from x-forwarded-for", async () => {
+    const { getClientIp } = await freshImport();
+    const req = new Request("http://localhost", {
+      headers: { "x-forwarded-for": "  9.8.7.6  , 1.2.3.4" },
+    });
+    expect(getClientIp(req)).toBe("9.8.7.6");
+  });
+});

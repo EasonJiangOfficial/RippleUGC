@@ -1,0 +1,63 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { z } from "zod";
+import bcrypt from "bcryptjs";
+import { checkRateLimit } from "@/lib/rate-limit";
+import crypto from "crypto";
+
+const schema = z.object({
+  email: z.string().email(),
+  code: z.string().length(6),
+  newPassword: z.string().min(8, "Password must be at least 8 characters"),
+});
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const parsed = schema.safeParse(body);
+
+    const rlEmail = parsed.success ? parsed.data.email : undefined;
+    const rlKey = `reset-password:${rlEmail || req.headers.get("x-forwarded-for") || "unknown"}`;
+    const rl = checkRateLimit(rlKey, { maxRequests: 5, windowSec: 60 });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `Too many requests. Try again in ${rl.retryAfterSec} seconds.` },
+        { status: 429 }
+      );
+    }
+
+    if (!parsed.success) {
+      return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+    }
+
+    const { email, code, newPassword } = parsed.data;
+    const user = await prisma.user.findUnique({ where: { email } });
+
+    if (!user || !user.verificationCode || !user.verificationExpiry) {
+      return NextResponse.json({ error: "No pending reset request" }, { status: 400 });
+    }
+
+    if (new Date() > user.verificationExpiry) {
+      return NextResponse.json({ error: "Code expired. Please request a new one." }, { status: 400 });
+    }
+
+    const storedCode = user.verificationCode || "";
+    const submittedCode = code || "";
+    if (storedCode.length !== submittedCode.length ||
+        !crypto.timingSafeEqual(Buffer.from(storedCode), Buffer.from(submittedCode))) {
+      return NextResponse.json({ error: "Incorrect code" }, { status: 400 });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+
+    await prisma.user.update({
+      where: { email },
+      data: { passwordHash, verificationCode: null, verificationExpiry: null },
+    });
+
+    return NextResponse.json({ message: "Password reset successful" }, { status: 200 });
+  } catch (err) {
+    console.error("[reset-password]", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}

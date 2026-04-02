@@ -1,0 +1,22 @@
+config:
+  target: "http://localhost:3000"
+  phases:
+    - duration: 30
+      arrivalRate: 15
+      name: "Concurrent scheduling"
+
+scenarios:
+  - name: "Schedule post attempts"
+    flow:
+      - post:
+          url: "/api/posts"
+          json:
+            videoId: "stress-test-video"
+            description: "Stress test post {{ $randomNumber() }}"
+            scheduledAt: "2030-01-01T12:00:00.000Z"
+            accountIds: ["fake-account"]
+          expect:
+            - statusCode:
+              - 201
+              - 400
+              - 401

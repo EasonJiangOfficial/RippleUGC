@@ -1,0 +1,234 @@
+/**
+ * Shared utility to refresh a PublicCreator's videos.
+ *
+ * Used by:
+ * - Individual scrape API routes
+ * - Bulk refresh API (admin)
+ * - Daily cron job (worker)
+ *
+ * Writes scraped videos to PublicCreatorVideo (shared across all users).
+ */
+import { prisma } from "@/lib/prisma";
+import { decrypt } from "@/lib/encrypt";
+import { scrapeInstagramInspiration, scrapeInstagramViaRapidApi } from "./instagram-inspiration";
+import { scrapeTikTokInspiration } from "./tiktok-inspiration";
+
+interface RefreshResult {
+  creatorId: string;
+  username: string;
+  platform: string;
+  videosFound: number;
+  error?: string;
+}
+
+/**
+ * Refresh a single PublicCreator's video data.
+ *
+ * For TikTok: no auth needed (public scraping).
+ * For Instagram: needs a connected IG account's token (from any user on the platform).
+ */
+export async function refreshPublicCreator(
+  creatorId: string,
+  /** Optional: provide an IG access token + user ID. If not provided, will find one from any user. */
+  igAuth?: { accessToken: string; platformUserId: string }
+): Promise<RefreshResult> {
+  const creator = await prisma.publicCreator.findUnique({
+    where: { id: creatorId },
+  });
+  if (!creator) {
+    return { creatorId, username: "unknown", platform: "UNKNOWN", videosFound: 0, error: "Creator not found" };
+  }
+
+  try {
+    let scrapedVideos;
+
+    if (creator.platform === "INSTAGRAM") {
+      // Try Graph API first, fall back to RapidAPI on any failure
+      const auth = igAuth ?? (await findIgAuth());
+      if (auth) {
+        try {
+          scrapedVideos = await scrapeInstagramInspiration(
+            creator.username,
+            auth.accessToken,
+            auth.platformUserId
+          );
+        } catch (graphErr: any) {
+          console.warn(
+            `[PublicCreator Refresh] Graph API failed for @${creator.username}: ${graphErr.message}, falling back to RapidAPI`
+          );
+          scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
+        }
+      } else {
+        scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
+      }
+    } else {
+      // TikTok — public profile scraping, no auth needed
+      scrapedVideos = await scrapeTikTokInspiration(creator.username);
+    }
+
+    // Upsert videos into the shared PublicCreatorVideo table
+    let upsertCount = 0;
+    for (const video of scrapedVideos) {
+      await prisma.publicCreatorVideo.upsert({
+        where: {
+          creatorId_platformVideoId: {
+            creatorId: creator.id,
+            platformVideoId: video.platformVideoId,
+          },
+        },
+        create: {
+          creatorId: creator.id,
+          platformVideoId: video.platformVideoId,
+          caption: video.caption,
+          thumbnailUrl: video.thumbnailUrl,
+          postUrl: video.postUrl,
+          viewCount: video.viewCount,
+          likeCount: video.likeCount,
+          commentCount: video.commentCount,
+          postedAt: video.postedAt,
+        },
+        update: {
+          caption: video.caption,
+          thumbnailUrl: video.thumbnailUrl,
+          viewCount: video.viewCount,
+          likeCount: video.likeCount,
+          commentCount: video.commentCount,
+        },
+      });
+      upsertCount++;
+    }
+
+    // Mark success
+    await prisma.publicCreator.update({
+      where: { id: creator.id },
+      data: { lastScrapedAt: new Date(), scrapeError: null },
+    });
+
+    console.log(
+      `[PublicCreator Refresh] ${creator.platform} @${creator.username}: ${upsertCount} videos upserted`
+    );
+
+    return {
+      creatorId: creator.id,
+      username: creator.username,
+      platform: creator.platform,
+      videosFound: upsertCount,
+    };
+  } catch (err: any) {
+    const errMsg = err.message ?? "Unknown error";
+    console.error(
+      `[PublicCreator Refresh] ${creator.platform} @${creator.username} failed:`,
+      errMsg
+    );
+
+    await prisma.publicCreator.update({
+      where: { id: creator.id },
+      data: { scrapeError: errMsg },
+    });
+
+    return {
+      creatorId: creator.id,
+      username: creator.username,
+      platform: creator.platform,
+      videosFound: 0,
+      error: errMsg,
+    };
+  }
+}
+
+/**
+ * Alias for refreshPublicCreator — used by admin API for single-creator sync.
+ */
+export const refreshSinglePublicCreator = refreshPublicCreator;
+
+/**
+ * Refresh ALL public creators in the database.
+ * Used by the daily cron job and admin bulk refresh.
+ */
+export async function refreshAllPublicCreators(
+  maxCreators = 100
+): Promise<RefreshResult[]> {
+  const creators = await prisma.publicCreator.findMany({
+    orderBy: { lastScrapedAt: "asc" }, // oldest-scraped first
+    take: maxCreators,
+  });
+
+  if (creators.length === 0) return [];
+
+  console.log(`[PublicCreator Bulk Refresh] Refreshing ${creators.length} creators`);
+
+  // Get a single IG auth to reuse for all Instagram creators
+  const igAuth = await findIgAuth();
+
+  const results: RefreshResult[] = [];
+  for (let i = 0; i < creators.length; i++) {
+    const result = await refreshPublicCreator(creators[i].id, igAuth ?? undefined);
+    results.push(result);
+    // Stagger requests to avoid RapidAPI rate limits (2s between creators)
+    if (i < creators.length - 1) {
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+
+  const succeeded = results.filter((r) => !r.error).length;
+  const failed = results.filter((r) => r.error).length;
+  console.log(
+    `[PublicCreator Bulk Refresh] Done: ${succeeded} succeeded, ${failed} failed`
+  );
+
+  return results;
+}
+
+/**
+ * Find any connected Instagram account to use for Graph API requests.
+ * Picks the one with the most recent token refresh.
+ * Only returns accounts with non-expired tokens.
+ */
+async function findIgAuth(): Promise<{
+  accessToken: string;
+  platformUserId: string;
+} | null> {
+  // Find accounts with tokens that haven't expired yet
+  const accounts = await prisma.connectedAccount.findMany({
+    where: {
+      platform: "INSTAGRAM",
+      OR: [
+        { tokenExpiresAt: null },
+        { tokenExpiresAt: { gt: new Date() } },
+      ],
+    },
+    orderBy: { updatedAt: "desc" },
+    select: { accessToken: true, platformUserId: true, username: true },
+    take: 5,
+  });
+
+  if (accounts.length === 0) {
+    // Check if there are expired accounts to give a better error message
+    const expiredCount = await prisma.connectedAccount.count({
+      where: { platform: "INSTAGRAM" },
+    });
+    if (expiredCount > 0) {
+      console.warn(
+        `[findIgAuth] Found ${expiredCount} IG account(s) but all tokens are expired. ` +
+        "Users need to reconnect their Instagram accounts."
+      );
+    }
+    return null;
+  }
+
+  // Try each account — skip any with decrypt failures (key mismatch, corrupted token)
+  for (const account of accounts) {
+    try {
+      const accessToken = decrypt(account.accessToken);
+      console.log(`[findIgAuth] Using IG account @${account.username} for scraping`);
+      return { accessToken, platformUserId: account.platformUserId };
+    } catch (err: any) {
+      console.warn(
+        `[findIgAuth] Failed to decrypt token for @${account.username}: ${err.message}`
+      );
+    }
+  }
+
+  console.warn("[findIgAuth] All IG account tokens failed to decrypt, falling back to RapidAPI");
+  return null;
+}

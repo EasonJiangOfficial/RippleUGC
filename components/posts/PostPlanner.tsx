@@ -1,0 +1,401 @@
+"use client";
+
+import { useState, useEffect, useMemo, useCallback } from "react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Badge } from "@/components/ui/Badge";
+import { Spinner } from "@/components/ui/Spinner";
+import { motion } from "framer-motion";
+import { Plus, CalendarDays, Folders } from "lucide-react";
+import dayjs from "dayjs";
+
+// ─── Types ──────────────────────────────────────────────────────────────────
+
+interface CampaignAccount {
+  id: string;
+  platform: string;
+  username: string;
+  tokenExpiresAt: string | null;
+}
+
+interface Campaign {
+  id: string;
+  name: string;
+  color: string | null;
+  dailyVideos: number;
+  defaultHashtags?: string | null;
+  connectedAccounts: CampaignAccount[];
+}
+
+interface Post {
+  id: string;
+  status: string;
+  description: string | null;
+  scheduledAt: string;
+  campaignId: string | null;
+}
+
+type ViewMode = "day" | "week";
+
+interface PostPlannerProps {
+  /** campaignId is optional — empty string means user picks campaign in slideout */
+  onBlockClick: (campaignId: string, date: string, postId?: string, slotIndex?: number) => void;
+  /** Increment to trigger a data refresh */
+  refreshKey?: number;
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+function dayLabel(dateStr: string): string {
+  const d = dayjs(dateStr);
+  const today = dayjs().format("YYYY-MM-DD");
+  const tomorrow = dayjs().add(1, "day").format("YYYY-MM-DD");
+  const key = d.format("YYYY-MM-DD");
+  if (key === today) return `Today, ${d.format("MMMM D")}`;
+  if (key === tomorrow) return `Tomorrow, ${d.format("MMMM D")}`;
+  return `${d.format("dddd")}, ${d.format("MMMM D")}`;
+}
+
+const STATUS_BADGE_VARIANT: Record<string, "default" | "success" | "warning" | "error" | "glass"> = {
+  SCHEDULED: "default",
+  PENDING_APPROVAL: "warning",
+  PUBLISHED: "success",
+  FAILED: "error",
+  REJECTED: "error",
+  POSTING: "glass",
+};
+
+// ─── Slot type ──────────────────────────────────────────────────────────────
+
+interface Slot {
+  post: Post | null;
+  campaignId: string;
+  campaignName: string;
+  campaignColor: string;
+  prefilled: boolean; // true = part of dailyVideos target
+  label?: string; // e.g. "Video 1"
+}
+
+// ─── Component ──────────────────────────────────────────────────────────────
+
+export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [viewMode, setViewMode] = useState<ViewMode>("day");
+
+  // Fetch campaigns and posts in parallel
+  useEffect(() => {
+    let cancelled = false;
+
+    async function fetchData() {
+      try {
+        const [campaignsRes, postsRes] = await Promise.all([
+          fetch("/api/campaigns"),
+          fetch("/api/posts"),
+        ]);
+
+        if (cancelled) return;
+
+        if (!campaignsRes.ok || !postsRes.ok) {
+          console.error("Planner API error:", campaignsRes.status, postsRes.status);
+          return;
+        }
+
+        const campaignsData: Campaign[] = await campaignsRes.json();
+        const postsData: Post[] = await postsRes.json();
+
+        setCampaigns(campaignsData);
+        setPosts(postsData);
+      } catch (err) {
+        console.error("Failed to load planner data:", err);
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    }
+
+    fetchData();
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshKey]);
+
+  // Generate days based on view mode
+  const days = useMemo(() => {
+    const count = viewMode === "day" ? 1 : 7;
+    const result: string[] = [];
+    for (let i = 0; i < count; i++) {
+      result.push(dayjs().add(i, "day").format("YYYY-MM-DD"));
+    }
+    return result;
+  }, [viewMode]);
+
+  // Filter campaigns with dailyVideos > 0
+  const activeCampaigns = useMemo(
+    () => campaigns.filter((c) => c.dailyVideos > 0),
+    [campaigns]
+  );
+
+  // Campaign lookup map
+  const campaignMap = useMemo(() => {
+    const map = new Map<string, Campaign>();
+    for (const c of campaigns) map.set(c.id, c);
+    return map;
+  }, [campaigns]);
+
+  // Build flat slots per day across all campaigns
+  const getSlotsForDay = useCallback(
+    (date: string): Slot[] => {
+      const startOfDay = dayjs(date).startOf("day");
+      const endOfDay = dayjs(date).endOf("day");
+
+      // Get all posts for this day
+      const dayPosts = posts.filter((p) => {
+        const d = dayjs(p.scheduledAt);
+        return d.isAfter(startOfDay.subtract(1, "ms")) && d.isBefore(endOfDay.add(1, "ms"));
+      });
+
+      // Group posts by campaignId
+      const postsByCampaign = new Map<string, Post[]>();
+      for (const post of dayPosts) {
+        const cid = post.campaignId ?? "";
+        const arr = postsByCampaign.get(cid) ?? [];
+        postsByCampaign.set(cid, [...arr, post]);
+      }
+
+      const slots: Slot[] = [];
+
+      // For each active campaign, create prefilled slots based on dailyVideos
+      for (const campaign of activeCampaigns) {
+        const campaignPosts = postsByCampaign.get(campaign.id) ?? [];
+        const target = campaign.dailyVideos;
+
+        for (let i = 0; i < Math.max(target, campaignPosts.length); i++) {
+          const post = i < campaignPosts.length ? campaignPosts[i] : null;
+          slots.push({
+            post,
+            campaignId: campaign.id,
+            campaignName: campaign.name,
+            campaignColor: campaign.color ?? "#3b82f6",
+            prefilled: i < target,
+            label: post ? undefined : `Video ${i + 1}`,
+          });
+        }
+
+        // Remove from map so we don't double-count
+        postsByCampaign.delete(campaign.id);
+      }
+
+      // Any remaining posts from campaigns without dailyVideos targets
+      for (const [cid, cPosts] of postsByCampaign) {
+        const campaign = campaignMap.get(cid);
+        for (const post of cPosts) {
+          slots.push({
+            post,
+            campaignId: cid,
+            campaignName: campaign?.name ?? "Uncategorized",
+            campaignColor: campaign?.color ?? "#6b7280",
+            prefilled: false,
+          });
+        }
+      }
+
+      return slots;
+    },
+    [posts, activeCampaigns, campaignMap]
+  );
+
+  // ─── Loading state ──────────────────────────────────────────────────────────
+
+  if (isLoading) {
+    return (
+      <div className="flex h-[40vh] items-center justify-center">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  // ─── Empty state ────────────────────────────────────────────────────────────
+
+  if (activeCampaigns.length === 0) {
+    return (
+      <GlassCard className="p-12 text-center">
+        <Folders className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
+        <p className="text-lg text-themed-muted">
+          No campaigns with daily video targets.
+        </p>
+        <p className="text-sm text-themed-dim mt-2">
+          Set <span className="font-medium text-themed">dailyVideos</span> on a
+          campaign to see planner blocks here.
+        </p>
+      </GlassCard>
+    );
+  }
+
+  // ─── Main render ────────────────────────────────────────────────────────────
+
+  return (
+    <div className="space-y-6">
+      {/* Header: legend + view toggle */}
+      <div className="flex items-center justify-between flex-wrap gap-4">
+        <div className="flex items-center gap-4 flex-wrap">
+          <div className="flex items-center gap-2 text-xs text-themed-dim">
+            <CalendarDays className="w-4 h-4" />
+            <span>{viewMode === "day" ? "Today" : "7-day planner"}</span>
+          </div>
+          {activeCampaigns.map((campaign) => (
+            <div key={campaign.id} className="flex items-center gap-1.5 text-xs text-themed-muted">
+              <span
+                className="w-2.5 h-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: campaign.color ?? "#3b82f6" }}
+              />
+              <span>{campaign.name}</span>
+              <span className="text-themed-dim">({campaign.dailyVideos}/day)</span>
+            </div>
+          ))}
+        </div>
+
+        {/* View mode selector */}
+        <div className="flex rounded-lg border border-themed overflow-hidden text-xs font-medium">
+          <button
+            type="button"
+            onClick={() => setViewMode("day")}
+            className={`px-4 py-1.5 transition-all ${
+              viewMode === "day"
+                ? "bg-blue-600 text-white"
+                : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+            }`}
+          >
+            Day
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("week")}
+            className={`px-4 py-1.5 transition-all ${
+              viewMode === "week"
+                ? "bg-blue-600 text-white"
+                : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+            }`}
+          >
+            Week
+          </button>
+        </div>
+      </div>
+
+      {/* Day rows */}
+      {days.map((date, dayIdx) => {
+        const slots = getSlotsForDay(date);
+
+        return (
+          <motion.div
+            key={date}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: dayIdx * 0.04 }}
+          >
+            {/* Day header */}
+            <div className="flex items-center gap-3 mb-3">
+              <h3 className="text-sm font-semibold text-themed-muted whitespace-nowrap">
+                <span className="text-themed">
+                  {dayLabel(date).split(",")[0]},
+                </span>
+                <span className="text-blue-500 ml-1">
+                  {dayLabel(date).split(",").slice(1).join(",").trim()}
+                </span>
+              </h3>
+              <div className="flex-1 h-px bg-black/10 dark:bg-white/10" />
+            </div>
+
+            {/* Flat block grid */}
+            <div className="flex gap-2 flex-wrap">
+              {slots.map((slot, slotIdx) =>
+                slot.post ? (
+                  /* Existing post block */
+                  <button
+                    key={slot.post.id}
+                    type="button"
+                    onClick={() =>
+                      onBlockClick(slot.campaignId, date, slot.post!.id, slotIdx)
+                    }
+                    className="w-[160px] p-3 rounded-xl border transition-all text-left group cursor-pointer shadow-sm"
+                    style={{
+                      backgroundColor: slot.campaignColor,
+                      borderColor: slot.campaignColor,
+                    }}
+                  >
+                    {/* Campaign name + status */}
+                    <div className="flex items-center gap-1.5 mb-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-white/60" />
+                      <span className="text-[10px] truncate max-w-[60px] text-white/80 font-medium">
+                        {slot.campaignName}
+                      </span>
+                      <Badge
+                        variant={
+                          STATUS_BADGE_VARIANT[slot.post.status] ?? "default"
+                        }
+                        className="text-[10px] px-1.5 py-0 ml-auto"
+                      >
+                        {slot.post.status.replace("_", " ")}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-white font-medium line-clamp-2 leading-relaxed">
+                      {slot.post.description
+                        ? slot.post.description.slice(0, 60) +
+                          (slot.post.description.length > 60 ? "..." : "")
+                        : "No description"}
+                    </p>
+                    <p className="text-[10px] text-white/70 mt-1">
+                      {dayjs(slot.post.scheduledAt).format("h:mm A")}
+                    </p>
+                  </button>
+                ) : slot.prefilled ? (
+                  /* Pre-filled empty block from dailyVideos target */
+                  <button
+                    key={`prefilled-${slot.campaignId}-${slotIdx}`}
+                    type="button"
+                    onClick={() => onBlockClick(slot.campaignId, date, undefined, slotIdx)}
+                    className="w-[160px] p-3 rounded-xl border transition-all text-left group cursor-pointer"
+                    style={{
+                      backgroundColor: `${slot.campaignColor}10`,
+                      borderColor: `${slot.campaignColor}25`,
+                    }}
+                  >
+                    <div className="flex items-center gap-1.5 mb-1.5">
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: slot.campaignColor, opacity: 0.6 }}
+                      />
+                      <span
+                        className="text-[10px] truncate"
+                        style={{ color: slot.campaignColor, opacity: 0.7 }}
+                      >
+                        {slot.campaignName}
+                      </span>
+                    </div>
+                    <p className="text-xs text-themed-muted group-hover:text-blue-500 transition-colors">
+                      {slot.label ?? "Tap to schedule"}
+                    </p>
+                    <p className="text-[10px] text-themed-dim mt-1 opacity-50">
+                      Not scheduled
+                    </p>
+                  </button>
+                ) : null
+              )}
+
+              {/* Always show one "Add post" button — no campaign pre-assigned */}
+              <button
+                type="button"
+                onClick={() => onBlockClick("", date)}
+                className="w-[160px] h-[82px] rounded-xl border-2 border-dashed border-black/15 dark:border-white/15 hover:border-blue-500/50 hover:bg-blue-600/5 transition-all flex flex-col items-center justify-center gap-1 group cursor-pointer"
+              >
+                <Plus className="w-5 h-5 text-themed-dim group-hover:text-blue-500 transition-colors" />
+                <span className="text-[10px] text-themed-dim group-hover:text-blue-500 transition-colors">
+                  Add post
+                </span>
+              </button>
+            </div>
+          </motion.div>
+        );
+      })}
+    </div>
+  );
+}

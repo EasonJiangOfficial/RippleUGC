@@ -1,0 +1,49 @@
+import React from "react";
+import { cn } from "@/lib/utils";
+import { motion, HTMLMotionProps } from "framer-motion";
+import { Loader2 } from "lucide-react";
+
+export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: "primary" | "secondary" | "ghost" | "danger";
+  size?: "sm" | "md" | "lg" | "icon";
+  isLoading?: boolean;
+}
+
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
+  ({ className, variant = "primary", size = "md", isLoading, children, disabled, ...props }, ref) => {
+    const isPrimary = variant === "primary";
+    const isSecondary = variant === "secondary";
+    const isGhost = variant === "ghost";
+    const isDanger = variant === "danger";
+
+    const baseStyles = "inline-flex items-center justify-center font-medium transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:pointer-events-none";
+
+    const variants = {
+      primary: "glass-button-primary text-white font-semibold",
+      secondary: "glass-button text-themed hover:text-themed disabled:opacity-50",
+      ghost: "text-themed-muted hover:text-themed bg-themed-hover rounded-xl disabled:opacity-50",
+      danger: "bg-red-500/20 hover:bg-red-500/30 text-red-500 dark:text-red-200 border border-red-500/30 backdrop-blur-md rounded-xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.1)] disabled:opacity-50",
+    };
+
+    const sizes = {
+      sm: "h-9 px-4 text-sm",
+      md: "h-11 px-6 text-base",
+      lg: "h-14 px-8 text-lg",
+      icon: "h-11 w-11",
+    };
+
+    return (
+      <button
+        ref={ref}
+        className={cn(baseStyles, variants[variant], sizes[size], className)}
+        disabled={disabled || isLoading}
+        {...props}
+      >
+        {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin text-current" />}
+        {children}
+      </button>
+    );
+  }
+);
+
+Button.displayName = "Button";

@@ -1,0 +1,122 @@
+/**
+ * GET  /api/campaigns — list all campaigns with their linked accounts (for sidebar)
+ * POST /api/campaigns — create a new campaign
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { canCreateCampaign, incrementCampaignUsage } from "@/lib/plan";
+import { requireNonEmptyString } from "@/lib/guards";
+
+const createSchema = z.object({
+  name: z.string().min(1).max(80),
+  description: z.string().max(500).optional(),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color")
+    .optional(),
+  defaultHashtags: z.string().max(2200).optional().refine(
+    (val) => !val || (val.match(/#\S+/g) ?? []).length <= 5,
+    { message: "Maximum 5 hashtags allowed" }
+  ),
+});
+
+export async function GET(_req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const campaigns = await prisma.campaign.findMany({
+    where: { userId: userId! },
+    orderBy: { createdAt: "asc" },
+    include: {
+      connectedAccounts: {
+        select: {
+          id: true,
+          platform: true,
+          username: true,
+          tokenExpiresAt: true,
+        },
+        orderBy: { createdAt: "asc" },
+      },
+      brand: {
+        select: {
+          id: true,
+          brandName: true,
+          brandLogo: true,
+        },
+      },
+      messagingIntegrations: {
+        select: {
+          id: true,
+          platform: true,
+          approvalRequired: true,
+          channelName: true,
+          slackChannelName: true,
+          guildName: true,
+          slackTeamName: true,
+        },
+      },
+      _count: {
+        select: {
+          scheduledPosts: { where: { status: "SCHEDULED" } },
+        },
+      },
+    },
+  });
+
+  return NextResponse.json(campaigns);
+}
+
+export async function POST(req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const body = await req.json();
+  const parsed = createSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 }
+    );
+  }
+
+  const {
+    name,
+    description,
+    color,
+    ...rest
+  } = parsed.data;
+
+  requireNonEmptyString(name, 'campaign name');
+
+  // Check plan limits
+  const planCheck = await canCreateCampaign(userId!);
+  if (!planCheck.allowed) {
+    return NextResponse.json({ error: planCheck.reason, upgradeRequired: true }, { status: 403 });
+  }
+
+  const existing = await prisma.campaign.findUnique({
+    where: { userId_name: { userId: userId!, name } },
+  });
+  if (existing) {
+    return NextResponse.json(
+      { error: "A campaign with that name already exists" },
+      { status: 409 }
+    );
+  }
+
+  const campaign = await prisma.campaign.create({
+    data: {
+      userId: userId!,
+      name,
+      description,
+      color,
+      ...rest,
+    },
+    include: { connectedAccounts: true },
+  });
+
+  await incrementCampaignUsage(userId!);
+  return NextResponse.json(campaign, { status: 201 });
+}

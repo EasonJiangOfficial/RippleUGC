@@ -1,0 +1,25 @@
+/**
+ * POST /api/stripe/portal
+ * Opens the Stripe Customer Portal so users can manage/cancel their subscription.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { stripe } from "@/lib/stripe";
+
+export async function POST(_req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const user = await prisma.user.findUnique({ where: { id: userId! } });
+  if (!user?.stripeCustomerId) {
+    return NextResponse.json({ error: "No billing account found" }, { status: 404 });
+  }
+
+  const session = await stripe.billingPortal.sessions.create({
+    customer: user.stripeCustomerId,
+    return_url: `${process.env.NEXTAUTH_URL}/dashboard`,
+  });
+
+  return NextResponse.json({ url: session.url });
+}
