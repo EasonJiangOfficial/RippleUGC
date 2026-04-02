@@ -1,28 +1,32 @@
 /**
  * POST /api/transcribe — Transcribe a video using Deepgram
  *
- * Body: { videoUrl: string, videoId?: string }
+ * Body: { videoId: string }
  *
- * - videoId: optional PublicCreatorVideo ID to cache the transcript in the DB
- * - videoUrl: URL of the video/audio to transcribe
+ * - videoId: PublicCreatorVideo ID — looks up the direct mediaUrl for transcription
  *
- * NOTE: Deepgram requires a direct media URL (mp4, mp3, etc.).
- * Social media post URLs (e.g. instagram.com/reel/xxx) will NOT work directly.
- * The caller must provide a direct media URL for transcription to succeed.
+ * For Instagram: uses the Graph API media_url (direct CDN link).
+ * For TikTok: uses the postUrl and attempts transcription (may fail
+ * if the URL doesn't resolve to a direct media stream).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 const bodySchema = z.object({
-  videoUrl: z.string().url("A valid URL is required"),
-  videoId: z.string().optional(),
+  videoId: z.string().min(1, "videoId is required"),
 });
 
 export async function POST(req: NextRequest) {
-  const { error: authError } = await requireSession();
+  const { error: authError, userId } = await requireSession();
   if (authError) return authError;
+
+  const rl = await checkRateLimit(`transcribe:${userId}`, { maxRequests: 10, windowSec: 3600 });
+  if (!rl.allowed) {
+    return NextResponse.json({ error: "Transcription rate limit reached. Try again later." }, { status: 429 });
+  }
 
   const apiKey = process.env.DEEPGRAM_API_KEY;
   if (!apiKey) {
@@ -43,18 +47,25 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 
-  const { videoUrl, videoId } = body;
+  const { videoId } = body;
 
-  // If videoId is provided, check for a cached transcript first
-  if (videoId) {
-    const existing = await prisma.publicCreatorVideo.findUnique({
-      where: { id: videoId },
-      select: { transcript: true },
-    });
-    if (existing?.transcript) {
-      return NextResponse.json({ transcript: existing.transcript });
-    }
+  // Look up the video record
+  const video = await prisma.publicCreatorVideo.findUnique({
+    where: { id: videoId },
+    select: { mediaUrl: true, postUrl: true, transcript: true },
+  });
+
+  if (!video) {
+    return NextResponse.json({ error: "Video not found" }, { status: 404 });
   }
+
+  // Return cached transcript if available
+  if (video.transcript) {
+    return NextResponse.json({ transcript: video.transcript });
+  }
+
+  // Use mediaUrl (direct CDN) if available, fall back to postUrl
+  const transcriptionUrl = video.mediaUrl || video.postUrl;
 
   // Call Deepgram REST API
   try {
@@ -66,15 +77,18 @@ export async function POST(req: NextRequest) {
           Authorization: `Token ${apiKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ url: videoUrl }),
+        body: JSON.stringify({ url: transcriptionUrl }),
       },
     );
 
     if (!dgResponse.ok) {
       const errText = await dgResponse.text();
+      console.error(
+        `[transcribe] Deepgram error for video ${videoId}: ${dgResponse.status} ${errText}`,
+      );
       return NextResponse.json(
         {
-          error: `Deepgram API error (${dgResponse.status}): ${errText}`,
+          error: `Transcription service error (${dgResponse.status}). The video URL may not be directly accessible.`,
         },
         { status: 502 },
       );
@@ -84,7 +98,8 @@ export async function POST(req: NextRequest) {
 
     // Extract transcript text from Deepgram response
     const transcript: string =
-      dgData?.results?.channels?.[0]?.alternatives?.[0]?.paragraphs?.transcript ||
+      dgData?.results?.channels?.[0]?.alternatives?.[0]?.paragraphs
+        ?.transcript ||
       dgData?.results?.channels?.[0]?.alternatives?.[0]?.transcript ||
       "";
 
@@ -95,17 +110,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Cache transcript in DB if videoId was provided
-    if (videoId) {
-      await prisma.publicCreatorVideo
-        .update({
-          where: { id: videoId },
-          data: { transcript },
-        })
-        .catch(() => {
-          // Non-critical — the transcript is still returned even if caching fails
-        });
-    }
+    // Cache transcript in DB
+    await prisma.publicCreatorVideo
+      .update({
+        where: { id: videoId },
+        data: { transcript },
+      })
+      .catch(() => {
+        // Non-critical — the transcript is still returned even if caching fails
+      });
 
     return NextResponse.json({ transcript });
   } catch (err: unknown) {

@@ -12,6 +12,7 @@ import { createSignedDownloadUrl, deleteStorageObject } from "@/lib/storage";
 
 const patchSchema = z.object({
   description: z.string().min(1).max(2200).optional(),
+  script: z.string().max(5000).optional().nullable(),
   scheduledAt: z.string().datetime().optional(),
   videoId: z.string().optional(),
 });
@@ -350,7 +351,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, scheduledAt, videoId } = parsed.data;
+  const { description, script, scheduledAt, videoId } = parsed.data;
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
   if (newDate && newDate <= new Date()) {
@@ -382,6 +383,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     where: { id },
     data: {
       ...(description ? { description } : {}),
+      ...(script !== undefined ? { script: script ?? null } : {}),
       ...(newDate ? { scheduledAt: newDate } : {}),
       ...(videoId ? { videoId } : {}),
       // Reset status to SCHEDULED when rescheduling a failed post

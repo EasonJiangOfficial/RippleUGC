@@ -1,0 +1,247 @@
+# Page snapshot
+
+```yaml
+- generic [active] [ref=e1]:
+  - button "Open Next.js Dev Tools" [ref=e7] [cursor=pointer]:
+    - img [ref=e8]
+  - alert [ref=e11]
+  - generic [ref=e12]:
+    - generic [ref=e13]:
+      - link "RippleUGC" [ref=e15] [cursor=pointer]:
+        - /url: /dashboard
+        - img "RippleUGC" [ref=e16]
+      - navigation [ref=e17]:
+        - link "Dashboard" [ref=e18] [cursor=pointer]:
+          - /url: /dashboard
+          - img [ref=e19]
+          - text: Dashboard
+        - link "Campaigns" [ref=e24] [cursor=pointer]:
+          - /url: /campaigns
+          - img [ref=e25]
+          - text: Campaigns
+        - link "Create Post" [ref=e28] [cursor=pointer]:
+          - /url: /posts/create
+          - img [ref=e29]
+          - text: Create Post
+        - link "Scheduled Posts" [ref=e31] [cursor=pointer]:
+          - /url: /posts
+          - img [ref=e32]
+          - text: Scheduled Posts
+        - link "Calendar" [ref=e34] [cursor=pointer]:
+          - /url: /calendar
+          - img [ref=e35]
+          - text: Calendar
+        - link "Accounts" [ref=e37] [cursor=pointer]:
+          - /url: /accounts
+          - img [ref=e38]
+          - text: Accounts
+        - link "Finances" [ref=e44] [cursor=pointer]:
+          - /url: /finances
+          - img [ref=e45]
+          - text: Finances
+      - button "ET E2E Test User e2e-test@example.com" [ref=e48] [cursor=pointer]:
+        - generic [ref=e49]: ET
+        - generic [ref=e50]:
+          - paragraph [ref=e51]: E2E Test User
+          - paragraph [ref=e52]: e2e-test@example.com
+        - img [ref=e53]
+    - main [ref=e55]:
+      - generic [ref=e57]:
+        - generic [ref=e58]:
+          - generic [ref=e59]:
+            - heading "Good afternoon, E2E Test User" [level=1] [ref=e60]
+            - paragraph [ref=e61]: Here's your content performance at a glance.
+          - generic [ref=e62]:
+            - button "Refresh Views" [ref=e63] [cursor=pointer]:
+              - img [ref=e64]
+              - text: Refresh Views
+            - generic [ref=e69]: 10/10 remaining
+        - generic [ref=e70]:
+          - generic [ref=e73]:
+            - img [ref=e75]
+            - generic [ref=e78]:
+              - paragraph [ref=e79]: Total Posted
+              - paragraph [ref=e80]: "0"
+          - generic [ref=e83]:
+            - img [ref=e85]
+            - generic [ref=e89]:
+              - paragraph [ref=e90]: Scheduled
+              - paragraph [ref=e91]: "0"
+          - generic [ref=e94]:
+            - img [ref=e96]
+            - generic [ref=e99]:
+              - paragraph [ref=e100]: Total Views
+              - paragraph [ref=e101]: 18,680
+          - generic [ref=e104]:
+            - img [ref=e106]
+            - generic [ref=e108]:
+              - paragraph [ref=e109]: Earnings
+              - paragraph [ref=e110]: $9
+          - generic [ref=e113]:
+            - img [ref=e115]
+            - generic [ref=e118]:
+              - paragraph [ref=e119]: This Week
+              - paragraph [ref=e120]: "0"
+          - generic [ref=e123]:
+            - img [ref=e125]
+            - generic [ref=e127]:
+              - paragraph [ref=e128]: Failed
+              - paragraph [ref=e129]: "0"
+        - generic [ref=e130]:
+          - generic [ref=e133]:
+            - generic [ref=e134]:
+              - img [ref=e135]
+              - heading "Views by Platform" [level=2] [ref=e138]
+            - generic [ref=e139]:
+              - generic [ref=e140]:
+                - generic [ref=e141]:
+                  - img [ref=e142]
+                  - generic [ref=e145]: Instagram
+                - generic [ref=e146]: 12,500
+              - generic [ref=e147]:
+                - generic [ref=e148]:
+                  - img [ref=e149]
+                  - generic [ref=e151]: TikTok
+                - generic [ref=e152]: 34,200
+            - application [ref=e155]:
+              - generic [ref=e172]:
+                - generic [ref=e173]:
+                  - generic [ref=e175]: Instagram
+                  - generic [ref=e177]: TikTok
+                - generic [ref=e178]:
+                  - generic [ref=e180]: "0"
+                  - generic [ref=e182]: "9000"
+                  - generic [ref=e184]: "18000"
+                  - generic [ref=e186]: "27000"
+                  - generic [ref=e188]: "36000"
+          - generic [ref=e191]:
+            - generic [ref=e192]:
+              - img [ref=e193]
+              - heading "Engagement Summary" [level=2] [ref=e196]
+            - generic [ref=e197]:
+              - generic [ref=e198]:
+                - paragraph [ref=e199]: 18,680
+                - paragraph [ref=e200]: Total Views
+              - generic [ref=e201]:
+                - paragraph [ref=e202]: 1,196
+                - paragraph [ref=e203]: Total Likes
+              - generic [ref=e204]:
+                - paragraph [ref=e205]: "80"
+                - paragraph [ref=e206]: Total Comments
+              - generic [ref=e207]:
+                - paragraph [ref=e208]: "0"
+                - paragraph [ref=e209]: Unique Videos
+            - generic [ref=e210]:
+              - paragraph [ref=e211]: Total Earnings
+              - paragraph [ref=e212]: $25
+        - generic [ref=e215]:
+          - generic [ref=e216]:
+            - generic [ref=e217]:
+              - img [ref=e218]
+              - heading "Views by Campaign" [level=2] [ref=e221]
+            - generic [ref=e222]:
+              - button "7d" [ref=e223] [cursor=pointer]
+              - button "30d" [ref=e224] [cursor=pointer]
+              - button "90d" [ref=e225] [cursor=pointer]
+          - application [ref=e228]:
+            - generic [ref=e244]:
+              - generic [ref=e245]:
+                - generic [ref=e247]: Mar 2
+                - generic [ref=e249]: Mar 4
+                - generic [ref=e251]: Mar 6
+                - generic [ref=e253]: Mar 8
+                - generic [ref=e255]: Mar 10
+                - generic [ref=e257]: Mar 12
+                - generic [ref=e259]: Mar 14
+                - generic [ref=e261]: Mar 16
+                - generic [ref=e263]: Mar 18
+                - generic [ref=e265]: Mar 20
+                - generic [ref=e267]: Mar 22
+                - generic [ref=e269]: Mar 24
+                - generic [ref=e271]: Mar 26
+                - generic [ref=e273]: Mar 28
+                - generic [ref=e275]: Mar 31
+              - generic [ref=e276]:
+                - generic [ref=e278]: "0"
+                - generic [ref=e280]: "15000"
+                - generic [ref=e282]: "30000"
+                - generic [ref=e284]: "45000"
+                - generic [ref=e286]: "60000"
+          - generic [ref=e290]: "[Tutorial] My First Campaign"
+        - generic [ref=e293]:
+          - generic [ref=e294]:
+            - img [ref=e295]
+            - heading "Recent Activity" [level=2] [ref=e297]
+          - generic [ref=e298]:
+            - generic [ref=e302] [cursor=pointer]:
+              - generic [ref=e303]:
+                - paragraph [ref=e304]: "[Tutorial] POV: When the package finally arrives"
+                - generic [ref=e305]: PENDING APPROVAL
+              - generic [ref=e307]:
+                - generic [ref=e308]:
+                  - img [ref=e309]
+                  - generic [ref=e312]: "[Tutorial] sample-video-1.mp4"
+                - generic [ref=e313]:
+                  - img [ref=e314]
+                  - generic [ref=e317]: "@[Tutorial] demo_creator"
+            - generic [ref=e321] [cursor=pointer]:
+              - generic [ref=e322]:
+                - paragraph [ref=e323]: "[Tutorial] My honest review after using this for 2 weeks"
+                - generic [ref=e324]: SCHEDULED
+              - generic [ref=e325]:
+                - generic [ref=e326]:
+                  - img [ref=e327]
+                  - generic [ref=e330]: "[Tutorial] sample-video-2.mp4"
+                - generic [ref=e331]:
+                  - img [ref=e332]
+                  - generic [ref=e335]: "@[Tutorial] demo_creator"
+                - generic [ref=e336]:
+                  - img [ref=e337]
+                  - generic [ref=e339]: "@[Tutorial] demo_tiktok"
+            - generic [ref=e343] [cursor=pointer]:
+              - generic [ref=e344]:
+                - paragraph [ref=e345]: "[Tutorial] Check out this amazing product! The quality is insane 🔥"
+                - generic [ref=e346]: PUBLISHED
+              - generic [ref=e347]:
+                - generic [ref=e348]:
+                  - img [ref=e349]
+                  - generic [ref=e352]: "[Tutorial] sample-video-1.mp4"
+                - generic [ref=e353]:
+                  - img [ref=e354]
+                  - generic [ref=e357]: "@[Tutorial] demo_creator"
+                  - generic [ref=e358]:
+                    - img [ref=e359]
+                    - text: 12.5K
+                - generic [ref=e362]:
+                  - img [ref=e363]
+                  - generic [ref=e365]: "@[Tutorial] demo_tiktok"
+                  - generic [ref=e366]:
+                    - img [ref=e367]
+                    - text: 34.2K
+                - generic [ref=e370]:
+                  - img [ref=e371]
+                  - generic [ref=e374]: 46.7K total views
+        - generic [ref=e376]:
+          - link "Create Post Schedule a new post" [ref=e377] [cursor=pointer]:
+            - /url: /posts/create
+            - generic [ref=e379]:
+              - img [ref=e381]
+              - generic [ref=e383]:
+                - paragraph [ref=e384]: Create Post
+                - paragraph [ref=e385]: Schedule a new post
+          - link "Campaigns Manage your campaigns" [ref=e386] [cursor=pointer]:
+            - /url: /campaigns
+            - generic [ref=e388]:
+              - img [ref=e390]
+              - generic [ref=e393]:
+                - paragraph [ref=e394]: Campaigns
+                - paragraph [ref=e395]: Manage your campaigns
+          - link "Accounts Connect social accounts" [ref=e396] [cursor=pointer]:
+            - /url: /accounts
+            - generic [ref=e398]:
+              - img [ref=e400]
+              - generic [ref=e406]:
+                - paragraph [ref=e407]: Accounts
+                - paragraph [ref=e408]: Connect social accounts
+  - generic [ref=e409]: "15000"
+```

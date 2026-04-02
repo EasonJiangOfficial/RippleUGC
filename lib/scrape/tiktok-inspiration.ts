@@ -13,6 +13,7 @@ export interface InspirationVideoData {
   platformVideoId: string;
   caption: string | null;
   thumbnailUrl: string | null;
+  mediaUrl?: string | null;
   postUrl: string;
   viewCount: number;
   likeCount: number;

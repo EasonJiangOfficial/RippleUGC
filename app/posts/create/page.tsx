@@ -175,6 +175,7 @@ export default function CreatePostPage() {
   const [showConfetti, setShowConfetti] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  const [videoThumbUrl, setVideoThumbUrl] = useState<string | null>(null);
 
   // ─── Planner slideout state ──────────────────────────────────────────────
   const [slideoutOpen, setSlideoutOpen] = useState(false);
@@ -184,8 +185,7 @@ export default function CreatePostPage() {
   const [slideoutSlotIndex, setSlideoutSlotIndex] = useState<number>(0);
   const [plannerKey, setPlannerKey] = useState(0);
 
-  // ─── Posts data for performance graph ─────────────────────────────────────
-  const [allPosts, setAllPosts] = useState<any[]>([]);
+  // (Performance graph fetches its own data via /api/posts/graph-data)
 
   // ─── Batch upload modal state ────────────────────────────────────────────
   const [batchModalOpen, setBatchModalOpen] = useState(false);
@@ -353,34 +353,48 @@ export default function CreatePostPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inTutorialMode]);
 
-  // ─── Fetch posts for performance graph ──────────────────────────────────
-
-  useEffect(() => {
-    function fetchPosts() {
-      fetch("/api/posts")
-        .then((res) => {
-          if (!res.ok) return;
-          return res.json();
-        })
-        .then((data) => { if (Array.isArray(data)) setAllPosts(data); })
-        .catch(() => {});
-    }
-    fetchPosts();
-    const handleFocus = () => fetchPosts();
-    window.addEventListener("focus", handleFocus);
-    return () => window.removeEventListener("focus", handleFocus);
-  }, [plannerKey]);
-
   // ─── Video preview URL ────────────────────────────────────────────────────
 
   useEffect(() => {
-    if (file) {
-      const url = URL.createObjectURL(file);
-      setVideoPreviewUrl(url);
-      return () => URL.revokeObjectURL(url);
-    } else {
+    if (!file) {
       setVideoPreviewUrl(null);
+      setVideoThumbUrl(null);
+      return;
     }
+    const url = URL.createObjectURL(file);
+    setVideoPreviewUrl(url);
+    setVideoThumbUrl(null);
+
+    // Generate a thumbnail frame for fallback (handles HEVC/MOV that Chrome can't play)
+    const vid = document.createElement("video");
+    vid.preload = "auto";
+    vid.muted = true;
+    vid.playsInline = true;
+    vid.src = url;
+
+    const handleLoaded = () => {
+      vid.currentTime = 0.1;
+    };
+    const handleSeeked = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = vid.videoWidth;
+        canvas.height = vid.videoHeight;
+        canvas.getContext("2d")?.drawImage(vid, 0, 0);
+        setVideoThumbUrl(canvas.toDataURL("image/jpeg", 0.8));
+      } catch {
+        // Canvas capture failed — no thumbnail
+      }
+    };
+    vid.addEventListener("loadeddata", handleLoaded);
+    vid.addEventListener("seeked", handleSeeked);
+
+    return () => {
+      vid.removeEventListener("loadeddata", handleLoaded);
+      vid.removeEventListener("seeked", handleSeeked);
+      vid.src = "";
+      URL.revokeObjectURL(url);
+    };
   }, [file]);
 
   // ─── Handlers ──────────────────────────────────────────────────────────────
@@ -662,17 +676,41 @@ export default function CreatePostPage() {
   return (
     <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Header */}
-      <div>
-        <h1 className="text-3xl font-bold text-black dark:text-white">
-          Post Planner
-        </h1>
-        <p className="mt-2 text-themed-muted">
-          Plan your content calendar and schedule videos across platforms.
-        </p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold text-black dark:text-white">
+            Post Planner
+          </h1>
+          <p className="mt-2 text-themed-muted">
+            Plan your content calendar and schedule videos across platforms.
+          </p>
+        </div>
+
+        {/* Daily upload counter */}
+        {uploadLimit && (
+          <div className="shrink-0 flex items-center gap-4 bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-5 py-2">
+            <span className="text-xs text-themed-muted whitespace-nowrap">Videos today</span>
+            <div className="w-32 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  uploadLimit.today >= uploadLimit.limit
+                    ? "bg-red-500"
+                    : uploadLimit.today >= uploadLimit.limit * 0.8
+                      ? "bg-amber-500"
+                      : "bg-blue-500"
+                }`}
+                style={{ width: `${Math.min(100, (uploadLimit.today / uploadLimit.limit) * 100)}%` }}
+              />
+            </div>
+            <span className={`text-xs font-semibold tabular-nums ${uploadLimit.today >= uploadLimit.limit ? "text-red-500" : "text-themed"}`}>
+              {uploadLimit.today}/{uploadLimit.limit}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* ─── Performance Graph ─────────────────────────────────────────── */}
-      <PerformanceGraph posts={allPosts} />
+      <PerformanceGraph />
 
       {/* ─── Post Planner (Notion-like blocks) ──────────────────────────── */}
       <div data-tutorial="post-planner">
@@ -806,35 +844,6 @@ export default function CreatePostPage() {
               Video Asset
             </h2>
 
-            {/* Daily upload counter */}
-            {uploadLimit && (
-              <div className="mb-4">
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-xs text-themed-muted">
-                    Uploads today
-                  </span>
-                  <span className={`text-xs font-semibold ${uploadLimit.today >= uploadLimit.limit ? "text-red-500" : "text-themed-muted"}`}>
-                    {uploadLimit.today}/{uploadLimit.limit}
-                  </span>
-                </div>
-                <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      uploadLimit.today >= uploadLimit.limit
-                        ? "bg-red-500"
-                        : uploadLimit.today >= uploadLimit.limit * 0.8
-                          ? "bg-amber-500"
-                          : "bg-gradient-to-r from-blue-600 to-cyan-500"
-                    }`}
-                    style={{ width: `${Math.min(100, (uploadLimit.today / uploadLimit.limit) * 100)}%` }}
-                  />
-                </div>
-                {uploadLimit.today >= uploadLimit.limit && (
-                  <p className="text-xs text-red-500 mt-1.5">Daily upload limit reached. Try again tomorrow.</p>
-                )}
-              </div>
-            )}
-
             {/* Upload mode toggle */}
             <div className="flex gap-2 mb-4">
               <button
@@ -913,13 +922,17 @@ export default function CreatePostPage() {
                   <div className="space-y-4">
                     {/* Video preview */}
                     {videoPreviewUrl && (
-                      <div className="relative rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[300px] mx-auto">
+                      <div className="rounded-xl bg-black mx-auto overflow-hidden" style={{ maxWidth: 220 }}>
                         <video
-                          src={videoPreviewUrl}
-                          className="w-full h-full object-contain"
+                          key={videoPreviewUrl}
+                          className="w-full rounded-xl"
                           controls
-                          muted
-                        />
+                          playsInline
+                          preload="auto"
+                          {...(videoThumbUrl ? { poster: videoThumbUrl } : {})}
+                        >
+                          <source src={videoPreviewUrl} type={file?.type || "video/mp4"} />
+                        </video>
                       </div>
                     )}
 

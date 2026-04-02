@@ -66,6 +66,7 @@ interface PostLog {
 interface PostData {
   readonly id: string;
   readonly description: string | null;
+  readonly script: string | null;
   readonly hashtags: string | null;
   readonly firstComment: string | null;
   readonly status: string;
@@ -463,13 +464,14 @@ export default function PostDetailPage() {
 
         {/* Post info */}
         <div className="md:col-span-2 space-y-4">
-          {/* Description */}
+          {/* Caption & Script */}
           <GlassCard className="!p-5">
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex-1">
+                  <p className="text-xs font-medium text-themed-muted uppercase tracking-wider mb-1.5">Caption</p>
                   <p className="text-themed leading-relaxed">
-                    {post.description || <span className="text-themed-dim italic">No description</span>}
+                    {post.description || <span className="text-themed-dim italic">No caption</span>}
                   </p>
                   {post.hashtags && (
                     <p className="mt-2 text-sm text-blue-500">{post.hashtags}</p>
@@ -478,6 +480,12 @@ export default function PostDetailPage() {
                     <div className="mt-3 p-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
                       <p className="text-xs text-themed-dim mb-1">First Comment</p>
                       <p className="text-sm text-themed-muted">{post.firstComment}</p>
+                    </div>
+                  )}
+                  {post.script && (
+                    <div className="mt-3 p-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
+                      <p className="text-xs font-medium text-themed-muted uppercase tracking-wider mb-1.5">Script</p>
+                      <p className="text-sm text-themed leading-relaxed whitespace-pre-wrap">{post.script}</p>
                     </div>
                   )}
                 </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { VideoLinks } from "@/components/ui/VideoLinks";
@@ -8,7 +9,6 @@ import {
   Eye,
   TrendingUp,
   CheckCircle2,
-  Instagram,
 } from "lucide-react";
 
 const TikTokIcon = ({ className }: { className?: string }) => (
@@ -29,6 +29,40 @@ function fmtViews(n: number) {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return n.toLocaleString();
+}
+
+/** Fetches a signed thumbnail URL once and renders as <img> */
+function VideoThumbnail({ videoId }: { videoId: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/videos/${videoId}/thumb`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.url) setSrc(data.url);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [videoId]);
+
+  if (!src) {
+    return (
+      <div className="w-full h-full flex items-center justify-center">
+        <div className="w-4 h-4 rounded-full border-2 border-blue-500/30 border-t-blue-500 animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <video
+      src={`${src}#t=0.1`}
+      className="w-full h-full object-cover"
+      muted
+      playsInline
+      preload="metadata"
+    />
+  );
 }
 
 export interface PostCardTarget {
@@ -64,13 +98,7 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
       {/* Video thumbnail */}
       {video?.id ? (
         <div className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-white/5">
-          <video
-            src={`/api/videos/${video.id}/stream#t=0.1`}
-            className="w-full h-full object-cover"
-            muted
-            playsInline
-            preload="metadata"
-          />
+          <VideoThumbnail videoId={video.id} />
         </div>
       ) : (
         <div className="shrink-0 w-16 h-28 rounded-lg bg-black/5 dark:bg-white/5 border border-themed flex items-center justify-center">

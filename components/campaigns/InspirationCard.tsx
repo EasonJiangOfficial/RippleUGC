@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Instagram,
   Eye,
@@ -12,9 +13,9 @@ import {
   Copy,
   Check,
   Loader2,
-  ChevronDown,
-  ChevronUp,
+  X,
 } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
 import { useToast } from "@/lib/toast-context";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -46,7 +47,6 @@ interface InspirationCardProps {
   postedAt: string;
   caption: string | null;
   postUrl: string;
-  /** Pre-loaded transcript from the server (cached in DB) */
   cachedTranscript?: string | null;
 }
 
@@ -64,8 +64,10 @@ export function InspirationCard({
 }: InspirationCardProps) {
   const toast = useToast();
 
+  // Detail slideout state
+  const [detailOpen, setDetailOpen] = useState(false);
+
   // Transcript state
-  const [expanded, setExpanded] = useState(false);
   const [transcript, setTranscript] = useState<string | null>(
     cachedTranscript ?? null,
   );
@@ -75,23 +77,15 @@ export function InspirationCard({
   const handleGetTranscript = async (e: React.MouseEvent) => {
     e.stopPropagation();
 
-    // If we already have the transcript, just toggle visibility
-    if (transcript) {
-      setExpanded((prev) => !prev);
-      return;
-    }
+    if (transcript) return; // already have it
 
-    setExpanded(true);
     setTranscribing(true);
 
     try {
       const res = await fetch("/api/transcribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          videoUrl: postUrl,
-          videoId: id,
-        }),
+        body: JSON.stringify({ videoId: id }),
       });
 
       const data = await res.json();
@@ -100,7 +94,6 @@ export function InspirationCard({
         toast.error(
           `Failed to get transcript: ${data.error ?? "Unknown error"}`,
         );
-        setExpanded(false);
         return;
       }
 
@@ -108,7 +101,6 @@ export function InspirationCard({
       toast.success("Transcript retrieved successfully");
     } catch {
       toast.error("Failed to get transcript: Network error");
-      setExpanded(false);
     } finally {
       setTranscribing(false);
     }
@@ -128,174 +120,303 @@ export function InspirationCard({
     }
   };
 
-  return (
-    <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-black/8 dark:border-white/8 hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors group">
-      {/* Main card row */}
-      <div className="flex gap-4 p-4">
-        {/* Thumbnail with play button overlay */}
-        <a
-          href={postUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-white/5 relative"
-        >
-          {thumbnailUrl ? (
-            <img
-              src={thumbnailUrl}
-              alt={caption ?? "Video thumbnail"}
-              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center bg-black/5 dark:bg-white/5 border border-themed">
-              <Eye className="w-5 h-5 text-blue-500/70" />
-            </div>
-          )}
-          <div className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity">
-            <div className="w-8 h-8 rounded-full bg-white/90 flex items-center justify-center shadow-lg">
-              <Play
-                className="w-4 h-4 text-gray-900 ml-0.5"
-                fill="currentColor"
-              />
-            </div>
-          </div>
-        </a>
+  const PlatformIcon =
+    platform === "INSTAGRAM" ? (
+      <Instagram className="w-3.5 h-3.5 text-blue-400" />
+    ) : (
+      <TikTokIcon className="w-3 h-3 text-themed-muted" />
+    );
 
-        {/* Content */}
-        <div className="flex-1 min-w-0">
-          {/* Caption + external link */}
-          <div className="flex items-start justify-between gap-2 mb-2">
-            <p className="text-themed text-sm leading-relaxed line-clamp-2">
+  return (
+    <>
+      {/* ── Compact Card ──────────────────────────────────────────── */}
+      <div
+        onClick={() => setDetailOpen(true)}
+        className="rounded-xl bg-black/5 dark:bg-white/5 border border-black/8 dark:border-white/8 hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors group cursor-pointer"
+      >
+        <div className="flex gap-4 p-4">
+          {/* Thumbnail — clicking opens the platform link */}
+          <a
+            href={postUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-white/5 relative"
+          >
+            {thumbnailUrl ? (
+              <img
+                src={thumbnailUrl}
+                alt={caption ?? "Video thumbnail"}
+                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center bg-black/5 dark:bg-white/5 border border-themed">
+                <Eye className="w-5 h-5 text-blue-500/70" />
+              </div>
+            )}
+            <div className="absolute inset-0 flex items-center justify-center bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity">
+              <div className="w-8 h-8 rounded-full bg-white/90 flex items-center justify-center shadow-lg">
+                <Play
+                  className="w-4 h-4 text-gray-900 ml-0.5"
+                  fill="currentColor"
+                />
+              </div>
+            </div>
+          </a>
+
+          {/* Content preview */}
+          <div className="flex-1 min-w-0">
+            <p className="text-themed text-sm leading-relaxed line-clamp-2 mb-2">
               {caption || (
                 <span className="text-themed-dim italic">No caption</span>
               )}
             </p>
-            <a
-              href={postUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="shrink-0 mt-0.5"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <ExternalLink className="w-3.5 h-3.5 text-themed-dim opacity-0 group-hover:opacity-100 transition-opacity hover:text-blue-400" />
-            </a>
-          </div>
 
-          {/* Platform + date */}
-          <div className="flex items-center gap-3 mb-2 flex-wrap">
-            <div className="flex items-center gap-1 text-xs text-themed-muted">
-              {platform === "INSTAGRAM" ? (
-                <Instagram className="w-3.5 h-3.5 text-blue-400" />
-              ) : (
-                <TikTokIcon className="w-3 h-3 text-themed-muted" />
-              )}
-              <span>
-                {platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
+            <div className="flex items-center gap-3 mb-2 flex-wrap">
+              <div className="flex items-center gap-1 text-xs text-themed-muted">
+                {PlatformIcon}
+                <span>
+                  {platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
+                </span>
+              </div>
+              <span className="text-[10px] text-themed-dim">
+                {dayjs(postedAt).fromNow()}
               </span>
             </div>
-            <span className="text-[10px] text-themed-dim">
-              {dayjs(postedAt).fromNow()}
-            </span>
-          </div>
 
-          {/* Metrics */}
-          <div className="flex items-center gap-3 text-xs text-themed-muted">
-            {viewCount > 0 && (
+            <div className="flex items-center gap-3 text-xs text-themed-muted">
+              {viewCount > 0 && (
+                <span className="flex items-center gap-1">
+                  <Eye className="w-3 h-3" />
+                  {fmtCount(viewCount)}
+                </span>
+              )}
               <span className="flex items-center gap-1">
-                <Eye className="w-3 h-3" />
-                {fmtCount(viewCount)}
+                <Heart className="w-3 h-3" />
+                {fmtCount(likeCount)}
               </span>
-            )}
-            <span className="flex items-center gap-1">
-              <Heart className="w-3 h-3" />
-              {fmtCount(likeCount)}
-            </span>
-            <span className="flex items-center gap-1">
-              <MessageCircle className="w-3 h-3" />
-              {fmtCount(commentCount)}
-            </span>
+              <span className="flex items-center gap-1">
+                <MessageCircle className="w-3 h-3" />
+                {fmtCount(commentCount)}
+              </span>
+            </div>
           </div>
-
-          {/* Get Transcript button */}
-          <button
-            onClick={handleGetTranscript}
-            disabled={transcribing}
-            className="mt-2 flex items-center gap-1.5 text-xs font-medium text-blue-500 hover:text-blue-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            {transcribing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <FileText className="w-3.5 h-3.5" />
-            )}
-            {transcript
-              ? expanded
-                ? "Hide Transcript"
-                : "Show Transcript"
-              : "Get Transcript"}
-            {transcript &&
-              (expanded ? (
-                <ChevronUp className="w-3 h-3" />
-              ) : (
-                <ChevronDown className="w-3 h-3" />
-              ))}
-          </button>
         </div>
       </div>
 
-      {/* Transcript progress bar (during loading) */}
-      {transcribing && (
-        <div className="px-4 pb-3">
-          <div className="w-full h-1.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
-            <div className="h-full bg-blue-500 rounded-full animate-[transcribe-progress_2s_ease-in-out_infinite]" />
-          </div>
-          <p className="text-[10px] text-themed-dim mt-1.5">
-            Transcribing audio... This may take a moment.
-          </p>
-          <style jsx>{`
-            @keyframes transcribe-progress {
-              0% {
-                width: 0%;
-              }
-              50% {
-                width: 70%;
-              }
-              100% {
-                width: 100%;
-              }
-            }
-          `}</style>
-        </div>
-      )}
+      {/* ── Detail Slideout (portalled to body to escape stacking contexts) ── */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {detailOpen && (
+              <>
+                {/* Backdrop */}
+                <motion.div
+                  className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setDetailOpen(false)}
+            />
 
-      {/* Transcript content */}
-      {expanded && transcript && !transcribing && (
-        <div className="px-4 pb-4 border-t border-black/5 dark:border-white/5">
-          <div className="flex items-center justify-between mt-3 mb-2">
-            <span className="text-xs font-medium text-themed-muted uppercase tracking-wider">
-              Transcript
-            </span>
-            <button
-              onClick={handleCopy}
-              className="flex items-center gap-1 text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors"
+            {/* Panel */}
+            <motion.div
+              className="fixed inset-y-0 right-0 z-[100] w-full max-w-md flex flex-col bg-white/95 dark:bg-[#09090b]/95 backdrop-blur-xl border-l border-themed"
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", damping: 30, stiffness: 300 }}
             >
-              {copied ? (
-                <>
-                  <Check className="w-3.5 h-3.5" />
-                  Copied
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  Copy
-                </>
-              )}
-            </button>
-          </div>
-          <div className="max-h-48 overflow-y-auto rounded-lg bg-black/5 dark:bg-white/5 p-3 text-xs text-themed leading-relaxed whitespace-pre-wrap">
-            {transcript}
-          </div>
-        </div>
-      )}
-    </div>
+              {/* Header */}
+              <div className="flex items-center justify-between px-6 py-4 border-b border-themed shrink-0">
+                <h2 className="text-lg font-semibold text-themed">
+                  Video Details
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setDetailOpen(false)}
+                  className="p-2 rounded-lg bg-black/5 dark:bg-white/5 text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Scrollable body */}
+              <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
+                {/* Large Thumbnail — links to platform */}
+                <a
+                  href={postUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block relative w-full aspect-[9/16] max-h-[400px] rounded-xl overflow-hidden bg-black/10 dark:bg-white/5 group/thumb"
+                >
+                  {thumbnailUrl ? (
+                    <img
+                      src={thumbnailUrl}
+                      alt={caption ?? "Video thumbnail"}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center">
+                      <Eye className="w-10 h-10 text-blue-500/50" />
+                    </div>
+                  )}
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover/thumb:opacity-100 transition-opacity">
+                    <div className="w-14 h-14 rounded-full bg-white/90 flex items-center justify-center shadow-xl">
+                      <Play
+                        className="w-7 h-7 text-gray-900 ml-1"
+                        fill="currentColor"
+                      />
+                    </div>
+                  </div>
+                  <div className="absolute bottom-3 left-3 flex items-center gap-1.5 bg-black/60 backdrop-blur-sm text-white text-xs px-2.5 py-1 rounded-full">
+                    <ExternalLink className="w-3 h-3" />
+                    Open in {platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
+                  </div>
+                </a>
+
+                {/* Platform & Date */}
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-1.5 text-sm text-themed-muted">
+                    {PlatformIcon}
+                    <span>
+                      {platform === "INSTAGRAM" ? "Instagram" : "TikTok"}
+                    </span>
+                  </div>
+                  <span className="text-xs text-themed-dim">
+                    {dayjs(postedAt).format("MMM D, YYYY")} &middot;{" "}
+                    {dayjs(postedAt).fromNow()}
+                  </span>
+                </div>
+
+                {/* Metrics */}
+                <div className="grid grid-cols-3 gap-3">
+                  {viewCount > 0 && (
+                    <div className="flex flex-col items-center gap-1 bg-black/5 dark:bg-white/5 rounded-xl p-3">
+                      <Eye className="w-5 h-5 text-blue-400" />
+                      <span className="text-lg font-semibold text-themed">
+                        {fmtCount(viewCount)}
+                      </span>
+                      <span className="text-[10px] text-themed-dim uppercase tracking-wider">
+                        Views
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex flex-col items-center gap-1 bg-black/5 dark:bg-white/5 rounded-xl p-3">
+                    <Heart className="w-5 h-5 text-red-400" />
+                    <span className="text-lg font-semibold text-themed">
+                      {fmtCount(likeCount)}
+                    </span>
+                    <span className="text-[10px] text-themed-dim uppercase tracking-wider">
+                      Likes
+                    </span>
+                  </div>
+                  <div className="flex flex-col items-center gap-1 bg-black/5 dark:bg-white/5 rounded-xl p-3">
+                    <MessageCircle className="w-5 h-5 text-blue-400" />
+                    <span className="text-lg font-semibold text-themed">
+                      {fmtCount(commentCount)}
+                    </span>
+                    <span className="text-[10px] text-themed-dim uppercase tracking-wider">
+                      Comments
+                    </span>
+                  </div>
+                </div>
+
+                {/* Caption */}
+                {caption && (
+                  <div>
+                    <h4 className="text-xs font-medium text-themed-muted uppercase tracking-wider mb-2">
+                      Caption
+                    </h4>
+                    <p className="text-sm text-themed leading-relaxed">
+                      {caption}
+                    </p>
+                  </div>
+                )}
+
+                {/* Transcript section */}
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <h4 className="text-xs font-medium text-themed-muted uppercase tracking-wider">
+                      Transcript
+                    </h4>
+                    {transcript && (
+                      <button
+                        onClick={handleCopy}
+                        className="flex items-center gap-1 text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors"
+                      >
+                        {copied ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            Copy
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  {transcript ? (
+                    <div className="rounded-xl bg-black/5 dark:bg-white/5 p-4 text-sm text-themed leading-relaxed whitespace-pre-wrap max-h-64 overflow-y-auto">
+                      {transcript}
+                    </div>
+                  ) : (
+                    <button
+                      onClick={handleGetTranscript}
+                      disabled={transcribing}
+                      className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white px-4 py-3 rounded-xl text-sm font-medium transition-colors"
+                    >
+                      {transcribing ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          Transcribing...
+                        </>
+                      ) : (
+                        <>
+                          <FileText className="w-4 h-4" />
+                          Get Transcript
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {/* Transcribing progress */}
+                  {transcribing && (
+                    <div className="mt-3">
+                      <div className="w-full h-1.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                        <div className="h-full bg-blue-500 rounded-full animate-[transcribe-progress_2s_ease-in-out_infinite]" />
+                      </div>
+                      <p className="text-[10px] text-themed-dim mt-1.5">
+                        Transcribing audio... This may take a moment.
+                      </p>
+                      <style jsx>{`
+                        @keyframes transcribe-progress {
+                          0% {
+                            width: 0%;
+                          }
+                          50% {
+                            width: 70%;
+                          }
+                          100% {
+                            width: 100%;
+                          }
+                        }
+                      `}</style>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          </>
+        )}
+          </AnimatePresence>,
+          document.body,
+        )}
+    </>
   );
 }

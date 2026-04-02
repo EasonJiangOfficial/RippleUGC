@@ -40,6 +40,8 @@ export async function GET(req: NextRequest) {
     response_type: "code",
     redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/tiktok/callback`,
     state,
+    // Always show the authorization page so users can pick which account to connect
+    disable_auto_auth: "1",
   });
 
   return NextResponse.redirect(`${TIKTOK_AUTH_URL}?${params.toString()}`);

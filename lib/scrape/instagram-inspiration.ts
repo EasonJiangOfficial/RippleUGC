@@ -14,6 +14,7 @@ export interface InspirationVideoData {
   platformVideoId: string;
   caption: string | null;
   thumbnailUrl: string | null;
+  mediaUrl?: string | null;
   postUrl: string;
   viewCount: number;
   likeCount: number;
@@ -102,6 +103,10 @@ export async function scrapeInstagramViaRapidApi(
         media.image_versions2?.candidates?.[0]?.url ??
         media.thumbnail_url ??
         null,
+      mediaUrl:
+        media.video_versions?.[0]?.url ??
+        media.video_url ??
+        null,
       postUrl: media.code
         ? `https://www.instagram.com/reel/${media.code}/`
         : `https://www.instagram.com/reel/${media.pk ?? media.id}/`,
@@ -173,6 +178,7 @@ export async function scrapeInstagramInspiration(
           platformVideoId: String(item.id),
           caption: item.caption ?? null,
           thumbnailUrl: item.thumbnail_url ?? item.media_url ?? null,
+          mediaUrl: item.media_url ?? null,
           postUrl:
             item.permalink ?? `https://www.instagram.com/p/${item.id}/`,
           viewCount: 0, // business_discovery doesn't return view counts for others' posts

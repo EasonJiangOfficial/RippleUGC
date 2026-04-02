@@ -73,8 +73,16 @@ interface Post {
   targets: { connectedAccount: { platform: string } }[];
 }
 
+interface GraphEntry {
+  date: string;
+  status: string;
+  views: number;
+  source: "scheduled" | "synced";
+  platforms?: string[];
+}
+
 // Build chart data from posts
-function buildChartData(posts: Post[], range: TimeRange, platform: ChartPlatform) {
+function buildChartData(entries: GraphEntry[], range: TimeRange, platform: ChartPlatform) {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
   const now = dayjs();
 
@@ -82,21 +90,19 @@ function buildChartData(posts: Post[], range: TimeRange, platform: ChartPlatform
 
   for (let i = days - 1; i >= 0; i--) {
     const day = now.subtract(i, "day");
-    const label = days <= 30 ? day.format("MMM D") : day.format("MMM D");
+    const label = day.format("MMM D");
 
     let instagram = 0;
     let tiktok = 0;
 
-    for (const post of posts) {
-      if (!["PUBLISHED", "SCHEDULED"].includes(post.status)) continue;
-      const postDay = dayjs(post.scheduledAt);
-      if (!postDay.isSame(day, "day")) continue;
+    for (const entry of entries) {
+      if (!dayjs(entry.date).isSame(day, "day")) continue;
 
-      for (const t of post.targets) {
-        const p = t.connectedAccount.platform.toLowerCase();
-        if (p === "instagram") instagram++;
-        else if (p === "tiktok") tiktok++;
-      }
+      const platforms = entry.platforms ?? [];
+      if (platforms.includes("instagram")) instagram++;
+      if (platforms.includes("tiktok")) tiktok++;
+      // If no platform info (old scheduled posts), count as 1
+      if (platforms.length === 0) instagram++;
     }
 
     if (platform === "instagram") tiktok = 0;
@@ -171,7 +177,7 @@ function CampaignCard({
               {campaign.brand && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-500 dark:text-blue-300 border border-blue-500/20">
                   {campaign.brand.brandLogo && (
-                    <img src={campaign.brand.brandLogo} alt="" className="w-3 h-3 rounded-full" />
+                    <img src={campaign.brand.brandLogo} alt={`${campaign.brand.brandName ?? "Brand"} logo`} className="w-3 h-3 rounded-full" />
                   )}
                   {campaign.brand.brandName ?? "Brand"}
                 </span>
@@ -226,6 +232,7 @@ export default function CampaignsPage() {
   const toast = useToast();
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
+  const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [showJoinBrand, setShowJoinBrand] = useState(false);
@@ -251,10 +258,12 @@ export default function CampaignsPage() {
     Promise.all([
       fetch("/api/campaigns").then((r) => r.json()),
       fetch("/api/posts").then((r) => r.json()),
+      fetch("/api/posts/graph-data").then((r) => r.json()),
     ])
-      .then(([c, p]) => {
+      .then(([c, p, g]) => {
         if (Array.isArray(c)) setCampaigns(c);
         if (Array.isArray(p)) setPosts(p);
+        if (Array.isArray(g)) setGraphEntries(g);
       })
       .catch(() => {
         toast.error("Failed to load campaigns");
@@ -263,19 +272,19 @@ export default function CampaignsPage() {
   }, []);
 
   const chartData = useMemo(
-    () => buildChartData(posts, timeRange, chartPlatform),
-    [posts, timeRange, chartPlatform]
+    () => buildChartData(graphEntries, timeRange, chartPlatform),
+    [graphEntries, timeRange, chartPlatform]
   );
 
-  // Summary stats
-  const totalPublished = posts.filter((p) => p.status === "PUBLISHED").length;
-  const totalScheduled = posts.filter((p) => p.status === "SCHEDULED").length;
-  const totalVideos = posts.length;
-  const igPosts = posts.filter((p) =>
-    p.targets.some((t) => t.connectedAccount.platform.toLowerCase() === "instagram")
+  // Summary stats from unified graph data
+  const totalPublished = graphEntries.filter((e) => e.status === "PUBLISHED").length;
+  const totalScheduled = graphEntries.filter((e) => e.status === "SCHEDULED").length;
+  const totalVideos = graphEntries.length;
+  const igPosts = graphEntries.filter((e) =>
+    (e.platforms ?? []).includes("instagram")
   ).length;
-  const ttPosts = posts.filter((p) =>
-    p.targets.some((t) => t.connectedAccount.platform.toLowerCase() === "tiktok")
+  const ttPosts = graphEntries.filter((e) =>
+    (e.platforms ?? []).includes("tiktok")
   ).length;
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -381,20 +390,18 @@ export default function CampaignsPage() {
       </div>
 
       {/* Campaign count bar */}
-      <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/20">
-          <span className={`text-xs font-semibold ${campaigns.length >= 5 ? "text-red-500" : "text-blue-600 dark:text-blue-400"}`}>
-            {campaigns.length}/5 campaigns
-          </span>
-        </div>
-        <div className="flex-1 max-w-[200px] h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+      <div className="flex items-center gap-3 px-4 py-2 rounded-xl bg-blue-500/10 border border-blue-500/20 w-fit">
+        <span className={`text-xs font-semibold whitespace-nowrap ${campaigns.length >= 5 ? "text-red-500" : "text-blue-600 dark:text-blue-400"}`}>
+          {campaigns.length}/5 campaigns
+        </span>
+        <div className="w-28 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
           <div
             className={`h-full rounded-full transition-all duration-300 ${
               campaigns.length >= 5
                 ? "bg-red-500"
                 : campaigns.length >= 4
                   ? "bg-amber-500"
-                  : "bg-gradient-to-r from-blue-600 to-cyan-500"
+                  : "bg-blue-500"
             }`}
             style={{ width: `${Math.min(100, (campaigns.length / 5) * 100)}%` }}
           />

@@ -1,21 +1,34 @@
 /**
- * Simple in-memory rate limiter for API routes.
- * Uses a sliding window approach with configurable max requests and window size.
+ * Redis-backed rate limiter using @upstash/ratelimit.
  *
- * For production at scale, replace with Redis-backed limiter.
+ * Uses a sliding window approach stored in Upstash Redis.
+ * Works correctly across serverless cold starts and multiple instances.
  */
+import { Ratelimit } from "@upstash/ratelimit";
+import { Redis } from "@upstash/redis";
 
-const requestCounts = new Map<string, { count: number; resetAt: number }>();
+const redis = new Redis({
+  url: process.env.UPSTASH_REDIS_REST_URL!,
+  token: process.env.UPSTASH_REDIS_REST_TOKEN!,
+});
 
-// Clean up stale entries every 5 minutes
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, value] of requestCounts) {
-    if (value.resetAt < now) {
-      requestCounts.delete(key);
-    }
+// Pre-configured limiters for common use cases
+const limiters = new Map<string, Ratelimit>();
+
+function getLimiter(maxRequests: number, windowSec: number): Ratelimit {
+  const key = `${maxRequests}:${windowSec}`;
+  let limiter = limiters.get(key);
+  if (!limiter) {
+    limiter = new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(maxRequests, `${windowSec} s`),
+      analytics: false,
+      prefix: "rl",
+    });
+    limiters.set(key, limiter);
   }
-}, 5 * 60 * 1000);
+  return limiter;
+}
 
 interface RateLimitOptions {
   /** Maximum number of requests allowed in the window */
@@ -34,37 +47,37 @@ interface RateLimitResult {
  * Check if a request should be rate-limited.
  * @param key Unique identifier (e.g., IP address, userId, or route+IP combo)
  */
-export function checkRateLimit(
+export async function checkRateLimit(
   key: string,
-  { maxRequests, windowSec }: RateLimitOptions
-): RateLimitResult {
-  const now = Date.now();
-  const entry = requestCounts.get(key);
-
-  if (!entry || entry.resetAt < now) {
-    // New window
-    requestCounts.set(key, { count: 1, resetAt: now + windowSec * 1000 });
-    return { allowed: true, remaining: maxRequests - 1, retryAfterSec: 0 };
+  { maxRequests, windowSec }: RateLimitOptions,
+): Promise<RateLimitResult> {
+  try {
+    const limiter = getLimiter(maxRequests, windowSec);
+    const result = await limiter.limit(key);
+    return {
+      allowed: result.success,
+      remaining: result.remaining,
+      retryAfterSec: result.success
+        ? 0
+        : Math.ceil((result.reset - Date.now()) / 1000),
+    };
+  } catch (err) {
+    // If Redis is down, allow the request (fail open) but log
+    console.error("[rate-limit] Redis error, failing open:", err);
+    return { allowed: true, remaining: maxRequests, retryAfterSec: 0 };
   }
-
-  if (entry.count >= maxRequests) {
-    const retryAfterSec = Math.ceil((entry.resetAt - now) / 1000);
-    return { allowed: false, remaining: 0, retryAfterSec };
-  }
-
-  entry.count += 1;
-  return {
-    allowed: true,
-    remaining: maxRequests - entry.count,
-    retryAfterSec: 0,
-  };
 }
 
 /**
- * Get the client IP from a NextRequest.
+ * Get the client IP from a request.
+ * Prefers x-real-ip (set by Vercel, cannot be spoofed by clients),
+ * falls back to first entry in x-forwarded-for.
  */
 export function getClientIp(req: Request): string {
+  // x-real-ip is set by the reverse proxy and can't be spoofed by end users
+  const realIp = req.headers.get("x-real-ip");
+  if (realIp) return realIp;
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) return forwarded.split(",")[0].trim();
-  return req.headers.get("x-real-ip") ?? "unknown";
+  return "unknown";
 }

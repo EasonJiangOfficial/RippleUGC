@@ -43,23 +43,24 @@ export async function refreshPublicCreator(
     let scrapedVideos;
 
     if (creator.platform === "INSTAGRAM") {
-      // Try Graph API first, fall back to RapidAPI on any failure
-      const auth = igAuth ?? (await findIgAuth());
-      if (auth) {
-        try {
+      // Prefer RapidAPI — returns view counts, video URLs, and richer data
+      // Fall back to Graph API if RapidAPI fails
+      try {
+        scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
+      } catch (rapidErr: any) {
+        console.warn(
+          `[PublicCreator Refresh] RapidAPI failed for @${creator.username}: ${rapidErr.message}, falling back to Graph API`
+        );
+        const auth = igAuth ?? (await findIgAuth());
+        if (auth) {
           scrapedVideos = await scrapeInstagramInspiration(
             creator.username,
             auth.accessToken,
             auth.platformUserId
           );
-        } catch (graphErr: any) {
-          console.warn(
-            `[PublicCreator Refresh] Graph API failed for @${creator.username}: ${graphErr.message}, falling back to RapidAPI`
-          );
-          scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
+        } else {
+          throw new Error(`RapidAPI failed and no IG auth available for Graph API fallback: ${rapidErr.message}`);
         }
-      } else {
-        scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
       }
     } else {
       // TikTok — public profile scraping, no auth needed
@@ -81,6 +82,7 @@ export async function refreshPublicCreator(
           platformVideoId: video.platformVideoId,
           caption: video.caption,
           thumbnailUrl: video.thumbnailUrl,
+          mediaUrl: video.mediaUrl ?? null,
           postUrl: video.postUrl,
           viewCount: video.viewCount,
           likeCount: video.likeCount,
@@ -90,6 +92,7 @@ export async function refreshPublicCreator(
         update: {
           caption: video.caption,
           thumbnailUrl: video.thumbnailUrl,
+          mediaUrl: video.mediaUrl ?? undefined,
           viewCount: video.viewCount,
           likeCount: video.likeCount,
           commentCount: video.commentCount,

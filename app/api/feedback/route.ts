@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
 
   // Rate limit: 3 per minute per IP
   const ip = getClientIp(req);
-  const rl = checkRateLimit(`feedback:${ip}`, { maxRequests: 3, windowSec: 60 });
+  const rl = await checkRateLimit(`feedback:${ip}`, { maxRequests: 3, windowSec: 60 });
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Too many reports. Please try again later." },

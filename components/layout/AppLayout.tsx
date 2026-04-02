@@ -14,7 +14,9 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const pathname = usePathname();
 
   const isAuthPage = pathname === "/login" || pathname === "/register" || pathname === "/forgot-password";
-  const isPublicPage = pathname === "/" || pathname === "/admin" || isAuthPage;
+  const isPreviewPage = pathname.startsWith("/preview");
+  const isLegalPage = pathname === "/privacy" || pathname === "/terms";
+  const isPublicPage = pathname === "/" || pathname === "/admin" || isAuthPage || isPreviewPage || isLegalPage;
   const isOnboarding = pathname === "/onboarding";
 
   useEffect(() => {

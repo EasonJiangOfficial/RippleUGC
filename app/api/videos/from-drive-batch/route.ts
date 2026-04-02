@@ -13,11 +13,12 @@ import { prisma } from "@/lib/prisma";
 import { postQueue } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
 const fileSchema = z.object({
-  driveFileId: z.string().min(1),
+  driveFileId: z.string().regex(/^[a-zA-Z0-9_-]{10,80}$/, "Invalid Drive file ID"),
   filename: z.string().min(1),
   description: z.string().max(2200).optional().default(""),
   hashtags: z.string().max(2200).optional(),
@@ -74,6 +75,11 @@ async function downloadFromDrive(fileId: string): Promise<{ buffer: Buffer; cont
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  const rl = await checkRateLimit(`drive-batch:${userId}`, { maxRequests: 5, windowSec: 3600 });
+  if (!rl.allowed) {
+    return NextResponse.json({ error: "Batch upload rate limit reached. Try again later." }, { status: 429 });
+  }
 
   const body = await req.json();
   const parsed = schema.safeParse(body);

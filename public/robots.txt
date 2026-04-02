@@ -1,0 +1,13 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /campaigns
+Disallow: /posts
+Disallow: /calendar
+Disallow: /finances
+Disallow: /accounts
+Disallow: /settings
+Disallow: /onboarding
+Sitemap: https://rippleugc.com/sitemap.xml

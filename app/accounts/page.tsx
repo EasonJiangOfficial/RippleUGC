@@ -12,6 +12,7 @@ import dayjs from "dayjs";
 import { useToast } from "@/lib/toast-context";
 import relativeTime from "dayjs/plugin/relativeTime";
 import { LinkCookiesModal } from "@/components/engagement/LinkCookiesModal";
+import { openOAuthPopup } from "@/lib/oauth-popup";
 
 dayjs.extend(relativeTime);
 
@@ -68,6 +69,19 @@ export default function AccountsPage() {
       window.history.replaceState({}, "", "/accounts");
     }
   }, [searchParams]);
+
+  // Listen for OAuth popup completion
+  useEffect(() => {
+    const handler = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return;
+      if (e.data?.type === "oauth_complete" && e.data?.success) {
+        fetchAccounts();
+        toast.success(`${e.data.platform === "instagram" ? "Instagram" : "TikTok"} account connected!`);
+      }
+    };
+    window.addEventListener("message", handler);
+    return () => window.removeEventListener("message", handler);
+  }, []);
 
   const fetchAccounts = async () => {
     try {
@@ -179,7 +193,7 @@ export default function AccountsPage() {
             data-tutorial="connect-instagram"
             variant="ghost"
             className="bg-gradient-to-tr from-blue-500/20 to-orange-400/20 hover:from-blue-500/30 hover:to-orange-400/30 border border-themed"
-            onClick={() => (window.location.href = "/api/oauth/instagram")}
+            onClick={() => (openOAuthPopup("/api/oauth/instagram"))}
           >
             <Instagram className="mr-2 h-4 w-4" />
             Connect Instagram
@@ -188,7 +202,7 @@ export default function AccountsPage() {
             data-tutorial="connect-tiktok"
             variant="ghost"
             className="bg-black/40 hover:bg-black/60 border border-themed"
-            onClick={() => (window.location.href = "/api/oauth/tiktok")}
+            onClick={() => (openOAuthPopup("/api/oauth/tiktok"))}
           >
             <svg className="mr-2 h-4 w-4 fill-current" viewBox="0 0 448 512" xmlns="http://www.w3.org/2000/svg">
                <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z"/>
@@ -339,7 +353,7 @@ export default function AccountsPage() {
                     <Button
                       size="sm"
                       className="h-8 px-3"
-                      onClick={() => (window.location.href = `/api/oauth/${account.platform.toLowerCase()}`)}
+                      onClick={() => (openOAuthPopup(`/api/oauth/${account.platform.toLowerCase()}`))}
                     >
                       <RefreshCw className="w-4 h-4 mr-1.5" />
                       Reconnect

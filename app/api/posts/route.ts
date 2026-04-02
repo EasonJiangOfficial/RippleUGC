@@ -16,6 +16,7 @@ import dayjs from "dayjs";
 const createSchema = z.object({
   videoId: z.string().min(1),
   description: z.string().min(1).max(2200),
+  script: z.string().max(5000).optional(),
   scheduledAt: z.string().datetime(), // ISO 8601
   accountIds: z.array(z.string()).min(1, "Select at least one account"),
   campaignId: z.string().optional(),
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment } = parsed.data;
   const scheduledDate = new Date(scheduledAt);
 
   if (scheduledDate <= new Date()) {
@@ -109,6 +110,7 @@ export async function POST(req: NextRequest) {
       userId: userId!,
       videoId,
       description,
+      ...(script ? { script } : {}),
       scheduledAt: scheduledDate,
       status: initialStatus,
       ...(hashtags ? { hashtags } : {}),

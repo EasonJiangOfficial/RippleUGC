@@ -13,6 +13,7 @@ import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { MessagingIntegrations } from "@/components/campaigns/MessagingIntegrations";
 import { LinkCookiesModal } from "@/components/engagement/LinkCookiesModal";
 import { useToast } from "@/lib/toast-context";
+import { openOAuthPopup } from "@/lib/oauth-popup";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -141,21 +142,27 @@ function formatCount(n: number): string {
   return String(n);
 }
 
-function buildChartData(posts: Post[], range: TimeRange, platform: PlatformFilter) {
+interface GraphEntry {
+  date: string;
+  status: string;
+  views: number;
+  platforms: string[];
+  source: "scheduled" | "synced";
+}
+
+function buildChartData(entries: GraphEntry[], range: TimeRange, platform: PlatformFilter) {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
   const now = dayjs();
   return Array.from({ length: days }, (_, i) => {
     const day = now.subtract(days - 1 - i, "day");
     let instagram = 0;
     let tiktok = 0;
-    for (const post of posts) {
-      if (!["PUBLISHED", "SCHEDULED"].includes(post.status)) continue;
-      if (!dayjs(post.scheduledAt).isSame(day, "day")) continue;
-      for (const t of post.targets) {
-        const p = t.connectedAccount.platform.toLowerCase();
-        if (p === "instagram") instagram++;
-        else if (p === "tiktok") tiktok++;
-      }
+    for (const entry of entries) {
+      if (!dayjs(entry.date).isSame(day, "day")) continue;
+      const platforms = entry.platforms ?? [];
+      if (platforms.includes("instagram")) instagram++;
+      if (platforms.includes("tiktok")) tiktok++;
+      if (platforms.length === 0) instagram++;
     }
     if (platform === "instagram") tiktok = 0;
     if (platform === "tiktok") instagram = 0;
@@ -281,6 +288,7 @@ export default function CampaignDetailPage() {
   const [sort, setSort] = useState<SortOption>("recent");
   const [timeRange, setTimeRange] = useState<TimeRange>("30d");
   const [chartPlatform, setChartPlatform] = useState<PlatformFilter>("ALL");
+  const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [linkingAccountId, setLinkingAccountId] = useState<string | null>(null);
 
@@ -324,12 +332,26 @@ export default function CampaignDetailPage() {
     fetchCampaign();
   }, [id]);
 
+  // Listen for OAuth popup completion and refresh campaign data
+  useEffect(() => {
+    const handler = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return;
+      if (e.data?.type === "oauth_complete" && e.data?.success) {
+        fetchCampaign();
+        toast.success(`${e.data.platform === "instagram" ? "Instagram" : "TikTok"} account connected!`);
+      }
+    };
+    window.addEventListener("message", handler);
+    return () => window.removeEventListener("message", handler);
+  }, []);
+
   const fetchCampaign = async () => {
     try {
-      const [campaignRes, refreshRes, videosRes] = await Promise.all([
+      const [campaignRes, refreshRes, videosRes, graphRes] = await Promise.all([
         fetch(`/api/campaigns/${id}`),
         fetch(`/api/campaigns/${id}/refresh-views`),
         fetch(`/api/campaigns/${id}/videos`),
+        fetch(`/api/posts/graph-data?campaignId=${id}`),
       ]);
       if (campaignRes.ok) {
         const data = await campaignRes.json();
@@ -349,6 +371,10 @@ export default function CampaignDetailPage() {
       if (videosRes.ok) {
         const vd = await videosRes.json();
         setCampaignVideos(vd.videos ?? []);
+      }
+      if (graphRes.ok) {
+        const gd = await graphRes.json();
+        if (Array.isArray(gd)) setGraphEntries(gd);
       }
     } catch (err) {
       console.error(err);
@@ -618,7 +644,8 @@ export default function CampaignDetailPage() {
     return new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime();
   });
 
-  const chartData = hasPosts ? buildChartData(posts, timeRange, chartPlatform) : buildPlaceholderData();
+  const hasGraphData = graphEntries.length > 0;
+  const chartData = hasGraphData ? buildChartData(graphEntries, timeRange, chartPlatform) : (hasPosts ? buildChartData([], timeRange, chartPlatform) : buildPlaceholderData());
   const accentColor = campaign.color ?? "#2563eb";
 
   return (
@@ -774,7 +801,7 @@ export default function CampaignDetailPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-themed">Post Activity</h2>
-            {!hasPosts && <p className="text-xs text-themed-dim mt-0.5">Schedule posts to see real data</p>}
+            {!hasPosts && !hasGraphData && <p className="text-xs text-themed-dim mt-0.5">Schedule posts to see real data</p>}
           </div>
           <div className="flex gap-2">
             <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
@@ -793,7 +820,7 @@ export default function CampaignDetailPage() {
             </div>
           </div>
         </div>
-        <div className={`h-52 relative ${!hasPosts ? "opacity-25 pointer-events-none select-none" : ""}`}>
+        <div className={`h-52 relative ${!hasPosts && !hasGraphData ? "opacity-25 pointer-events-none select-none" : ""}`}>
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
               <defs>
@@ -809,12 +836,12 @@ export default function CampaignDetailPage() {
               <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
               <XAxis dataKey="date" tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13} />
               <YAxis allowDecimals={false} tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
-              {hasPosts && <Tooltip content={<CustomTooltip />} />}
+              {(hasPosts || hasGraphData) && <Tooltip content={<CustomTooltip />} />}
               {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="#3b82f6" strokeWidth={2} fill="url(#igGradD)" dot={false} />}
               {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="#3b82f6" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
             </AreaChart>
           </ResponsiveContainer>
-          {!hasPosts && (
+          {!hasPosts && !hasGraphData && (
             <div className="absolute inset-0 flex items-center justify-center">
               <div className="text-center">
                 <VideoIcon className="w-8 h-8 mx-auto mb-2 text-themed-muted" />
@@ -1077,7 +1104,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">Instagram</h3>
             </div>
-            <button onClick={() => (window.location.href = `/api/oauth/instagram?campaignId=${id}`)} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => (openOAuthPopup(`/api/oauth/instagram?campaignId=${id}`))} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -1085,7 +1112,7 @@ export default function CampaignDetailPage() {
           {instagramAccounts.length === 0 ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
-              <button onClick={() => (window.location.href = `/api/oauth/instagram?campaignId=${id}`)} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
+              <button onClick={() => (openOAuthPopup(`/api/oauth/instagram?campaignId=${id}`))} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -1101,7 +1128,7 @@ export default function CampaignDetailPage() {
                       </div>
                       {expired ? (
                         <button
-                          onClick={() => (window.location.href = `/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`)}
+                          onClick={() => (openOAuthPopup(`/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`))}
                           className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
                           title="Reconnect account"
                         >
@@ -1164,7 +1191,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">TikTok</h3>
             </div>
-            <button onClick={() => (window.location.href = `/api/oauth/tiktok?campaignId=${id}`)} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => (openOAuthPopup(`/api/oauth/tiktok?campaignId=${id}`))} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -1172,7 +1199,7 @@ export default function CampaignDetailPage() {
           {tiktokAccounts.length === 0 ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No TikTok accounts linked</p>
-              <button onClick={() => (window.location.href = `/api/oauth/tiktok?campaignId=${id}`)} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
+              <button onClick={() => (openOAuthPopup(`/api/oauth/tiktok?campaignId=${id}`))} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -1188,7 +1215,7 @@ export default function CampaignDetailPage() {
                       </div>
                       {expired ? (
                         <button
-                          onClick={() => (window.location.href = `/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`)}
+                          onClick={() => (openOAuthPopup(`/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`))}
                           className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
                           title="Reconnect account"
                         >

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import crypto from "crypto";
 
 const verifySchema = z.object({
@@ -15,8 +15,8 @@ export async function POST(req: NextRequest) {
     const parsed = verifySchema.safeParse(body);
 
     const rlEmail = parsed.success ? parsed.data.email : undefined;
-    const rlKey = `verify-email:${rlEmail || req.headers.get("x-forwarded-for") || "unknown"}`;
-    const rl = checkRateLimit(rlKey, { maxRequests: 5, windowSec: 60 });
+    const rlKey = `verify-email:${rlEmail || getClientIp(req)}`;
+    const rl = await checkRateLimit(rlKey, { maxRequests: 5, windowSec: 60 });
     if (!rl.allowed) {
       return NextResponse.json(
         { error: `Too many requests. Try again in ${rl.retryAfterSec} seconds.` },

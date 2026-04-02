@@ -1,13 +1,19 @@
 import { NextResponse } from "next/server";
 import { Resend } from "resend";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 const fromAddress =
   process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
 
-const SALES_EMAIL = "easonjiangabc@gmail.com";
+const SALES_EMAIL = process.env.CONTACT_EMAIL ?? "noreply@rippleugc.com";
 
 export async function POST(req: Request) {
+  const rl = await checkRateLimit(`contact:${getClientIp(req)}`, { maxRequests: 3, windowSec: 3600 });
+  if (!rl.allowed) {
+    return NextResponse.json({ error: "Too many contact requests. Please try again later." }, { status: 429 });
+  }
+
   try {
     const body = await req.json();
     const { name, email, company, message } = body as {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import {
   AreaChart,
@@ -17,14 +17,11 @@ import dayjs from "dayjs";
 
 type TimeRange = "7d" | "30d" | "90d";
 
-interface PostData {
-  readonly scheduledAt: string;
+interface GraphEntry {
+  readonly date: string;
   readonly status: string;
-  readonly targets?: ReadonlyArray<{ viewCount?: number | null }>;
-}
-
-interface PerformanceGraphProps {
-  readonly posts: readonly PostData[];
+  readonly views: number;
+  readonly source: "scheduled" | "synced";
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -53,8 +50,16 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
-export function PerformanceGraph({ posts }: PerformanceGraphProps) {
+export function PerformanceGraph() {
   const [timeRange, setTimeRange] = useState<TimeRange>("30d");
+  const [entries, setEntries] = useState<GraphEntry[]>([]);
+
+  useEffect(() => {
+    fetch("/api/posts/graph-data")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((data) => { if (Array.isArray(data)) setEntries(data); })
+      .catch(() => {});
+  }, []);
 
   const chartData = useMemo(() => {
     const days = timeRange === "7d" ? 7 : timeRange === "30d" ? 30 : 90;
@@ -63,29 +68,22 @@ export function PerformanceGraph({ posts }: PerformanceGraphProps) {
       const day = now.subtract(days - 1 - i, "day");
       let postsCount = 0;
       let views = 0;
-      for (const post of posts) {
-        if (!dayjs(post.scheduledAt).isSame(day, "day")) continue;
+      for (const entry of entries) {
+        if (!dayjs(entry.date).isSame(day, "day")) continue;
         postsCount++;
-        for (const t of post.targets ?? []) {
-          views += t.viewCount ?? 0;
-        }
+        views += entry.views;
       }
       return { date: day.format("MMM D"), posts: postsCount, views };
     });
-  }, [posts, timeRange]);
+  }, [entries, timeRange]);
 
   const totalViews = useMemo(
-    () =>
-      posts.reduce(
-        (s, p) =>
-          s + (p.targets ?? []).reduce((ts, t) => ts + (t.viewCount ?? 0), 0),
-        0
-      ),
-    [posts]
+    () => entries.reduce((s, e) => s + e.views, 0),
+    [entries],
   );
 
-  const publishedCount = posts.filter((p) => p.status === "PUBLISHED").length;
-  const scheduledCount = posts.filter((p) => p.status === "SCHEDULED").length;
+  const publishedCount = entries.filter((e) => e.status === "PUBLISHED").length;
+  const scheduledCount = entries.filter((e) => e.status === "SCHEDULED").length;
 
   return (
     <GlassCard className="p-6 space-y-5">

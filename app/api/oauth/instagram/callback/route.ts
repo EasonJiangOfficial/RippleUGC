@@ -16,6 +16,33 @@ import { requireDefined } from "@/lib/guards";
 const IG_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
 const IG_GRAPH = "https://graph.instagram.com";
 
+/**
+ * If the callback was opened in a popup, render an HTML page that
+ * notifies the opener via postMessage and closes itself.
+ * If opened as a normal redirect, fall back to a standard redirect.
+ */
+function popupCloseOrRedirect(
+  fallbackUrl: string,
+  platform: string,
+  success: boolean,
+): NextResponse {
+  // Sanitize all values via JSON.stringify to prevent XSS injection
+  const safeData = JSON.stringify({ type: "oauth_complete", platform, success });
+  const safeFallback = JSON.stringify(fallbackUrl);
+  const html = `<!DOCTYPE html><html><body><script>
+    if (window.opener) {
+      window.opener.postMessage(${safeData}, window.location.origin);
+      window.close();
+    } else {
+      window.location.href = ${safeFallback};
+    }
+  </script><noscript><a href="${encodeURI(fallbackUrl)}">Click here to continue</a></noscript></body></html>`;
+
+  return new NextResponse(html, {
+    headers: { "Content-Type": "text/html" },
+  });
+}
+
 export async function GET(req: NextRequest) {
   // Debug: log cookies to diagnose session issues
   const allCookies = req.cookies.getAll();
@@ -42,13 +69,14 @@ export async function GET(req: NextRequest) {
   requireDefined(code, 'OAuth authorization code');
   requireDefined(userId, 'authenticated session');
 
-  console.log("[instagram/callback] Received params — code:", code ? `${code.substring(0, 10)}...` : "MISSING", "error:", errorParam ?? "none");
-  console.log("[instagram/callback] Full URL:", req.url);
+  console.log("[instagram/callback] Received params — code:", code ? "present" : "MISSING", "error:", errorParam ?? "none");
 
   if (errorParam || !code || state !== savedState) {
     console.error("[instagram/callback] Denied or no code. errorParam:", errorParam, "error_reason:", searchParams.get("error_reason"), "error_description:", searchParams.get("error_description"));
-    return NextResponse.redirect(
-      `${process.env.NEXTAUTH_URL}/accounts?error=instagram_denied`
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=instagram_denied`,
+      "instagram",
+      false,
     );
   }
 
@@ -72,7 +100,6 @@ export async function GET(req: NextRequest) {
 
     // Step 2: Exchange for long-lived token (60 days)
     console.log("[instagram/callback] Step 2: Exchanging for long-lived token...");
-    console.log("[instagram/callback] Using INSTAGRAM_APP_SECRET:", process.env.INSTAGRAM_APP_SECRET ? `${process.env.INSTAGRAM_APP_SECRET.substring(0, 6)}...` : "MISSING");
     const longRes = await axios.get(`${IG_GRAPH}/access_token`, {
       params: {
         grant_type: "ig_exchange_token",
@@ -130,7 +157,8 @@ export async function GET(req: NextRequest) {
     const redirect = campaignId
       ? `/campaigns/${campaignId}?success=instagram`
       : `/accounts?success=instagram`;
-    return NextResponse.redirect(`${process.env.NEXTAUTH_URL}${redirect}`);
+    // If opened in a popup, close it and notify the opener; otherwise redirect normally
+    return popupCloseOrRedirect(`${process.env.NEXTAUTH_URL}${redirect}`, "instagram", true);
   } catch (err: any) {
     const detail = err?.response?.data?.error_message
       ?? err?.response?.data?.error?.message
@@ -154,8 +182,10 @@ export async function GET(req: NextRequest) {
     console.error(`[instagram/callback] Error message:`, err?.message);
     console.error(`[instagram/callback] ================================`);
     const errorMsg = encodeURIComponent(`${step}: ${detail} (HTTP ${status})`);
-    return NextResponse.redirect(
-      `${process.env.NEXTAUTH_URL}/accounts?error=instagram_failed&detail=${errorMsg}`
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=instagram_failed&detail=${errorMsg}`,
+      "instagram",
+      false,
     );
   }
 }

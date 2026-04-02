@@ -131,13 +131,13 @@ export const Sidebar = () => {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/Full-black-transparent.png"
-            alt="RippleUGC"
+            alt="RippleUGC logo"
             className="h-12 dark:hidden"
           />
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/full-white-transparent.png"
-            alt="RippleUGC"
+            alt="RippleUGC logo"
             className="h-12 hidden dark:block"
           />
         </Link>
@@ -329,7 +329,7 @@ export const Sidebar = () => {
           {userImage ? (
             <img
               src={userImage}
-              alt=""
+              alt="User profile picture"
               className="h-8 w-8 rounded-lg object-cover border border-themed"
             />
           ) : (

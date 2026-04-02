@@ -198,14 +198,15 @@ model ConnectedAccount {
 // ─── Videos ───────────────────────────────────────────────────────────────────
 
 model Video {
-  id          String   @id @default(cuid())
-  userId      String
-  filename    String
-  storagePath String   @unique   // path within Supabase Storage "videos" bucket
-  sizeBytes   BigInt
-  mimeType    String
-  durationSec Float?
-  createdAt   DateTime @default(now())
+  id            String   @id @default(cuid())
+  userId        String
+  filename      String
+  storagePath   String   @unique   // path within Supabase Storage "videos" bucket
+  thumbnailPath String?  // path to thumbnail image in storage
+  sizeBytes     BigInt
+  mimeType      String
+  durationSec   Float?
+  createdAt     DateTime @default(now())
 
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   scheduledPosts ScheduledPost[]
@@ -230,6 +231,7 @@ model ScheduledPost {
   campaignId  String?
   videoId     String
   description  String     @db.Text
+  script       String?    @db.Text   // personal script notes (not posted to platforms)
   hashtags     String?    @db.Text
   firstComment String?    @db.Text
   scheduledAt  DateTime
@@ -397,6 +399,7 @@ model PublicCreatorVideo {
   platformVideoId String   // IG media ID or TikTok video ID
   caption         String?  @db.Text
   thumbnailUrl    String?  @db.Text
+  mediaUrl        String?  @db.Text // direct video CDN URL (for transcription)
   postUrl         String   @db.Text // direct link to the post
   viewCount       Int      @default(0)
   likeCount       Int      @default(0)
@@ -437,6 +440,7 @@ model InspirationVideo {
   platformVideoId String
   caption         String?  @db.Text
   thumbnailUrl    String?  @db.Text
+  mediaUrl        String?  @db.Text   // direct video CDN URL (for transcription)
   postUrl         String   @db.Text
   viewCount       Int      @default(0)
   likeCount       Int      @default(0)

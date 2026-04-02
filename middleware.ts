@@ -1,23 +1,31 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
+import { Ratelimit } from "@upstash/ratelimit";
+import { Redis } from "@upstash/redis";
 
 /**
- * Edge-compatible rate limiter for the NextAuth credentials login endpoint.
- * Limits to 10 attempts per IP per 15-minute window.
- *
- * Note: In-memory — same limitation as lib/rate-limit.ts.
- * Replace with @upstash/ratelimit for production at scale.
+ * Redis-backed rate limiter for the login endpoint.
+ * Edge-compatible via @upstash/ratelimit.
  */
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const redis = new Redis({
+  url: process.env.UPSTASH_REDIS_REST_URL!,
+  token: process.env.UPSTASH_REDIS_REST_TOKEN!,
+});
 
 const isDev = process.env.NODE_ENV !== "production";
-const MAX_LOGIN_ATTEMPTS = isDev ? 500 : 10;
-const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const loginLimiter = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(isDev ? 500 : 10, "15 m"),
+  analytics: false,
+  prefix: "rl:login",
+});
 
 function getIp(req: NextRequest): string {
+  const realIp = req.headers.get("x-real-ip");
+  if (realIp) return realIp;
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) return forwarded.split(",")[0].trim();
-  return req.headers.get("x-real-ip") ?? "unknown";
+  return "unknown";
 }
 
 export async function middleware(req: NextRequest) {
@@ -28,21 +36,18 @@ export async function middleware(req: NextRequest) {
     pathname === "/api/auth/callback/credentials" &&
     req.method === "POST"
   ) {
-    const ip = getIp(req);
-    const key = `login:${ip}`;
-    const now = Date.now();
-    const entry = loginAttempts.get(key);
-
-    if (!entry || entry.resetAt < now) {
-      loginAttempts.set(key, { count: 1, resetAt: now + WINDOW_MS });
-    } else if (entry.count >= MAX_LOGIN_ATTEMPTS) {
-      const retryAfter = Math.ceil((entry.resetAt - now) / 1000);
-      return NextResponse.json(
-        { error: `Too many login attempts. Try again in ${retryAfter} seconds.` },
-        { status: 429, headers: { "Retry-After": String(retryAfter) } }
-      );
-    } else {
-      entry.count += 1;
+    try {
+      const ip = getIp(req);
+      const result = await loginLimiter.limit(`login:${ip}`);
+      if (!result.success) {
+        const retryAfter = Math.ceil((result.reset - Date.now()) / 1000);
+        return NextResponse.json(
+          { error: `Too many login attempts. Try again in ${retryAfter} seconds.` },
+          { status: 429, headers: { "Retry-After": String(retryAfter) } },
+        );
+      }
+    } catch {
+      // Redis down — fail open, allow the request
     }
   }
 

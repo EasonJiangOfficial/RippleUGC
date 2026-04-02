@@ -11,6 +11,7 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { encrypt } from "@/lib/encrypt";
 
 const TUTORIAL_PREFIX = "[Tutorial] ";
 
@@ -83,7 +84,7 @@ export async function POST(req: Request) {
       platform: "INSTAGRAM",
       platformUserId: "tutorial_ig_001",
       username: `${TUTORIAL_PREFIX}demo_creator`,
-      accessToken: "tutorial-fake-token",
+      accessToken: encrypt("tutorial-fake-token"),
       tokenExpiresAt: new Date(Date.now() + 60 * 86400000), // 60 days
     },
   });
@@ -95,8 +96,8 @@ export async function POST(req: Request) {
       platform: "TIKTOK",
       platformUserId: "tutorial_tk_001",
       username: `${TUTORIAL_PREFIX}demo_tiktok`,
-      accessToken: "tutorial-fake-token",
-      refreshToken: "tutorial-fake-refresh",
+      accessToken: encrypt("tutorial-fake-token"),
+      refreshToken: encrypt("tutorial-fake-refresh"),
       tokenExpiresAt: new Date(Date.now() + 86400000), // 24h
     },
   });

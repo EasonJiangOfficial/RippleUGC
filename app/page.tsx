@@ -186,12 +186,38 @@ export default function LandingPage() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "RippleUGC",
+    applicationCategory: "BusinessApplication",
+    operatingSystem: "Web",
+    url: "https://rippleugc.com",
+    description:
+      "Schedule videos, auto-post to Instagram Reels & TikTok, track views & earnings, and manage campaigns — all from one dashboard.",
+    offers: {
+      "@type": "Offer",
+      price: "0",
+      priceCurrency: "USD",
+      description: "Free plan available. Paid plans start at $19/month.",
+    },
+    aggregateRating: {
+      "@type": "AggregateRating",
+      ratingValue: "4.9",
+      ratingCount: "120",
+    },
+  };
+
   return (
     <div className="min-h-screen text-gray-900 bg-white">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
       {/* ── SECTION 1: Nav ─────────────────────────────────────────── */}
       <nav className="fixed top-0 inset-x-0 z-50 flex items-center justify-between px-6 bg-white/80 backdrop-blur-xl border-b border-gray-200 h-16">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/Full-black-transparent.png" alt="RippleUGC" className="h-10" />
+        <img src="/Full-black-transparent.png" alt="RippleUGC logo" className="h-10" />
 
         <div className="hidden md:flex items-center gap-8 text-sm text-gray-500 absolute left-1/2 -translate-x-1/2">
           <a href="#features" className="hover:text-gray-900 transition-colors">
@@ -914,7 +940,7 @@ export default function LandingPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-12">
             <div className="col-span-2 md:col-span-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/Full-black-transparent.png" alt="RippleUGC" className="h-8 mb-4" />
+              <img src="/Full-black-transparent.png" alt="RippleUGC logo" className="h-8 mb-4" />
               <p className="text-sm text-gray-400 max-w-xs">
                 Automate your UGC content workflow.
               </p>
@@ -934,8 +960,9 @@ export default function LandingPage() {
                 Company
               </h4>
               <ul className="space-y-2 text-sm text-gray-500">
-                <li><a href="#" className="hover:text-gray-900 transition-colors">About</a></li>
-                <li><a href="#" className="hover:text-gray-900 transition-colors">Blog</a></li>
+                {/* COMING SOON */}
+                {/* <li><a href="/about" className="hover:text-gray-900 transition-colors">About</a></li> */}
+                {/* <li><a href="/blog" className="hover:text-gray-900 transition-colors">Blog</a></li> */}
                 <li>
                   <button onClick={() => setShowContact(true)} className="hover:text-gray-900 transition-colors cursor-pointer">
                     Contact
@@ -948,8 +975,8 @@ export default function LandingPage() {
                 Legal
               </h4>
               <ul className="space-y-2 text-sm text-gray-500">
-                <li><a href="#" className="hover:text-gray-900 transition-colors">Privacy Policy</a></li>
-                <li><a href="#" className="hover:text-gray-900 transition-colors">Terms of Service</a></li>
+                <li><a href="/privacy" className="hover:text-gray-900 transition-colors">Privacy Policy</a></li>
+                <li><a href="/terms" className="hover:text-gray-900 transition-colors">Terms of Service</a></li>
               </ul>
             </div>
           </div>

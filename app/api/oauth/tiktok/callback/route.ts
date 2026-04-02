@@ -15,6 +15,27 @@ import { requireDefined } from "@/lib/guards";
 const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
 
+function popupCloseOrRedirect(
+  fallbackUrl: string,
+  platform: string,
+  success: boolean,
+): NextResponse {
+  const safeData = JSON.stringify({ type: "oauth_complete", platform, success });
+  const safeFallback = JSON.stringify(fallbackUrl);
+  const html = `<!DOCTYPE html><html><body><script>
+    if (window.opener) {
+      window.opener.postMessage(${safeData}, window.location.origin);
+      window.close();
+    } else {
+      window.location.href = ${safeFallback};
+    }
+  </script><noscript><a href="${encodeURI(fallbackUrl)}">Click here to continue</a></noscript></body></html>`;
+
+  return new NextResponse(html, {
+    headers: { "Content-Type": "text/html" },
+  });
+}
+
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
@@ -34,8 +55,10 @@ export async function GET(req: NextRequest) {
   requireDefined(userId, 'authenticated session');
 
   if (errorParam || !code || state !== savedState) {
-    return NextResponse.redirect(
-      `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_denied`
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_denied`,
+      "tiktok",
+      false,
     );
   }
 
@@ -106,15 +129,17 @@ export async function GET(req: NextRequest) {
     const redirect = campaignId
       ? `/campaigns/${campaignId}?success=tiktok`
       : `/accounts?success=tiktok`;
-    return NextResponse.redirect(`${process.env.NEXTAUTH_URL}${redirect}`);
+    return popupCloseOrRedirect(`${process.env.NEXTAUTH_URL}${redirect}`, "tiktok", true);
   } catch (err: any) {
     const detail = err?.response?.data?.error_description
       ?? err?.response?.data?.message
       ?? err?.message
       ?? "Unknown error";
     console.error("[tiktok/callback]", detail, err?.response?.data ?? err);
-    return NextResponse.redirect(
-      `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_failed`
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_failed`,
+      "tiktok",
+      false,
     );
   }
 }

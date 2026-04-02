@@ -88,6 +88,7 @@ interface TargetMetrics {
 interface ExistingPost {
   id: string;
   description: string | null;
+  script: string | null;
   hashtags: string | null;
   status: string;
   scheduledAt: string;
@@ -230,7 +231,7 @@ export function PlannerSlideout({
 
   function saveDraft() {
     if (existingPostId || submittedRef.current) return;
-    const hasContent = description.trim() || hashtags.trim() || driveUrl.trim() || scheduledAt;
+    const hasContent = description.trim() || script.trim() || hashtags.trim() || driveUrl.trim() || scheduledAt;
     if (!hasContent) {
       localStorage.removeItem(draftKey);
       return;
@@ -239,6 +240,7 @@ export function PlannerSlideout({
       uploadMode,
       driveUrl,
       description,
+      script,
       hashtags,
       scheduledAt,
       selectedAccounts: Array.from(selectedAccounts),
@@ -258,7 +260,9 @@ export function PlannerSlideout({
   const [file, setFile] = useState<File | null>(null);
   const [driveUrl, setDriveUrl] = useState("");
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  const [videoThumbUrl, setVideoThumbUrl] = useState<string | null>(null);
   const [description, setDescription] = useState("");
+  const [script, setScript] = useState("");
   const [hashtags, setHashtags] = useState(campaignDefaultHashtags ?? "");
   const [scheduledAt, setScheduledAt] = useState("");
   const [selectedAccounts, setSelectedAccounts] = useState<Set<string>>(
@@ -299,6 +303,7 @@ export function PlannerSlideout({
       setUploadMode(draft.uploadMode ?? "file");
       setDriveUrl(draft.driveUrl ?? "");
       setDescription(draft.description ?? "");
+      setScript(draft.script ?? "");
       setHashtags(draft.hashtags ?? campaignDefaultHashtags ?? "");
       setScheduledAt(draft.scheduledAt ?? "");
       setFeedbackEnabled(draft.feedbackEnabled ?? true);
@@ -312,6 +317,7 @@ export function PlannerSlideout({
       setUploadMode("file");
       setDriveUrl("");
       setDescription("");
+      setScript("");
       setHashtags(campaignDefaultHashtags ?? "");
       setFeedbackEnabled(true);
       setSelectedCampaignId(initialCampaignId);
@@ -468,12 +474,40 @@ export function PlannerSlideout({
   // ─── Video preview URL management ──────────────────────────────────────────
 
   useEffect(() => {
-    if (file) {
-      const url = URL.createObjectURL(file);
-      setVideoPreviewUrl(url);
-      return () => URL.revokeObjectURL(url);
+    if (!file) {
+      setVideoPreviewUrl(null);
+      setVideoThumbUrl(null);
+      return;
     }
-    setVideoPreviewUrl(null);
+    const url = URL.createObjectURL(file);
+    setVideoPreviewUrl(url);
+    setVideoThumbUrl(null);
+
+    const vid = document.createElement("video");
+    vid.preload = "auto";
+    vid.muted = true;
+    vid.playsInline = true;
+    vid.src = url;
+
+    const handleLoaded = () => { vid.currentTime = 0.1; };
+    const handleSeeked = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = vid.videoWidth;
+        canvas.height = vid.videoHeight;
+        canvas.getContext("2d")?.drawImage(vid, 0, 0);
+        setVideoThumbUrl(canvas.toDataURL("image/jpeg", 0.8));
+      } catch { /* no thumbnail */ }
+    };
+    vid.addEventListener("loadeddata", handleLoaded);
+    vid.addEventListener("seeked", handleSeeked);
+
+    return () => {
+      vid.removeEventListener("loadeddata", handleLoaded);
+      vid.removeEventListener("seeked", handleSeeked);
+      vid.src = "";
+      URL.revokeObjectURL(url);
+    };
   }, [file]);
 
   // ─── Handlers ─────────────────────────────────────────────────────────────
@@ -594,6 +628,7 @@ export function PlannerSlideout({
         body: JSON.stringify({
           videoId,
           description,
+          ...(script.trim() ? { script: script.trim() } : {}),
           ...(hashtags.trim() ? { hashtags: hashtags.trim() } : {}),
           scheduledAt: scheduleDate.toISOString(),
           accountIds: Array.from(selectedAccounts),
@@ -830,15 +865,27 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Description */}
+        {/* Caption */}
         <div>
           <label className="block text-xs font-medium text-themed-dim mb-1.5">
-            Script / Caption
+            Caption
           </label>
           <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
-            {existingPost.description || "No description"}
+            {existingPost.description || "No caption"}
           </div>
         </div>
+
+        {/* Script */}
+        {existingPost.script && (
+          <div>
+            <label className="block text-xs font-medium text-themed-dim mb-1.5">
+              Script
+            </label>
+            <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
+              {existingPost.script}
+            </div>
+          </div>
+        )}
 
         {/* Hashtags */}
         {existingPost.hashtags && (
@@ -1066,13 +1113,16 @@ export function PlannerSlideout({
           ) : null}
         </div>
 
-        {/* Script / Caption */}
+        {/* Caption — posted to platforms */}
         <div>
           <label className="block text-sm font-medium text-themed-muted mb-2">
-            Script / Caption
+            Caption
           </label>
+          <p className="text-[11px] text-themed-dim mb-2">
+            This will be posted as the caption on Instagram &amp; TikTok
+          </p>
           <textarea
-            className="w-full h-28 glass-input resize-none p-4 text-sm"
+            className="w-full h-24 glass-input resize-none p-4 text-sm"
             placeholder="Write an engaging caption..."
             value={description}
             onChange={(e) => {
@@ -1089,6 +1139,30 @@ export function PlannerSlideout({
             }`}
           >
             {description.length} / {MAX_DESC_LENGTH}
+          </div>
+        </div>
+
+        {/* Script — personal notes, not posted */}
+        <div>
+          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
+            <MessageSquare className="w-4 h-4" />
+            Script
+          </label>
+          <p className="text-[11px] text-themed-dim mb-2">
+            Personal notes only — not included when posting
+          </p>
+          <textarea
+            className="w-full h-24 glass-input resize-none p-4 text-sm"
+            placeholder="Your talking points, script notes..."
+            value={script}
+            onChange={(e) => {
+              if (e.target.value.length <= 5000) {
+                setScript(e.target.value);
+              }
+            }}
+          />
+          <div className="text-right text-xs mt-1 text-themed-dim">
+            {script.length} / 5000
           </div>
         </div>
 
@@ -1203,13 +1277,17 @@ export function PlannerSlideout({
               ) : (
                 <div className="space-y-3">
                   {videoPreviewUrl && (
-                    <div className="relative rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[200px] mx-auto">
+                    <div className="rounded-xl bg-black mx-auto overflow-hidden" style={{ maxWidth: 200 }}>
                       <video
-                        src={videoPreviewUrl}
-                        className="w-full h-full object-contain"
+                        key={videoPreviewUrl}
+                        className="w-full rounded-xl"
                         controls
-                        muted
-                      />
+                        playsInline
+                        preload="auto"
+                        {...(videoThumbUrl ? { poster: videoThumbUrl } : {})}
+                      >
+                        <source src={videoPreviewUrl} type={file?.type || "video/mp4"} />
+                      </video>
                     </div>
                   )}
 

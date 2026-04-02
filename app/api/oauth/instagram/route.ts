@@ -44,13 +44,12 @@ export async function GET(req: NextRequest) {
     ].join(","),
     response_type: "code",
     state,
+    // Force the login screen so users can pick which account to connect
+    // (without this, Instagram auto-selects the already-logged-in account)
+    force_reauth: "true",
+    enable_fb_login: "false",
   });
 
   const fullUrl = `${INSTAGRAM_AUTH_URL}?${params.toString()}`;
-  console.log("[instagram/oauth] Redirecting to Instagram authorization");
-  console.log("[instagram/oauth] INSTAGRAM_APP_ID:", process.env.INSTAGRAM_APP_ID ?? "MISSING");
-  console.log("[instagram/oauth] redirect_uri:", redirectUri);
-  console.log("[instagram/oauth] Full URL:", fullUrl);
-
   return NextResponse.redirect(fullUrl);
 }

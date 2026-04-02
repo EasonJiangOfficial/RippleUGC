@@ -79,7 +79,6 @@ export async function POST(req: NextRequest) {
     const rawBody = await res.text();
 
     console.log("[from-drive-folder] Drive API response status:", res.status);
-    console.log("[from-drive-folder] Drive API response body:", rawBody);
 
     if (!res.ok) {
       console.error("[from-drive-folder] Drive API error:", res.status, rawBody);
@@ -130,7 +129,6 @@ export async function POST(req: NextRequest) {
       const allBody = await allRes.text();
 
       console.log("[from-drive-folder] All-files query status:", allRes.status);
-      console.log("[from-drive-folder] All-files query body:", allBody);
 
       if (allRes.ok) {
         const allData = JSON.parse(allBody) as { files?: DriveFile[] };
