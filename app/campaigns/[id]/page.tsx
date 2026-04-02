@@ -544,10 +544,10 @@ export default function CampaignDetailPage() {
 
   const sortedVideos = useMemo(() => {
     if (videosSortBy === "newest") {
-      return [...campaignVideos].sort((a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime());
+      return [...campaignVideos].sort((a, b) => new Date(b.postedAt ?? 0).getTime() - new Date(a.postedAt ?? 0).getTime());
     }
     if (videosSortBy === "oldest") {
-      return [...campaignVideos].sort((a, b) => new Date(a.postedAt).getTime() - new Date(b.postedAt).getTime());
+      return [...campaignVideos].sort((a, b) => new Date(a.postedAt ?? 0).getTime() - new Date(b.postedAt ?? 0).getTime());
     }
     const key = videosSortBy === "views" ? "totalViews" : videosSortBy === "likes" ? "totalLikes" : "totalComments";
     const sorted = [...campaignVideos].sort((a, b) => a[key] - b[key]);
