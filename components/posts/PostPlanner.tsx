@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
@@ -82,42 +82,40 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
   const [posts, setPosts] = useState<Post[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>("day");
+  const prevRefreshKey = useRef(refreshKey);
 
-  // Fetch campaigns and posts in parallel
-  useEffect(() => {
-    let cancelled = false;
+  // Fetch campaigns and posts
+  const fetchData = useCallback(async () => {
+    try {
+      const [campaignsRes, postsRes] = await Promise.all([
+        fetch("/api/campaigns"),
+        fetch("/api/posts"),
+      ]);
 
-    async function fetchData() {
-      try {
-        const [campaignsRes, postsRes] = await Promise.all([
-          fetch("/api/campaigns"),
-          fetch("/api/posts"),
-        ]);
+      if (!campaignsRes.ok || !postsRes.ok) return;
 
-        if (cancelled) return;
+      const campaignsData: Campaign[] = await campaignsRes.json();
+      const postsData: Post[] = await postsRes.json();
 
-        if (!campaignsRes.ok || !postsRes.ok) {
-          console.error("Planner API error:", campaignsRes.status, postsRes.status);
-          return;
-        }
-
-        const campaignsData: Campaign[] = await campaignsRes.json();
-        const postsData: Post[] = await postsRes.json();
-
-        setCampaigns(campaignsData);
-        setPosts(postsData);
-      } catch (err) {
-        console.error("Failed to load planner data:", err);
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
+      setCampaigns(campaignsData);
+      setPosts(postsData);
+    } catch (err) {
+      console.error("Failed to load planner data:", err);
+    } finally {
+      setIsLoading(false);
     }
+  }, []);
 
-    fetchData();
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshKey]);
+  // Initial fetch
+  useEffect(() => { fetchData(); }, [fetchData]);
+
+  // Re-fetch when refreshKey changes (but not on initial mount)
+  useEffect(() => {
+    if (prevRefreshKey.current !== refreshKey) {
+      prevRefreshKey.current = refreshKey;
+      fetchData();
+    }
+  }, [refreshKey, fetchData]);
 
   // Generate days based on view mode
   const days = useMemo(() => {
