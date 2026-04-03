@@ -63,6 +63,7 @@ export async function GET(req: NextRequest) {
   const cookieStore = await cookies();
   const savedState = cookieStore.get("ig_oauth_state")?.value;
   const campaignId = cookieStore.get("ig_oauth_campaign")?.value ?? null;
+  console.log("[instagram/callback] campaignId from cookie:", campaignId, "savedState:", savedState ? "present" : "MISSING");
   cookieStore.delete("ig_oauth_state");
   cookieStore.delete("ig_oauth_campaign");
 
