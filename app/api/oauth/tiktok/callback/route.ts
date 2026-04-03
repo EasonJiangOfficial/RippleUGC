@@ -6,7 +6,6 @@ import { NextRequest, NextResponse } from "next/server";
 import axios from "axios";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { cookies } from "next/headers";
 import dayjs from "dayjs";
 import { encrypt } from "@/lib/encrypt";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
@@ -45,11 +44,8 @@ export async function GET(req: NextRequest) {
   const state = searchParams.get("state");
   const errorParam = searchParams.get("error");
 
-  const cookieStore = await cookies();
-  const savedState = cookieStore.get("tiktok_oauth_state")?.value;
-  const campaignId = cookieStore.get("tiktok_oauth_campaign")?.value ?? null;
-  cookieStore.delete("tiktok_oauth_state");
-  cookieStore.delete("tiktok_oauth_campaign");
+  // Extract campaignId from the state param (format: "nonce:campaignId" or just "nonce")
+  const campaignId = state?.includes(":") ? state.split(":").slice(1).join(":") : null;
 
   requireDefined(code, 'OAuth authorization code');
   requireDefined(userId, 'authenticated session');

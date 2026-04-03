@@ -7,7 +7,6 @@ import { NextRequest, NextResponse } from "next/server";
 import axios from "axios";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { cookies } from "next/headers";
 import dayjs from "dayjs";
 import { encrypt } from "@/lib/encrypt";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
@@ -60,12 +59,9 @@ export async function GET(req: NextRequest) {
   const state = searchParams.get("state");
   const errorParam = searchParams.get("error");
 
-  const cookieStore = await cookies();
-  const savedState = cookieStore.get("ig_oauth_state")?.value;
-  const campaignId = cookieStore.get("ig_oauth_campaign")?.value ?? null;
-  console.log("[instagram/callback] campaignId from cookie:", campaignId, "savedState:", savedState ? "present" : "MISSING");
-  cookieStore.delete("ig_oauth_state");
-  cookieStore.delete("ig_oauth_campaign");
+  // Extract campaignId from the state param (format: "nonce:campaignId" or just "nonce")
+  const campaignId = state?.includes(":") ? state.split(":").slice(1).join(":") : null;
+  console.log("[instagram/callback] campaignId from state:", campaignId);
 
   requireDefined(code, 'OAuth authorization code');
   requireDefined(userId, 'authenticated session');

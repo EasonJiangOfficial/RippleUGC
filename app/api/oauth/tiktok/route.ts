@@ -5,7 +5,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { createId } from "@paralleldrive/cuid2";
-import { cookies } from "next/headers";
 
 const TIKTOK_AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/";
 
@@ -16,25 +15,9 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const campaignId = searchParams.get("campaignId") ?? "";
 
-  const state = createId();
-  const cookieStore = await cookies();
-  const isSecure = process.env.NEXTAUTH_URL?.startsWith("https") ?? false;
-  cookieStore.set("tiktok_oauth_state", state, {
-    httpOnly: true,
-    secure: isSecure,
-    sameSite: "lax",
-    maxAge: 600,
-    path: "/",
-  });
-  if (campaignId) {
-    cookieStore.set("tiktok_oauth_campaign", campaignId, {
-      httpOnly: true,
-      secure: isSecure,
-      sameSite: "lax",
-      maxAge: 600,
-      path: "/",
-    });
-  }
+  // Encode campaignId into state param (cookies don't survive cross-origin redirects on Vercel)
+  const nonce = createId();
+  const state = campaignId ? `${nonce}:${campaignId}` : nonce;
 
   const params = new URLSearchParams({
     client_key: process.env.TIKTOK_CLIENT_KEY!,

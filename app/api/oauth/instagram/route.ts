@@ -4,7 +4,6 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
-import { cookies } from "next/headers";
 import crypto from "crypto";
 
 const INSTAGRAM_AUTH_URL = "https://www.instagram.com/oauth/authorize";
@@ -16,25 +15,10 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const campaignId = searchParams.get("campaignId") ?? "";
 
-  const state = crypto.randomUUID();
-  const cookieStore = await cookies();
-  const isSecure = process.env.NEXTAUTH_URL?.startsWith("https") ?? false;
-  cookieStore.set("ig_oauth_state", state, {
-    httpOnly: true,
-    secure: isSecure,
-    sameSite: "lax",
-    maxAge: 600,
-    path: "/",
-  });
-  if (campaignId) {
-    cookieStore.set("ig_oauth_campaign", campaignId, {
-      httpOnly: true,
-      secure: isSecure,
-      sameSite: "lax",
-      maxAge: 600,
-      path: "/",
-    });
-  }
+  // Encode campaignId into state param so it survives the cross-origin redirect
+  // (cookies don't persist through Instagram's OAuth redirect on Vercel)
+  const nonce = crypto.randomUUID();
+  const state = campaignId ? `${nonce}:${campaignId}` : nonce;
 
   const redirectUri = `${process.env.NEXTAUTH_URL}/api/oauth/instagram/callback`;
   const params = new URLSearchParams({
