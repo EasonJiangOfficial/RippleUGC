@@ -47,7 +47,11 @@ interface PlanData {
   };
 }
 
-export const Sidebar = () => {
+interface SidebarContentProps {
+  onNavigate?: () => void;
+}
+
+export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
   const pathname = usePathname();
   const { data: session } = useSession();
   const { theme, toggle } = useTheme();
@@ -125,7 +129,7 @@ export const Sidebar = () => {
   const trialProgress = isTrialing ? Math.max(0, Math.min(1, trialDaysLeft / 7)) : 0;
 
   return (
-    <div className="flex h-full w-64 flex-col glass-panel rounded-none border-t-0 border-b-0 border-l-0 border-themed relative z-20">
+    <>
       <div className="flex h-20 shrink-0 items-center justify-center px-4">
         <Link href="/dashboard" className="flex items-center justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -150,6 +154,7 @@ export const Sidebar = () => {
             <Link
               key={item.href}
               href={item.href}
+              onClick={onNavigate}
               className={cn(
                 "group flex items-center gap-x-3 rounded-xl p-3 text-sm font-medium transition-all duration-200",
                 isActive
@@ -349,6 +354,14 @@ export const Sidebar = () => {
           />
         </button>
       </div>
+    </>
+  );
+};
+
+export const Sidebar = () => {
+  return (
+    <div className="flex h-full w-64 flex-col glass-panel rounded-none border-t-0 border-b-0 border-l-0 border-themed relative z-20">
+      <SidebarContent />
     </div>
   );
 };

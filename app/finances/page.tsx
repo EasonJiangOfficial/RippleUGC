@@ -309,7 +309,7 @@ export default function FinancesPage() {
       </div>
 
       {/* Summary Cards */}
-      <div data-tutorial="earnings-summary" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div data-tutorial="earnings-summary" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {stats.map((stat, i) => (
           <motion.div
             key={stat.label}

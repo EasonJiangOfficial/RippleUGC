@@ -44,42 +44,42 @@ const smallFeatures = [
     title: "Visual Content Calendar",
     desc: "See your entire content schedule at a glance. Month, week, or day view — drag and drop to reschedule.",
     image: "/features/content-calendar.png",
-    placeholder: "Content Calendar",
+    placeholder: "Visual content calendar with month view showing scheduled Instagram and TikTok posts",
   },
   {
     icon: Sparkles,
     title: "Video Inspiration Scraper",
     desc: "Scrape competitor accounts to see what's going viral. View counts, likes, engagement — find what works.",
     image: "/features/inspiration-scraper.png",
-    placeholder: "Inspiration Scraper",
+    placeholder: "Video inspiration scraper showing competitor TikTok and Instagram videos with view counts and engagement",
   },
   {
     icon: CloudUpload,
     title: "Cloud Video Library",
     desc: "Upload once, reuse forever. All your videos stored securely, ready to schedule to any account.",
     image: "/features/video-library.png",
-    placeholder: "Video Library",
+    placeholder: "Cloud video library with uploaded UGC videos ready to schedule across social accounts",
   },
   {
     icon: Layers,
     title: "Batch Upload from Google Drive",
     desc: "Paste a Drive folder link, scan all videos, and schedule in bulk with auto-spaced times.",
     image: "/features/batch-upload.png",
-    placeholder: "Batch Upload",
+    placeholder: "Batch upload videos from Google Drive with auto-spaced scheduling times",
   },
   {
     icon: MessageSquare,
     title: "Automatic Feedback via Discord",
     desc: "Get real-time post notifications and failure alerts sent directly to your Discord server. Stay in the loop without checking the dashboard.",
     image: "/features/discord-feedback.png",
-    placeholder: "Discord Feedback",
+    placeholder: "Discord bot notifications showing real-time post success and failure alerts",
   },
   {
     icon: CreditCard,
     title: "Seamless Payments with Stripe",
     desc: "Upgrade, downgrade, or manage your subscription in seconds. Secure billing powered by Stripe with instant plan activation.",
     image: "/features/stripe-payments.png",
-    placeholder: "Stripe Payments",
+    placeholder: "Stripe-powered subscription management with plan comparison and secure billing",
   },
 ];
 
@@ -129,14 +129,28 @@ const testimonials = [
   },
 ];
 
-/* ─── Placeholder logos ─────────────────────────────────────────── */
-const logoPlaceholders = Array.from({ length: 8 }, (_, i) => `Logo ${i + 1}`);
+/* ─── Brand logos ──────────────────────────────────────────────── */
+const brandLogos = [
+  { src: "/slider/sideshift-logo.png", alt: "SideShift" },
+  { src: "/slider/turbolearn-logo.png", alt: "Turbo AI" },
+  { src: "/slider/polymarket-logo.png", alt: "Polymarket" },
+  { src: "/slider/Manus-logo.png", alt: "Manus" },
+  { src: "/slider/Kalshi-logo.png", alt: "Kalshi" },
+  { src: "/slider/jobright-logo .png", alt: "Jobright" },
+  { src: "/slider/ape-logo.png", alt: "Ape" },
+  { src: "/slider/bloom-logo.png", alt: "Bloom" },
+  { src: "/slider/methods-logo.png", alt: "Methods" },
+];
 
 /* ─── Image placeholder ─────────────────────────────────────────── */
-function ImgPlaceholder({ label, className = "" }: { label: string; className?: string }) {
+function ImgPlaceholder({ label, className = "", dark = false }: { label: string; className?: string; dark?: boolean }) {
   return (
     <div
-      className={`bg-gray-100 border border-gray-200 flex items-center justify-center text-gray-400 text-sm font-medium ${className}`}
+      className={`flex items-center justify-center text-sm font-medium ${
+        dark
+          ? "bg-slate-800/50 text-slate-400"
+          : "bg-gray-100 border border-gray-200 text-gray-400"
+      } ${className}`}
     >
       {label}
     </div>
@@ -148,13 +162,15 @@ function FeatureImg({
   src,
   placeholder,
   className = "",
+  dark = false,
 }: {
   src: string;
   placeholder: string;
   className?: string;
+  dark?: boolean;
 }) {
   const [err, setErr] = useState(false);
-  if (err) return <ImgPlaceholder label={placeholder} className={className} />;
+  if (err) return <ImgPlaceholder label={placeholder} className={className} dark={dark} />;
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
@@ -199,7 +215,7 @@ export default function LandingPage() {
       "@type": "Offer",
       price: "0",
       priceCurrency: "USD",
-      description: "Free plan available. Paid plans start at $19/month.",
+      description: "Free trial available. Pro starts at $20/month.",
     },
     aggregateRating: {
       "@type": "AggregateRating",
@@ -318,7 +334,7 @@ export default function LandingPage() {
           >
             <FeatureImg
               src="/hero-dashboard.png"
-              placeholder="Dashboard Screenshot"
+              placeholder="RippleUGC dashboard showing scheduled posts, view analytics, and earnings tracking for UGC creators"
               className="w-full rounded-2xl shadow-2xl shadow-gray-300/50 border border-gray-200"
             />
           </motion.div>
@@ -337,14 +353,15 @@ export default function LandingPage() {
           Used by creators from these brands
         </motion.p>
         <div className="overflow-hidden logo-fade">
-          <div className="flex animate-scroll w-max">
-            {[...logoPlaceholders, ...logoPlaceholders].map((logo, i) => (
-              <div
+          <div className="flex animate-scroll w-max items-center">
+            {[...brandLogos, ...brandLogos].map((logo, i) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
                 key={i}
-                className="mx-8 h-10 w-28 bg-gray-100 rounded-lg flex items-center justify-center text-gray-400 text-xs font-medium shrink-0"
-              >
-                {logo}
-              </div>
+                src={logo.src}
+                alt={logo.alt}
+                className="mx-10 h-8 w-auto object-contain shrink-0 grayscale opacity-50 hover:grayscale-0 hover:opacity-100 transition-all duration-300"
+              />
             ))}
           </div>
         </div>
@@ -392,14 +409,14 @@ export default function LandingPage() {
           <motion.div variants={fadeUp}>
             <FeatureImg
               src="/features/schedule-form.png"
-              placeholder="Scheduling Interface"
-              className="w-full rounded-2xl shadow-xl shadow-gray-200/50 border border-gray-100"
+              placeholder="Schedule posts to Instagram and TikTok with caption, hashtags, and multi-account selection"
+              className="w-full rounded-2xl"
             />
           </motion.div>
         </motion.div>
       </section>
 
-      {/* ── SOLO 2: Earnings (dark card, image flush-left) ─────────── */}
+      {/* ── SOLO 2: Earnings ──────────────────────────────────────── */}
       <section className="py-24 bg-gray-50">
         <motion.div
           initial="hidden"
@@ -408,47 +425,37 @@ export default function LandingPage() {
           variants={stagger}
           className="max-w-6xl mx-auto px-6"
         >
-          <motion.div
-            variants={fadeUp}
-            className="rounded-3xl overflow-hidden bg-gradient-to-br from-[#0f172a] to-[#1e3a8a] grid grid-cols-1 lg:grid-cols-2"
-          >
-            {/* Image — flush to card edges, no padding */}
-            <div className="relative min-h-[300px] lg:min-h-[500px]">
-              <FeatureImg
-                src="/features/earnings-detail.png"
-                placeholder="Earnings Dashboard"
-                className="absolute inset-0 w-full h-full object-cover"
-              />
+          <motion.div variants={fadeUp} className="text-center mb-12">
+            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
+              EARNINGS
             </div>
-            {/* Text content — padded on the right */}
-            <div className="p-8 md:p-12 lg:p-16 flex flex-col justify-center">
-              <div className="inline-flex items-center gap-2 bg-white/10 border border-white/15 px-3 py-1 rounded-full text-xs text-blue-200 uppercase tracking-widest mb-4 w-fit">
-                EARNINGS
+            <h2 className="text-3xl md:text-5xl font-bold text-gray-900 mb-6">
+              Track every dollar you earn
+            </h2>
+            <p className="text-gray-500 text-lg leading-relaxed max-w-2xl mx-auto">
+              See exactly how much you&apos;ve made — per video, per campaign, per month. RippleUGC
+              automatically calculates base pay plus view-based bonuses, so you always know what
+              you&apos;re owed.
+            </p>
+          </motion.div>
+          <motion.div variants={fadeUp}>
+            <FeatureImg
+              src="/features/earnings-detail.png"
+              placeholder="UGC creator earnings dashboard with per-video base pay and view bonus tracking"
+              className="w-full rounded-2xl"
+            />
+          </motion.div>
+          <motion.div variants={fadeUp} className="flex justify-center gap-8 mt-10">
+            {[
+              "Base pay + view bonus tracking per video",
+              "Filter by campaign, time period, or platform",
+              "Export your earnings to CSV anytime",
+            ].map((b) => (
+              <div key={b} className="flex items-center gap-2 text-gray-600">
+                <Check className="w-5 h-5 text-blue-600 shrink-0" />
+                <span className="text-sm">{b}</span>
               </div>
-              <h2 className="text-3xl md:text-4xl lg:text-5xl font-bold text-white mb-6">
-                Track every dollar you earn
-              </h2>
-              <p className="text-blue-100/80 text-lg leading-relaxed mb-8">
-                See exactly how much you&apos;ve made — per video, per campaign, per month. RippleUGC
-                automatically calculates base pay plus view-based bonuses, so you always know what
-                you&apos;re owed.
-              </p>
-              <ul className="space-y-3 mb-6">
-                {[
-                  "Base pay + view bonus tracking per video",
-                  "Filter by campaign, time period, or platform",
-                  "Export your earnings to CSV anytime",
-                ].map((b) => (
-                  <li key={b} className="flex items-start gap-3 text-blue-100/70">
-                    <Check className="w-5 h-5 text-blue-400 mt-0.5 shrink-0" />
-                    {b}
-                  </li>
-                ))}
-              </ul>
-              <p className="text-sm text-blue-200/50 italic">
-                Bonus tiers are set per campaign — hit 10K views and your payout jumps automatically.
-              </p>
-            </div>
+            ))}
           </motion.div>
         </motion.div>
       </section>
@@ -490,7 +497,7 @@ export default function LandingPage() {
           <motion.div variants={fadeUp}>
             <FeatureImg
               src="/features/dashboard-stats.png"
-              placeholder="Live Dashboard"
+              placeholder="Real-time dashboard with scheduled, published, and failed post counts and recent activity feed"
               className="w-full rounded-2xl shadow-xl shadow-gray-200/50 border border-gray-100"
             />
           </motion.div>
@@ -538,7 +545,7 @@ export default function LandingPage() {
                   <FeatureImg
                     src={f.image}
                     placeholder={f.placeholder}
-                    className="w-full h-full object-cover rounded-xl border border-gray-100"
+                    className="w-full rounded-xl border border-gray-100"
                   />
                 </div>
               </motion.div>
@@ -577,7 +584,7 @@ export default function LandingPage() {
       </section>
       ── END BRAND FEATURES ──────────────────────────────────────── */}
 
-      {/* ── Video Demo Placeholder ─────────────────────────────────── */}
+      {/* ── Video Demo — HIDDEN FOR NOW ──────────────────────────
       <section className="py-24">
         <motion.div
           initial="hidden"
@@ -603,8 +610,9 @@ export default function LandingPage() {
           </motion.div>
         </motion.div>
       </section>
+      ── END Video Demo ─────────────────────────────────────── */}
 
-      {/* ── Dark Section — Why RippleUGC ───────────────────────────── */}
+      {/* ── Dark Section — Why RippleUGC — HIDDEN FOR NOW ─────────
       <section className="py-24" style={{ backgroundColor: "#0f1d3d" }}>
         <motion.div
           initial="hidden"
@@ -637,8 +645,9 @@ export default function LandingPage() {
           </motion.div>
         </motion.div>
       </section>
+      ── END Why RippleUGC ─── */}
 
-      {/* ── Stats Callout ──────────────────────────────────────────── */}
+      {/* ── Stats Callout — HIDDEN FOR NOW ─────────────────────────
       <section className="py-24">
         <motion.div
           initial="hidden"
@@ -659,8 +668,9 @@ export default function LandingPage() {
           ))}
         </motion.div>
       </section>
+      ── END Stats Callout ──────────────────────────────────────── */}
 
-      {/* ── Testimonials ───────────────────────────────────────────── */}
+      {/* ── Testimonials — HIDDEN FOR NOW ──────────────────────────
       <section className="py-24 bg-gray-50">
         <motion.div
           initial="hidden"
@@ -705,6 +715,7 @@ export default function LandingPage() {
           </motion.div>
         </motion.div>
       </section>
+      ── END Testimonials ─────────────────────────────────────── */}
 
       {/* ── Pricing ────────────────────────────────────────────────── */}
       <section id="pricing" className="max-w-5xl mx-auto px-6 py-24">

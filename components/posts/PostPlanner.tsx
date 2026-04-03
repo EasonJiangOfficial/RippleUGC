@@ -306,7 +306,7 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
             </div>
 
             {/* Flat block grid */}
-            <div className="flex gap-2 flex-wrap">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2">
               {slots.map((slot, slotIdx) =>
                 slot.post ? (
                   /* Existing post block */
@@ -316,16 +316,15 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
                     onClick={() =>
                       onBlockClick(slot.campaignId, date, slot.post!.id, slotIdx)
                     }
-                    className="w-[160px] p-3 rounded-xl border transition-all text-left group cursor-pointer shadow-sm"
+                    className="w-full p-3 rounded-xl border-2 transition-all text-left group cursor-pointer shadow-sm bg-white dark:bg-white/5"
                     style={{
-                      backgroundColor: slot.campaignColor,
                       borderColor: slot.campaignColor,
                     }}
                   >
                     {/* Campaign name + status */}
                     <div className="flex items-center gap-1.5 mb-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-white/60" />
-                      <span className="text-[10px] truncate max-w-[60px] text-white/80 font-medium">
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: slot.campaignColor }} />
+                      <span className="text-[10px] truncate max-w-[60px] font-medium" style={{ color: slot.campaignColor }}>
                         {slot.campaignName}
                       </span>
                       <Badge
@@ -337,13 +336,13 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
                         {slot.post.status.replace("_", " ")}
                       </Badge>
                     </div>
-                    <p className="text-xs text-white font-medium line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-themed font-medium line-clamp-2 leading-relaxed">
                       {slot.post.description
                         ? slot.post.description.slice(0, 60) +
                           (slot.post.description.length > 60 ? "..." : "")
                         : "No description"}
                     </p>
-                    <p className="text-[10px] text-white/70 mt-1">
+                    <p className="text-[10px] text-themed-muted mt-1">
                       {dayjs(slot.post.scheduledAt).format("h:mm A")}
                     </p>
                   </button>
@@ -353,7 +352,7 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
                     key={`prefilled-${slot.campaignId}-${slotIdx}`}
                     type="button"
                     onClick={() => onBlockClick(slot.campaignId, date, undefined, slotIdx)}
-                    className="w-[160px] p-3 rounded-xl border transition-all text-left group cursor-pointer"
+                    className="w-full p-3 rounded-xl border transition-all text-left group cursor-pointer"
                     style={{
                       backgroundColor: `${slot.campaignColor}10`,
                       borderColor: `${slot.campaignColor}25`,
@@ -385,7 +384,7 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
               <button
                 type="button"
                 onClick={() => onBlockClick("", date)}
-                className="w-[160px] h-[82px] rounded-xl border-2 border-dashed border-black/15 dark:border-white/15 hover:border-blue-500/50 hover:bg-blue-600/5 transition-all flex flex-col items-center justify-center gap-1 group cursor-pointer"
+                className="w-full h-[82px] rounded-xl border-2 border-dashed border-black/15 dark:border-white/15 hover:border-blue-500/50 hover:bg-blue-600/5 transition-all flex flex-col items-center justify-center gap-1 group cursor-pointer"
               >
                 <Plus className="w-5 h-5 text-themed-dim group-hover:text-blue-500 transition-colors" />
                 <span className="text-[10px] text-themed-dim group-hover:text-blue-500 transition-colors">

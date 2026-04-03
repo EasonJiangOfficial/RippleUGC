@@ -772,7 +772,7 @@ export default function CampaignDetailPage() {
       </GlassCard>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4" data-tutorial="campaign-stats">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" data-tutorial="campaign-stats">
         {[
           { label: "Published", value: publishedCount, icon: CheckCircle2, color: "text-emerald-400", bg: "bg-emerald-400/10" },
           { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-blue-400", bg: "bg-blue-400/10" },
