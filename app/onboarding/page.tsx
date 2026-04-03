@@ -1554,7 +1554,6 @@ export default function OnboardingPage() {
         showProgress: true,
         animate: true,
         allowClose: false,
-        overlayClickNext: false,
         overlayColor: "rgba(0, 0, 0, 0.75)",
         stagePadding: 8,
         stageRadius: 12,
