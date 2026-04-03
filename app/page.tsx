@@ -20,9 +20,10 @@ import {
   Play,
   Star,
   MessageSquare,
-  CreditCard,
   ChevronDown,
   X,
+  HardDrive,
+  Bot,
 } from "lucide-react";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
@@ -76,11 +77,11 @@ const smallFeatures = [
     placeholder: "Discord bot notifications showing real-time post success and failure alerts",
   },
   {
-    icon: CreditCard,
-    title: "Seamless Payments with Stripe",
-    desc: "Upgrade, downgrade, or manage your subscription in seconds. Secure billing powered by Stripe with instant plan activation.",
-    image: "/features/stripe-payments.png",
-    placeholder: "Stripe-powered subscription management with plan comparison and secure billing",
+    icon: Bot,
+    title: "Auto Engagement Warmup Bot",
+    desc: "Automatically scrolls your feed, likes posts, follows accounts, and leaves comments — all with human-like timing and anti-detection built in.",
+    image: "/features/engagement-bot.png",
+    placeholder: "Engagement warmup bot scrolling Instagram and TikTok feeds with automatic likes, follows, and comments",
   },
 ];
 
@@ -501,6 +502,74 @@ export default function LandingPage() {
               placeholder="Real-time dashboard with scheduled, published, and failed post counts and recent activity feed"
               className="w-full rounded-2xl shadow-xl shadow-gray-200/50 border border-gray-100"
             />
+          </motion.div>
+        </motion.div>
+      </section>
+
+      {/* ── SOLO 4: Google Drive Auto-Schedule ─────────────────────── */}
+      <section className="py-24 bg-gray-50">
+        <motion.div
+          initial="hidden"
+          whileInView="visible"
+          viewport={{ once: true }}
+          variants={stagger}
+          className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-16 items-center"
+        >
+          <motion.div variants={fadeUp} className="order-2 lg:order-1">
+            <div className="relative aspect-square max-w-md mx-auto">
+              <div className="absolute inset-0 bg-gradient-to-br from-blue-100 to-blue-50 rounded-3xl" />
+              <div className="absolute inset-6 bg-white rounded-2xl shadow-lg border border-gray-100 p-6 flex flex-col justify-center">
+                <div className="flex items-center gap-3 mb-6">
+                  <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
+                    <HardDrive className="w-5 h-5 text-blue-600" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-gray-900">Google Drive</p>
+                    <p className="text-xs text-gray-400">Connected</p>
+                  </div>
+                  <div className="ml-auto w-2 h-2 rounded-full bg-emerald-400" />
+                </div>
+                <div className="space-y-3">
+                  {["Morning_Routine.mp4", "GRWM_Date_Night.mp4", "Product_Review.mp4"].map((name, i) => (
+                    <div key={name} className="flex items-center gap-3 p-3 rounded-xl bg-gray-50 border border-gray-100">
+                      <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-600">{i + 1}</div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-medium text-gray-900 truncate">{name}</p>
+                        <p className="text-[10px] text-gray-400">{["9:00 AM", "12:00 PM", "6:00 PM"][i]} — Auto-scheduled</p>
+                      </div>
+                      <Check className="w-4 h-4 text-emerald-500" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </motion.div>
+          <motion.div variants={fadeUp} className="order-1 lg:order-2">
+            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
+              AUTO-SCHEDULE
+            </div>
+            <h2 className="text-3xl md:text-5xl font-bold text-gray-900 mb-6">
+              Drop videos in Drive, we handle the rest
+            </h2>
+            <p className="text-gray-500 text-lg leading-relaxed mb-8">
+              Connect a Google Drive folder to any campaign. Every time you add a new video,
+              RippleUGC automatically detects it, uploads it, and schedules it across your accounts
+              — with smart time spacing based on your daily posting target.
+            </p>
+            <ul className="space-y-3">
+              {[
+                "Auto-detects new videos every 2 minutes",
+                "Smart scheduling based on your daily post target",
+                "Uses filename as caption + campaign default hashtags",
+                "Optional feedback routing via Discord or Slack",
+                "Supports personal and shared Google Drive folders",
+              ].map((b) => (
+                <li key={b} className="flex items-start gap-3 text-gray-600">
+                  <Check className="w-5 h-5 text-blue-600 mt-0.5 shrink-0" />
+                  {b}
+                </li>
+              ))}
+            </ul>
           </motion.div>
         </motion.div>
       </section>

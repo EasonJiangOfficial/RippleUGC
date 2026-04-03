@@ -13,7 +13,7 @@ import type { EngagementActionType } from "@prisma/client";
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
-const SESSION_DURATION_MS = 5 * 60 * 1000; // 5 minutes
+const SESSION_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 const MIN_DELAY_MS = 3_000;
 const MAX_DELAY_MS = 10_000;
 
@@ -151,12 +151,15 @@ export async function runTikTokEngagement(
         `[tt-bot] [${ts()}] scroll #${loopNum} (${elapsedSec}s elapsed)`
       );
 
-      // Wait for video to start playing
-      await sleep(1_500 + Math.random() * 1_000);
+      // Watch the video — pause ~30s to simulate viewing the full post
+      const viewDuration = 28_000 + Math.floor(Math.random() * 5_000); // 28-33s
+      console.log(`[tt-bot] [${ts()}] watching video for ${(viewDuration / 1000).toFixed(0)}s`);
+      await sleep(viewDuration);
 
-      // Probabilistic interactions
+      // Probabilistic interactions after watching
       await performInteractions(page, sessionId, customComments);
 
+      // Short pause before scrolling to next post
       const delay = gaussianDelay(MIN_DELAY_MS, MAX_DELAY_MS);
       console.log(`[tt-bot] [${ts()}] waiting ${delay}ms before next scroll`);
       await sleep(delay);

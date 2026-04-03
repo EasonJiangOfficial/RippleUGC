@@ -13,7 +13,7 @@ import type { EngagementActionType } from "@prisma/client";
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
-const SESSION_DURATION_MS = 5 * 60 * 1000; // 5 minutes
+const SESSION_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 const MIN_DELAY_MS = 3_000;
 const MAX_DELAY_MS = 10_000;
 
@@ -147,7 +147,7 @@ export async function runInstagramEngagement(
         break;
       }
 
-      // Scroll down
+      // Scroll down to next post
       const scrollAmount = 300 + Math.floor(Math.random() * 500);
       await page.evaluate((amount) => window.scrollBy(0, amount), scrollAmount);
       await recordAction(sessionId, "SCROLL");
@@ -159,10 +159,15 @@ export async function runInstagramEngagement(
         `[ig-bot] [${ts()}] scroll #${loopNum} (${elapsedSec}s elapsed, ${scrollAmount}px)`
       );
 
-      // Probabilistic interactions
+      // Watch the video — pause ~30s to simulate viewing the full post
+      const viewDuration = 28_000 + Math.floor(Math.random() * 5_000); // 28-33s
+      console.log(`[ig-bot] [${ts()}] watching video for ${(viewDuration / 1000).toFixed(0)}s`);
+      await sleep(viewDuration);
+
+      // Probabilistic interactions after watching
       await performInteractions(page, sessionId, customComments);
 
-      // Gaussian delay between scrolls
+      // Short pause before scrolling to next post
       const delay = gaussianDelay(MIN_DELAY_MS, MAX_DELAY_MS);
       console.log(`[ig-bot] [${ts()}] waiting ${delay}ms before next scroll`);
       await sleep(delay);
