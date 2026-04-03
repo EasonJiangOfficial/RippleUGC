@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ThemeProvider } from "@/lib/theme-context";
+import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -53,6 +54,7 @@ export default function RootLayout({
         <ThemeProvider>
           <AuthProvider>
             <AppLayout>{children}</AppLayout>
+            <Analytics />
           </AuthProvider>
         </ThemeProvider>
       </body>
