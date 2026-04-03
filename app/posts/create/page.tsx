@@ -516,6 +516,7 @@ export default function CreatePostPage() {
             id: a.id,
             platform: a.platform,
             username: a.username,
+            tokenExpiresAt: a.tokenExpiresAt ?? null,
           })),
           hasMessaging: (c.messagingIntegrations?.length ?? 0) > 0,
         }))}
