@@ -31,6 +31,7 @@ interface Post {
   status: string;
   description: string | null;
   scheduledAt: string;
+  createdAt: string;
   campaignId: string | null;
 }
 
@@ -145,9 +146,19 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
     (date: string): Slot[] => {
       const startOfDay = dayjs(date).startOf("day");
       const endOfDay = dayjs(date).endOf("day");
+      const isToday = dayjs(date).isSame(dayjs(), "day");
 
-      // Get all posts for this day
+      // For today: show posts CREATED today (fills "videos to make today" slots)
+      // For future days: show posts SCHEDULED for that day
       const dayPosts = posts.filter((p) => {
+        if (isToday) {
+          const created = dayjs(p.createdAt);
+          const scheduled = dayjs(p.scheduledAt);
+          return (
+            (created.isAfter(startOfDay.subtract(1, "ms")) && created.isBefore(endOfDay.add(1, "ms"))) ||
+            (scheduled.isAfter(startOfDay.subtract(1, "ms")) && scheduled.isBefore(endOfDay.add(1, "ms")))
+          );
+        }
         const d = dayjs(p.scheduledAt);
         return d.isAfter(startOfDay.subtract(1, "ms")) && d.isBefore(endOfDay.add(1, "ms"));
       });
