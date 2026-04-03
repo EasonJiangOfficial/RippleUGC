@@ -637,7 +637,6 @@ export default function CreatePostPage() {
         setDescription("");
         setHashtags("");
         setScheduledAt("");
-        setFirstComment("");
       }, 3000);
     } catch (err: unknown) {
       const message =
