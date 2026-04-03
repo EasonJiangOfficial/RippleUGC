@@ -22,6 +22,7 @@ import {
   MessageSquare,
   CreditCard,
   ChevronDown,
+  X,
 } from "lucide-react";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
@@ -764,7 +765,66 @@ export default function LandingPage() {
           </span>
         </div>
 
-        <div className="max-w-lg mx-auto">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl mx-auto">
+          {/* Free Plan card (after trial expires) */}
+          <motion.div
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true }}
+            variants={fadeUp}
+            className="relative border border-gray-200 rounded-2xl p-8 flex flex-col gap-5 bg-white"
+          >
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-gray-500 mb-2">
+                Free Plan
+              </p>
+              <div className="flex items-end gap-1">
+                <span className="text-5xl font-extrabold text-gray-900">$0</span>
+                <span className="text-gray-400 mb-1.5 text-sm">/forever</span>
+              </div>
+              <p className="text-sm text-gray-400 mt-1">After your 7-day trial ends</p>
+            </div>
+
+            <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
+              {[
+                "5 video uploads per day",
+                "1 campaign",
+                "3 view refreshes per day",
+                "Manual upload only",
+              ].map((item) => (
+                <li key={item} className="flex items-center gap-2.5">
+                  <Check className="w-4 h-4 text-gray-400 shrink-0" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+
+            <div className="border-t border-gray-100 pt-3">
+              <p className="text-xs font-medium text-gray-400 mb-2">Not included:</p>
+              <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
+                {[
+                  "Google Drive batch upload",
+                  "Post planner templates",
+                  "Video inspiration scraper",
+                  "Engagement scroll bot",
+                  "Auto-feedback (Discord/Slack)",
+                ].map((item) => (
+                  <li key={item} className="flex items-center gap-2">
+                    <X className="w-3 h-3 text-gray-300 shrink-0" />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <Link
+              href="/register"
+              className="text-center py-3 rounded-xl text-sm font-semibold text-gray-700 border border-gray-200 hover:bg-gray-50 transition-colors"
+            >
+              Start free trial
+            </Link>
+          </motion.div>
+
           {/* Creator Pro plan */}
           <motion.div
             initial="hidden"
@@ -779,7 +839,7 @@ export default function LandingPage() {
               style={{ backgroundColor: "#2563eb" }}
             >
               <Sparkles className="w-3 h-3" />
-              7-DAY FREE TRIAL
+              MOST POPULAR
             </div>
             <div>
               <p className="text-xs font-semibold uppercase tracking-widest text-blue-600 mb-2">
@@ -854,12 +914,15 @@ export default function LandingPage() {
 
             <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
               {[
-                "Unlimited scheduled posts",
-                "Unlimited campaigns",
-                "Unlimited social accounts",
-                "Multi-user team access",
+                "30 video uploads per day",
+                "5 campaigns",
+                "10 view refreshes per day",
+                "Google Drive batch upload",
+                "Post planner templates",
+                "Video inspiration scraper",
+                "Engagement scroll bot",
+                "Auto-feedback (Discord/Slack)",
                 "Priority support",
-                "Early access to new features",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
                   <Check className="w-4 h-4 text-blue-500 shrink-0" />

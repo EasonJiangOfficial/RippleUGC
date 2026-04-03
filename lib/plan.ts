@@ -16,6 +16,9 @@ export type LimitCheckResult =
   | { allowed: false; reason: string };
 
 const PRO_DAILY_UPLOAD_LIMIT = 30;
+const FREE_DAILY_UPLOAD_LIMIT = 5;
+const PRO_MAX_CAMPAIGNS = 5;
+const FREE_MAX_CAMPAIGNS = 1;
 
 /** Check whether a user's trial is still active. */
 function isTrialActive(trialEndsAt: Date | null): boolean {
@@ -41,8 +44,6 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   };
 }
 
-const MAX_CAMPAIGNS = 5;
-
 export async function canCreateCampaign(userId: string): Promise<LimitCheckResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
@@ -58,12 +59,16 @@ export async function canCreateCampaign(userId: string): Promise<LimitCheckResul
     };
   }
 
-  // Enforce max 5 campaigns
+  // Trial gets Pro limits; expired trial (free) gets limited
+  const isProOrTrial = user.plan === "PRO" || isTrialActive(user.trialEndsAt);
+  const maxCampaigns = isProOrTrial ? PRO_MAX_CAMPAIGNS : FREE_MAX_CAMPAIGNS;
   const campaignCount = await prisma.campaign.count({ where: { userId } });
-  if (campaignCount >= MAX_CAMPAIGNS) {
+  if (campaignCount >= maxCampaigns) {
     return {
       allowed: false,
-      reason: `Campaign limit reached (${MAX_CAMPAIGNS} max). Delete a campaign to create a new one.`,
+      reason: isProOrTrial
+        ? `Campaign limit reached (${maxCampaigns} max). Delete a campaign to create a new one.`
+        : `Free plan allows ${FREE_MAX_CAMPAIGNS} campaign. Upgrade to Pro for up to ${PRO_MAX_CAMPAIGNS} campaigns.`,
     };
   }
 
@@ -130,11 +135,16 @@ export async function canUploadVideo(userId: string): Promise<LimitCheckResult> 
     storedDate.getUTCDate() === today.getUTCDate();
 
   const currentCount = isToday ? user.dailyUploadCount : 0;
+  // Trial gets Pro limits; expired trial (free) gets limited
+  const isProOrTrial = user.plan === "PRO" || isTrialActive(user.trialEndsAt);
+  const dailyLimit = isProOrTrial ? PRO_DAILY_UPLOAD_LIMIT : FREE_DAILY_UPLOAD_LIMIT;
 
-  if (currentCount >= PRO_DAILY_UPLOAD_LIMIT) {
+  if (currentCount >= dailyLimit) {
     return {
       allowed: false,
-      reason: `Daily upload limit reached (${PRO_DAILY_UPLOAD_LIMIT}/day). Try again tomorrow.`,
+      reason: user.plan === "PRO"
+        ? `Daily upload limit reached (${dailyLimit}/day). Try again tomorrow.`
+        : `Free trial upload limit reached (${dailyLimit}/day). Upgrade to Pro for ${PRO_DAILY_UPLOAD_LIMIT}/day.`,
     };
   }
 
@@ -292,23 +302,25 @@ export async function getPlanStatus(userId: string) {
     storedDate.getUTCDate() === today.getUTCDate();
   const uploadsToday = isUploadToday ? user.dailyUploadCount : 0;
 
+  const isPro = user.plan === "PRO";
+
   return {
     plan: user.plan,
     planExpiresAt: user.planExpiresAt,
-    isPro: user.plan === "PRO",
+    isPro,
     trial: {
       isTrialing,
-      trialExpired: user.plan !== "PRO" && trialExpired,
+      trialExpired: !isPro && trialExpired,
       daysLeft,
       trialEndsAt: user.trialEndsAt,
       postsUsed: user.trialPostsUsed,
       postsLimit: Infinity,
       campaignsUsed: user.trialCampaignsUsed,
-      campaignsLimit: Infinity,
+      campaignsLimit: (isPro || isTrialing) ? PRO_MAX_CAMPAIGNS : FREE_MAX_CAMPAIGNS,
     },
     uploads: {
       today: uploadsToday,
-      limit: PRO_DAILY_UPLOAD_LIMIT,
+      limit: (isPro || isTrialing) ? PRO_DAILY_UPLOAD_LIMIT : FREE_DAILY_UPLOAD_LIMIT,
     },
   };
 }

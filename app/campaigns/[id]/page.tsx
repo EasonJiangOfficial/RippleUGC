@@ -328,6 +328,16 @@ export default function CampaignDetailPage() {
   const [draftTiers, setDraftTiers] = useState<ViewBonusTier[]>([]);
   const [savingRevenue, setSavingRevenue] = useState(false);
 
+  // Plan status — used to gate Pro-only features
+  const [isPro, setIsPro] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/user/plan")
+      .then((r) => r.ok ? r.json() : null)
+      .then((data) => { setIsPro(data?.isPro || data?.trial?.isTrialing || false); })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     fetchCampaign();
   }, [id]);
@@ -1087,11 +1097,11 @@ export default function CampaignDetailPage() {
         </div>
       </GlassCard>
 
-      {/* Video Inspiration */}
-      <InspirationSection campaignId={campaign.id} />
+      {/* Video Inspiration — Pro only */}
+      {isPro && <InspirationSection campaignId={campaign.id} />}
 
-      {/* Auto Feedback (Discord/Slack) */}
-      <MessagingIntegrations campaignId={campaign.id} campaignName={campaign.name} />
+      {/* Auto Feedback (Discord/Slack) — Pro only */}
+      {isPro && <MessagingIntegrations campaignId={campaign.id} campaignName={campaign.name} />}
 
       {/* Connected Accounts */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
@@ -1140,8 +1150,8 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    {/* Auto warmup scroll bot status */}
-                    <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
+                    {/* Auto warmup scroll bot status — Pro only */}
+                    {isPro && <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
                       <div className="flex items-center gap-1.5">
                         <Cookie className="w-3 h-3 text-themed-dim" />
                         <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
@@ -1173,7 +1183,7 @@ export default function CampaignDetailPage() {
                           {a.cookieLinked ? "Re-link" : "Link Session"}
                         </button>
                       </div>
-                    </div>
+                    </div>}
                   </div>
                 );
               })}
@@ -1227,8 +1237,8 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    {/* Auto warmup scroll bot status */}
-                    <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
+                    {/* Auto warmup scroll bot status — Pro only */}
+                    {isPro && <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
                       <div className="flex items-center gap-1.5">
                         <Cookie className="w-3 h-3 text-themed-dim" />
                         <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
@@ -1260,7 +1270,7 @@ export default function CampaignDetailPage() {
                           {a.cookieLinked ? "Re-link" : "Link Session"}
                         </button>
                       </div>
-                    </div>
+                    </div>}
                   </div>
                 );
               })}

@@ -156,13 +156,18 @@ export default function CreatePostPage() {
     saved?.feedbackEnabled ?? true
   );
 
-  // ─── Upload limit state ────────────────────────────────────────────────────
+  // ─── Plan status state ─────────────────────────────────────────────────────
   const [uploadLimit, setUploadLimit] = useState<{ today: number; limit: number } | null>(null);
+  const [isPro, setIsPro] = useState(false);
 
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => r.ok ? r.json() : null)
-      .then((data) => { if (data?.uploads) setUploadLimit(data.uploads); })
+      .then((data) => {
+        if (data?.uploads) setUploadLimit(data.uploads);
+        // Pro OR active trial = full features; free (expired trial) = limited
+        setIsPro(data?.isPro || data?.trial?.isTrialing || false);
+      })
       .catch(() => {});
   }, []);
 
@@ -712,23 +717,25 @@ export default function CreatePostPage() {
       {/* ─── Performance Graph ─────────────────────────────────────────── */}
       <PerformanceGraph />
 
-      {/* ─── Post Planner (Notion-like blocks) ──────────────────────────── */}
-      <div data-tutorial="post-planner">
-        <PostPlanner
-          key={plannerKey}
-          refreshKey={plannerKey}
-          onBlockClick={(campaignId, date, postId, slotIndex) => {
-            setSlideoutCampaignId(campaignId);
-            setSlideoutDate(date);
-            setSlideoutPostId(postId);
-            setSlideoutSlotIndex(slotIndex ?? 0);
-            setSlideoutOpen(true);
-          }}
-        />
-      </div>
+      {/* ─── Post Planner (Notion-like blocks) — Pro only ──────────────── */}
+      {isPro && (
+        <div data-tutorial="post-planner">
+          <PostPlanner
+            key={plannerKey}
+            refreshKey={plannerKey}
+            onBlockClick={(campaignId, date, postId, slotIndex) => {
+              setSlideoutCampaignId(campaignId);
+              setSlideoutDate(date);
+              setSlideoutPostId(postId);
+              setSlideoutSlotIndex(slotIndex ?? 0);
+              setSlideoutOpen(true);
+            }}
+          />
+        </div>
+      )}
 
       {/* Planner Slideout */}
-      {slideoutOpen && (() => {
+      {isPro && slideoutOpen && (() => {
         const campaign = slideoutCampaignId
           ? campaigns.find((c) => c.id === slideoutCampaignId)
           : null;
@@ -809,18 +816,20 @@ export default function CreatePostPage() {
         <div className="flex-1 h-px bg-black/10 dark:bg-white/10" />
       </div>
 
-      {/* Batch Upload Button */}
-      <div className="flex justify-end">
-        <button
-          type="button"
-          data-tutorial="batch-upload-btn"
-          onClick={() => setBatchModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-black/5 dark:bg-white/5 border border-themed text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
-        >
-          <FolderOpen className="w-4 h-4" />
-          Batch Upload from Drive Folder
-        </button>
-      </div>
+      {/* Batch Upload Button — Pro only */}
+      {isPro && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            data-tutorial="batch-upload-btn"
+            onClick={() => setBatchModalOpen(true)}
+            className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium bg-black/5 dark:bg-white/5 border border-themed text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
+          >
+            <FolderOpen className="w-4 h-4" />
+            Batch Upload from Drive Folder
+          </button>
+        </div>
+      )}
 
       {feedbackEnabled && !hasMessagingConnected && selectedCampaignId && (
         <div className="flex items-center gap-2 px-4 py-3 rounded-xl border border-amber-500/20 bg-amber-500/5 text-amber-400 text-sm">
@@ -844,7 +853,7 @@ export default function CreatePostPage() {
               Video Asset
             </h2>
 
-            {/* Upload mode toggle */}
+            {/* Upload mode toggle — Drive tab is Pro only */}
             <div className="flex gap-2 mb-4">
               <button
                 type="button"
@@ -858,18 +867,20 @@ export default function CreatePostPage() {
                 <UploadCloud className="w-4 h-4" />
                 File
               </button>
-              <button
-                type="button"
-                onClick={() => setUploadMode("drive")}
-                className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
-                  uploadMode === "drive"
-                    ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
-                    : "bg-black/5 dark:bg-white/5 border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
-                }`}
-              >
-                <Link className="w-4 h-4" />
-                Drive
-              </button>
+              {isPro && (
+                <button
+                  type="button"
+                  onClick={() => setUploadMode("drive")}
+                  className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
+                    uploadMode === "drive"
+                      ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
+                      : "bg-black/5 dark:bg-white/5 border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+                  }`}
+                >
+                  <Link className="w-4 h-4" />
+                  Drive
+                </button>
+              )}
             </div>
 
             {uploadMode === "file" ? (

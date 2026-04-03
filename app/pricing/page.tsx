@@ -10,6 +10,7 @@ import {
   Sparkles,
   ChevronLeft,
   ChevronDown,
+  X,
 } from "lucide-react";
 import { CompetitorComparisonTable } from "@/components/CompetitorComparisonTable";
 import { motion, AnimatePresence } from "framer-motion";
@@ -112,7 +113,47 @@ export default function PricingPage() {
           </span>
         </div>
 
-        {/* Single Pro plan card */}
+        {/* Trial + Free plan info */}
+        <div className="max-w-lg mx-auto mb-6 space-y-3">
+          <GlassCard className="p-5 relative">
+            <div className="flex items-center gap-2 mb-2">
+              <Sparkles className="w-4 h-4 text-blue-500" />
+              <p className="text-sm font-semibold text-themed">7-Day Free Trial</p>
+            </div>
+            <p className="text-xs text-themed-muted">All Pro features unlocked for 7 days. No credit card required.</p>
+          </GlassCard>
+          <GlassCard className="p-5 relative">
+            <p className="text-xs font-semibold uppercase tracking-widest text-themed-dim mb-3">After trial (no subscription)</p>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+              <div className="flex items-center gap-2 text-themed-muted">
+                <Check className="w-3.5 h-3.5 text-themed-dim shrink-0" />
+                5 uploads/day
+              </div>
+              <div className="flex items-center gap-2 text-themed-dim">
+                <X className="w-3.5 h-3.5 text-red-400/60 shrink-0" />
+                Google Drive batch upload
+              </div>
+              <div className="flex items-center gap-2 text-themed-muted">
+                <Check className="w-3.5 h-3.5 text-themed-dim shrink-0" />
+                1 campaign
+              </div>
+              <div className="flex items-center gap-2 text-themed-dim">
+                <X className="w-3.5 h-3.5 text-red-400/60 shrink-0" />
+                Post planner templates
+              </div>
+              <div className="flex items-center gap-2 text-themed-muted">
+                <Check className="w-3.5 h-3.5 text-themed-dim shrink-0" />
+                3 refreshes/day
+              </div>
+              <div className="flex items-center gap-2 text-themed-dim">
+                <X className="w-3.5 h-3.5 text-red-400/60 shrink-0" />
+                Inspiration &amp; engagement bot
+              </div>
+            </div>
+          </GlassCard>
+        </div>
+
+        {/* Pro plan card */}
         <GlassCard
           glowColor="primary"
           className="p-8 relative border-blue-500/30 dark:border-blue-500/30 max-w-lg mx-auto"
@@ -183,12 +224,15 @@ export default function PricingPage() {
 
           <ul className="flex flex-col gap-2.5 text-sm text-themed-muted mb-8">
             {[
-              "Unlimited scheduled posts",
-              "Unlimited campaigns",
-              "Unlimited social accounts",
-              "Multi-user team access",
+              "30 video uploads per day",
+              "5 campaigns",
+              "10 view refreshes per day",
+              "Google Drive batch upload",
+              "Post planner templates",
+              "Video inspiration scraper",
+              "Engagement scroll bot",
+              "Auto-feedback (Discord/Slack)",
               "Priority support",
-              "Early access to new features",
             ].map((item) => (
               <li key={item} className="flex items-center gap-2.5">
                 <Check className="w-4 h-4 text-blue-500 shrink-0" />
