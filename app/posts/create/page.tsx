@@ -626,7 +626,19 @@ export default function CreatePostPage() {
       playDing();
       setTimeout(() => playFanfare(), 300);
 
-      setTimeout(() => router.push("/posts/create"), 3000);
+      // Reset form after success so user can schedule another post
+      setTimeout(() => {
+        setSuccess(false);
+        setUploadProgress(0);
+        setIsUploading(false);
+        setIsSubmitting(false);
+        setFile(null);
+        setVideoPreviewUrl(null);
+        setDescription("");
+        setHashtags("");
+        setScheduledAt("");
+        setFirstComment("");
+      }, 3000);
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : "An unexpected error occurred";
