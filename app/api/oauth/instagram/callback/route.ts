@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
   requireDefined(code, 'OAuth authorization code');
   requireDefined(userId, 'authenticated session');
 
-  console.log("[instagram/callback] Received params — code:", code ? "present" : "MISSING", "error:", errorParam ?? "none", "state:", state, "savedState:", savedState);
+  console.log("[instagram/callback] Received params — code:", code ? "present" : "MISSING", "error:", errorParam ?? "none", "campaignId:", campaignId);
 
   if (errorParam || !code) {
     console.error("[instagram/callback] Denied or no code. errorParam:", errorParam);
