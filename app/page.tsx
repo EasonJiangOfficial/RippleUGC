@@ -817,12 +817,6 @@ export default function LandingPage() {
               </ul>
             </div>
 
-            <Link
-              href="/register"
-              className="text-center py-3 rounded-xl text-sm font-semibold text-gray-700 border border-gray-200 hover:bg-gray-50 transition-colors"
-            >
-              Start free trial
-            </Link>
           </motion.div>
 
           {/* Creator Pro plan */}
