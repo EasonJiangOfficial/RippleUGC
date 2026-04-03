@@ -736,7 +736,6 @@ export default function CreatePostPage() {
       {isPro && (
         <div data-tutorial="post-planner">
           <PostPlanner
-            key={plannerKey}
             refreshKey={plannerKey}
             onBlockClick={(campaignId, date, postId, slotIndex) => {
               setSlideoutCampaignId(campaignId);
