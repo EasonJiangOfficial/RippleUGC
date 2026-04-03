@@ -20,6 +20,7 @@ import {
   Play,
   Save,
   Unlink,
+  FlaskConical,
 } from "lucide-react";
 import { PostPlanner } from "@/components/posts/PostPlanner";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
@@ -529,6 +530,15 @@ export default function CreatePostPage() {
               <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
                 <HardDrive className="w-5 h-5 text-blue-500" />
                 Google Drive Auto-Post
+                <span className="relative group">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-amber-500/15 text-amber-500 border border-amber-500/25 cursor-help">
+                    <FlaskConical className="w-3 h-3" />
+                    Experimental
+                  </span>
+                  <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2.5 rounded-lg bg-gray-900 text-white text-[11px] leading-relaxed opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-30 shadow-lg">
+                    Autoposting works but you&apos;ll see a warning from Google when connecting. Just click &quot;Advanced&quot; then &quot;Go to app&quot; to continue. All data is confidential and won&apos;t be shared.
+                  </span>
+                </span>
               </h2>
               <button
                 type="button"

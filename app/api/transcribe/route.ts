@@ -69,17 +69,69 @@ export async function POST(req: NextRequest) {
 
   // Call Deepgram REST API
   try {
-    const dgResponse = await fetch(
-      "https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&paragraphs=true",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Token ${apiKey}`,
-          "Content-Type": "application/json",
+    let dgResponse: Response;
+
+    if (video.mediaUrl) {
+      // Direct CDN URL — pass as URL reference to Deepgram
+      dgResponse = await fetch(
+        "https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&paragraphs=true",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Token ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ url: transcriptionUrl }),
         },
-        body: JSON.stringify({ url: transcriptionUrl }),
-      },
-    );
+      );
+    } else {
+      // No direct media URL — try downloading the video and uploading binary to Deepgram
+      // This handles TikTok/Instagram page URLs where Deepgram can't fetch directly
+      let videoBuffer: ArrayBuffer;
+      try {
+        const videoResponse = await fetch(transcriptionUrl, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          },
+          redirect: "follow",
+        });
+
+        if (!videoResponse.ok) {
+          return NextResponse.json(
+            { error: "Could not download the video for transcription. The video URL may be expired or inaccessible." },
+            { status: 502 },
+          );
+        }
+
+        const contentType = videoResponse.headers.get("content-type") || "";
+        // If we got HTML back instead of a video, the URL is a page, not a media file
+        if (contentType.includes("text/html")) {
+          return NextResponse.json(
+            { error: "This video cannot be transcribed automatically — the platform doesn't provide a direct media link. Try a video with a direct URL." },
+            { status: 422 },
+          );
+        }
+
+        videoBuffer = await videoResponse.arrayBuffer();
+      } catch {
+        return NextResponse.json(
+          { error: "Failed to download the video for transcription." },
+          { status: 502 },
+        );
+      }
+
+      dgResponse = await fetch(
+        "https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&paragraphs=true",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Token ${apiKey}`,
+            "Content-Type": "application/octet-stream",
+          },
+          body: videoBuffer,
+        },
+      );
+    }
 
     if (!dgResponse.ok) {
       const errText = await dgResponse.text();
