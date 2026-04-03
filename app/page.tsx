@@ -932,7 +932,7 @@ export default function LandingPage() {
             >
               Start free trial
             </Link>
-            <p className="text-center text-xs text-gray-400">Cancel anytime.</p>
+            <p className="text-center text-xs text-gray-400">No credit card required. Cancel anytime.</p>
           </motion.div>
 
           {/* ── Brand pricing card — COMMENTED OUT ──────────────────
@@ -997,7 +997,7 @@ export default function LandingPage() {
             </Link>
           </motion.div>
           <motion.p variants={fadeIn} className="mt-4 text-sm text-gray-400">
-            7-day free trial &middot; Cancel anytime
+            7-day free trial &middot; No credit card required &middot; Cancel anytime
           </motion.p>
         </motion.div>
       </section>

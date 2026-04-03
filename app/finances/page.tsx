@@ -138,6 +138,16 @@ export default function FinancesPage() {
   const [showSortDropdown, setShowSortDropdown] = useState(false);
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
+  const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
+
+  const toggleExclude = (id: string) => {
+    setExcludedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const fetchFinances = () => {
     const params = new URLSearchParams();
@@ -211,17 +221,18 @@ export default function FinancesPage() {
     return sorted;
   }, [data, timePeriod, sortBy, customStart, customEnd]);
 
-  // Summary for filtered period
+  // Summary for filtered period (excluding toggled-off videos)
   const filteredSummary = useMemo(() => {
-    const totalEarned = filteredEarnings.reduce((s, e) => s + e.totalEarned, 0);
-    const totalVideos = filteredEarnings.length;
+    const counted = filteredEarnings.filter((e) => !excludedIds.has(e.id));
+    const totalEarned = counted.reduce((s, e) => s + e.totalEarned, 0);
+    const totalVideos = counted.length;
     const avgPerVideo = totalVideos > 0 ? totalEarned / totalVideos : 0;
     const thisMonthStart = dayjs().startOf("month").toDate();
-    const thisMonth = filteredEarnings
+    const thisMonth = counted
       .filter((e) => new Date(e.postedAt) >= thisMonthStart)
       .reduce((s, e) => s + e.totalEarned, 0);
     return { totalEarned, thisMonth, avgPerVideo, totalVideos };
-  }, [filteredEarnings]);
+  }, [filteredEarnings, excludedIds]);
 
   // Chart data — group earnings by week
   const chartData = useMemo(() => {
@@ -496,6 +507,7 @@ export default function FinancesPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-themed">
+                  <th className="text-center px-2 py-3 text-xs text-themed-dim font-medium w-8"></th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Date</th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Video</th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Campaign</th>
@@ -514,8 +526,18 @@ export default function FinancesPage() {
                     animate={{ opacity: 1 }}
                     transition={{ delay: i * 0.02 }}
                     onClick={() => router.push(`/posts/${e.scheduledPostId ?? e.id}`)}
-                    className="border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-colors cursor-pointer"
+                    className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${excludedIds.has(e.id) ? "opacity-40 line-through" : ""}`}
                   >
+                    <td className="px-2 py-3 text-center">
+                      <input
+                        type="checkbox"
+                        checked={!excludedIds.has(e.id)}
+                        onChange={(ev) => { ev.stopPropagation(); toggleExclude(e.id); }}
+                        onClick={(ev) => ev.stopPropagation()}
+                        className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
+                        title={excludedIds.has(e.id) ? "Include in earnings" : "Exclude from earnings"}
+                      />
+                    </td>
                     <td className="px-4 py-3 text-themed-muted whitespace-nowrap">
                       {dayjs(e.postedAt).format("MMM D, YYYY")}
                     </td>
