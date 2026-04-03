@@ -8,7 +8,7 @@ const competitors = [
   {
     name: "RippleUGC",
     highlight: true,
-    startingPrice: "Free / $20/mo",
+    startingPrice: "$20/mo",
     freePlan: true,
     freePlanDetail: "7-day free trial",
     maxPosts: "30/day ($20/mo)",
