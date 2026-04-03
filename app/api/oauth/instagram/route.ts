@@ -22,6 +22,7 @@ export async function GET(req: NextRequest) {
   cookieStore.set("ig_oauth_state", state, {
     httpOnly: true,
     secure: isSecure,
+    sameSite: "lax",
     maxAge: 600,
     path: "/",
   });
