@@ -22,6 +22,7 @@ export async function GET(req: NextRequest) {
   cookieStore.set("tiktok_oauth_state", state, {
     httpOnly: true,
     secure: isSecure,
+    sameSite: "lax",
     maxAge: 600,
     path: "/",
   });
@@ -29,6 +30,7 @@ export async function GET(req: NextRequest) {
     cookieStore.set("tiktok_oauth_campaign", campaignId, {
       httpOnly: true,
       secure: isSecure,
+      sameSite: "lax",
       maxAge: 600,
       path: "/",
     });

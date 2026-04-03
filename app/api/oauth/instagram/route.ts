@@ -30,6 +30,7 @@ export async function GET(req: NextRequest) {
     cookieStore.set("ig_oauth_campaign", campaignId, {
       httpOnly: true,
       secure: isSecure,
+      sameSite: "lax",
       maxAge: 600,
       path: "/",
     });

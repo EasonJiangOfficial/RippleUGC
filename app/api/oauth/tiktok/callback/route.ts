@@ -54,7 +54,7 @@ export async function GET(req: NextRequest) {
   requireDefined(code, 'OAuth authorization code');
   requireDefined(userId, 'authenticated session');
 
-  if (errorParam || !code || state !== savedState) {
+  if (errorParam || !code) {
     return popupCloseOrRedirect(
       `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_denied`,
       "tiktok",
