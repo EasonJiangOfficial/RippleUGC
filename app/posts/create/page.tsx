@@ -619,6 +619,9 @@ export default function CreatePostPage() {
       localStorage.removeItem(STORAGE_KEY);
       toast.success("Post scheduled successfully!");
 
+      // Refresh planner blocks so the new post shows up
+      setPlannerKey((k) => k + 1);
+
       // Play celebration sounds
       playDing();
       setTimeout(() => playFanfare(), 300);
