@@ -55,6 +55,9 @@ export async function GET(req: NextRequest) {
         fields: "files(id,name,mimeType),nextPageToken",
         pageSize: 100,
         orderBy: "name",
+        includeItemsFromAllDrives: true,
+        supportsAllDrives: true,
+        corpora: "allDrives",
       },
       headers: {
         Authorization: `Bearer ${accessToken}`,

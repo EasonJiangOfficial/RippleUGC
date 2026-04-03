@@ -1140,8 +1140,8 @@ export default function CampaignDetailPage() {
       {/* Video Inspiration — Pro only */}
       <div className="relative">
         {!isPro && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/50 dark:bg-gray-700/60 rounded-xl backdrop-blur-[2px]" style={{ filter: "saturate(0)" }}>
-            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors" style={{ filter: "saturate(1)" }}>
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/30 dark:bg-gray-700/40 rounded-xl backdrop-blur-[2px]">
+            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
               <Sparkles className="w-3 h-3" />
               Upgrade to Pro
             </Link>
@@ -1155,8 +1155,8 @@ export default function CampaignDetailPage() {
       {/* Auto Feedback (Discord/Slack) — Pro only */}
       <div className="relative">
         {!isPro && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/50 dark:bg-gray-700/60 rounded-xl backdrop-blur-[2px]" style={{ filter: "saturate(0)" }}>
-            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors" style={{ filter: "saturate(1)" }}>
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/30 dark:bg-gray-700/40 rounded-xl backdrop-blur-[2px]">
+            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
               <Sparkles className="w-3 h-3" />
               Upgrade to Pro
             </Link>
@@ -1214,17 +1214,9 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    {/* Auto warmup scroll bot status — Pro only */}
-                    <div className="relative">
-                      {!isPro && (
-                        <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/50 dark:bg-gray-700/60 rounded-lg backdrop-blur-[2px]">
-                          <Link href="/pricing" className="flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600 text-white text-[10px] font-medium hover:bg-blue-500 transition-colors">
-                            <Sparkles className="w-2.5 h-2.5" />
-                            PRO
-                          </Link>
-                        </div>
-                      )}
-                      <div className={`flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5 ${!isPro ? "pointer-events-none grayscale opacity-50" : ""}`}>
+                    {/* Auto warmup scroll bot status */}
+                    <div>
+                      <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
                         <div className="flex items-center gap-1.5">
                           <Cookie className="w-3 h-3 text-themed-dim" />
                           <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
@@ -1311,17 +1303,9 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    {/* Auto warmup scroll bot status — Pro only */}
-                    <div className="relative">
-                      {!isPro && (
-                        <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/50 dark:bg-gray-700/60 rounded-lg backdrop-blur-[2px]">
-                          <Link href="/pricing" className="flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600 text-white text-[10px] font-medium hover:bg-blue-500 transition-colors">
-                            <Sparkles className="w-2.5 h-2.5" />
-                            PRO
-                          </Link>
-                        </div>
-                      )}
-                      <div className={`flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5 ${!isPro ? "pointer-events-none grayscale opacity-50" : ""}`}>
+                    {/* Auto warmup scroll bot status */}
+                    <div>
+                      <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
                         <div className="flex items-center gap-1.5">
                           <Cookie className="w-3 h-3 text-themed-dim" />
                           <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>

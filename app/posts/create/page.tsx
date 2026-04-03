@@ -178,7 +178,8 @@ export default function CreatePostPage() {
           // Reset form for new config
           setSelectedFolderId("");
           setSelectedFolderName("");
-          setAutoApprove(true);
+          const campaign = campaigns.find((c) => c.id === driveCampaignId);
+          setAutoApprove((campaign?.messagingIntegrations?.length ?? 0) > 0);
           setScheduleMode("interval");
           setScheduleInterval(3);
           const validIds = driveCampaignAccounts.map((a) => a.id);
@@ -217,7 +218,11 @@ export default function CreatePostPage() {
   // ─── Listen for OAuth postMessage ──────────────────────────────────────────
   useEffect(() => {
     const handler = (e: MessageEvent) => {
-      if (e.data?.type === "oauth-success" && e.data?.platform === "google-drive") {
+      if ((e.data?.type === "oauth_complete" || e.data?.type === "oauth-success") && e.data?.platform === "google-drive") {
+        if (e.data?.success === false) {
+          toast.error("Google Drive connection failed. Please try again.");
+          return;
+        }
         // Refetch drive watch config after OAuth
         if (driveCampaignId) {
           setDriveWatchLoading(true);
@@ -229,7 +234,9 @@ export default function CreatePostPage() {
               // Auto-fetch folders
               fetchDriveFolders();
             })
-            .catch(() => {})
+            .catch(() => {
+              toast.error("Failed to load Drive config after connecting.");
+            })
             .finally(() => setDriveWatchLoading(false));
         }
       }
@@ -419,32 +426,22 @@ export default function CreatePostPage() {
       {/* ─── Performance Graph ─────────────────────────────────────────── */}
       <PerformanceGraph />
 
-      {/* ─── Post Planner (Notion-like blocks) — Pro only ──────────────── */}
-      <div className="relative" data-tutorial="post-planner">
-        {!isPro && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-xl backdrop-blur-[1px]">
-            <a href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
-              <Sparkles className="w-3 h-3" />
-              Upgrade to Pro
-            </a>
-          </div>
-        )}
-        <div className={!isPro ? "pointer-events-none" : ""}>
-          <PostPlanner
-            refreshKey={plannerKey}
-            onBlockClick={(campaignId, date, postId, slotIndex) => {
-              setSlideoutCampaignId(campaignId);
-              setSlideoutDate(date);
-              setSlideoutPostId(postId);
-              setSlideoutSlotIndex(slotIndex ?? 0);
-              setSlideoutOpen(true);
-            }}
-          />
-        </div>
+      {/* ─── Post Planner (Notion-like blocks) ──────────────────────────── */}
+      <div data-tutorial="post-planner">
+        <PostPlanner
+          refreshKey={plannerKey}
+          onBlockClick={(campaignId, date, postId, slotIndex) => {
+            setSlideoutCampaignId(campaignId);
+            setSlideoutDate(date);
+            setSlideoutPostId(postId);
+            setSlideoutSlotIndex(slotIndex ?? 0);
+            setSlideoutOpen(true);
+          }}
+        />
       </div>
 
       {/* Planner Slideout */}
-      {isPro && slideoutOpen && (() => {
+      {slideoutOpen && (() => {
         const campaign = slideoutCampaignId
           ? campaigns.find((c) => c.id === slideoutCampaignId)
           : null;
@@ -496,14 +493,12 @@ export default function CreatePostPage() {
       })()}
 
       {/* ─── Batch Upload from Drive ─────────────────────────────────────── */}
-      {isPro && (
-        <div className="flex justify-end">
-          <Button variant="secondary" size="sm" onClick={() => setBatchModalOpen(true)}>
-            <FolderOpen className="w-4 h-4 mr-2" />
-            Batch Upload from Drive Folder
-          </Button>
-        </div>
-      )}
+      <div className="flex justify-end">
+        <Button variant="secondary" size="sm" onClick={() => setBatchModalOpen(true)}>
+          <FolderOpen className="w-4 h-4 mr-2" />
+          Batch Upload from Drive Folder
+        </Button>
+      </div>
 
       <BatchDriveModal
         open={batchModalOpen}
@@ -527,17 +522,8 @@ export default function CreatePostPage() {
       />
 
       {/* ─── Google Drive Auto-Post Section ─────────────────────────────── */}
-      <div className="relative">
-        {!isPro && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-xl backdrop-blur-[1px]">
-            <a href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
-              <Sparkles className="w-3 h-3" />
-              Upgrade to Pro
-            </a>
-          </div>
-        )}
-        <div className={!isPro ? "pointer-events-none" : ""}>
-          <GlassCard className="p-6">
+      <div>
+        <GlassCard className="p-6">
             {/* Section header */}
             <div className="flex items-center justify-between mb-6">
               <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
@@ -816,24 +802,33 @@ export default function CreatePostPage() {
                       )}
                     </div>
 
-                    {/* Auto-approve toggle */}
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium text-themed">Auto-approve</span>
-                      <button
-                        type="button"
-                        onClick={() => setAutoApprove(!autoApprove)}
-                        className={`relative w-11 h-6 rounded-full transition-colors ${
-                          autoApprove ? "bg-blue-600" : "bg-black/10 dark:bg-white/10"
-                        }`}
-                      >
-                        <span
-                          className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
-                            autoApprove
-                              ? "bg-white translate-x-5.5"
-                              : "bg-black/30 dark:bg-white/30 translate-x-0.5"
-                          }`}
-                        />
-                      </button>
+                    {/* Auto submit for feedback toggle */}
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-medium text-themed">Auto submit for feedback</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!autoApprove && (driveCampaign?.messagingIntegrations?.length ?? 0) === 0) return;
+                            setAutoApprove(!autoApprove);
+                          }}
+                          disabled={(driveCampaign?.messagingIntegrations?.length ?? 0) === 0 && !autoApprove}
+                          className={`relative w-11 h-6 rounded-full transition-colors ${
+                            autoApprove ? "bg-blue-600" : "bg-black/10 dark:bg-white/10"
+                          } disabled:opacity-40 disabled:cursor-not-allowed`}
+                        >
+                          <span
+                            className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
+                              autoApprove
+                                ? "bg-white translate-x-5.5"
+                                : "bg-black/30 dark:bg-white/30 translate-x-0.5"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                      {(driveCampaign?.messagingIntegrations?.length ?? 0) === 0 && (
+                        <p className="text-xs text-amber-400 mt-1">Connect Discord or Slack to this campaign first to enable feedback.</p>
+                      )}
                     </div>
 
                     {/* Action buttons */}
@@ -875,7 +870,6 @@ export default function CreatePostPage() {
               </div>
             )}
           </GlassCard>
-        </div>
       </div>
 
       {/* ─── Instructions Modal ─────────────────────────────────────────── */}

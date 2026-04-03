@@ -5,7 +5,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { motion } from "framer-motion";
-import { Plus, CalendarDays, Folders } from "lucide-react";
+import { Plus, CalendarDays, Folders, Info, ClipboardList, CalendarCheck } from "lucide-react";
 import dayjs from "dayjs";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -36,6 +36,7 @@ interface Post {
 }
 
 type ViewMode = "day" | "week";
+type PlannerMode = "planning" | "schedule";
 
 interface PostPlannerProps {
   /** campaignId is optional — empty string means user picks campaign in slideout */
@@ -83,6 +84,8 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
   const [posts, setPosts] = useState<Post[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>("day");
+  const [plannerMode, setPlannerMode] = useState<PlannerMode>("planning");
+  const [showPlannerInfo, setShowPlannerInfo] = useState(false);
   const prevRefreshKey = useRef(refreshKey);
 
   // Fetch campaigns and posts
@@ -148,17 +151,22 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
       const endOfDay = dayjs(date).endOf("day");
       const isToday = dayjs(date).isSame(dayjs(), "day");
 
-      // For today: show posts CREATED today (fills "videos to make today" slots)
-      // For future days: show posts SCHEDULED for that day
+      // Planning view: show posts CREATED on that day (what you need to make)
+      // Schedule view: show posts SCHEDULED for that day (when they'll go live)
       const dayPosts = posts.filter((p) => {
-        if (isToday) {
-          const created = dayjs(p.createdAt);
-          const scheduled = dayjs(p.scheduledAt);
-          return (
-            (created.isAfter(startOfDay.subtract(1, "ms")) && created.isBefore(endOfDay.add(1, "ms"))) ||
-            (scheduled.isAfter(startOfDay.subtract(1, "ms")) && scheduled.isBefore(endOfDay.add(1, "ms")))
-          );
+        if (plannerMode === "planning") {
+          if (isToday) {
+            const created = dayjs(p.createdAt);
+            const scheduled = dayjs(p.scheduledAt);
+            return (
+              (created.isAfter(startOfDay.subtract(1, "ms")) && created.isBefore(endOfDay.add(1, "ms"))) ||
+              (scheduled.isAfter(startOfDay.subtract(1, "ms")) && scheduled.isBefore(endOfDay.add(1, "ms")))
+            );
+          }
+          const d = dayjs(p.scheduledAt);
+          return d.isAfter(startOfDay.subtract(1, "ms")) && d.isBefore(endOfDay.add(1, "ms"));
         }
+        // Schedule view: always filter by scheduledAt
         const d = dayjs(p.scheduledAt);
         return d.isAfter(startOfDay.subtract(1, "ms")) && d.isBefore(endOfDay.add(1, "ms"));
       });
@@ -178,16 +186,30 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
         const campaignPosts = postsByCampaign.get(campaign.id) ?? [];
         const target = campaign.dailyVideos;
 
-        for (let i = 0; i < Math.max(target, campaignPosts.length); i++) {
-          const post = i < campaignPosts.length ? campaignPosts[i] : null;
-          slots.push({
-            post,
-            campaignId: campaign.id,
-            campaignName: campaign.name,
-            campaignColor: campaign.color ?? "#3b82f6",
-            prefilled: i < target,
-            label: post ? undefined : `Video ${i + 1}`,
-          });
+        if (plannerMode === "schedule") {
+          // Schedule view: only show actual posts, no empty template slots
+          for (const post of campaignPosts) {
+            slots.push({
+              post,
+              campaignId: campaign.id,
+              campaignName: campaign.name,
+              campaignColor: campaign.color ?? "#3b82f6",
+              prefilled: false,
+            });
+          }
+        } else {
+          // Planning view: show template slots based on dailyVideos target
+          for (let i = 0; i < Math.max(target, campaignPosts.length); i++) {
+            const post = i < campaignPosts.length ? campaignPosts[i] : null;
+            slots.push({
+              post,
+              campaignId: campaign.id,
+              campaignName: campaign.name,
+              campaignColor: campaign.color ?? "#3b82f6",
+              prefilled: i < target,
+              label: post ? undefined : `Video ${i + 1}`,
+            });
+          }
         }
 
         // Remove from map so we don't double-count
@@ -210,7 +232,7 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
 
       return slots;
     },
-    [posts, activeCampaigns, campaignMap]
+    [posts, activeCampaigns, campaignMap, plannerMode]
   );
 
   // ─── Loading state ──────────────────────────────────────────────────────────
@@ -249,7 +271,7 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
         <div className="flex items-center gap-4 flex-wrap">
           <div className="flex items-center gap-2 text-xs text-themed-dim">
             <CalendarDays className="w-4 h-4" />
-            <span>{viewMode === "day" ? "Today" : "7-day planner"}</span>
+            <span>{plannerMode === "planning" ? "Planning" : "Schedule"} — {viewMode === "day" ? "Today" : "7 days"}</span>
           </div>
           {activeCampaigns.map((campaign) => (
             <div key={campaign.id} className="flex items-center gap-1.5 text-xs text-themed-muted">
@@ -263,30 +285,82 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
           ))}
         </div>
 
-        {/* View mode selector */}
-        <div className="flex rounded-lg border border-themed overflow-hidden text-xs font-medium">
-          <button
-            type="button"
-            onClick={() => setViewMode("day")}
-            className={`px-4 py-1.5 transition-all ${
-              viewMode === "day"
-                ? "bg-blue-600 text-white"
-                : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
-            }`}
-          >
-            Day
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode("week")}
-            className={`px-4 py-1.5 transition-all ${
-              viewMode === "week"
-                ? "bg-blue-600 text-white"
-                : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
-            }`}
-          >
-            Week
-          </button>
+        <div className="flex items-center gap-3">
+          {/* Planner mode toggle */}
+          <div className="relative flex items-center gap-1.5">
+            <div className="flex rounded-lg border border-themed overflow-hidden text-xs font-medium" data-tutorial="planner-mode">
+              <button
+                type="button"
+                onClick={() => setPlannerMode("planning")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 transition-all ${
+                  plannerMode === "planning"
+                    ? "bg-blue-600 text-white"
+                    : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+                }`}
+              >
+                <ClipboardList className="w-3 h-3" />
+                Planning
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlannerMode("schedule")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 transition-all ${
+                  plannerMode === "schedule"
+                    ? "bg-blue-600 text-white"
+                    : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+                }`}
+              >
+                <CalendarCheck className="w-3 h-3" />
+                Schedule
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPlannerInfo(!showPlannerInfo)}
+              className="text-themed-dim hover:text-themed-muted transition-colors"
+            >
+              <Info className="w-4 h-4" />
+            </button>
+            {showPlannerInfo && (
+              <div className="absolute top-full right-0 mt-2 w-72 p-3 rounded-xl bg-white dark:bg-gray-900 border border-themed shadow-lg z-20 text-xs space-y-2">
+                <div>
+                  <span className="font-semibold text-themed flex items-center gap-1"><ClipboardList className="w-3 h-3" /> Planning View</span>
+                  <p className="text-themed-muted mt-0.5">Shows your daily video targets as template blocks. Videos appear here when created, so you can track what you need to make today.</p>
+                </div>
+                <div>
+                  <span className="font-semibold text-themed flex items-center gap-1"><CalendarCheck className="w-3 h-3" /> Schedule View</span>
+                  <p className="text-themed-muted mt-0.5">Shows posts on the dates they&apos;re scheduled to go live. Use this to see exactly when each video will be published.</p>
+                </div>
+                <button onClick={() => setShowPlannerInfo(false)} className="text-blue-500 hover:text-blue-400 transition-colors text-[10px]">Got it</button>
+              </div>
+            )}
+          </div>
+
+          {/* Day/Week view mode selector */}
+          <div className="flex rounded-lg border border-themed overflow-hidden text-xs font-medium">
+            <button
+              type="button"
+              onClick={() => setViewMode("day")}
+              className={`px-4 py-1.5 transition-all ${
+                viewMode === "day"
+                  ? "bg-blue-600 text-white"
+                  : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+              }`}
+            >
+              Day
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("week")}
+              className={`px-4 py-1.5 transition-all ${
+                viewMode === "week"
+                  ? "bg-blue-600 text-white"
+                  : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+              }`}
+            >
+              Week
+            </button>
+          </div>
         </div>
       </div>
 

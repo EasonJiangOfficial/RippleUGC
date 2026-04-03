@@ -1,12 +1,12 @@
 import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
-import { PrismaAdapter } from "@auth/prisma-adapter";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 
 export const authOptions: NextAuthOptions = {
-  adapter: PrismaAdapter(prisma) as never,
+  // No adapter — we handle Google OAuth user creation/linking manually in signIn callback
+  // to support merging with existing email+password accounts
   session: { strategy: "jwt", maxAge: 7 * 24 * 60 * 60 },
   pages: {
     signIn: "/login",
@@ -51,6 +51,95 @@ export const authOptions: NextAuthOptions = {
     }),
   ],
   callbacks: {
+    async signIn({ user, account, profile }) {
+      // Google OAuth: merge with existing email account or create new
+      if (account?.provider === "google" && profile?.email) {
+        const existingUser = await prisma.user.findUnique({
+          where: { email: profile.email },
+          include: { accounts: true },
+        });
+
+        if (existingUser) {
+          // Check if Google account is already linked
+          const hasGoogleAccount = existingUser.accounts.some(
+            (a) => a.provider === "google"
+          );
+
+          if (!hasGoogleAccount) {
+            // Link Google account to existing user
+            await prisma.account.create({
+              data: {
+                userId: existingUser.id,
+                type: account.type,
+                provider: account.provider,
+                providerAccountId: account.providerAccountId,
+                refresh_token: account.refresh_token,
+                access_token: account.access_token,
+                expires_at: account.expires_at,
+                token_type: account.token_type,
+                scope: account.scope,
+                id_token: account.id_token,
+                session_state: account.session_state as string | null,
+              },
+            });
+          }
+
+          // Update user info from Google if missing
+          await prisma.user.update({
+            where: { id: existingUser.id },
+            data: {
+              emailVerified: true,
+              ...((!existingUser.name && profile.name) ? { name: profile.name } : {}),
+              ...((!existingUser.image && (profile as { picture?: string }).picture) ? { image: (profile as { picture?: string }).picture } : {}),
+            },
+          });
+
+          // Override the user.id so JWT callback uses the existing user
+          user.id = existingUser.id;
+          (user as { role?: string }).role = existingUser.role;
+          (user as { adminRole?: string }).adminRole = existingUser.adminRole;
+          (user as { onboardingCompleted?: boolean }).onboardingCompleted = existingUser.onboardingCompleted;
+          return true;
+        }
+
+        // No existing user — create new one
+        const newUser = await prisma.user.create({
+          data: {
+            email: profile.email,
+            name: profile.name ?? null,
+            image: (profile as { picture?: string }).picture ?? null,
+            emailVerified: true,
+            trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+          },
+        });
+
+        await prisma.account.create({
+          data: {
+            userId: newUser.id,
+            type: account.type,
+            provider: account.provider,
+            providerAccountId: account.providerAccountId,
+            refresh_token: account.refresh_token,
+            access_token: account.access_token,
+            expires_at: account.expires_at,
+            token_type: account.token_type,
+            scope: account.scope,
+            id_token: account.id_token,
+            session_state: account.session_state as string | null,
+          },
+        });
+
+        user.id = newUser.id;
+        user.email = newUser.email;
+        user.name = newUser.name;
+        (user as { role?: string }).role = newUser.role;
+        (user as { adminRole?: string }).adminRole = newUser.adminRole;
+        (user as { onboardingCompleted?: boolean }).onboardingCompleted = newUser.onboardingCompleted;
+        return true;
+      }
+
+      return true;
+    },
     async jwt({ token, user, account, trigger, session: updateData }) {
       if (user) {
         token.id = user.id;

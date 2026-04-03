@@ -577,6 +577,8 @@ async function processDriveWatchFolder(
       fields: "files(id,name,mimeType,size,createdTime,webContentLink)",
       orderBy: "createdTime",
       pageSize: "50",
+      includeItemsFromAllDrives: "true",
+      supportsAllDrives: "true",
     })}`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
@@ -632,7 +634,7 @@ async function processDriveWatchFolder(
 
       // Download from Google Drive
       const downloadRes = await fetch(
-        `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`,
+        `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media&supportsAllDrives=true`,
         { headers: { Authorization: `Bearer ${accessToken}` } }
       );
       if (!downloadRes.ok) {

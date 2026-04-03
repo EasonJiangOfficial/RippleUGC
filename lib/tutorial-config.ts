@@ -180,11 +180,33 @@ const createPostPhase: TutorialStep[] = [
   {
     phase: "create-post",
     popover: {
-      title: "Create Your First Post! ✨",
+      title: "Post Planner ✨",
       description:
-        "This is where the magic happens. We've pre-loaded a demo video — let's walk through scheduling it. Don't worry, nothing will actually post!",
+        "This is your content command center. Plan your videos, schedule posts, and manage your content calendar all from here.",
       side: "over",
       align: "center",
+    },
+  },
+  {
+    phase: "create-post",
+    element: '[data-tutorial="post-planner"]',
+    popover: {
+      title: "Your Daily Content Blocks",
+      description:
+        "Each block represents a video slot based on your campaign's daily target. Empty blocks show what you still need to create — filled blocks are scheduled posts. Click any block to schedule or edit.",
+      side: "bottom",
+      align: "center",
+    },
+  },
+  {
+    phase: "create-post",
+    element: '[data-tutorial="planner-mode"]',
+    popover: {
+      title: "Planning vs Schedule View",
+      description:
+        "Switch between two views: Planning view shows template blocks for videos you need to make today. Schedule view shows posts on the exact dates they'll go live. Use Planning to track your daily to-dos, and Schedule to see your publishing calendar.",
+      side: "bottom",
+      align: "end",
     },
   },
   {

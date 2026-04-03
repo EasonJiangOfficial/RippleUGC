@@ -145,6 +145,7 @@ export async function POST(
           postToAccountIds,
           autoApprove: autoApprove ?? true,
           isActive: true,
+          lastCheckedAt: new Date(), // Only pick up videos added AFTER setup
         },
       });
 
