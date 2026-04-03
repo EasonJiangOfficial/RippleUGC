@@ -255,12 +255,16 @@ export async function PATCH(req: NextRequest) {
 
   if (plan !== undefined) {
     updateData.plan = plan;
-    // Cancel the active Stripe subscription before clearing DB fields
     if (plan === "FREE") {
+      // Cancel the active Stripe subscription before clearing DB fields
       await cancelStripeSubscription(userId);
       updateData.stripeSubscriptionId = null;
       updateData.stripePriceId = null;
       updateData.planExpiresAt = null;
+    } else if (plan === "PRO") {
+      // Mark as admin-override so syncPlanFromStripe doesn't downgrade
+      // Use a sentinel value that sync will recognize as "don't touch"
+      updateData.stripeSubscriptionId = "admin-override";
     }
   }
 
