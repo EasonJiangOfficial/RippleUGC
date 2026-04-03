@@ -38,6 +38,7 @@ import {
   Loader2,
   Hash,
   Cookie,
+  Sparkles,
 } from "lucide-react";
 import {
   AreaChart,
@@ -1098,10 +1099,34 @@ export default function CampaignDetailPage() {
       </GlassCard>
 
       {/* Video Inspiration — Pro only */}
-      {isPro && <InspirationSection campaignId={campaign.id} />}
+      <div className="relative">
+        {!isPro && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-xl backdrop-blur-[1px]">
+            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
+              <Sparkles className="w-3 h-3" />
+              Upgrade to Pro
+            </Link>
+          </div>
+        )}
+        <div className={!isPro ? "pointer-events-none" : ""}>
+          <InspirationSection campaignId={campaign.id} />
+        </div>
+      </div>
 
       {/* Auto Feedback (Discord/Slack) — Pro only */}
-      {isPro && <MessagingIntegrations campaignId={campaign.id} campaignName={campaign.name} />}
+      <div className="relative">
+        {!isPro && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-xl backdrop-blur-[1px]">
+            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
+              <Sparkles className="w-3 h-3" />
+              Upgrade to Pro
+            </Link>
+          </div>
+        )}
+        <div className={!isPro ? "pointer-events-none" : ""}>
+          <MessagingIntegrations campaignId={campaign.id} campaignName={campaign.name} />
+        </div>
+      </div>
 
       {/* Connected Accounts */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
@@ -1151,39 +1176,49 @@ export default function CampaignDetailPage() {
                       )}
                     </div>
                     {/* Auto warmup scroll bot status — Pro only */}
-                    {isPro && <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
-                      <div className="flex items-center gap-1.5">
-                        <Cookie className="w-3 h-3 text-themed-dim" />
-                        <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
-                        {a.cookieExpired ? (
-                          <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4 animate-pulse">Expired</Badge>
-                        ) : a.cookieLinked ? (
-                          a.cookieExpiresInDays !== null && a.cookieExpiresInDays <= 7 ? (
-                            <Badge variant="warning" className="text-[10px] px-1.5 py-0 h-4">{a.cookieExpiresInDays}d left</Badge>
+                    <div className="relative">
+                      {!isPro && (
+                        <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-lg backdrop-blur-[1px]">
+                          <Link href="/pricing" className="flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600 text-white text-[10px] font-medium hover:bg-blue-500 transition-colors">
+                            <Sparkles className="w-2.5 h-2.5" />
+                            PRO
+                          </Link>
+                        </div>
+                      )}
+                      <div className={`flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5 ${!isPro ? "pointer-events-none" : ""}`}>
+                        <div className="flex items-center gap-1.5">
+                          <Cookie className="w-3 h-3 text-themed-dim" />
+                          <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
+                          {a.cookieExpired ? (
+                            <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4 animate-pulse">Expired</Badge>
+                          ) : a.cookieLinked ? (
+                            a.cookieExpiresInDays !== null && a.cookieExpiresInDays <= 7 ? (
+                              <Badge variant="warning" className="text-[10px] px-1.5 py-0 h-4">{a.cookieExpiresInDays}d left</Badge>
+                            ) : (
+                              <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
+                            )
                           ) : (
-                            <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
-                          )
-                        ) : (
-                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {a.cookieLinked && !a.cookieExpired && (
+                            <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {a.cookieLinked && !a.cookieExpired && (
+                            <button
+                              onClick={() => handleDisableBotCookies(a.id)}
+                              className="text-[10px] text-red-400 hover:text-red-300 transition-colors"
+                            >
+                              Disable
+                            </button>
+                          )}
                           <button
-                            onClick={() => handleDisableBotCookies(a.id)}
-                            className="text-[10px] text-red-400 hover:text-red-300 transition-colors"
+                            onClick={() => setLinkingAccountId(a.id)}
+                            className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
                           >
-                            Disable
+                            {a.cookieLinked ? "Re-link" : "Link Session"}
                           </button>
-                        )}
-                        <button
-                          onClick={() => setLinkingAccountId(a.id)}
-                          className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
-                        >
-                          {a.cookieLinked ? "Re-link" : "Link Session"}
-                        </button>
+                        </div>
                       </div>
-                    </div>}
+                    </div>
                   </div>
                 );
               })}
@@ -1238,39 +1273,49 @@ export default function CampaignDetailPage() {
                       )}
                     </div>
                     {/* Auto warmup scroll bot status — Pro only */}
-                    {isPro && <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
-                      <div className="flex items-center gap-1.5">
-                        <Cookie className="w-3 h-3 text-themed-dim" />
-                        <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
-                        {a.cookieExpired ? (
-                          <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4 animate-pulse">Expired</Badge>
-                        ) : a.cookieLinked ? (
-                          a.cookieExpiresInDays !== null && a.cookieExpiresInDays <= 7 ? (
-                            <Badge variant="warning" className="text-[10px] px-1.5 py-0 h-4">{a.cookieExpiresInDays}d left</Badge>
+                    <div className="relative">
+                      {!isPro && (
+                        <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-lg backdrop-blur-[1px]">
+                          <Link href="/pricing" className="flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600 text-white text-[10px] font-medium hover:bg-blue-500 transition-colors">
+                            <Sparkles className="w-2.5 h-2.5" />
+                            PRO
+                          </Link>
+                        </div>
+                      )}
+                      <div className={`flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5 ${!isPro ? "pointer-events-none" : ""}`}>
+                        <div className="flex items-center gap-1.5">
+                          <Cookie className="w-3 h-3 text-themed-dim" />
+                          <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
+                          {a.cookieExpired ? (
+                            <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4 animate-pulse">Expired</Badge>
+                          ) : a.cookieLinked ? (
+                            a.cookieExpiresInDays !== null && a.cookieExpiresInDays <= 7 ? (
+                              <Badge variant="warning" className="text-[10px] px-1.5 py-0 h-4">{a.cookieExpiresInDays}d left</Badge>
+                            ) : (
+                              <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
+                            )
                           ) : (
-                            <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
-                          )
-                        ) : (
-                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {a.cookieLinked && !a.cookieExpired && (
+                            <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {a.cookieLinked && !a.cookieExpired && (
+                            <button
+                              onClick={() => handleDisableBotCookies(a.id)}
+                              className="text-[10px] text-red-400 hover:text-red-300 transition-colors"
+                            >
+                              Disable
+                            </button>
+                          )}
                           <button
-                            onClick={() => handleDisableBotCookies(a.id)}
-                            className="text-[10px] text-red-400 hover:text-red-300 transition-colors"
+                            onClick={() => setLinkingAccountId(a.id)}
+                            className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
                           >
-                            Disable
+                            {a.cookieLinked ? "Re-link" : "Link Session"}
                           </button>
-                        )}
-                        <button
-                          onClick={() => setLinkingAccountId(a.id)}
-                          className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
-                        >
-                          {a.cookieLinked ? "Re-link" : "Link Session"}
-                        </button>
+                        </div>
                       </div>
-                    </div>}
+                    </div>
                   </div>
                 );
               })}

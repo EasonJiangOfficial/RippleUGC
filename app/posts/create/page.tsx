@@ -732,8 +732,16 @@ export default function CreatePostPage() {
       <PerformanceGraph />
 
       {/* ─── Post Planner (Notion-like blocks) — Pro only ──────────────── */}
-      {isPro && (
-        <div data-tutorial="post-planner">
+      <div className="relative" data-tutorial="post-planner">
+        {!isPro && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-xl backdrop-blur-[1px]">
+            <a href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
+              <Sparkles className="w-3 h-3" />
+              Upgrade to Pro
+            </a>
+          </div>
+        )}
+        <div className={!isPro ? "pointer-events-none" : ""}>
           <PostPlanner
             refreshKey={plannerKey}
             onBlockClick={(campaignId, date, postId, slotIndex) => {
@@ -745,7 +753,7 @@ export default function CreatePostPage() {
             }}
           />
         </div>
-      )}
+      </div>
 
       {/* Planner Slideout */}
       {isPro && slideoutOpen && (() => {
@@ -830,8 +838,16 @@ export default function CreatePostPage() {
       </div>
 
       {/* Batch Upload Button — Pro only */}
-      {isPro && (
-        <div className="flex justify-end">
+      <div className="relative flex justify-end">
+        {!isPro && (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-xl backdrop-blur-[1px]">
+            <a href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
+              <Sparkles className="w-3 h-3" />
+              Upgrade to Pro
+            </a>
+          </div>
+        )}
+        <div className={!isPro ? "pointer-events-none" : ""}>
           <button
             type="button"
             data-tutorial="batch-upload-btn"
@@ -842,7 +858,7 @@ export default function CreatePostPage() {
             Batch Upload from Drive Folder
           </button>
         </div>
-      )}
+      </div>
 
       {feedbackEnabled && !hasMessagingConnected && selectedCampaignId && (
         <div className="flex items-center gap-2 px-4 py-3 rounded-xl border border-amber-500/20 bg-amber-500/5 text-amber-400 text-sm">
@@ -880,20 +896,28 @@ export default function CreatePostPage() {
                 <UploadCloud className="w-4 h-4" />
                 File
               </button>
-              {isPro && (
+              <div className="relative flex-1">
+                {!isPro && (
+                  <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-xl backdrop-blur-[1px]">
+                    <a href="/pricing" className="flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600 text-white text-[10px] font-medium hover:bg-blue-500 transition-colors">
+                      <Sparkles className="w-2.5 h-2.5" />
+                      PRO
+                    </a>
+                  </div>
+                )}
                 <button
                   type="button"
-                  onClick={() => setUploadMode("drive")}
-                  className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
+                  onClick={() => isPro && setUploadMode("drive")}
+                  className={`w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                     uploadMode === "drive"
                       ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
                       : "bg-black/5 dark:bg-white/5 border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
-                  }`}
+                  } ${!isPro ? "pointer-events-none" : ""}`}
                 >
                   <Link className="w-4 h-4" />
                   Drive
                 </button>
-              )}
+              </div>
             </div>
 
             {uploadMode === "file" ? (

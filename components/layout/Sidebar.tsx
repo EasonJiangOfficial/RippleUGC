@@ -177,28 +177,13 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
 
       {/* Upgrade to Pro — visible for all non-Pro users */}
       {userPlan !== "PRO" && (
-        <div className="mx-4 mb-3 rounded-xl bg-blue-600/10 border border-blue-600/20 p-3">
-          <div className="flex items-center gap-1.5 mb-2">
-            <Sparkles className="h-3.5 w-3.5 text-blue-500" />
-            <span className="text-xs font-semibold text-blue-600 dark:text-blue-400">
-              Upgrade to Pro
-            </span>
-          </div>
-          <ul className="text-[10px] text-themed-dim space-y-0.5 mb-2">
-            <li>30 uploads/day (vs 5)</li>
-            <li>5 campaigns (vs 1)</li>
-            <li>Post planner templates</li>
-            <li>Google Drive batch upload</li>
-            <li>Video inspiration scraper</li>
-            <li>Engagement scroll bot</li>
-            <li>Auto-feedback (Discord/Slack)</li>
-          </ul>
+        <div className="mx-4 mb-3">
           <Link
             href="/pricing"
-            className="flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 transition-colors"
+            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors"
           >
-            <Sparkles className="h-3 w-3" />
-            $30/mo or $240/yr
+            <Sparkles className="h-3.5 w-3.5" />
+            Upgrade to Pro
           </Link>
         </div>
       )}
