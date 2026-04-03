@@ -22,10 +22,14 @@ function popupCloseOrRedirect(
   const safeData = JSON.stringify({ type: "oauth_complete", platform, success });
   const safeFallback = JSON.stringify(fallbackUrl);
   const html = `<!DOCTYPE html><html><body><script>
-    if (window.opener) {
-      window.opener.postMessage(${safeData}, window.location.origin);
-      window.close();
-    } else {
+    try {
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage(${safeData}, "*");
+        setTimeout(function() { window.close(); }, 500);
+      } else {
+        window.location.href = ${safeFallback};
+      }
+    } catch(e) {
       window.location.href = ${safeFallback};
     }
   </script><noscript><a href="${encodeURI(fallbackUrl)}">Click here to continue</a></noscript></body></html>`;
