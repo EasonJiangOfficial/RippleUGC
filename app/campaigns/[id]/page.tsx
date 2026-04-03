@@ -100,6 +100,7 @@ interface Campaign {
   createdAt: string;
   paymentPerVideo: number | null;
   viewBonuses: ViewBonusTier[] | null;
+  viewBonusMode: string;
   defaultHashtags: string | null;
   dailyVideos: number;
   connectedAccounts: ConnectedAccount[];
@@ -180,14 +181,16 @@ function buildPlaceholderData() {
 }
 
 /** Returns the applicable pay for a video — uses the highest single-platform view count for tier matching */
-function calcPay(perPlatformViews: number[], basePayPerVideo: number, tiers: ViewBonusTier[]): { pay: number; tier: ViewBonusTier | null } {
+function calcPay(perPlatformViews: number[], basePayPerVideo: number, tiers: ViewBonusTier[], bonusMode: string = "REPLACE"): { pay: number; tier: ViewBonusTier | null } {
   const bestViews = Math.max(0, ...perPlatformViews);
   const sorted = [...tiers].sort((a, b) => a.views - b.views);
-  let pay = basePayPerVideo;
   let matchedTier: ViewBonusTier | null = null;
   for (const tier of sorted) {
-    if (bestViews >= tier.views) { pay = tier.bonus; matchedTier = tier; }
+    if (bestViews >= tier.views) { matchedTier = tier; }
   }
+  const pay = matchedTier
+    ? (bonusMode === "ADD" ? basePayPerVideo + matchedTier.bonus : Math.max(basePayPerVideo, matchedTier.bonus))
+    : basePayPerVideo;
   return { pay, tier: matchedTier };
 }
 
@@ -327,6 +330,7 @@ export default function CampaignDetailPage() {
   const [editingRevenue, setEditingRevenue] = useState(false);
   const [draftPayment, setDraftPayment] = useState("");
   const [draftTiers, setDraftTiers] = useState<ViewBonusTier[]>([]);
+  const [draftBonusMode, setDraftBonusMode] = useState("REPLACE");
   const [savingRevenue, setSavingRevenue] = useState(false);
 
   // Plan status — used to gate Pro-only features
@@ -369,6 +373,7 @@ export default function CampaignDetailPage() {
         setCampaign(data);
         setDraftPayment(String(data.paymentPerVideo ?? ""));
         setDraftTiers(data.viewBonuses ?? []);
+        setDraftBonusMode(data.viewBonusMode ?? "REPLACE");
         setDraftHashtags(data.defaultHashtags ?? "");
         setDraftDailyVideos(data.dailyVideos ?? 1);
       } else {
@@ -535,6 +540,7 @@ export default function CampaignDetailPage() {
       const body: Record<string, any> = {
         paymentPerVideo: isNaN(payment) ? null : payment,
         viewBonuses: draftTiers.filter((t) => t.views > 0 || t.bonus > 0),
+        viewBonusMode: draftBonusMode,
       };
       const res = await fetch(`/api/campaigns/${id}`, {
         method: "PATCH",
@@ -543,7 +549,7 @@ export default function CampaignDetailPage() {
       });
       if (res.ok) {
         const updated = await res.json();
-        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, viewBonuses: updated.viewBonuses } : prev);
+        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, viewBonuses: updated.viewBonuses, viewBonusMode: updated.viewBonusMode } : prev);
         setEditingRevenue(false);
         toast.success("Revenue settings saved");
       } else {
@@ -594,14 +600,15 @@ export default function CampaignDetailPage() {
   // Revenue calculations — must be before early returns to satisfy Rules of Hooks
   const payPerVideo = campaign?.paymentPerVideo ?? 0;
   const bonusTiers = (campaign?.viewBonuses ?? []) as ViewBonusTier[];
+  const bonusMode = campaign?.viewBonusMode ?? "REPLACE";
   const revenueByVideo = useMemo(() => {
     return campaignVideos.map((video) => {
       const igViews = video.posts.filter((p) => p.platform === "INSTAGRAM").reduce((s, p) => s + p.viewCount, 0);
       const ttViews = video.posts.filter((p) => p.platform === "TIKTOK").reduce((s, p) => s + p.viewCount, 0);
-      const { pay, tier } = calcPay([igViews, ttViews], payPerVideo, bonusTiers);
+      const { pay, tier } = calcPay([igViews, ttViews], payPerVideo, bonusTiers, bonusMode);
       return { video, igViews, ttViews, totalViews: video.totalViews, pay, total: pay, tier };
     });
-  }, [campaignVideos, payPerVideo, bonusTiers]);
+  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode]);
   const grandTotal = revenueByVideo.reduce((s, r) => s + r.total, 0);
 
   // Group videos by tier for the earnings breakdown summary
@@ -947,7 +954,7 @@ export default function CampaignDetailPage() {
             </button>
           ) : (
             <div className="flex gap-2">
-              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftTiers(campaign.viewBonuses ?? []); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
+              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftTiers(campaign.viewBonuses ?? []); setDraftBonusMode(campaign.viewBonusMode ?? "REPLACE"); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
                 Cancel
               </button>
               <button onClick={handleSaveRevenue} disabled={savingRevenue} className="flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
@@ -985,7 +992,11 @@ export default function CampaignDetailPage() {
               <div className="flex items-center justify-between mb-2">
                 <div>
                   <label className="text-xs text-themed-dim">View pay tiers</label>
-                  <p className="text-xs text-themed-dim mt-0.5">Replaces base pay when views threshold is met</p>
+                  <p className="text-xs text-themed-dim mt-0.5">
+                    {(editingRevenue ? draftBonusMode : bonusMode) === "ADD"
+                      ? "Bonus adds onto base pay when views threshold is met"
+                      : "Replaces base pay when views threshold is met"}
+                  </p>
                 </div>
                 {editingRevenue && (
                   <button
@@ -998,6 +1009,34 @@ export default function CampaignDetailPage() {
                   </button>
                 )}
               </div>
+
+              {/* Bonus mode toggle */}
+              {editingRevenue && (
+                <div className="flex items-center gap-3 mb-3 p-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
+                  <span className="text-xs text-themed-dim">Bonus mode:</span>
+                  <button
+                    type="button"
+                    onClick={() => setDraftBonusMode("REPLACE")}
+                    className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftBonusMode === "REPLACE" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
+                  >
+                    Replaces base pay
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDraftBonusMode("ADD")}
+                    className={`text-xs px-2.5 py-1 rounded-md transition-colors ${draftBonusMode === "ADD" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed border border-themed"}`}
+                  >
+                    Adds to base pay
+                  </button>
+                </div>
+              )}
+              {!editingRevenue && bonusTiers.length > 0 && (
+                <div className="mb-2">
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-600/10 text-blue-400 border border-blue-600/20">
+                    {bonusMode === "ADD" ? "Adds to base pay" : "Replaces base pay"}
+                  </span>
+                </div>
+              )}
 
               {editingRevenue ? (
                 <div className="space-y-2">
@@ -1101,14 +1140,14 @@ export default function CampaignDetailPage() {
       {/* Video Inspiration — Pro only */}
       <div className="relative">
         {!isPro && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-xl backdrop-blur-[1px]">
-            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/50 dark:bg-gray-700/60 rounded-xl backdrop-blur-[2px]" style={{ filter: "saturate(0)" }}>
+            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors" style={{ filter: "saturate(1)" }}>
               <Sparkles className="w-3 h-3" />
               Upgrade to Pro
             </Link>
           </div>
         )}
-        <div className={!isPro ? "pointer-events-none" : ""}>
+        <div className={!isPro ? "pointer-events-none grayscale opacity-60" : ""}>
           <InspirationSection campaignId={campaign.id} />
         </div>
       </div>
@@ -1116,14 +1155,14 @@ export default function CampaignDetailPage() {
       {/* Auto Feedback (Discord/Slack) — Pro only */}
       <div className="relative">
         {!isPro && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-xl backdrop-blur-[1px]">
-            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/50 dark:bg-gray-700/60 rounded-xl backdrop-blur-[2px]" style={{ filter: "saturate(0)" }}>
+            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors" style={{ filter: "saturate(1)" }}>
               <Sparkles className="w-3 h-3" />
               Upgrade to Pro
             </Link>
           </div>
         )}
-        <div className={!isPro ? "pointer-events-none" : ""}>
+        <div className={!isPro ? "pointer-events-none grayscale opacity-60" : ""}>
           <MessagingIntegrations campaignId={campaign.id} campaignName={campaign.name} />
         </div>
       </div>
@@ -1178,14 +1217,14 @@ export default function CampaignDetailPage() {
                     {/* Auto warmup scroll bot status — Pro only */}
                     <div className="relative">
                       {!isPro && (
-                        <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-lg backdrop-blur-[1px]">
+                        <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/50 dark:bg-gray-700/60 rounded-lg backdrop-blur-[2px]">
                           <Link href="/pricing" className="flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600 text-white text-[10px] font-medium hover:bg-blue-500 transition-colors">
                             <Sparkles className="w-2.5 h-2.5" />
                             PRO
                           </Link>
                         </div>
                       )}
-                      <div className={`flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5 ${!isPro ? "pointer-events-none" : ""}`}>
+                      <div className={`flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5 ${!isPro ? "pointer-events-none grayscale opacity-50" : ""}`}>
                         <div className="flex items-center gap-1.5">
                           <Cookie className="w-3 h-3 text-themed-dim" />
                           <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
@@ -1275,14 +1314,14 @@ export default function CampaignDetailPage() {
                     {/* Auto warmup scroll bot status — Pro only */}
                     <div className="relative">
                       {!isPro && (
-                        <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40 rounded-lg backdrop-blur-[1px]">
+                        <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/50 dark:bg-gray-700/60 rounded-lg backdrop-blur-[2px]">
                           <Link href="/pricing" className="flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600 text-white text-[10px] font-medium hover:bg-blue-500 transition-colors">
                             <Sparkles className="w-2.5 h-2.5" />
                             PRO
                           </Link>
                         </div>
                       )}
-                      <div className={`flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5 ${!isPro ? "pointer-events-none" : ""}`}>
+                      <div className={`flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5 ${!isPro ? "pointer-events-none grayscale opacity-50" : ""}`}>
                         <div className="flex items-center gap-1.5">
                           <Cookie className="w-3 h-3 text-themed-dim" />
                           <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>

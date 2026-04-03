@@ -11,13 +11,15 @@
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
-import { createSignedDownloadUrl } from "@/lib/storage";
+import { createSignedDownloadUrl, uploadBuffer } from "@/lib/storage";
 import { publishToInstagram } from "@/lib/posting/instagram";
 import { publishToTikTok } from "@/lib/posting/tiktok";
-import { decrypt } from "@/lib/encrypt";
+import { decrypt, encrypt } from "@/lib/encrypt";
 import { refreshExpiringTokens } from "@/lib/token-refresh";
 import { sendFailureEmail, sendTokenExpiryEmail } from "@/lib/notifications";
 import type { PublishJobData, EngagementJobData, MatchJobData } from "@/lib/queue";
+import { postQueue, driveWatchQueue } from "@/lib/queue";
+import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
@@ -398,5 +400,352 @@ cron.schedule("0 * * * *", async () => {
     console.error("[cron] Inspiration refresh error:", err);
   }
 });
+
+// ─── Drive watch worker — polls Google Drive folders for new videos ─────────
+
+interface DriveFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: string;
+  createdTime: string;
+  webContentLink?: string;
+}
+
+async function refreshDriveToken(
+  encryptedRefreshToken: string
+): Promise<{ accessToken: string; expiresAt: Date }> {
+  const refreshToken = decrypt(encryptedRefreshToken);
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: process.env.GOOGLE_CLIENT_ID!,
+      client_secret: process.env.GOOGLE_CLIENT_SECRET!,
+      refresh_token: refreshToken,
+      grant_type: "refresh_token",
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(
+      `Google token refresh failed: ${data.error ?? res.status} — ${data.error_description ?? ""}`
+    );
+  }
+  return {
+    accessToken: data.access_token,
+    expiresAt: new Date(Date.now() + data.expires_in * 1000),
+  };
+}
+
+function getNextScheduleTime(
+  customTimes: string | null,
+  scheduleInterval: number | null,
+  lastScheduledAt: Date,
+  dailyVideos: number,
+  scheduledTodayCount: number
+): Date | null {
+  // Respect daily limit
+  if (scheduledTodayCount >= dailyVideos) {
+    // Push to next day — use the first slot of the next day
+    const nextDay = new Date(lastScheduledAt);
+    nextDay.setDate(nextDay.getDate() + 1);
+    nextDay.setHours(9, 0, 0, 0); // default 9am next day
+
+    if (customTimes) {
+      const times: string[] = JSON.parse(customTimes);
+      if (times.length > 0) {
+        const [h, m] = times[0].split(":").map(Number);
+        nextDay.setHours(h, m, 0, 0);
+      }
+    }
+    return nextDay;
+  }
+
+  if (customTimes) {
+    const times: string[] = JSON.parse(customTimes);
+    const now = new Date();
+
+    // Find the next available time slot today
+    for (const timeStr of times) {
+      const [h, m] = timeStr.split(":").map(Number);
+      const candidate = new Date(now);
+      candidate.setHours(h, m, 0, 0);
+      if (candidate > now && candidate > lastScheduledAt) {
+        return candidate;
+      }
+    }
+
+    // No slots left today — use first slot tomorrow
+    const tomorrow = new Date(now);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const [h, m] = times[0].split(":").map(Number);
+    tomorrow.setHours(h, m, 0, 0);
+    return tomorrow;
+  }
+
+  if (scheduleInterval) {
+    return new Date(lastScheduledAt.getTime() + scheduleInterval * 60 * 1000);
+  }
+
+  // Fallback: 30 minutes from last scheduled
+  return new Date(lastScheduledAt.getTime() + 30 * 60 * 1000);
+}
+
+const driveWatchWorker = new Worker(
+  "drive-watch",
+  async () => {
+    console.log("[drive-watch] Polling all active watch folders...");
+
+    const folders = await prisma.driveWatchFolder.findMany({
+      where: { isActive: true },
+      include: {
+        campaign: true,
+        user: { select: { id: true, email: true } },
+      },
+    });
+
+    if (folders.length === 0) {
+      console.log("[drive-watch] No active watch folders found");
+      return;
+    }
+
+    console.log(`[drive-watch] Processing ${folders.length} folder(s)...`);
+
+    for (const folder of folders) {
+      try {
+        await processDriveWatchFolder(folder);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Unknown error";
+        console.error(
+          `[drive-watch] Error processing folder "${folder.folderName}" (${folder.id}): ${message}`
+        );
+      }
+    }
+
+    console.log("[drive-watch] Poll cycle complete");
+  },
+  { connection: getRedisConnection(), concurrency: 1 }
+);
+
+type DriveWatchFolderWithRelations = Awaited<
+  ReturnType<typeof prisma.driveWatchFolder.findMany>
+>[number] & {
+  campaign: Awaited<ReturnType<typeof prisma.campaign.findUniqueOrThrow>>;
+  user: { id: string; email: string | null };
+};
+
+async function processDriveWatchFolder(
+  folder: DriveWatchFolderWithRelations
+): Promise<void> {
+  const label = `[drive-watch] [${folder.folderName}]`;
+
+  // 1. Get a valid access token
+  if (!folder.driveAccessToken || !folder.driveRefreshToken) {
+    console.warn(`${label} Missing Drive tokens — skipping`);
+    return;
+  }
+
+  let accessToken: string;
+  const isExpired =
+    !folder.driveTokenExpiry || new Date() >= folder.driveTokenExpiry;
+
+  if (isExpired) {
+    console.log(`${label} Token expired — refreshing...`);
+    const refreshed = await refreshDriveToken(folder.driveRefreshToken);
+    accessToken = refreshed.accessToken;
+
+    // Persist the refreshed token
+    await prisma.driveWatchFolder.update({
+      where: { id: folder.id },
+      data: {
+        driveAccessToken: encrypt(refreshed.accessToken),
+        driveTokenExpiry: refreshed.expiresAt,
+      },
+    });
+  } else {
+    accessToken = decrypt(folder.driveAccessToken);
+  }
+
+  // 2. Query Google Drive for new video files
+  const sinceISO = folder.lastCheckedAt?.toISOString() ?? "1970-01-01T00:00:00Z";
+  const query = `'${folder.folderId}' in parents AND mimeType contains 'video/' AND createdTime > '${sinceISO}'`;
+
+  const driveRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?${new URLSearchParams({
+      q: query,
+      fields: "files(id,name,mimeType,size,createdTime,webContentLink)",
+      orderBy: "createdTime",
+      pageSize: "50",
+    })}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }
+  );
+
+  if (!driveRes.ok) {
+    const errBody = await driveRes.text();
+    throw new Error(`Drive API error ${driveRes.status}: ${errBody}`);
+  }
+
+  const driveData = await driveRes.json();
+  const files: DriveFile[] = driveData.files ?? [];
+
+  if (files.length === 0) {
+    console.log(`${label} No new videos found`);
+    await prisma.driveWatchFolder.update({
+      where: { id: folder.id },
+      data: { lastCheckedAt: new Date() },
+    });
+    return;
+  }
+
+  console.log(`${label} Found ${files.length} new video(s)`);
+
+  // Count posts already scheduled today for this campaign
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  let scheduledTodayCount = await prisma.scheduledPost.count({
+    where: {
+      campaignId: folder.campaignId,
+      scheduledAt: { gte: todayStart },
+    },
+  });
+
+  // Track the last scheduled time for interval calculation
+  const lastPost = await prisma.scheduledPost.findFirst({
+    where: { campaignId: folder.campaignId },
+    orderBy: { scheduledAt: "desc" },
+    select: { scheduledAt: true },
+  });
+  let lastScheduledAt = lastPost?.scheduledAt ?? new Date();
+
+  // 3. Process each new video
+  for (const file of files) {
+    try {
+      // Check upload limits
+      const limitCheck = await canUploadVideo(folder.userId);
+      if (!limitCheck.allowed) {
+        console.warn(`${label} Upload limit reached: ${limitCheck.reason} — stopping`);
+        break;
+      }
+
+      // Download from Google Drive
+      const downloadRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      if (!downloadRes.ok) {
+        throw new Error(`Failed to download file ${file.name}: ${downloadRes.status}`);
+      }
+      const arrayBuffer = await downloadRes.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+
+      // Upload to Supabase Storage
+      const storagePath = `${folder.userId}/${Date.now()}-${file.name}`;
+      await uploadBuffer(storagePath, buffer, file.mimeType);
+      console.log(`${label} Uploaded "${file.name}" to storage`);
+
+      // Create Video record
+      const video = await prisma.video.create({
+        data: {
+          userId: folder.userId,
+          filename: file.name,
+          storagePath,
+          sizeBytes: BigInt(file.size || "0"),
+          mimeType: file.mimeType,
+        },
+      });
+
+      // Calculate schedule time
+      const scheduleTime = getNextScheduleTime(
+        folder.customTimes,
+        folder.scheduleInterval,
+        lastScheduledAt,
+        folder.campaign.dailyVideos,
+        scheduledTodayCount
+      );
+
+      if (!scheduleTime) {
+        console.warn(`${label} Could not determine schedule time for "${file.name}" — skipping post creation`);
+        continue;
+      }
+
+      // Build caption from filename (without extension)
+      const filenameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
+
+      // Create ScheduledPost
+      const status = folder.autoApprove ? "SCHEDULED" : "PENDING_APPROVAL";
+      const post = await prisma.scheduledPost.create({
+        data: {
+          userId: folder.userId,
+          campaignId: folder.campaignId,
+          videoId: video.id,
+          description: filenameWithoutExt,
+          hashtags: folder.campaign.defaultHashtags,
+          scheduledAt: scheduleTime,
+          status,
+        },
+      });
+
+      // Create PostTarget entries
+      for (const accountId of folder.postToAccountIds) {
+        await prisma.postTarget.create({
+          data: {
+            scheduledPostId: post.id,
+            connectedAccountId: accountId,
+            status,
+          },
+        });
+      }
+
+      console.log(
+        `${label} Scheduled "${file.name}" → ${scheduleTime.toISOString()} (${status})`
+      );
+
+      // Enqueue the publish job if auto-approved
+      if (folder.autoApprove) {
+        const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
+        await postQueue.add(
+          "publish-post",
+          { scheduledPostId: post.id } satisfies PublishJobData,
+          { delay: delayMs, jobId: `post-${post.id}` }
+        );
+      }
+
+      // Track for next iteration
+      lastScheduledAt = scheduleTime;
+      const scheduleDay = new Date(scheduleTime);
+      scheduleDay.setHours(0, 0, 0, 0);
+      if (scheduleDay.getTime() === todayStart.getTime()) {
+        scheduledTodayCount++;
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
+      console.error(`${label} Failed to process "${file.name}": ${message}`);
+      // Continue with other files
+    }
+  }
+
+  // 4. Update lastCheckedAt
+  await prisma.driveWatchFolder.update({
+    where: { id: folder.id },
+    data: { lastCheckedAt: new Date() },
+  });
+}
+
+driveWatchWorker.on("completed", (job) => {
+  console.log(`[drive-watch] Job ${job.id} completed`);
+});
+
+driveWatchWorker.on("failed", (job, err) => {
+  console.error(`[drive-watch] Job ${job?.id} failed:`, err.message);
+});
+
+// Schedule repeatable poll every 2 minutes
+driveWatchQueue
+  .add("poll", {}, { repeat: { every: 2 * 60 * 1000 }, jobId: "drive-watch-poll" })
+  .then(() => console.log("[drive-watch] Repeatable poll job registered (every 2 min)"))
+  .catch((err) => console.error("[drive-watch] Failed to register repeatable job:", err));
 
 console.log("[worker] Started. Waiting for jobs...");

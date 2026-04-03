@@ -79,6 +79,7 @@ model User {
   unifiedVideos     UnifiedVideo[]
   matchExclusions   MatchExclusion[]
   debugRequests     DebugRequest[]
+  driveWatchFolders DriveWatchFolder[]
 }
 
 // ─── NextAuth ─────────────────────────────────────────────────────────────────
@@ -136,8 +137,9 @@ model Campaign {
   defaultHashtags  String? @db.Text // space-separated default hashtags for posts in this campaign
 
   // Revenue tracking
-  paymentPerVideo Float? // base payment per video posted
-  viewBonuses     Json?  // [{views: number, bonus: number}] sorted by views asc
+  paymentPerVideo  Float?  // base payment per video posted
+  viewBonuses      Json?   // [{views: number, bonus: number}] sorted by views asc
+  viewBonusMode    String  @default("REPLACE") // REPLACE = bonus replaces base pay, ADD = bonus adds onto base pay
 
   // View count refresh rate-limiting (3 per day per campaign)
   viewsRefreshCount Int       @default(0)
@@ -156,6 +158,7 @@ model Campaign {
   payments                 Payment[]
   inspirationSources       InspirationSource[]
   messagingIntegrations    CampaignMessaging[]
+  driveWatchFolder         DriveWatchFolder?
 
   @@unique([userId, name])
 }
@@ -623,6 +626,36 @@ model CampaignMessaging {
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
   @@unique([campaignId, platform])
+}
+
+// ─── Drive Watch Folders (Google Drive auto-schedule) ───────────────────────
+
+model DriveWatchFolder {
+  id              String    @id @default(cuid())
+  userId          String
+  campaignId      String    @unique  // one watch folder per campaign
+  folderId        String    // Google Drive folder ID
+  folderName      String    // Display name
+
+  lastCheckedAt   DateTime?
+  isActive        Boolean   @default(true)
+
+  // Auto-schedule settings
+  scheduleInterval Int?      // minutes between posts (null = use custom times)
+  customTimes      String?   @db.Text  // JSON array of times e.g. ["09:00","12:00","18:00"]
+  autoApprove      Boolean   @default(true)
+  postToAccountIds String[]  // connected account IDs to post to
+
+  // Google Drive OAuth
+  driveAccessToken  String?  @db.Text  // encrypted
+  driveRefreshToken String?  @db.Text  // encrypted
+  driveTokenExpiry  DateTime?
+
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 }
 
 model ApprovalRecord {

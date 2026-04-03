@@ -63,3 +63,14 @@ export interface MatchJobData {
   userId: string;
   force?: boolean; // re-hash even if hash exists
 }
+
+// ─── Drive watch queue ──────────────────────────────────────────────────────
+
+export const driveWatchQueue = new Queue("drive-watch", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 1, // polling job — no retries needed
+    removeOnComplete: { count: 50 },
+    removeOnFail: { count: 100 },
+  },
+});

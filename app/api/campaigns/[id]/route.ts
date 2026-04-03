@@ -24,6 +24,7 @@ const patchSchema = z.object({
     .optional(),
   paymentPerVideo: z.number().nonnegative().nullable().optional(),
   viewBonuses: z.array(viewBonusTierSchema).optional(),
+  viewBonusMode: z.enum(["REPLACE", "ADD"]).optional(),
   dailyVideos: z.number().int().min(1).optional(),
   defaultHashtags: z.string().max(2200).nullable().optional().refine(
     (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,

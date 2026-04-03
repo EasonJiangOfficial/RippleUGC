@@ -29,7 +29,8 @@ interface ViewBonus {
 function calcRevenue(
   totalViews: number,
   paymentPerVideo: number | null,
-  viewBonuses: ViewBonus[] | null
+  viewBonuses: ViewBonus[] | null,
+  bonusMode: string = "REPLACE"
 ): { readonly base: number; readonly bonus: number; readonly total: number } {
   const base = paymentPerVideo ?? 0;
   let bonus = 0;
@@ -39,7 +40,8 @@ function calcRevenue(
       if (totalViews >= vb.views) bonus = vb.bonus;
     }
   }
-  return { base, bonus, total: base + bonus };
+  const total = bonusMode === "ADD" ? base + bonus : (bonus > 0 ? Math.max(base, bonus) : base);
+  return { base, bonus, total };
 }
 
 // ─── GET ──────────────────────────────────────────────────────────────────────
@@ -61,6 +63,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
           color: true,
           paymentPerVideo: true,
           viewBonuses: true,
+          viewBonusMode: true,
         },
       },
       targets: {
@@ -122,7 +125,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
     ? calcRevenue(
         totalViews,
         post.campaign.paymentPerVideo,
-        post.campaign.viewBonuses as ViewBonus[] | null
+        post.campaign.viewBonuses as ViewBonus[] | null,
+        post.campaign.viewBonusMode
       )
     : null;
 
@@ -185,6 +189,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
                       color: true,
                       paymentPerVideo: true,
                       viewBonuses: true,
+                      viewBonusMode: true,
                     },
                   },
                 },
@@ -221,7 +226,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
 
     const totalViews = posts.reduce((s, p) => s + p.viewCount, 0);
     const revenue = campaign
-      ? calcRevenue(totalViews, campaign.paymentPerVideo, campaign.viewBonuses as ViewBonus[] | null)
+      ? calcRevenue(totalViews, campaign.paymentPerVideo, campaign.viewBonuses as ViewBonus[] | null, campaign.viewBonusMode)
       : null;
 
     return NextResponse.json({
@@ -269,6 +274,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               color: true,
               paymentPerVideo: true,
               viewBonuses: true,
+              viewBonusMode: true,
             },
           },
         },
@@ -298,7 +304,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
     }];
 
     const revenue = campaign
-      ? calcRevenue(platformPost.viewCount, campaign.paymentPerVideo, campaign.viewBonuses as ViewBonus[] | null)
+      ? calcRevenue(platformPost.viewCount, campaign.paymentPerVideo, campaign.viewBonuses as ViewBonus[] | null, campaign.viewBonusMode)
       : null;
 
     return NextResponse.json({

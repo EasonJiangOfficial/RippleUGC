@@ -28,7 +28,8 @@ interface ViewBonus {
 function calculateEarnings(
   basePay: number,
   perPlatformViews: number[],
-  viewBonuses: ViewBonus[]
+  viewBonuses: ViewBonus[],
+  bonusMode: string = "REPLACE"
 ): { base: number; bonus: number; total: number; tier: string | null } {
   const base = basePay;
   const bestViews = Math.max(0, ...perPlatformViews);
@@ -50,7 +51,7 @@ function calculateEarnings(
   }
 
   const bonus = matchedTier.bonus;
-  const total = Math.max(base, bonus);
+  const total = bonusMode === "ADD" ? base + bonus : Math.max(base, bonus);
   return {
     base,
     bonus,
@@ -86,6 +87,7 @@ export async function GET(req: NextRequest) {
       name: true,
       paymentPerVideo: true,
       viewBonuses: true,
+      viewBonusMode: true,
       connectedAccounts: { select: { id: true } },
     },
     orderBy: { name: "asc" },
@@ -94,7 +96,7 @@ export async function GET(req: NextRequest) {
   // Build a map of connectedAccountId → campaign (for payment lookup)
   const accountToCampaign = new Map<
     string,
-    { id: string; name: string; paymentPerVideo: number | null; viewBonuses: ViewBonus[] }
+    { id: string; name: string; paymentPerVideo: number | null; viewBonuses: ViewBonus[]; viewBonusMode: string }
   >();
   for (const c of campaigns) {
     const bonuses = (c.viewBonuses as ViewBonus[] | null) ?? [];
@@ -104,6 +106,7 @@ export async function GET(req: NextRequest) {
         name: c.name,
         paymentPerVideo: c.paymentPerVideo,
         viewBonuses: bonuses,
+        viewBonusMode: c.viewBonusMode,
       });
     }
   }
@@ -202,7 +205,7 @@ export async function GET(req: NextRequest) {
 
     // Per-platform view totals for tier matching (use highest single platform)
     const perPlatformViews = posts.map((p) => p.viewCount);
-    const earning = calculateEarnings(basePay, perPlatformViews, campaign.viewBonuses);
+    const earning = calculateEarnings(basePay, perPlatformViews, campaign.viewBonuses, campaign.viewBonusMode);
 
     earnings.push({
       id: uvId,
@@ -234,7 +237,7 @@ export async function GET(req: NextRequest) {
     const basePay = campaign.paymentPerVideo ?? 0;
     if (basePay === 0 && campaign.viewBonuses.length === 0) continue;
 
-    const earning = calculateEarnings(basePay, [post.viewCount], campaign.viewBonuses);
+    const earning = calculateEarnings(basePay, [post.viewCount], campaign.viewBonuses, campaign.viewBonusMode);
 
     earnings.push({
       id: post.id,
