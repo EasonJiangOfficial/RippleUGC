@@ -112,45 +112,58 @@ export async function GET(req: NextRequest) {
     const expiresIn: number = longRes.data.expires_in;
     console.log("[instagram/callback] Step 2 OK — got long-lived token, expires in:", expiresIn, "seconds");
 
-    // Step 3: Get Instagram username
+    // Step 3: Get Instagram username and Graph API user ID (for publishing)
     const userRes = await axios.get(`${IG_GRAPH}/me`, {
-      params: { fields: "id,username", access_token: longToken },
+      params: { fields: "id,username,user_id", access_token: longToken },
     });
     const username: string = userRes.data.username;
+    // user_id is the Facebook Graph API IG Business Account ID — required for content publishing
+    // id is the Instagram Login API ID — only works for reading, not publishing
+    const graphApiUserId: string = userRes.data.user_id ?? igUserId;
+    console.log("[instagram/callback] Step 3 OK — username:", username, "graphApiUserId:", graphApiUserId, "loginApiId:", igUserId);
 
     const encryptedToken = encrypt(longToken);
 
-    await prisma.connectedAccount.upsert({
+    // Try to find existing account by either the old loginApiId or the new graphApiUserId
+    const existingAccount = await prisma.connectedAccount.findFirst({
       where: {
-        userId_platform_platformUserId: {
-          userId: userId!,
-          platform: "INSTAGRAM",
-          platformUserId: igUserId,
-        },
-      },
-      create: {
         userId: userId!,
         platform: "INSTAGRAM",
-        platformUserId: igUserId,
-        username,
-        accessToken: encryptedToken,
-        tokenExpiresAt: dayjs().add(expiresIn, "second").toDate(),
-        ...(campaignId ? { campaignId } : {}),
-      },
-      update: {
-        username,
-        accessToken: encryptedToken,
-        tokenExpiresAt: dayjs().add(expiresIn, "second").toDate(),
-        ...(campaignId ? { campaignId } : {}),
+        platformUserId: { in: [igUserId, graphApiUserId] },
       },
     });
 
+    if (existingAccount) {
+      await prisma.connectedAccount.update({
+        where: { id: existingAccount.id },
+        data: {
+          platformUserId: graphApiUserId,
+          username,
+          accessToken: encryptedToken,
+          tokenExpiresAt: dayjs().add(expiresIn, "second").toDate(),
+          ...(campaignId ? { campaignId } : {}),
+        },
+      });
+    } else {
+      await prisma.connectedAccount.create({
+        data: {
+          userId: userId!,
+          platform: "INSTAGRAM",
+          platformUserId: graphApiUserId,
+          username,
+          accessToken: encryptedToken,
+          tokenExpiresAt: dayjs().add(expiresIn, "second").toDate(),
+          ...(campaignId ? { campaignId } : {}),
+        },
+      });
+    }
+
     // Fire-and-forget initial sync of all Instagram posts
     const savedAccount = await prisma.connectedAccount.findFirst({
-      where: { userId: userId!, platform: "INSTAGRAM", platformUserId: igUserId },
+      where: { userId: userId!, platform: "INSTAGRAM", platformUserId: graphApiUserId },
     });
     if (savedAccount) {
-      syncInstagramPosts(savedAccount.id, igUserId, longToken).catch((err) =>
+      syncInstagramPosts(savedAccount.id, graphApiUserId, longToken).catch((err) =>
         console.error("[instagram/callback] Initial sync failed:", err)
       );
     }
