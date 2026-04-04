@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
       tokenExpiresAt: true,
       cookieLinkedAt: true,
       cookieExpiresAt: true,
+      autoWarmup: true,
       createdAt: true,
       campaignId: true,
       campaign: { select: { id: true, name: true, color: true } },

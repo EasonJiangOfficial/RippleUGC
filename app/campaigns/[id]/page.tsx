@@ -12,6 +12,7 @@ import { PostCard } from "@/components/posts/PostCard";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { MessagingIntegrations } from "@/components/campaigns/MessagingIntegrations";
 import { LinkCookiesModal } from "@/components/engagement/LinkCookiesModal";
+
 import { useToast } from "@/lib/toast-context";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 import { motion, AnimatePresence } from "framer-motion";
@@ -37,7 +38,7 @@ import {
   Link2,
   Loader2,
   Hash,
-  Cookie,
+
   Sparkles,
 } from "lucide-react";
 import {
@@ -89,6 +90,7 @@ interface ConnectedAccount {
   cookieLinked: boolean;
   cookieExpired: boolean;
   cookieExpiresInDays: number | null;
+  autoWarmup: boolean;
   createdAt: string;
 }
 
@@ -295,6 +297,7 @@ export default function CampaignDetailPage() {
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [linkingAccountId, setLinkingAccountId] = useState<string | null>(null);
+
 
   // Default hashtags
   const [editingHashtags, setEditingHashtags] = useState(false);
@@ -522,14 +525,37 @@ export default function CampaignDetailPage() {
     }
   };
 
-  const handleDisableBotCookies = async (accountId: string) => {
-    if (!confirm("Disable the auto warmup scroll bot for this account? This will clear the stored cookies.")) return;
+  const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
     try {
-      const res = await fetch(`/api/accounts/${accountId}/cookies`, { method: "DELETE" });
-      if (res.ok) fetchCampaign();
-    } catch (err) {
-      console.error(err);
+      const res = await fetch(`/api/accounts/${accountId}/auto-warmup`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoWarmup: !currentValue }),
+      });
+      if (res.ok) {
+        setCampaign((prev) =>
+          prev
+            ? {
+                ...prev,
+                connectedAccounts: prev.connectedAccounts.map((a) =>
+                  a.id === accountId ? { ...a, autoWarmup: !currentValue } : a
+                ),
+              }
+            : prev
+        );
+        toast.success(`Auto warmup ${!currentValue ? "enabled" : "disabled"}`);
+      } else {
+        const d = await res.json().catch(() => ({}));
+        toast.error(d.error || "Failed to toggle auto warmup");
+      }
+    } catch {
+      toast.error("Failed to toggle auto warmup");
     }
+  };
+
+  const handleCookiesLinked = () => {
+    setLinkingAccountId(null);
+    fetchCampaign();
   };
 
   const handleSaveRevenue = async () => {
@@ -1214,40 +1240,38 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    {/* Auto warmup scroll bot status */}
-                    <div>
-                      <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
-                        <div className="flex items-center gap-1.5">
-                          <Cookie className="w-3 h-3 text-themed-dim" />
-                          <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
-                          {a.cookieExpired ? (
-                            <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4 animate-pulse">Expired</Badge>
-                          ) : a.cookieLinked ? (
-                            a.cookieExpiresInDays !== null && a.cookieExpiresInDays <= 7 ? (
-                              <Badge variant="warning" className="text-[10px] px-1.5 py-0 h-4">{a.cookieExpiresInDays}d left</Badge>
-                            ) : (
-                              <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
-                            )
+                    <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-themed-dim">Auto Warmup</span>
+                        {a.cookieLinked ? (
+                          a.cookieExpired ? (
+                            <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
                           ) : (
-                            <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {a.cookieLinked && !a.cookieExpired && (
-                            <button
-                              onClick={() => handleDisableBotCookies(a.id)}
-                              className="text-[10px] text-red-400 hover:text-red-300 transition-colors"
-                            >
-                              Disable
-                            </button>
-                          )}
+                            <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
+                          )
+                        ) : (
+                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {a.cookieLinked && !a.cookieExpired && (
                           <button
-                            onClick={() => setLinkingAccountId(a.id)}
-                            className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
+                            onClick={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
+                            className={`relative w-8 h-4 rounded-full transition-colors ${
+                              a.autoWarmup ? "bg-green-500" : "bg-gray-300 dark:bg-gray-600"
+                            }`}
                           >
-                            {a.cookieLinked ? "Re-link" : "Link Session"}
+                            <span className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
+                              a.autoWarmup ? "translate-x-4" : ""
+                            }`} />
                           </button>
-                        </div>
+                        )}
+                        <button
+                          onClick={() => setLinkingAccountId(a.id)}
+                          className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
+                        >
+                          {a.cookieLinked ? "Re-link" : "Link Session"}
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -1303,40 +1327,38 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    {/* Auto warmup scroll bot status */}
-                    <div>
-                      <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
-                        <div className="flex items-center gap-1.5">
-                          <Cookie className="w-3 h-3 text-themed-dim" />
-                          <span className="text-[10px] text-themed-dim">Auto Warmup Scroll Bot</span>
-                          {a.cookieExpired ? (
-                            <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4 animate-pulse">Expired</Badge>
-                          ) : a.cookieLinked ? (
-                            a.cookieExpiresInDays !== null && a.cookieExpiresInDays <= 7 ? (
-                              <Badge variant="warning" className="text-[10px] px-1.5 py-0 h-4">{a.cookieExpiresInDays}d left</Badge>
-                            ) : (
-                              <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
-                            )
+                    <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-themed-dim">Auto Warmup</span>
+                        {a.cookieLinked ? (
+                          a.cookieExpired ? (
+                            <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
                           ) : (
-                            <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {a.cookieLinked && !a.cookieExpired && (
-                            <button
-                              onClick={() => handleDisableBotCookies(a.id)}
-                              className="text-[10px] text-red-400 hover:text-red-300 transition-colors"
-                            >
-                              Disable
-                            </button>
-                          )}
+                            <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
+                          )
+                        ) : (
+                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {a.cookieLinked && !a.cookieExpired && (
                           <button
-                            onClick={() => setLinkingAccountId(a.id)}
-                            className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
+                            onClick={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
+                            className={`relative w-8 h-4 rounded-full transition-colors ${
+                              a.autoWarmup ? "bg-green-500" : "bg-gray-300 dark:bg-gray-600"
+                            }`}
                           >
-                            {a.cookieLinked ? "Re-link" : "Link Session"}
+                            <span className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
+                              a.autoWarmup ? "translate-x-4" : ""
+                            }`} />
                           </button>
-                        </div>
+                        )}
+                        <button
+                          onClick={() => setLinkingAccountId(a.id)}
+                          className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
+                        >
+                          {a.cookieLinked ? "Re-link" : "Link Session"}
+                        </button>
                       </div>
                     </div>
                   </div>
@@ -1557,12 +1579,10 @@ export default function CampaignDetailPage() {
           accountId={linkingAccountId}
           platform={campaign.connectedAccounts.find((a) => a.id === linkingAccountId)?.platform ?? "INSTAGRAM"}
           onClose={() => setLinkingAccountId(null)}
-          onSuccess={() => {
-            setLinkingAccountId(null);
-            fetchCampaign();
-          }}
+          onSuccess={handleCookiesLinked}
         />
       )}
+
     </div>
   );
 }

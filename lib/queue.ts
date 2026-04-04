@@ -64,6 +64,25 @@ export interface MatchJobData {
   force?: boolean; // re-hash even if hash exists
 }
 
+// ─── Warmup queue ────────────────────────────────────────────────────────────
+
+export const warmupQueue = new Queue("warmup-session", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 1,
+    removeOnComplete: { count: 500 },
+    removeOnFail: { count: 500 },
+  },
+});
+
+export interface WarmupJobData {
+  connectedAccountId: string;
+  platform: "INSTAGRAM" | "TIKTOK";
+  username: string;
+  scheduledPostId?: string;
+  sessionType: "pre-post" | "post-post";
+}
+
 // ─── Drive watch queue ──────────────────────────────────────────────────────
 
 export const driveWatchQueue = new Queue("drive-watch", {

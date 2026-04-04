@@ -81,9 +81,6 @@ model User {
   debugRequests     DebugRequest[]
   driveWatchFolders DriveWatchFolder[]
 
-  // Chrome extension engagement bot
-  extensionApiKey    String?   @unique
-  engagementSettings Json?     // { sessionDuration, intensity, instagramEnabled, tiktokEnabled }
 }
 
 // ─── NextAuth ─────────────────────────────────────────────────────────────────
@@ -189,6 +186,7 @@ model ConnectedAccount {
   browserCookies   String?   @db.Text  // AES-256-GCM encrypted JSON array of cookies
   cookieLinkedAt   DateTime?           // when cookies were last saved
   cookieExpiresAt  DateTime?           // estimated expiry (IG: 90d, TikTok: 30d)
+  autoWarmup       Boolean   @default(false) // auto warmup before/after scheduled posts
 
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt

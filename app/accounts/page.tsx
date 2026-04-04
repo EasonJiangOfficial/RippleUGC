@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { Badge } from "@/components/ui/Badge";
 import { motion } from "framer-motion";
-import { Instagram, Trash2, ShieldAlert, Cookie, AlertTriangle, RefreshCw, FolderOpen } from "lucide-react";
+import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2 } from "lucide-react";
+import { LinkCookiesModal } from "@/components/engagement/LinkCookiesModal";
 import dayjs from "dayjs";
 import { useToast } from "@/lib/toast-context";
 import relativeTime from "dayjs/plugin/relativeTime";
-import { LinkCookiesModal } from "@/components/engagement/LinkCookiesModal";
+
 import { openOAuthPopup } from "@/lib/oauth-popup";
 
 dayjs.extend(relativeTime);
@@ -34,6 +35,7 @@ interface ConnectedAccount {
   cookieLinked: boolean;
   cookieExpired: boolean;
   cookieExpiresInDays: number | null;
+  autoWarmup: boolean;
   campaignId: string | null;
   campaign: Campaign | null;
 }
@@ -45,6 +47,7 @@ export default function AccountsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
   const [linkingAccountId, setLinkingAccountId] = useState<string | null>(null);
+
   const toast = useToast();
 
   useEffect(() => {
@@ -154,19 +157,32 @@ export default function AccountsPage() {
     }
   };
 
-  const handleDisableBotCookies = async (accountId: string) => {
-    if (!confirm("Disable the auto warmup scroll bot for this account? This will clear the stored cookies.")) return;
+  const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
     try {
-      const res = await fetch(`/api/accounts/${accountId}/cookies`, { method: "DELETE" });
-      if (res.ok) fetchAccounts();
-    } catch (err) {
-      console.error(err);
+      const res = await fetch(`/api/accounts/${accountId}/auto-warmup`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoWarmup: !currentValue }),
+      });
+      if (res.ok) {
+        setAccounts((prev) =>
+          prev.map((a) =>
+            a.id === accountId ? { ...a, autoWarmup: !currentValue } : a
+          )
+        );
+        toast.success(`Auto warmup ${!currentValue ? "enabled" : "disabled"}`);
+      } else {
+        const d = await res.json().catch(() => ({}));
+        toast.error(d.error || "Failed to toggle auto warmup");
+      }
+    } catch {
+      toast.error("Failed to toggle auto warmup");
     }
   };
 
   const handleCookiesLinked = () => {
     setLinkingAccountId(null);
-    fetchAccounts(); // refresh to show updated cookie status
+    fetchAccounts();
   };
 
   if (isLoading) {
@@ -212,29 +228,6 @@ export default function AccountsPage() {
         </div>
       </div>
 
-      {/* Cookie expiry warnings */}
-      {accounts.some((a) => a.cookieExpired) && (
-        <div className="flex items-center gap-3 p-4 rounded-xl border border-red-500/30 bg-red-500/10 text-red-400">
-          <AlertTriangle className="h-5 w-5 flex-shrink-0" />
-          <div>
-            <p className="font-medium">Browser session expired</p>
-            <p className="text-sm text-red-400/80">
-              One or more accounts have expired browser cookies. Re-link them to keep the engagement bot running.
-            </p>
-          </div>
-        </div>
-      )}
-      {accounts.some((a) => a.cookieLinked && !a.cookieExpired && a.cookieExpiresInDays !== null && a.cookieExpiresInDays <= 7) && (
-        <div className="flex items-center gap-3 p-4 rounded-xl border border-yellow-500/30 bg-yellow-500/10 text-yellow-400">
-          <AlertTriangle className="h-5 w-5 flex-shrink-0" />
-          <div>
-            <p className="font-medium">Browser session expiring soon</p>
-            <p className="text-sm text-yellow-400/80">
-              One or more accounts have browser cookies expiring within 7 days. Re-link them to avoid interruption.
-            </p>
-          </div>
-        </div>
-      )}
 
       <div data-tutorial="accounts-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {accounts.length === 0 ? (
@@ -304,44 +297,43 @@ export default function AccountsPage() {
                   </select>
                 </div>
 
-                {/* Auto warmup scroll bot status */}
+
+                {/* Auto Warmup row */}
                 <div className="mt-4 p-3 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <Cookie className="w-4 h-4 text-themed-muted" />
-                      <span className="text-xs font-medium text-themed-muted">Auto Warmup Scroll Bot</span>
-                    </div>
-                    {account.cookieExpired ? (
-                      <Badge variant="error" className="text-xs animate-pulse">Expired</Badge>
-                    ) : account.cookieLinked ? (
-                      account.cookieExpiresInDays !== null && account.cookieExpiresInDays <= 7 ? (
-                        <Badge variant="warning" className="text-xs">Expires in {account.cookieExpiresInDays}d</Badge>
+                      <Link2 className="w-4 h-4 text-themed-muted" />
+                      <span className="text-xs font-medium text-themed-muted">Auto Warmup</span>
+                      {account.cookieLinked ? (
+                        account.cookieExpired ? (
+                          <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
+                        ) : (
+                          <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
+                        )
                       ) : (
-                        <Badge variant="success" className="text-xs">Linked</Badge>
-                      )
-                    ) : (
-                      <Badge variant="default" className="text-xs">Not linked</Badge>
-                    )}
-                  </div>
-                  <div className="flex gap-2 mt-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="flex-1 h-7 text-xs border border-themed hover:bg-white/10"
-                      onClick={() => setLinkingAccountId(account.id)}
-                    >
-                      {account.cookieLinked ? "Re-link Browser Session" : "Link Browser Session"}
-                    </Button>
-                    {account.cookieLinked && !account.cookieExpired && (
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        className="h-7 text-xs px-3"
-                        onClick={() => handleDisableBotCookies(account.id)}
+                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {account.cookieLinked && !account.cookieExpired && (
+                        <button
+                          onClick={() => handleToggleAutoWarmup(account.id, account.autoWarmup)}
+                          className={`relative w-8 h-4 rounded-full transition-colors ${
+                            account.autoWarmup ? "bg-green-500" : "bg-gray-300 dark:bg-gray-600"
+                          }`}
+                        >
+                          <span className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
+                            account.autoWarmup ? "translate-x-4" : ""
+                          }`} />
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setLinkingAccountId(account.id)}
+                        className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
                       >
-                        Disable
-                      </Button>
-                    )}
+                        {account.cookieLinked ? "Re-link" : "Link Session"}
+                      </button>
+                    </div>
                   </div>
                 </div>
 

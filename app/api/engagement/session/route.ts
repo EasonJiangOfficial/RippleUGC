@@ -4,7 +4,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireExtensionAuth } from "@/lib/extension-auth";
+import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 
 const createSessionSchema = z.object({
@@ -28,8 +28,8 @@ const createSessionSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await requireExtensionAuth(req);
-    if (auth.error) return auth.error;
+    const { userId, error } = await requireSession();
+    if (error) return error;
 
     const body = await req.json();
     const parsed = createSessionSchema.safeParse(body);
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
     const account = await prisma.connectedAccount.findFirst({
       where: {
         id: data.connectedAccountId,
-        userId: auth.userId,
+        userId: userId!,
       },
     });
 
@@ -126,13 +126,13 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   try {
-    const auth = await requireExtensionAuth(req);
-    if (auth.error) return auth.error;
+    const { userId, error } = await requireSession();
+    if (error) return error;
 
     const sessions = await prisma.engagementSession.findMany({
       where: {
         connectedAccount: {
-          userId: auth.userId,
+          userId: userId!,
         },
       },
       include: {

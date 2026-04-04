@@ -6,8 +6,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { postQueue, engagementQueue } from "@/lib/queue";
-import type { PublishJobData, EngagementJobData } from "@/lib/queue";
+import { postQueue, warmupQueue } from "@/lib/queue";
+import type { PublishJobData, WarmupJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
 import { getSiteSettings } from "@/lib/site-settings";
 import { notifyNewPost } from "@/lib/messaging";
@@ -148,56 +148,42 @@ export async function POST(req: NextRequest) {
       { delay: delayMs, jobId: `post-${post.id}` }
     );
 
-    // Schedule engagement sessions only for accounts with cookies linked
-    const accountsWithCookies = accounts.filter((a) => !!a.browserCookies);
+    // Schedule warmup sessions for accounts with autoWarmup enabled and cookies linked
+    const warmupAccounts = accounts.filter((a) => a.autoWarmup && !!a.browserCookies);
 
-    if (accountsWithCookies.length > 0) {
-    const siteSettings = await getSiteSettings();
-    const PRE_POST_OFFSET_MS = siteSettings.prePostScrollMin * 60 * 1000;
-    const prePostDelayMs = Math.max(0, delayMs - PRE_POST_OFFSET_MS);
+    if (warmupAccounts.length > 0) {
+      const siteSettings = await getSiteSettings();
+      const PRE_POST_OFFSET_MS = siteSettings.prePostScrollMin * 60 * 1000;
+      const prePostDelayMs = Math.max(0, delayMs - PRE_POST_OFFSET_MS);
 
-    for (const account of accountsWithCookies) {
-      const preSession = await prisma.engagementSession.create({
-        data: {
-          connectedAccountId: account.id,
-          platform: account.platform,
-          sessionType: "pre-post",
-          scheduledPostId: post.id,
-          status: "PENDING",
-        },
-      });
-      await engagementQueue.add(
-        "engagement-session",
-        {
-          sessionId: preSession.id,
-          connectedAccountId: account.id,
-          platform: account.platform,
-          username: account.username,
-        } satisfies EngagementJobData,
-        { delay: prePostDelayMs, jobId: `engagement-pre-${preSession.id}` }
-      );
+      for (const account of warmupAccounts) {
+        // Pre-post warmup (5 min before posting)
+        await warmupQueue.add(
+          "warmup-session",
+          {
+            connectedAccountId: account.id,
+            platform: account.platform,
+            username: account.username,
+            scheduledPostId: post.id,
+            sessionType: "pre-post",
+          } satisfies WarmupJobData,
+          { delay: prePostDelayMs, jobId: `warmup-pre-${post.id}-${account.id}` }
+        );
 
-      const postSession = await prisma.engagementSession.create({
-        data: {
-          connectedAccountId: account.id,
-          platform: account.platform,
-          sessionType: "post-post",
-          scheduledPostId: post.id,
-          status: "PENDING",
-        },
-      });
-      await engagementQueue.add(
-        "engagement-session",
-        {
-          sessionId: postSession.id,
-          connectedAccountId: account.id,
-          platform: account.platform,
-          username: account.username,
-        } satisfies EngagementJobData,
-        { delay: delayMs, jobId: `engagement-post-${postSession.id}` }
-      );
+        // Post-post warmup (right after posting)
+        await warmupQueue.add(
+          "warmup-session",
+          {
+            connectedAccountId: account.id,
+            platform: account.platform,
+            username: account.username,
+            scheduledPostId: post.id,
+            sessionType: "post-post",
+          } satisfies WarmupJobData,
+          { delay: delayMs, jobId: `warmup-post-${post.id}-${account.id}` }
+        );
+      }
     }
-    } // end accountsWithCookies check
   }
 
   return NextResponse.json(post, { status: 201 });

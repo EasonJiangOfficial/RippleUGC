@@ -52,6 +52,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
           tokenExpiresAt: true,
           cookieLinkedAt: true,
           cookieExpiresAt: true,
+          autoWarmup: true,
           createdAt: true,
         },
       },

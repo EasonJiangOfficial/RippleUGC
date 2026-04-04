@@ -1,0 +1,175 @@
+/**
+ * Warmup Worker — runs as a separate process from the main post worker.
+ *
+ * Manages a single shared Playwright browser instance and processes warmup
+ * jobs in parallel using isolated BrowserContext per account.
+ *
+ * Start with: npm run warmup-worker
+ *
+ * Architecture:
+ *  - One shared chromium browser (stays warm, ~200MB)
+ *  - One BrowserContext per warmup job (~150MB each, isolated cookie jar)
+ *  - All contexts run in parallel — true simultaneous multi-account warmup
+ *  - Contexts are destroyed after each warmup completes
+ */
+import "dotenv/config";
+import { Worker, Job } from "bullmq";
+import { chromium, type Browser } from "playwright";
+import { prisma } from "@/lib/prisma";
+import { decrypt } from "@/lib/encrypt";
+import { runWarmup } from "@/lib/engagement/warmup-bot";
+import type { WarmupJobData } from "@/lib/queue";
+
+// ─── Redis connection ────────────────────────────────────────────────────────
+
+function getRedisConnection() {
+  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
+  const parsed = new URL(url);
+  return {
+    host: parsed.hostname,
+    port: Number(parsed.port) || 6379,
+    password: parsed.password || undefined,
+    tls: parsed.protocol === "rediss:" ? {} : undefined,
+  };
+}
+
+// ─── Shared browser ──────────────────────────────────────────────────────────
+
+let browser: Browser | null = null;
+
+async function getBrowser(): Promise<Browser> {
+  if (browser && browser.isConnected()) return browser;
+
+  console.log("[warmup-worker] Launching shared Chromium browser...");
+  browser = await chromium.launch({
+    headless: process.env.ENGAGEMENT_HEADLESS !== "false",
+    args: [
+      "--no-sandbox",
+      "--disable-setuid-sandbox",
+      "--disable-dev-shm-usage",
+      "--disable-gpu",
+    ],
+  });
+
+  browser.on("disconnected", () => {
+    console.warn("[warmup-worker] Browser disconnected — will relaunch on next job");
+    browser = null;
+  });
+
+  console.log("[warmup-worker] Browser ready");
+  return browser;
+}
+
+// ─── Worker ──────────────────────────────────────────────────────────────────
+
+const concurrency = parseInt(process.env.WARMUP_CONCURRENCY ?? "20", 10);
+
+const warmupWorker = new Worker<WarmupJobData>(
+  "warmup-session",
+  async (job: Job<WarmupJobData>) => {
+    const { connectedAccountId, platform, username, scheduledPostId, sessionType } = job.data;
+    console.log(
+      `[warmup-worker] Starting ${platform} warmup for @${username} (${sessionType})`
+    );
+
+    // Fetch cookies
+    const account = await prisma.connectedAccount.findUnique({
+      where: { id: connectedAccountId },
+      select: { browserCookies: true, cookieExpiresAt: true, autoWarmup: true },
+    });
+
+    if (!account?.autoWarmup) {
+      console.log(`[warmup-worker] @${username} autoWarmup disabled — skipping`);
+      return;
+    }
+
+    if (!account.browserCookies) {
+      console.log(`[warmup-worker] @${username} no cookies linked — skipping`);
+      return;
+    }
+
+    const isExpired = account.cookieExpiresAt && new Date() > account.cookieExpiresAt;
+    if (isExpired) {
+      console.warn(`[warmup-worker] @${username} cookies expired — skipping`);
+      return;
+    }
+
+    let cookies: Array<{ name: string; value: string; domain: string; path: string }>;
+    try {
+      cookies = JSON.parse(decrypt(account.browserCookies));
+    } catch (err) {
+      console.error(`[warmup-worker] @${username} cookie decrypt failed:`, err);
+      return;
+    }
+
+    // Create engagement session record
+    const session = await prisma.engagementSession.create({
+      data: {
+        connectedAccountId,
+        scheduledPostId: scheduledPostId ?? null,
+        platform,
+        sessionType,
+        status: "PENDING",
+      },
+    });
+
+    // Get shared browser and create isolated context
+    const sharedBrowser = await getBrowser();
+    const context = await sharedBrowser.newContext({
+      userAgent:
+        platform === "INSTAGRAM"
+          ? "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+          : "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.36",
+      viewport: platform === "INSTAGRAM"
+        ? { width: 390, height: 844 }
+        : { width: 412, height: 915 },
+    });
+
+    // Inject cookies
+    await context.addCookies(cookies);
+
+    try {
+      await runWarmup({
+        sessionId: session.id,
+        platform,
+        username,
+        context,
+      });
+    } finally {
+      await context.close().catch(() => {});
+    }
+  },
+  {
+    connection: getRedisConnection(),
+    concurrency,
+    stalledInterval: 10 * 60 * 1000, // 10 min (warmups are 5 min)
+    maxStalledCount: 2,
+  }
+);
+
+warmupWorker.on("completed", (job) => {
+  console.log(`[warmup-worker] Job ${job.id} completed (@${job.data.username})`);
+});
+
+warmupWorker.on("failed", (job, err) => {
+  console.error(
+    `[warmup-worker] Job ${job?.id} failed (@${job?.data.username}):`,
+    err.message
+  );
+});
+
+// ─── Graceful shutdown ───────────────────────────────────────────────────────
+
+async function shutdown() {
+  console.log("[warmup-worker] Shutting down...");
+  await warmupWorker.close();
+  if (browser) await browser.close().catch(() => {});
+  process.exit(0);
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
+
+console.log(
+  `[warmup-worker] Ready — concurrency: ${concurrency}, listening for warmup-session jobs`
+);
