@@ -15,6 +15,7 @@ import {
   Settings,
   CreditCard,
   DollarSign,
+  Zap,
   ChevronUp,
   Sun,
   Moon,
@@ -32,6 +33,7 @@ const navigation = [
   { name: "Calendar", href: "/calendar", icon: CalendarDays },
   { name: "Accounts", href: "/accounts", icon: Share2 },
   { name: "Finances", href: "/finances", icon: DollarSign },
+  { name: "Engagement", href: "/engagement", icon: Zap },
 ];
 
 interface PlanData {
