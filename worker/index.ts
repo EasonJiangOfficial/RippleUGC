@@ -113,7 +113,7 @@ const worker = new Worker<PublishJobData>(
       const msg = err instanceof Error ? err.message : String(err);
       await log("WARN", `Transcode failed (using original): ${msg}`);
     }
-    await log("INFO", "Video URL ready");
+    await log("INFO", `Video URL ready: ${videoUrl.substring(0, 150)}`);
 
     // Build final caption = description + hashtags (if any)
     const finalCaption = post.hashtags

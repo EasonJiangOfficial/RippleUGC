@@ -21,22 +21,36 @@ interface PublishResult {
 export async function publishToInstagram(
   igUserId: string,
   accessToken: string,
-  videoUrl: string, // publicly accessible S3 presigned URL
+  videoUrl: string,
   description: string
 ): Promise<PublishResult> {
+  console.log("[instagram] Publishing reel:", {
+    igUserId,
+    videoUrl: videoUrl.substring(0, 120) + "...",
+    captionLength: description.length,
+  });
+
   // 1. Create media container
-  const containerRes = await axios.post(
-    `${GRAPH}/${igUserId}/media`,
-    null,
-    {
-      params: {
-        media_type: "REELS",
-        video_url: videoUrl,
-        caption: description,
-        access_token: accessToken,
-      },
-    }
-  );
+  let containerRes;
+  try {
+    containerRes = await axios.post(
+      `${GRAPH}/${igUserId}/media`,
+      null,
+      {
+        params: {
+          media_type: "REELS",
+          video_url: videoUrl,
+          caption: description,
+          access_token: accessToken,
+        },
+      }
+    );
+    console.log("[instagram] Container created:", containerRes.data);
+  } catch (err: unknown) {
+    const axErr = err as { response?: { status: number; data: unknown } };
+    console.error("[instagram] Container creation failed:", axErr.response?.status, JSON.stringify(axErr.response?.data));
+    throw err;
+  }
 
   const containerId: string = containerRes.data.id;
 
@@ -55,6 +69,7 @@ export async function publishToInstagram(
     }
   );
 
+  console.log("[instagram] Published:", publishRes.data);
   return { platformPostId: publishRes.data.id };
 }
 
@@ -73,15 +88,16 @@ async function pollContainerStatus(
     });
 
     const statusCode: string = res.data.status_code;
+    console.log(`[instagram] Poll #${attempt + 1}: ${statusCode}`, res.data);
 
     if (statusCode === "FINISHED") return;
 
     if (statusCode === "ERROR" || statusCode === "EXPIRED") {
-      // Fetch detailed error info
-      let detail = res.data.status ?? "No details";
+      // Fetch detailed error info including the actual error message/type
+      let detail = JSON.stringify(res.data);
       try {
         const detailRes = await axios.get(`${GRAPH}/${containerId}`, {
-          params: { fields: "status_code,status,id", access_token: accessToken },
+          params: { fields: "status_code,status,id,copyright_check_status", access_token: accessToken },
         });
         detail = JSON.stringify(detailRes.data);
       } catch { /* ignore */ }
