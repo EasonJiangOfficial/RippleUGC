@@ -47,7 +47,7 @@ export async function transcodeForPublishing(videoUrl: string): Promise<{
       fileStream.write(Buffer.from(value));
     }
     fileStream.end();
-    await new Promise((resolve) => fileStream.on("finish", resolve));
+    await new Promise<void>((resolve) => fileStream.on("finish", () => resolve()));
     console.log("[transcode] Downloaded to", inputPath);
 
     // Transcode with ffmpeg
