@@ -1,0 +1,17 @@
+FROM node:20-slim
+
+# Install ffmpeg for video transcoding
+RUN apt-get update && apt-get install -y ffmpeg && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy package files and install dependencies
+COPY package.json package-lock.json ./
+COPY prisma ./prisma/
+RUN npm ci --omit=dev && npx prisma generate
+
+# Copy source code
+COPY . .
+
+# Start the worker
+CMD ["npx", "tsx", "worker/index.ts"]

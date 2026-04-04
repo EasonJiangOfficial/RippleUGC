@@ -92,11 +92,27 @@ const worker = new Worker<PublishJobData>(
     });
     publishPostEvent(scheduledPostId, { status: "PUBLISHING" });
 
-    // 2. Generate a public URL for the video
-    // Instagram/TikTok require a plain public URL — signed URLs with JWT tokens cause ERROR
+    // 2. Transcode video to Instagram-compatible MP4 (H.264, faststart moov atom)
+    // Then re-upload the transcoded version and use its public URL
     await log("INFO", "Generating video download URL...");
-    const { getPublicUrl } = await import("@/lib/storage");
-    const videoUrl = getPublicUrl(post.video.storagePath);
+    const { getPublicUrl, uploadBuffer: uploadStorageBuffer } = await import("@/lib/storage");
+    const originalUrl = getPublicUrl(post.video.storagePath);
+
+    let videoUrl = originalUrl;
+    try {
+      const { transcodeForPublishing } = await import("@/lib/transcode");
+      await log("INFO", "Transcoding video for Instagram/TikTok compatibility...");
+      const { buffer } = await transcodeForPublishing(originalUrl);
+      // Upload transcoded version alongside original
+      const transcodedPath = post.video.storagePath.replace(/\.[^.]+$/, "-transcoded.mp4");
+      await uploadStorageBuffer(transcodedPath, buffer, "video/mp4");
+      videoUrl = getPublicUrl(transcodedPath);
+      await log("INFO", "Transcode complete — using transcoded video");
+    } catch (err) {
+      // If transcode fails, fall back to original URL
+      const msg = err instanceof Error ? err.message : String(err);
+      await log("WARN", `Transcode failed (using original): ${msg}`);
+    }
     await log("INFO", "Video URL ready");
 
     // Build final caption = description + hashtags (if any)
