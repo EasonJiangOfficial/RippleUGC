@@ -219,6 +219,12 @@ export async function handleApprovalDecision(
         { delay: timeUntilScheduled, jobId: `post-${postId}` }
       );
     }
+
+    // Update all PostTarget statuses to SCHEDULED too
+    await prisma.postTarget.updateMany({
+      where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
+      data: { status: "SCHEDULED" },
+    });
   } else {
     await prisma.scheduledPost.update({
       where: { id: postId },
