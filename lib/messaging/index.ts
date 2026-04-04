@@ -193,14 +193,19 @@ export async function handleApprovalDecision(
     const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
 
     if (timeUntilScheduled <= 0) {
-      // Scheduled time has already passed — mark approved but require rescheduling.
-      // Status stays PENDING_APPROVAL so user must set a new future time in the app.
+      // Scheduled time has already passed — post in 5 minutes
+      const bufferMs = 5 * 60 * 1000;
+      const newScheduledAt = new Date(Date.now() + bufferMs);
       await prisma.scheduledPost.update({
         where: { id: postId },
-        data: { status: "SCHEDULED" },
+        data: { status: "SCHEDULED", scheduledAt: newScheduledAt },
       });
-      // Don't enqueue — user must reschedule to a future time from the dashboard
-      console.log(`[messaging] Post ${postId} approved but scheduled time has passed — requires rescheduling`);
+      await postQueue.add(
+        "publish",
+        { scheduledPostId: postId } satisfies PublishJobData,
+        { delay: bufferMs, jobId: postId }
+      );
+      console.log(`[messaging] Post ${postId} approved — scheduled time passed, posting in 5 minutes`);
     } else {
       // Still in the future — schedule normally
       await prisma.scheduledPost.update({
