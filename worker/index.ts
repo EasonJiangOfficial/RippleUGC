@@ -791,4 +791,41 @@ driveWatchQueue
   .then(() => console.log("[drive-watch] Repeatable poll job registered (every 2 min)"))
   .catch((err) => console.error("[drive-watch] Failed to register repeatable job:", err));
 
+// ─── Proactive Drive token refresh (every 45 min) ────────────────────────────
+// Google access tokens expire after 1 hour. Refresh proactively so the
+// poll job never hits a 401.
+cron.schedule("*/45 * * * *", async () => {
+  try {
+    const folders = await prisma.driveWatchFolder.findMany({
+      where: { isActive: true, driveRefreshToken: { not: null } },
+    });
+
+    for (const folder of folders) {
+      const expiresIn = folder.driveTokenExpiry
+        ? folder.driveTokenExpiry.getTime() - Date.now()
+        : -1;
+
+      // Refresh if expires in less than 20 minutes
+      if (expiresIn < 20 * 60 * 1000) {
+        try {
+          const refreshed = await refreshDriveToken(folder.driveRefreshToken!);
+          await prisma.driveWatchFolder.update({
+            where: { id: folder.id },
+            data: {
+              driveAccessToken: encrypt(refreshed.accessToken),
+              driveTokenExpiry: refreshed.expiresAt,
+            },
+          });
+          console.log(`[drive-token-refresh] Refreshed token for folder "${folder.folderName}"`);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Unknown error";
+          console.error(`[drive-token-refresh] Failed for folder "${folder.folderName}": ${msg}`);
+        }
+      }
+    }
+  } catch (err) {
+    console.error("[drive-token-refresh] Cron error:", err);
+  }
+});
+
 console.log("[worker] Started. Waiting for jobs...");
