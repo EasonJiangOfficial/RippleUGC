@@ -371,9 +371,11 @@ export function PlannerSlideout({
         .then((data) => {
           if (data) {
             setExistingPost(data);
-            // If status changed, refresh the planner cards
+            // If status changed, refresh the planner cards (without closing slideout)
             if (prevStatusRef.current && data.status !== prevStatusRef.current) {
-              onPostCreated();
+              // Call onPostCreated but the parent should only refresh, not close
+              // We use a custom event to signal planner refresh
+              window.dispatchEvent(new CustomEvent("ripple:planner-refresh"));
             }
             prevStatusRef.current = data.status;
           }

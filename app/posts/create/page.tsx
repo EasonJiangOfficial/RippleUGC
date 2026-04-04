@@ -181,6 +181,13 @@ export default function CreatePostPage() {
   const [plannerKey, setPlannerKey] = useState(0);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
 
+  // Listen for planner refresh events (e.g., post status changed in slideout)
+  useEffect(() => {
+    const handler = () => setPlannerKey((k) => k + 1);
+    window.addEventListener("ripple:planner-refresh", handler);
+    return () => window.removeEventListener("ripple:planner-refresh", handler);
+  }, []);
+
   // ─── Google Drive Auto-Post state ──────────────────────────────────────────
   const [driveCampaignId, setDriveCampaignId] = useState("");
   const [driveWatch, setDriveWatch] = useState<DriveWatchConfig | null>(null);
