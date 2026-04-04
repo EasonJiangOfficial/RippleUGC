@@ -459,19 +459,27 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  // Remove queued publish job
-  const publishJob = await postQueue.getJob(`post-${id}`);
-  if (publishJob) await publishJob.remove();
-
-  // Remove queued engagement jobs
-  for (const session of post.engagementSessions) {
-    const preJob = await engagementQueue.getJob(`engagement-pre-${session.id}`);
-    if (preJob) await preJob.remove();
-    const postJob = await engagementQueue.getJob(`engagement-post-${session.id}`);
-    if (postJob) await postJob.remove();
+  // Remove queued publish job (non-fatal if Redis is down)
+  try {
+    const publishJob = await postQueue.getJob(`post-${id}`);
+    if (publishJob) await publishJob.remove();
+  } catch (err) {
+    console.warn(`[posts] Failed to remove publish job for ${id}:`, err);
   }
 
-  // Delete the post first — cascades to targets, logs, approval records
+  // Remove queued engagement jobs (non-fatal)
+  for (const session of post.engagementSessions) {
+    try {
+      const preJob = await engagementQueue.getJob(`engagement-pre-${session.id}`);
+      if (preJob) await preJob.remove();
+      const postJob = await engagementQueue.getJob(`engagement-post-${session.id}`);
+      if (postJob) await postJob.remove();
+    } catch (err) {
+      console.warn(`[posts] Failed to remove engagement job for ${session.id}:`, err);
+    }
+  }
+
+  // Delete the post — cascades to targets, logs, approval records
   await prisma.scheduledPost.delete({ where: { id } });
 
   // Then delete the video from storage and database
