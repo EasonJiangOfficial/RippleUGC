@@ -5,6 +5,7 @@
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { postQueue, type PublishJobData } from "@/lib/queue";
+import { publishPostEvent } from "@/lib/redis-pubsub";
 import * as discord from "./discord";
 import * as slack from "./slack";
 
@@ -225,11 +226,15 @@ export async function handleApprovalDecision(
       where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
       data: { status: "SCHEDULED" },
     });
+
+    publishPostEvent(postId, { status: "SCHEDULED" });
   } else {
     await prisma.scheduledPost.update({
       where: { id: postId },
       data: { status: "REJECTED" },
     });
+
+    publishPostEvent(postId, { status: "REJECTED" });
   }
 
   // Update all approval messages across platforms

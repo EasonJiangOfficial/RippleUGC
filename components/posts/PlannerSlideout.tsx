@@ -360,30 +360,49 @@ export function PlannerSlideout({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, existingPostId, prefillDate, initialCampaignId]);
 
-  // ─── Auto-refresh while publishing ─────────────────────────────────────────
+  // ─── Real-time updates via SSE ─────────────────────────────────────────────
 
   const prevStatusRef = useRef(existingPost?.status);
   useEffect(() => {
-    if (!existingPost || !["PUBLISHING", "PENDING_APPROVAL"].includes(existingPost.status)) return;
-    const interval = setInterval(() => {
-      fetch(`/api/posts/${existingPost.id}`)
-        .then((res) => res.ok ? res.json() : null)
-        .then((data) => {
-          if (data) {
-            setExistingPost(data);
-            // If status changed, refresh the planner cards (without closing slideout)
-            if (prevStatusRef.current && data.status !== prevStatusRef.current) {
-              // Call onPostCreated but the parent should only refresh, not close
-              // We use a custom event to signal planner refresh
-              window.dispatchEvent(new CustomEvent("ripple:planner-refresh"));
+    if (!existingPost || !["PUBLISHING", "PENDING_APPROVAL", "SCHEDULED"].includes(existingPost.status)) return;
+
+    const eventSource = new EventSource(`/api/posts/${existingPost.id}/events`);
+
+    eventSource.onmessage = (event) => {
+      try {
+        JSON.parse(event.data); // validate the payload
+        // Re-fetch the full post to get all details
+        fetch(`/api/posts/${existingPost.id}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((post) => {
+            if (post) {
+              setExistingPost(post);
+              if (prevStatusRef.current && post.status !== prevStatusRef.current) {
+                window.dispatchEvent(new CustomEvent("ripple:planner-refresh"));
+              }
+              prevStatusRef.current = post.status;
             }
-            prevStatusRef.current = data.status;
-          }
-        })
-        .catch(() => {});
-    }, 3000);
-    return () => clearInterval(interval);
-  }, [existingPost?.status, existingPost?.id, onPostCreated]);
+          });
+      } catch {
+        // Ignore malformed messages
+      }
+    };
+
+    eventSource.onerror = () => {
+      // SSE connection lost — fall back to a single refetch after 5s
+      eventSource.close();
+      setTimeout(() => {
+        fetch(`/api/posts/${existingPost.id}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((post) => {
+            if (post) setExistingPost(post);
+          })
+          .catch(() => {});
+      }, 5000);
+    };
+
+    return () => eventSource.close();
+  }, [existingPost?.id, existingPost?.status]);
 
   // ─── Save caption/hashtags handler ────────────────────────────────────────
 

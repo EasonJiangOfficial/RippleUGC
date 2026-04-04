@@ -212,12 +212,27 @@ export default function PostDetailPage() {
     fetchPost();
   }, [fetchPost]);
 
-  // Auto-refresh every 3s while publishing
+  // Real-time updates via SSE
   useEffect(() => {
     if (!post || !["PUBLISHING", "SCHEDULED", "PENDING_APPROVAL"].includes(post.status)) return;
-    const interval = setInterval(fetchPost, 3_000);
-    return () => clearInterval(interval);
-  }, [post?.status, fetchPost]);
+
+    const eventSource = new EventSource(`/api/posts/${post.id}/events`);
+
+    eventSource.onmessage = () => {
+      // Re-fetch the full post on any status event
+      fetchPost();
+    };
+
+    eventSource.onerror = () => {
+      // SSE connection lost — fall back to a single refetch after 5s
+      eventSource.close();
+      setTimeout(() => {
+        fetchPost();
+      }, 5000);
+    };
+
+    return () => eventSource.close();
+  }, [post?.status, post?.id, fetchPost]);
 
   const canEdit = post?.status === "SCHEDULED" || post?.status === "PENDING_APPROVAL";
   const canReschedule = post?.status === "FAILED" || canEdit;

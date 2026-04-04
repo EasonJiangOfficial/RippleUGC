@@ -8,6 +8,7 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { postQueue, engagementQueue } from "@/lib/queue";
+import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl, deleteStorageObject } from "@/lib/storage";
 
 const patchSchema = z.object({
@@ -445,6 +446,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       { delay: delayMs, jobId: `post-${id}` }
     );
   }
+
+  // Notify SSE subscribers of the update
+  publishPostEvent(id, {
+    status: updated.status,
+    ...(newDate ? { scheduledAt: newDate.toISOString() } : {}),
+  });
 
   return NextResponse.json(updated);
 }

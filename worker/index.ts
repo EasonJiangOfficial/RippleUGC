@@ -19,6 +19,7 @@ import { refreshExpiringTokens } from "@/lib/token-refresh";
 import { sendFailureEmail, sendTokenExpiryEmail } from "@/lib/notifications";
 import type { PublishJobData, EngagementJobData, MatchJobData } from "@/lib/queue";
 import { postQueue, driveWatchQueue } from "@/lib/queue";
+import { publishPostEvent } from "@/lib/redis-pubsub";
 import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { generateHashes } from "@/lib/matching/hash";
@@ -89,6 +90,7 @@ const worker = new Worker<PublishJobData>(
       where: { id: scheduledPostId },
       data: { status: "PUBLISHING" },
     });
+    publishPostEvent(scheduledPostId, { status: "PUBLISHING" });
 
     // 2. Generate a 1-hour presigned download URL for the video
     await log("INFO", "Generating video download URL...");
@@ -166,6 +168,7 @@ const worker = new Worker<PublishJobData>(
       where: { id: scheduledPostId },
       data: { status: finalStatus },
     });
+    publishPostEvent(scheduledPostId, { status: finalStatus });
 
     await log(
       anyFailed ? "ERROR" : "INFO",
