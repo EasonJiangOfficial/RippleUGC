@@ -66,7 +66,7 @@ export async function uploadBuffer(
     .from(STORAGE_BUCKET)
     .upload(path, buffer, {
       contentType,
-      upsert: false,
+      upsert: true,
     });
 
   if (error) {
