@@ -92,9 +92,11 @@ const worker = new Worker<PublishJobData>(
     });
     publishPostEvent(scheduledPostId, { status: "PUBLISHING" });
 
-    // 2. Generate a 1-hour presigned download URL for the video
+    // 2. Generate a public URL for the video
+    // Instagram/TikTok require a plain public URL — signed URLs with JWT tokens cause ERROR
     await log("INFO", "Generating video download URL...");
-    const videoUrl = await createSignedDownloadUrl(post.video.storagePath);
+    const { getPublicUrl } = await import("@/lib/storage");
+    const videoUrl = getPublicUrl(post.video.storagePath);
     await log("INFO", "Video URL ready");
 
     // Build final caption = description + hashtags (if any)

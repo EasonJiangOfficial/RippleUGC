@@ -75,6 +75,17 @@ export async function uploadBuffer(
 }
 
 /**
+ * Get a public URL for a file in Supabase Storage.
+ * Requires the bucket to be set to public in the Supabase dashboard.
+ * Used for Instagram/TikTok publishing — these platforms require a plain
+ * public URL (signed URLs with JWT tokens cause container ERROR).
+ */
+export function getPublicUrl(path: string): string {
+  const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path);
+  return data.publicUrl;
+}
+
+/**
  * Download a file from Supabase Storage as a Blob.
  * Used for streaming video content to the client.
  */
