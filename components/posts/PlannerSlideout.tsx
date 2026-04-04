@@ -176,6 +176,13 @@ export function PlannerSlideout({
   const [showReschedule, setShowReschedule] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [isRescheduling, setIsRescheduling] = useState(false);
+  const [isEditingCaption, setIsEditingCaption] = useState(false);
+  const [editCaption, setEditCaption] = useState("");
+  const [editHashtags, setEditHashtags] = useState("");
+  const [isSavingCaption, setIsSavingCaption] = useState(false);
+  const [isEditingAccounts, setIsEditingAccounts] = useState(false);
+  const [editAccountIds, setEditAccountIds] = useState<Set<string>>(new Set());
+  const [isSavingAccounts, setIsSavingAccounts] = useState(false);
 
   // ─── Video replace state ──────────────────────────────────────────────────
   const [showReplace, setShowReplace] = useState(false);
@@ -365,6 +372,65 @@ export function PlannerSlideout({
     }, 3000);
     return () => clearInterval(interval);
   }, [existingPost?.status, existingPost?.id]);
+
+  // ─── Save caption/hashtags handler ────────────────────────────────────────
+
+  const handleSaveCaption = async () => {
+    if (!existingPost) return;
+    setIsSavingCaption(true);
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          description: editCaption,
+          hashtags: editHashtags || null,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to update");
+      }
+      toast.success("Caption updated!");
+      setIsEditingCaption(false);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
+      onPostCreated();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update");
+    } finally {
+      setIsSavingCaption(false);
+    }
+  };
+
+  // ─── Save accounts handler ────────────────────────────────────────────────
+
+  const handleSaveAccounts = async () => {
+    if (!existingPost || editAccountIds.size === 0) return;
+    setIsSavingAccounts(true);
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          postToAccountIds: Array.from(editAccountIds),
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to update accounts");
+      }
+      toast.success("Accounts updated!");
+      setIsEditingAccounts(false);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
+      onPostCreated();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update accounts");
+    } finally {
+      setIsSavingAccounts(false);
+    }
+  };
 
   // ─── Reschedule handler ───────────────────────────────────────────────────
 
@@ -674,7 +740,7 @@ export function PlannerSlideout({
     const totalComments = existingPost.targets.reduce((s, t) => s + (t.metrics?.commentCount ?? 0), 0);
     const isPending = existingPost.status === "PENDING_APPROVAL";
     const isPublishing = existingPost.status === "PUBLISHING";
-    const canEdit = existingPost.status === "SCHEDULED" && new Date(existingPost.scheduledAt) > new Date();
+    const canEdit = existingPost.status === "SCHEDULED" || existingPost.status === "PENDING_APPROVAL";
     const canReschedule = existingPost.status === "FAILED" || canEdit;
 
     return (
@@ -867,12 +933,61 @@ export function PlannerSlideout({
 
         {/* Caption */}
         <div>
-          <label className="block text-xs font-medium text-themed-dim mb-1.5">
-            Caption
-          </label>
-          <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
-            {existingPost.description || "No caption"}
+          <div className="flex items-center justify-between mb-1.5">
+            <label className="text-xs font-medium text-themed-dim">Caption</label>
+            {canEdit && !isEditingCaption && (
+              <button
+                onClick={() => {
+                  setEditCaption(existingPost.description ?? "");
+                  setEditHashtags(existingPost.hashtags ?? "");
+                  setIsEditingCaption(true);
+                }}
+                className="text-xs text-blue-500 hover:text-blue-400 transition-colors"
+              >
+                Edit
+              </button>
+            )}
           </div>
+          {isEditingCaption ? (
+            <div className="space-y-3">
+              <textarea
+                value={editCaption}
+                onChange={(e) => setEditCaption(e.target.value)}
+                rows={3}
+                className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+                placeholder="Write your caption..."
+              />
+              <div>
+                <label className="block text-xs font-medium text-themed-dim mb-1.5">Hashtags</label>
+                <input
+                  type="text"
+                  value={editHashtags}
+                  onChange={(e) => setEditHashtags(e.target.value)}
+                  className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  placeholder="#hashtags #here"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleSaveCaption}
+                  disabled={isSavingCaption}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-50"
+                >
+                  {isSavingCaption ? "Saving..." : "Save"}
+                </button>
+                <button
+                  onClick={() => setIsEditingCaption(false)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
+              {existingPost.description || "No caption"}
+            </div>
+          )}
         </div>
 
         {/* Script */}
@@ -887,8 +1002,8 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Hashtags */}
-        {existingPost.hashtags && (
+        {/* Hashtags (only show when not editing) */}
+        {!isEditingCaption && existingPost.hashtags && (
           <div>
             <label className="block text-xs font-medium text-themed-dim mb-1.5">
               Hashtags
@@ -946,41 +1061,102 @@ export function PlannerSlideout({
         {/* Per-target status */}
         {existingPost.targets.length > 0 && (
           <div>
-            <label className="block text-xs font-medium text-themed-dim mb-2">
-              Accounts
-            </label>
-            <div className="space-y-2">
-              {existingPost.targets.map((t) => (
-                <div
-                  key={t.id}
-                  className="flex items-center gap-3 p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-themed"
+            <div className="flex items-center justify-between mb-2">
+              <label className="text-xs font-medium text-themed-dim">Accounts</label>
+              {canEdit && !isEditingAccounts && (
+                <button
+                  onClick={() => {
+                    setEditAccountIds(new Set(existingPost.targets.map((t) => t.connectedAccount.id)));
+                    setIsEditingAccounts(true);
+                  }}
+                  className="text-xs text-blue-500 hover:text-blue-400 transition-colors"
                 >
-                  <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
-                    {t.connectedAccount.platform.toLowerCase() === "instagram" ? (
-                      <Instagram className="w-3.5 h-3.5 text-blue-400" />
-                    ) : (
-                      <TikTokIcon className="w-3.5 h-3.5 fill-white" />
-                    )}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-themed truncate">
-                      @{t.connectedAccount.username}
-                    </p>
-                    {t.metrics && (
-                      <p className="text-[10px] text-themed-dim mt-0.5">
-                        {fmtNumber(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
-                      </p>
-                    )}
-                  </div>
-                  <Badge
-                    variant={STATUS_BADGE_VARIANT[t.status] ?? "default"}
-                    className="text-[10px] shrink-0"
-                  >
-                    {t.status.replace("_", " ")}
-                  </Badge>
-                </div>
-              ))}
+                  Edit
+                </button>
+              )}
             </div>
+            {isEditingAccounts ? (
+              <div className="space-y-2">
+                {campaignAccounts.map((a) => (
+                  <label
+                    key={a.id}
+                    className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
+                      editAccountIds.has(a.id)
+                        ? "bg-blue-600/10 border-blue-500/30"
+                        : "bg-black/5 dark:bg-white/5 border-themed"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={editAccountIds.has(a.id)}
+                      onChange={() => {
+                        const next = new Set(editAccountIds);
+                        if (next.has(a.id)) next.delete(a.id);
+                        else next.add(a.id);
+                        setEditAccountIds(next);
+                      }}
+                      className="accent-blue-500"
+                    />
+                    <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                      {a.platform.toLowerCase() === "instagram" ? (
+                        <Instagram className="w-3.5 h-3.5 text-blue-400" />
+                      ) : (
+                        <TikTokIcon className="w-3.5 h-3.5 fill-white" />
+                      )}
+                    </div>
+                    <span className="text-sm font-medium text-themed truncate">@{a.username}</span>
+                  </label>
+                ))}
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    onClick={handleSaveAccounts}
+                    disabled={isSavingAccounts || editAccountIds.size === 0}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-50"
+                  >
+                    {isSavingAccounts ? "Saving..." : "Save"}
+                  </button>
+                  <button
+                    onClick={() => setIsEditingAccounts(false)}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {existingPost.targets.map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex items-center gap-3 p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-themed"
+                  >
+                    <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                      {t.connectedAccount.platform.toLowerCase() === "instagram" ? (
+                        <Instagram className="w-3.5 h-3.5 text-blue-400" />
+                      ) : (
+                        <TikTokIcon className="w-3.5 h-3.5 fill-white" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-themed truncate">
+                        @{t.connectedAccount.username}
+                      </p>
+                      {t.metrics && (
+                        <p className="text-[10px] text-themed-dim mt-0.5">
+                          {fmtNumber(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
+                        </p>
+                      )}
+                    </div>
+                    <Badge
+                      variant={STATUS_BADGE_VARIANT[t.status] ?? "default"}
+                      className="text-[10px] shrink-0"
+                    >
+                      {t.status.replace("_", " ")}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

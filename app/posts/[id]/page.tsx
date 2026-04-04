@@ -30,6 +30,9 @@ import {
   FileText,
   RefreshCw,
   Trash2,
+  Pencil,
+  Save,
+  X,
 } from "lucide-react";
 
 dayjs.extend(relativeTime);
@@ -176,6 +179,12 @@ export default function PostDetailPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const deletedRef = useRef(false);
 
+  // Inline edit state
+  const [isEditingCaption, setIsEditingCaption] = useState(false);
+  const [editCaption, setEditCaption] = useState("");
+  const [editHashtags, setEditHashtags] = useState("");
+  const [isSavingCaption, setIsSavingCaption] = useState(false);
+
   const fetchPost = useCallback(async () => {
     if (!id || deletedRef.current) return;
     try {
@@ -210,7 +219,7 @@ export default function PostDetailPage() {
     return () => clearInterval(interval);
   }, [post?.status, fetchPost]);
 
-  const canEdit = post?.status === "SCHEDULED" && new Date(post.scheduledAt) > new Date();
+  const canEdit = post?.status === "SCHEDULED" || post?.status === "PENDING_APPROVAL";
   const canReschedule = post?.status === "FAILED" || canEdit;
 
   // ─── Video replacement via file upload ──────────────────────────────────
@@ -335,6 +344,33 @@ export default function PostDetailPage() {
       toast.error(err instanceof Error ? err.message : "Failed to reschedule");
     } finally {
       setIsRescheduling(false);
+    }
+  };
+
+  // ─── Save caption/hashtags ─────────────────────────────────────────────
+
+  const handleSaveCaption = async () => {
+    setIsSavingCaption(true);
+    try {
+      const res = await fetch(`/api/posts/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          description: editCaption,
+          hashtags: editHashtags || null,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to update");
+      }
+      toast.success("Caption updated!");
+      setIsEditingCaption(false);
+      await fetchPost();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update caption");
+    } finally {
+      setIsSavingCaption(false);
     }
   };
 
@@ -469,12 +505,58 @@ export default function PostDetailPage() {
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex-1">
-                  <p className="text-xs font-medium text-themed-muted uppercase tracking-wider mb-1.5">Caption</p>
-                  <p className="text-themed leading-relaxed">
-                    {post.description || <span className="text-themed-dim italic">No caption</span>}
-                  </p>
-                  {post.hashtags && (
-                    <p className="mt-2 text-sm text-blue-500">{post.hashtags}</p>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <p className="text-xs font-medium text-themed-muted uppercase tracking-wider">Caption</p>
+                    {canEdit && !isEditingCaption && (
+                      <button
+                        onClick={() => {
+                          setEditCaption(post.description ?? "");
+                          setEditHashtags(post.hashtags ?? "");
+                          setIsEditingCaption(true);
+                        }}
+                        className="flex items-center gap-1 text-xs text-themed-dim hover:text-blue-500 transition-colors"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        Edit
+                      </button>
+                    )}
+                  </div>
+                  {isEditingCaption ? (
+                    <div className="space-y-3">
+                      <textarea
+                        value={editCaption}
+                        onChange={(e) => setEditCaption(e.target.value)}
+                        rows={3}
+                        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+                        placeholder="Write your caption..."
+                      />
+                      <input
+                        type="text"
+                        value={editHashtags}
+                        onChange={(e) => setEditHashtags(e.target.value)}
+                        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        placeholder="#hashtags #here"
+                      />
+                      <div className="flex items-center gap-2">
+                        <Button size="sm" variant="primary" onClick={handleSaveCaption} isLoading={isSavingCaption}>
+                          <Save className="w-3 h-3 mr-1" />
+                          Save
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setIsEditingCaption(false)}>
+                          <X className="w-3 h-3 mr-1" />
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-themed leading-relaxed">
+                        {post.description || <span className="text-themed-dim italic">No caption</span>}
+                      </p>
+                      {post.hashtags && (
+                        <p className="mt-2 text-sm text-blue-500">{post.hashtags}</p>
+                      )}
+                    </>
                   )}
                   {post.firstComment && (
                     <div className="mt-3 p-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
