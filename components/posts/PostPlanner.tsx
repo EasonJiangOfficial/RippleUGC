@@ -151,24 +151,20 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
       const endOfDay = dayjs(date).endOf("day");
       const isToday = dayjs(date).isSame(dayjs(), "day");
 
-      // Planning view: show posts CREATED on that day (what you need to make)
-      // Schedule view: show posts SCHEDULED for that day (when they'll go live)
+      // Planning view: for today, show all unposted posts (your to-do list)
+      //                for future days, show posts scheduled for that day
+      // Schedule view: show posts by their scheduled date
       const dayPosts = posts.filter((p) => {
-        if (plannerMode === "planning") {
-          if (isToday) {
-            const created = dayjs(p.createdAt);
-            const scheduled = dayjs(p.scheduledAt);
-            return (
-              (created.isAfter(startOfDay.subtract(1, "ms")) && created.isBefore(endOfDay.add(1, "ms"))) ||
-              (scheduled.isAfter(startOfDay.subtract(1, "ms")) && scheduled.isBefore(endOfDay.add(1, "ms")))
-            );
-          }
-          const d = dayjs(p.scheduledAt);
-          return d.isAfter(startOfDay.subtract(1, "ms")) && d.isBefore(endOfDay.add(1, "ms"));
+        const scheduled = dayjs(p.scheduledAt);
+        const inDay = (d: dayjs.Dayjs) => d.isAfter(startOfDay.subtract(1, "ms")) && d.isBefore(endOfDay.add(1, "ms"));
+
+        if (plannerMode === "planning" && isToday) {
+          // Today in planning mode: show ALL posts that haven't been published yet
+          const notDone = !["PUBLISHED", "CANCELLED", "REJECTED"].includes(p.status);
+          return notDone;
         }
-        // Schedule view: always filter by scheduledAt
-        const d = dayjs(p.scheduledAt);
-        return d.isAfter(startOfDay.subtract(1, "ms")) && d.isBefore(endOfDay.add(1, "ms"));
+        // Schedule view OR planning future days: filter by scheduledAt
+        return inDay(scheduled);
       });
 
       // Group posts by campaignId

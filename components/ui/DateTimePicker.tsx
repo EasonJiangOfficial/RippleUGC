@@ -181,13 +181,15 @@ export function DateTimePicker({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [isOpen]);
 
-  // Reset view to calendar when opening
+  // Reset view to calendar when opening (not when value changes)
+  const prevOpen = useRef(false);
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !prevOpen.current) {
       setView("calendar");
       const parsed = parseDatetimeLocal(value);
       if (parsed) setViewMonth(parsed);
     }
+    prevOpen.current = isOpen;
   }, [isOpen, value]);
 
   /* ── Emit value ───────────────────────────────────────────────────────────── */
