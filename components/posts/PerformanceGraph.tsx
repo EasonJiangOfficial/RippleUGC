@@ -12,7 +12,6 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import dayjs from "dayjs";
-
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 type TimeRange = "7d" | "30d" | "90d";
@@ -58,7 +57,7 @@ export function PerformanceGraph() {
     fetch("/api/posts/graph-data")
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => { if (Array.isArray(data)) setEntries(data); })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const chartData = useMemo(() => {
@@ -107,11 +106,10 @@ export function PerformanceGraph() {
             <button
               key={r}
               onClick={() => setTimeRange(r)}
-              className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${
-                timeRange === r
-                  ? "bg-black/10 dark:bg-white/10 text-themed"
-                  : "text-themed-dim bg-themed-hover"
-              }`}
+              className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r
+                ? "bg-black/10 dark:bg-white/10 text-themed"
+                : "text-themed-dim bg-themed-hover"
+                }`}
             >
               {r}
             </button>

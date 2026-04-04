@@ -1,12 +1,21 @@
 import { Resend } from "resend";
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+let _resend: Resend | null = null;
+function getResend(): Resend {
+  if (!_resend) {
+    if (!process.env.RESEND_API_KEY) {
+      throw new Error("RESEND_API_KEY environment variable is not set");
+    }
+    _resend = new Resend(process.env.RESEND_API_KEY);
+  }
+  return _resend;
+}
 
 const fromAddress =
   process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
 
 export async function sendVerificationEmail(to: string, code: string): Promise<void> {
-  await resend.emails.send({
+  await getResend().emails.send({
     from: fromAddress,
     to,
     subject: "Your RippleUGC verification code",
@@ -24,7 +33,7 @@ export async function sendVerificationEmail(to: string, code: string): Promise<v
 }
 
 export async function sendPasswordResetEmail(to: string, code: string): Promise<void> {
-  await resend.emails.send({
+  await getResend().emails.send({
     from: fromAddress,
     to,
     subject: "Reset your RippleUGC password",
@@ -64,7 +73,7 @@ export async function sendTokenExpiryEmail(
 
   const url = `${process.env.NEXTAUTH_URL}/accounts`;
 
-  await resend.emails.send({
+  await getResend().emails.send({
     from: fromAddress,
     to,
     subject: "⚠️ Your connected account(s) need attention",
@@ -95,7 +104,7 @@ export async function sendFailureEmail(
 ): Promise<void> {
   const url = `${process.env.NEXTAUTH_URL}/posts/${scheduledPostId}`;
 
-  await resend.emails.send({
+  await getResend().emails.send({
     from: fromAddress,
     to,
     subject: "⚠️ A scheduled post failed to publish",
