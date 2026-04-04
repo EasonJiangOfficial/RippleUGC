@@ -641,8 +641,9 @@ model DriveWatchFolder {
   isActive        Boolean   @default(true)
 
   // Auto-schedule settings
-  scheduleInterval Int?      // minutes between posts (null = use custom times)
-  customTimes      String?   @db.Text  // JSON array of times e.g. ["09:00","12:00","18:00"]
+  scheduleInterval  Int?      // minutes between posts (null = use custom times)
+  scheduleStartTime String?   // HH:mm — first post of the day starts at this time (interval mode)
+  customTimes       String?   @db.Text  // JSON array of times e.g. ["09:00","12:00","18:00"]
   autoApprove      Boolean   @default(true)
   postToAccountIds String[]  // connected account IDs to post to
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
@@ -67,6 +67,7 @@ interface DriveWatchConfig {
   lastCheckedAt: string | null;
   isActive: boolean;
   scheduleInterval: number | null;
+  scheduleStartTime: string | null;
   customTimes: string | null;
   autoApprove: boolean;
   postToAccountIds: string[];
@@ -78,6 +79,75 @@ interface DriveWatchConfig {
 interface DriveFolder {
   id: string;
   name: string;
+}
+
+// ─── Searchable folder picker ────────────────────────────────────────────────
+
+function FolderSearchPicker({
+  folders,
+  selectedId,
+  onSelect,
+}: {
+  folders: DriveFolder[];
+  selectedId: string;
+  onSelect: (id: string, name: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  const filtered = query
+    ? folders.filter((f) => f.name.toLowerCase().includes(query.toLowerCase()))
+    : folders;
+
+  const selectedName = folders.find((f) => f.id === selectedId)?.name ?? "";
+
+  // Close on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+
+  return (
+    <div ref={ref} className="relative">
+      <input
+        type="text"
+        value={open ? query : selectedName}
+        placeholder="Search folders..."
+        onFocus={() => { setOpen(true); setQuery(""); }}
+        onChange={(e) => setQuery(e.target.value)}
+        className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+      />
+      <ChevronDown className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none transition-transform ${open ? "rotate-180" : ""}`} />
+      {open && (
+        <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-xl border border-themed bg-white dark:bg-[#111113] shadow-lg">
+          {filtered.length === 0 ? (
+            <div className="px-4 py-3 text-xs text-themed-dim">No folders found</div>
+          ) : (
+            filtered.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => {
+                  onSelect(f.id, f.name);
+                  setQuery("");
+                  setOpen(false);
+                }}
+                className={`w-full text-left px-4 py-2.5 text-sm hover:bg-blue-600/10 transition-colors ${
+                  f.id === selectedId ? "text-blue-500 font-medium" : "text-themed"
+                }`}
+              >
+                {f.name}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ─── Page ────────────────────────────────────────────────────────────────────
@@ -117,10 +187,13 @@ export default function CreatePostPage() {
   const [driveWatchLoading, setDriveWatchLoading] = useState(false);
   const [driveFolders, setDriveFolders] = useState<DriveFolder[]>([]);
   const [driveFoldersLoading, setDriveFoldersLoading] = useState(false);
+  const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [selectedFolderId, setSelectedFolderId] = useState("");
   const [selectedFolderName, setSelectedFolderName] = useState("");
+  const [folderLinkInput, setFolderLinkInput] = useState("");
   const [scheduleMode, setScheduleMode] = useState<"interval" | "custom">("interval");
   const [scheduleInterval, setScheduleInterval] = useState(3);
+  const [scheduleStartTime, setScheduleStartTime] = useState("09:00");
   const [customTimes, setCustomTimes] = useState<string[]>(["09:00", "12:00", "18:00"]);
   const [driveSelectedAccounts, setDriveSelectedAccounts] = useState<Set<string>>(new Set());
   const [autoApprove, setAutoApprove] = useState(true);
@@ -161,6 +234,7 @@ export default function CreatePostPage() {
         if (data) {
           setSelectedFolderId(data.folderId);
           setSelectedFolderName(data.folderName);
+          setShowFolderPicker(!data.folderId);
           setAutoApprove(data.autoApprove);
           setDriveSelectedAccounts(new Set(data.postToAccountIds));
           if (data.customTimes) {
@@ -172,7 +246,8 @@ export default function CreatePostPage() {
               setScheduleMode("interval");
             }
           } else if (data.scheduleInterval) {
-            setScheduleInterval(data.scheduleInterval);
+            setScheduleInterval(Math.round(data.scheduleInterval / 60) || 1); // minutes → hours
+            if (data.scheduleStartTime) setScheduleStartTime(data.scheduleStartTime);
             setScheduleMode("interval");
           }
         } else {
@@ -232,7 +307,8 @@ export default function CreatePostPage() {
             .then((data: DriveWatchConfig | null) => {
               setDriveWatch(data);
               toast.success("Google Drive connected!");
-              // Auto-fetch folders
+              // Auto-fetch folders and show picker
+              setShowFolderPicker(true);
               fetchDriveFolders();
             })
             .catch(() => {
@@ -322,10 +398,12 @@ export default function CreatePostPage() {
         folderName: selectedFolderName,
         postToAccountIds: Array.from(driveSelectedAccounts),
         autoApprove,
+        isActive: true,
       };
 
       if (scheduleMode === "interval") {
-        body.scheduleInterval = scheduleInterval;
+        body.scheduleInterval = scheduleInterval * 60; // convert hours to minutes
+        body.scheduleStartTime = scheduleStartTime;
         body.customTimes = null;
       } else {
         body.customTimes = customTimes;
@@ -638,7 +716,7 @@ export default function CreatePostPage() {
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={fetchDriveFolders}
+                            onClick={() => { setShowFolderPicker(true); fetchDriveFolders(); }}
                             className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/10 dark:hover:bg-white/10 transition-all"
                           >
                             Change
@@ -653,8 +731,8 @@ export default function CreatePostPage() {
                         </div>
                       </div>
 
-                      {/* Folder picker (shown when loading folders or folders are loaded) */}
-                      {(driveFoldersLoading || driveFolders.length > 0) && (
+                      {/* Folder picker (shown when Change is clicked) */}
+                      {showFolderPicker && (
                         <div className="mt-2">
                           {driveFoldersLoading ? (
                             <div className="flex items-center gap-2 py-2">
@@ -662,27 +740,44 @@ export default function CreatePostPage() {
                               <span className="text-xs text-themed-dim">Loading folders...</span>
                             </div>
                           ) : (
-                            <div className="relative">
-                              <select
-                                value={selectedFolderId}
-                                onChange={(e) => {
-                                  const folder = driveFolders.find((f) => f.id === e.target.value);
-                                  setSelectedFolderId(e.target.value);
-                                  setSelectedFolderName(folder?.name ?? "");
+                            <>
+                              <FolderSearchPicker
+                                folders={driveFolders}
+                                selectedId={selectedFolderId}
+                                onSelect={(id, name) => {
+                                  setSelectedFolderId(id);
+                                  setSelectedFolderName(name);
+                                  setShowFolderPicker(false);
                                 }}
-                                className="w-full appearance-none bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none transition-all"
-                              >
-                                <option value="" className="bg-zinc-900">
-                                  Select a folder...
-                                </option>
-                                {driveFolders.map((f) => (
-                                  <option key={f.id} value={f.id} className="bg-zinc-900">
-                                    {f.name}
-                                  </option>
-                                ))}
-                              </select>
-                              <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none" />
-                            </div>
+                              />
+                              <div className="relative mt-2">
+                                <div className="absolute inset-0 flex items-center">
+                                  <div className="w-full border-t border-themed" />
+                                </div>
+                                <div className="relative flex justify-center text-[10px]">
+                                  <span className="bg-white dark:bg-[#111113] px-2 text-themed-dim">or paste folder link</span>
+                                </div>
+                              </div>
+                              <input
+                                type="text"
+                                value={folderLinkInput}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setFolderLinkInput(val);
+                                  const match = val.trim().match(/\/folders\/([a-zA-Z0-9_-]+)/);
+                                  if (match) {
+                                    const folderId = match[1];
+                                    const existing = driveFolders.find((f) => f.id === folderId);
+                                    setSelectedFolderId(folderId);
+                                    setSelectedFolderName(existing?.name ?? `Folder (${folderId.slice(0, 8)}...)`);
+                                    setShowFolderPicker(false);
+                                    toast.success("Folder linked!");
+                                  }
+                                }}
+                                placeholder="https://drive.google.com/drive/folders/..."
+                                className="mt-2 w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 transition-all"
+                              />
+                            </>
                           )}
                         </div>
                       )}
@@ -709,17 +804,28 @@ export default function CreatePostPage() {
                             onChange={() => setScheduleMode("interval")}
                             className="accent-blue-500"
                           />
-                          <span className="text-sm text-themed">Even intervals: Every</span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={24}
-                            value={scheduleInterval}
-                            onChange={(e) => setScheduleInterval(parseInt(e.target.value) || 1)}
-                            disabled={scheduleMode !== "interval"}
-                            className="w-16 bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-2 py-1 text-sm text-themed text-center focus:outline-none disabled:opacity-40"
-                          />
-                          <span className="text-sm text-themed">hours</span>
+                          <div className="flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm text-themed">Every</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                value={scheduleInterval}
+                                onChange={(e) => setScheduleInterval(parseInt(e.target.value) || 1)}
+                                disabled={scheduleMode !== "interval"}
+                                className="w-16 bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-2 py-1 text-sm text-themed text-center focus:outline-none disabled:opacity-40"
+                              />
+                              <span className="text-sm text-themed">hours, starting at</span>
+                              <input
+                                type="time"
+                                value={scheduleStartTime}
+                                onChange={(e) => setScheduleStartTime(e.target.value)}
+                                disabled={scheduleMode !== "interval"}
+                                className="bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-2 py-1 text-sm text-themed focus:outline-none disabled:opacity-40"
+                              />
+                            </div>
+                          </div>
                         </label>
 
                         {/* Custom times */}

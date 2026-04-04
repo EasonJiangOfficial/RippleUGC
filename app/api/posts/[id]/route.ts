@@ -12,9 +12,11 @@ import { createSignedDownloadUrl, deleteStorageObject } from "@/lib/storage";
 
 const patchSchema = z.object({
   description: z.string().min(1).max(2200).optional(),
+  hashtags: z.string().max(2200).nullable().optional(),
   script: z.string().max(5000).optional().nullable(),
   scheduledAt: z.string().datetime().optional(),
   videoId: z.string().optional(),
+  postToAccountIds: z.array(z.string()).min(1).optional(),
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -341,9 +343,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const isReschedule = post.status === "FAILED";
-  if (post.status !== "SCHEDULED" && !isReschedule) {
+  const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL"];
+  if (!editableStatuses.includes(post.status)) {
     return NextResponse.json(
-      { error: "Only SCHEDULED or FAILED posts can be edited" },
+      { error: "Only scheduled, pending, or failed posts can be edited" },
       { status: 409 }
     );
   }
@@ -357,7 +360,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, script, scheduledAt, videoId } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds } = parsed.data;
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
   if (newDate && newDate <= new Date()) {
@@ -389,6 +392,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     where: { id },
     data: {
       ...(description ? { description } : {}),
+      ...(hashtags !== undefined ? { hashtags: hashtags ?? null } : {}),
       ...(script !== undefined ? { script: script ?? null } : {}),
       ...(newDate ? { scheduledAt: newDate } : {}),
       ...(videoId ? { videoId } : {}),
@@ -397,8 +401,26 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     },
   });
 
+  // Update post targets (accounts) if provided
+  if (postToAccountIds) {
+    // Remove old targets
+    await prisma.postTarget.deleteMany({
+      where: { scheduledPostId: id },
+    });
+    // Create new targets
+    for (const accountId of postToAccountIds) {
+      await prisma.postTarget.create({
+        data: {
+          scheduledPostId: id,
+          connectedAccountId: accountId,
+          status: updated.status,
+        },
+      });
+    }
+  }
+
   // Reset failed targets back to SCHEDULED when rescheduling
-  if (isReschedule) {
+  if (isReschedule && !postToAccountIds) {
     await prisma.postTarget.updateMany({
       where: { scheduledPostId: id, status: "FAILED" },
       data: { status: "SCHEDULED" },

@@ -27,6 +27,7 @@ function sanitizeWatchFolder(wf: {
   lastCheckedAt: Date | null;
   isActive: boolean;
   scheduleInterval: number | null;
+  scheduleStartTime: string | null;
   customTimes: string | null;
   autoApprove: boolean;
   postToAccountIds: string[];
@@ -42,6 +43,7 @@ function sanitizeWatchFolder(wf: {
     lastCheckedAt: wf.lastCheckedAt,
     isActive: wf.isActive,
     scheduleInterval: wf.scheduleInterval,
+    scheduleStartTime: wf.scheduleStartTime,
     customTimes: wf.customTimes,
     autoApprove: wf.autoApprove,
     postToAccountIds: wf.postToAccountIds,
@@ -84,6 +86,7 @@ const createSchema = z.object({
   folderId: z.string().min(1),
   folderName: z.string().min(1),
   scheduleInterval: z.number().int().positive().optional(),
+  scheduleStartTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   customTimes: z.array(z.string()).optional(),
   postToAccountIds: z.array(z.string()).min(1),
   autoApprove: z.boolean().optional(),
@@ -112,7 +115,7 @@ export async function POST(
     );
   }
 
-  const { folderId, folderName, scheduleInterval, customTimes, postToAccountIds, autoApprove } =
+  const { folderId, folderName, scheduleInterval, scheduleStartTime, customTimes, postToAccountIds, autoApprove } =
     parsed.data;
 
   // Check if a watch folder already exists for this campaign (may have been
@@ -128,6 +131,7 @@ export async function POST(
           folderId,
           folderName,
           scheduleInterval: scheduleInterval ?? null,
+          scheduleStartTime: scheduleStartTime ?? null,
           customTimes: customTimes ? JSON.stringify(customTimes) : null,
           postToAccountIds,
           autoApprove: autoApprove ?? true,
@@ -141,11 +145,12 @@ export async function POST(
           folderId,
           folderName,
           scheduleInterval: scheduleInterval ?? null,
+          scheduleStartTime: scheduleStartTime ?? null,
           customTimes: customTimes ? JSON.stringify(customTimes) : null,
           postToAccountIds,
           autoApprove: autoApprove ?? true,
           isActive: true,
-          lastCheckedAt: new Date(), // Only pick up videos added AFTER setup
+          lastCheckedAt: new Date(),
         },
       });
 
@@ -158,6 +163,7 @@ const patchSchema = z.object({
   folderId: z.string().min(1).optional(),
   folderName: z.string().min(1).optional(),
   scheduleInterval: z.number().int().positive().nullable().optional(),
+  scheduleStartTime: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
   customTimes: z.array(z.string()).nullable().optional(),
   postToAccountIds: z.array(z.string()).min(1).optional(),
   autoApprove: z.boolean().optional(),

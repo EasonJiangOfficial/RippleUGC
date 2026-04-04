@@ -441,23 +441,30 @@ async function refreshDriveToken(
 function getNextScheduleTime(
   customTimes: string | null,
   scheduleInterval: number | null,
+  scheduleStartTime: string | null,
   lastScheduledAt: Date,
   dailyVideos: number,
   scheduledTodayCount: number
 ): Date | null {
+  const startTime = scheduleStartTime ?? "09:00";
+  const [startH, startM] = startTime.split(":").map(Number);
+
   // Respect daily limit
   if (scheduledTodayCount >= dailyVideos) {
-    // Push to next day — use the first slot of the next day
+    // Push to next day — use start time of the next day
     const nextDay = new Date(lastScheduledAt);
     nextDay.setDate(nextDay.getDate() + 1);
-    nextDay.setHours(9, 0, 0, 0); // default 9am next day
 
     if (customTimes) {
       const times: string[] = JSON.parse(customTimes);
       if (times.length > 0) {
         const [h, m] = times[0].split(":").map(Number);
         nextDay.setHours(h, m, 0, 0);
+      } else {
+        nextDay.setHours(startH, startM, 0, 0);
       }
+    } else {
+      nextDay.setHours(startH, startM, 0, 0);
     }
     return nextDay;
   }
@@ -485,6 +492,15 @@ function getNextScheduleTime(
   }
 
   if (scheduleInterval) {
+    // For the first post of the day, use the start time
+    if (scheduledTodayCount === 0) {
+      const now = new Date();
+      const todayStart = new Date(now);
+      todayStart.setHours(startH, startM, 0, 0);
+      if (todayStart > now) return todayStart;
+      // Start time already passed — schedule from now + small buffer
+      return new Date(now.getTime() + 2 * 60 * 1000);
+    }
     return new Date(lastScheduledAt.getTime() + scheduleInterval * 60 * 1000);
   }
 
@@ -663,6 +679,7 @@ async function processDriveWatchFolder(
       const scheduleTime = getNextScheduleTime(
         folder.customTimes,
         folder.scheduleInterval,
+        folder.scheduleStartTime,
         lastScheduledAt,
         folder.campaign.dailyVideos,
         scheduledTodayCount
@@ -677,7 +694,9 @@ async function processDriveWatchFolder(
       const filenameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
 
       // Create ScheduledPost
-      const status = folder.autoApprove ? "SCHEDULED" : "PENDING_APPROVAL";
+      // autoApprove = true means "auto submit for feedback" → PENDING_APPROVAL
+      // autoApprove = false means skip feedback → SCHEDULED directly
+      const status = folder.autoApprove ? "PENDING_APPROVAL" : "SCHEDULED";
       const post = await prisma.scheduledPost.create({
         data: {
           userId: folder.userId,
@@ -705,8 +724,30 @@ async function processDriveWatchFolder(
         `${label} Scheduled "${file.name}" → ${scheduleTime.toISOString()} (${status})`
       );
 
-      // Enqueue the publish job if auto-approved
+      // Send feedback notification via Discord/Slack if submitting for approval
       if (folder.autoApprove) {
+        try {
+          const { notifyNewPost } = await import("@/lib/messaging");
+          const user = await prisma.user.findUnique({
+            where: { id: folder.userId },
+            select: { name: true, email: true },
+          });
+          await notifyNewPost({
+            id: post.id,
+            description: filenameWithoutExt,
+            status: "PENDING_APPROVAL",
+            scheduledAt: scheduleTime,
+            videoId: video.id,
+            campaign: { id: folder.campaignId, name: folder.campaign.name },
+            user: user ? { name: user.name, email: user.email } : undefined,
+          });
+          console.log(`${label} Sent feedback notification for "${file.name}"`);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Unknown error";
+          console.error(`${label} Failed to send feedback notification: ${msg}`);
+        }
+      } else {
+        // Skip feedback — enqueue publish job directly
         const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
         await postQueue.add(
           "publish-post",
