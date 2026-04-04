@@ -4,7 +4,6 @@
  */
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
-import { createSignedDownloadUrl } from "@/lib/storage";
 import { postQueue, type PublishJobData } from "@/lib/queue";
 import * as discord from "./discord";
 import * as slack from "./slack";
@@ -46,22 +45,33 @@ export async function notifyNewPost(post: PostForNotification): Promise<NotifyRe
     return result;
   }
 
-  // Get presigned video URL for embedding
+  // Generate a long-lived signed URL for the video (24 hours)
   const video = await prisma.video.findUnique({ where: { id: post.videoId } });
-  if (!video) {
-    result.skipped.push("Video not found");
-    return result;
+  let videoUrl = "";
+  let videoFilename = "video.mp4";
+  if (video) {
+    videoFilename = video.filename ?? `video-${post.id}.mp4`;
+    try {
+      const { supabase, STORAGE_BUCKET } = await import("@/lib/supabase");
+      const { data, error } = await supabase.storage
+        .from(STORAGE_BUCKET)
+        .createSignedUrl(video.storagePath, 86400, { download: false }); // 24h, inline viewing
+      if (data && !error) {
+        videoUrl = data.signedUrl;
+      }
+    } catch (err) {
+      console.warn("[messaging] Failed to create video URL:", err);
+    }
   }
 
-  const videoUrl = await createSignedDownloadUrl(video.storagePath);
-
+  const baseUrl = process.env.NEXTAUTH_URL ?? "http://localhost:3000";
   const submittedBy = post.user?.name || post.user?.email || "Unknown";
 
   const postInfo = {
     id: post.id,
     description: post.description,
     scheduledAt: post.scheduledAt,
-    videoUrl,
+    videoUrl: videoUrl || `${baseUrl}/posts/${post.id}`,
     campaignName: post.campaign.name,
     submittedBy,
   };

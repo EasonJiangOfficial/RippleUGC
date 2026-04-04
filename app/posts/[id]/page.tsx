@@ -214,7 +214,7 @@ export default function PostDetailPage() {
 
   // Auto-refresh every 3s while publishing
   useEffect(() => {
-    if (!post || (post.status !== "PUBLISHING" && post.status !== "SCHEDULED")) return;
+    if (!post || !["PUBLISHING", "SCHEDULED", "PENDING_APPROVAL"].includes(post.status)) return;
     const interval = setInterval(fetchPost, 3_000);
     return () => clearInterval(interval);
   }, [post?.status, fetchPost]);

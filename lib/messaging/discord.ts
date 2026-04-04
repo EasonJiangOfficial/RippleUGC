@@ -35,14 +35,15 @@ export async function sendApprovalMessage(
   const mentions = await buildMentionString(config.mentionUserIds, config.mentionRoleIds, config.botAccessToken, config.guildId);
 
   const body = {
-    content: mentions || undefined,
+    content: `${mentions ? mentions + "\n" : ""}${post.videoUrl}`,
     embeds: [
       {
         title: "New Video — Approval Required",
         color: 0x3b82f6, // blue-500
         fields: [
+          { name: "Campaign", value: post.campaignName, inline: true },
           { name: "Submitted By", value: post.submittedBy, inline: true },
-          { name: "Video Link", value: `[View Video](${post.videoUrl})` },
+          ...(post.description ? [{ name: "Caption", value: post.description }] : []),
         ],
         timestamp: new Date().toISOString(),
       },
@@ -140,16 +141,29 @@ export async function updateApprovalMessage(
 ): Promise<void> {
   const color = status === "APPROVED" ? 0x22c55e : 0xef4444;
   const label = status === "APPROVED" ? "Approved" : "Rejected";
+  const emoji = status === "APPROVED" ? "\u2705" : "\u274c";
+
+  // Fetch original message to preserve embeds/content
+  const origRes = await fetch(
+    `${DISCORD_API}/channels/${channelId}/messages/${messageId}`,
+    { headers: { Authorization: `Bot ${botToken}` } }
+  );
+  const origData = origRes.ok ? await origRes.json() : null;
+  const originalEmbeds: { title?: string; color?: number }[] = origData?.embeds ?? [];
+
+  // Keep original embeds and add decision embed
+  const updatedEmbeds = [
+    ...originalEmbeds,
+    {
+      title: `${emoji} Video ${label}`,
+      description: `${label} by **${decidedByName}**`,
+      color,
+      timestamp: new Date().toISOString(),
+    },
+  ];
 
   const body = {
-    embeds: [
-      {
-        title: `Video ${label}`,
-        description: `${label} by **${decidedByName}**`,
-        color,
-        timestamp: new Date().toISOString(),
-      },
-    ],
+    embeds: updatedEmbeds,
     components: [], // removes buttons
   };
 

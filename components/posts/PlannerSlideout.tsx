@@ -362,16 +362,26 @@ export function PlannerSlideout({
 
   // ─── Auto-refresh while publishing ─────────────────────────────────────────
 
+  const prevStatusRef = useRef(existingPost?.status);
   useEffect(() => {
-    if (!existingPost || existingPost.status !== "PUBLISHING") return;
+    if (!existingPost || !["PUBLISHING", "PENDING_APPROVAL"].includes(existingPost.status)) return;
     const interval = setInterval(() => {
       fetch(`/api/posts/${existingPost.id}`)
         .then((res) => res.ok ? res.json() : null)
-        .then((data) => { if (data) setExistingPost(data); })
+        .then((data) => {
+          if (data) {
+            setExistingPost(data);
+            // If status changed, refresh the planner cards
+            if (prevStatusRef.current && data.status !== prevStatusRef.current) {
+              onPostCreated();
+            }
+            prevStatusRef.current = data.status;
+          }
+        })
         .catch(() => {});
     }, 3000);
     return () => clearInterval(interval);
-  }, [existingPost?.status, existingPost?.id]);
+  }, [existingPost?.status, existingPost?.id, onPostCreated]);
 
   // ─── Save caption/hashtags handler ────────────────────────────────────────
 

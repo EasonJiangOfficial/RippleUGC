@@ -60,6 +60,7 @@ export async function sendApprovalMessage(
   post: PostInfo
 ): Promise<string> {
   const mentions = config.mentionUserIds.map((id) => `<@${id}>`).join(" ");
+
   const blocks = [
     {
       type: "header",
@@ -68,9 +69,17 @@ export async function sendApprovalMessage(
     {
       type: "section",
       fields: [
+        { type: "mrkdwn", text: `*Campaign:*\n${post.campaignName}` },
         { type: "mrkdwn", text: `*Submitted By:*\n${post.submittedBy}` },
-        { type: "mrkdwn", text: `*Video Link:*\n<${post.videoUrl}|View Video>` },
       ],
+    },
+    ...(post.description ? [{
+      type: "section",
+      text: { type: "mrkdwn", text: `*Caption:*\n${post.description}` },
+    }] : []),
+    {
+      type: "section",
+      text: { type: "mrkdwn", text: `*Video:* <${post.videoUrl}|View Video>` },
     },
     {
       type: "actions",
@@ -165,12 +174,26 @@ export async function updateApprovalMessage(
   const emoji = status === "APPROVED" ? ":white_check_mark:" : ":x:";
   const label = status === "APPROVED" ? "Approved" : "Rejected";
 
-  const blocks = [
+  // Fetch the original message to preserve video link and details
+  const historyRes = await fetch(
+    `${SLACK_API}/conversations.history?channel=${channelId}&latest=${messageTs}&limit=1&inclusive=true`,
+    { headers: { Authorization: `Bearer ${botToken}` } }
+  );
+  const historyData = await historyRes.json();
+  const originalBlocks: { type: string }[] =
+    historyData.ok && historyData.messages?.[0]?.blocks
+      ? historyData.messages[0].blocks
+      : [];
+
+  // Keep all blocks except the action buttons, then append the decision
+  const updatedBlocks = [
+    ...originalBlocks.filter((b) => b.type !== "actions"),
+    { type: "divider" },
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `${emoji} *Video ${label}* by *${decidedByName}*`,
+        text: `${emoji} *${label}* by *${decidedByName}*`,
       },
     },
   ];
@@ -185,7 +208,7 @@ export async function updateApprovalMessage(
       channel: channelId,
       ts: messageTs,
       text: `Video ${label} by ${decidedByName}`,
-      blocks,
+      blocks: updatedBlocks,
     }),
   });
 
