@@ -1,24 +1,37 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
-import { Ratelimit } from "@upstash/ratelimit";
-import { Redis } from "@upstash/redis";
 
 /**
- * Redis-backed rate limiter for the login endpoint.
- * Edge-compatible via @upstash/ratelimit.
+ * In-memory sliding window rate limiter for Edge runtime.
+ * Works without external Redis — suitable for single-instance deployments.
  */
-const redis = new Redis({
-  url: process.env.UPSTASH_REDIS_REST_URL!,
-  token: process.env.UPSTASH_REDIS_REST_TOKEN!,
-});
-
 const isDev = process.env.NODE_ENV !== "production";
-const loginLimiter = new Ratelimit({
-  redis,
-  limiter: Ratelimit.slidingWindow(isDev ? 500 : 10, "15 m"),
-  analytics: false,
-  prefix: "rl:login",
-});
+const LOGIN_MAX = isDev ? 500 : 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+
+const loginAttempts = new Map<string, number[]>();
+
+function checkLoginRate(ip: string): { allowed: boolean; retryAfterSec: number } {
+  const now = Date.now();
+  const windowStart = now - LOGIN_WINDOW_MS;
+  const attempts = (loginAttempts.get(ip) ?? []).filter((t) => t > windowStart);
+  if (attempts.length >= LOGIN_MAX) {
+    const oldestInWindow = attempts[0];
+    const retryAfterSec = Math.ceil((oldestInWindow + LOGIN_WINDOW_MS - now) / 1000);
+    return { allowed: false, retryAfterSec };
+  }
+  attempts.push(now);
+  loginAttempts.set(ip, attempts);
+  // Cleanup old entries periodically
+  if (loginAttempts.size > 10000) {
+    for (const [key, times] of loginAttempts) {
+      const filtered = times.filter((t) => t > windowStart);
+      if (filtered.length === 0) loginAttempts.delete(key);
+      else loginAttempts.set(key, filtered);
+    }
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
 
 function getIp(req: NextRequest): string {
   const realIp = req.headers.get("x-real-ip");
@@ -36,18 +49,13 @@ export async function middleware(req: NextRequest) {
     pathname === "/api/auth/callback/credentials" &&
     req.method === "POST"
   ) {
-    try {
-      const ip = getIp(req);
-      const result = await loginLimiter.limit(`login:${ip}`);
-      if (!result.success) {
-        const retryAfter = Math.ceil((result.reset - Date.now()) / 1000);
-        return NextResponse.json(
-          { error: `Too many login attempts. Try again in ${retryAfter} seconds.` },
-          { status: 429, headers: { "Retry-After": String(retryAfter) } },
-        );
-      }
-    } catch {
-      // Redis down — fail open, allow the request
+    const ip = getIp(req);
+    const { allowed, retryAfterSec } = checkLoginRate(ip);
+    if (!allowed) {
+      return NextResponse.json(
+        { error: `Too many login attempts. Try again in ${retryAfterSec} seconds.` },
+        { status: 429, headers: { "Retry-After": String(retryAfterSec) } },
+      );
     }
   }
 

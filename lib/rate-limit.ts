@@ -1,33 +1,20 @@
 /**
- * Redis-backed rate limiter using @upstash/ratelimit.
+ * Redis-backed rate limiter using standard Redis (no Upstash dependency).
  *
- * Uses a sliding window approach stored in Upstash Redis.
- * Works correctly across serverless cold starts and multiple instances.
+ * Uses a sliding window approach with sorted sets.
+ * Works with any Redis provider (Railway, Upstash, local, etc.).
  */
-import { Ratelimit } from "@upstash/ratelimit";
-import { Redis } from "@upstash/redis";
+import IORedis from "ioredis";
 
-const redis = new Redis({
-  url: process.env.UPSTASH_REDIS_REST_URL!,
-  token: process.env.UPSTASH_REDIS_REST_TOKEN!,
-});
+let redis: IORedis | null = null;
 
-// Pre-configured limiters for common use cases
-const limiters = new Map<string, Ratelimit>();
-
-function getLimiter(maxRequests: number, windowSec: number): Ratelimit {
-  const key = `${maxRequests}:${windowSec}`;
-  let limiter = limiters.get(key);
-  if (!limiter) {
-    limiter = new Ratelimit({
-      redis,
-      limiter: Ratelimit.slidingWindow(maxRequests, `${windowSec} s`),
-      analytics: false,
-      prefix: "rl",
-    });
-    limiters.set(key, limiter);
+function getRedis(): IORedis {
+  if (!redis) {
+    const url = process.env.REDIS_URL ?? "redis://localhost:6379";
+    redis = new IORedis(url, { maxRetriesPerRequest: 1, lazyConnect: true });
+    redis.on("error", () => {}); // suppress connection errors (fail open)
   }
-  return limiter;
+  return redis;
 }
 
 interface RateLimitOptions {
@@ -37,7 +24,7 @@ interface RateLimitOptions {
   windowSec: number;
 }
 
-interface RateLimitResult {
+export interface RateLimitResult {
   allowed: boolean;
   remaining: number;
   retryAfterSec: number;
@@ -45,6 +32,7 @@ interface RateLimitResult {
 
 /**
  * Check if a request should be rate-limited.
+ * Uses a Redis sorted set with timestamps as scores.
  * @param key Unique identifier (e.g., IP address, userId, or route+IP combo)
  */
 export async function checkRateLimit(
@@ -52,14 +40,37 @@ export async function checkRateLimit(
   { maxRequests, windowSec }: RateLimitOptions,
 ): Promise<RateLimitResult> {
   try {
-    const limiter = getLimiter(maxRequests, windowSec);
-    const result = await limiter.limit(key);
+    const client = getRedis();
+    const redisKey = `rl:${key}`;
+    const now = Date.now();
+    const windowStart = now - windowSec * 1000;
+
+    // Atomic pipeline: remove expired entries, count current, add new entry, set TTL
+    const pipeline = client.pipeline();
+    pipeline.zremrangebyscore(redisKey, 0, windowStart);
+    pipeline.zcard(redisKey);
+    pipeline.zadd(redisKey, now, `${now}:${Math.random()}`);
+    pipeline.expire(redisKey, windowSec);
+
+    const results = await pipeline.exec();
+    const count = (results?.[1]?.[1] as number) ?? 0;
+
+    if (count >= maxRequests) {
+      // Get the oldest entry in the window to calculate retry time
+      const oldest = await client.zrange(redisKey, 0, 0, "WITHSCORES");
+      const oldestTime = oldest.length >= 2 ? Number(oldest[1]) : now;
+      const retryAfterSec = Math.ceil((oldestTime + windowSec * 1000 - now) / 1000);
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfterSec: Math.max(1, retryAfterSec),
+      };
+    }
+
     return {
-      allowed: result.success,
-      remaining: result.remaining,
-      retryAfterSec: result.success
-        ? 0
-        : Math.ceil((result.reset - Date.now()) / 1000),
+      allowed: true,
+      remaining: maxRequests - count - 1,
+      retryAfterSec: 0,
     };
   } catch (err) {
     // If Redis is down, allow the request (fail open) but log
@@ -70,11 +81,10 @@ export async function checkRateLimit(
 
 /**
  * Get the client IP from a request.
- * Prefers x-real-ip (set by Vercel, cannot be spoofed by clients),
+ * Prefers x-real-ip (set by reverse proxy, cannot be spoofed by clients),
  * falls back to first entry in x-forwarded-for.
  */
 export function getClientIp(req: Request): string {
-  // x-real-ip is set by the reverse proxy and can't be spoofed by end users
   const realIp = req.headers.get("x-real-ip");
   if (realIp) return realIp;
   const forwarded = req.headers.get("x-forwarded-for");

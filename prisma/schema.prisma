@@ -365,9 +365,10 @@ model PlatformPost {
   likeCount          Int      @default(0)
   commentCount       Int      @default(0)
   postedAt           DateTime // when it was posted on the platform
-  viewsFrozen        Boolean  @default(false)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  viewsFrozen           Boolean  @default(false)
+  excludeFromEarnings   Boolean  @default(false) // true = not counted in earnings
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
   connectedAccount ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
   hash             PlatformPostHash?

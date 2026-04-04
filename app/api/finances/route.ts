@@ -146,6 +146,7 @@ export async function GET(req: NextRequest) {
       likeCount: true,
       commentCount: true,
       postedAt: true,
+      excludeFromEarnings: true,
       connectedAccountId: true,
       connectedAccount: {
         select: { platform: true, username: true },
@@ -183,6 +184,7 @@ export async function GET(req: NextRequest) {
     basePay: number;
     bonus: number;
     totalEarned: number;
+    excluded: boolean;
     tier: string | null;
     scheduledPostId: string | null;
     targets: {
@@ -207,6 +209,7 @@ export async function GET(req: NextRequest) {
     const perPlatformViews = posts.map((p) => p.viewCount);
     const earning = calculateEarnings(basePay, perPlatformViews, campaign.viewBonuses, campaign.viewBonusMode);
 
+    const excluded = posts.some((p) => p.excludeFromEarnings);
     earnings.push({
       id: uvId,
       description: firstPost.caption ?? "Untitled video",
@@ -217,7 +220,8 @@ export async function GET(req: NextRequest) {
       totalViews,
       basePay: earning.base,
       bonus: earning.bonus,
-      totalEarned: earning.total,
+      totalEarned: excluded ? 0 : earning.total,
+      excluded,
       tier: earning.tier,
       scheduledPostId: null,
       targets: posts.map((p) => ({
@@ -249,7 +253,8 @@ export async function GET(req: NextRequest) {
       totalViews: post.viewCount,
       basePay: earning.base,
       bonus: earning.bonus,
-      totalEarned: earning.total,
+      totalEarned: post.excludeFromEarnings ? 0 : earning.total,
+      excluded: post.excludeFromEarnings,
       tier: earning.tier,
       scheduledPostId: null,
       targets: [

@@ -714,8 +714,9 @@ export function PlannerSlideout({
       });
 
       if (!postRes.ok) {
-        const d = await postRes.json();
-        throw new Error(d.error || "Failed to schedule post");
+        const d = await postRes.json().catch(() => ({}));
+        const errMsg = typeof d.error === "string" ? d.error : JSON.stringify(d.error ?? d);
+        throw new Error(errMsg || "Failed to schedule post");
       }
 
       setUploadProgress(100);

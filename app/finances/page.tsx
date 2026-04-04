@@ -140,13 +140,31 @@ export default function FinancesPage() {
   const [customEnd, setCustomEnd] = useState("");
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
 
-  const toggleExclude = (id: string) => {
+  const toggleExclude = async (id: string) => {
+    const wasExcluded = excludedIds.has(id);
+    // Optimistic update
     setExcludedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+    try {
+      const res = await fetch("/api/finances/exclude", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, exclude: !wasExcluded }),
+      });
+      if (!res.ok) throw new Error("Failed to update");
+    } catch {
+      // Revert on failure
+      setExcludedIds((prev) => {
+        const next = new Set(prev);
+        if (wasExcluded) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    }
   };
 
   const fetchFinances = () => {
@@ -158,7 +176,15 @@ export default function FinancesPage() {
         if (!res.ok) throw new Error("Failed to load finances");
         return res.json();
       })
-      .then(setData)
+      .then((d) => {
+        setData(d);
+        // Initialize excluded set from API data
+        if (d?.earnings) {
+          setExcludedIds(new Set(
+            d.earnings.filter((e: { excluded?: boolean }) => e.excluded).map((e: { id: string }) => e.id)
+          ));
+        }
+      })
       .catch((err) => {
         toast.error(err.message || "Failed to load finances");
       })

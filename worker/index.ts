@@ -188,7 +188,7 @@ const worker = new Worker<PublishJobData>(
       );
     }
   },
-  { connection: getRedisConnection(), concurrency: 5 }
+  { connection: getRedisConnection(), concurrency: 5, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 );
 
 worker.on("completed", (job) => {
@@ -260,7 +260,7 @@ const engagementWorker = new Worker<EngagementJobData>(
       await runTikTokEngagement({ sessionId, username, cookies });
     }
   },
-  { connection: getRedisConnection(), concurrency: 2 }
+  { connection: getRedisConnection(), concurrency: 2, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 );
 
 engagementWorker.on("completed", (job) => {
@@ -295,7 +295,7 @@ const matchWorker = new Worker<MatchJobData>(
       `[match-worker] Scheduled post groups: ${linkResult.groupsCreated}, links: ${linkResult.linksCreated}`
     );
   },
-  { connection: getRedisConnection(), concurrency: 3 }
+  { connection: getRedisConnection(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 );
 
 matchWorker.on("completed", (job) => {
@@ -541,7 +541,7 @@ const driveWatchWorker = new Worker(
 
     console.log("[drive-watch] Poll cycle complete");
   },
-  { connection: getRedisConnection(), concurrency: 1 }
+  { connection: getRedisConnection(), concurrency: 1, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 );
 
 type DriveWatchFolderWithRelations = Awaited<
@@ -785,11 +785,19 @@ driveWatchWorker.on("failed", (job, err) => {
   console.error(`[drive-watch] Job ${job?.id} failed:`, err.message);
 });
 
-// Schedule repeatable poll every 2 minutes
-driveWatchQueue
-  .add("poll", {}, { repeat: { every: 2 * 60 * 1000 }, jobId: "drive-watch-poll" })
-  .then(() => console.log("[drive-watch] Repeatable poll job registered (every 2 min)"))
-  .catch((err) => console.error("[drive-watch] Failed to register repeatable job:", err));
+// Clean up old repeatable jobs and register fresh one
+(async () => {
+  try {
+    const repeatableJobs = await driveWatchQueue.getRepeatableJobs();
+    for (const job of repeatableJobs) {
+      await driveWatchQueue.removeRepeatableByKey(job.key);
+    }
+    await driveWatchQueue.add("poll", {}, { repeat: { every: 2 * 60 * 1000 }, jobId: "drive-watch-poll" });
+    console.log("[drive-watch] Repeatable poll job registered (every 2 min)");
+  } catch (err) {
+    console.error("[drive-watch] Failed to register repeatable job:", err);
+  }
+})();
 
 // ─── Proactive Drive token refresh (every 45 min) ────────────────────────────
 // Google access tokens expire after 1 hour. Refresh proactively so the
