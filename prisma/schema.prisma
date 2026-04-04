@@ -80,6 +80,10 @@ model User {
   matchExclusions   MatchExclusion[]
   debugRequests     DebugRequest[]
   driveWatchFolders DriveWatchFolder[]
+
+  // Chrome extension engagement bot
+  extensionApiKey    String?   @unique
+  engagementSettings Json?     // { sessionDuration, intensity, instagramEnabled, tiktokEnabled }
 }
 
 // ─── NextAuth ─────────────────────────────────────────────────────────────────

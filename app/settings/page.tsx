@@ -24,6 +24,11 @@ import {
   Camera,
   X,
   RotateCcw,
+  Puzzle,
+  Copy,
+  Check,
+  RefreshCw,
+  Key,
 } from "lucide-react";
 import dayjs from "dayjs";
 import { resetTutorial } from "@/lib/tutorial-state";
@@ -73,6 +78,11 @@ export default function SettingsPage() {
   // Delete account
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Extension API key
+  const [extensionApiKey, setExtensionApiKey] = useState<string | null>(null);
+  const [isGeneratingKey, setIsGeneratingKey] = useState(false);
+  const [keyCopied, setKeyCopied] = useState(false);
 
   useEffect(() => {
     const fetchSettings = () => {
@@ -172,6 +182,36 @@ export default function SettingsPage() {
     } catch (err) {
       console.error("[Settings] Failed to disconnect account:", err);
       toast.error("Failed to disconnect");
+    }
+  };
+
+  const handleGenerateApiKey = async () => {
+    setIsGeneratingKey(true);
+    try {
+      const res = await fetch("/api/engagement/token", { method: "POST" });
+      const data = await res.json();
+      if (res.ok) {
+        setExtensionApiKey(data.apiKey);
+        toast.success("API key generated");
+      } else {
+        toast.error(data.error ?? "Failed to generate API key");
+      }
+    } catch (err) {
+      console.error("[Settings] Failed to generate API key:", err);
+      toast.error("Failed to generate API key");
+    } finally {
+      setIsGeneratingKey(false);
+    }
+  };
+
+  const handleCopyApiKey = async () => {
+    if (!extensionApiKey) return;
+    try {
+      await navigator.clipboard.writeText(extensionApiKey);
+      setKeyCopied(true);
+      setTimeout(() => setKeyCopied(false), 2000);
+    } catch {
+      toast.error("Failed to copy to clipboard");
     }
   };
 
@@ -545,6 +585,79 @@ export default function SettingsPage() {
           </div>
         )}
       </GlassCard>
+
+      {/* ── Engagement Extension ──────────────────────────────── */}
+      {profile?.plan === "PRO" && (
+        <GlassCard>
+          <div className="flex items-center gap-3 mb-6">
+            <div className="p-2.5 rounded-xl bg-purple-500/10 border border-themed text-purple-500 dark:text-purple-400">
+              <Puzzle className="h-5 w-5" />
+            </div>
+            <h2 className="text-lg font-semibold text-themed">
+              Engagement Extension
+            </h2>
+            <Badge variant="success">PRO</Badge>
+          </div>
+
+          <p className="text-sm text-themed-muted mb-4">
+            Connect the RippleUGC Chrome extension to automate engagement sessions before
+            and after your scheduled posts.
+          </p>
+
+          {extensionApiKey ? (
+            <div className="space-y-3">
+              <div>
+                <label className="text-sm text-themed-muted mb-1.5 block">
+                  Your API Key
+                </label>
+                <div className="flex gap-2">
+                  <div className="flex-1 flex items-center gap-2 h-12 px-4 glass-input rounded-xl font-mono text-sm text-themed-muted overflow-hidden">
+                    <Key className="h-4 w-4 text-themed-dim shrink-0" />
+                    <span className="truncate select-all">
+                      {extensionApiKey}
+                    </span>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="shrink-0 h-12"
+                    onClick={handleCopyApiKey}
+                  >
+                    {keyCopied ? (
+                      <Check className="h-4 w-4 text-green-500" />
+                    ) : (
+                      <Copy className="h-4 w-4" />
+                    )}
+                  </Button>
+                </div>
+                <p className="text-xs text-themed-dim mt-1.5">
+                  Copy this key and paste it into the extension. It will not be shown again.
+                </p>
+              </div>
+
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleGenerateApiKey}
+                isLoading={isGeneratingKey}
+              >
+                <RefreshCw className="h-4 w-4 mr-1.5" />
+                Regenerate Key
+              </Button>
+            </div>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleGenerateApiKey}
+              isLoading={isGeneratingKey}
+            >
+              <Key className="h-4 w-4 mr-1.5" />
+              Generate API Key
+            </Button>
+          )}
+        </GlassCard>
+      )}
 
       {/* ── Tutorial ────────────────────────────────────────── */}
       <GlassCard data-tutorial="replay-tutorial">

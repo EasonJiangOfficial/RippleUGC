@@ -77,8 +77,16 @@ async function pollContainerStatus(
     if (statusCode === "FINISHED") return;
 
     if (statusCode === "ERROR" || statusCode === "EXPIRED") {
+      // Fetch detailed error info
+      let detail = res.data.status ?? "No details";
+      try {
+        const detailRes = await axios.get(`${GRAPH}/${containerId}`, {
+          params: { fields: "status_code,status,id", access_token: accessToken },
+        });
+        detail = JSON.stringify(detailRes.data);
+      } catch { /* ignore */ }
       throw new Error(
-        `Instagram container ${containerId} failed with status: ${statusCode} — ${res.data.status}`
+        `Instagram container ${containerId} failed with status: ${statusCode} | ${detail}`
       );
     }
     // IN_PROGRESS or PUBLISHED — keep polling
