@@ -201,9 +201,9 @@ export async function handleApprovalDecision(
         data: { status: "SCHEDULED", scheduledAt: newScheduledAt },
       });
       await postQueue.add(
-        "publish",
+        "publish-post",
         { scheduledPostId: postId } satisfies PublishJobData,
-        { delay: bufferMs, jobId: postId }
+        { delay: bufferMs, jobId: `post-${postId}` }
       );
       console.log(`[messaging] Post ${postId} approved — scheduled time passed, posting in 5 minutes`);
     } else {
@@ -214,9 +214,9 @@ export async function handleApprovalDecision(
       });
 
       await postQueue.add(
-        "publish",
+        "publish-post",
         { scheduledPostId: postId } satisfies PublishJobData,
-        { delay: timeUntilScheduled, jobId: postId }
+        { delay: timeUntilScheduled, jobId: `post-${postId}` }
       );
     }
   } else {

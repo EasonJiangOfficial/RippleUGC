@@ -428,9 +428,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   // If the time changed, (re)schedule the BullMQ job
-  if (newDate) {
-    const job = await postQueue.getJob(`post-${id}`);
-    if (job) await job.remove();
+  // Only enqueue if the post is SCHEDULED (not PENDING_APPROVAL — that gets enqueued on approval)
+  if (newDate && (updated.status === "SCHEDULED" || isReschedule)) {
+    try {
+      // Try removing existing job (may not exist)
+      const job = await postQueue.getJob(`post-${id}`);
+      if (job) await job.remove();
+    } catch {
+      // Job may not exist — that's fine
+    }
 
     const delayMs = Math.max(0, newDate.getTime() - Date.now());
     await postQueue.add(
