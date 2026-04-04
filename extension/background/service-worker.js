@@ -19,7 +19,7 @@ async function getSettings() {
       ["apiKey", "apiBase", "duration", "intensity", "instagramEnabled", "tiktokEnabled"],
       (data) => {
         resolve({
-          apiKey: data.apiKey || null,
+          apiKey: (data.apiKey || "").replace(/[^\x20-\x7E]/g, "") || null,
           apiBase: (data.apiBase || DEFAULT_API_BASE).replace(/\/+$/, ""),
           duration: parseInt(data.duration, 10) || 10,
           intensity: data.intensity || "medium",

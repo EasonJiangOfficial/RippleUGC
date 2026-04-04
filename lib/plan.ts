@@ -247,8 +247,8 @@ export async function cancelStripeSubscription(userId: string): Promise<void> {
   if (!user) return;
 
   try {
-    // Cancel known subscription ID if present
-    if (user.stripeSubscriptionId) {
+    // Cancel known subscription ID if present (skip sentinel values like "admin-override")
+    if (user.stripeSubscriptionId && user.stripeSubscriptionId.startsWith("sub_")) {
       await stripe.subscriptions.cancel(user.stripeSubscriptionId);
     } else if (user.stripeCustomerId) {
       // Fallback: check Stripe for any active subscriptions

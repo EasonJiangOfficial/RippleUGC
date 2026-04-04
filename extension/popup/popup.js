@@ -240,7 +240,7 @@ async function fetchActiveSession() {
 
 // ── Actions ──
 async function handleConnect() {
-  const apiKey = els.apiKeyInput.value.trim();
+  const apiKey = els.apiKeyInput.value.trim().replace(/[^\x20-\x7E]/g, "");
   if (!apiKey) {
     showError("Please enter your API key.");
     return;
