@@ -449,9 +449,8 @@ function getNextScheduleTime(
   const startTime = scheduleStartTime ?? "09:00";
   const [startH, startM] = startTime.split(":").map(Number);
 
-  // Respect daily limit
+  // If daily limit reached, push to next day at start time
   if (scheduledTodayCount >= dailyVideos) {
-    // Push to next day — use start time of the next day
     const nextDay = new Date(lastScheduledAt);
     nextDay.setDate(nextDay.getDate() + 1);
 
@@ -492,16 +491,25 @@ function getNextScheduleTime(
   }
 
   if (scheduleInterval) {
-    // For the first post of the day, use the start time
+    const now = new Date();
+    const intervalMs = scheduleInterval * 60 * 1000;
+
     if (scheduledTodayCount === 0) {
-      const now = new Date();
+      // First post of the day
       const todayStart = new Date(now);
       todayStart.setHours(startH, startM, 0, 0);
       if (todayStart > now) return todayStart;
-      // Start time already passed — schedule from now + small buffer
-      return new Date(now.getTime() + 2 * 60 * 1000);
+      // Start time passed — post soon (5 min from now)
+      return new Date(now.getTime() + 5 * 60 * 1000);
     }
-    return new Date(lastScheduledAt.getTime() + scheduleInterval * 60 * 1000);
+
+    // Subsequent posts: interval after the last scheduled post
+    const next = new Date(lastScheduledAt.getTime() + intervalMs);
+    // If next slot is in the past, post soon and space from now
+    if (next <= now) {
+      return new Date(now.getTime() + 5 * 60 * 1000);
+    }
+    return next;
   }
 
   // Fallback: 30 minutes from last scheduled
