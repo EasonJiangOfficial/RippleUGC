@@ -887,17 +887,29 @@ export default function LandingPage() {
             Now scheduling to Instagram &amp; TikTok
           </motion.div>
 
-          {/* Headline — staggered word reveal, 2 lines via natural wrap */}
+          {/* Headline — staggered word reveal, forced 2-line split */}
           <motion.h1
-            className="text-4xl md:text-6xl font-extrabold tracking-tight max-w-4xl leading-[1.08] text-gray-900"
+            className="text-4xl md:text-6xl font-extrabold tracking-tight max-w-4xl leading-[1.12] text-gray-900"
           >
-            {["Automate", "your", "UGC", "content", "workflow."].map((word, i) => (
+            {["Automate", "your", "UGC"].map((word, i) => (
               <motion.span
                 key={word}
                 className={`inline-block mr-[0.28em]${word === "Automate" ? " font-display italic text-blue-600 text-[1.12em]" : ""}`}
                 initial={{ opacity: 0, y: 40, filter: "blur(8px)" }}
                 animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                 transition={{ duration: 0.5, delay: 0.15 + i * 0.08, ease: [0.25, 0.4, 0.25, 1] }}
+              >
+                {word}
+              </motion.span>
+            ))}
+            <br />
+            {["content", "workflow."].map((word, i) => (
+              <motion.span
+                key={word}
+                className="inline-block mr-[0.28em]"
+                initial={{ opacity: 0, y: 40, filter: "blur(8px)" }}
+                animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                transition={{ duration: 0.5, delay: 0.39 + i * 0.08, ease: [0.25, 0.4, 0.25, 1] }}
               >
                 {word}
               </motion.span>
