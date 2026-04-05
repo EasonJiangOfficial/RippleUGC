@@ -1,13 +1,12 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { AlertTriangle, Instagram, ExternalLink, CheckCircle, XCircle } from "lucide-react";
-// ExternalLink still used in install instructions
 import { useToast } from "@/lib/toast-context";
-import { isExtensionAvailable, getCookiesFromExtension } from "@/lib/cookie-bridge";
+import { isExtensionAvailable } from "@/lib/cookie-bridge";
 
 interface AccountInfo {
   id: string;
@@ -25,14 +24,14 @@ interface BatchLinkCookiesModalProps {
   onSuccess: () => void;
 }
 
-const INSTAGRAM_REQUIRED = ["sessionid", "csrftoken", "ds_user_id"];
-const TIKTOK_REQUIRED = ["sessionid"];
-
 const TikTokIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 448 512" fill="currentColor">
     <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
   </svg>
 );
+
+const POPUP_WIDTH = 500;
+const POPUP_HEIGHT = 700;
 
 export function BatchLinkCookiesModal({
   accounts,
@@ -44,120 +43,81 @@ export function BatchLinkCookiesModal({
   const [capturingId, setCapturingId] = useState<string | null>(null);
   const [linkedIds, setLinkedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
-  const [detectedIgUser, setDetectedIgUser] = useState<string | null>(null);
-  const [detectedTtUser, setDetectedTtUser] = useState<string | null>(null);
 
-  // Check if extension is installed and detect current logged-in accounts
   useEffect(() => {
-    const available = isExtensionAvailable();
-    setHasExtension(available);
+    setHasExtension(isExtensionAvailable());
+  }, []);
 
-    if (available) {
-      // Detect current Instagram account
-      getCookiesFromExtension("instagram.com").then((cookies) => {
-        if (!cookies) return;
-        const dsUserId = cookies.find((c) => c.name === "ds_user_id");
-        if (dsUserId) {
-          const match = accounts.find(
-            (a) => a.platform.toUpperCase() === "INSTAGRAM" && a.platformUserId === dsUserId.value
-          );
-          setDetectedIgUser(match ? `@${match.username}` : `Unknown (ID: ${dsUserId.value})`);
-        } else {
-          setDetectedIgUser(null);
+  // Listen for postMessage from the link popup
+  useEffect(() => {
+    const handleMessage = async (event: MessageEvent) => {
+      if (event.data?.type !== "cookie_link_complete") return;
+
+      const { accountId, cookies } = event.data;
+      if (!accountId || !cookies?.length) return;
+
+      // Save cookies to API
+      try {
+        const res = await fetch(`/api/accounts/${accountId}/cookies`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cookies }),
+        });
+
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({ error: "Save failed" }));
+          setError(data.error ?? "Failed to save cookies");
+          setCapturingId(null);
+          return;
         }
-      });
 
-      // Detect current TikTok account
-      getCookiesFromExtension("tiktok.com").then((cookies) => {
-        if (!cookies) return;
-        const sessionCookie = cookies.find((c) => c.name === "sessionid");
-        setDetectedTtUser(sessionCookie ? "Logged in" : null);
-      });
-    }
-  }, [accounts]);
+        const account = accounts.find((a) => a.id === accountId);
+        setLinkedIds((prev) => new Set([...prev, accountId]));
+        toast.success(`@${account?.username ?? "account"} linked!`);
+      } catch {
+        setError("Network error. Please try again.");
+      }
 
-  const handleCapture = useCallback(async (account: AccountInfo) => {
+      setCapturingId(null);
+    };
+
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, [accounts, toast]);
+
+  const handleLink = useCallback((account: AccountInfo) => {
     setCapturingId(account.id);
     setError(null);
 
-    const isInstagram = account.platform.toUpperCase() === "INSTAGRAM";
-    const domain = isInstagram ? "instagram.com" : "tiktok.com";
-    const required = isInstagram ? INSTAGRAM_REQUIRED : TIKTOK_REQUIRED;
+    const left = Math.round(window.screenX + (window.innerWidth - POPUP_WIDTH) / 2);
+    const top = Math.round(window.screenY + (window.innerHeight - POPUP_HEIGHT) / 2);
 
-    // Capture cookies directly from the browser via extension
-    const cookies = await getCookiesFromExtension(domain);
+    const popup = window.open(
+      `/api/engagement/link-popup?platform=${account.platform}&accountId=${account.id}`,
+      "link_popup",
+      `width=${POPUP_WIDTH},height=${POPUP_HEIGHT},left=${left},top=${top},toolbar=no,menubar=no,location=yes,status=no`,
+    );
 
-    if (!cookies || cookies.length === 0) {
-      setError(
-        "Could not read cookies. Make sure the Cookie Bridge extension is installed and you're logged into " +
-        (isInstagram ? "Instagram" : "TikTok") + " in this browser."
-      );
+    if (!popup) {
+      setError("Popup blocked. Please allow popups for this site.");
       setCapturingId(null);
       return;
     }
 
-    // Validate required cookies are present
-    const cookieNames = cookies.map((c) => c.name.toLowerCase());
-    const missing = required.filter((r) => !cookieNames.includes(r));
-
-    if (missing.length > 0) {
-      setError(
-        `Not logged in. Open ${isInstagram ? "instagram.com" : "tiktok.com"} in a new tab, log into @${account.username}, then come back and click Link again.`
-      );
-      setCapturingId(null);
-      return;
-    }
-
-    // Verify the cookies belong to the correct account
-    if (isInstagram) {
-      const dsUserIdCookie = cookies.find((c) => c.name === "ds_user_id");
-      if (dsUserIdCookie) {
-        const loggedInUserId = dsUserIdCookie.value;
-        if (loggedInUserId !== account.platformUserId) {
-          const matchingAccount = accounts.find(
-            (a) => a.platform.toUpperCase() === "INSTAGRAM" && a.platformUserId === loggedInUserId
-          );
-          if (matchingAccount && matchingAccount.id !== account.id) {
-            setError(
-              `You're logged into @${matchingAccount.username}, but trying to link @${account.username}. Switch accounts on Instagram first, then try again.`
-            );
-            setCapturingId(null);
-            return;
-          }
-        }
+    // Monitor popup close without successful link
+    const checkClosed = setInterval(() => {
+      if (popup.closed) {
+        clearInterval(checkClosed);
+        // Give a moment for the postMessage to arrive
+        setTimeout(() => {
+          setCapturingId((current) => {
+            if (current === account.id) return null;
+            return current;
+          });
+        }, 1000);
       }
-    }
-
-    // Save cookies to API
-    try {
-      const res = await fetch(`/api/accounts/${account.id}/cookies`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cookies: cookies.map((c) => ({
-            name: c.name,
-            value: c.value,
-            domain: c.domain,
-            path: c.path,
-          })),
-        }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({ error: "Save failed" }));
-        setError(data.error ?? "Failed to save cookies");
-        setCapturingId(null);
-        return;
-      }
-
-      setLinkedIds((prev) => new Set([...prev, account.id]));
-      toast.success(`@${account.username} linked!`);
-    } catch {
-      setError("Network error. Please try again.");
-    }
-
-    setCapturingId(null);
-  }, [accounts, toast]);
+    }, 500);
+  }, []);
 
   const handleDone = () => {
     if (linkedIds.size > 0) onSuccess();
@@ -179,7 +139,7 @@ export function BatchLinkCookiesModal({
                 Cookie Bridge Extension Required
               </p>
               <p className="text-xs text-themed-muted">
-                Install the RippleUGC Cookie Bridge extension to link your accounts automatically. It&apos;s a tiny extension with no UI — it just allows RippleUGC to read your login sessions.
+                Install the RippleUGC Cookie Bridge extension to link your accounts. It&apos;s a tiny extension — it just allows RippleUGC to read your login sessions.
               </p>
             </div>
           </div>
@@ -202,7 +162,7 @@ export function BatchLinkCookiesModal({
             <div className="flex items-start gap-3">
               <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-600/10 text-blue-500 text-xs font-bold flex items-center justify-center">2</span>
               <div>
-                <p>Unzip the file, then install in Chrome:</p>
+                <p>Install in Chrome:</p>
                 <ol className="mt-1 text-xs text-themed-dim space-y-0.5 list-decimal ml-4">
                   <li>Go to <code className="px-1 py-0.5 rounded bg-white/10">chrome://extensions</code></li>
                   <li>Enable <strong className="text-themed-muted">Developer mode</strong> (top right)</li>
@@ -212,12 +172,12 @@ export function BatchLinkCookiesModal({
             </div>
             <div className="flex items-start gap-3">
               <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-600/10 text-blue-500 text-xs font-bold flex items-center justify-center">3</span>
-              <p>Come back here and click &quot;Link&quot; on each account — just log in and close the window.</p>
+              <p>Come back here and click &quot;Link&quot; on each account.</p>
             </div>
           </div>
 
           <p className="text-xs text-themed-dim">
-            Your cookies are encrypted with AES-256-GCM and only used by the warmup bot. Never shared.
+            Cookies are encrypted with AES-256-GCM and only used by the warmup bot.
           </p>
 
           <div className="flex gap-3 pt-2">
@@ -234,32 +194,8 @@ export function BatchLinkCookiesModal({
     <Modal isOpen onClose={handleDone} title="Link Browser Sessions">
       <div className="space-y-4">
         <p className="text-sm text-themed-muted">
-          Log into each account on Instagram/TikTok in your browser, then click &quot;Link&quot; to capture the session. To switch accounts, log out and log back in on the platform.
+          Click &quot;Link&quot; on each account. A login window will open — log into that account and the session will be captured automatically.
         </p>
-
-        {/* Currently detected accounts */}
-        <div className="p-3 rounded-lg border border-themed bg-black/5 dark:bg-white/5 space-y-1.5">
-          <p className="text-xs font-medium text-themed-dim uppercase tracking-wide">Currently logged in</p>
-          {instagramAccounts.length > 0 && (
-            <div className="flex items-center gap-2 text-sm">
-              <Instagram className="w-3.5 h-3.5 text-pink-500" />
-              <span className="text-themed-muted">
-                {detectedIgUser ?? <span className="text-themed-dim">Not logged in</span>}
-              </span>
-            </div>
-          )}
-          {tiktokAccounts.length > 0 && (
-            <div className="flex items-center gap-2 text-sm">
-              <TikTokIcon className="w-3.5 h-3.5 text-themed" />
-              <span className="text-themed-muted">
-                {detectedTtUser ?? <span className="text-themed-dim">Not logged in</span>}
-              </span>
-            </div>
-          )}
-          <p className="text-[10px] text-themed-dim mt-1">
-            To link a different account, log out on the platform and log back in, then click Link.
-          </p>
-        </div>
 
         {/* Instagram accounts */}
         {instagramAccounts.length > 0 && (
@@ -294,11 +230,11 @@ export function BatchLinkCookiesModal({
                       variant={isLinked && !isCapturing ? "secondary" : "primary"}
                       size="sm"
                       className="h-7 text-xs"
-                      onClick={() => handleCapture(account)}
+                      onClick={() => handleLink(account)}
                       isLoading={isCapturing}
-                      disabled={isCapturing || (capturingId !== null && capturingId !== account.id)}
+                      disabled={capturingId !== null}
                     >
-                      {isCapturing ? "Capturing..." : isLinked ? "Re-link" : "Link"}
+                      {isCapturing ? "Waiting for login..." : isLinked ? "Re-link" : "Link"}
                     </Button>
                   </div>
                 );
@@ -340,11 +276,11 @@ export function BatchLinkCookiesModal({
                       variant={isLinked && !isCapturing ? "secondary" : "primary"}
                       size="sm"
                       className="h-7 text-xs"
-                      onClick={() => handleCapture(account)}
+                      onClick={() => handleLink(account)}
                       isLoading={isCapturing}
-                      disabled={isCapturing || (capturingId !== null && capturingId !== account.id)}
+                      disabled={capturingId !== null}
                     >
-                      {isCapturing ? "Capturing..." : isLinked ? "Re-link" : "Link"}
+                      {isCapturing ? "Waiting for login..." : isLinked ? "Re-link" : "Link"}
                     </Button>
                   </div>
                 );
@@ -361,7 +297,7 @@ export function BatchLinkCookiesModal({
         )}
 
         <p className="text-xs text-themed-dim">
-          Cookies are encrypted with AES-256-GCM and only used by the warmup bot. Never shared.
+          Cookies are encrypted with AES-256-GCM and only used by the warmup bot.
         </p>
 
         <div className="flex justify-end pt-2">
