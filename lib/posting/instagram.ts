@@ -30,18 +30,16 @@ export async function publishToInstagram(
     captionLength: description.length,
   });
 
-  // 1. Create media container
+  // 1. Create media container (JSON body + Bearer auth per Meta docs)
   let containerRes;
   try {
     containerRes = await axios.post(
       `${GRAPH}/${igUserId}/media`,
-      null,
+      { media_type: "REELS", video_url: videoUrl, caption: description },
       {
-        params: {
-          media_type: "REELS",
-          video_url: videoUrl,
-          caption: description,
-          access_token: accessToken,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
         },
       }
     );
@@ -60,11 +58,11 @@ export async function publishToInstagram(
   // 3. Publish
   const publishRes = await axios.post(
     `${GRAPH}/${igUserId}/media_publish`,
-    null,
+    { creation_id: containerId },
     {
-      params: {
-        creation_id: containerId,
-        access_token: accessToken,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
       },
     }
   );

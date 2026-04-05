@@ -90,7 +90,32 @@ export function getPublicUrl(path: string): string {
  */
 export function getPublishingUrl(path: string): string {
   const appUrl = process.env.NEXTAUTH_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? "";
-  return `${appUrl}/api/videos/serve?path=${encodeURIComponent(path)}`;
+  return `${appUrl}/api/videos/proxy/${path}`;
+}
+
+/**
+ * Upload a video buffer to a temporary public host for Instagram/TikTok publishing.
+ * Returns a publicly-accessible URL that Instagram/TikTok bots can download.
+ * Supabase's Cloudflare Bot Management blocks Meta's download bots, so we
+ * upload the transcoded video to an external host for publishing.
+ */
+export async function uploadForPublishing(
+  buffer: Buffer,
+  filename: string
+): Promise<string> {
+  const FormData = (await import("form-data")).default;
+  const form = new FormData();
+  form.append("reqtype", "fileupload");
+  form.append("fileToUpload", buffer, { filename, contentType: "video/mp4" });
+
+  const axios = (await import("axios")).default;
+  const res = await axios.post("https://catbox.moe/user/api.php", form, {
+    headers: form.getHeaders(),
+    maxContentLength: Infinity,
+    maxBodyLength: Infinity,
+  });
+
+  return res.data; // Returns the URL string
 }
 
 /**
