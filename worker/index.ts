@@ -95,10 +95,10 @@ const worker = new Worker<PublishJobData>(
     // 2. Transcode video to Instagram-compatible MP4 (H.264, faststart moov atom)
     // Then re-upload the transcoded version and use its public URL
     await log("INFO", "Generating video download URL...");
-    const { getPublicUrl, uploadBuffer: uploadStorageBuffer } = await import("@/lib/storage");
+    const { getPublicUrl, getPublishingUrl, uploadBuffer: uploadStorageBuffer } = await import("@/lib/storage");
     const originalUrl = getPublicUrl(post.video.storagePath);
 
-    let videoUrl = originalUrl;
+    let publishPath = post.video.storagePath;
     try {
       const { transcodeForPublishing } = await import("@/lib/transcode");
       await log("INFO", "Transcoding video for Instagram/TikTok compatibility...");
@@ -106,13 +106,16 @@ const worker = new Worker<PublishJobData>(
       // Upload transcoded version alongside original
       const transcodedPath = post.video.storagePath.replace(/\.[^.]+$/, "-transcoded.mp4");
       await uploadStorageBuffer(transcodedPath, buffer, "video/mp4");
-      videoUrl = getPublicUrl(transcodedPath);
+      publishPath = transcodedPath;
       await log("INFO", "Transcode complete — using transcoded video");
     } catch (err) {
-      // If transcode fails, fall back to original URL
+      // If transcode fails, use original path
       const msg = err instanceof Error ? err.message : String(err);
       await log("WARN", `Transcode failed (using original): ${msg}`);
     }
+    // Use publishing URL (proxied through our app) to bypass Supabase's
+    // Cloudflare Bot Management which blocks Instagram/TikTok download bots
+    const videoUrl = getPublishingUrl(publishPath);
     await log("INFO", `Video URL ready: ${videoUrl.substring(0, 150)}`);
 
     // Build final caption = description + hashtags (if any)

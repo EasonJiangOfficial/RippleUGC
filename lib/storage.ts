@@ -76,13 +76,21 @@ export async function uploadBuffer(
 
 /**
  * Get a public URL for a file in Supabase Storage.
- * Requires the bucket to be set to public in the Supabase dashboard.
- * Used for Instagram/TikTok publishing — these platforms require a plain
- * public URL (signed URLs with JWT tokens cause container ERROR).
+ * Used for in-app display and non-publishing purposes.
  */
 export function getPublicUrl(path: string): string {
   const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path);
   return data.publicUrl;
+}
+
+/**
+ * Get a URL for Instagram/TikTok publishing.
+ * Proxies through our own API to bypass Supabase's Cloudflare Bot Management
+ * which blocks Meta/TikTok download bots from fetching videos directly.
+ */
+export function getPublishingUrl(path: string): string {
+  const appUrl = process.env.NEXTAUTH_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? "";
+  return `${appUrl}/api/videos/serve?path=${encodeURIComponent(path)}`;
 }
 
 /**

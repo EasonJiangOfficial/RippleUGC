@@ -10,7 +10,7 @@
  */
 import axios from "axios";
 
-const GRAPH = "https://graph.instagram.com/v21.0";
+const GRAPH = "https://graph.instagram.com/v25.0";
 const POLL_INTERVAL_MS = 5_000;
 const POLL_MAX_ATTEMPTS = 36; // 3 minutes max
 
@@ -93,16 +93,8 @@ async function pollContainerStatus(
     if (statusCode === "FINISHED") return;
 
     if (statusCode === "ERROR" || statusCode === "EXPIRED") {
-      // Fetch detailed error info including the actual error message/type
-      let detail = JSON.stringify(res.data);
-      try {
-        const detailRes = await axios.get(`${GRAPH}/${containerId}`, {
-          params: { fields: "status_code,status,id,copyright_check_status", access_token: accessToken },
-        });
-        detail = JSON.stringify(detailRes.data);
-      } catch { /* ignore */ }
       throw new Error(
-        `Instagram container ${containerId} failed with status: ${statusCode} | ${detail}`
+        `Instagram container ${containerId} failed with status: ${statusCode} | ${JSON.stringify(res.data)}`
       );
     }
     // IN_PROGRESS or PUBLISHED — keep polling
