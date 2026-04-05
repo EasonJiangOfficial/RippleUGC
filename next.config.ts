@@ -7,6 +7,16 @@ const nextConfig: NextConfig = {
       bodySizeLimit: "5mb",
     },
   },
+  async rewrites() {
+    return [
+      {
+        // Proxy video files for Instagram/TikTok publishing
+        // Bypasses Supabase's Cloudflare Bot Management
+        source: "/api/videos/proxy/:path*",
+        destination: `${process.env.SUPABASE_URL}/storage/v1/object/public/videos/:path*`,
+      },
+    ];
+  },
   async headers() {
     const securityHeaders = [
       { key: "X-Frame-Options", value: "DENY" },
