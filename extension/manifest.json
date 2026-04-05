@@ -8,6 +8,7 @@
     "*://*.instagram.com/*",
     "*://*.tiktok.com/*",
     "https://rippleugc.com/*",
+    "https://www.rippleugc.com/*",
     "http://localhost:3000/*"
   ],
   "background": {

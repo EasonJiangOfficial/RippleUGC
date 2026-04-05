@@ -54,23 +54,29 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden bg-gray-50 dark:bg-[#09090b]">
-      {/* Liquid background blobs specifically for auth page */}
-      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-blue-700/20 dark:bg-blue-700/40 rounded-full filter blur-[100px] animate-blob" />
-      <div className="absolute top-1/3 right-1/4 w-96 h-96 bg-blue-500/20 dark:bg-blue-500/40 rounded-full filter blur-[100px] animate-blob animation-delay-2000" />
-      <div className="absolute bottom-1/4 left-1/3 w-96 h-96 bg-blue-600/15 dark:bg-blue-600/30 rounded-full filter blur-[100px] animate-blob animation-delay-4000" />
-
-      <div className="w-full max-w-md relative z-10">
+    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
+      <div className="w-full max-w-sm relative z-10">
         <div className="text-center mb-8">
-          <h1 className="text-4xl font-extrabold text-gray-900 dark:text-white tracking-tight">Login</h1>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/Full-black-transparent.png"
+            alt="RippleUGC"
+            className="h-8 mx-auto mb-6 dark:hidden"
+          />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/full-white-transparent.png"
+            alt="RippleUGC"
+            className="h-8 mx-auto mb-6 hidden dark:block"
+          />
         </div>
-        <GlassCard glowColor="none" className="p-8">
-          <div className="text-center mb-8">
-            <h1 className="text-3xl font-bold text-black dark:text-white tracking-tight">
-              Welcome Back
+        <GlassCard className="p-8">
+          <div className="text-center mb-6">
+            <h1 className="text-2xl font-bold text-themed tracking-tight">
+              Welcome back
             </h1>
-            <p className="text-themed-muted mt-2 text-sm">
-              Sign in to manage your automated posts
+            <p className="text-themed-muted mt-1 text-sm">
+              Sign in to your account
             </p>
           </div>
 
@@ -90,6 +96,7 @@ export default function LoginPage() {
               <Input
                 type="email"
                 placeholder="Email address"
+                aria-label="Email address"
                 icon={Mail}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -98,6 +105,7 @@ export default function LoginPage() {
               <Input
                 type="password"
                 placeholder="Password"
+                aria-label="Password"
                 icon={Lock}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -129,7 +137,7 @@ export default function LoginPage() {
               <div className="w-full border-t border-themed" />
             </div>
             <div className="relative flex justify-center text-xs">
-              <span className="bg-white dark:bg-[#111113] px-3 text-themed-dim">or</span>
+              <span className="bg-[var(--surface)] px-3 text-themed-dim">or</span>
             </div>
           </div>
 

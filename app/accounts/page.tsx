@@ -192,7 +192,7 @@ export default function AccountsPage() {
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-black dark:text-white">
+          <h1 className="text-2xl font-bold text-themed">
             Connected Accounts
           </h1>
           <p className="mt-2 text-themed-muted">
@@ -248,7 +248,7 @@ export default function AccountsPage() {
             >
               <GlassCard className="h-full flex flex-col pt-8">
                 <div className="flex justify-between items-start mb-4">
-                  <div className={`p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-themed ${account.platform.toUpperCase() === "INSTAGRAM" ? "text-blue-400" : "text-themed"}`}>
+                  <div className={`p-3 rounded-xl surface-secondary border border-themed ${account.platform.toUpperCase() === "INSTAGRAM" ? "text-blue-400" : "text-themed"}`}>
                     {account.platform.toUpperCase() === "INSTAGRAM" ? (
                       <Instagram className="h-6 w-6" />
                     ) : (
@@ -282,7 +282,7 @@ export default function AccountsPage() {
                 </div>
 
                 {/* Campaign selector */}
-                <div className="mt-4 p-3 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
+                <div className="mt-4 p-3 rounded-lg surface-secondary border border-themed">
                   <div className="flex items-center gap-2 mb-2">
                     <FolderOpen className="w-4 h-4 text-themed-muted" />
                     <span className="text-xs font-medium text-themed-muted">Campaign</span>
@@ -290,7 +290,7 @@ export default function AccountsPage() {
                   <select
                     value={account.campaignId ?? ""}
                     onChange={(e) => handleCampaignChange(account.id, e.target.value)}
-                    className="w-full h-8 px-2 text-sm rounded-md bg-black/5 dark:bg-white/5 border border-themed text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    className="w-full h-8 px-2 text-sm rounded-md surface-secondary border border-themed text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
                   >
                     <option value="">No campaign</option>
                     {campaigns.map((c) => (
@@ -303,7 +303,7 @@ export default function AccountsPage() {
 
 
                 {/* Auto Warmup row */}
-                <div className="mt-4 p-3 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
+                <div className="mt-4 p-3 rounded-lg surface-secondary border border-themed">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <Link2 className="w-4 h-4 text-themed-muted" />

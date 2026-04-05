@@ -1,5 +1,5 @@
 // ── Constants ──
-const DEFAULT_API_BASE = "https://rippleugc.com";
+const DEFAULT_API_BASE = "https://www.rippleugc.com";
 const POLL_INTERVAL_MS = 5 * 60 * 1000;
 
 // ── DOM References ──
@@ -69,21 +69,28 @@ function showSection(section) {
 }
 
 async function apiRequest(path, options = {}) {
-  const url = `${state.apiBase}${path}`;
-  const headers = {
-    "Content-Type": "application/json",
-    ...(state.apiKey ? { Authorization: `Bearer ${state.apiKey}` } : {}),
-    ...options.headers,
-  };
-
-  const response = await fetch(url, { ...options, headers });
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed (${response.status})`);
-  }
-
-  return response.json();
+  // Route all API calls through the background service worker to bypass CORS
+  return new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage(
+      {
+        type: "API_REQUEST",
+        path,
+        options: { method: options.method, body: options.body },
+        apiKeyOverride: state.apiKey || undefined,
+      },
+      (response) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        if (response && response.error) {
+          reject(new Error(response.error));
+          return;
+        }
+        resolve(response.data);
+      }
+    );
+  });
 }
 
 function formatElapsed(seconds) {
@@ -108,8 +115,8 @@ async function loadSettings() {
     chrome.storage.local.get(
       ["apiKey", "apiBase", "duration", "intensity", "instagramEnabled", "tiktokEnabled"],
       (data) => {
-        if (data.apiKey) state.apiKey = data.apiKey;
-        if (data.apiBase) state.apiBase = data.apiBase;
+        if (data.apiKey) state.apiKey = data.apiKey.replace(/[^\x20-\x7E]/g, "");
+        if (data.apiBase) state.apiBase = data.apiBase.replace("://rippleugc.com", "://www.rippleugc.com");
         if (data.duration) els.durationSelect.value = data.duration;
         if (data.intensity) els.intensitySelect.value = data.intensity;
         if (data.instagramEnabled !== undefined) els.toggleInstagram.checked = data.instagramEnabled;

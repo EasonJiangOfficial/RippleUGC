@@ -161,7 +161,7 @@ export default function PreviewContentCalendar() {
               <div
                 key={i}
                 className={`min-h-[120px] p-2 transition-colors ${
-                  day ? "bg-white dark:bg-[#09090b] hover:bg-blue-50/50 dark:hover:bg-white/[0.02]" : "bg-black/[0.02] dark:bg-white/[0.01]"
+                  day ? "bg-white dark:bg-[var(--background)] hover:bg-blue-50/50 dark:hover:bg-white/[0.02]" : "bg-black/[0.02] dark:bg-white/[0.01]"
                 }`}
               >
                 {day && (

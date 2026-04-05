@@ -1,6 +1,6 @@
 // ── RippleUGC Warmup Bot — Background Service Worker ──
 
-const DEFAULT_API_BASE = "https://rippleugc.com";
+const DEFAULT_API_BASE = "https://www.rippleugc.com";
 const POLL_ALARM_NAME = "rippleugc-poll";
 const POLL_INTERVAL_MIN = 5;
 
@@ -20,7 +20,7 @@ async function getSettings() {
       (data) => {
         resolve({
           apiKey: (data.apiKey || "").replace(/[^\x20-\x7E]/g, "") || null,
-          apiBase: (data.apiBase || DEFAULT_API_BASE).replace(/\/+$/, ""),
+          apiBase: (data.apiBase || DEFAULT_API_BASE).replace(/\/+$/, "").replace("://rippleugc.com", "://www.rippleugc.com"),
           duration: parseInt(data.duration, 10) || 10,
           intensity: data.intensity || "medium",
           instagramEnabled: data.instagramEnabled !== false,
@@ -311,6 +311,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       sendResponse({ status: "ok" });
       return false;
+    }
+    case "API_REQUEST": {
+      // Proxy API calls from popup to bypass CORS
+      (async () => {
+        try {
+          const settings = await getSettings();
+          const apiKey = message.apiKeyOverride || settings.apiKey;
+          if (!apiKey) {
+            sendResponse({ error: "Not authenticated" });
+            return;
+          }
+          const url = `${settings.apiBase}${message.path}`;
+          const headers = {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          };
+          const fetchOpts = { method: message.options?.method || "GET", headers };
+          if (message.options?.body) fetchOpts.body = message.options.body;
+          const response = await fetch(url, fetchOpts);
+          if (!response.ok) {
+            const body = await response.json().catch(() => ({}));
+            sendResponse({ error: body.error || `Request failed (${response.status})` });
+            return;
+          }
+          const data = await response.json();
+          sendResponse({ data });
+        } catch (err) {
+          sendResponse({ error: err.message });
+        }
+      })();
+      return true; // async
     }
     default:
       return false;

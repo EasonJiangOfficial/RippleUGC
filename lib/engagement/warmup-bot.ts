@@ -156,15 +156,22 @@ export async function runWarmup(
     detail?: string
   ): Promise<void> {
     actionCounts[action] = (actionCounts[action] ?? 0) + 1;
-    if (action !== "SCROLL") {
+    const total = actionCounts[action];
+    const elapsed = ((Date.now() - startTimeRef) / 1000).toFixed(0);
+    if (action === "SCROLL") {
+      console.log(`[${tag}] [${ts()}] @${username} scroll #${total} (${elapsed}s elapsed)`);
+    } else {
       console.log(
-        `[${tag}] [${ts()}] @${username} ${action}${detail ? ` — "${detail}"` : ""} (total: ${actionCounts[action]})`
+        `[${tag}] [${ts()}] @${username} ${action}${detail ? ` — "${detail}"` : ""} (total: ${total}, ${elapsed}s elapsed)`
       );
     }
     await prisma.engagementAction.create({
       data: { sessionId, action, detail },
     });
   }
+
+  const startTimeRef = Date.now();
+  let screenshotInterval: ReturnType<typeof setInterval> | undefined;
 
   try {
     await prisma.engagementSession.update({
@@ -175,7 +182,7 @@ export async function runWarmup(
     const page = await context.newPage();
     const feedUrl =
       platform === "INSTAGRAM"
-        ? "https://www.instagram.com/"
+        ? "https://www.instagram.com/reels/"
         : "https://www.tiktok.com/foryou";
 
     console.log(`[${tag}] [${ts()}] @${username} navigating to ${feedUrl}`);
@@ -191,6 +198,25 @@ export async function runWarmup(
     await dismissPopups(page, platform, tag, username);
     console.log(`[${tag}] [${ts()}] @${username} feed ready — starting warmup`);
 
+    // Start live screenshot streaming via Redis pub/sub
+    try {
+      const { getPublisher } = await import("@/lib/redis-pubsub");
+      const pub = getPublisher();
+      screenshotInterval = setInterval(async () => {
+        try {
+          const screenshot = await page.screenshot({ type: "jpeg", quality: 50 });
+          await pub.publish(
+            `warmup-live:${sessionId}`,
+            screenshot.toString("base64")
+          );
+        } catch {
+          /* page may be navigating or closed */
+        }
+      }, 3000);
+    } catch {
+      console.warn(`[${tag}] @${username} could not start live screenshot streaming`);
+    }
+
     const startTime = Date.now();
 
     while (Date.now() - startTime < WARMUP_DURATION_MS) {
@@ -204,13 +230,8 @@ export async function runWarmup(
         break;
       }
 
-      // Scroll
-      if (platform === "INSTAGRAM") {
-        const scrollAmount = 300 + Math.floor(Math.random() * 500);
-        await page.evaluate((amount) => window.scrollBy(0, amount), scrollAmount);
-      } else {
-        await page.keyboard.press("ArrowDown");
-      }
+      // Scroll to next video — both Reels and TikTok FYP use swipe/arrow down
+      await page.keyboard.press("ArrowDown");
       await recordAction("SCROLL");
       actionsPerformed++;
 
@@ -248,6 +269,8 @@ export async function runWarmup(
       where: { id: sessionId },
       data: { status: "FAILED", endedAt: new Date(), error: message },
     });
+  } finally {
+    if (screenshotInterval) clearInterval(screenshotInterval);
   }
 
   return { actionsPerformed };

@@ -16,7 +16,7 @@ import { publishToInstagram } from "@/lib/posting/instagram";
 import { publishToTikTok } from "@/lib/posting/tiktok";
 import { decrypt, encrypt } from "@/lib/encrypt";
 import { refreshExpiringTokens } from "@/lib/token-refresh";
-import { sendFailureEmail, sendTokenExpiryEmail } from "@/lib/notifications";
+import { sendFailureEmail, sendTokenExpiryEmail, sendTrialExpiryEmail } from "@/lib/notifications";
 import type { PublishJobData, EngagementJobData, MatchJobData } from "@/lib/queue";
 import { postQueue, driveWatchQueue } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
@@ -382,6 +382,52 @@ cron.schedule("0 9 * * *", async () => {
     }
   } catch (err) {
     console.error("[cron] Token expiry alert error:", err);
+  }
+});
+
+// ─── Trial expiry email alerts — runs daily at 09:30 ────────────────────────
+
+cron.schedule("30 9 * * *", async () => {
+  console.log("[cron] Checking for expiring trials...");
+  try {
+    const now = new Date();
+
+    // Find FREE-plan users whose trial ends within 1 day or has already expired
+    // but only if trialEndsAt is within the last 24h (don't spam long-expired users)
+    const oneDayFromNow = new Date(now.getTime() + 1 * 24 * 60 * 60 * 1000);
+    const oneDayAgo = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000);
+
+    const users = await prisma.user.findMany({
+      where: {
+        plan: "FREE",
+        trialEndsAt: {
+          gte: oneDayAgo,
+          lte: oneDayFromNow,
+        },
+      },
+      select: { email: true, trialEndsAt: true },
+    });
+
+    if (users.length === 0) {
+      console.log("[cron] No expiring trials found");
+      return;
+    }
+
+    for (const user of users) {
+      if (!user.email || !user.trialEndsAt) continue;
+
+      const daysLeft = Math.max(
+        0,
+        Math.ceil((user.trialEndsAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+      );
+
+      await sendTrialExpiryEmail(user.email, daysLeft).catch((e) =>
+        console.error(`[cron] Failed to send trial expiry email to ${user.email}:`, e)
+      );
+      console.log(`[cron] Sent trial expiry email to ${user.email} (${daysLeft} day(s) left)`);
+    }
+  } catch (err) {
+    console.error("[cron] Trial expiry alert error:", err);
   }
 });
 

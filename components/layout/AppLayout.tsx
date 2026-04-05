@@ -115,7 +115,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
 
               {/* Panel — slides from left */}
               <motion.div
-                className="fixed inset-y-0 left-0 z-50 w-64 flex flex-col bg-white/95 dark:bg-[#09090b]/95 backdrop-blur-xl border-r border-themed lg:hidden"
+                className="fixed inset-y-0 left-0 z-50 w-60 flex flex-col bg-[var(--surface)] border-r border-themed lg:hidden"
                 initial={{ x: "-100%" }}
                 animate={{ x: 0 }}
                 exit={{ x: "-100%" }}

@@ -480,7 +480,7 @@ function DashboardView() {
       {/* Greeting Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-black dark:text-white">
+          <h1 className="text-2xl font-bold text-themed">
             Good afternoon, Jess
           </h1>
           <p className="mt-2 text-themed-muted">
@@ -508,7 +508,7 @@ function DashboardView() {
               transition={{ delay: i * 0.05 }}
             >
               <GlassCard className="flex items-center gap-5 p-5">
-                <div className={`rounded-xl p-3 bg-black/5 dark:bg-white/5 border border-themed ${stat.color}`}>
+                <div className={`rounded-xl p-3 surface-secondary border border-themed ${stat.color}`}>
                   <Icon className="h-6 w-6" />
                 </div>
                 <div>
@@ -582,7 +582,7 @@ function DashboardView() {
               { label: "Total Comments", value: formatNumber(DEMO_STATS.totalComments) },
               { label: "Unique Videos", value: formatNumber(DEMO_STATS.platformPostCount) },
             ].map((item) => (
-              <div key={item.label} className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-4 text-center">
+              <div key={item.label} className="rounded-xl surface-secondary border border-themed p-4 text-center">
                 <p className="text-2xl font-bold text-themed">{item.value}</p>
                 <p className="text-xs text-themed-dim mt-1">{item.label}</p>
               </div>
@@ -604,7 +604,7 @@ function DashboardView() {
             <Folders className="text-blue-500 dark:text-blue-400 h-5 w-5" />
             <h2 className="text-lg font-semibold text-themed">Views by Campaign</h2>
           </div>
-          <div className="flex items-center gap-1 rounded-lg bg-black/5 dark:bg-white/5 border border-themed p-1">
+          <div className="flex items-center gap-1 rounded-lg surface-secondary border border-themed p-1">
             {["7d", "30d", "90d"].map((range) => (
               <button
                 key={range}
@@ -649,7 +649,7 @@ function DashboardView() {
             {DEMO_RECENT_POSTS.map((post) => (
               <div key={post.id} className="flex items-center justify-between p-3 rounded-xl bg-black/[0.02] dark:bg-white/[0.02] border border-themed hover:bg-black/[0.04] dark:hover:bg-white/[0.04] transition-colors">
                 <div className="flex items-center gap-3">
-                  <div className="h-10 w-10 rounded-xl bg-black/5 dark:bg-white/5 border border-themed flex items-center justify-center">
+                  <div className="h-10 w-10 rounded-xl surface-secondary border border-themed flex items-center justify-center">
                     <VideoIcon className="h-4 w-4 text-themed-muted" />
                   </div>
                   <div className="min-w-0">
@@ -728,7 +728,7 @@ function CampaignsView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-black dark:text-white">Campaigns</h1>
+          <h1 className="text-2xl font-bold text-themed">Campaigns</h1>
           <p className="mt-2 text-themed-muted">Track your posts and manage your campaigns.</p>
         </div>
         <Button data-tutorial="new-campaign-btn" variant="primary">
@@ -757,7 +757,7 @@ function CampaignsView() {
             { label: "Instagram", value: igPosts, color: "text-blue-400", renderIcon: () => <Instagram className="w-4 h-4" /> },
             { label: "TikTok", value: ttPosts, color: "text-themed", renderIcon: () => <TikTokIcon className="w-4 h-4" /> },
           ] as const).map((stat) => (
-            <div key={stat.label} className="bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl p-4 flex items-center gap-3">
+            <div key={stat.label} className="surface-secondary border border-themed rounded-xl p-4 flex items-center gap-3">
               <div className={`shrink-0 ${stat.color}`}>
                 {stat.renderIcon()}
               </div>
@@ -773,14 +773,14 @@ function CampaignsView() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-themed-muted uppercase tracking-wider">Post Activity</h2>
           <div className="flex gap-2">
-            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {["All", "Instagram", "TikTok"].map((p) => (
                 <button key={p} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${p === "All" ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                   {p}
                 </button>
               ))}
             </div>
-            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {["7d", "30d", "90d"].map((r) => (
                 <button key={r} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${r === "30d" ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                   {r}
@@ -836,7 +836,7 @@ function CampaignsView() {
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {accounts.map((account) => (
-                        <div key={account.id} className="flex items-center gap-1.5 bg-black/5 dark:bg-white/5 border border-themed rounded-full px-2.5 py-1 text-xs text-themed-muted">
+                        <div key={account.id} className="flex items-center gap-1.5 surface-secondary border border-themed rounded-full px-2.5 py-1 text-xs text-themed-muted">
                           {account.platform === "instagram" ? (
                             <Instagram className="w-3 h-3 text-blue-400" />
                           ) : (
@@ -872,7 +872,7 @@ function CampaignDetailView() {
         <div className="flex items-center gap-4">
           <div className="w-4 h-12 rounded-full shrink-0" style={{ backgroundColor: accentColor }} />
           <div>
-            <h1 className="text-3xl font-bold text-black dark:text-white">{d.name}</h1>
+            <h1 className="text-2xl font-bold text-themed">{d.name}</h1>
             <p className="mt-1 text-themed-dim">{d.description}</p>
           </div>
         </div>
@@ -918,7 +918,7 @@ function CampaignDetailView() {
           return (
             <motion.div key={stat.label} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}>
               <GlassCard className="flex items-center gap-4 p-5">
-                <div className={`p-3 rounded-xl ${stat.bg} border border-black/5 dark:border-white/5`}>
+                <div className={`p-3 rounded-xl ${stat.bg} border border-themed`}>
                   <Icon className={`w-5 h-5 ${stat.color}`} />
                 </div>
                 <div>
@@ -936,14 +936,14 @@ function CampaignDetailView() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <h2 className="text-base font-semibold text-themed">Post Activity</h2>
           <div className="flex gap-2">
-            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {["All", "Instagram", "TikTok"].map((p) => (
                 <button key={p} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${p === "All" ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                   {p}
                 </button>
               ))}
             </div>
-            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {["7d", "30d", "90d"].map((r) => (
                 <button key={r} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${r === "30d" ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                   {r}
@@ -978,7 +978,7 @@ function CampaignDetailView() {
           {DEMO_RECENT_POSTS.map((post) => (
             <div key={post.id} className="flex items-center justify-between p-3 rounded-xl bg-black/[0.02] dark:bg-white/[0.02] border border-themed hover:bg-black/[0.04] dark:hover:bg-white/[0.04] transition-colors">
               <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-xl bg-black/5 dark:bg-white/5 border border-themed flex items-center justify-center">
+                <div className="h-10 w-10 rounded-xl surface-secondary border border-themed flex items-center justify-center">
                   <VideoIcon className="h-4 w-4 text-themed-muted" />
                 </div>
                 <div className="min-w-0">
@@ -1048,12 +1048,12 @@ function CampaignDetailView() {
             </div>
           </div>
           {/* Earnings breakdown */}
-          <div className="bg-black/[0.03] dark:bg-white/[0.03] border border-black/5 dark:border-white/5 rounded-xl p-4 space-y-3">
+          <div className="bg-black/[0.03] dark:bg-white/[0.03] border border-themed rounded-xl p-4 space-y-3">
             <h3 className="text-xs text-themed-dim uppercase tracking-wider mb-3">Earnings breakdown</h3>
             <div className="space-y-2">
               <div className="flex justify-between items-center text-sm">
                 <div className="flex items-center gap-2 text-themed-muted">
-                  <span className="text-xs px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/5 border border-themed font-medium">Base</span>
+                  <span className="text-xs px-2 py-0.5 rounded-md surface-secondary border border-themed font-medium">Base</span>
                   <span>6 videos x $45.00</span>
                 </div>
                 <span className="text-themed font-medium">$270.00</span>
@@ -1098,7 +1098,7 @@ function CampaignDetailView() {
           </div>
           <div className="space-y-2">
             {d.accounts.filter((a) => a.platform === "instagram").map((a) => (
-              <div key={a.id} className="p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5">
+              <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed">
                 <div className="flex items-center gap-2">
                   <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   <span className="text-sm text-themed-muted">@{a.username}</span>
@@ -1112,7 +1112,7 @@ function CampaignDetailView() {
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-3">
-              <div className="p-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed">
+              <div className="p-2 rounded-xl surface-secondary border border-themed">
                 <TikTokIcon className="w-5 h-5 text-themed" />
               </div>
               <h3 className="font-semibold text-themed">TikTok</h3>
@@ -1123,7 +1123,7 @@ function CampaignDetailView() {
           </div>
           <div className="space-y-2">
             {d.accounts.filter((a) => a.platform === "tiktok").map((a) => (
-              <div key={a.id} className="p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5">
+              <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed">
                 <div className="flex items-center gap-2">
                   <div className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                   <span className="text-sm text-themed-muted">@{a.username}</span>
@@ -1146,11 +1146,11 @@ function CreatePostView() {
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-black dark:text-white">Post Planner</h1>
+          <h1 className="text-2xl font-bold text-themed">Post Planner</h1>
           <p className="mt-2 text-themed-muted">Plan your content calendar and schedule videos across platforms.</p>
         </div>
         {/* Daily upload counter */}
-        <div className="shrink-0 flex items-center gap-4 bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-5 py-2">
+        <div className="shrink-0 flex items-center gap-4 surface-secondary border border-themed rounded-xl px-5 py-2">
           <span className="text-xs text-themed-muted whitespace-nowrap">Videos today</span>
           <div className="w-32 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
             <div className="h-full rounded-full bg-blue-500 transition-all duration-300" style={{ width: "20%" }} />
@@ -1164,7 +1164,7 @@ function CreatePostView() {
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-sm font-semibold text-themed-muted uppercase tracking-wider">Post Activity</h2>
           <div className="flex gap-2">
-            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {["7d", "30d", "90d"].map((r) => (
                 <button key={r} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${r === "30d" ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                   {r}
@@ -1227,7 +1227,7 @@ function CreatePostView() {
             <label className="text-sm font-semibold text-themed block mb-2 flex items-center gap-2">
               Caption
             </label>
-            <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-3 text-sm text-themed min-h-[100px]">
+            <div className="surface-secondary border border-themed rounded-xl p-3 text-sm text-themed min-h-[100px]">
               5 study hacks that changed my GPA forever! Which one are you trying first? 🔥
             </div>
             <div className="flex items-center justify-between mt-2">
@@ -1240,7 +1240,7 @@ function CreatePostView() {
               <Hash className="w-4 h-4 text-blue-500" />
               Hashtags
             </label>
-            <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-3 text-sm text-themed-muted">
+            <div className="surface-secondary border border-themed rounded-xl p-3 text-sm text-themed-muted">
               #study #college #productivity #studytips #gpa
             </div>
             <span className="text-xs text-themed-dim mt-2 block">5 / 5 hashtags</span>
@@ -1253,7 +1253,7 @@ function CreatePostView() {
           <div data-tutorial="post-accounts">
             <GlassCard className="p-5">
               <label className="text-sm font-semibold text-themed block mb-3">Campaign</label>
-              <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-3 flex items-center justify-between cursor-pointer">
+              <div className="surface-secondary border border-themed rounded-xl p-3 flex items-center justify-between cursor-pointer">
                 <div className="flex items-center gap-2">
                   <div className="w-3 h-3 rounded-full" style={{ backgroundColor: "#6366f1" }} />
                   <span className="text-sm text-themed">Study Content</span>
@@ -1287,7 +1287,7 @@ function CreatePostView() {
           <div data-tutorial="post-schedule">
             <GlassCard className="p-5">
               <label className="text-sm font-semibold text-themed block mb-3">Schedule</label>
-              <div className="flex items-center gap-3 p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-themed">
+              <div className="flex items-center gap-3 p-3 rounded-xl surface-secondary border border-themed">
                 <Clock className="h-4 w-4 text-blue-500" />
                 <span className="text-sm text-themed">April 5, 2026 at 2:00 PM</span>
               </div>
@@ -1329,7 +1329,7 @@ function FinancesView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-black dark:text-white">Finances</h1>
+          <h1 className="text-2xl font-bold text-themed">Finances</h1>
           <p className="mt-2 text-themed-muted">Track your earnings across campaigns.</p>
         </div>
         <div className="flex items-center gap-2">
@@ -1355,7 +1355,7 @@ function FinancesView() {
           >
             <GlassCard className="p-5">
               <div className="flex items-center gap-3 mb-3">
-                <div className={`p-2 rounded-xl bg-black/5 dark:bg-white/5 ${stat.color}`}>
+                <div className={`p-2 rounded-xl surface-secondary ${stat.color}`}>
                   <stat.icon className="w-4 h-4" />
                 </div>
                 <span className="text-xs text-themed-dim">{stat.label}</span>
@@ -1604,7 +1604,7 @@ export default function OnboardingPage() {
 
   if (status === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[#09090b]">
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
         <div className="text-center">
           <Spinner size="lg" />
           <p className="mt-4 text-themed-muted text-sm animate-pulse">
@@ -1620,7 +1620,7 @@ export default function OnboardingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-[#09090b] flex">
+    <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex">
       {/* Demo sidebar */}
       <DemoSidebar currentPhase={currentPhase} />
 

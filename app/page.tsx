@@ -537,7 +537,7 @@ function HeroCTA() {
         ref={btnRef}
         href="/register"
         onMouseMove={handleMouseMove}
-        className="group mt-10 relative inline-block px-10 py-5 text-lg font-bold text-white bg-gray-900 rounded-xl overflow-hidden transition-shadow hover:shadow-lg hover:shadow-gray-900/20"
+        className="group mt-7 relative inline-block px-8 py-4 text-base font-bold text-white bg-gray-900 rounded-xl overflow-hidden transition-shadow hover:shadow-lg hover:shadow-gray-900/20"
       >
         {/* Radial glow that follows cursor */}
         <span
@@ -867,7 +867,7 @@ export default function LandingPage() {
       {/* ── SECTION 2: Hero (Interactive) ─────────────────────────── */}
       <section
         ref={heroRef}
-        className="relative pt-36 pb-10 px-6 overflow-hidden"
+        className="relative pt-24 pb-10 px-6"
         onMouseMove={handleHeroMouseMove}
         onMouseLeave={handleHeroMouseLeave}
       >
@@ -880,7 +880,7 @@ export default function LandingPage() {
             initial={{ opacity: 0, y: 20, filter: "blur(8px)" }}
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             transition={{ duration: 0.6, delay: 0.1 }}
-            className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-5 py-2 rounded-full text-base text-gray-600 mb-8"
+            className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-4 py-1.5 rounded-full text-sm text-gray-600 mb-5"
           >
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             Now scheduling to Instagram &amp; TikTok
@@ -888,7 +888,7 @@ export default function LandingPage() {
 
           {/* Headline — staggered word reveal, 2 lines via natural wrap */}
           <motion.h1
-            className="text-5xl md:text-7xl font-extrabold tracking-tight max-w-4xl leading-[1.08] text-gray-900"
+            className="text-4xl md:text-6xl font-extrabold tracking-tight max-w-4xl leading-[1.08] text-gray-900"
           >
             {["Automate", "your", "UGC", "content", "workflow."].map((word, i) => (
               <motion.span
@@ -908,7 +908,7 @@ export default function LandingPage() {
             initial={{ opacity: 0, y: 20, filter: "blur(6px)" }}
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             transition={{ duration: 0.6, delay: 0.5 }}
-            className="mt-6 text-base md:text-lg text-gray-500 max-w-2xl leading-relaxed"
+            className="mt-4 text-sm md:text-base text-gray-500 max-w-2xl leading-relaxed"
           >
             Schedule videos to Instagram and TikTok across all your accounts. Upload once, set your
             time, and let RippleUGC handle the rest — even while you sleep.

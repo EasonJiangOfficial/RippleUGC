@@ -752,7 +752,14 @@ export function PlannerSlideout({
       setUploadProgress(100);
       submittedRef.current = true;
       clearDraft();
-      toast.success("Post scheduled successfully!");
+      const SCHEDULE_MESSAGES = [
+        "Locked in. Your post is ready to go live.",
+        "Scheduled! One less thing to worry about.",
+        "All set \u2014 RippleUGC will handle the rest.",
+        "Done! Your content is queued up.",
+        "Posted to the calendar. You\u2019re on a roll.",
+      ];
+      toast.success(SCHEDULE_MESSAGES[Math.floor(Math.random() * SCHEDULE_MESSAGES.length)]);
       onPostCreated();
     } catch (err: unknown) {
       const message =
@@ -870,7 +877,7 @@ export function PlannerSlideout({
 
         {/* Video replace panel */}
         {showReplace && canEdit && (
-          <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-4 space-y-3">
+          <div className="rounded-xl surface-secondary border border-themed p-4 space-y-3">
             <div className="flex gap-2">
               <button
                 onClick={() => setReplaceMode("upload")}
@@ -911,7 +918,7 @@ export function PlannerSlideout({
                   value={replaceDriveUrl}
                   onChange={(e) => setReplaceDriveUrl(e.target.value)}
                   placeholder="https://drive.google.com/..."
-                  className="flex-1 px-3 py-2 rounded-lg bg-black/5 dark:bg-white/5 border border-themed text-themed text-xs"
+                  className="flex-1 px-3 py-2 rounded-lg surface-secondary border border-themed text-themed text-xs"
                   disabled={isReplacing}
                 />
                 <Button size="sm" onClick={handleReplaceDrive} isLoading={isReplacing} disabled={!replaceDriveUrl.trim()}>
@@ -930,17 +937,17 @@ export function PlannerSlideout({
         {/* Metrics cards (only when there's data) */}
         {existingPost.totalViews > 0 && (
           <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-3 text-center">
+            <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
               <Eye className="w-4 h-4 mx-auto mb-1 text-blue-500" />
               <p className="text-lg font-bold text-themed">{fmtNumber(existingPost.totalViews)}</p>
               <p className="text-[10px] text-themed-dim">Views</p>
             </div>
-            <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-3 text-center">
+            <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
               <Heart className="w-4 h-4 mx-auto mb-1 text-pink-500" />
               <p className="text-lg font-bold text-themed">{fmtNumber(totalLikes)}</p>
               <p className="text-[10px] text-themed-dim">Likes</p>
             </div>
-            <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-3 text-center">
+            <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
               <MessageCircle className="w-4 h-4 mx-auto mb-1 text-blue-400" />
               <p className="text-lg font-bold text-themed">{fmtNumber(totalComments)}</p>
               <p className="text-[10px] text-themed-dim">Comments</p>
@@ -995,7 +1002,7 @@ export function PlannerSlideout({
                 value={editCaption}
                 onChange={(e) => setEditCaption(e.target.value)}
                 rows={3}
-                className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+                className="w-full surface-secondary border border-themed rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
                 placeholder="Write your caption..."
               />
               <div>
@@ -1004,7 +1011,7 @@ export function PlannerSlideout({
                   type="text"
                   value={editHashtags}
                   onChange={(e) => setEditHashtags(e.target.value)}
-                  className="w-full bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-4 py-2.5 text-sm text-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className="w-full surface-secondary border border-themed rounded-xl px-4 py-2.5 text-sm text-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                   placeholder="#hashtags #here"
                 />
               </div>
@@ -1018,14 +1025,14 @@ export function PlannerSlideout({
                 </button>
                 <button
                   onClick={() => setIsEditingCaption(false)}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed transition-colors"
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
                 >
                   Cancel
                 </button>
               </div>
             </div>
           ) : (
-            <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
+            <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
               {existingPost.description || "No caption"}
             </div>
           )}
@@ -1037,7 +1044,7 @@ export function PlannerSlideout({
             <label className="block text-xs font-medium text-themed-dim mb-1.5">
               Script
             </label>
-            <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
+            <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-themed whitespace-pre-wrap">
               {existingPost.script}
             </div>
           </div>
@@ -1049,7 +1056,7 @@ export function PlannerSlideout({
             <label className="block text-xs font-medium text-themed-dim mb-1.5">
               Hashtags
             </label>
-            <div className="bg-black/5 dark:bg-white/5 border border-themed rounded-xl p-4 text-sm text-blue-500">
+            <div className="surface-secondary border border-themed rounded-xl p-4 text-sm text-blue-500">
               {existingPost.hashtags}
             </div>
           </div>
@@ -1124,7 +1131,7 @@ export function PlannerSlideout({
                     className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
                       editAccountIds.has(a.id)
                         ? "bg-blue-600/10 border-blue-500/30"
-                        : "bg-black/5 dark:bg-white/5 border-themed"
+                        : "surface-secondary border-themed"
                     }`}
                   >
                     <input
@@ -1158,7 +1165,7 @@ export function PlannerSlideout({
                   </button>
                   <button
                     onClick={() => setIsEditingAccounts(false)}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 border border-themed transition-colors"
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
                   >
                     Cancel
                   </button>
@@ -1169,7 +1176,7 @@ export function PlannerSlideout({
                 {existingPost.targets.map((t) => (
                   <div
                     key={t.id}
-                    className="flex items-center gap-3 p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-themed"
+                    className="flex items-center gap-3 p-3 rounded-xl surface-secondary border border-themed"
                   >
                     <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
                       {t.connectedAccount.platform.toLowerCase() === "instagram" ? (
@@ -1298,7 +1305,7 @@ export function PlannerSlideout({
                     className={`flex items-center gap-3 p-3 rounded-xl border transition-all text-left ${
                       selectedCampaignId === c.id
                         ? "bg-blue-600/20 border-blue-600/40"
-                        : "bg-black/5 dark:bg-white/5 border-themed hover:bg-black/10 dark:hover:bg-white/10"
+                        : "surface-secondary border-themed hover:bg-black/10 dark:hover:bg-white/10"
                     }`}
                   >
                     <span
@@ -1431,7 +1438,7 @@ export function PlannerSlideout({
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "file"
                   ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
-                  : "bg-black/5 dark:bg-white/5 border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+                  : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
               }`}
             >
               <UploadCloud className="w-4 h-4" />
@@ -1443,7 +1450,7 @@ export function PlannerSlideout({
               className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
                 uploadMode === "drive"
                   ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
-                  : "bg-black/5 dark:bg-white/5 border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+                  : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
               }`}
             >
               <Link className="w-4 h-4" />
@@ -1603,7 +1610,7 @@ export function PlannerSlideout({
                   className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
                     selectedAccounts.has(acc.id)
                       ? "bg-blue-600/20 border-blue-600/40"
-                      : "bg-black/5 dark:bg-white/5 border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-white/10"
+                      : "surface-secondary border-themed hover:border-black/20 dark:hover:border-white/20 hover:bg-black/10 dark:hover:bg-white/10"
                   }`}
                 >
                   <input
@@ -1637,7 +1644,7 @@ export function PlannerSlideout({
         </div>
 
         {/* Feedback toggle */}
-        <div className="rounded-xl border border-themed bg-black/5 dark:bg-white/5 p-4">
+        <div className="rounded-xl border border-themed surface-secondary p-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-lg bg-blue-600/10 flex items-center justify-center">

@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import Link from "next/link";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Badge } from "@/components/ui/Badge";
-import { motion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   Zap,
   Eye,
@@ -20,7 +20,10 @@ import {
   Instagram,
   Sparkles,
   Play,
+  X,
+  Monitor,
 } from "lucide-react";
+import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -64,13 +67,15 @@ interface EngagementData {
   sessions: EngagementSession[];
 }
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
+interface ConnectedAccount {
+  id: string;
+  platform: "INSTAGRAM" | "TIKTOK";
+  username: string;
+  autoWarmup: boolean;
+  browserCookies: boolean; // true if cookies are linked
+}
 
-const TikTokIcon = ({ className }: { className?: string }) => (
-  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
-    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
-  </svg>
-);
+// ─── Helpers ────────────────────────────────────────────────────────────────
 
 function formatDuration(ms: number): string {
   if (ms <= 0) return "--";
@@ -116,6 +121,16 @@ export default function EngagementPage() {
   const [isPro, setIsPro] = useState(false);
   const [planLoading, setPlanLoading] = useState(true);
 
+  // Start warmup modal
+  const [showStartModal, setShowStartModal] = useState(false);
+  const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
+  const [startingAccount, setStartingAccount] = useState<string | null>(null);
+
+  // Live viewer
+  const [liveSessionId, setLiveSessionId] = useState<string | null>(null);
+  const [liveScreenshot, setLiveScreenshot] = useState<string | null>(null);
+  const liveSourceRef = useRef<EventSource | null>(null);
+
   useEffect(() => {
     fetch("/api/user/plan")
       .then((r) => (r.ok ? r.json() : null))
@@ -126,7 +141,7 @@ export default function EngagementPage() {
       .finally(() => setPlanLoading(false));
   }, []);
 
-  useEffect(() => {
+  const loadSessions = useCallback(() => {
     fetch("/api/engagement/sessions")
       .then((res) => {
         if (!res.ok) throw new Error("Failed to load engagement data");
@@ -138,6 +153,91 @@ export default function EngagementPage() {
       })
       .finally(() => setIsLoading(false));
   }, []);
+
+  useEffect(() => { loadSessions(); }, [loadSessions]);
+
+  // Fetch accounts when start modal opens
+  useEffect(() => {
+    if (!showStartModal) return;
+    fetch("/api/accounts")
+      .then((r) => r.ok ? r.json() : [])
+      .then((accs: Array<{ id: string; platform: string; username: string; autoWarmup: boolean; browserCookies: unknown }>) => {
+        setAccounts(
+          accs
+            .filter((a) => a.platform === "INSTAGRAM" || a.platform === "TIKTOK")
+            .map((a) => ({
+              id: a.id,
+              platform: a.platform as "INSTAGRAM" | "TIKTOK",
+              username: a.username,
+              autoWarmup: a.autoWarmup,
+              browserCookies: !!a.browserCookies,
+            }))
+        );
+      })
+      .catch(() => toast.error("Failed to load accounts"));
+  }, [showStartModal]);
+
+  async function handleStartWarmup(accountId: string, record: boolean) {
+    setStartingAccount(accountId);
+    try {
+      const res = await fetch("/api/engagement/warmup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId, record }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Failed to start warmup");
+
+      toast.success("Warmup session started");
+      setShowStartModal(false);
+      loadSessions();
+
+      // Open live viewer
+      if (data.sessionId) {
+        openLiveViewer(data.sessionId);
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to start warmup");
+    } finally {
+      setStartingAccount(null);
+    }
+  }
+
+  function openLiveViewer(sessionId: string) {
+    // Close any existing connection
+    liveSourceRef.current?.close();
+
+    setLiveSessionId(sessionId);
+    setLiveScreenshot(null);
+
+    const es = new EventSource(`/api/engagement/warmup/${sessionId}/live`);
+    liveSourceRef.current = es;
+
+    es.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.screenshot) {
+          setLiveScreenshot(`data:image/jpeg;base64,${data.screenshot}`);
+        }
+        if (data.status === "COMPLETED" || data.status === "FAILED") {
+          es.close();
+          loadSessions();
+        }
+      } catch { /* ignore parse errors */ }
+    };
+
+    es.onerror = () => {
+      es.close();
+      setLiveSessionId(null);
+    };
+  }
+
+  function closeLiveViewer() {
+    liveSourceRef.current?.close();
+    setLiveSessionId(null);
+    setLiveScreenshot(null);
+    loadSessions();
+  }
 
   if (isLoading || planLoading) {
     return (
@@ -184,35 +284,47 @@ export default function EngagementPage() {
 
   const pageContent = (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div>
-        <h1 className="text-3xl font-bold text-black dark:text-white">
-          Engagement
-        </h1>
-        <p className="mt-2 text-themed-muted">
-          Warmup bot session history and analytics
-        </p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-themed">
+            Engagement
+          </h1>
+          <p className="mt-1 text-sm text-themed-muted">
+            Warmup bot session history and analytics
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowStartModal(true)}
+          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-500 transition-colors"
+        >
+          <Play className="w-4 h-4" />
+          Start Warmup
+        </button>
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {statCards.map((stat, i) => (
-          <motion.div
-            key={stat.label}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: i * 0.08 }}
-          >
-            <GlassCard className="p-5">
-              <div className="flex items-center gap-3 mb-3">
-                <div className={`p-2 rounded-xl bg-black/5 dark:bg-white/5 ${stat.color}`}>
-                  <stat.icon className="w-4 h-4" />
+      <div className="surface-card p-0 overflow-hidden">
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
+          {statCards.map((stat, i) => {
+            const Icon = stat.icon;
+            return (
+              <motion.div
+                key={stat.label}
+                className="flex items-center gap-3 p-4"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: i * 0.04 }}
+              >
+                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
+                <div className="min-w-0">
+                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
+                  <p className="text-lg font-semibold text-themed tabular-nums">{stat.value}</p>
                 </div>
-                <span className="text-xs text-themed-dim">{stat.label}</span>
-              </div>
-              <p className="text-2xl font-bold text-themed">{stat.value}</p>
-            </GlassCard>
-          </motion.div>
-        ))}
+              </motion.div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Session History */}
@@ -262,7 +374,7 @@ export default function EngagementPage() {
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         {s.platform === "INSTAGRAM" ? (
-                          <Instagram className="w-4 h-4 text-blue-500" />
+                          <Instagram className="w-4 h-4 text-[var(--color-instagram)]" />
                         ) : (
                           <TikTokIcon className="w-4 h-4 text-themed" />
                         )}
@@ -348,6 +460,92 @@ export default function EngagementPage() {
     </div>
   );
 
+  const startModal = showStartModal && (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => setShowStartModal(false)}>
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95 }}
+        animate={{ opacity: 1, scale: 1 }}
+        className="surface-card w-full max-w-md mx-4 p-6 rounded-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-lg font-semibold text-themed">Start Warmup Session</h2>
+          <button type="button" onClick={() => setShowStartModal(false)} className="p-1 text-themed-muted hover:text-themed">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        {accounts.length === 0 ? (
+          <p className="text-sm text-themed-muted py-4">No accounts with cookies linked. Link cookies on the Accounts page first.</p>
+        ) : (
+          <div className="space-y-2">
+            {accounts.map((acc) => (
+              <button
+                key={acc.id}
+                type="button"
+                disabled={!acc.browserCookies || startingAccount === acc.id}
+                onClick={() => handleStartWarmup(acc.id, true)}
+                className="w-full flex items-center justify-between p-3 rounded-xl border border-themed hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <div className="flex items-center gap-3">
+                  {acc.platform === "INSTAGRAM" ? (
+                    <Instagram className="w-5 h-5 text-[var(--color-instagram)]" />
+                  ) : (
+                    <TikTokIcon className="w-5 h-5 text-themed" />
+                  )}
+                  <div className="text-left">
+                    <p className="text-sm font-medium text-themed">@{acc.username}</p>
+                    {!acc.browserCookies && (
+                      <p className="text-xs text-red-400">No cookies linked</p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {startingAccount === acc.id ? (
+                    <Spinner size="sm" />
+                  ) : (
+                    <Play className="w-4 h-4 text-themed-muted" />
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </motion.div>
+    </div>
+  );
+
+  const liveViewer = liveSessionId && (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm" onClick={closeLiveViewer}>
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95 }}
+        animate={{ opacity: 1, scale: 1 }}
+        className="relative w-full max-w-sm mx-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+            <span className="text-sm font-medium text-white">Live Warmup</span>
+          </div>
+          <button type="button" onClick={closeLiveViewer} className="p-1 text-white/60 hover:text-white">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="rounded-2xl overflow-hidden bg-black aspect-[9/16] flex items-center justify-center">
+          {liveScreenshot ? (
+            <img src={liveScreenshot} alt="Live warmup view" className="w-full h-full object-contain" />
+          ) : (
+            <div className="text-center">
+              <Monitor className="w-8 h-8 text-white/30 mx-auto mb-2" />
+              <p className="text-sm text-white/40">Waiting for feed...</p>
+              <Spinner size="sm" className="mt-3" />
+            </div>
+          )}
+        </div>
+      </motion.div>
+    </div>
+  );
+
   if (!isPro) {
     return (
       <div className="relative">
@@ -378,5 +576,11 @@ export default function EngagementPage() {
     );
   }
 
-  return pageContent;
+  return (
+    <>
+      {pageContent}
+      {startModal}
+      {liveViewer}
+    </>
+  );
 }

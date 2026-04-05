@@ -239,7 +239,7 @@ export default function PostedVideoDetailPage() {
                 initial={{ opacity: 0, x: -10 }}
                 animate={{ opacity: 1, x: 0 }}
               >
-                <div className="flex items-center gap-4 p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-black/8 dark:border-white/8">
+                <div className="flex items-center gap-4 p-4 rounded-xl surface-secondary border border-themed">
                   {/* Platform icon + username */}
                   <div className="flex items-center gap-2.5 min-w-[160px]">
                     <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${
@@ -313,7 +313,7 @@ export default function PostedVideoDetailPage() {
           <h3 className="text-sm font-semibold text-themed mb-4">Captions by Platform</h3>
           <div className="space-y-3">
             {video.posts.map((post) => (
-              <div key={post.id} className="p-3 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
+              <div key={post.id} className="p-3 rounded-lg surface-secondary border border-themed">
                 <div className="flex items-center gap-2 mb-2">
                   <PlatformIcon
                     platform={post.platform}

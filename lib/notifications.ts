@@ -98,6 +98,40 @@ export async function sendTokenExpiryEmail(
   });
 }
 
+export async function sendTrialExpiryEmail(
+  to: string,
+  daysLeft: number
+): Promise<void> {
+  const url = `${process.env.NEXTAUTH_URL}/pricing`;
+
+  const isExpired = daysLeft <= 0;
+  const subject = isExpired
+    ? "Your RippleUGC free trial has ended"
+    : `Your RippleUGC free trial expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`;
+
+  const headline = isExpired
+    ? "Your free trial has ended"
+    : `Your free trial expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`;
+
+  const body = isExpired
+    ? "Your 7-day free trial has ended. Upgrade to Pro to keep scheduling and publishing posts."
+    : "Your free trial is ending soon. Upgrade to Pro to keep full access to scheduling, campaigns, and publishing.";
+
+  await getResend().emails.send({
+    from: fromAddress,
+    to,
+    subject,
+    html: `
+      <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
+        <h2 style="margin:0 0 8px;font-size:24px;">${headline}</h2>
+        <p style="color:#a1a1aa;margin:0 0 24px;">${body}</p>
+        <a href="${url}" style="display:inline-block;padding:12px 24px;background:#7c3aed;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Upgrade to Pro</a>
+        <p style="color:#52525b;font-size:13px;margin-top:24px;">You're receiving this because your RippleUGC trial is ending soon.</p>
+      </div>
+    `,
+  });
+}
+
 export async function sendFailureEmail(
   to: string,
   scheduledPostId: string

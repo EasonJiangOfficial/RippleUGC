@@ -1,59 +1,96 @@
 # RippleUGC Design System
 
 ## Visual Style
-Liquid glass / frosted-glass aesthetic. Translucent panels with backdrop blur, animated blue blob gradients on the body, soft blue accents. Premium and minimal feel.
+Clean, professional, content-first. Solid surface cards for content areas, glass effects reserved for overlays and navigation. Minimal decoration — the content is the visual interest.
 
 ## Dark Mode
 Class-based (`darkMode: "class"`). Default: light. Toggle via ThemeProvider. All theming through CSS custom properties.
 
+## Surface System
+
+The app uses a **surface hierarchy** instead of glass-everywhere:
+
+| Surface | Light | Dark | Use |
+|---|---|---|---|
+| --background | #f7f7f8 | #09090b | Page background |
+| --surface | #ffffff | rgba(255,255,255,0.06) | Primary cards, sidebars |
+| --surface-secondary | #f0f0f2 | rgba(255,255,255,0.03) | Nested elements, stat cells |
+| --surface-hover | #eaeaed | rgba(255,255,255,0.10) | Hover states |
+
+**Rule**: Use `.surface-card` for content cards (default). Use `.glass-panel` only for sidebar, modals, and overlays.
+
 ## Colors
 
-### Light Mode
-| Token | Value |
-|---|---|
-| --background | #f5f5f7 |
-| --foreground | #1a1a1a |
-| --blob-primary | #3b82f6 (blue-500) |
-| --blob-secondary | #2563eb (blue-600) |
-| --blob-accent | #0ea5e9 (sky-500) |
-| --glass-bg | rgba(255,255,255,0.7) |
-| --glass-border | rgba(0,0,0,0.08) |
-| --glass-text | rgba(0,0,0,0.85) |
-| --glass-text-muted | rgba(0,0,0,0.5) |
-| --glass-text-dim | rgba(0,0,0,0.35) |
+### Text (CSS custom properties)
+| Token | Light | Dark |
+|---|---|---|
+| --glass-text | #111111 | #f4f4f5 |
+| --glass-text-muted | #6b7280 | #a1a1aa |
+| --glass-text-dim | #9ca3af | #71717a |
 
-### Dark Mode
-| Token | Value |
-|---|---|
-| --background | #09090b |
-| --foreground | #fafafa |
-| --blob-primary | #1e3a8a (blue-900) |
-| --blob-secondary | #1d4ed8 (blue-700) |
-| --blob-accent | #0ea5e9 (sky-500) |
-| --glass-bg | rgba(255,255,255,0.05) |
-| --glass-border | rgba(255,255,255,0.1) |
-| --glass-text | rgba(255,255,255,0.9) |
-| --glass-text-muted | rgba(255,255,255,0.5) |
-| --glass-text-dim | rgba(255,255,255,0.4) |
+### Semantic Colors
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| --color-primary | #2563eb | #3b82f6 | Primary buttons, active states |
+| --color-success | #059669 | #10b981 | Success indicators |
+| --color-warning | #d97706 | #f59e0b | Warnings, earnings |
+| --color-danger | #dc2626 | #ef4444 | Errors, destructive actions |
+
+### Platform Colors
+| Token | Value | Use |
+|---|---|---|
+| --color-instagram | #E1306C | Instagram icons, chart lines, badges |
+| --color-tiktok | #010101 (light) / #ffffff (dark) | TikTok icons, text |
+| --color-tiktok-accent | #00f2ea | TikTok chart lines, progress bars |
 
 ### Accent Colors (Tailwind)
 | Use | Color |
 |---|---|
-| Primary actions | blue-600 / blue-500 gradient |
-| Success | emerald-500/20 bg, emerald-600 text |
-| Warning | amber-500/20 bg, amber-600 text |
-| Error/Danger | red-500/20 bg, red-600 text |
-| Instagram | blue-400 / pink-500 |
-| TikTok | current text color |
+| Primary actions | blue-600 (light) / blue-500 (dark) |
+| Success | emerald-500/600 |
+| Warning | amber-500/600 |
+| Error/Danger | red-500/600 |
+| Instagram | var(--color-instagram) |
+| TikTok | var(--color-tiktok) |
 
 ## Typography
-- **Font:** Inter (via next/font/google)
-- **Tailwind font-sans:** ['var(--font-inter)', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif']
-- **Antialiased** on body
 
-## Glass Effects
+### Font Families
+| Family | Font | CSS Variable | Tailwind | Use |
+|---|---|---|---|---|
+| sans | Inter | --font-inter | `font-sans` (default) | All body text, UI, labels |
+| display | Libre Caslon Display | --font-display | `font-display` | Emphasis words in headlines |
 
-### .glass-panel (cards/surfaces)
+Both loaded via `next/font/google` in `app/layout.tsx`. Body is antialiased.
+
+### Display Font Usage
+Key words in headlines use `font-display italic text-blue-600` to create visual emphasis. Applied sparingly — one word per heading maximum:
+- Hero: "*Automate* your UGC content workflow."
+- Section headings: "publish *everywhere*", "track *every* dollar", "*command center*", etc.
+- Dashboard greeting: "Good morning, *Eason*"
+
+### Heading Scale
+| Context | Size | Weight |
+|---|---|---|
+| Landing hero h1 | text-5xl md:text-7xl | font-extrabold |
+| Landing section h2 | text-4xl md:text-6xl | font-bold |
+| App page title | text-2xl | font-bold |
+| Section heading | text-sm | font-semibold |
+| Card title | text-base | font-semibold |
+| Stat label | text-xs | normal |
+| Stat value | text-lg | font-semibold |
+| Landing subheadline | text-base md:text-lg | normal |
+
+## Card Variants
+
+### .surface-card (default for content)
+```css
+background: var(--surface);
+border: 1px solid var(--glass-border);
+border-radius: 0.875rem;
+```
+
+### .glass-panel (sidebar, modals, overlays only)
 ```css
 background: var(--glass-bg);
 backdrop-filter: blur(24px);
@@ -62,36 +99,34 @@ box-shadow: inset 0 1px 1px var(--glass-highlight);
 border-radius: 1rem;
 ```
 
-### .glass-input
+### .surface-secondary (nested elements)
 ```css
-background: var(--input-bg);
-border: 1px solid var(--input-border);
-backdrop-filter: blur(12px);
+background: var(--surface-secondary);
 border-radius: 0.75rem;
 ```
 
-### .glass-button (secondary)
-```css
-backdrop-filter: blur;
-background: var(--glass-bg);
-border: 1px solid var(--glass-border);
-border-radius: 0.75rem;
+## GlassCard Component
+```tsx
+<GlassCard>                    // surface-card (default)
+<GlassCard variant="glass">   // glass-panel (for modals)
 ```
 
 ## Border Radius
 | Context | Value |
 |---|---|
-| Cards/panels | rounded-2xl (16px) |
+| Content cards | rounded-[14px] (0.875rem) |
+| Glass panels | rounded-2xl (16px) |
 | Buttons/inputs | rounded-xl (12px) |
+| Nested elements | rounded-lg (8px) |
 | Badges | rounded-full |
 
 ## Button Variants
 | Variant | Style |
 |---|---|
-| primary | blue-700→blue-500 gradient, white text, backdrop-blur-xl |
-| secondary | glass-bg, themed text, glass border |
+| primary | var(--color-primary), white text |
+| secondary | surface bg, themed text, border |
 | ghost | transparent, themed-muted text, hover bg |
-| danger | red-500/20 bg, red text, red border |
+| danger | red bg, white text |
 
 ### Button Sizes
 | Size | Classes |
@@ -104,11 +139,11 @@ border-radius: 0.75rem;
 ## Badge Variants
 | Variant | Style |
 |---|---|
-| default | bg-black/5 dark:bg-white/10, themed text |
-| success | emerald-500/20 bg, emerald text |
-| warning | amber-500/20 bg, amber text |
-| error | red-500/20 bg, red text |
-| glass | bg-black/5 dark:bg-white/5, backdrop-blur |
+| default | surface-secondary, themed text |
+| success | emerald bg, emerald text |
+| warning | amber bg, amber text |
+| error | red bg, red text |
+| glass | surface-secondary, backdrop-blur |
 
 ## Themed Utility Classes
 | Class | Effect |
@@ -118,41 +153,118 @@ border-radius: 0.75rem;
 | .text-themed-dim | var(--glass-text-dim) |
 | .bg-themed-hover | var(--glass-hover) on hover |
 | .border-themed | var(--glass-border) |
+| .text-instagram | var(--color-instagram) |
+| .text-tiktok | var(--color-tiktok) |
 
 ## Animations
-| Name | Duration | Use |
-|---|---|---|
-| animate-blob | 10s infinite | Background blobs |
-| animate-slow-spin | 20s linear infinite | Decorative rotation |
-| animate-scroll | 30s linear infinite | Logo marquee |
 
-### Framer Motion Patterns
-- **Card mount:** opacity 0→1, y 20→0, duration 0.5s, easeOut
-- **Modal mount:** opacity 0→1, scale 0.95→1, y 20→0, spring bounce 0.3
-- **Page transitions:** fadeUp (y 30→0), stagger 0.12s between children
-- **Button press:** active:scale-95
+### Spring Physics (Framer Motion)
+All interactive animations use spring physics instead of fixed-duration easing.
+
+| Spring Config | Stiffness | Damping | Mass | Use |
+|---|---|---|---|---|
+| Snappy | 400 | 25-30 | — | Toast entry, modal entry, sidebar pill |
+| Default | 150 | 20 | 0.5 | Hero 3D tilt, card hover |
+| Gentle | 100 | 20 | 0.5 | AnimatedNumber counting |
+| Slow | 50 | 30 | 1 | Hero dot grid tracking |
+
+### Entry Animations
+| Name | Properties | Use |
+|---|---|---|
+| Card mount | opacity 0→1, y 12→0, 0.35s easeOut | Card entry |
+| Stat strip | opacity 0→1, stagger 0.04s | Stat cells |
+| Hero text | opacity 0→1, y 40→0, blur 8px→0, stagger 0.08s per word | Landing headline |
+| Modal | opacity 0→1, scale 0.95→1, spring (400/30) | Modal entry |
+| Toast | opacity 0→1, y -20→0, scale 0.95→1, spring (400/25) | Toast notifications |
+
+### Interactive Animations
+| Name | Effect | Use |
+|---|---|---|
+| Card press | whileTap scale 0.985 | Any GlassCard with onClick |
+| Quick action hover | whileHover y -2, spring (400/25) | Dashboard quick actions |
+| Sidebar pill | layoutId slide, spring (350/30) | Active nav indicator |
+| Refresh spin | rotate 360, linear, infinite while loading | Refresh button |
+| Platform bars | width 0%→N%, spring (120/20) | Dashboard view bars |
+| Hero 3D tilt | rotateX/Y ±4deg tracking mouse, spring | Landing hero image |
+| CTA glow | radial-gradient follows cursor | Landing CTA button |
+| Dot grid parallax | x/y ±12px tracking mouse, slow spring | Landing hero background |
+| Nav scroll | transparent → blur+border+shadow on scroll | Landing nav |
+
+### Reduced Motion
+All spring animations are handled by Framer Motion which respects `prefers-reduced-motion` automatically. CSS animations are explicitly disabled:
+```css
+@media (prefers-reduced-motion: reduce) {
+  .animate-scroll, .animate-blob { animation: none !important; }
+}
+```
 
 ## Shadows
 | Use | Value |
 |---|---|
 | Glass highlight | inset 0 1px 1px var(--glass-highlight) |
-| Primary button (light) | 0 4px 14px rgba(29,78,216,0.35) |
+| Primary button (light) | 0 1px 3px rgba(0,0,0,0.12) |
+| Hero image | shadow-2xl shadow-gray-400/30 |
+| Hero reflection | blur-3xl gradient glow below image |
 | Modal | shadow-2xl |
-| Input focus | 0 0 0 1px var(--input-focus-border) |
+| Input focus | ring via var(--input-focus-border) |
 
 ## Icons
-- **Library:** lucide-react
-- **Sizes:** w-4 h-4 (inline), w-5 h-5 (card headers), w-6 h-6 (large)
-- **Card header pattern:** icon in a p-2.5 rounded-xl div with platform-color/10 bg and border-themed
+- **Library:** lucide-react + custom PlatformIcon component
+- **Sizes:** w-4 h-4 (inline), w-[18px] h-[18px] (sidebar nav), w-5 h-5 (card headers)
+- **Shared icons:** `components/ui/PlatformIcon.tsx` exports TikTokIcon and InstagramIcon
+
+## Stat Display Patterns
+
+### Compact stat strip (dashboard, engagement)
+```tsx
+<div className="surface-card p-0 overflow-hidden">
+  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-[var(--glass-border)]">
+    {stats.map(stat => (
+      <div className="flex items-center gap-3 p-4">
+        <Icon className="h-4 w-4 shrink-0 {color}" />
+        <div>
+          <p className="text-xs text-themed-dim">{label}</p>
+          <p className="text-lg font-semibold text-themed tabular-nums">{value}</p>
+        </div>
+      </div>
+    ))}
+  </div>
+</div>
+```
+
+### Chart controls (segmented toggle)
+```tsx
+<div className="flex gap-1 p-1 surface-secondary rounded-lg">
+  <button className={active ? "bg-[var(--surface)] text-themed shadow-sm" : "text-themed-dim"}>
+```
+
+## Empty States
+Always include:
+1. A relevant icon (muted)
+2. Brief copy explaining what will appear
+3. A CTA button guiding to the next action
+
+## Landing Page Hero
+The hero section uses interactive effects:
+- **HeroDotGrid** — CSS dot pattern that shifts with mouse via spring physics
+- **HeroImage** — 3D perspective tilt (±4deg) tracking cursor, with colored reflection glow
+- **HeroCTA** — Radial glow overlay follows cursor across button surface
+- **Nav** — Transparent at top, transitions to blur+border+shadow on scroll (>20px)
+- **Text** — Words reveal one-by-one with blur-to-sharp + upward motion
+
+All effects are mouse-driven (no effect on mobile — static fallback). Components are in `app/page.tsx` as local functions (HeroDotGrid, HeroImage, HeroCTA).
 
 ## Body Background
+Clean solid background — no blob gradients:
 ```css
-radial-gradient(circle at 15% 50%, color-mix(in srgb, var(--blob-primary) 15%, transparent), transparent 30%)
-radial-gradient(circle at 85% 30%, color-mix(in srgb, var(--blob-secondary) 15%, transparent), transparent 30%)
-background-attachment: fixed;
+body {
+  background-color: var(--background);
+}
 ```
 
 ## Source Files
 - `tailwind.config.ts` — custom colors, fonts, animations
-- `app/globals.css` — CSS variables, glass classes, themed utilities
+- `app/globals.css` — CSS variables, surface/glass classes, themed utilities
 - `components/ui/` — all UI primitives
+- `components/ui/PlatformIcon.tsx` — shared TikTok/Instagram icons
+- `components/ui/GlassCard.tsx` — unified card component (surface + glass variants)
