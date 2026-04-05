@@ -44,11 +44,37 @@ export function BatchLinkCookiesModal({
   const [capturingId, setCapturingId] = useState<string | null>(null);
   const [linkedIds, setLinkedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+  const [detectedIgUser, setDetectedIgUser] = useState<string | null>(null);
+  const [detectedTtUser, setDetectedTtUser] = useState<string | null>(null);
 
-  // Check if extension is installed on mount
+  // Check if extension is installed and detect current logged-in accounts
   useEffect(() => {
-    setHasExtension(isExtensionAvailable());
-  }, []);
+    const available = isExtensionAvailable();
+    setHasExtension(available);
+
+    if (available) {
+      // Detect current Instagram account
+      getCookiesFromExtension("instagram.com").then((cookies) => {
+        if (!cookies) return;
+        const dsUserId = cookies.find((c) => c.name === "ds_user_id");
+        if (dsUserId) {
+          const match = accounts.find(
+            (a) => a.platform.toUpperCase() === "INSTAGRAM" && a.platformUserId === dsUserId.value
+          );
+          setDetectedIgUser(match ? `@${match.username}` : `Unknown (ID: ${dsUserId.value})`);
+        } else {
+          setDetectedIgUser(null);
+        }
+      });
+
+      // Detect current TikTok account
+      getCookiesFromExtension("tiktok.com").then((cookies) => {
+        if (!cookies) return;
+        const sessionCookie = cookies.find((c) => c.name === "sessionid");
+        setDetectedTtUser(sessionCookie ? "Logged in" : null);
+      });
+    }
+  }, [accounts]);
 
   const handleCapture = useCallback(async (account: AccountInfo) => {
     setCapturingId(account.id);
@@ -208,8 +234,32 @@ export function BatchLinkCookiesModal({
     <Modal isOpen onClose={handleDone} title="Link Browser Sessions">
       <div className="space-y-4">
         <p className="text-sm text-themed-muted">
-          Log into each account on Instagram/TikTok in your browser, then click &quot;Link&quot; to capture the session. Use the platform&apos;s account switcher to switch between accounts.
+          Log into each account on Instagram/TikTok in your browser, then click &quot;Link&quot; to capture the session. To switch accounts, log out and log back in on the platform.
         </p>
+
+        {/* Currently detected accounts */}
+        <div className="p-3 rounded-lg border border-themed bg-black/5 dark:bg-white/5 space-y-1.5">
+          <p className="text-xs font-medium text-themed-dim uppercase tracking-wide">Currently logged in</p>
+          {instagramAccounts.length > 0 && (
+            <div className="flex items-center gap-2 text-sm">
+              <Instagram className="w-3.5 h-3.5 text-pink-500" />
+              <span className="text-themed-muted">
+                {detectedIgUser ?? <span className="text-themed-dim">Not logged in</span>}
+              </span>
+            </div>
+          )}
+          {tiktokAccounts.length > 0 && (
+            <div className="flex items-center gap-2 text-sm">
+              <TikTokIcon className="w-3.5 h-3.5 text-themed" />
+              <span className="text-themed-muted">
+                {detectedTtUser ?? <span className="text-themed-dim">Not logged in</span>}
+              </span>
+            </div>
+          )}
+          <p className="text-[10px] text-themed-dim mt-1">
+            To link a different account, log out on the platform and log back in, then click Link.
+          </p>
+        </div>
 
         {/* Instagram accounts */}
         {instagramAccounts.length > 0 && (
