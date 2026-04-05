@@ -559,7 +559,13 @@ function DemoFinances() {
 const SPRING_CONFIG = { stiffness: 150, damping: 20, mass: 0.5 };
 const ZOOM_SPRING = { stiffness: 120, damping: 22, mass: 0.6 };
 
-export function InteractiveDemo({ mouseX = 0, mouseY = 0 }: { mouseX?: number; mouseY?: number }) {
+interface InteractiveDemoProps {
+  mouseX?: number;
+  mouseY?: number;
+  onHoverChange?: (hovered: boolean) => void;
+}
+
+export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: InteractiveDemoProps) {
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
   const [hovered, setHovered] = useState(false);
 
@@ -575,7 +581,8 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0 }: { mouseX?: number; m
 
   useEffect(() => {
     scale.set(hovered ? 1.35 : 1);
-  }, [hovered, scale]);
+    onHoverChange?.(hovered);
+  }, [hovered, scale, onHoverChange]);
 
   const panels: Record<TabId, React.ReactNode> = {
     dashboard: <DemoDashboard />,
@@ -658,8 +665,9 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0 }: { mouseX?: number; m
             {/* Bottom user */}
             <div className="mt-auto border-t border-gray-100 pt-2 px-0.5 md:px-2 flex justify-center md:justify-start">
               <div className="flex items-center gap-1.5">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/Profile-white.png" alt="Eason" className="w-5 h-5 rounded-full object-cover border border-gray-200" />
+                <div className="w-5 h-5 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center shrink-0">
+                  <span className="text-white text-[7px] font-bold">E</span>
+                </div>
                 <div className="hidden md:block min-w-0">
                   <p className="text-[8px] font-medium text-gray-900 truncate">Eason</p>
                   <p className="text-[7px] text-gray-400 truncate">Pro Plan</p>
