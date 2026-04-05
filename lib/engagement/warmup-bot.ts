@@ -70,42 +70,59 @@ async function dismissPopups(
   tag: string,
   username: string
 ): Promise<void> {
-  const selectors =
-    platform === "INSTAGRAM"
-      ? [
-          // "Save your login info?" → click "Not now"
-          'button:has-text("Not now")',
-          // "Turn on Notifications" → click "Not Now"
-          'button:has-text("Not Now")',
-          // Cookie consent
-          'button:has-text("Decline optional cookies")',
-          'button:has-text("Allow essential and optional cookies")',
-          // Generic close/dismiss
-          '[aria-label="Close"]',
-          '[aria-label="Dismiss"]',
-        ]
-      : [
-          // "Get the full app experience" → click "Not now"
-          'button:has-text("Not now")',
-          // Cookie banners
-          'button:has-text("Decline")',
-          // Close buttons
-          '[data-e2e="modal-close-inner-button"]',
-          'button:has-text("Close")',
-          'button:has-text("Maybe later")',
-        ];
+  // Try multiple rounds — some popups appear after dismissing others
+  for (let round = 0; round < 3; round++) {
+    let dismissed = false;
 
-  for (const selector of selectors) {
-    try {
-      const btn = page.locator(selector).first();
-      if (await btn.isVisible({ timeout: 800 })) {
-        await btn.click();
-        console.log(`[${tag}] [${ts()}] @${username} dismissed popup: ${selector}`);
-        await sleep(500);
+    const selectors =
+      platform === "INSTAGRAM"
+        ? [
+            // "Save your login info?" → "Not now" (case variations)
+            'button:has-text("Not now")',
+            'button:has-text("Not Now")',
+            'div[role="button"]:has-text("Not now")',
+            'div[role="button"]:has-text("Not Now")',
+            // "Turn on Notifications"
+            'button:has-text("Not Now")',
+            // Cookie consent
+            'button:has-text("Decline optional cookies")',
+            'button:has-text("Allow essential and optional cookies")',
+            'button:has-text("Allow all cookies")',
+            // Generic close/dismiss (X buttons on modals)
+            '[aria-label="Close"]',
+            '[aria-label="Dismiss"]',
+            'svg[aria-label="Close"]',
+            // Dialog close buttons
+            'div[role="dialog"] button:has-text("Not now")',
+            'div[role="dialog"] button:has-text("Not Now")',
+            'div[role="dialog"] [aria-label="Close"]',
+          ]
+        : [
+            'button:has-text("Not now")',
+            'button:has-text("Not Now")',
+            'button:has-text("Decline")',
+            'button:has-text("Close")',
+            'button:has-text("Maybe later")',
+            '[data-e2e="modal-close-inner-button"]',
+            '[aria-label="Close"]',
+          ];
+
+    for (const selector of selectors) {
+      try {
+        const btn = page.locator(selector).first();
+        if (await btn.isVisible({ timeout: 500 })) {
+          await btn.click();
+          console.log(`[${tag}] [${ts()}] @${username} dismissed popup: ${selector}`);
+          await sleep(800);
+          dismissed = true;
+        }
+      } catch {
+        // Not visible — skip
       }
-    } catch {
-      // Not visible — skip
     }
+
+    if (!dismissed) break; // No more popups to dismiss
+    await sleep(500);
   }
 }
 

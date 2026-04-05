@@ -41,6 +41,33 @@ export function isExtensionAvailable(): boolean {
 }
 
 /**
+ * Clear all cookies for a domain via the extension.
+ */
+export function clearCookiesViaExtension(domain: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!isExtensionAvailable()) {
+      resolve(false);
+      return;
+    }
+    try {
+      chrome.runtime.sendMessage(
+        EXTENSION_ID,
+        { action: "clearCookies", domain },
+        (response: any) => {
+          if (chrome.runtime.lastError || !response) {
+            resolve(false);
+            return;
+          }
+          resolve(!!response.success);
+        }
+      );
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+/**
  * Request cookies for a domain from the extension.
  * Returns null if the extension is not installed.
  */

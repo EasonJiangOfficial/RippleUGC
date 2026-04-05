@@ -1,12 +1,16 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { AlertTriangle, Instagram, ExternalLink, CheckCircle, XCircle } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
-import { isExtensionAvailable } from "@/lib/cookie-bridge";
+import {
+  isExtensionAvailable,
+  getCookiesFromExtension,
+  clearCookiesViaExtension,
+} from "@/lib/cookie-bridge";
 
 interface AccountInfo {
   id: string;
@@ -23,6 +27,9 @@ interface BatchLinkCookiesModalProps {
   onClose: () => void;
   onSuccess: () => void;
 }
+
+const INSTAGRAM_REQUIRED = ["sessionid", "csrftoken", "ds_user_id"];
+const TIKTOK_REQUIRED = ["sessionid"];
 
 const TikTokIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 448 512" fill="currentColor">
@@ -43,57 +50,36 @@ export function BatchLinkCookiesModal({
   const [capturingId, setCapturingId] = useState<string | null>(null);
   const [linkedIds, setLinkedIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const popupRef = useRef<Window | null>(null);
 
   useEffect(() => {
     setHasExtension(isExtensionAvailable());
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
   }, []);
 
-  // Listen for postMessage from the link popup
-  useEffect(() => {
-    const handleMessage = async (event: MessageEvent) => {
-      if (event.data?.type !== "cookie_link_complete") return;
-
-      const { accountId, cookies } = event.data;
-      if (!accountId || !cookies?.length) return;
-
-      // Save cookies to API
-      try {
-        const res = await fetch(`/api/accounts/${accountId}/cookies`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cookies }),
-        });
-
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({ error: "Save failed" }));
-          setError(data.error ?? "Failed to save cookies");
-          setCapturingId(null);
-          return;
-        }
-
-        const account = accounts.find((a) => a.id === accountId);
-        setLinkedIds((prev) => new Set([...prev, accountId]));
-        toast.success(`@${account?.username ?? "account"} linked!`);
-      } catch {
-        setError("Network error. Please try again.");
-      }
-
-      setCapturingId(null);
-    };
-
-    window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
-  }, [accounts, toast]);
-
-  const handleLink = useCallback((account: AccountInfo) => {
+  const handleLink = useCallback(async (account: AccountInfo) => {
     setCapturingId(account.id);
     setError(null);
 
+    const isInstagram = account.platform.toUpperCase() === "INSTAGRAM";
+    const domain = isInstagram ? "instagram.com" : "tiktok.com";
+    const loginUrl = isInstagram
+      ? "https://www.instagram.com/accounts/login/"
+      : "https://www.tiktok.com/login";
+    const required = isInstagram ? INSTAGRAM_REQUIRED : TIKTOK_REQUIRED;
+
+    // Clear existing cookies so user gets a fresh login
+    await clearCookiesViaExtension(domain);
+
+    // Open login page in popup
     const left = Math.round(window.screenX + (window.innerWidth - POPUP_WIDTH) / 2);
     const top = Math.round(window.screenY + (window.innerHeight - POPUP_HEIGHT) / 2);
 
     const popup = window.open(
-      `/api/engagement/link-popup?platform=${account.platform}&accountId=${account.id}`,
+      loginUrl,
       "link_popup",
       `width=${POPUP_WIDTH},height=${POPUP_HEIGHT},left=${left},top=${top},toolbar=no,menubar=no,location=yes,status=no`,
     );
@@ -104,22 +90,89 @@ export function BatchLinkCookiesModal({
       return;
     }
 
-    // Monitor popup close without successful link
-    const checkClosed = setInterval(() => {
-      if (popup.closed) {
-        clearInterval(checkClosed);
-        // Give a moment for the postMessage to arrive
-        setTimeout(() => {
-          setCapturingId((current) => {
-            if (current === account.id) return null;
-            return current;
-          });
-        }, 1000);
+    popupRef.current = popup;
+
+    // Poll for session cookie via extension
+    if (pollRef.current) clearInterval(pollRef.current);
+    let pollCount = 0;
+
+    pollRef.current = setInterval(async () => {
+      pollCount++;
+
+      // Timeout after 5 minutes
+      if (pollCount > 300) {
+        if (pollRef.current) clearInterval(pollRef.current);
+        setCapturingId(null);
+        setError("Timed out waiting for login. Please try again.");
+        return;
       }
-    }, 500);
-  }, []);
+
+      // Check if popup was closed without logging in
+      if (popup.closed && pollCount > 3) {
+        // Give a few extra polls after close in case cookies were just set
+        if (pollCount > 10) {
+          if (pollRef.current) clearInterval(pollRef.current);
+          setCapturingId(null);
+          return;
+        }
+      }
+
+      // Ask extension for cookies
+      const cookies = await getCookiesFromExtension(domain);
+      if (!cookies) return;
+
+      // Check if session cookie exists (means user logged in)
+      const hasSession = cookies.some((c) => c.name === "sessionid");
+      if (!hasSession) return;
+
+      // Validate all required cookies
+      const cookieNames = cookies.map((c) => c.name.toLowerCase());
+      const missing = required.filter((r) => !cookieNames.includes(r));
+      if (missing.length > 0) return; // Keep polling, not all cookies set yet
+
+      // Stop polling
+      if (pollRef.current) clearInterval(pollRef.current);
+
+      // Close popup
+      try { popup.close(); } catch { /* ignore */ }
+
+      // Save cookies to API
+      try {
+        const res = await fetch(`/api/accounts/${account.id}/cookies`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cookies: cookies.map((c) => ({
+              name: c.name,
+              value: c.value,
+              domain: c.domain,
+              path: c.path,
+            })),
+          }),
+        });
+
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({ error: "Save failed" }));
+          setError(data.error ?? "Failed to save cookies");
+          setCapturingId(null);
+          return;
+        }
+
+        setLinkedIds((prev) => new Set([...prev, account.id]));
+        toast.success(`@${account.username} linked!`);
+      } catch {
+        setError("Network error. Please try again.");
+      }
+
+      setCapturingId(null);
+    }, 1000);
+  }, [toast]);
 
   const handleDone = () => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    if (popupRef.current && !popupRef.current.closed) {
+      try { popupRef.current.close(); } catch { /* ignore */ }
+    }
     if (linkedIds.size > 0) onSuccess();
     onClose();
   };
@@ -194,7 +247,7 @@ export function BatchLinkCookiesModal({
     <Modal isOpen onClose={handleDone} title="Link Browser Sessions">
       <div className="space-y-4">
         <p className="text-sm text-themed-muted">
-          Click &quot;Link&quot; on each account. A login window will open — log into that account and the session will be captured automatically.
+          Click &quot;Link&quot; on each account. A login window will open — log in and the session will be captured automatically.
         </p>
 
         {/* Instagram accounts */}
@@ -209,7 +262,7 @@ export function BatchLinkCookiesModal({
                 return (
                   <div
                     key={account.id}
-                    className="flex items-center justify-between p-3 rounded-lg border border-themed bg-black/5 dark:bg-white/5"
+                    className="flex items-center justify-between p-3 rounded-lg border border-themed surface-secondary"
                   >
                     <div className="flex items-center gap-2">
                       <Instagram className="w-4 h-4 text-pink-500" />
@@ -255,7 +308,7 @@ export function BatchLinkCookiesModal({
                 return (
                   <div
                     key={account.id}
-                    className="flex items-center justify-between p-3 rounded-lg border border-themed bg-black/5 dark:bg-white/5"
+                    className="flex items-center justify-between p-3 rounded-lg border border-themed surface-secondary"
                   >
                     <div className="flex items-center gap-2">
                       <TikTokIcon className="w-4 h-4 text-themed" />
