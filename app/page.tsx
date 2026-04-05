@@ -728,24 +728,33 @@ export default function LandingPage() {
 
   // ── Hero mouse tracking ──────────────────────────────────────
   const heroRef = useRef<HTMLElement>(null);
+  const mouseNormRef = useRef({ x: 0, y: 0 });
   const [mouseNorm, setMouseNorm] = useState({ x: 0, y: 0 });
+  const throttleRef = useRef(0);
 
   const handleHeroMouseMove = useCallback((e: React.MouseEvent) => {
     if (!heroRef.current) return;
     const rect = heroRef.current.getBoundingClientRect();
-    // Normalize to -1...1 from center
-    setMouseNorm({
+    mouseNormRef.current = {
       x: ((e.clientX - rect.left) / rect.width - 0.5) * 2,
       y: ((e.clientY - rect.top) / rect.height - 0.5) * 2,
-    });
+    };
+    // Throttle state updates to ~30fps
+    const now = Date.now();
+    if (now - throttleRef.current > 33) {
+      throttleRef.current = now;
+      setMouseNorm(mouseNormRef.current);
+    }
   }, []);
 
   const handleHeroMouseLeave = useCallback(() => {
+    mouseNormRef.current = { x: 0, y: 0 };
     setMouseNorm({ x: 0, y: 0 });
   }, []);
 
   // ── Nav scroll state ─────────────────────────────────────────
   const [navScrolled, setNavScrolled] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   useEffect(() => {
     const onScroll = () => setNavScrolled(window.scrollY > 20);
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -822,8 +831,38 @@ export default function LandingPage() {
           >
             Get Started
           </Link>
+          <button
+            type="button"
+            className="md:hidden p-2 text-gray-500 hover:text-gray-900 transition-colors"
+            onClick={() => setMobileNavOpen(prev => !prev)}
+            aria-label="Toggle navigation menu"
+          >
+            {mobileNavOpen ? (
+              <X className="w-5 h-5" />
+            ) : (
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" viewBox="0 0 24 24"><path d="M3 12h18M3 6h18M3 18h18" /></svg>
+            )}
+          </button>
         </div>
       </nav>
+
+      <AnimatePresence>
+        {mobileNavOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.2 }}
+            className="fixed top-16 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-b border-gray-200 md:hidden"
+          >
+            <div className="flex flex-col px-6 py-4 gap-3">
+              <a href="#features" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Features</a>
+              <a href="#how-it-works" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">How It Works</a>
+              <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Pricing</a>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ── SECTION 2: Hero (Interactive) ─────────────────────────── */}
       <section
@@ -854,7 +893,7 @@ export default function LandingPage() {
             {["Automate", "your", "UGC", "content", "workflow."].map((word, i) => (
               <motion.span
                 key={word}
-                className={`inline-block mr-[0.28em]${word === "Automate" ? " font-display italic text-blue-600" : ""}`}
+                className={`inline-block mr-[0.28em]${word === "Automate" ? " font-display italic text-blue-600 text-[1.12em]" : ""}`}
                 initial={{ opacity: 0, y: 40, filter: "blur(8px)" }}
                 animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                 transition={{ duration: 0.5, delay: 0.15 + i * 0.08, ease: [0.25, 0.4, 0.25, 1] }}
@@ -879,7 +918,7 @@ export default function LandingPage() {
           <HeroCTA />
 
           {/* Interactive demo mini-site */}
-          <InteractiveDemo />
+          <InteractiveDemo mouseX={mouseNorm.x} mouseY={mouseNorm.y} />
         </div>
       </section>
 
@@ -927,7 +966,7 @@ export default function LandingPage() {
               SCHEDULING
             </div>
             <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
-              Schedule once, publish <span className="font-display italic text-blue-600">everywhere</span>
+              Schedule once, publish <span className="font-display italic text-blue-600 text-[1.12em]">everywhere</span>
             </h2>
             <p className="text-gray-500 text-xl leading-relaxed mb-8">
               Connect all your Instagram and TikTok accounts. Pick your video, write your caption,
@@ -972,7 +1011,7 @@ export default function LandingPage() {
               EARNINGS
             </div>
             <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
-              Track <span className="font-display italic text-blue-600">every</span> dollar you earn
+              Track <span className="font-display italic text-blue-600 text-[1.12em]">every</span> dollar you earn
             </h2>
             <p className="text-gray-500 text-xl leading-relaxed max-w-2xl mx-auto">
               See exactly how much you&apos;ve made — per video, per campaign, per month. RippleUGC
@@ -1016,7 +1055,7 @@ export default function LandingPage() {
               DASHBOARD
             </div>
             <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
-              Your <span className="font-display italic text-blue-600">command center</span> at a glance
+              Your <span className="font-display italic text-blue-600 text-[1.12em]">command center</span> at a glance
             </h2>
             <p className="text-gray-500 text-xl leading-relaxed mb-8">
               See exactly how many posts are scheduled, how many went live today, and flag any failures
@@ -1089,7 +1128,7 @@ export default function LandingPage() {
               AUTO-SCHEDULE
             </div>
             <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
-              Drop videos in Drive, we handle <span className="font-display italic text-blue-600">the rest</span>
+              Drop videos in Drive, we handle <span className="font-display italic text-blue-600 text-[1.12em]">the rest</span>
             </h2>
             <p className="text-gray-500 text-xl leading-relaxed mb-8">
               Connect a Google Drive folder to any campaign. Every time you add a new video,
@@ -1130,7 +1169,7 @@ export default function LandingPage() {
               AND MORE
             </div>
             <h2 className="text-4xl md:text-6xl font-bold text-gray-900 max-w-3xl mx-auto">
-              Everything <span className="font-display italic text-blue-600">else</span> you need
+              Everything <span className="font-display italic text-blue-600 text-[1.12em]">else</span> you need
             </h2>
             <p className="mt-4 text-lg text-gray-500 max-w-2xl mx-auto">
               Powerful tools that round out your content workflow.
@@ -1592,7 +1631,7 @@ export default function LandingPage() {
           className="max-w-3xl mx-auto px-6 text-center"
         >
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 mb-4">
-            Ready to stop posting <span className="font-display italic text-blue-600">manually</span>?
+            Ready to stop posting <span className="font-display italic text-blue-600 text-[1.12em]">manually</span>?
           </motion.h2>
           <motion.p variants={fadeUp} className="text-lg text-gray-500 max-w-lg mx-auto mb-10">
             Join creators automating their UGC content pipeline with RippleUGC.

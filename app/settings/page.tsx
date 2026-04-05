@@ -245,7 +245,7 @@ export default function SettingsPage() {
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-3xl">
       <div>
-        <h1 className="text-2xl font-bold text-themed">
+        <h1 className="text-3xl font-bold text-black dark:text-white">
           Settings
         </h1>
         <p className="mt-2 text-themed-muted">
@@ -500,7 +500,7 @@ export default function SettingsPage() {
             {accounts.map((account) => (
               <div
                 key={account.id}
-                className="flex items-center justify-between p-3 rounded-xl surface-secondary border border-themed"
+                className="flex items-center justify-between p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-themed"
               >
                 <div className="flex items-center gap-3">
                   <div

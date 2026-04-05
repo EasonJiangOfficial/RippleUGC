@@ -208,7 +208,7 @@ function fmtViews(n: number) {
 const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-white/95 dark:bg-[var(--background)]/95 border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-white/95 dark:bg-[#09090b]/95 border border-themed rounded-xl p-3 text-sm shadow-xl">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
@@ -698,7 +698,7 @@ export default function CampaignDetailPage() {
         <div className="flex items-center gap-4">
           <div className="w-4 h-12 rounded-full shrink-0" style={{ backgroundColor: accentColor }} />
           <div>
-            <h1 className="text-2xl font-bold text-themed">{campaign.name}</h1>
+            <h1 className="text-3xl font-bold text-black dark:text-white">{campaign.name}</h1>
             {campaign.description && <p className="mt-1 text-themed-dim">{campaign.description}</p>}
           </div>
         </div>
@@ -822,7 +822,7 @@ export default function CampaignDetailPage() {
           return (
             <motion.div key={stat.label} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}>
               <GlassCard className="flex items-center gap-4 p-5">
-                <div className={`p-3 rounded-xl ${stat.bg} border border-themed`}>
+                <div className={`p-3 rounded-xl ${stat.bg} border border-black/5 dark:border-white/5`}>
                   <Icon className={`w-5 h-5 ${stat.color}`} />
                 </div>
                 <div>
@@ -843,14 +843,14 @@ export default function CampaignDetailPage() {
             {!hasPosts && !hasGraphData && <p className="text-xs text-themed-dim mt-0.5">Schedule posts to see real data</p>}
           </div>
           <div className="flex gap-2">
-            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
+            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
               {(["ALL", "instagram", "tiktok"] as PlatformFilter[]).map((p) => (
                 <button key={p} onClick={() => setChartPlatform(p)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${chartPlatform === p ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                   {p === "ALL" ? "All" : p.charAt(0).toUpperCase() + p.slice(1)}
                 </button>
               ))}
             </div>
-            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
+            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
               {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
                 <button key={r} onClick={() => setTimeRange(r)} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${timeRange === r ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
                   {r}
@@ -1033,7 +1033,7 @@ export default function CampaignDetailPage() {
 
               {/* Bonus mode toggle */}
               {editingRevenue && (
-                <div className="flex items-center gap-3 mb-3 p-2.5 rounded-lg surface-secondary border border-themed">
+                <div className="flex items-center gap-3 mb-3 p-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
                   <span className="text-xs text-themed-dim">Bonus mode:</span>
                   <button
                     type="button"
@@ -1118,7 +1118,7 @@ export default function CampaignDetailPage() {
           </div>
 
           {/* Earnings breakdown — grouped by tier */}
-          <div className="bg-black/[0.03] dark:bg-white/[0.03] border border-themed rounded-xl p-4 space-y-3">
+          <div className="bg-black/[0.03] dark:bg-white/[0.03] border border-black/5 dark:border-white/5 rounded-xl p-4 space-y-3">
             <h3 className="text-xs text-themed-dim uppercase tracking-wider mb-3">Earnings breakdown</h3>
 
             {revenueByVideo.length === 0 ? (
@@ -1129,7 +1129,7 @@ export default function CampaignDetailPage() {
                 {tierSummary.base.count > 0 && (
                   <div className="flex justify-between items-center text-sm">
                     <div className="flex items-center gap-2 text-themed-muted">
-                      <span className="text-xs px-2 py-0.5 rounded-md surface-secondary border border-themed font-medium">Base</span>
+                      <span className="text-xs px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/5 border border-themed font-medium">Base</span>
                       <span>{tierSummary.base.count} video{tierSummary.base.count !== 1 ? "s" : ""} × ${fmt(payPerVideo)}</span>
                     </div>
                     <span className="text-themed font-medium">${fmt(tierSummary.base.subtotal)}</span>
@@ -1224,7 +1224,7 @@ export default function CampaignDetailPage() {
               {instagramAccounts.map((a) => {
                 const expired = a.tokenExpired || (a.tokenExpiresAt ? dayjs(a.tokenExpiresAt).isBefore(dayjs()) : false);
                 return (
-                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                  <div key={a.id} className="p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 space-y-2">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
@@ -1305,7 +1305,7 @@ export default function CampaignDetailPage() {
               {tiktokAccounts.map((a) => {
                 const expired = a.tokenExpired || (a.tokenExpiresAt ? dayjs(a.tokenExpiresAt).isBefore(dayjs()) : false);
                 return (
-                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                  <div key={a.id} className="p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 space-y-2">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
@@ -1443,7 +1443,7 @@ export default function CampaignDetailPage() {
                               />
                             </div>
                           ) : (
-                            <div className="shrink-0 w-16 h-28 rounded-lg surface-secondary border border-themed flex items-center justify-center">
+                            <div className="shrink-0 w-16 h-28 rounded-lg bg-black/5 dark:bg-white/5 border border-themed flex items-center justify-center">
                               <VideoIcon className="w-5 h-5 text-blue-500/70" />
                             </div>
                           )}

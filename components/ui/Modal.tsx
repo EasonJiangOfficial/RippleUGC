@@ -23,16 +23,6 @@ export const Modal = ({ isOpen, onClose, title, children }: ModalProps) => {
     };
   }, [isOpen]);
 
-  // Close on Escape key
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
-
   return (
     <AnimatePresence>
       {isOpen && (
@@ -46,12 +36,10 @@ export const Modal = ({ isOpen, onClose, title, children }: ModalProps) => {
           />
           
           <motion.div
-            role="dialog"
-            aria-modal="true"
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
-            transition={{ type: "spring", stiffness: 400, damping: 30 }}
+            transition={{ type: "spring", duration: 0.5, bounce: 0.3 }}
             className="relative w-full max-w-lg glass-panel overflow-hidden shadow-2xl"
           >
             {/* Liquid blob in modal background */}
@@ -67,7 +55,6 @@ export const Modal = ({ isOpen, onClose, title, children }: ModalProps) => {
                 )}
                 <button
                   onClick={onClose}
-                  aria-label="Close"
                   className="rounded-full p-2 text-themed-muted bg-themed-hover hover:text-themed transition-colors"
                 >
                   <X size={20} />

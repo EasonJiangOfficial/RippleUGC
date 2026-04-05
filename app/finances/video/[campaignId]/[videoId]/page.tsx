@@ -266,7 +266,7 @@ export default function VideoDetailPage() {
                 key={post.id}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="flex items-center gap-4 p-4 rounded-xl surface-secondary border border-themed"
+                className="flex items-center gap-4 p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-black/8 dark:border-white/8"
               >
                 {/* Platform icon + username */}
                 <div className="flex items-center gap-2.5 min-w-[160px]">

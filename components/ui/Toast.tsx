@@ -53,7 +53,7 @@ function ToastItemComponent({ toast, onDismiss, onReport }: ToastItemProps) {
       initial={{ opacity: 0, y: -20, scale: 0.95 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: -10, scale: 0.95 }}
-      transition={{ type: "spring", stiffness: 400, damping: 25 }}
+      transition={{ duration: 0.2, ease: "easeOut" }}
       className={cn(
         "pointer-events-auto flex items-start gap-3 rounded-xl border px-4 py-3 backdrop-blur-xl",
         "shadow-[inset_0_1px_1px_rgba(255,255,255,0.05)]",

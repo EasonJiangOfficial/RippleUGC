@@ -16,12 +16,19 @@ import {
   X,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 dayjs.extend(relativeTime);
+
+function TikTokIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 448 512" fill="currentColor" className={className}>
+      <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+    </svg>
+  );
+}
 
 function fmtCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -125,7 +132,7 @@ export function InspirationCard({
       {/* ── Compact Card ──────────────────────────────────────────── */}
       <div
         onClick={() => setDetailOpen(true)}
-        className="rounded-xl surface-secondary border border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors group cursor-pointer"
+        className="rounded-xl bg-black/5 dark:bg-white/5 border border-black/8 dark:border-white/8 hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors group cursor-pointer"
       >
         <div className="flex gap-4 p-4">
           {/* Thumbnail — clicking opens the platform link */}
@@ -143,7 +150,7 @@ export function InspirationCard({
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
               />
             ) : (
-              <div className="w-full h-full flex items-center justify-center surface-secondary border border-themed">
+              <div className="w-full h-full flex items-center justify-center bg-black/5 dark:bg-white/5 border border-themed">
                 <Eye className="w-5 h-5 text-blue-500/70" />
               </div>
             )}
@@ -215,7 +222,7 @@ export function InspirationCard({
 
             {/* Panel */}
             <motion.div
-              className="fixed inset-y-0 right-0 z-[100] w-full max-w-md flex flex-col bg-white/95 dark:bg-[var(--background)]/95 backdrop-blur-xl border-l border-themed"
+              className="fixed inset-y-0 right-0 z-[100] w-full max-w-md flex flex-col bg-white/95 dark:bg-[#09090b]/95 backdrop-blur-xl border-l border-themed"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
@@ -229,7 +236,7 @@ export function InspirationCard({
                 <button
                   type="button"
                   onClick={() => setDetailOpen(false)}
-                  className="p-2 rounded-lg surface-secondary text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
+                  className="p-2 rounded-lg bg-black/5 dark:bg-white/5 text-themed-muted hover:text-themed hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -286,7 +293,7 @@ export function InspirationCard({
                 {/* Metrics */}
                 <div className="grid grid-cols-3 gap-3">
                   {viewCount > 0 && (
-                    <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
+                    <div className="flex flex-col items-center gap-1 bg-black/5 dark:bg-white/5 rounded-xl p-3">
                       <Eye className="w-5 h-5 text-blue-400" />
                       <span className="text-lg font-semibold text-themed">
                         {fmtCount(viewCount)}
@@ -296,7 +303,7 @@ export function InspirationCard({
                       </span>
                     </div>
                   )}
-                  <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
+                  <div className="flex flex-col items-center gap-1 bg-black/5 dark:bg-white/5 rounded-xl p-3">
                     <Heart className="w-5 h-5 text-red-400" />
                     <span className="text-lg font-semibold text-themed">
                       {fmtCount(likeCount)}
@@ -305,7 +312,7 @@ export function InspirationCard({
                       Likes
                     </span>
                   </div>
-                  <div className="flex flex-col items-center gap-1 surface-secondary rounded-xl p-3">
+                  <div className="flex flex-col items-center gap-1 bg-black/5 dark:bg-white/5 rounded-xl p-3">
                     <MessageCircle className="w-5 h-5 text-blue-400" />
                     <span className="text-lg font-semibold text-themed">
                       {fmtCount(commentCount)}
@@ -355,7 +362,7 @@ export function InspirationCard({
                   </div>
 
                   {transcript ? (
-                    <div className="rounded-xl surface-secondary p-4 text-sm text-themed leading-relaxed whitespace-pre-wrap max-h-64 overflow-y-auto">
+                    <div className="rounded-xl bg-black/5 dark:bg-white/5 p-4 text-sm text-themed leading-relaxed whitespace-pre-wrap max-h-64 overflow-y-auto">
                       {transcript}
                     </div>
                   ) : (

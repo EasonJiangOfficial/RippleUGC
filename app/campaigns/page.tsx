@@ -44,6 +44,17 @@ const CAMPAIGN_COLORS = [
   "#f59e0b", "#ef4444", "#06b6d4", "#84cc16",
 ];
 
+const COLOR_NAMES: Record<string, string> = {
+  "#2563eb": "Blue",
+  "#3b82f6": "Light blue",
+  "#8b5cf6": "Purple",
+  "#10b981": "Green",
+  "#f59e0b": "Amber",
+  "#ef4444": "Red",
+  "#06b6d4": "Cyan",
+  "#84cc16": "Lime",
+};
+
 type TimeRange = "7d" | "30d" | "90d";
 type ChartPlatform = "ALL" | "instagram" | "tiktok";
 
@@ -165,6 +176,14 @@ function CampaignCard({
 
       <GlassCard
         className="h-full flex flex-col p-6 hover:border-black/20 hover:dark:border-white/20 transition-colors cursor-pointer"
+        tabIndex={0}
+        role="button"
+        onKeyDown={(e: React.KeyboardEvent) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            router.push(`/campaigns/${campaign.id}`);
+          }
+        }}
         onClick={() => router.push(`/campaigns/${campaign.id}`)}
       >
         <div
@@ -447,7 +466,7 @@ export default function CampaignsPage() {
                 <button
                   key={p}
                   onClick={() => setChartPlatform(p)}
-                  className={`px-3 py-2 rounded-md text-xs font-medium transition-all ${
+                  className={`px-3 py-2.5 rounded-md text-xs font-medium transition-all min-h-[44px] ${
                     chartPlatform === p
                       ? "bg-[var(--surface)] text-themed shadow-sm"
                       : "text-themed-dim hover:text-themed-muted"
@@ -464,7 +483,7 @@ export default function CampaignsPage() {
                 <button
                   key={r}
                   onClick={() => setTimeRange(r)}
-                  className={`px-3 py-2 rounded-md text-xs font-medium transition-all ${
+                  className={`px-3 py-2.5 rounded-md text-xs font-medium transition-all min-h-[44px] ${
                     timeRange === r
                       ? "bg-[var(--surface)] text-themed shadow-sm"
                       : "text-themed-dim hover:text-themed-muted"
@@ -686,6 +705,7 @@ export default function CampaignsPage() {
                           key={c}
                           type="button"
                           onClick={() => setColor(c)}
+                          aria-label={`Select ${COLOR_NAMES[c] ?? c} color`}
                           className="w-10 h-10 rounded-full transition-all border-2"
                           style={{
                             backgroundColor: c,

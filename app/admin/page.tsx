@@ -54,7 +54,6 @@ import {
   Server,
   Zap,
 } from "lucide-react";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -283,6 +282,21 @@ function StatCard({
         )}
       </p>
     </div>
+  );
+}
+
+// ─── TikTok Icon ────────────────────────────────────────────────────────────
+
+function TikTokIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 448 512"
+      xmlns="http://www.w3.org/2000/svg"
+      fill="currentColor"
+    >
+      <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+    </svg>
   );
 }
 
@@ -905,7 +919,7 @@ export default function AdminPage() {
           </div>
 
           {/* Tab switcher */}
-          <div className="flex gap-1 surface-secondary rounded-xl p-1">
+          <div className="flex gap-1 bg-black/5 dark:bg-white/5 rounded-xl p-1">
             <button
               onClick={() => setActiveTab("stats")}
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
@@ -1210,7 +1224,7 @@ export default function AdminPage() {
                     Infrastructure costs, API calls, and growth metrics
                   </p>
                 </div>
-                <div className="flex items-center gap-1 rounded-lg surface-secondary border border-themed p-1">
+                <div className="flex items-center gap-1 rounded-lg bg-black/5 dark:bg-white/5 border border-themed p-1">
                   {(["7", "30", "90"] as const).map((range) => (
                     <button
                       key={range}
@@ -1364,14 +1378,14 @@ export default function AdminPage() {
                               </BarChart>
                             </ResponsiveContainer>
                             <div className="grid grid-cols-2 gap-4 mt-4 pt-4 border-t border-themed">
-                              <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
+                              <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-3 text-center">
                                 <div className="flex items-center justify-center gap-2 mb-1">
                                   <Instagram className="h-4 w-4 text-blue-500" />
                                   <span className="text-xs text-themed-muted">Instagram</span>
                                 </div>
                                 <p className="text-xl font-bold text-themed">{usageData.apiCalls.instagram}</p>
                               </div>
-                              <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
+                              <div className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-3 text-center">
                                 <div className="flex items-center justify-center gap-2 mb-1">
                                   <TikTokIcon className="h-4 w-4 text-themed" />
                                   <span className="text-xs text-themed-muted">TikTok</span>
@@ -1402,11 +1416,11 @@ export default function AdminPage() {
                           User Growth
                         </h3>
                         <div className="ml-auto flex items-center gap-4">
-                          <div className="rounded-lg surface-secondary border border-themed px-3 py-1.5">
+                          <div className="rounded-lg bg-black/5 dark:bg-white/5 border border-themed px-3 py-1.5">
                             <span className="text-xs text-themed-dim">Active 7d: </span>
                             <span className="text-sm font-bold text-themed">{usageData.activeUsers.last7d}</span>
                           </div>
-                          <div className="rounded-lg surface-secondary border border-themed px-3 py-1.5">
+                          <div className="rounded-lg bg-black/5 dark:bg-white/5 border border-themed px-3 py-1.5">
                             <span className="text-xs text-themed-dim">Active 30d: </span>
                             <span className="text-sm font-bold text-themed">{usageData.activeUsers.last30d}</span>
                           </div>
@@ -1488,7 +1502,7 @@ export default function AdminPage() {
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                         {Object.entries(usageData.services.database.breakdown).map(([table, count]) => (
-                          <div key={table} className="rounded-xl surface-secondary border border-themed p-3 text-center">
+                          <div key={table} className="rounded-xl bg-black/5 dark:bg-white/5 border border-themed p-3 text-center">
                             <p className="text-lg font-bold text-themed">{count.toLocaleString()}</p>
                             <p className="text-xs text-themed-dim mt-0.5 capitalize">{table}</p>
                           </div>
@@ -2288,7 +2302,7 @@ export default function AdminPage() {
 
 function DebugContextPill({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg surface-secondary border border-themed px-2.5 py-1.5">
+    <div className="rounded-lg bg-black/5 dark:bg-white/5 border border-themed px-2.5 py-1.5">
       <span className="block text-[10px] text-themed-dim uppercase">{label}</span>
       <span className="text-xs text-themed font-medium truncate block">{value}</span>
     </div>

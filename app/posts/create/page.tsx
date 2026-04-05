@@ -28,7 +28,11 @@ import { BatchDriveModal } from "@/components/posts/BatchDriveModal";
 import { PerformanceGraph } from "@/components/posts/PerformanceGraph";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+const TikTokIcon = ({ className }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
+    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+  </svg>
+);
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -119,7 +123,7 @@ function FolderSearchPicker({
       />
       <ChevronDown className={`absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim pointer-events-none transition-transform ${open ? "rotate-180" : ""}`} />
       {open && (
-        <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-xl border border-themed bg-white dark:bg-[var(--background)] shadow-lg">
+        <div className="absolute z-20 mt-1 w-full max-h-48 overflow-y-auto rounded-xl border border-themed bg-white dark:bg-[#111113] shadow-lg">
           {filtered.length === 0 ? (
             <div className="px-4 py-3 text-xs text-themed-dim">No folders found</div>
           ) : (
@@ -474,7 +478,7 @@ export default function CreatePostPage() {
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-themed">
+          <h1 className="text-3xl font-bold text-black dark:text-white">
             Post Planner
           </h1>
           <p className="mt-2 text-themed-muted">
@@ -758,7 +762,7 @@ export default function CreatePostPage() {
                                   <div className="w-full border-t border-themed" />
                                 </div>
                                 <div className="relative flex justify-center text-[10px]">
-                                  <span className="bg-white dark:bg-[var(--background)] px-2 text-themed-dim">or paste folder link</span>
+                                  <span className="bg-white dark:bg-[#111113] px-2 text-themed-dim">or paste folder link</span>
                                 </div>
                               </div>
                               <input

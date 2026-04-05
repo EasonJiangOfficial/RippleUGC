@@ -363,7 +363,7 @@ export default function CalendarPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-themed">
+          <h1 className="text-3xl font-bold text-black dark:text-white">
             Calendar
           </h1>
           <p className="mt-1 text-themed-muted text-sm">
@@ -591,7 +591,7 @@ export default function CalendarPage() {
                           <Link
                             key={post.id}
                             href={`/posts/${post.id}`}
-                            className="flex items-center justify-between p-3 rounded-xl surface-secondary border border-themed hover:border-blue-600/30 transition-all group"
+                            className="flex items-center justify-between p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 hover:border-blue-600/30 transition-all group"
                           >
                             <div className="flex items-center gap-3 flex-1 min-w-0">
                               {post.video && (

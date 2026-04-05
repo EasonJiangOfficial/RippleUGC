@@ -1,11 +1,18 @@
 "use client";
 
 import { Instagram, Eye, Heart, MessageCircle, Link2 } from "lucide-react";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 dayjs.extend(relativeTime);
+
+function TikTokIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
+      <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.5a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3.15 15a6.34 6.34 0 0 0 6.34 6.34 6.34 6.34 0 0 0 6.34-6.34V8.6a8.21 8.21 0 0 0 4.76 1.52v-3.4a4.85 4.85 0 0 1-1-.03z" />
+    </svg>
+  );
+}
 
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -54,7 +61,7 @@ export function UnifiedVideoCard({
   );
 
   return (
-    <div className="group rounded-xl overflow-hidden surface-secondary border border-themed hover:border-blue-600/30 transition-all duration-200">
+    <div className="group rounded-xl overflow-hidden bg-black/5 dark:bg-white/5 border border-themed hover:border-blue-600/30 transition-all duration-200">
       {/* Thumbnail */}
       <div className="relative aspect-[9/16] bg-black/10 dark:bg-white/5 overflow-hidden">
         {thumbnail ? (

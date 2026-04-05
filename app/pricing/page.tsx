@@ -67,7 +67,7 @@ export default function PricingPage() {
             <Sparkles className="w-3 h-3" />
             7-day free trial included
           </div>
-          <h1 className="text-2xl font-bold text-themed">
+          <h1 className="text-3xl font-bold text-themed">
             One plan. Full power.
           </h1>
           <p className="mt-2 text-themed-muted">
@@ -88,7 +88,6 @@ export default function PricingPage() {
             type="button"
             role="switch"
             aria-checked={interval === "yearly"}
-            aria-label="Toggle yearly billing"
             onClick={() =>
               setInterval((i) => (i === "monthly" ? "yearly" : "monthly"))
             }

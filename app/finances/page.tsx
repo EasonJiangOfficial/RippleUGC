@@ -76,7 +76,7 @@ const TikTokIcon = ({ className }: { className?: string }) => (
 const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-white/95 dark:bg-[var(--background)]/95 border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-white/95 dark:bg-[#09090b]/95 border border-themed rounded-xl p-3 text-sm shadow-xl">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
@@ -328,7 +328,7 @@ export default function FinancesPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-themed">
+          <h1 className="text-3xl font-bold text-black dark:text-white">
             Finances
           </h1>
           <p className="mt-2 text-themed-muted">Track your earnings across campaigns.</p>
@@ -356,7 +356,7 @@ export default function FinancesPage() {
           >
             <GlassCard className="p-5">
               <div className="flex items-center gap-3 mb-3">
-                <div className={`p-2 rounded-xl surface-secondary ${stat.color}`}>
+                <div className={`p-2 rounded-xl bg-black/5 dark:bg-white/5 ${stat.color}`}>
                   <stat.icon className="w-4 h-4" />
                 </div>
                 <span className="text-xs text-themed-dim">{stat.label}</span>
@@ -604,7 +604,7 @@ export default function FinancesPage() {
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={(ev) => ev.stopPropagation()}
-                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs surface-secondary hover:bg-black/10 dark:hover:bg-white/10 transition-colors text-themed-muted hover:text-themed"
+                              className="flex items-center gap-1 px-2 py-1 rounded-lg text-xs bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 transition-colors text-themed-muted hover:text-themed"
                               title={`${t.platform} — @${t.username} (${fmtViews(t.viewCount ?? 0)} views)`}
                             >
                               {t.platform === "INSTAGRAM" ? (

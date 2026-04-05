@@ -1,5 +1,1 @@
 process.env.NEXTAUTH_SECRET
-NEXTAUTH_SECRET
-ENCRYPTION_KEY
-sk_live_51R8ruc
-openssl rand

@@ -293,7 +293,7 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
                 className={`flex items-center gap-1.5 px-3 py-1.5 transition-all ${
                   plannerMode === "planning"
                     ? "bg-blue-600 text-white"
-                    : "surface-secondary text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+                    : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
                 }`}
               >
                 <ClipboardList className="w-3 h-3" />
@@ -305,7 +305,7 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
                 className={`flex items-center gap-1.5 px-3 py-1.5 transition-all ${
                   plannerMode === "schedule"
                     ? "bg-blue-600 text-white"
-                    : "surface-secondary text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+                    : "bg-black/5 dark:bg-white/5 text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
                 }`}
               >
                 <CalendarCheck className="w-3 h-3" />

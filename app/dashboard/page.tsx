@@ -195,7 +195,7 @@ export default function DashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-themed">
-            {getGreeting()}, <span className="font-display italic">{session?.user?.name || "Creator"}</span>
+            {getGreeting()}, <span className="font-display italic text-[1.12em]">{session?.user?.name || "Creator"}</span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
             Here&apos;s your content performance overview.
@@ -337,7 +337,7 @@ export default function DashboardPage() {
                   <button
                     key={range}
                     onClick={() => setViewRange(range)}
-                    className={`px-3 py-2 text-xs font-medium rounded-md transition-colors ${
+                    className={`px-3 py-2.5 text-xs font-medium rounded-md transition-colors min-h-[44px] ${
                       viewRange === range
                         ? "bg-[var(--color-primary)] text-white"
                         : "text-themed-muted hover:text-themed"
@@ -509,9 +509,9 @@ export default function DashboardPage() {
                 </div>
                 <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
                   <motion.div
-                    className="h-full rounded-full"
-                    initial={{ width: "0%" }}
-                    animate={{ width: `${Math.max(2, (data.instagramViews / Math.max(data.totalViews, 1)) * 100)}%` }}
+                    className="h-full rounded-full origin-left"
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: Math.max(0.02, data.instagramViews / Math.max(data.totalViews, 1)) }}
                     transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.3 }}
                     style={{ backgroundColor: "var(--color-instagram)" }}
                   />
@@ -527,9 +527,9 @@ export default function DashboardPage() {
                 </div>
                 <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
                   <motion.div
-                    className="h-full rounded-full"
-                    initial={{ width: "0%" }}
-                    animate={{ width: `${Math.max(2, (data.tiktokViews / Math.max(data.totalViews, 1)) * 100)}%` }}
+                    className="h-full rounded-full origin-left"
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: Math.max(0.02, data.tiktokViews / Math.max(data.totalViews, 1)) }}
                     transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.3 }}
                     style={{ backgroundColor: "var(--color-tiktok-accent)" }}
                   />

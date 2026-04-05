@@ -23,7 +23,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
-import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
 
 const navigation = [
@@ -132,58 +132,49 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
 
   return (
     <>
-      <div className="flex h-16 shrink-0 items-center px-5">
-        <Link href="/dashboard" className="flex items-center">
+      <div className="flex h-20 shrink-0 items-center justify-center px-4">
+        <Link href="/dashboard" className="flex items-center justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/Full-black-transparent.png"
             alt="RippleUGC logo"
-            className="h-8 dark:hidden"
+            className="h-12 dark:hidden"
           />
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/full-white-transparent.png"
             alt="RippleUGC logo"
-            className="h-8 hidden dark:block"
+            className="h-12 hidden dark:block"
           />
         </Link>
       </div>
 
       <nav data-tutorial="sidebar-nav" className="flex flex-1 flex-col px-4 pt-4 pb-8 space-y-2 relative">
-        <LayoutGroup>
-          {navigation.map((item) => {
-            const isActive = pathname === item.href;
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={onNavigate}
+        {navigation.map((item) => {
+          const isActive = pathname === item.href;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              onClick={onNavigate}
+              className={cn(
+                "group flex items-center gap-x-3 rounded-xl p-3 text-sm font-medium transition-all duration-200",
+                isActive
+                  ? "bg-blue-600/10 dark:bg-white/10 text-themed shadow-[inset_0_1px_1px_var(--glass-highlight)]"
+                  : "text-themed-muted hover:bg-themed-hover hover:text-themed"
+              )}
+            >
+              <item.icon
                 className={cn(
-                  "group relative flex items-center gap-x-3 rounded-lg p-2.5 text-sm font-medium transition-colors duration-150",
-                  isActive
-                    ? "text-themed"
-                    : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
+                  "h-5 w-5 shrink-0 transition-colors",
+                  isActive ? "text-blue-600 dark:text-blue-500" : "text-themed-dim group-hover:text-themed-muted"
                 )}
-              >
-                {isActive && (
-                  <motion.div
-                    layoutId="sidebar-active"
-                    className="absolute inset-0 rounded-lg bg-[var(--surface-secondary)]"
-                    transition={{ type: "spring", stiffness: 350, damping: 30 }}
-                  />
-                )}
-                <item.icon
-                  className={cn(
-                    "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
-                    isActive ? "text-themed" : "text-themed-dim group-hover:text-themed-muted"
-                  )}
-                  aria-hidden="true"
-                />
-                <span className="relative z-10">{item.name}</span>
-              </Link>
-            );
-          })}
-        </LayoutGroup>
+                aria-hidden="true"
+              />
+              {item.name}
+            </Link>
+          );
+        })}
       </nav>
 
       {/* Upgrade to Pro — visible for all non-Pro users */}
@@ -278,7 +269,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
               transition={{ duration: 0.15 }}
-              className="absolute bottom-full left-4 right-4 mb-2 bg-[var(--surface)] border border-themed p-2 shadow-xl rounded-lg"
+              className="absolute bottom-full left-4 right-4 mb-2 glass-panel p-2 shadow-xl rounded-xl"
             >
               <Link
                 href="/settings"
@@ -353,8 +344,6 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
 
         <button
           onClick={() => setMenuOpen((p) => !p)}
-          aria-label="User menu"
-          aria-expanded={menuOpen}
           className="group flex w-full items-center gap-3 rounded-xl p-3 text-sm font-medium text-themed-muted hover:bg-themed-hover hover:text-themed transition-all duration-200"
         >
           {userImage ? (
@@ -386,8 +375,8 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
 
 export const Sidebar = () => {
   return (
-    <aside className="flex h-full w-60 flex-col bg-[var(--surface)] border-r border-themed relative z-20">
+    <div className="flex h-full w-64 flex-col glass-panel rounded-none border-t-0 border-b-0 border-l-0 border-themed relative z-20">
       <SidebarContent />
-    </aside>
+    </div>
   );
 };

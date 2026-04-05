@@ -93,7 +93,7 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
         if ((e.target as HTMLElement).closest("a")) return;
         router.push(`/posts/${id}`);
       }}
-      className="flex-1 flex gap-4 p-4 rounded-xl surface-secondary border border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors cursor-pointer"
+      className="flex-1 flex gap-4 p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-black/8 dark:border-white/8 hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors cursor-pointer"
     >
       {/* Video thumbnail */}
       {video?.id ? (
@@ -101,7 +101,7 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
           <VideoThumbnail videoId={video.id} />
         </div>
       ) : (
-        <div className="shrink-0 w-16 h-28 rounded-lg surface-secondary border border-themed flex items-center justify-center">
+        <div className="shrink-0 w-16 h-28 rounded-lg bg-black/5 dark:bg-white/5 border border-themed flex items-center justify-center">
           <VideoIcon className="w-5 h-5 text-blue-500/70" />
         </div>
       )}

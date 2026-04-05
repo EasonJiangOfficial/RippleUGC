@@ -77,20 +77,32 @@ export default function ForgotPasswordPage() {
     }
   };
 
+  const headings: Record<Step, string> = {
+    email: "Forgot Password",
+    code: "Check Your Email",
+    password: "New Password",
+  };
+
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
-      <div className="w-full max-w-md">
+    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden bg-gray-50 dark:bg-[#09090b]">
+      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-blue-700/40 rounded-full filter blur-[100px] animate-blob" />
+      <div className="absolute top-1/3 right-1/4 w-96 h-96 bg-blue-500/40 rounded-full filter blur-[100px] animate-blob animation-delay-2000" />
+      <div className="absolute bottom-1/4 left-1/3 w-96 h-96 bg-blue-600/30 rounded-full filter blur-[100px] animate-blob animation-delay-4000" />
+
+      <div className="w-full max-w-md relative z-10">
+        <div className="text-center mb-8">
+          <h1 className="text-4xl font-extrabold text-themed tracking-tight">
+            {headings[step]}
+          </h1>
+        </div>
 
         <AnimatePresence mode="wait">
           {step === "email" && (
             <motion.div key="email" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} transition={{ duration: 0.25 }}>
-              <GlassCard glowColor="none" className="p-8">
-                <div className="text-center mb-8">
-                  <h1 className="text-2xl font-bold text-themed">Forgot Password</h1>
-                  <p className="text-themed-muted text-sm mt-2">
-                    Enter your email and we&apos;ll send you a reset code.
-                  </p>
-                </div>
+              <GlassCard glowColor="primary" className="p-8">
+                <p className="text-themed-muted text-sm text-center mb-8">
+                  Enter your email and we&apos;ll send you a reset code.
+                </p>
 
                 <form onSubmit={handleSendCode} className="space-y-5">
                   {error && (
@@ -116,12 +128,11 @@ export default function ForgotPasswordPage() {
 
           {step === "code" && (
             <motion.div key="code" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} transition={{ duration: 0.25 }}>
-              <GlassCard glowColor="none" className="p-8">
+              <GlassCard glowColor="primary" className="p-8">
                 <div className="text-center mb-8">
                   <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-600/10 border border-blue-600/20 mb-4">
                     <ShieldCheck size={28} className="text-blue-400" />
                   </div>
-                  <h1 className="text-2xl font-bold text-themed mb-2">Check Your Email</h1>
                   <p className="text-themed-muted text-sm">
                     We sent a 6-digit code to{" "}
                     <span className="text-themed font-medium">{email}</span>
@@ -162,13 +173,10 @@ export default function ForgotPasswordPage() {
 
           {step === "password" && (
             <motion.div key="password" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} transition={{ duration: 0.25 }}>
-              <GlassCard glowColor="none" className="p-8">
-                <div className="text-center mb-8">
-                  <h1 className="text-2xl font-bold text-themed">New Password</h1>
-                  <p className="text-themed-muted text-sm mt-2">
-                    Choose a new password for your account.
-                  </p>
-                </div>
+              <GlassCard glowColor="primary" className="p-8">
+                <p className="text-themed-muted text-sm text-center mb-8">
+                  Choose a new password for your account.
+                </p>
 
                 <form onSubmit={handleResetPassword} className="space-y-5">
                   {error && (

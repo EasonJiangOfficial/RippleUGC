@@ -15,12 +15,20 @@ import {
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { InspirationCard } from "./InspirationCard";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 dayjs.extend(relativeTime);
+
+// TikTok icon
+function TikTokIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
+      <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-2.88 2.5 2.89 2.89 0 0 1-2.89-2.89 2.89 2.89 0 0 1 2.89-2.89c.28 0 .54.04.79.1v-3.5a6.37 6.37 0 0 0-.79-.05A6.34 6.34 0 0 0 3.15 15a6.34 6.34 0 0 0 6.34 6.34 6.34 6.34 0 0 0 6.34-6.34V8.6a8.21 8.21 0 0 0 4.76 1.52v-3.4a4.85 4.85 0 0 1-1-.03z" />
+    </svg>
+  );
+}
 
 interface InspirationVideo {
   id: string;
@@ -211,14 +219,14 @@ export function InspirationSection({ campaignId }: InspirationSectionProps) {
                     }
                   }}
                   placeholder="Enter username (e.g. @brandname)"
-                  className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                  className="flex-1 bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-sm text-themed placeholder:text-themed/40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
                 />
                 <select
                   value={newPlatform}
                   onChange={(e) =>
                     setNewPlatform(e.target.value as "INSTAGRAM" | "TIKTOK")
                   }
-                  className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                  className="bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
                 >
                   <option value="INSTAGRAM">Instagram</option>
                   <option value="TIKTOK">TikTok</option>
@@ -260,7 +268,7 @@ export function InspirationSection({ campaignId }: InspirationSectionProps) {
                     {sources.map((source) => (
                       <div
                         key={source.id}
-                        className="flex items-center gap-2 surface-secondary border border-themed rounded-full px-3 py-1.5"
+                        className="flex items-center gap-2 bg-black/5 dark:bg-white/5 border border-themed rounded-full px-3 py-1.5"
                       >
                         {source.platform === "INSTAGRAM" ? (
                           <Instagram className="w-3.5 h-3.5 text-blue-400" />
@@ -305,7 +313,7 @@ export function InspirationSection({ campaignId }: InspirationSectionProps) {
                   <select
                     value={filterCreator}
                     onChange={(e) => { setFilterCreator(e.target.value); setCurrentPage(1); }}
-                    className="surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                    className="bg-black/5 dark:bg-white/5 border border-themed rounded-lg px-2.5 py-1.5 text-xs text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
                   >
                     <option value="all">All Creators</option>
                     {sources.map((s) => (
@@ -314,7 +322,7 @@ export function InspirationSection({ campaignId }: InspirationSectionProps) {
                       </option>
                     ))}
                   </select>
-                  <div className="flex items-center surface-secondary border border-themed rounded-lg overflow-hidden">
+                  <div className="flex items-center bg-black/5 dark:bg-white/5 border border-themed rounded-lg overflow-hidden">
                     <button
                       onClick={() => setSortBy("recent")}
                       className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${

@@ -998,7 +998,7 @@ export default function BrandOnboardingPage() {
   // ---------------------------------------------------------------------------
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden bg-gray-50 dark:bg-[var(--background)]">
+    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden bg-gray-50 dark:bg-[#09090b]">
       {/* Animated background blobs */}
       <div className="absolute top-1/4 right-1/4 w-96 h-96 bg-blue-700/40 rounded-full filter blur-[100px] animate-blob" />
       <div className="absolute bottom-1/3 left-1/4 w-96 h-96 bg-blue-600/40 rounded-full filter blur-[100px] animate-blob animation-delay-2000" />
