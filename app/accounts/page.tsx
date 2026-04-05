@@ -199,7 +199,7 @@ export default function AccountsPage() {
             Manage your social media channels for auto-posting.
           </p>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           <Button
             variant="secondary"
             size="sm"

@@ -590,7 +590,7 @@ function DashboardView() {
           </div>
           <div className="mt-4 rounded-xl bg-gradient-to-r from-amber-500/10 to-orange-500/10 border border-amber-500/20 p-4 text-center">
             <p className="text-sm text-themed-muted">Total Earnings</p>
-            <p className="text-3xl font-bold text-amber-500 dark:text-amber-400 mt-1">
+            <p className="text-2xl sm:text-3xl font-bold text-amber-500 dark:text-amber-400 mt-1">
               ${DEMO_STATS.earnings.toLocaleString()}
             </p>
           </div>

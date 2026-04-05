@@ -730,6 +730,7 @@ export default function LandingPage() {
   const heroRef = useRef<HTMLElement>(null);
   const mouseNormRef = useRef({ x: 0, y: 0 });
   const [mouseNorm, setMouseNorm] = useState({ x: 0, y: 0 });
+  const [demoHovered, setDemoHovered] = useState(false);
   const throttleRef = useRef(0);
 
   const handleHeroMouseMove = useCallback((e: React.MouseEvent) => {
@@ -918,12 +919,12 @@ export default function LandingPage() {
           <HeroCTA />
 
           {/* Interactive demo mini-site */}
-          <InteractiveDemo mouseX={mouseNorm.x} mouseY={mouseNorm.y} />
+          <InteractiveDemo mouseX={mouseNorm.x} mouseY={mouseNorm.y} onHoverChange={setDemoHovered} />
         </div>
       </section>
 
       {/* ── SECTION 3: Logo Bar (Auto-Scrolling) ──────────────────── */}
-      <section className="py-12 bg-white">
+      <section className={`py-12 bg-white transition-opacity duration-300 ${demoHovered ? "opacity-0" : "opacity-100"}`}>
         <motion.p
           initial="hidden"
           whileInView="visible"
@@ -953,13 +954,13 @@ export default function LandingPage() {
           ════════════════════════════════════════════════════════════════ */}
 
       {/* ── SOLO 1: Scheduling ─────────────────────────────────────── */}
-      <section id="features" className="py-24">
+      <section id="features" className="py-14 md:py-24">
         <motion.div
           initial="hidden"
           whileInView="visible"
           viewport={{ once: true }}
           variants={stagger}
-          className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-16 items-center"
+          className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
           <motion.div variants={fadeUp}>
             <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
@@ -968,7 +969,7 @@ export default function LandingPage() {
             <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
               Schedule once, publish <span className="font-display italic text-blue-600 text-[1.12em]">everywhere</span>
             </h2>
-            <p className="text-gray-500 text-xl leading-relaxed mb-8">
+            <p className="text-gray-500 text-base md:text-xl leading-relaxed mb-8">
               Connect all your Instagram and TikTok accounts. Pick your video, write your caption,
               choose the time — RippleUGC posts it automatically across every account you select. Drag
               and drop in the calendar to reschedule instantly.
@@ -998,7 +999,7 @@ export default function LandingPage() {
       </section>
 
       {/* ── SOLO 2: Earnings ──────────────────────────────────────── */}
-      <section className="py-24 bg-gray-50">
+      <section className="py-14 md:py-24 bg-gray-50">
         <motion.div
           initial="hidden"
           whileInView="visible"
@@ -1013,7 +1014,7 @@ export default function LandingPage() {
             <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
               Track <span className="font-display italic text-blue-600 text-[1.12em]">every</span> dollar you earn
             </h2>
-            <p className="text-gray-500 text-xl leading-relaxed max-w-2xl mx-auto">
+            <p className="text-gray-500 text-base md:text-xl leading-relaxed max-w-2xl mx-auto">
               See exactly how much you&apos;ve made — per video, per campaign, per month. RippleUGC
               automatically calculates base pay plus view-based bonuses, so you always know what
               you&apos;re owed.
@@ -1042,13 +1043,13 @@ export default function LandingPage() {
       </section>
 
       {/* ── SOLO 3: Live Dashboard ─────────────────────────────────── */}
-      <section className="py-24">
+      <section className="py-14 md:py-24">
         <motion.div
           initial="hidden"
           whileInView="visible"
           viewport={{ once: true }}
           variants={stagger}
-          className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-16 items-center"
+          className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
           <motion.div variants={fadeUp}>
             <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-emerald-600 uppercase tracking-widest mb-4">
@@ -1057,7 +1058,7 @@ export default function LandingPage() {
             <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
               Your <span className="font-display italic text-blue-600 text-[1.12em]">command center</span> at a glance
             </h2>
-            <p className="text-gray-500 text-xl leading-relaxed mb-8">
+            <p className="text-gray-500 text-base md:text-xl leading-relaxed mb-8">
               See exactly how many posts are scheduled, how many went live today, and flag any failures
               — all from one dashboard. Real-time stats, recent activity, and actionable insights
               without digging through menus.
@@ -1086,13 +1087,13 @@ export default function LandingPage() {
       </section>
 
       {/* ── SOLO 4: Google Drive Auto-Schedule ─────────────────────── */}
-      <section className="py-24 bg-gray-50">
+      <section className="py-14 md:py-24 bg-gray-50">
         <motion.div
           initial="hidden"
           whileInView="visible"
           viewport={{ once: true }}
           variants={stagger}
-          className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-16 items-center"
+          className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
           <motion.div variants={fadeUp} className="order-2 lg:order-1">
             <div className="relative aspect-square max-w-md mx-auto">
@@ -1130,7 +1131,7 @@ export default function LandingPage() {
             <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
               Drop videos in Drive, we handle <span className="font-display italic text-blue-600 text-[1.12em]">the rest</span>
             </h2>
-            <p className="text-gray-500 text-xl leading-relaxed mb-8">
+            <p className="text-gray-500 text-base md:text-xl leading-relaxed mb-8">
               Connect a Google Drive folder to any campaign. Every time you add a new video,
               RippleUGC automatically detects it, uploads it, and schedules it across your accounts
               — with smart time spacing based on your daily posting target.
@@ -1156,7 +1157,7 @@ export default function LandingPage() {
       {/* ════════════════════════════════════════════════════════════════
           SMALL FEATURES CARD GRID
           ════════════════════════════════════════════════════════════════ */}
-      <section id="how-it-works" className="py-24 bg-gray-50">
+      <section id="how-it-works" className="py-14 md:py-24 bg-gray-50">
         <motion.div
           initial="hidden"
           whileInView="visible"
@@ -1164,7 +1165,7 @@ export default function LandingPage() {
           variants={stagger}
           className="max-w-6xl mx-auto px-6"
         >
-          <motion.div variants={fadeUp} className="text-center mb-16">
+          <motion.div variants={fadeUp} className="text-center mb-10 md:mb-16">
             <div className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-3 py-1 rounded-full text-xs text-gray-600 uppercase tracking-widest mb-4">
               AND MORE
             </div>
@@ -1204,7 +1205,7 @@ export default function LandingPage() {
       </section>
 
       {/* ── BRAND FEATURES — COMMENTED OUT ─────────────────────────
-      <section id="brands" className="max-w-6xl mx-auto px-6 py-24">
+      <section id="brands" className="max-w-6xl mx-auto px-6 py-14 md:py-24">
         <div className="text-center mb-16">
           <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
             FOR BRANDS
@@ -1234,7 +1235,7 @@ export default function LandingPage() {
       ── END BRAND FEATURES ──────────────────────────────────────── */}
 
       {/* ── Video Demo — HIDDEN FOR NOW ──────────────────────────
-      <section className="py-24">
+      <section className="py-14 md:py-24">
         <motion.div
           initial="hidden"
           whileInView="visible"
@@ -1262,7 +1263,7 @@ export default function LandingPage() {
       ── END Video Demo ─────────────────────────────────────── */}
 
       {/* ── Dark Section — Why RippleUGC — HIDDEN FOR NOW ─────────
-      <section className="py-24" style={{ backgroundColor: "#0f1d3d" }}>
+      <section className="py-14 md:py-24" style={{ backgroundColor: "#0f1d3d" }}>
         <motion.div
           initial="hidden"
           whileInView="visible"
@@ -1297,7 +1298,7 @@ export default function LandingPage() {
       ── END Why RippleUGC ─── */}
 
       {/* ── Stats Callout — HIDDEN FOR NOW ─────────────────────────
-      <section className="py-24">
+      <section className="py-14 md:py-24">
         <motion.div
           initial="hidden"
           whileInView="visible"
@@ -1320,7 +1321,7 @@ export default function LandingPage() {
       ── END Stats Callout ──────────────────────────────────────── */}
 
       {/* ── Testimonials — HIDDEN FOR NOW ──────────────────────────
-      <section className="py-24 bg-gray-50">
+      <section className="py-14 md:py-24 bg-gray-50">
         <motion.div
           initial="hidden"
           whileInView="visible"
@@ -1367,7 +1368,7 @@ export default function LandingPage() {
       ── END Testimonials ─────────────────────────────────────── */}
 
       {/* ── Pricing ────────────────────────────────────────────────── */}
-      <section id="pricing" className="max-w-5xl mx-auto px-6 py-24">
+      <section id="pricing" className="max-w-5xl mx-auto px-6 py-14 md:py-24">
         <motion.div
           initial="hidden"
           whileInView="visible"
@@ -1622,7 +1623,7 @@ export default function LandingPage() {
       </section>
 
       {/* ── Final CTA ──────────────────────────────────────────────── */}
-      <section className="py-24 bg-gray-50">
+      <section className="py-14 md:py-24 bg-gray-50">
         <motion.div
           initial="hidden"
           whileInView="visible"
@@ -1653,7 +1654,7 @@ export default function LandingPage() {
       {/* ── Footer ─────────────────────────────────────────────────── */}
       <footer className="border-t border-gray-200 py-16">
         <div className="max-w-6xl mx-auto px-6">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-12">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-12">
             <div className="col-span-2 md:col-span-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/Full-black-transparent.png" alt="RippleUGC logo" className="h-8 mb-4" />

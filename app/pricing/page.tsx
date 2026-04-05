@@ -171,7 +171,7 @@ export default function PricingPage() {
               Creator Pro
             </p>
             <div className="flex items-end gap-1">
-              <span className="text-5xl font-extrabold text-themed">
+              <span className="text-4xl sm:text-5xl font-extrabold text-themed">
                 ${interval === "yearly" ? yearlyMonthly : monthlyPrice}
               </span>
               <span className="text-themed-muted mb-1.5 text-sm">/month</span>
