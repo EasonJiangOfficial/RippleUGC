@@ -171,6 +171,7 @@ export async function runWarmup(
   }
 
   const startTimeRef = Date.now();
+  let screenshotInterval: ReturnType<typeof setInterval> | undefined;
 
   try {
     await prisma.engagementSession.update({
@@ -196,6 +197,25 @@ export async function runWarmup(
     await sleep(3_000 + Math.random() * 2_000);
     await dismissPopups(page, platform, tag, username);
     console.log(`[${tag}] [${ts()}] @${username} feed ready — starting warmup`);
+
+    // Start live screenshot streaming via Redis pub/sub
+    try {
+      const { getPublisher } = await import("@/lib/redis-pubsub");
+      const pub = getPublisher();
+      screenshotInterval = setInterval(async () => {
+        try {
+          const screenshot = await page.screenshot({ type: "jpeg", quality: 50 });
+          await pub.publish(
+            `warmup-live:${sessionId}`,
+            screenshot.toString("base64")
+          );
+        } catch {
+          /* page may be navigating or closed */
+        }
+      }, 3000);
+    } catch {
+      console.warn(`[${tag}] @${username} could not start live screenshot streaming`);
+    }
 
     const startTime = Date.now();
 
@@ -249,6 +269,8 @@ export async function runWarmup(
       where: { id: sessionId },
       data: { status: "FAILED", endedAt: new Date(), error: message },
     });
+  } finally {
+    if (screenshotInterval) clearInterval(screenshotInterval);
   }
 
   return { actionsPerformed };
