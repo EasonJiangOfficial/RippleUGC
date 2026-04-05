@@ -156,15 +156,21 @@ export async function runWarmup(
     detail?: string
   ): Promise<void> {
     actionCounts[action] = (actionCounts[action] ?? 0) + 1;
-    if (action !== "SCROLL") {
+    const total = actionCounts[action];
+    const elapsed = ((Date.now() - startTimeRef) / 1000).toFixed(0);
+    if (action === "SCROLL") {
+      console.log(`[${tag}] [${ts()}] @${username} scroll #${total} (${elapsed}s elapsed)`);
+    } else {
       console.log(
-        `[${tag}] [${ts()}] @${username} ${action}${detail ? ` — "${detail}"` : ""} (total: ${actionCounts[action]})`
+        `[${tag}] [${ts()}] @${username} ${action}${detail ? ` — "${detail}"` : ""} (total: ${total}, ${elapsed}s elapsed)`
       );
     }
     await prisma.engagementAction.create({
       data: { sessionId, action, detail },
     });
   }
+
+  const startTimeRef = Date.now();
 
   try {
     await prisma.engagementSession.update({
