@@ -5,6 +5,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { AlertTriangle, Instagram, ExternalLink, CheckCircle, XCircle } from "lucide-react";
+// ExternalLink still used in install instructions
 import { useToast } from "@/lib/toast-context";
 import { isExtensionAvailable, getCookiesFromExtension } from "@/lib/cookie-bridge";
 
@@ -55,115 +56,82 @@ export function BatchLinkCookiesModal({
 
     const isInstagram = account.platform.toUpperCase() === "INSTAGRAM";
     const domain = isInstagram ? "instagram.com" : "tiktok.com";
-    const loginUrl = isInstagram
-      ? "https://www.instagram.com/accounts/login/"
-      : "https://www.tiktok.com/login";
     const required = isInstagram ? INSTAGRAM_REQUIRED : TIKTOK_REQUIRED;
 
-    // Open login page in a popup window
-    const popup = window.open(
-      loginUrl,
-      `ripple-login-${account.id}`,
-      "width=500,height=700,scrollbars=yes"
-    );
+    // Capture cookies directly from the browser via extension
+    const cookies = await getCookiesFromExtension(domain);
 
-    if (!popup) {
-      setError("Popup blocked. Please allow popups for this site.");
+    if (!cookies || cookies.length === 0) {
+      setError(
+        "Could not read cookies. Make sure the Cookie Bridge extension is installed and you're logged into " +
+        (isInstagram ? "Instagram" : "TikTok") + " in this browser."
+      );
       setCapturingId(null);
       return;
     }
 
-    // Poll until user logs in and closes the popup, or we detect cookies
-    const checkInterval = setInterval(async () => {
-      // If popup was closed, try to capture cookies
-      if (popup.closed) {
-        clearInterval(checkInterval);
+    // Validate required cookies are present
+    const cookieNames = cookies.map((c) => c.name.toLowerCase());
+    const missing = required.filter((r) => !cookieNames.includes(r));
 
-        const cookies = await getCookiesFromExtension(domain);
+    if (missing.length > 0) {
+      setError(
+        `Not logged in. Open ${isInstagram ? "instagram.com" : "tiktok.com"} in a new tab, log into @${account.username}, then come back and click Link again.`
+      );
+      setCapturingId(null);
+      return;
+    }
 
-        if (!cookies || cookies.length === 0) {
-          setError(
-            "Could not read cookies. Make sure the RippleUGC Cookie Bridge extension is installed and you logged into the correct account."
+    // Verify the cookies belong to the correct account
+    if (isInstagram) {
+      const dsUserIdCookie = cookies.find((c) => c.name === "ds_user_id");
+      if (dsUserIdCookie) {
+        const loggedInUserId = dsUserIdCookie.value;
+        if (loggedInUserId !== account.platformUserId) {
+          const matchingAccount = accounts.find(
+            (a) => a.platform.toUpperCase() === "INSTAGRAM" && a.platformUserId === loggedInUserId
           );
-          setCapturingId(null);
-          return;
-        }
-
-        // Validate required cookies are present
-        const cookieNames = cookies.map((c) => c.name.toLowerCase());
-        const missing = required.filter((r) => !cookieNames.includes(r));
-
-        if (missing.length > 0) {
-          setError(
-            `Missing required cookies: ${missing.join(", ")}. Make sure you're fully logged in, not just on the login page.`
-          );
-          setCapturingId(null);
-          return;
-        }
-
-        // Verify the cookies belong to the correct account
-        if (isInstagram) {
-          const dsUserIdCookie = cookies.find((c) => c.name === "ds_user_id");
-          if (dsUserIdCookie) {
-            const loggedInUserId = dsUserIdCookie.value;
-            // Check against platformUserId — may match igUserId or graphApiUserId
-            if (loggedInUserId !== account.platformUserId) {
-              // Check if this ds_user_id matches ANY other connected account
-              const matchingAccount = accounts.find(
-                (a) => a.platform.toUpperCase() === "INSTAGRAM" && a.platformUserId === loggedInUserId
-              );
-              if (matchingAccount && matchingAccount.id !== account.id) {
-                setError(
-                  `You're logged into @${matchingAccount.username}, but trying to link @${account.username}. Please switch to the correct account in Instagram and try again.`
-                );
-                setCapturingId(null);
-                return;
-              }
-              // If no match found, the platformUserId might use graphApiUserId format — proceed anyway
-            }
-          }
-        }
-
-        // Save cookies to API
-        try {
-          const res = await fetch(`/api/accounts/${account.id}/cookies`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              cookies: cookies.map((c) => ({
-                name: c.name,
-                value: c.value,
-                domain: c.domain,
-                path: c.path,
-              })),
-            }),
-          });
-
-          if (!res.ok) {
-            const data = await res.json().catch(() => ({ error: "Save failed" }));
-            setError(data.error ?? "Failed to save cookies");
+          if (matchingAccount && matchingAccount.id !== account.id) {
+            setError(
+              `You're logged into @${matchingAccount.username}, but trying to link @${account.username}. Switch accounts on Instagram first, then try again.`
+            );
             setCapturingId(null);
             return;
           }
-
-          setLinkedIds((prev) => new Set([...prev, account.id]));
-          toast.success(`@${account.username} linked!`);
-        } catch {
-          setError("Network error. Please try again.");
         }
-
-        setCapturingId(null);
       }
-    }, 500);
+    }
 
-    // Safety timeout — stop polling after 5 minutes
-    setTimeout(() => {
-      clearInterval(checkInterval);
-      if (capturingId === account.id) {
+    // Save cookies to API
+    try {
+      const res = await fetch(`/api/accounts/${account.id}/cookies`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cookies: cookies.map((c) => ({
+            name: c.name,
+            value: c.value,
+            domain: c.domain,
+            path: c.path,
+          })),
+        }),
+      });
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({ error: "Save failed" }));
+        setError(data.error ?? "Failed to save cookies");
         setCapturingId(null);
+        return;
       }
-    }, 5 * 60 * 1000);
-  }, [capturingId, toast]);
+
+      setLinkedIds((prev) => new Set([...prev, account.id]));
+      toast.success(`@${account.username} linked!`);
+    } catch {
+      setError("Network error. Please try again.");
+    }
+
+    setCapturingId(null);
+  }, [accounts, toast]);
 
   const handleDone = () => {
     if (linkedIds.size > 0) onSuccess();
@@ -240,15 +208,8 @@ export function BatchLinkCookiesModal({
     <Modal isOpen onClose={handleDone} title="Link Browser Sessions">
       <div className="space-y-4">
         <p className="text-sm text-themed-muted">
-          Click &quot;Link&quot; on each account. A login window will open — log into that account and close the window. Your session will be captured automatically.
+          Log into each account on Instagram/TikTok in your browser, then click &quot;Link&quot; to capture the session. Use the platform&apos;s account switcher to switch between accounts.
         </p>
-
-        <div className="flex items-start gap-2 p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-400">
-          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-          <span>
-            Use Instagram/TikTok&apos;s account switcher to switch between accounts without logging out.
-          </span>
-        </div>
 
         {/* Instagram accounts */}
         {instagramAccounts.length > 0 && (
@@ -287,8 +248,7 @@ export function BatchLinkCookiesModal({
                       isLoading={isCapturing}
                       disabled={isCapturing || (capturingId !== null && capturingId !== account.id)}
                     >
-                      {isCapturing ? "Waiting..." : isLinked ? "Re-link" : "Link"}
-                      {!isCapturing && <ExternalLink className="w-3 h-3 ml-1" />}
+                      {isCapturing ? "Capturing..." : isLinked ? "Re-link" : "Link"}
                     </Button>
                   </div>
                 );
@@ -334,8 +294,7 @@ export function BatchLinkCookiesModal({
                       isLoading={isCapturing}
                       disabled={isCapturing || (capturingId !== null && capturingId !== account.id)}
                     >
-                      {isCapturing ? "Waiting..." : isLinked ? "Re-link" : "Link"}
-                      {!isCapturing && <ExternalLink className="w-3 h-3 ml-1" />}
+                      {isCapturing ? "Capturing..." : isLinked ? "Re-link" : "Link"}
                     </Button>
                   </div>
                 );
