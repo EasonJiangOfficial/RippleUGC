@@ -181,7 +181,7 @@ export async function runWarmup(
     const page = await context.newPage();
     const feedUrl =
       platform === "INSTAGRAM"
-        ? "https://www.instagram.com/"
+        ? "https://www.instagram.com/reels/"
         : "https://www.tiktok.com/foryou";
 
     console.log(`[${tag}] [${ts()}] @${username} navigating to ${feedUrl}`);
@@ -210,13 +210,8 @@ export async function runWarmup(
         break;
       }
 
-      // Scroll
-      if (platform === "INSTAGRAM") {
-        const scrollAmount = 300 + Math.floor(Math.random() * 500);
-        await page.evaluate((amount) => window.scrollBy(0, amount), scrollAmount);
-      } else {
-        await page.keyboard.press("ArrowDown");
-      }
+      // Scroll to next video — both Reels and TikTok FYP use swipe/arrow down
+      await page.keyboard.press("ArrowDown");
       await recordAction("SCROLL");
       actionsPerformed++;
 
