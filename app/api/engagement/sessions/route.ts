@@ -113,6 +113,7 @@ export async function GET(_req: NextRequest) {
         endedAt: s.endedAt,
         durationMs,
         actionCounts,
+        recordingUrl: s.recordingUrl ?? null,
         createdAt: s.createdAt,
       };
     }),
