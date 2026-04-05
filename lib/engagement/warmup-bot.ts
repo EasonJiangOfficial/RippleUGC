@@ -70,58 +70,73 @@ async function dismissPopups(
   tag: string,
   username: string
 ): Promise<void> {
-  // Try multiple rounds — some popups appear after dismissing others
   for (let round = 0; round < 3; round++) {
     let dismissed = false;
 
-    const selectors =
+    // Strategy 1: Click by visible text (works for div, button, span, etc.)
+    const dismissTexts =
       platform === "INSTAGRAM"
-        ? [
-            // "Save your login info?" → "Not now" (case variations)
-            'button:has-text("Not now")',
-            'button:has-text("Not Now")',
-            'div[role="button"]:has-text("Not now")',
-            'div[role="button"]:has-text("Not Now")',
-            // "Turn on Notifications"
-            'button:has-text("Not Now")',
-            // Cookie consent
-            'button:has-text("Decline optional cookies")',
-            'button:has-text("Allow essential and optional cookies")',
-            'button:has-text("Allow all cookies")',
-            // Generic close/dismiss (X buttons on modals)
-            '[aria-label="Close"]',
-            '[aria-label="Dismiss"]',
-            'svg[aria-label="Close"]',
-            // Dialog close buttons
-            'div[role="dialog"] button:has-text("Not now")',
-            'div[role="dialog"] button:has-text("Not Now")',
-            'div[role="dialog"] [aria-label="Close"]',
-          ]
-        : [
-            'button:has-text("Not now")',
-            'button:has-text("Not Now")',
-            'button:has-text("Decline")',
-            'button:has-text("Close")',
-            'button:has-text("Maybe later")',
-            '[data-e2e="modal-close-inner-button"]',
-            '[aria-label="Close"]',
-          ];
+        ? ["Not now", "Not Now", "Decline optional cookies", "Allow all cookies"]
+        : ["Not now", "Not Now", "Decline", "Close", "Maybe later"];
 
-    for (const selector of selectors) {
+    for (const text of dismissTexts) {
+      try {
+        const el = page.getByText(text, { exact: true }).first();
+        if (await el.isVisible({ timeout: 500 })) {
+          await el.click();
+          console.log(`[${tag}] [${ts()}] @${username} dismissed: "${text}"`);
+          await sleep(800);
+          dismissed = true;
+        }
+      } catch { /* not found */ }
+    }
+
+    // Strategy 2: Click by role (aria buttons, close icons)
+    const roleSelectors =
+      platform === "INSTAGRAM"
+        ? ['[aria-label="Close"]', '[aria-label="Dismiss"]', 'div[role="dialog"] [aria-label="Close"]']
+        : ['[data-e2e="modal-close-inner-button"]', '[aria-label="Close"]'];
+
+    for (const selector of roleSelectors) {
       try {
         const btn = page.locator(selector).first();
         if (await btn.isVisible({ timeout: 500 })) {
           await btn.click();
-          console.log(`[${tag}] [${ts()}] @${username} dismissed popup: ${selector}`);
+          console.log(`[${tag}] [${ts()}] @${username} dismissed: ${selector}`);
           await sleep(800);
           dismissed = true;
         }
-      } catch {
-        // Not visible — skip
-      }
+      } catch { /* not found */ }
     }
 
-    if (!dismissed) break; // No more popups to dismiss
+    // Strategy 3: JavaScript fallback — find and click any element containing "Not now"
+    if (!dismissed) {
+      try {
+        const clicked = await page.evaluate(() => {
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+          while (walker.nextNode()) {
+            const el = walker.currentNode as HTMLElement;
+            const text = el.textContent?.trim();
+            if (
+              (text === "Not now" || text === "Not Now") &&
+              el.offsetParent !== null &&
+              el.children.length === 0
+            ) {
+              el.click();
+              return true;
+            }
+          }
+          return false;
+        });
+        if (clicked) {
+          console.log(`[${tag}] [${ts()}] @${username} dismissed via JS click: "Not now"`);
+          await sleep(800);
+          dismissed = true;
+        }
+      } catch { /* eval failed */ }
+    }
+
+    if (!dismissed) break;
     await sleep(500);
   }
 }
