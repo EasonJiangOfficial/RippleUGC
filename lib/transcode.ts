@@ -84,41 +84,30 @@ export async function transcodeForPublishing(videoUrl: string): Promise<{
     await downloadToFile(videoUrl, inputPath);
     console.log("[transcode] Downloaded to", inputPath);
 
-    // Step 1: Try remux only (copy streams, just fix container + moov atom)
-    // This is nearly instant and uses almost no memory
-    console.log("[transcode] Attempting remux (copy streams + faststart)...");
-    try {
-      await runFfmpeg(inputPath, outputPath, {
-        videoCodec: "copy",
-        audioCodec: "copy",
-        extraOptions: ["-movflags", "faststart"],
-      });
-      console.log("[transcode] Remux succeeded");
-    } catch (remuxErr) {
-      // Step 2: Remux failed — do a lightweight re-encode with low memory usage
-      console.log("[transcode] Remux failed, falling back to lightweight re-encode...");
-      // Clean partial output
-      try { if (existsSync(outputPath)) unlinkSync(outputPath); } catch {}
-
-      await runFfmpeg(inputPath, outputPath, {
-        videoCodec: "libx264",
-        audioCodec: "aac",
-        extraOptions: [
-          "-movflags", "faststart",
-          "-pix_fmt", "yuv420p",
-          "-crf", "28",              // slightly lower quality = less memory
-          "-preset", "ultrafast",    // fastest, least memory
-          "-tune", "fastdecode",
-          "-vf", "scale='min(1080,iw)':-2",  // cap at 1080p width
-          "-r", "30",
-          "-ar", "44100",
-          "-ac", "2",
-          "-threads", "1",           // single thread = less memory
-          "-max_muxing_queue_size", "64",
-        ],
-      });
-      console.log("[transcode] Re-encode succeeded");
-    }
+    // Always re-encode to H.264 + AAC — many phones record in HEVC (H.265)
+    // which Instagram rejects. Remux-only would copy HEVC into MP4 container
+    // but Instagram still can't process it. Use memory-friendly settings.
+    console.log("[transcode] Re-encoding to H.264 (memory-friendly)...");
+    await runFfmpeg(inputPath, outputPath, {
+      videoCodec: "libx264",
+      audioCodec: "aac",
+      extraOptions: [
+        "-movflags", "faststart",
+        "-pix_fmt", "yuv420p",
+        "-crf", "18",               // visually lossless quality
+        "-preset", "medium",         // good quality/speed balance
+        "-profile:v", "high",
+        "-level", "4.0",
+        "-vf", "scale='min(1080,iw)':-2",  // cap at 1080p width
+        "-r", "30",
+        "-ar", "48000",              // 48kHz — Instagram standard
+        "-ac", "2",
+        "-b:a", "192k",             // higher audio bitrate
+        "-threads", "2",
+        "-max_muxing_queue_size", "256",
+      ],
+    });
+    console.log("[transcode] Re-encode succeeded");
 
     const buffer = await readFileToBuffer(outputPath);
     console.log("[transcode] Output size:", (buffer.length / 1024 / 1024).toFixed(1), "MB");

@@ -156,12 +156,14 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
       // Schedule view: show posts by their scheduled date
       const dayPosts = posts.filter((p) => {
         const scheduled = dayjs(p.scheduledAt);
+        const created = dayjs(p.createdAt);
         const inDay = (d: dayjs.Dayjs) => d.isAfter(startOfDay.subtract(1, "ms")) && d.isBefore(endOfDay.add(1, "ms"));
 
         if (plannerMode === "planning" && isToday) {
-          // Today in planning mode: show ALL posts that haven't been published yet
-          const notDone = !["PUBLISHED", "CANCELLED", "REJECTED"].includes(p.status);
-          return notDone;
+          // Today in planning mode: show posts created today (including published)
+          // Only hide cancelled/rejected
+          const hidden = ["CANCELLED", "REJECTED"].includes(p.status);
+          return !hidden && (inDay(created) || inDay(scheduled));
         }
         // Schedule view OR planning future days: filter by scheduledAt
         return inDay(scheduled);

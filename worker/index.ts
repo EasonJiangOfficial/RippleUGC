@@ -92,40 +92,26 @@ const worker = new Worker<PublishJobData>(
     });
     publishPostEvent(scheduledPostId, { status: "PUBLISHING" });
 
-    // 2. Transcode video to Instagram-compatible MP4 (H.264, faststart moov atom)
-    // Then re-upload the transcoded version and use its public URL
-    await log("INFO", "Generating video download URL...");
-    const { getPublicUrl, uploadForPublishing, uploadBuffer: uploadStorageBuffer } = await import("@/lib/storage");
+    // 2. Download video from Supabase and upload to external host for publishing.
+    // Supabase's Cloudflare Bot Management blocks Meta/TikTok download bots,
+    // so we re-host the original video (no transcoding — Instagram accepts HEVC/MOV).
+    await log("INFO", "Preparing video for publishing...");
+    const { getPublicUrl, uploadForPublishing } = await import("@/lib/storage");
     const originalUrl = getPublicUrl(post.video.storagePath);
 
     let videoUrl = originalUrl;
-    let transcodedBuffer: Buffer | null = null;
     try {
-      const { transcodeForPublishing } = await import("@/lib/transcode");
-      await log("INFO", "Transcoding video for Instagram/TikTok compatibility...");
-      const { buffer } = await transcodeForPublishing(originalUrl);
-      transcodedBuffer = buffer;
-      // Save transcoded version to Supabase for archival
-      const transcodedPath = post.video.storagePath.replace(/\.[^.]+$/, "-transcoded.mp4");
-      await uploadStorageBuffer(transcodedPath, buffer, "video/mp4");
-      await log("INFO", "Transcode complete");
+      await log("INFO", "Downloading video from storage...");
+      const response = await fetch(originalUrl);
+      if (!response.ok) throw new Error(`Download failed: ${response.status}`);
+      const buffer = Buffer.from(await response.arrayBuffer());
+      await log("INFO", `Downloaded ${(buffer.length / 1024 / 1024).toFixed(1)} MB — uploading to publishing host...`);
+      const filename = `reel-${post.id}-${Date.now()}.mp4`;
+      videoUrl = await uploadForPublishing(buffer, filename);
+      await log("INFO", `Publishing URL ready: ${videoUrl}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      await log("WARN", `Transcode failed (using original): ${msg}`);
-    }
-
-    // Upload to external host for publishing — Supabase's Cloudflare Bot
-    // Management blocks Meta/TikTok download bots from fetching directly
-    if (transcodedBuffer) {
-      try {
-        await log("INFO", "Uploading to publishing host...");
-        const filename = `reel-${post.id}-${Date.now()}.mp4`;
-        videoUrl = await uploadForPublishing(transcodedBuffer, filename);
-        await log("INFO", `Publishing URL ready: ${videoUrl}`);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        await log("WARN", `Publishing upload failed, using original: ${msg}`);
-      }
+      await log("WARN", `Publishing upload failed, using original: ${msg}`);
     }
     await log("INFO", `Video URL ready: ${videoUrl.substring(0, 150)}`);
 
