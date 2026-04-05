@@ -16,9 +16,8 @@ interface LinkCookiesModalProps {
 const INSTAGRAM_REQUIRED_COOKIES = ["sessionid", "csrftoken", "ds_user_id"];
 const TIKTOK_REQUIRED_COOKIES = ["sessionid", "tt_csrf_token"];
 
-const BOOKMARKLET_CODE = `javascript:void((async()=>{try{const c=await cookieStore.getAll();const f=c.map(k=>({name:k.name,value:k.value,domain:k.domain||'.'+location.hostname,path:k.path||'/'}));await navigator.clipboard.writeText(JSON.stringify(f,null,2));alert('Cookies copied! ('+f.length+' cookies) Paste them in RippleUGC.')}catch{const c=document.cookie.split(';').map(s=>{const[n,...v]=s.trim().split('=');return{name:n,value:v.join('='),domain:'.'+location.hostname,path:'/'}});await navigator.clipboard.writeText(JSON.stringify(c,null,2));alert('Cookies copied (fallback mode). Paste them in RippleUGC.')}})())`;
-
-const CONSOLE_SCRIPT = `var _c=await cookieStore.getAll();var _f=_c.map(k=>({name:k.name,value:k.value,domain:k.domain||'.'+location.hostname,path:k.path||'/'}));await navigator.clipboard.writeText(JSON.stringify(_f,null,2));console.log('Cookies copied! ('+_f.length+' cookies)');`;
+// Script captures all non-HttpOnly cookies. sessionid is HttpOnly so it must be pasted separately.
+const CONSOLE_SCRIPT = `var _c=await cookieStore.getAll();var _f=_c.map(k=>({name:k.name,value:k.value,domain:k.domain||'.'+location.hostname,path:k.path||'/'}));console.log(JSON.stringify(_f,null,2));`;
 
 export function LinkCookiesModal({
   accountId,
@@ -28,9 +27,9 @@ export function LinkCookiesModal({
 }: LinkCookiesModalProps) {
   const toast = useToast();
   const [cookieJson, setCookieJson] = useState("");
+  const [sessionId, setSessionId] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [cookieMethod, setCookieMethod] = useState<"console" | "bookmarklet">("console");
 
   const isInstagram = platform.toUpperCase() === "INSTAGRAM";
   const requiredCookies = isInstagram
@@ -40,17 +39,33 @@ export function LinkCookiesModal({
   const handleSubmit = async () => {
     setError(null);
 
+    if (!sessionId.trim()) {
+      setError("Please paste your sessionid value from the Application tab.");
+      return;
+    }
+
     let parsed: Array<{ name: string; value: string; domain: string; path: string }>;
     try {
       parsed = JSON.parse(cookieJson.trim());
     } catch {
-      setError("Invalid JSON. Please paste the cookie array exactly as copied.");
+      setError("Invalid JSON. Please paste the cookie output exactly as shown in the console.");
       return;
     }
 
     if (!Array.isArray(parsed) || parsed.length === 0) {
       setError("Expected a non-empty JSON array of cookies.");
       return;
+    }
+
+    // Inject the manually-provided sessionid into the cookie array
+    const domain = isInstagram ? ".instagram.com" : ".tiktok.com";
+    const existingSessionIdx = parsed.findIndex(
+      (c) => c.name?.toLowerCase() === "sessionid"
+    );
+    if (existingSessionIdx >= 0) {
+      parsed[existingSessionIdx] = { ...parsed[existingSessionIdx], value: sessionId.trim() };
+    } else {
+      parsed.push({ name: "sessionid", value: sessionId.trim(), domain, path: "/" });
     }
 
     // Validate required cookies are present
@@ -88,155 +103,97 @@ export function LinkCookiesModal({
     }
   };
 
-  const copyBookmarklet = () => {
-    navigator.clipboard.writeText(BOOKMARKLET_CODE);
-    toast.success("Bookmarklet copied! Create a new bookmark and paste as the URL.");
-  };
-
   const copyConsoleScript = () => {
     navigator.clipboard.writeText(CONSOLE_SCRIPT);
-    toast.success("Console script copied! Paste it in your browser console.");
+    toast.success("Script copied!");
   };
 
   return (
     <Modal isOpen onClose={onClose} title="Link Browser Session">
       <div className="space-y-4">
         <p className="text-sm text-themed-muted">
-          The auto account warmup scroll bot will automatically scroll and interact with posts on your feed for 5 minutes before and after each scheduled post time. This helps warm up your account around posting.
+          The warmup bot will automatically scroll and interact with posts on your feed for 5 minutes before and after each scheduled post. This helps warm up your account around posting.
         </p>
 
         {/* Warning */}
         <div className="flex items-start gap-2 p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-400">
           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
           <span>
-            This bot scrolls your general feed — it cannot detect your niche or target audience. Do not rely on it as a standalone account warmup strategy. It is designed to add natural activity around your scheduled posts, not to replace niche-specific engagement.
+            This bot scrolls your general feed — it cannot detect your niche or target audience. It is designed to add natural activity around your scheduled posts, not to replace niche-specific engagement.
           </span>
         </div>
 
-        <p className="text-sm text-themed-muted font-medium">
-          Follow these steps to link your browser session:
-        </p>
-
-        {/* Step-by-step instructions */}
+        {/* Step 1: Console script */}
         <div className="space-y-3">
           <div className="flex gap-3">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500/20 text-xs font-bold text-blue-400">
               1
             </span>
-            <div className="text-sm text-themed">
-              <p>
-                Log into{" "}
-                <a
-                  href={isInstagram ? "https://www.instagram.com" : "https://www.tiktok.com"}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-blue-400 underline"
-                >
-                  {isInstagram ? "instagram.com" : "tiktok.com"}
-                </a>{" "}
-                in your browser
-              </p>
+            <div className="text-sm text-themed w-full">
+              <p className="font-medium">Copy cookies from the console</p>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="mt-2 h-7 text-xs border border-themed"
+                onClick={copyConsoleScript}
+              >
+                <Copy className="w-3 h-3 mr-1.5" />
+                Copy Console Script
+              </Button>
+              <ol className="mt-2 text-xs text-themed-dim space-y-1 list-decimal ml-4">
+                <li>Go to {isInstagram ? "instagram.com" : "tiktok.com"} and make sure you&apos;re logged in</li>
+                <li>Press <strong className="text-themed-muted">F12</strong> to open DevTools</li>
+                <li>Click the <strong className="text-themed-muted">Console</strong> tab</li>
+                <li>Paste the script and press Enter</li>
+                <li>Right-click the JSON output → <strong className="text-themed-muted">Copy string contents</strong></li>
+                <li>Paste it below</li>
+              </ol>
             </div>
           </div>
 
+          <textarea
+            className="w-full h-28 rounded-lg border border-themed bg-black/20 p-3 text-xs font-mono text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-500/50 resize-none"
+            placeholder='[{"name":"csrftoken","value":"...","domain":".instagram.com","path":"/"},...]'
+            value={cookieJson}
+            onChange={(e) => {
+              setCookieJson(e.target.value);
+              setError(null);
+            }}
+          />
+
+          {/* Step 2: Session ID from Application tab */}
           <div className="flex gap-3">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500/20 text-xs font-bold text-blue-400">
               2
             </span>
             <div className="text-sm text-themed w-full">
-              <p>Copy your cookies using one of these methods:</p>
-
-              {/* Method tabs */}
-              <div className="flex gap-1 mt-2 mb-2 p-0.5 rounded-md bg-white/5">
-                <button
-                  onClick={() => setCookieMethod("console")}
-                  className={`flex-1 text-xs py-1 rounded transition-colors ${
-                    cookieMethod === "console"
-                      ? "bg-blue-500/20 text-blue-400 font-medium"
-                      : "text-themed-dim hover:text-themed-muted"
-                  }`}
-                >
-                  Console (easiest)
-                </button>
-                <button
-                  onClick={() => setCookieMethod("bookmarklet")}
-                  className={`flex-1 text-xs py-1 rounded transition-colors ${
-                    cookieMethod === "bookmarklet"
-                      ? "bg-blue-500/20 text-blue-400 font-medium"
-                      : "text-themed-dim hover:text-themed-muted"
-                  }`}
-                >
-                  Bookmarklet
-                </button>
-              </div>
-
-              {cookieMethod === "console" ? (
-                <>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="mt-1 h-7 text-xs border border-themed"
-                    onClick={copyConsoleScript}
-                  >
-                    <Copy className="w-3 h-3 mr-1.5" />
-                    Copy Console Script
-                  </Button>
-                  <ol className="mt-2 text-xs text-themed-dim space-y-1 list-decimal ml-4">
-                    <li>Go to {isInstagram ? "instagram.com" : "tiktok.com"} and make sure you're logged in</li>
-                    <li>Right-click anywhere on the page and choose <strong className="text-themed-muted">Inspect</strong> (or press F12)</li>
-                    <li>Click the <strong className="text-themed-muted">Console</strong> tab at the top</li>
-                    <li>Paste the copied script and press Enter</li>
-                    <li>Your cookies are now on your clipboard, come back here and paste them below</li>
-                  </ol>
-                </>
-              ) : (
-                <>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="mt-1 h-7 text-xs border border-themed"
-                    onClick={copyBookmarklet}
-                  >
-                    <Copy className="w-3 h-3 mr-1.5" />
-                    Copy Bookmarklet Code
-                  </Button>
-                  <ol className="mt-2 text-xs text-themed-dim space-y-1 list-decimal ml-4">
-                    <li>Click the button above to copy the code</li>
-                    <li>Right-click your browser's bookmarks bar and choose "Add bookmark"</li>
-                    <li>Name it anything (e.g. "Get Cookies")</li>
-                    <li>Paste the copied code into the <strong className="text-themed-muted">URL</strong> field, then save</li>
-                    <li>While on {isInstagram ? "instagram.com" : "tiktok.com"}, click the bookmark to copy your cookies</li>
-                  </ol>
-                </>
-              )}
+              <p className="font-medium">Copy your <code className="px-1 py-0.5 rounded bg-white/10 text-xs">sessionid</code> separately</p>
+              <ol className="mt-2 text-xs text-themed-dim space-y-1 list-decimal ml-4">
+                <li>In DevTools, click the <strong className="text-themed-muted">Application</strong> tab</li>
+                <li>In the left sidebar, expand <strong className="text-themed-muted">Cookies</strong> → click <strong className="text-themed-muted">https://{isInstagram ? "www.instagram.com" : "www.tiktok.com"}</strong></li>
+                <li>Find <strong className="text-themed-muted">sessionid</strong> in the list</li>
+                <li>Double-click its <strong className="text-themed-muted">Value</strong> and copy it</li>
+              </ol>
             </div>
           </div>
 
-          <div className="flex gap-3">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-500/20 text-xs font-bold text-blue-400">
-              3
-            </span>
-            <div className="text-sm text-themed">
-              <p>Paste the copied cookies below:</p>
-            </div>
-          </div>
+          <input
+            type="text"
+            className="w-full h-10 rounded-lg border border-themed bg-black/20 px-3 text-xs font-mono text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+            placeholder="Paste sessionid value here"
+            value={sessionId}
+            onChange={(e) => {
+              setSessionId(e.target.value);
+              setError(null);
+            }}
+          />
         </div>
-
-        <textarea
-          className="w-full h-32 rounded-lg border border-themed bg-black/20 p-3 text-xs font-mono text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-500/50 resize-none"
-          placeholder='[{"name":"sessionid","value":"...","domain":".instagram.com","path":"/"},...]'
-          value={cookieJson}
-          onChange={(e) => {
-            setCookieJson(e.target.value);
-            setError(null);
-          }}
-        />
 
         {/* Required cookies hint */}
         <div className="flex items-start gap-2 text-xs text-themed-dim">
           <CheckCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
           <span>
-            Required cookies: {requiredCookies.map((c) => (
+            Required: {requiredCookies.map((c) => (
               <code key={c} className="mx-0.5 px-1 py-0.5 rounded bg-white/10 text-themed-muted">{c}</code>
             ))}
           </span>
@@ -251,7 +208,7 @@ export function LinkCookiesModal({
 
         {/* Security note */}
         <p className="text-xs text-themed-dim">
-          Your cookies are encrypted with AES-256-GCM before storage. They are only used by the engagement bot and never shared.
+          Your cookies are encrypted with AES-256-GCM before storage. They are only used by the warmup bot and never shared.
           {isInstagram ? " Instagram cookies expire after ~90 days." : " TikTok cookies expire after ~30 days."}
         </p>
 
@@ -267,7 +224,7 @@ export function LinkCookiesModal({
             className="flex-1"
             onClick={handleSubmit}
             isLoading={isSaving}
-            disabled={!cookieJson.trim()}
+            disabled={!cookieJson.trim() || !sessionId.trim()}
           >
             Link Session
           </Button>
