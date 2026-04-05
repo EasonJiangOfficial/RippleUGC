@@ -1572,6 +1572,7 @@ export default function CampaignDetailPage() {
           accounts={campaign.connectedAccounts.map((a) => ({
             id: a.id,
             platform: a.platform,
+            platformUserId: a.platformUserId,
             username: a.username,
             cookieLinked: a.cookieLinked,
             cookieExpired: a.cookieExpired,

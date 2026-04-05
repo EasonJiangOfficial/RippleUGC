@@ -11,6 +11,7 @@ import { isExtensionAvailable, getCookiesFromExtension } from "@/lib/cookie-brid
 interface AccountInfo {
   id: string;
   platform: string;
+  platformUserId: string;
   username: string;
   cookieLinked: boolean;
   cookieExpired: boolean;
@@ -98,6 +99,29 @@ export function BatchLinkCookiesModal({
           );
           setCapturingId(null);
           return;
+        }
+
+        // Verify the cookies belong to the correct account
+        if (isInstagram) {
+          const dsUserIdCookie = cookies.find((c) => c.name === "ds_user_id");
+          if (dsUserIdCookie) {
+            const loggedInUserId = dsUserIdCookie.value;
+            // Check against platformUserId — may match igUserId or graphApiUserId
+            if (loggedInUserId !== account.platformUserId) {
+              // Check if this ds_user_id matches ANY other connected account
+              const matchingAccount = accounts.find(
+                (a) => a.platform.toUpperCase() === "INSTAGRAM" && a.platformUserId === loggedInUserId
+              );
+              if (matchingAccount && matchingAccount.id !== account.id) {
+                setError(
+                  `You're logged into @${matchingAccount.username}, but trying to link @${account.username}. Please switch to the correct account in Instagram and try again.`
+                );
+                setCapturingId(null);
+                return;
+              }
+              // If no match found, the platformUserId might use graphApiUserId format — proceed anyway
+            }
+          }
         }
 
         // Save cookies to API

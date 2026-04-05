@@ -372,6 +372,7 @@ export default function AccountsPage() {
           accounts={accounts.map((a) => ({
             id: a.id,
             platform: a.platform,
+            platformUserId: a.platformUserId,
             username: a.username,
             cookieLinked: a.cookieLinked,
             cookieExpired: a.cookieExpired,
