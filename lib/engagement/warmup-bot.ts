@@ -62,6 +62,53 @@ export interface WarmupBotOptions {
   customComments?: readonly string[];
 }
 
+// ─── Popup dismissal ────────────────────────────────────────────────────────
+
+async function dismissPopups(
+  page: Page,
+  platform: string,
+  tag: string,
+  username: string
+): Promise<void> {
+  const selectors =
+    platform === "INSTAGRAM"
+      ? [
+          // "Save your login info?" → click "Not now"
+          'button:has-text("Not now")',
+          // "Turn on Notifications" → click "Not Now"
+          'button:has-text("Not Now")',
+          // Cookie consent
+          'button:has-text("Decline optional cookies")',
+          'button:has-text("Allow essential and optional cookies")',
+          // Generic close/dismiss
+          '[aria-label="Close"]',
+          '[aria-label="Dismiss"]',
+        ]
+      : [
+          // "Get the full app experience" → click "Not now"
+          'button:has-text("Not now")',
+          // Cookie banners
+          'button:has-text("Decline")',
+          // Close buttons
+          '[data-e2e="modal-close-inner-button"]',
+          'button:has-text("Close")',
+          'button:has-text("Maybe later")',
+        ];
+
+  for (const selector of selectors) {
+    try {
+      const btn = page.locator(selector).first();
+      if (await btn.isVisible({ timeout: 800 })) {
+        await btn.click();
+        console.log(`[${tag}] [${ts()}] @${username} dismissed popup: ${selector}`);
+        await sleep(500);
+      }
+    } catch {
+      // Not visible — skip
+    }
+  }
+}
+
 // ─── Main ───────────────────────────────────────────────────────────────────
 
 export async function runWarmup(
@@ -105,9 +152,12 @@ export async function runWarmup(
       timeout: 30_000,
     });
 
-    // Wait for feed to load
+    // Dismiss popups (Instagram: "Save login info?", "Turn on notifications?", etc.)
+    // (TikTok: "Get the full app experience", cookie banners, etc.)
+    await dismissPopups(page, platform, tag, username);
     await sleep(3_000 + Math.random() * 2_000);
-    console.log(`[${tag}] [${ts()}] @${username} feed loaded — starting warmup`);
+    await dismissPopups(page, platform, tag, username);
+    console.log(`[${tag}] [${ts()}] @${username} feed ready — starting warmup`);
 
     const startTime = Date.now();
 
@@ -131,6 +181,9 @@ export async function runWarmup(
       }
       await recordAction("SCROLL");
       actionsPerformed++;
+
+      // Dismiss any popups that appeared during scrolling
+      await dismissPopups(page, platform, tag, username);
 
       // Watch video
       const viewDuration = 28_000 + Math.floor(Math.random() * 5_000);

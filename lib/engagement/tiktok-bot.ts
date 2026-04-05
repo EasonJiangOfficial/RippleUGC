@@ -68,6 +68,35 @@ async function recordAction(
   });
 }
 
+// ─── Popup dismissal ────────────────────────────────────────────────────
+
+async function dismissPopups(page: Page): Promise<void> {
+  const dismissSelectors = [
+    // "Not now" button on "Get the full app experience" popup
+    'button:has-text("Not now")',
+    // Close button (X) on various overlays
+    '[data-e2e="modal-close-inner-button"]',
+    // "Decline" cookie banners
+    'button:has-text("Decline")',
+    // Generic close/dismiss buttons
+    'button:has-text("Close")',
+    'button:has-text("Maybe later")',
+  ];
+
+  for (const selector of dismissSelectors) {
+    try {
+      const btn = page.locator(selector).first();
+      if (await btn.isVisible({ timeout: 1_000 })) {
+        await btn.click();
+        console.log(`[tt-bot] [${ts()}] Dismissed popup: ${selector}`);
+        await sleep(500);
+      }
+    } catch {
+      // Not visible — skip
+    }
+  }
+}
+
 // ─── Main bot ────────────────────────────────────────────────────────────────
 
 export interface TikTokBotOptions {
@@ -123,9 +152,12 @@ export async function runTikTokEngagement(
     console.log(`[tt-bot] [${ts()}] Page loaded — URL: ${page.url()}`);
     console.log(`[tt-bot] [${ts()}] Title: ${await page.title()}`);
 
-    // Wait for feed to load
+    // Dismiss "Get the full app experience" popup and any other overlays
+    await dismissPopups(page);
     await sleep(3_000 + Math.random() * 2_000);
-    console.log(`[tt-bot] [${ts()}] Feed wait complete — starting scroll loop`);
+    // Dismiss again in case popups appeared during wait
+    await dismissPopups(page);
+    console.log(`[tt-bot] [${ts()}] Feed ready — starting scroll loop`);
 
     const startTime = Date.now();
 
@@ -139,6 +171,9 @@ export async function runTikTokEngagement(
         console.log(`[tt-bot] Session ${sessionId} cancelled — stopping`);
         break;
       }
+
+      // Dismiss any popups that appeared
+      await dismissPopups(page);
 
       // TikTok uses swipe-down to next video — simulate with keyboard
       await page.keyboard.press("ArrowDown");
