@@ -4,13 +4,49 @@ import { useState, useRef, useEffect } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/lib/toast-context";
-import { motion } from "framer-motion";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   UploadCloud,
   Link,
   X,
   Video as VideoIcon,
 } from "lucide-react";
+
+function UploadSuccessCheck() {
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.5 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ type: "spring", stiffness: 300, damping: 20 }}
+      className="fixed inset-0 z-50 flex items-center justify-center pointer-events-none"
+    >
+      <motion.div
+        initial={{ scale: 0 }}
+        animate={{ scale: 1 }}
+        transition={{ type: "spring", stiffness: 400, damping: 15, delay: 0.1 }}
+        className="w-20 h-20 rounded-full bg-emerald-500/20 flex items-center justify-center"
+      >
+        <motion.svg
+          viewBox="0 0 24 24"
+          className="w-10 h-10 text-emerald-500"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <motion.path
+            d="M5 13l4 4L19 7"
+            initial={{ pathLength: 0 }}
+            animate={{ pathLength: 1 }}
+            transition={{ duration: 0.4, delay: 0.2, ease: "easeOut" }}
+          />
+        </motion.svg>
+      </motion.div>
+    </motion.div>
+  );
+}
 
 interface VideoUploadSectionProps {
   onVideoReady: (videoId: string) => void;
@@ -32,6 +68,7 @@ export function VideoUploadSection({
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  const [showUploadSuccess, setShowUploadSuccess] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -132,6 +169,8 @@ export function VideoUploadSection({
       }
 
       setUploadProgress(100);
+      setShowUploadSuccess(true);
+      setTimeout(() => setShowUploadSuccess(false), 1200);
       onVideoReady(videoId);
     } catch (err: unknown) {
       const message =
@@ -169,7 +208,7 @@ export function VideoUploadSection({
           className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
             uploadMode === "file"
               ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
-              : "bg-black/5 dark:bg-white/5 border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+              : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
           }`}
         >
           <UploadCloud className="w-4 h-4" />
@@ -181,7 +220,7 @@ export function VideoUploadSection({
           className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
             uploadMode === "drive"
               ? "bg-blue-600/20 border border-blue-600/40 text-blue-400"
-              : "bg-black/5 dark:bg-white/5 border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+              : "surface-secondary border border-themed text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
           }`}
         >
           <Link className="w-4 h-4" />
@@ -218,7 +257,7 @@ export function VideoUploadSection({
               <div className="absolute inset-0 bg-gradient-to-b from-blue-600/5 to-blue-500/5 opacity-0 group-hover:opacity-100 transition-opacity rounded-2xl pointer-events-none" />
               <motion.div
                 animate={isDragging ? { scale: 1.1 } : { scale: 1 }}
-                className={`mx-auto rounded-full bg-black/5 dark:bg-white/5 flex items-center justify-center mb-3 ${
+                className={`mx-auto rounded-full surface-secondary flex items-center justify-center mb-3 ${
                   compact ? "w-10 h-10" : "w-14 h-14"
                 }`}
               >
@@ -335,6 +374,10 @@ export function VideoUploadSection({
           )}
         </div>
       )}
+
+      <AnimatePresence>
+        {showUploadSuccess && <UploadSuccessCheck />}
+      </AnimatePresence>
     </div>
   );
 

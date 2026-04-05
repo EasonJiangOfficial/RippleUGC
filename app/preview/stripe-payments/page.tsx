@@ -114,7 +114,7 @@ export default function PreviewStripePayments() {
                 className={`relative rounded-2xl p-6 flex flex-col h-full ${
                   plan.highlight
                     ? "border-2 border-blue-600 bg-gradient-to-b from-blue-50 to-white dark:from-blue-950/20 dark:to-[#09090b] shadow-xl shadow-blue-600/10"
-                    : "border border-themed bg-white dark:bg-[#09090b]"
+                    : "border border-themed bg-white dark:bg-[var(--background)]"
                 }`}
               >
                 {plan.highlight && (

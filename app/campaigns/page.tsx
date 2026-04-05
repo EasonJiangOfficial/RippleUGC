@@ -19,6 +19,7 @@ import {
   TriangleAlert,
   Link2,
 } from "lucide-react";
+import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import {
   AreaChart,
   Area,
@@ -117,13 +118,13 @@ function buildChartData(entries: GraphEntry[], range: TimeRange, platform: Chart
 const CustomTooltip = ({ active, payload, label }: any) => {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-white/95 dark:bg-[#09090b]/95 border border-themed rounded-xl p-3 text-sm shadow-xl">
+    <div className="bg-[var(--surface)] border border-themed rounded-lg p-3 text-sm shadow-lg">
       <p className="text-themed-muted mb-2 text-xs">{label}</p>
       {payload.map((entry: any) => (
         <div key={entry.name} className="flex items-center gap-2">
           <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
           <span className="text-themed capitalize">{entry.name}</span>
-          <span className="text-themed font-bold ml-1">{entry.value}</span>
+          <span className="text-themed font-semibold ml-1">{entry.value}</span>
         </div>
       ))}
     </div>
@@ -154,7 +155,8 @@ function CampaignCard({
             exit={{ opacity: 0, scale: 0.7 }}
             transition={{ duration: 0.15 }}
             onClick={(e) => { e.stopPropagation(); onDeleteRequest(campaign); }}
-            className="absolute -top-2 -right-2 z-50 w-7 h-7 rounded-full bg-red-500 hover:bg-red-400 border-2 border-white dark:border-[#09090b] flex items-center justify-center shadow-lg transition-colors"
+            aria-label="Delete campaign"
+            className="absolute -top-2 -right-2 z-50 w-7 h-7 rounded-full bg-red-500 hover:bg-red-400 border-2 border-white dark:border-[var(--background)] flex items-center justify-center shadow-lg transition-colors"
           >
             <X className="w-3.5 h-3.5 text-white" />
           </motion.button>
@@ -201,21 +203,22 @@ function CampaignCard({
 
           {(campaign.connectedAccounts?.length ?? 0) > 0 ? (
             <div className="flex flex-wrap gap-2">
-              {campaign.connectedAccounts!.map((account) => (
-                <div
-                  key={account.id}
-                  className="flex items-center gap-1.5 bg-black/5 dark:bg-white/5 border border-themed rounded-full px-2.5 py-1 text-xs text-themed-muted"
-                >
-                  {account.platform === "instagram" || account.platform === "INSTAGRAM" ? (
-                    <Instagram className="w-3 h-3 text-blue-400" />
-                  ) : (
-                    <svg className="w-3 h-3 fill-black dark:fill-white" viewBox="0 0 448 512">
-                      <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
-                    </svg>
-                  )}
-                  @{account.username}
-                </div>
-              ))}
+              {campaign.connectedAccounts!.map((account) => {
+                const isIG = account.platform === "instagram" || account.platform === "INSTAGRAM";
+                return (
+                  <div
+                    key={account.id}
+                    className="flex items-center gap-1.5 surface-secondary rounded-full px-2.5 py-1 text-xs text-themed-muted"
+                  >
+                    {isIG ? (
+                      <Instagram className="w-3 h-3 text-[var(--color-instagram)]" />
+                    ) : (
+                      <TikTokIcon className="w-3 h-3 text-themed" />
+                    )}
+                    @{account.username}
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <p className="text-xs text-themed-dim italic">No accounts linked</p>
@@ -389,23 +392,17 @@ export default function CampaignsPage() {
         </div>
       </div>
 
-      {/* Campaign count bar */}
-      <div className="flex items-center gap-3 px-4 py-2 rounded-xl bg-blue-500/10 border border-blue-500/20 w-fit">
-        <span className={`text-xs font-semibold whitespace-nowrap ${campaigns.length >= 5 ? "text-red-500" : "text-blue-600 dark:text-blue-400"}`}>
-          {campaigns.length}/5 campaigns
+      {/* Campaign count */}
+      <div className="flex items-center gap-2 text-xs text-themed-muted">
+        <span className={`font-medium ${campaigns.length >= 5 ? "text-red-500" : ""}`}>
+          {campaigns.length}/5 campaigns used
         </span>
-        <div className="w-28 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-          <div
-            className={`h-full rounded-full transition-all duration-300 ${
-              campaigns.length >= 5
-                ? "bg-red-500"
-                : campaigns.length >= 4
-                  ? "bg-amber-500"
-                  : "bg-blue-500"
-            }`}
-            style={{ width: `${Math.min(100, (campaigns.length / 5) * 100)}%` }}
-          />
-        </div>
+        {campaigns.length >= 4 && campaigns.length < 5 && (
+          <span className="text-amber-500">(1 remaining)</span>
+        )}
+        {campaigns.length >= 5 && (
+          <span className="text-red-500">(limit reached)</span>
+        )}
       </div>
 
       {/* ── Analytics Section ── */}
@@ -413,29 +410,25 @@ export default function CampaignsPage() {
         {/* Stats row */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           {[
-            { label: "Total Videos", value: totalVideos, icon: VideoIcon, color: "text-blue-500" },
-            { label: "Published", value: totalPublished, icon: CheckCircle2, color: "text-emerald-400" },
-            { label: "Instagram", value: igPosts, icon: Instagram, color: "text-blue-400" },
+            { label: "Total Videos", value: totalVideos, icon: VideoIcon, color: "text-violet-500" },
+            { label: "Published", value: totalPublished, icon: CheckCircle2, color: "text-emerald-500" },
+            { label: "Instagram", value: igPosts, icon: Instagram, color: "text-[var(--color-instagram)]" },
             {
               label: "TikTok",
               value: ttPosts,
-              icon: () => (
-                <svg className="w-4 h-4 fill-current" viewBox="0 0 448 512">
-                  <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
-                </svg>
-              ),
+              icon: TikTokIcon,
               color: "text-themed",
             },
           ].map((stat) => {
             const Icon = stat.icon as any;
             return (
-              <div key={stat.label} className="bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl p-4 flex items-center gap-3">
+              <div key={stat.label} className="surface-secondary rounded-lg p-4 flex items-center gap-3">
                 <div className={`shrink-0 ${stat.color}`}>
                   <Icon className="w-4 h-4" />
                 </div>
                 <div>
                   <p className="text-xs text-themed-dim">{stat.label}</p>
-                  <p className="text-2xl font-bold text-themed">{stat.value}</p>
+                  <p className="text-xl font-semibold text-themed tabular-nums">{stat.value}</p>
                 </div>
               </div>
             );
@@ -449,14 +442,14 @@ export default function CampaignsPage() {
           </h2>
           <div className="flex gap-2">
             {/* Platform filter */}
-            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+            <div className="flex gap-1 p-1 surface-secondary rounded-lg">
               {(["ALL", "instagram", "tiktok"] as ChartPlatform[]).map((p) => (
                 <button
                   key={p}
                   onClick={() => setChartPlatform(p)}
-                  className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${
+                  className={`px-3 py-2 rounded-md text-xs font-medium transition-all ${
                     chartPlatform === p
-                      ? "bg-black/10 dark:bg-white/10 text-themed"
+                      ? "bg-[var(--surface)] text-themed shadow-sm"
                       : "text-themed-dim hover:text-themed-muted"
                   }`}
                 >
@@ -466,14 +459,14 @@ export default function CampaignsPage() {
             </div>
 
             {/* Time range */}
-            <div className="flex gap-1 p-1 bg-black/5 dark:bg-white/5 border border-black/5 dark:border-white/5 rounded-xl">
+            <div className="flex gap-1 p-1 surface-secondary rounded-lg">
               {(["7d", "30d", "90d"] as TimeRange[]).map((r) => (
                 <button
                   key={r}
                   onClick={() => setTimeRange(r)}
-                  className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${
+                  className={`px-3 py-2 rounded-md text-xs font-medium transition-all ${
                     timeRange === r
-                      ? "bg-black/10 dark:bg-white/10 text-themed"
+                      ? "bg-[var(--surface)] text-themed shadow-sm"
                       : "text-themed-dim hover:text-themed-muted"
                   }`}
                 >
@@ -490,12 +483,12 @@ export default function CampaignsPage() {
             <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
               <defs>
                 <linearGradient id="igGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
-                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                  <stop offset="5%" stopColor="#E1306C" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#E1306C" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="ttGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
-                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                  <stop offset="5%" stopColor="#00f2ea" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#00f2ea" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
@@ -517,22 +510,22 @@ export default function CampaignsPage() {
                 <Area
                   type="monotone"
                   dataKey="instagram"
-                  stroke="#3b82f6"
+                  stroke="#E1306C"
                   strokeWidth={2}
                   fill="url(#igGrad)"
                   dot={false}
-                  activeDot={{ r: 4, fill: "#3b82f6" }}
+                  activeDot={{ r: 4, fill: "#E1306C" }}
                 />
               )}
               {(chartPlatform === "ALL" || chartPlatform === "tiktok") && (
                 <Area
                   type="monotone"
                   dataKey="tiktok"
-                  stroke="#3b82f6"
+                  stroke="#00f2ea"
                   strokeWidth={2}
                   fill="url(#ttGrad)"
                   dot={false}
-                  activeDot={{ r: 4, fill: "#3b82f6" }}
+                  activeDot={{ r: 4, fill: "#00f2ea" }}
                 />
               )}
               {chartPlatform === "ALL" && (
@@ -661,7 +654,8 @@ export default function CampaignsPage() {
                   <h2 className="text-xl font-bold text-themed">New Campaign</h2>
                   <button
                     onClick={() => setShowCreate(false)}
-                    className="text-themed-dim hover:text-themed transition-colors"
+                    aria-label="Close"
+                    className="p-2 text-themed-dim hover:text-themed transition-colors"
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -678,6 +672,7 @@ export default function CampaignsPage() {
                   <Input
                     type="text"
                     placeholder="Campaign name"
+                    aria-label="Campaign name"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     required
@@ -691,7 +686,7 @@ export default function CampaignsPage() {
                           key={c}
                           type="button"
                           onClick={() => setColor(c)}
-                          className="w-8 h-8 rounded-full transition-all border-2"
+                          className="w-10 h-10 rounded-full transition-all border-2"
                           style={{
                             backgroundColor: c,
                             borderColor: color === c ? "white" : "transparent",
@@ -749,7 +744,8 @@ export default function CampaignsPage() {
                   <h2 className="text-xl font-bold text-themed">Join a Brand Campaign</h2>
                   <button
                     onClick={() => { setShowJoinBrand(false); setJoinMessage(""); setInviteCode(""); }}
-                    className="text-themed-dim hover:text-themed transition-colors"
+                    aria-label="Close"
+                    className="p-2 text-themed-dim hover:text-themed transition-colors"
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -785,6 +781,7 @@ export default function CampaignsPage() {
                   <Input
                     type="text"
                     placeholder="Paste invite code"
+                    aria-label="Invite code"
                     icon={Link2}
                     value={inviteCode}
                     onChange={(e) => setInviteCode(e.target.value)}

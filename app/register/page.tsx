@@ -91,17 +91,8 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden bg-gray-50 dark:bg-[#09090b]">
-      <div className="absolute top-1/4 right-1/4 w-96 h-96 bg-blue-700/40 rounded-full filter blur-[100px] animate-blob" />
-      <div className="absolute bottom-1/3 left-1/4 w-96 h-96 bg-blue-500/40 rounded-full filter blur-[100px] animate-blob animation-delay-2000" />
-      <div className="absolute top-1/2 left-1/2 w-96 h-96 bg-blue-600/30 rounded-full filter blur-[100px] animate-blob animation-delay-4000" />
-
-      <div className="w-full max-w-md relative z-10">
-        <div className="text-center mb-8">
-          <h1 className="text-4xl font-extrabold text-themed tracking-tight">
-            {step === "register" ? "Sign Up" : "Verify Email"}
-          </h1>
-        </div>
+    <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--background)]">
+      <div className="w-full max-w-md">
 
         <AnimatePresence mode="wait">
           {step === "register" ? (
@@ -114,7 +105,8 @@ export default function RegisterPage() {
             >
               <GlassCard glowColor="none" className="p-8">
                 <div className="text-center mb-8">
-                  <p className="text-themed-muted text-sm">
+                  <h1 className="text-2xl font-bold text-themed">Sign Up</h1>
+                  <p className="text-themed-muted text-sm mt-2">
                     Start automating your social drops today
                   </p>
                 </div>
@@ -217,7 +209,7 @@ export default function RegisterPage() {
                     <div className="w-full border-t border-themed" />
                   </div>
                   <div className="relative flex justify-center text-xs">
-                    <span className="bg-white dark:bg-[#111113] px-3 text-themed-dim">or</span>
+                    <span className="bg-[var(--surface)] px-3 text-themed-dim">or</span>
                   </div>
                 </div>
 
@@ -276,6 +268,7 @@ export default function RegisterPage() {
                   <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 mb-4">
                     <ShieldCheck size={28} className="text-blue-400" />
                   </div>
+                  <h1 className="text-2xl font-bold text-themed mb-2">Verify Email</h1>
                   <p className="text-themed-muted text-sm">
                     We sent a 6-digit code to{" "}
                     <span className="text-themed font-medium">{email}</span>

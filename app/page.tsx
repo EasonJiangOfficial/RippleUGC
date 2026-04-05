@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { useTheme } from "@/lib/theme-context";
 import { CompetitorComparisonTable } from "@/components/CompetitorComparisonTable";
-import { motion, AnimatePresence } from "framer-motion";
+import { InteractiveDemo } from "@/components/landing/InteractiveDemo";
+import { motion, AnimatePresence, useMotionValue, useSpring } from "framer-motion";
 import {
   CalendarDays,
   LayoutGrid,
@@ -39,6 +40,523 @@ const stagger = {
   visible: { transition: { staggerChildren: 0.12 } },
 };
 
+/* ─── Hero-specific spring config ──────────────────────────────── */
+const SPRING_CONFIG = { stiffness: 150, damping: 20, mass: 0.5 };
+
+/* ─── Social icon SVG paths — all blue shades ─────────────────── */
+const SOCIAL_ICONS = [
+  { // Heart
+    path: "M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z",
+    color: "#3b82f6", fill: true,
+  },
+  { // Comment bubble
+    path: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z",
+    color: "#60a5fa", fill: true,
+  },
+  { // Share/repost
+    path: "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M16 6l-4-4-4 4 M12 2v13",
+    color: "#2563eb", fill: false,
+  },
+  { // Send
+    path: "M22 2L11 13 M22 2l-7 20-4-9-9-4z",
+    color: "#93c5fd", fill: false,
+  },
+  { // Bookmark
+    path: "M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z",
+    color: "#1d4ed8", fill: true,
+  },
+  { // Eye/view
+    path: "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+    color: "#38bdf8", fill: false,
+  },
+  { // Thumbs up
+    path: "M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3",
+    color: "#7dd3fc", fill: false,
+  },
+];
+
+/* ─── Build a deterministic icon grid ──────────────────────────── */
+/* ─── Particle icon data ───────────────────────────────────────── */
+interface IconParticle {
+  x: number;      // % start position
+  y: number;
+  vx: number;     // % per second velocity
+  vy: number;
+  icon: number;
+  rotation: number;
+  rotSpeed: number; // deg per second
+  size: number;
+}
+
+// Simple deterministic hash for good distribution
+function hash(n: number): number {
+  let x = n;
+  x = ((x >> 16) ^ x) * 0x45d9f3b;
+  x = ((x >> 16) ^ x) * 0x45d9f3b;
+  x = (x >> 16) ^ x;
+  return (x & 0x7fffffff) / 0x7fffffff; // 0–1
+}
+
+function buildParticles(count: number): IconParticle[] {
+  const particles: IconParticle[] = [];
+  const MIN_DIST_PCT = 6; // minimum % distance between any two starting positions
+
+  for (let i = 0; i < count; i++) {
+    let px: number, py: number;
+    let attempt = 0;
+
+    // Try up to 30 seeds to find a position not too close to existing particles
+    do {
+      const seed = i * 6 + attempt * 997;
+      px = hash(seed + 0);
+      py = hash(seed + 1);
+      attempt++;
+    } while (
+      attempt < 30 &&
+      particles.some((p) => {
+        const dx = (1 + px * 98) - p.x;
+        const dy = (1 + py * 98) - p.y;
+        return Math.sqrt(dx * dx + dy * dy) < MIN_DIST_PCT;
+      })
+    );
+
+    const pa = hash(i * 6 + 2);
+    const ps = hash(i * 6 + 3);
+    const pr = hash(i * 6 + 4);
+    const pz = hash(i * 6 + 5);
+
+    const angle = pa * Math.PI * 2;
+    const speed = 1.2 + ps * 2.0;
+
+    particles.push({
+      x: 1 + px * 98,
+      y: 1 + py * 98,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      icon: i % SOCIAL_ICONS.length,
+      rotation: pr * 360 - 180,
+      rotSpeed: (hash(i * 3 + 100) - 0.5) * 20,
+      size: 18 + Math.floor(pz * 5) * 2,
+    });
+  }
+  return particles;
+}
+
+const ICON_PARTICLES = buildParticles(104);
+const PROXIMITY_RADIUS = 500;  // much bigger — effect fades with distance
+const PUSH_STRENGTH = 30;
+const LINE_CONNECT_PX = 160;
+const LINE_HARD_MAX_PX = 240;  // never draw a line longer than this
+const LINE_MOUSE_RADIUS = 500;
+
+/* ─── Interactive social icon field ────────────────────────────── */
+function HeroIconField() {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const iconsRef = useRef<(SVGSVGElement | null)[]>([]);
+  const mouseRef = useRef({ x: -9999, y: -9999 });
+  const rafRef = useRef<number>(0);
+  const lastTimeRef = useRef<number>(0);
+  const visibleRef = useRef(true);
+
+  // Live particle state (mutated in-place each frame)
+  const statesRef = useRef(
+    ICON_PARTICLES.map((p) => ({
+      x: p.x, y: p.y, rot: p.rotation,
+      sScale: 1, sOpacity: 0.55,
+      absX: 0, absY: 0,
+    }))
+  );
+  const lineAlphasRef = useRef(new Map<string, number>());
+  const poofRef = useRef<(number | null)[]>(ICON_PARTICLES.map(() => null));
+
+  // Resize canvas
+  useEffect(() => {
+    const resize = () => {
+      const canvas = canvasRef.current;
+      const container = containerRef.current;
+      if (!canvas || !container) return;
+      const rect = container.getBoundingClientRect();
+      canvas.width = rect.width * devicePixelRatio;
+      canvas.height = rect.height * devicePixelRatio;
+      canvas.style.width = `${rect.width}px`;
+      canvas.style.height = `${rect.height}px`;
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+
+  // Pause rAF loop when hero section is off-screen
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => { visibleRef.current = entry.isIntersecting; },
+      { threshold: 0 }
+    );
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    let running = true;
+
+    const animate = (now: number) => {
+      if (!running) return;
+      if (!visibleRef.current) {
+        rafRef.current = requestAnimationFrame(animate);
+        return;
+      }
+      const dt = lastTimeRef.current ? Math.min((now - lastTimeRef.current) / 1000, 0.05) : 0.016;
+      lastTimeRef.current = now;
+
+      const { x: mx, y: my } = mouseRef.current;
+      const container = containerRef.current;
+      const canvas = canvasRef.current;
+      if (!container) { rafRef.current = requestAnimationFrame(animate); return; }
+
+      const rect = container.getBoundingClientRect();
+      const states = statesRef.current;
+      const W = rect.width;
+      const H = rect.height;
+
+      // ── Update particles ──────────────────────────────────────
+      for (let i = 0; i < ICON_PARTICLES.length; i++) {
+        const el = iconsRef.current[i];
+        if (!el) continue;
+
+        const p = ICON_PARTICLES[i];
+        const s = states[i];
+
+        // Move along velocity vector
+        s.x += p.vx * dt;
+        s.y += p.vy * dt;
+        s.rot += p.rotSpeed * dt;
+
+        // Wrap edges
+        if (s.x < -3) s.x += 106;
+        else if (s.x > 103) s.x -= 106;
+        if (s.y < -3) s.y += 106;
+        else if (s.y > 103) s.y -= 106;
+
+        // Pixel position
+        const pxX = (s.x / 100) * W;
+        const pxY = (s.y / 100) * H;
+        s.absX = pxX;
+        s.absY = pxY;
+
+        // Mouse proximity
+        const viewX = rect.left + pxX;
+        const viewY = rect.top + pxY;
+        const dx = mx - viewX;
+        const dy = my - viewY;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        const proximity = Math.max(0, 1 - dist / PROXIMITY_RADIUS);
+        const proxEased = proximity * proximity;
+
+        // Push away from cursor (applied as % shift)
+        if (dist > 0 && proximity > 0) {
+          const pushPct = (proxEased * PUSH_STRENGTH / W) * 100;
+          s.x += (-dx / dist) * pushPct * dt * 3;
+          s.y += (-dy / dist) * pushPct * dt * 3;
+        }
+
+        const BASE_OPACITY = 0.55;
+        const targetScale = 1 + proxEased * 0.4;
+        const targetOpacity = BASE_OPACITY + proxEased * 0.2;
+        s.sScale += (targetScale - s.sScale) * (targetScale > s.sScale ? 0.12 : 0.04);
+        // Faster return to base, slow fade from hover highlight
+        const opLerp = targetOpacity > s.sOpacity ? 0.12 : s.sOpacity > BASE_OPACITY + 0.05 ? 0.04 : 0.1;
+        s.sOpacity += (targetOpacity - s.sOpacity) * opLerp;
+
+        // ── Poof override ──
+        const half = p.size / 2;
+        const poofStart = poofRef.current[i];
+        if (poofStart !== null) {
+          const pxLeft = (s.x / 100) * W;
+          const pxTop = (s.y / 100) * H;
+          const tx = pxLeft - half;
+          const ty = pxTop - half;
+          const pe = now - poofStart;
+          const P1 = 300, P2 = 250, P3 = 600, P4 = 400;
+          const PT = P1 + P2 + P3 + P4;
+          if (pe < P1) {
+            const t = pe / P1; const e = 1 - Math.pow(1 - t, 3);
+            el.style.transform = `translate(${tx}px, ${ty}px) scale(${1 + e * 2.5}) rotate(${s.rot + e * 30}deg)`;
+            el.style.opacity = String(0.55 + e * 0.45);
+          } else if (pe < P1 + P2) {
+            const t = (pe - P1) / P2; const e = t * t;
+            el.style.transform = `translate(${tx}px, ${ty}px) scale(${3.5 * (1 - e)}) rotate(${s.rot + 30 + e * 60}deg)`;
+            el.style.opacity = String(1 - e);
+          } else if (pe < P1 + P2 + P3) {
+            el.style.transform = `translate(${tx}px, ${ty}px) scale(0)`; el.style.opacity = "0";
+          } else if (pe < PT) {
+            const t = (pe - P1 - P2 - P3) / P4; const e = 1 - Math.pow(1 - t, 2);
+            el.style.transform = `translate(${tx}px, ${ty}px) scale(${e}) rotate(${s.rot}deg)`;
+            el.style.opacity = String(0.55 * e);
+          } else {
+            poofRef.current[i] = null; s.sScale = 1; s.sOpacity = 0.22;
+          }
+          continue;
+        }
+
+        // Position via transform (avoids layout reflow from left/top)
+        const pxLeft = (s.x / 100) * W;
+        const pxTop = (s.y / 100) * H;
+        el.style.transform = `translate(${pxLeft - half}px, ${pxTop - half}px) scale(${s.sScale}) rotate(${s.rot}deg)`;
+        el.style.opacity = String(s.sOpacity);
+      }
+
+      // ── Draw dynamic lines ────────────────────────────────────
+      if (canvas) {
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          const dpr = devicePixelRatio;
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.lineCap = "round";
+          const localMx = mx - rect.left;
+          const localMy = my - rect.top;
+          const lineAlphas = lineAlphasRef.current;
+          const N = ICON_PARTICLES.length;
+
+          for (let i = 0; i < N; i++) {
+            const a = states[i];
+            for (let j = i + 1; j < N; j++) {
+              const b = states[j];
+              const pdx = a.absX - b.absX;
+              const pdy = a.absY - b.absY;
+              const pDist = Math.sqrt(pdx * pdx + pdy * pdy);
+              const key = (i << 10) | j; // numeric key, fast
+              const keyStr = String(key);
+
+              // Hard cap — never draw lines across wrapped edges or very far icons
+              if (pDist > LINE_HARD_MAX_PX) {
+                lineAlphas.delete(keyStr);
+                continue;
+              }
+
+              if (pDist > LINE_CONNECT_PX) {
+                // Fade out disconnected lines — fast
+                const cur = lineAlphas.get(keyStr);
+                if (cur !== undefined) {
+                  const next = cur * 0.9; // fast multiplicative fade
+                  if (next < 0.01) { lineAlphas.delete(keyStr); }
+                  else {
+                    lineAlphas.set(keyStr, next);
+                    ctx.strokeStyle = `rgba(147, 197, 253, ${next})`;
+                    ctx.lineWidth = (1.0 + next * 1.5) * dpr;
+                    ctx.beginPath();
+                    ctx.moveTo(a.absX * dpr, a.absY * dpr);
+                    ctx.lineTo(b.absX * dpr, b.absY * dpr);
+                    ctx.stroke();
+                  }
+                }
+                continue;
+              }
+
+              // Connected — distance-based fade
+              const distFade = Math.max(0.4, 1 - (pDist / LINE_CONNECT_PX) * 0.6);
+              const midX = (a.absX + b.absX) / 2;
+              const midY = (a.absY + b.absY) / 2;
+              const mDx = localMx - midX;
+              const mDy = localMy - midY;
+              const mDist = Math.sqrt(mDx * mDx + mDy * mDy);
+              const lineProx = Math.max(0, 1 - mDist / LINE_MOUSE_RADIUS);
+
+              const targetAlpha = 0.7 * distFade + lineProx * lineProx * 0.25;
+              const cur = lineAlphas.get(keyStr) ?? 0;
+              const lerp = targetAlpha > cur ? 0.08 : 0.02;
+              const next = cur + (targetAlpha - cur) * lerp;
+              lineAlphas.set(keyStr, next);
+
+              if (next < 0.01) continue;
+              ctx.strokeStyle = `rgba(147, 197, 253, ${next})`;
+              ctx.lineWidth = (1.0 + next * 1.5) * dpr;
+              ctx.beginPath();
+              ctx.moveTo(a.absX * dpr, a.absY * dpr);
+              ctx.lineTo(b.absX * dpr, b.absY * dpr);
+              ctx.stroke();
+            }
+          }
+        }
+      }
+
+      rafRef.current = requestAnimationFrame(animate);
+    };
+
+    const onMove = (e: MouseEvent) => { mouseRef.current = { x: e.clientX, y: e.clientY }; };
+    const onLeave = () => { mouseRef.current = { x: -9999, y: -9999 }; };
+    const onClick = (e: MouseEvent) => {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      let best = -1, bestD = 60;
+      for (let i = 0; i < ICON_PARTICLES.length; i++) {
+        if (poofRef.current[i] !== null) continue;
+        const s = statesRef.current[i];
+        const d = Math.sqrt((e.clientX - rect.left - s.absX) ** 2 + (e.clientY - rect.top - s.absY) ** 2);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      if (best >= 0) poofRef.current[best] = performance.now();
+    };
+
+    window.addEventListener("mousemove", onMove, { passive: true });
+    document.addEventListener("mouseleave", onLeave);
+    window.addEventListener("click", onClick);
+    rafRef.current = requestAnimationFrame(animate);
+
+    return () => {
+      running = false;
+      cancelAnimationFrame(rafRef.current);
+      window.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseleave", onLeave);
+      window.removeEventListener("click", onClick);
+    };
+  }, []);
+
+  return (
+    <div
+      ref={containerRef}
+      className="absolute inset-0 pointer-events-none overflow-hidden"
+      style={{
+        zIndex: 0,
+        maskImage: "radial-gradient(ellipse 75% 65% at 50% 45%, black 15%, transparent 70%)",
+        WebkitMaskImage: "radial-gradient(ellipse 75% 65% at 50% 45%, black 15%, transparent 70%)",
+      }}
+    >
+      <canvas ref={canvasRef} className="absolute inset-0" style={{ pointerEvents: "none" }} />
+      {ICON_PARTICLES.map((p, i) => {
+        const iconData = SOCIAL_ICONS[p.icon];
+        const half = p.size / 2;
+        return (
+          <svg
+            key={i}
+            ref={(el) => { iconsRef.current[i] = el; }}
+            viewBox="0 0 24 24"
+            className="absolute will-change-transform"
+            style={{
+              left: 0,
+              top: 0,
+              width: p.size,
+              height: p.size,
+              opacity: 0.55,
+              stroke: iconData.color,
+              fill: iconData.fill ? iconData.color : "none",
+              strokeWidth: 1.5,
+              strokeLinecap: "round" as const,
+              strokeLinejoin: "round" as const,
+            }}
+          >
+            <path d={iconData.path} />
+          </svg>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ─── 3D tilt hero image ───────────────────────────────────────── */
+function HeroImage({ mouseX, mouseY, src, placeholder }: {
+  mouseX: number;
+  mouseY: number;
+  src: string;
+  placeholder: string;
+}) {
+  const [imgErr, setImgErr] = useState(false);
+
+  const rotateX = useSpring(useMotionValue(0), SPRING_CONFIG);
+  const rotateY = useSpring(useMotionValue(0), SPRING_CONFIG);
+  const scale = useSpring(useMotionValue(1), SPRING_CONFIG);
+
+  useEffect(() => {
+    // Tilt up to ±4deg based on mouse position
+    rotateX.set(mouseY * -4);
+    rotateY.set(mouseX * 4);
+  }, [mouseX, mouseY, rotateX, rotateY]);
+
+  return (
+    <motion.div
+      className="mt-16 md:mt-20 w-full"
+      style={{ perspective: 1200 }}
+      initial={{ opacity: 0, y: 60 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.8, delay: 0.5, ease: [0.25, 0.4, 0.25, 1] }}
+    >
+      <motion.div
+        style={{ rotateX, rotateY, scale, transformStyle: "preserve-3d" }}
+        onHoverStart={() => scale.set(1.02)}
+        onHoverEnd={() => scale.set(1)}
+        className="relative"
+      >
+        {/* Reflection/glow under the image */}
+        <div
+          className="absolute -bottom-8 left-[10%] right-[10%] h-32 rounded-full blur-3xl opacity-20"
+          style={{ background: "linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899)" }}
+        />
+        {imgErr ? (
+          <ImgPlaceholder
+            label={placeholder}
+            className="w-full rounded-2xl aspect-video border border-gray-200"
+          />
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={src}
+            alt={placeholder}
+            className="w-full rounded-2xl shadow-2xl shadow-gray-400/30 border border-gray-200 relative z-10"
+            onError={() => setImgErr(true)}
+          />
+        )}
+      </motion.div>
+    </motion.div>
+  );
+}
+
+/* ─── Glow-follow CTA button ──────────────────────────────────── */
+function HeroCTA() {
+  const btnRef = useRef<HTMLAnchorElement>(null);
+  const [glowPos, setGlowPos] = useState({ x: 50, y: 50 });
+
+  const handleMouseMove = useCallback((e: React.MouseEvent) => {
+    if (!btnRef.current) return;
+    const rect = btnRef.current.getBoundingClientRect();
+    setGlowPos({
+      x: ((e.clientX - rect.left) / rect.width) * 100,
+      y: ((e.clientY - rect.top) / rect.height) * 100,
+    });
+  }, []);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.6, delay: 0.35, ease: [0.25, 0.4, 0.25, 1] }}
+    >
+      <Link
+        ref={btnRef}
+        href="/register"
+        onMouseMove={handleMouseMove}
+        className="group mt-10 relative inline-block px-10 py-5 text-lg font-bold text-white bg-gray-900 rounded-xl overflow-hidden transition-shadow hover:shadow-lg hover:shadow-gray-900/20"
+      >
+        {/* Radial glow that follows cursor */}
+        <span
+          className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none"
+          style={{
+            background: `radial-gradient(circle 80px at ${glowPos.x}% ${glowPos.y}%, rgba(255,255,255,0.15), transparent)`,
+          }}
+        />
+        <span className="relative z-10 flex items-center gap-2">
+          Start your free trial
+          <span className="inline-block transition-transform duration-200 group-hover:translate-x-1">
+            &rarr;
+          </span>
+        </span>
+      </Link>
+    </motion.div>
+  );
+}
+
 /* ─── Small feature card data ───────────────────────────────────── */
 const smallFeatures = [
   {
@@ -47,6 +565,8 @@ const smallFeatures = [
     desc: "See your entire content schedule at a glance. Month, week, or day view — drag and drop to reschedule.",
     image: "/features/content-calendar.png",
     placeholder: "Visual content calendar with month view showing scheduled Instagram and TikTok posts",
+    iconBg: "bg-blue-50",
+    iconColor: "text-blue-600",
   },
   {
     icon: Sparkles,
@@ -54,6 +574,8 @@ const smallFeatures = [
     desc: "Scrape competitor accounts to see what's going viral. View counts, likes, engagement — find what works.",
     image: "/features/inspiration-scraper.png",
     placeholder: "Video inspiration scraper showing competitor TikTok and Instagram videos with view counts and engagement",
+    iconBg: "bg-amber-50",
+    iconColor: "text-amber-600",
   },
   {
     icon: CloudUpload,
@@ -61,6 +583,8 @@ const smallFeatures = [
     desc: "Upload once, reuse forever. All your videos stored securely, ready to schedule to any account.",
     image: "/features/video-library.png",
     placeholder: "Cloud video library with uploaded UGC videos ready to schedule across social accounts",
+    iconBg: "bg-emerald-50",
+    iconColor: "text-emerald-600",
   },
   {
     icon: Layers,
@@ -68,6 +592,8 @@ const smallFeatures = [
     desc: "Paste a Drive folder link, scan all videos, and schedule in bulk with auto-spaced times.",
     image: "/features/batch-upload.png",
     placeholder: "Batch upload videos from Google Drive with auto-spaced scheduling times",
+    iconBg: "bg-violet-50",
+    iconColor: "text-violet-600",
   },
   {
     icon: MessageSquare,
@@ -75,6 +601,8 @@ const smallFeatures = [
     desc: "Get real-time post notifications and failure alerts sent directly to your Discord server. Stay in the loop without checking the dashboard.",
     image: "/features/discord-feedback.png",
     placeholder: "Discord bot notifications showing real-time post success and failure alerts",
+    iconBg: "bg-indigo-50",
+    iconColor: "text-indigo-600",
   },
   {
     icon: Bot,
@@ -82,6 +610,8 @@ const smallFeatures = [
     desc: "Automatically scrolls your feed, likes posts, follows accounts, and leaves comments — all with human-like timing and anti-detection built in.",
     image: "/features/engagement-bot.png",
     placeholder: "Engagement warmup bot scrolling Instagram and TikTok feeds with automatic likes, follows, and comments",
+    iconBg: "bg-rose-50",
+    iconColor: "text-rose-600",
   },
 ];
 
@@ -151,7 +681,7 @@ function ImgPlaceholder({ label, className = "", dark = false }: { label: string
       className={`flex items-center justify-center text-sm font-medium ${
         dark
           ? "bg-slate-800/50 text-slate-400"
-          : "bg-gray-100 border border-gray-200 text-gray-400"
+          : "bg-gray-100 border border-gray-200 text-gray-500"
       } ${className}`}
     >
       {label}
@@ -179,6 +709,7 @@ function FeatureImg({
       src={src}
       alt={placeholder}
       className={className}
+      loading="lazy"
       onError={() => setErr(true)}
     />
   );
@@ -194,6 +725,32 @@ export default function LandingPage() {
   const [showContact, setShowContact] = useState(false);
   const [contactForm, setContactForm] = useState({ name: "", email: "", company: "", message: "" });
   const [contactStatus, setContactStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
+
+  // ── Hero mouse tracking ──────────────────────────────────────
+  const heroRef = useRef<HTMLElement>(null);
+  const [mouseNorm, setMouseNorm] = useState({ x: 0, y: 0 });
+
+  const handleHeroMouseMove = useCallback((e: React.MouseEvent) => {
+    if (!heroRef.current) return;
+    const rect = heroRef.current.getBoundingClientRect();
+    // Normalize to -1...1 from center
+    setMouseNorm({
+      x: ((e.clientX - rect.left) / rect.width - 0.5) * 2,
+      y: ((e.clientY - rect.top) / rect.height - 0.5) * 2,
+    });
+  }, []);
+
+  const handleHeroMouseLeave = useCallback(() => {
+    setMouseNorm({ x: 0, y: 0 });
+  }, []);
+
+  // ── Nav scroll state ─────────────────────────────────────────
+  const [navScrolled, setNavScrolled] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setNavScrolled(window.scrollY > 20);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   // Force light mode on landing page
   useEffect(() => {
@@ -232,8 +789,14 @@ export default function LandingPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
-      {/* ── SECTION 1: Nav ─────────────────────────────────────────── */}
-      <nav className="fixed top-0 inset-x-0 z-50 flex items-center justify-between px-6 bg-white/80 backdrop-blur-xl border-b border-gray-200 h-16">
+      {/* ── SECTION 1: Nav (scroll-aware) ────────────────────────── */}
+      <nav
+        className={`fixed top-0 inset-x-0 z-50 flex items-center justify-between px-6 h-16 transition-all duration-300 ${
+          navScrolled
+            ? "bg-white/80 backdrop-blur-xl border-b border-gray-200 shadow-sm"
+            : "bg-transparent border-b border-transparent"
+        }`}
+      >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/Full-black-transparent.png" alt="RippleUGC logo" className="h-10" />
 
@@ -247,11 +810,6 @@ export default function LandingPage() {
           <a href="#pricing" className="hover:text-gray-900 transition-colors">
             Pricing
           </a>
-          {/* FOR BRANDS — future iteration
-          <a href="#brands" className="hover:text-gray-900 transition-colors">
-            For Brands
-          </a>
-          */}
         </div>
 
         <div className="flex items-center gap-3">
@@ -260,86 +818,68 @@ export default function LandingPage() {
           </Link>
           <Link
             href="/register"
-            className="px-5 py-2 text-sm font-semibold text-white rounded-full hover:opacity-90 transition-opacity"
-            style={{ backgroundColor: "#2563eb" }}
+            className="px-5 py-2 text-sm font-semibold text-white bg-gray-900 rounded-full hover:bg-gray-800 transition-colors"
           >
             Get Started
           </Link>
         </div>
       </nav>
 
-      {/* ── SECTION 2: Hero (Motion-style gradient rectangle) ──────── */}
-      <section className="relative pt-36 pb-10 px-6 overflow-hidden">
-        {/* Light gradient U-shape — behind content, extends to ~50% behind hero image */}
-        <div className="absolute inset-0 pointer-events-none overflow-hidden" style={{ zIndex: 0 }}>
-          <div
-            className="absolute -top-4 left-1/2 -translate-x-1/2 w-[1648px] h-[82%] rounded-b-[2.5rem]"
-            style={{
-              background: "linear-gradient(180deg, #dbeafe 0%, #bfdbfe 30%, #93c5fd 60%, #bfdbfe 100%)",
-              maskImage: "linear-gradient(to bottom, transparent 0%, transparent 8%, black 30%, black 100%)",
-              WebkitMaskImage: "linear-gradient(to bottom, transparent 0%, transparent 8%, black 30%, black 100%)",
-            }}
-          />
-        </div>
+      {/* ── SECTION 2: Hero (Interactive) ─────────────────────────── */}
+      <section
+        ref={heroRef}
+        className="relative pt-36 pb-10 px-6 overflow-hidden"
+        onMouseMove={handleHeroMouseMove}
+        onMouseLeave={handleHeroMouseLeave}
+      >
+        {/* Interactive social icon field */}
+        <HeroIconField />
 
         <div className="relative z-10 flex flex-col items-center text-center max-w-5xl mx-auto">
+          {/* Status pill */}
           <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true }}
-            variants={fadeUp}
-            className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-4 py-1.5 rounded-full text-sm text-blue-600 mb-8"
+            initial={{ opacity: 0, y: 20, filter: "blur(8px)" }}
+            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+            transition={{ duration: 0.6, delay: 0.1 }}
+            className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-5 py-2 rounded-full text-base text-gray-600 mb-8"
           >
-            <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             Now scheduling to Instagram &amp; TikTok
           </motion.div>
 
+          {/* Headline — staggered word reveal, 2 lines via natural wrap */}
           <motion.h1
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true }}
-            variants={fadeUp}
             className="text-5xl md:text-7xl font-extrabold tracking-tight max-w-4xl leading-[1.08] text-gray-900"
           >
-            Automate your UGC
-            <br />
-            <span className="text-blue-600">content workflow.</span>
+            {["Automate", "your", "UGC", "content", "workflow."].map((word, i) => (
+              <motion.span
+                key={word}
+                className={`inline-block mr-[0.28em]${word === "Automate" ? " font-display italic text-blue-600" : ""}`}
+                initial={{ opacity: 0, y: 40, filter: "blur(8px)" }}
+                animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                transition={{ duration: 0.5, delay: 0.15 + i * 0.08, ease: [0.25, 0.4, 0.25, 1] }}
+              >
+                {word}
+              </motion.span>
+            ))}
           </motion.h1>
 
+          {/* Subheadline */}
           <motion.p
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true }}
-            variants={fadeUp}
-            className="mt-6 text-lg md:text-xl text-gray-500 max-w-2xl leading-relaxed"
+            initial={{ opacity: 0, y: 20, filter: "blur(6px)" }}
+            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+            transition={{ duration: 0.6, delay: 0.5 }}
+            className="mt-6 text-base md:text-lg text-gray-500 max-w-2xl leading-relaxed"
           >
             Schedule videos to Instagram and TikTok across all your accounts. Upload once, set your
             time, and let RippleUGC handle the rest — even while you sleep.
           </motion.p>
 
-          <motion.div initial="hidden" whileInView="visible" viewport={{ once: true }} variants={fadeUp}>
-            <Link
-              href="/register"
-              className="mt-10 inline-block px-8 py-4 text-base font-semibold text-white bg-blue-600 rounded-xl shadow-lg shadow-blue-600/25 hover:bg-blue-500 hover:shadow-xl hover:shadow-blue-600/30 hover:scale-[1.02] transition-all"
-            >
-              Start your free trial
-            </Link>
-          </motion.div>
+          {/* CTA with glow-follow */}
+          <HeroCTA />
 
-          {/* Hero image — sits over the gradient rectangle */}
-          <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true }}
-            variants={fadeUp}
-            className="mt-20 w-full"
-          >
-            <FeatureImg
-              src="/hero-dashboard.png"
-              placeholder="RippleUGC dashboard showing scheduled posts, view analytics, and earnings tracking for UGC creators"
-              className="w-full rounded-2xl shadow-2xl shadow-gray-300/50 border border-gray-200"
-            />
-          </motion.div>
+          {/* Interactive demo mini-site */}
+          <InteractiveDemo />
         </div>
       </section>
 
@@ -350,7 +890,7 @@ export default function LandingPage() {
           whileInView="visible"
           viewport={{ once: true }}
           variants={fadeIn}
-          className="text-center text-sm text-gray-400 uppercase tracking-widest font-medium mb-8"
+          className="text-center text-sm text-gray-500 uppercase tracking-widest font-medium mb-8"
         >
           Used by creators from these brands
         </motion.p>
@@ -383,13 +923,13 @@ export default function LandingPage() {
           className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-16 items-center"
         >
           <motion.div variants={fadeUp}>
-            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
+            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
               SCHEDULING
             </div>
-            <h2 className="text-3xl md:text-5xl font-bold text-gray-900 mb-6">
-              Schedule once, publish everywhere
+            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
+              Schedule once, publish <span className="font-display italic text-blue-600">everywhere</span>
             </h2>
-            <p className="text-gray-500 text-lg leading-relaxed mb-8">
+            <p className="text-gray-500 text-xl leading-relaxed mb-8">
               Connect all your Instagram and TikTok accounts. Pick your video, write your caption,
               choose the time — RippleUGC posts it automatically across every account you select. Drag
               and drop in the calendar to reschedule instantly.
@@ -428,13 +968,13 @@ export default function LandingPage() {
           className="max-w-6xl mx-auto px-6"
         >
           <motion.div variants={fadeUp} className="text-center mb-12">
-            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
+            <div className="inline-flex items-center gap-2 bg-amber-50 border border-amber-100 px-3 py-1 rounded-full text-xs text-amber-600 uppercase tracking-widest mb-4">
               EARNINGS
             </div>
-            <h2 className="text-3xl md:text-5xl font-bold text-gray-900 mb-6">
-              Track every dollar you earn
+            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
+              Track <span className="font-display italic text-blue-600">every</span> dollar you earn
             </h2>
-            <p className="text-gray-500 text-lg leading-relaxed max-w-2xl mx-auto">
+            <p className="text-gray-500 text-xl leading-relaxed max-w-2xl mx-auto">
               See exactly how much you&apos;ve made — per video, per campaign, per month. RippleUGC
               automatically calculates base pay plus view-based bonuses, so you always know what
               you&apos;re owed.
@@ -447,7 +987,7 @@ export default function LandingPage() {
               className="w-full rounded-2xl"
             />
           </motion.div>
-          <motion.div variants={fadeUp} className="flex justify-center gap-8 mt-10">
+          <motion.div variants={fadeUp} className="flex flex-wrap justify-center gap-x-8 gap-y-3 mt-10">
             {[
               "Base pay + view bonus tracking per video",
               "Filter by campaign, time period, or platform",
@@ -472,13 +1012,13 @@ export default function LandingPage() {
           className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-16 items-center"
         >
           <motion.div variants={fadeUp}>
-            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
+            <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-emerald-600 uppercase tracking-widest mb-4">
               DASHBOARD
             </div>
-            <h2 className="text-3xl md:text-5xl font-bold text-gray-900 mb-6">
-              Your command center at a glance
+            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
+              Your <span className="font-display italic text-blue-600">command center</span> at a glance
             </h2>
-            <p className="text-gray-500 text-lg leading-relaxed mb-8">
+            <p className="text-gray-500 text-xl leading-relaxed mb-8">
               See exactly how many posts are scheduled, how many went live today, and flag any failures
               — all from one dashboard. Real-time stats, recent activity, and actionable insights
               without digging through menus.
@@ -525,7 +1065,7 @@ export default function LandingPage() {
                   </div>
                   <div>
                     <p className="text-sm font-semibold text-gray-900">Google Drive</p>
-                    <p className="text-xs text-gray-400">Connected</p>
+                    <p className="text-xs text-gray-500">Connected</p>
                   </div>
                   <div className="ml-auto w-2 h-2 rounded-full bg-emerald-400" />
                 </div>
@@ -535,7 +1075,7 @@ export default function LandingPage() {
                       <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center text-xs font-bold text-blue-600">{i + 1}</div>
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-medium text-gray-900 truncate">{name}</p>
-                        <p className="text-[10px] text-gray-400">{["9:00 AM", "12:00 PM", "6:00 PM"][i]} — Auto-scheduled</p>
+                        <p className="text-[10px] text-gray-500">{["9:00 AM", "12:00 PM", "6:00 PM"][i]} — Auto-scheduled</p>
                       </div>
                       <Check className="w-4 h-4 text-emerald-500" />
                     </div>
@@ -545,13 +1085,13 @@ export default function LandingPage() {
             </div>
           </motion.div>
           <motion.div variants={fadeUp} className="order-1 lg:order-2">
-            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
+            <div className="inline-flex items-center gap-2 bg-violet-50 border border-violet-100 px-3 py-1 rounded-full text-xs text-violet-600 uppercase tracking-widest mb-4">
               AUTO-SCHEDULE
             </div>
-            <h2 className="text-3xl md:text-5xl font-bold text-gray-900 mb-6">
-              Drop videos in Drive, we handle the rest
+            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
+              Drop videos in Drive, we handle <span className="font-display italic text-blue-600">the rest</span>
             </h2>
-            <p className="text-gray-500 text-lg leading-relaxed mb-8">
+            <p className="text-gray-500 text-xl leading-relaxed mb-8">
               Connect a Google Drive folder to any campaign. Every time you add a new video,
               RippleUGC automatically detects it, uploads it, and schedules it across your accounts
               — with smart time spacing based on your daily posting target.
@@ -586,11 +1126,11 @@ export default function LandingPage() {
           className="max-w-6xl mx-auto px-6"
         >
           <motion.div variants={fadeUp} className="text-center mb-16">
-            <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
+            <div className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-3 py-1 rounded-full text-xs text-gray-600 uppercase tracking-widest mb-4">
               AND MORE
             </div>
-            <h2 className="text-3xl md:text-5xl font-bold text-gray-900 max-w-3xl mx-auto">
-              Everything else you need
+            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 max-w-3xl mx-auto">
+              Everything <span className="font-display italic text-blue-600">else</span> you need
             </h2>
             <p className="mt-4 text-lg text-gray-500 max-w-2xl mx-auto">
               Powerful tools that round out your content workflow.
@@ -602,13 +1142,13 @@ export default function LandingPage() {
               <motion.div
                 key={f.title}
                 variants={fadeUp}
-                className="bg-white border border-gray-200 rounded-2xl overflow-hidden hover:shadow-lg hover:shadow-gray-100 transition-all duration-300 flex flex-col"
+                className="bg-white border border-gray-200 rounded-2xl overflow-hidden hover:shadow-xl hover:shadow-gray-300/40 hover:-translate-y-1 transition-all duration-300 flex flex-col"
               >
                 <div className="p-6 flex-shrink-0">
-                  <div className="w-12 h-12 rounded-xl bg-blue-50 flex items-center justify-center mb-4">
-                    <f.icon className="w-6 h-6 text-blue-600" />
+                  <div className={`w-10 h-10 rounded-lg ${f.iconBg} flex items-center justify-center mb-4`}>
+                    <f.icon className={`w-5 h-5 ${f.iconColor}`} />
                   </div>
-                  <h3 className="text-lg font-semibold text-gray-900 mb-2">{f.title}</h3>
+                  <h3 className="text-base font-semibold text-gray-900 mb-2">{f.title}</h3>
                   <p className="text-gray-500 text-sm leading-relaxed">{f.desc}</p>
                 </div>
                 <div className="flex-1 px-4 pb-4">
@@ -630,7 +1170,7 @@ export default function LandingPage() {
           <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
             FOR BRANDS
           </div>
-          <h2 className="text-3xl md:text-5xl font-bold text-gray-900 max-w-3xl mx-auto">
+          <h2 className="text-4xl md:text-6xl font-bold text-gray-900 max-w-3xl mx-auto">
             Built for brands that scale UGC
           </h2>
           <p className="mt-4 text-lg text-gray-500 max-w-2xl mx-auto">
@@ -663,7 +1203,7 @@ export default function LandingPage() {
           variants={stagger}
           className="max-w-5xl mx-auto px-6 text-center"
         >
-          <motion.h2 variants={fadeUp} className="text-3xl md:text-5xl font-bold text-gray-900 mb-4">
+          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 mb-4">
             See RippleUGC in action
           </motion.h2>
           <motion.p variants={fadeUp} className="text-lg text-gray-500 max-w-xl mx-auto mb-12">
@@ -691,7 +1231,7 @@ export default function LandingPage() {
           variants={stagger}
           className="max-w-6xl mx-auto px-6"
         >
-          <motion.h2 variants={fadeUp} className="text-3xl md:text-5xl font-bold text-white text-center mb-4">
+          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-white text-center mb-4">
             Why creators choose RippleUGC
           </motion.h2>
           <motion.p variants={fadeUp} className="text-lg text-blue-200/70 text-center max-w-xl mx-auto mb-16">
@@ -749,7 +1289,7 @@ export default function LandingPage() {
           variants={stagger}
           className="max-w-6xl mx-auto px-6"
         >
-          <motion.h2 variants={fadeUp} className="text-3xl md:text-5xl font-bold text-gray-900 text-center mb-4">
+          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 text-center mb-4">
             Loved by creators
           </motion.h2>
           <motion.p variants={fadeUp} className="text-lg text-gray-500 text-center mb-16">
@@ -761,7 +1301,7 @@ export default function LandingPage() {
               <motion.div
                 key={t.name}
                 variants={fadeUp}
-                className="bg-white border border-gray-200 rounded-2xl p-8 flex flex-col"
+                className="bg-white border border-gray-200 rounded-2xl p-8 flex flex-col hover:shadow-lg hover:shadow-gray-200/50 hover:-translate-y-0.5 transition-all duration-300"
               >
                 <div className="flex gap-1 mb-4">
                   {Array.from({ length: 5 }).map((_, i) => (
@@ -800,7 +1340,7 @@ export default function LandingPage() {
             <Sparkles className="w-3 h-3" />
             7-day free trial included
           </motion.div>
-          <motion.h2 variants={fadeUp} className="text-3xl md:text-5xl font-bold text-gray-900 mb-3">
+          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 mb-3">
             Simple, transparent pricing
           </motion.h2>
           <motion.p variants={fadeUp} className="text-lg text-gray-500 mb-6">
@@ -810,13 +1350,14 @@ export default function LandingPage() {
 
         {/* Billing toggle */}
         <div className="flex items-center justify-center gap-3 mb-14">
-          <span className={`text-sm font-medium ${!yearly ? "text-gray-900" : "text-gray-400"}`}>
+          <span className={`text-sm font-medium ${!yearly ? "text-gray-900" : "text-gray-500"}`}>
             Monthly
           </span>
           <button
             type="button"
             role="switch"
             aria-checked={yearly}
+            aria-label="Toggle yearly billing"
             onClick={() => setYearly(!yearly)}
             className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors duration-200 ${
               yearly ? "bg-blue-600" : "bg-gray-300"
@@ -828,7 +1369,7 @@ export default function LandingPage() {
               }`}
             />
           </button>
-          <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-400"}`}>
+          <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-500"}`}>
             Yearly
             <span className="ml-1.5 text-xs text-green-600 font-semibold">Save 33%</span>
           </span>
@@ -849,9 +1390,9 @@ export default function LandingPage() {
               </p>
               <div className="flex items-end gap-1">
                 <span className="text-5xl font-extrabold text-gray-900">$0</span>
-                <span className="text-gray-400 mb-1.5 text-sm">/forever</span>
+                <span className="text-gray-500 mb-1.5 text-sm">/forever</span>
               </div>
-              <p className="text-sm text-gray-400 mt-1">After your 7-day trial ends</p>
+              <p className="text-sm text-gray-500 mt-1">After your 7-day trial ends</p>
             </div>
 
             <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
@@ -862,15 +1403,15 @@ export default function LandingPage() {
                 "Manual upload only",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-gray-400 shrink-0" />
+                  <Check className="w-4 h-4 text-gray-500 shrink-0" />
                   {item}
                 </li>
               ))}
             </ul>
 
             <div className="border-t border-gray-100 pt-3">
-              <p className="text-xs font-medium text-gray-400 mb-2">Not included:</p>
-              <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
+              <p className="text-xs font-medium text-gray-500 mb-2">Not included:</p>
+              <ul className="flex flex-col gap-1.5 text-xs text-gray-500">
                 {[
                   "Google Drive batch upload",
                   "Post planner templates",
@@ -879,7 +1420,7 @@ export default function LandingPage() {
                   "Auto-feedback (Discord/Slack)",
                 ].map((item) => (
                   <li key={item} className="flex items-center gap-2">
-                    <X className="w-3 h-3 text-gray-300 shrink-0" />
+                    <X className="w-3 h-3 text-gray-400 shrink-0" />
                     {item}
                   </li>
                 ))}
@@ -912,12 +1453,12 @@ export default function LandingPage() {
                 <span className="text-5xl font-extrabold text-gray-900">
                   {yearly ? "$20" : "$30"}
                 </span>
-                <span className="text-gray-400 mb-1.5 text-sm">/month</span>
+                <span className="text-gray-500 mb-1.5 text-sm">/month</span>
               </div>
               {yearly && (
                 <p className="text-sm text-green-600 mt-1">$240/year — save $120</p>
               )}
-              {!yearly && <p className="text-sm text-gray-400 mt-1">Billed monthly</p>}
+              {!yearly && <p className="text-sm text-gray-500 mt-1">Billed monthly</p>}
             </div>
 
             {/* Collapsible value breakdown */}
@@ -931,7 +1472,7 @@ export default function LandingPage() {
                 animate={{ rotate: breakdownOpen ? 180 : 0 }}
                 transition={{ duration: 0.2 }}
               >
-                <ChevronDown className="w-4 h-4 text-gray-400" />
+                <ChevronDown className="w-4 h-4 text-gray-500" />
               </motion.span>
             </button>
             <AnimatePresence initial={false}>
@@ -1001,7 +1542,7 @@ export default function LandingPage() {
             >
               Start free trial
             </Link>
-            <p className="text-center text-xs text-gray-400">No credit card required. Cancel anytime.</p>
+            <p className="text-center text-xs text-gray-500">No credit card required. Cancel anytime.</p>
           </motion.div>
 
           {/* ── Brand pricing card — COMMENTED OUT ──────────────────
@@ -1014,7 +1555,7 @@ export default function LandingPage() {
               <div className="flex items-end gap-1">
                 <span className="text-4xl font-extrabold text-gray-900">Contact Sales</span>
               </div>
-              <p className="text-sm text-gray-400 mt-1">Custom pricing for your team</p>
+              <p className="text-sm text-gray-500 mt-1">Custom pricing for your team</p>
             </div>
             <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
               {["Everything in Creator Pro", "Creator management dashboard", "Campaign analytics & reporting", "Automated creator payments", "Video inspiration scraper", "Invite unlimited creators", "Custom payment structures", "Dedicated support"].map((item) => (
@@ -1042,7 +1583,7 @@ export default function LandingPage() {
       </section>
 
       {/* ── Final CTA ──────────────────────────────────────────────── */}
-      <section className="py-24 bg-gradient-to-b from-blue-50 to-white">
+      <section className="py-24 bg-gray-50">
         <motion.div
           initial="hidden"
           whileInView="visible"
@@ -1050,22 +1591,21 @@ export default function LandingPage() {
           variants={stagger}
           className="max-w-3xl mx-auto px-6 text-center"
         >
-          <motion.h2 variants={fadeUp} className="text-3xl md:text-5xl font-bold text-gray-900 mb-4">
-            Ready to stop posting manually?
+          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 mb-4">
+            Ready to stop posting <span className="font-display italic text-blue-600">manually</span>?
           </motion.h2>
           <motion.p variants={fadeUp} className="text-lg text-gray-500 max-w-lg mx-auto mb-10">
-            Join thousands of creators automating their UGC content pipeline with RippleUGC.
+            Join creators automating their UGC content pipeline with RippleUGC.
           </motion.p>
           <motion.div variants={fadeUp}>
             <Link
               href="/register"
-              className="inline-block px-10 py-4 text-lg font-semibold rounded-xl text-white shadow-lg shadow-blue-200 hover:opacity-90 transition-opacity"
-              style={{ backgroundColor: "#2563eb" }}
+              className="inline-block px-10 py-4 text-lg font-semibold rounded-xl text-white bg-gray-900 hover:bg-gray-800 transition-colors"
             >
               Get started free
             </Link>
           </motion.div>
-          <motion.p variants={fadeIn} className="mt-4 text-sm text-gray-400">
+          <motion.p variants={fadeIn} className="mt-4 text-sm text-gray-500">
             7-day free trial &middot; No credit card required &middot; Cancel anytime
           </motion.p>
         </motion.div>
@@ -1078,7 +1618,7 @@ export default function LandingPage() {
             <div className="col-span-2 md:col-span-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/Full-black-transparent.png" alt="RippleUGC logo" className="h-8 mb-4" />
-              <p className="text-sm text-gray-400 max-w-xs">
+              <p className="text-sm text-gray-500 max-w-xs">
                 Automate your UGC content workflow.
               </p>
             </div>
@@ -1118,7 +1658,7 @@ export default function LandingPage() {
             </div>
           </div>
           <div className="border-t border-gray-100 mt-12 pt-8 text-center">
-            <p className="text-sm text-gray-400">
+            <p className="text-sm text-gray-500">
               &copy; {new Date().getFullYear()} RippleUGC. All rights reserved.
             </p>
           </div>
@@ -1134,7 +1674,7 @@ export default function LandingPage() {
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 p-8" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-6">
               <h3 className="text-xl font-bold text-gray-900">Talk to Sales</h3>
-              <button onClick={() => { setShowContact(false); setContactStatus("idle"); }} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">&times;</button>
+              <button onClick={() => { setShowContact(false); setContactStatus("idle"); }} className="text-gray-500 hover:text-gray-600 text-2xl leading-none">&times;</button>
             </div>
 
             {contactStatus === "sent" ? (

@@ -445,7 +445,7 @@ export default function PostDetailPage() {
                   toast.error("Failed to resend approval request");
                 }
               }}
-              className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 border border-themed rounded-lg transition-all"
+              className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-themed-muted hover:text-themed surface-secondary hover:bg-black/10 dark:hover:bg-white/10 border border-themed rounded-lg transition-all"
             >
               <RefreshCw className="w-3 h-3" />
               Resend Approval
@@ -587,13 +587,13 @@ export default function PostDetailPage() {
                     </>
                   )}
                   {post.firstComment && (
-                    <div className="mt-3 p-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
+                    <div className="mt-3 p-2.5 rounded-lg surface-secondary border border-themed">
                       <p className="text-xs text-themed-dim mb-1">First Comment</p>
                       <p className="text-sm text-themed-muted">{post.firstComment}</p>
                     </div>
                   )}
                   {post.script && (
-                    <div className="mt-3 p-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
+                    <div className="mt-3 p-2.5 rounded-lg surface-secondary border border-themed">
                       <p className="text-xs font-medium text-themed-muted uppercase tracking-wider mb-1.5">Script</p>
                       <p className="text-sm text-themed leading-relaxed whitespace-pre-wrap">{post.script}</p>
                     </div>
@@ -855,7 +855,7 @@ export default function PostDetailPage() {
             return (
               <div
                 key={target.id}
-                className="flex items-center gap-4 p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-black/8 dark:border-white/8"
+                className="flex items-center gap-4 p-4 rounded-xl surface-secondary border border-themed"
               >
                 {/* Platform icon + username */}
                 <div className="flex items-center gap-2.5 min-w-[160px]">

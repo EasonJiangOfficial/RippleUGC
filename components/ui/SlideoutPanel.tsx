@@ -35,7 +35,7 @@ export function SlideoutPanel({
 
           {/* Panel */}
           <motion.div
-            className={`fixed inset-y-0 right-0 z-50 w-full ${width} flex flex-col bg-white/95 dark:bg-[#09090b]/95 backdrop-blur-xl border-l border-themed`}
+            className={`fixed inset-y-0 right-0 z-50 w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)]/95 backdrop-blur-xl border-l border-themed`}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}

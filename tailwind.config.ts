@@ -10,19 +10,31 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: ['var(--font-inter)', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        display: ['var(--font-display)', 'Libre Caslon Display', 'Georgia', 'serif'],
       },
       colors: {
         background: "var(--background)",
         foreground: "var(--foreground)",
+        surface: {
+          DEFAULT: "var(--surface)",
+          secondary: "var(--surface-secondary)",
+          hover: "var(--surface-hover)",
+        },
         glass: {
           light: "rgba(255, 255, 255, 0.05)",
           border: "rgba(255, 255, 255, 0.1)",
         },
-        blob: {
-          primary: "var(--blob-primary)",
-          secondary: "var(--blob-secondary)",
-          accent: "var(--blob-accent)",
-        }
+        platform: {
+          instagram: "var(--color-instagram)",
+          tiktok: "var(--color-tiktok)",
+          "tiktok-accent": "var(--color-tiktok-accent)",
+        },
+        semantic: {
+          primary: "var(--color-primary)",
+          success: "var(--color-success)",
+          warning: "var(--color-warning)",
+          danger: "var(--color-danger)",
+        },
       },
       animation: {
         'blob': 'blob 10s infinite',
