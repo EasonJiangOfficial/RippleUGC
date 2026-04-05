@@ -81,6 +81,7 @@ export interface WarmupJobData {
   username: string;
   scheduledPostId?: string;
   sessionType: "pre-post" | "post-post";
+  recordVideo?: boolean;
 }
 
 // ─── Drive watch queue ──────────────────────────────────────────────────────

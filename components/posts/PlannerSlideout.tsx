@@ -222,6 +222,11 @@ export function PlannerSlideout({
   const [feedbackEnabled, setFeedbackEnabled] = useState(true);
   const hasMessagingConnected = (campaignMessagingIntegrations?.length ?? 0) > 0;
 
+  // ─── Record Warmup state ───────────────────────────────────────────────────
+
+  const [recordWarmup, setRecordWarmup] = useState(false);
+  const [showRecordConfirm, setShowRecordConfirm] = useState(false);
+
   // ─── Draft persistence ──────────────────────────────────────────────────────
 
   const draftKey = `planner-draft:${campaignId}:${prefillDate}:${slotIndex}`;
@@ -252,6 +257,7 @@ export function PlannerSlideout({
       scheduledAt,
       selectedAccounts: Array.from(selectedAccounts),
       feedbackEnabled,
+      recordWarmup,
       selectedCampaignId,
     };
     localStorage.setItem(draftKey, JSON.stringify(draft));
@@ -314,6 +320,7 @@ export function PlannerSlideout({
       setHashtags(draft.hashtags ?? campaignDefaultHashtags ?? "");
       setScheduledAt(draft.scheduledAt ?? "");
       setFeedbackEnabled(draft.feedbackEnabled ?? true);
+      setRecordWarmup(draft.recordWarmup ?? false);
       setSelectedCampaignId(draft.selectedCampaignId ?? initialCampaignId);
       if (draft.selectedAccounts?.length) {
         setSelectedAccounts(new Set(draft.selectedAccounts));
@@ -327,6 +334,7 @@ export function PlannerSlideout({
       setScript("");
       setHashtags(campaignDefaultHashtags ?? "");
       setFeedbackEnabled(true);
+      setRecordWarmup(false);
       setSelectedCampaignId(initialCampaignId);
 
       // Pre-fill schedule with the day at 9:00 AM
@@ -731,6 +739,7 @@ export function PlannerSlideout({
           accountIds: Array.from(selectedAccounts),
           campaignId,
           feedback: feedbackEnabled,
+          recordWarmup,
         }),
       });
 
@@ -1669,6 +1678,61 @@ export function PlannerSlideout({
             </p>
           )}
         </div>
+
+        {/* Record Warmup */}
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-medium text-themed">Record Warmup</p>
+            <p className="text-[10px] text-themed-dim mt-0.5">
+              Only recommended for testing. Do not use regularly.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (!recordWarmup) {
+                setShowRecordConfirm(true);
+              } else {
+                setRecordWarmup(false);
+              }
+            }}
+            className={`relative w-10 h-5 rounded-full transition-colors ${
+              recordWarmup ? "bg-green-500" : "bg-gray-300 dark:bg-gray-600"
+            }`}
+          >
+            <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
+              recordWarmup ? "translate-x-5" : ""
+            }`} />
+          </button>
+        </div>
+
+        {showRecordConfirm && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+            <div className="bg-white dark:bg-gray-800 rounded-xl p-6 max-w-sm mx-4 shadow-xl">
+              <h3 className="text-lg font-semibold text-themed mb-2">Enable Warmup Recording?</h3>
+              <p className="text-sm text-themed-muted mb-4">
+                This will record the warmup bot scrolling for this post. Recording is intended for testing purposes only and is not recommended for regular use as it increases server load and storage usage.
+              </p>
+              <div className="flex gap-3 justify-end">
+                <button
+                  onClick={() => setShowRecordConfirm(false)}
+                  className="px-4 py-2 text-sm text-themed-muted hover:text-themed transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={() => {
+                    setRecordWarmup(true);
+                    setShowRecordConfirm(false);
+                  }}
+                  className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                >
+                  Enable Recording
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Submit */}
         <Button

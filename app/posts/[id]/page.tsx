@@ -66,6 +66,18 @@ interface PostLog {
   readonly createdAt: string;
 }
 
+interface EngagementSession {
+  readonly id: string;
+  readonly platform: string;
+  readonly sessionType: string;
+  readonly status: string;
+  readonly recordingUrl: string;
+  readonly connectedAccount: {
+    readonly username: string;
+    readonly platform: string;
+  };
+}
+
 interface PostData {
   readonly id: string;
   readonly description: string | null;
@@ -91,6 +103,7 @@ interface PostData {
   } | null;
   readonly targets: readonly PostTarget[];
   readonly logs: readonly PostLog[];
+  readonly engagementSessions?: readonly EngagementSession[];
   readonly totalViews: number;
   readonly revenue: {
     readonly base: number;
@@ -900,6 +913,36 @@ export default function PostDetailPage() {
           })}
         </div>
       </GlassCard>
+
+      {/* ─── Warmup Recordings ─────────────────────────────────────────────── */}
+      {post.engagementSessions && post.engagementSessions.length > 0 && (
+        <GlassCard className="!p-5">
+          <h3 className="text-sm font-semibold text-themed mb-3">Warmup Recordings</h3>
+          <div className="space-y-3">
+            {post.engagementSessions.map((session) => (
+              <div key={session.id} className="rounded-lg border border-themed overflow-hidden">
+                <div className="flex items-center gap-2 px-3 py-2 bg-black/5 dark:bg-white/5">
+                  <span className="text-xs text-themed-muted">
+                    @{session.connectedAccount.username}
+                  </span>
+                  <Badge variant="default" className="text-[10px]">
+                    {session.sessionType === "pre-post" ? "Pre-post" : "Post-post"}
+                  </Badge>
+                  <Badge variant="default" className="text-[10px]">
+                    {session.platform}
+                  </Badge>
+                </div>
+                <video
+                  src={session.recordingUrl}
+                  controls
+                  className="w-full max-h-[400px]"
+                  preload="metadata"
+                />
+              </div>
+            ))}
+          </div>
+        </GlassCard>
+      )}
 
       {/* ─── Activity log ──────────────────────────────────────────────────── */}
       {post.logs.length > 0 && (

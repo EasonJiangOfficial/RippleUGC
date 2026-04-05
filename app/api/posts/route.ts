@@ -26,6 +26,7 @@ const createSchema = z.object({
     { message: "Maximum 5 hashtags allowed" }
   ),
   firstComment: z.string().max(2200).optional(),
+  recordWarmup: z.boolean().default(false),
 });
 
 // ─── POST ─────────────────────────────────────────────────────────────────────
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment, recordWarmup } = parsed.data;
   const scheduledDate = new Date(scheduledAt);
 
   if (scheduledDate <= new Date()) {
@@ -112,6 +113,7 @@ export async function POST(req: NextRequest) {
       description,
       ...(script ? { script } : {}),
       scheduledAt: scheduledDate,
+      recordWarmup,
       status: initialStatus,
       ...(hashtags ? { hashtags } : {}),
       ...(firstComment ? { firstComment } : {}),
@@ -166,6 +168,7 @@ export async function POST(req: NextRequest) {
             username: account.username,
             scheduledPostId: post.id,
             sessionType: "pre-post",
+            recordVideo: recordWarmup,
           } satisfies WarmupJobData,
           { delay: prePostDelayMs, jobId: `warmup-pre-${post.id}-${account.id}` }
         );
@@ -179,6 +182,7 @@ export async function POST(req: NextRequest) {
             username: account.username,
             scheduledPostId: post.id,
             sessionType: "post-post",
+            recordVideo: recordWarmup,
           } satisfies WarmupJobData,
           { delay: delayMs, jobId: `warmup-post-${post.id}-${account.id}` }
         );

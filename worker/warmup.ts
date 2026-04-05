@@ -17,6 +17,7 @@ import { Worker, Job } from "bullmq";
 import { chromium, type Browser } from "playwright";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
+import { uploadBuffer, getPublicUrl } from "@/lib/storage";
 import { runWarmup } from "@/lib/engagement/warmup-bot";
 import type { WarmupJobData } from "@/lib/queue";
 
@@ -67,9 +68,9 @@ const concurrency = parseInt(process.env.WARMUP_CONCURRENCY ?? "20", 10);
 const warmupWorker = new Worker<WarmupJobData>(
   "warmup-session",
   async (job: Job<WarmupJobData>) => {
-    const { connectedAccountId, platform, username, scheduledPostId, sessionType } = job.data;
+    const { connectedAccountId, platform, username, scheduledPostId, sessionType, recordVideo: shouldRecord } = job.data;
     console.log(
-      `[warmup-worker] Starting ${platform} warmup for @${username} (${sessionType})`
+      `[warmup-worker] Starting ${platform} warmup for @${username} (${sessionType}${shouldRecord ? ", recording" : ""})`
     );
 
     // Fetch cookies
@@ -115,14 +116,16 @@ const warmupWorker = new Worker<WarmupJobData>(
 
     // Get shared browser and create isolated context
     const sharedBrowser = await getBrowser();
+    const viewport = platform === "INSTAGRAM"
+      ? { width: 390, height: 844 }
+      : { width: 412, height: 915 };
     const context = await sharedBrowser.newContext({
       userAgent:
         platform === "INSTAGRAM"
           ? "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
           : "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.36",
-      viewport: platform === "INSTAGRAM"
-        ? { width: 390, height: 844 }
-        : { width: 412, height: 915 },
+      viewport,
+      ...(shouldRecord ? { recordVideo: { dir: `/tmp/warmup-recordings`, size: viewport } } : {}),
     });
 
     // Inject cookies
@@ -136,6 +139,33 @@ const warmupWorker = new Worker<WarmupJobData>(
         context,
       });
     } finally {
+      // Upload recording to S3 if enabled
+      if (shouldRecord) {
+        for (const page of context.pages()) {
+          const video = page.video();
+          if (video) {
+            try {
+              const videoPath = await video.path();
+              if (videoPath) {
+                const fs = await import("fs/promises");
+                const buffer = Buffer.from(await fs.readFile(videoPath));
+                const key = `warmup-recordings/${session.id}.webm`;
+                await uploadBuffer(key, buffer, "video/webm");
+                const recordingUrl = getPublicUrl(key);
+                await prisma.engagementSession.update({
+                  where: { id: session.id },
+                  data: { recordingUrl },
+                });
+                console.log(`[warmup-worker] Recording uploaded for @${username}: ${key}`);
+                // Clean up temp file
+                await fs.unlink(videoPath).catch(() => {});
+              }
+            } catch (err) {
+              console.error(`[warmup-worker] Failed to upload recording for @${username}:`, err);
+            }
+          }
+        }
+      }
       await context.close().catch(() => {});
     }
   },

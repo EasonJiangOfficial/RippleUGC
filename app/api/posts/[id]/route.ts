@@ -73,6 +73,20 @@ export async function GET(_req: NextRequest, { params }: Params) {
         include: { connectedAccount: true },
       },
       logs: { orderBy: { createdAt: "desc" } },
+      engagementSessions: {
+        where: { recordingUrl: { not: null } },
+        select: {
+          id: true,
+          platform: true,
+          sessionType: true,
+          status: true,
+          recordingUrl: true,
+          connectedAccount: {
+            select: { username: true, platform: true },
+          },
+        },
+        orderBy: { createdAt: "asc" },
+      },
     },
   });
 
