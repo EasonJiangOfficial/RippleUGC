@@ -18,7 +18,7 @@ const TIKTOK_REQUIRED_COOKIES = ["sessionid", "tt_csrf_token"];
 
 const BOOKMARKLET_CODE = `javascript:void((async()=>{try{const c=await cookieStore.getAll();const f=c.map(k=>({name:k.name,value:k.value,domain:k.domain||'.'+location.hostname,path:k.path||'/'}));await navigator.clipboard.writeText(JSON.stringify(f,null,2));alert('Cookies copied! ('+f.length+' cookies) Paste them in RippleUGC.')}catch{const c=document.cookie.split(';').map(s=>{const[n,...v]=s.trim().split('=');return{name:n,value:v.join('='),domain:'.'+location.hostname,path:'/'}});await navigator.clipboard.writeText(JSON.stringify(c,null,2));alert('Cookies copied (fallback mode). Paste them in RippleUGC.')}})())`;
 
-const CONSOLE_SCRIPT = `(async()=>{try{const c=await cookieStore.getAll();const f=c.map(k=>({name:k.name,value:k.value,domain:k.domain||'.'+location.hostname,path:k.path||'/'}));copy(JSON.stringify(f,null,2));console.log('Cookies copied to clipboard! ('+f.length+' cookies)');}catch{const c=document.cookie.split(';').map(s=>{const[n,...v]=s.trim().split('=');return{name:n,value:v.join('='),domain:'.'+location.hostname,path:'/'}});copy(JSON.stringify(c,null,2));console.log('Cookies copied (fallback mode - may be missing HttpOnly cookies)');}})();`;
+const CONSOLE_SCRIPT = `cookieStore.getAll().then(c=>{const f=c.map(k=>({name:k.name,value:k.value,domain:k.domain||'.'+location.hostname,path:k.path||'/'}));copy(JSON.stringify(f,null,2));console.log('Cookies copied! ('+f.length+' cookies)');});`;
 
 export function LinkCookiesModal({
   accountId,
