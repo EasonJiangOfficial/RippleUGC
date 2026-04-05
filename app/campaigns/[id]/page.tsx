@@ -11,7 +11,7 @@ import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { MessagingIntegrations } from "@/components/campaigns/MessagingIntegrations";
-import { LinkCookiesModal } from "@/components/engagement/LinkCookiesModal";
+import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 
 import { useToast } from "@/lib/toast-context";
 import { openOAuthPopup } from "@/lib/oauth-popup";
@@ -296,7 +296,7 @@ export default function CampaignDetailPage() {
   const [chartPlatform, setChartPlatform] = useState<PlatformFilter>("ALL");
   const [graphEntries, setGraphEntries] = useState<GraphEntry[]>([]);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
-  const [linkingAccountId, setLinkingAccountId] = useState<string | null>(null);
+  const [showBatchLink, setShowBatchLink] = useState(false);
 
 
   // Default hashtags
@@ -551,11 +551,6 @@ export default function CampaignDetailPage() {
     } catch {
       toast.error("Failed to toggle auto warmup");
     }
-  };
-
-  const handleCookiesLinked = () => {
-    setLinkingAccountId(null);
-    fetchCampaign();
   };
 
   const handleSaveRevenue = async () => {
@@ -1194,6 +1189,16 @@ export default function CampaignDetailPage() {
       </div>
 
       {/* Connected Accounts */}
+      {campaign.connectedAccounts.length > 0 && (
+        <div className="flex justify-end">
+          <button
+            onClick={() => setShowBatchLink(true)}
+            className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
+          >
+            Link All Sessions
+          </button>
+        </div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <GlassCard className="p-5">
@@ -1266,12 +1271,6 @@ export default function CampaignDetailPage() {
                             }`} />
                           </button>
                         )}
-                        <button
-                          onClick={() => setLinkingAccountId(a.id)}
-                          className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
-                        >
-                          {a.cookieLinked ? "Re-link" : "Link Session"}
-                        </button>
                       </div>
                     </div>
                   </div>
@@ -1353,12 +1352,6 @@ export default function CampaignDetailPage() {
                             }`} />
                           </button>
                         )}
-                        <button
-                          onClick={() => setLinkingAccountId(a.id)}
-                          className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
-                        >
-                          {a.cookieLinked ? "Re-link" : "Link Session"}
-                        </button>
                       </div>
                     </div>
                   </div>
@@ -1574,12 +1567,18 @@ export default function CampaignDetailPage() {
         </div>
       )}
 
-      {linkingAccountId && (
-        <LinkCookiesModal
-          accountId={linkingAccountId}
-          platform={campaign.connectedAccounts.find((a) => a.id === linkingAccountId)?.platform ?? "INSTAGRAM"}
-          onClose={() => setLinkingAccountId(null)}
-          onSuccess={handleCookiesLinked}
+      {showBatchLink && (
+        <BatchLinkCookiesModal
+          accounts={campaign.connectedAccounts.map((a) => ({
+            id: a.id,
+            platform: a.platform,
+            username: a.username,
+            cookieLinked: a.cookieLinked,
+            cookieExpired: a.cookieExpired,
+            cookieExpiresInDays: a.cookieExpiresInDays,
+          }))}
+          onClose={() => setShowBatchLink(false)}
+          onSuccess={() => fetchCampaign()}
         />
       )}
 

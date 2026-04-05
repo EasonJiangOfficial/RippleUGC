@@ -8,7 +8,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Badge } from "@/components/ui/Badge";
 import { motion } from "framer-motion";
 import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2 } from "lucide-react";
-import { LinkCookiesModal } from "@/components/engagement/LinkCookiesModal";
+import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 import dayjs from "dayjs";
 import { useToast } from "@/lib/toast-context";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -46,7 +46,7 @@ export default function AccountsPage() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
-  const [linkingAccountId, setLinkingAccountId] = useState<string | null>(null);
+  const [showBatchLink, setShowBatchLink] = useState(false);
 
   const toast = useToast();
 
@@ -180,11 +180,6 @@ export default function AccountsPage() {
     }
   };
 
-  const handleCookiesLinked = () => {
-    setLinkingAccountId(null);
-    fetchAccounts();
-  };
-
   if (isLoading) {
     return (
       <div className="flex h-[50vh] items-center justify-center">
@@ -205,6 +200,15 @@ export default function AccountsPage() {
           </p>
         </div>
         <div className="flex gap-3">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setShowBatchLink(true)}
+            disabled={accounts.length === 0}
+          >
+            <Link2 className="w-4 h-4 mr-1.5" />
+            Link All Sessions
+          </Button>
           <Button
             data-tutorial="connect-instagram"
             variant="ghost"
@@ -327,12 +331,6 @@ export default function AccountsPage() {
                           }`} />
                         </button>
                       )}
-                      <button
-                        onClick={() => setLinkingAccountId(account.id)}
-                        className="text-[10px] text-blue-400 hover:text-blue-300 transition-colors"
-                      >
-                        {account.cookieLinked ? "Re-link" : "Link Session"}
-                      </button>
                     </div>
                   </div>
                 </div>
@@ -369,15 +367,20 @@ export default function AccountsPage() {
         )}
       </div>
 
-      {linkingAccountId && (
-        <LinkCookiesModal
-          accountId={linkingAccountId}
-          platform={accounts.find((a) => a.id === linkingAccountId)?.platform ?? "INSTAGRAM"}
-          onClose={() => setLinkingAccountId(null)}
-          onSuccess={handleCookiesLinked}
+      {showBatchLink && (
+        <BatchLinkCookiesModal
+          accounts={accounts.map((a) => ({
+            id: a.id,
+            platform: a.platform,
+            username: a.username,
+            cookieLinked: a.cookieLinked,
+            cookieExpired: a.cookieExpired,
+            cookieExpiresInDays: a.cookieExpiresInDays,
+          }))}
+          onClose={() => setShowBatchLink(false)}
+          onSuccess={() => fetchAccounts()}
         />
       )}
-
     </div>
   );
 }
