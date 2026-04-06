@@ -233,36 +233,42 @@ export async function runWarmup(
       // Scroll to next video
       try {
         if (platform === "INSTAGRAM") {
-          await page.evaluate(() => {
-            const articles = document.querySelectorAll("article");
-            if (articles.length > 1) {
-              const currentIdx = Array.from(articles).findIndex((el) => {
-                const rect = el.getBoundingClientRect();
-                return rect.top >= -50 && rect.top <= 50;
-              });
-              const nextIdx = Math.min(currentIdx + 1, articles.length - 1);
-              articles[nextIdx >= 0 ? nextIdx : 1]?.scrollIntoView({ behavior: "smooth" });
-            } else {
-              window.scrollBy({ top: window.innerHeight, behavior: "smooth" });
+          const reelNum = (actionCounts["SCROLL"] ?? 0) + 1;
+          // Instagram Reels uses a custom scroll container (not window scroll)
+          // Find it by looking for the div with large scrollHeight and overflow scroll
+          await page.evaluate((targetIdx) => {
+            // Find the Reels scroll container
+            const all = document.querySelectorAll("div");
+            let scrollEl: HTMLElement | null = null;
+            for (const el of all) {
+              const htmlEl = el as HTMLElement;
+              if (htmlEl.scrollHeight > htmlEl.clientHeight * 2 && htmlEl.clientHeight > 500) {
+                const style = window.getComputedStyle(htmlEl);
+                if (style.overflowY === "scroll" || style.overflow === "auto scroll") {
+                  scrollEl = htmlEl;
+                  break;
+                }
+              }
             }
-          });
-          await sleep(1200);
+            if (scrollEl) {
+              scrollEl.scrollTo({ top: scrollEl.clientHeight * targetIdx, behavior: "smooth" });
+            } else {
+              // Fallback: window scroll
+              window.scrollTo({ top: window.innerHeight * targetIdx, behavior: "smooth" });
+            }
+          }, reelNum);
+          await sleep(1000);
         } else {
           await page.keyboard.press("ArrowDown");
         }
       } catch (scrollErr) {
-        console.warn(`[${tag}] scroll failed, using fallback:`, scrollErr instanceof Error ? scrollErr.message : scrollErr);
-        await page.evaluate(() => window.scrollBy({ top: window.innerHeight, behavior: "smooth" }));
-        await sleep(1000);
+        console.warn(`[${tag}] scroll failed:`, scrollErr instanceof Error ? scrollErr.message : scrollErr);
       }
       await recordAction("SCROLL");
       actionsPerformed++;
 
-      // Dismiss any popups that appeared during scrolling
-      await dismissPopups(page, platform, tag, username);
-
-      // Watch video
-      const viewDuration = 28_000 + Math.floor(Math.random() * 5_000);
+      // Watch video — 8-20 seconds (realistic viewing time for short reels)
+      const viewDuration = 8_000 + Math.floor(Math.random() * 12_000);
       await sleep(viewDuration);
 
       // Interactions
@@ -276,8 +282,8 @@ export async function runWarmup(
         console.warn(`[${tag}] interaction error (non-fatal):`, interactionErr instanceof Error ? interactionErr.message : interactionErr);
       }
 
-      // Delay before next scroll
-      const delay = gaussianDelay(MIN_DELAY_MS, MAX_DELAY_MS);
+      // Brief delay before next scroll
+      const delay = 1_000 + Math.floor(Math.random() * 2_000);
       await sleep(delay);
     }
 
@@ -312,101 +318,83 @@ async function performInstagramInteractions(
   customComments?: readonly string[]
 ): Promise<void> {
   try {
-    // Like — tap the heart icon
+    // Like — force:true bypasses Instagram's video overlay intercepting clicks
     if (shouldPerform(ACTION_RATES.LIKE)) {
-      await sleep(1_500 + Math.random() * 2_000); // wait before liking (natural)
-      const likeBtn = page.locator('svg[aria-label="Like"], svg[aria-label="like"], [aria-label="Like"]').first();
+      await sleep(1_000 + Math.random() * 1_500);
+      const likeBtn = page.locator('[aria-label="Like"]').first();
       if (await likeBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await likeBtn.click({ timeout: 2_000 }).catch(() => {});
+        await likeBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
         await recordAction("LIKE");
-        await sleep(1_000 + Math.random() * 1_500);
+        await sleep(500 + Math.random() * 500);
       }
     }
 
     // Comment
     if (shouldPerform(ACTION_RATES.COMMENT)) {
-      await sleep(1_000 + Math.random() * 1_000);
+      await sleep(500 + Math.random() * 500);
       const comment = pickRandomComment(customComments);
-      // Click comment icon to open comments section
-      const commentIcon = page.locator('svg[aria-label="Comment"], [aria-label="Comment"]').first();
+      const commentIcon = page.locator('[aria-label="Comment"]').first();
       if (await commentIcon.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await commentIcon.click({ timeout: 2_000 }).catch(() => {});
-        await sleep(1500);
-        // Comment input appears after clicking the icon — try multiple selectors
+        await commentIcon.click({ force: true, timeout: 2_000 }).catch(() => {});
+        await sleep(1200);
         const commentInput = page.locator(
-          'textarea, input[placeholder*="comment" i], input[aria-label*="comment" i], [contenteditable="true"]'
+          'textarea, input[placeholder*="comment" i], [contenteditable="true"]'
         ).first();
         if (await commentInput.isVisible({ timeout: 2_000 }).catch(() => false)) {
-          await commentInput.click({ timeout: 2_000 }).catch(() => {});
-          await sleep(500);
-          await page.keyboard.type(comment, { delay: 50 });
-          await sleep(500);
-          // Find and click Post button
+          await commentInput.click({ force: true }).catch(() => {});
+          await sleep(300);
+          await page.keyboard.type(comment, { delay: 40 });
+          await sleep(300);
           const postBtn = page.getByText("Post", { exact: true }).first();
-          if (await postBtn.isVisible({ timeout: 1_500 }).catch(() => false)) {
-            await postBtn.click({ timeout: 2_000 }).catch(() => {});
+          if (await postBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+            await postBtn.click({ force: true }).catch(() => {});
             await recordAction("COMMENT", comment);
           }
-          await sleep(1_500 + Math.random() * 2_000);
+          await sleep(800);
         }
-        // Go back from comments view
+        // Go back
         const backBtn = page.locator('[aria-label="Back"], [aria-label="Close"]').first();
         if (await backBtn.isVisible({ timeout: 500 }).catch(() => false)) {
-          await backBtn.click().catch(() => {});
-          await sleep(500);
+          await backBtn.click({ force: true }).catch(() => {});
+          await sleep(300);
         }
       }
     }
 
-    // Share / Copy link — tap share icon then "Copy link" at bottom of menu
+    // Share / Copy link
     if (shouldPerform(ACTION_RATES.COPY_LINK)) {
-      await sleep(800 + Math.random() * 1_000);
-      const shareBtn = page.locator('svg[aria-label="Share"], [aria-label="Share Post"], [aria-label="Send"]').first();
+      await sleep(500 + Math.random() * 500);
+      const shareBtn = page.locator('[aria-label="Share"], [aria-label="Send"]').first();
       if (await shareBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await shareBtn.click({ timeout: 2_000 }).catch(() => {});
+        await shareBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
         await sleep(1200);
-        // "Copy link" is an icon button at the bottom of the share sheet
-        const copyLink = page.locator('button:has-text("Copy link"), [aria-label="Copy link"]').first();
-        let clicked = false;
+        const copyLink = page.locator('[aria-label="Copy link"]').first();
         if (await copyLink.isVisible({ timeout: 1_500 }).catch(() => false)) {
-          await copyLink.click({ timeout: 2_000 }).catch(() => {});
-          clicked = true;
-        } else {
-          // Fallback: find by text anywhere in the share dialog
-          const copyText = page.getByText("Copy link").first();
-          if (await copyText.isVisible({ timeout: 1_000 }).catch(() => false)) {
-            await copyText.click({ timeout: 2_000 }).catch(() => {});
-            clicked = true;
-          }
-        }
-        if (clicked) {
+          await copyLink.click({ force: true }).catch(() => {});
           await recordAction("COPY_LINK");
-          await sleep(1_000);
+          await sleep(500);
         } else {
           // Close share menu
-          const closeBtn = page.locator('[aria-label="Close"], button:has-text("×")').first();
-          if (await closeBtn.isVisible({ timeout: 500 }).catch(() => false)) {
-            await closeBtn.click().catch(() => {});
-          } else {
-            await page.keyboard.press("Escape");
+          const shareClose = page.locator('[role="dialog"] [aria-label="Close"]').first();
+          if (await shareClose.isVisible({ timeout: 500 }).catch(() => false)) {
+            await shareClose.click({ force: true }).catch(() => {});
           }
-          await sleep(500);
+          await sleep(300);
         }
       }
     }
 
-    // Follow — only if button says "Follow" (not "Following")
+    // Follow — only if text is exactly "Follow"
     if (shouldPerform(ACTION_RATES.FOLLOW)) {
-      await sleep(800 + Math.random() * 1_000);
+      await sleep(500 + Math.random() * 500);
       const followBtn = page.locator('button:has-text("Follow")').first();
       if (await followBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
         const btnText = await followBtn.innerText().catch(() => "");
         if (btnText.trim() === "Follow") {
-          await followBtn.click({ timeout: 2_000 }).catch(() => {});
+          await followBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
           await recordAction("FOLLOW");
-          await sleep(1_500 + Math.random() * 1_500);
+          await sleep(500);
         }
-        // Skip if "Following" — already following this user
       }
     }
   } catch {
