@@ -971,6 +971,105 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* ── Workflow Automation Timeline ─────────────────────────────── */}
+      <section className="py-14 md:py-24 bg-gray-50">
+        <motion.div
+          initial="hidden"
+          whileInView="visible"
+          viewport={{ once: true }}
+          variants={stagger}
+          className="max-w-5xl mx-auto px-6"
+        >
+          <motion.div variants={fadeUp} className="text-center mb-10 md:mb-14">
+            <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-emerald-600 uppercase tracking-widest mb-4">
+              WORKFLOW
+            </div>
+            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-4">
+              You create. We handle <span className="font-display italic text-blue-600 text-[1.12em]">the rest.</span>
+            </h2>
+            <p className="text-gray-500 text-base md:text-lg max-w-2xl mx-auto leading-relaxed">
+              RippleUGC automates every step of your content workflow except the creative part — so you can focus on what matters.
+            </p>
+          </motion.div>
+
+          {/* Timeline */}
+          <motion.div variants={fadeUp} className="relative">
+            {/* Connecting line */}
+            <div className="hidden md:block absolute top-1/2 left-0 right-0 h-0.5 bg-gray-200 -translate-y-1/2 z-0" />
+
+            <div className="grid grid-cols-2 md:grid-cols-7 gap-4 md:gap-0 relative z-10">
+              {[
+                { step: "Finding Inspiration", icon: Sparkles, automated: true },
+                { step: "Filming", icon: Play, automated: false },
+                { step: "Editing", icon: LayoutGrid, automated: false },
+                { step: "Getting Feedback", icon: MessageSquare, automated: true },
+                { step: "Warming Up Account", icon: Zap, automated: true },
+                { step: "Posting", icon: CloudUpload, automated: true },
+                { step: "Tracking Payment", icon: DollarSign, automated: true },
+              ].map((item, i) => {
+                const Icon = item.icon;
+                return (
+                  <motion.div
+                    key={item.step}
+                    variants={fadeUp}
+                    className="flex flex-col items-center text-center"
+                  >
+                    {/* Icon circle */}
+                    <div
+                      className={`w-14 h-14 md:w-16 md:h-16 rounded-2xl flex items-center justify-center mb-3 border-2 transition-all ${
+                        item.automated
+                          ? "bg-emerald-50 border-emerald-200 text-emerald-600"
+                          : "bg-white border-gray-200 text-gray-400"
+                      }`}
+                    >
+                      <Icon className="w-6 h-6" />
+                    </div>
+
+                    {/* Step label */}
+                    <p className={`text-xs md:text-sm font-medium mb-1.5 ${item.automated ? "text-gray-900" : "text-gray-500"}`}>
+                      {item.step}
+                    </p>
+
+                    {/* Automated badge */}
+                    {item.automated ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold">
+                        <Check className="w-3 h-3" />
+                        Automated
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-100 text-gray-500 text-[10px] font-medium">
+                        You
+                      </span>
+                    )}
+                  </motion.div>
+                );
+              })}
+            </div>
+          </motion.div>
+
+          {/* Summary stats */}
+          <motion.div variants={fadeUp} className="mt-10 md:mt-14">
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-3">
+              <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 w-full sm:w-auto">
+                <p className="text-3xl md:text-4xl font-bold text-emerald-600">5 of 7</p>
+                <p className="text-sm text-gray-500 mt-1">steps automated</p>
+              </div>
+              <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 w-full sm:w-auto">
+                <p className="text-3xl md:text-4xl font-bold text-gray-900">30 hrs</p>
+                <p className="text-sm text-gray-500 mt-1">saved per month</p>
+              </div>
+              <div className="bg-white rounded-2xl border border-emerald-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 w-full sm:w-auto">
+                <p className="text-3xl md:text-4xl font-bold text-emerald-600">$2,000+</p>
+                <p className="text-sm text-gray-500 mt-1">extra earning potential/mo</p>
+              </div>
+            </div>
+            <p className="text-center text-xs text-gray-400 mt-4 max-w-md mx-auto">
+              Based on 3 videos/day, 20 min manual posting time. Not including view bonuses.
+            </p>
+          </motion.div>
+        </motion.div>
+      </section>
+
       {/* ════════════════════════════════════════════════════════════════
           SOLO FEATURE SECTIONS
           ════════════════════════════════════════════════════════════════ */}
