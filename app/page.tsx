@@ -828,15 +828,17 @@ export default function LandingPage() {
         </div>
 
         <div className="flex items-center gap-3">
-          <Link href="/login" className="px-4 py-2 text-sm text-gray-500 hover:text-gray-900 transition-colors">
-            Sign In
-          </Link>
-          <Link
-            href="/register"
-            className="px-5 py-2 text-sm font-semibold text-white bg-gray-900 rounded-full hover:bg-gray-800 transition-colors"
-          >
-            Get Started
-          </Link>
+          <div className="hidden md:flex items-center gap-3">
+            <Link href="/login" className="px-4 py-2 text-sm text-gray-500 hover:text-gray-900 transition-colors">
+              Sign In
+            </Link>
+            <Link
+              href="/register"
+              className="px-5 py-2 text-sm font-semibold text-white bg-gray-900 rounded-full hover:bg-gray-800 transition-colors"
+            >
+              Get Started
+            </Link>
+          </div>
           <button
             type="button"
             className="md:hidden p-2 text-gray-500 hover:text-gray-900 transition-colors"
@@ -861,10 +863,13 @@ export default function LandingPage() {
             transition={{ duration: 0.2 }}
             className="fixed top-16 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-b border-gray-200 md:hidden"
           >
-            <div className="flex flex-col px-6 py-4 gap-3">
+            <div className="flex flex-col px-6 py-4 gap-1">
               <a href="#features" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Features</a>
               <a href="#how-it-works" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">How It Works</a>
               <a href="#pricing" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Pricing</a>
+              <div className="border-t border-gray-200 my-2" />
+              <Link href="/login" onClick={() => setMobileNavOpen(false)} className="text-sm text-gray-600 hover:text-gray-900 py-2 transition-colors">Sign In</Link>
+              <Link href="/register" onClick={() => setMobileNavOpen(false)} className="block text-sm font-semibold text-white bg-gray-900 rounded-xl py-2.5 text-center hover:bg-gray-800 transition-colors">Get Started</Link>
             </div>
           </motion.div>
         )}
