@@ -27,9 +27,8 @@ export async function GET(req: NextRequest) {
     scope: [
       "instagram_business_basic",
       "instagram_business_content_publish",
-      "instagram_business_manage_insights",
       "instagram_business_manage_messages",
-      "instagram_manage_comments",
+      "instagram_business_manage_comments",
     ].join(","),
     response_type: "code",
     state,
