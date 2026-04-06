@@ -43,27 +43,27 @@ export async function refreshPublicCreator(
     let scrapedVideos;
 
     if (creator.platform === "INSTAGRAM") {
-      // Priority: 1) RapidAPI (most reliable from servers)  2) Free web API  3) Graph API
+      // Priority: 1) Free web API  2) RapidAPI (paid fallback)  3) Graph API
       const errors: string[] = [];
 
-      // 1) RapidAPI — most reliable from server IPs
+      // 1) Free web API (with retry on 429)
       try {
-        scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
-      } catch (rapidErr: any) {
-        errors.push(`RapidAPI: ${rapidErr.message}`);
+        scrapedVideos = await scrapeInstagramViaWebApi(creator.username);
+      } catch (webErr: any) {
+        errors.push(`Web API: ${webErr.message}`);
         console.warn(
-          `[PublicCreator Refresh] RapidAPI failed for @${creator.username}: ${rapidErr.message}, trying Web API`
+          `[PublicCreator Refresh] Web API failed for @${creator.username}: ${webErr.message}, trying RapidAPI`
         );
       }
 
-      // 2) Free web API (often blocked from server IPs)
+      // 2) RapidAPI (paid fallback)
       if (!scrapedVideos) {
         try {
-          scrapedVideos = await scrapeInstagramViaWebApi(creator.username);
-        } catch (webErr: any) {
-          errors.push(`Web API: ${webErr.message}`);
+          scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
+        } catch (rapidErr: any) {
+          errors.push(`RapidAPI: ${rapidErr.message}`);
           console.warn(
-            `[PublicCreator Refresh] Web API also failed for @${creator.username}: ${webErr.message}, trying Graph API`
+            `[PublicCreator Refresh] RapidAPI also failed for @${creator.username}: ${rapidErr.message}, trying Graph API`
           );
         }
       }

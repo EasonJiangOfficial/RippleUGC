@@ -39,28 +39,60 @@ const MEDIA_FIELDS = [
  * Free, no API key needed. Works for public profiles.
  * Falls back to RapidAPI if this fails (e.g., rate limited).
  */
+const USER_AGENTS = [
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1",
+  "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Mobile Safari/537.36",
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.6099.119 Mobile/15E148 Safari/604.1",
+];
+
 export async function scrapeInstagramViaWebApi(
   targetUsername: string
 ): Promise<InspirationVideoData[]> {
   const cleanUsername = targetUsername.replace(/^@/, "");
   console.log(`[IG Inspiration] Scraping @${cleanUsername} via web API (free)`);
 
-  const res = await axios.get(
-    `https://www.instagram.com/api/v1/users/web_profile_info/?username=${cleanUsername}`,
-    {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-        "X-IG-App-ID": "936619743392459",
-      },
-      timeout: 15_000,
+  const maxRetries = 2;
+  let lastErr: Error | null = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (attempt > 0) {
+      const delay = 3000 + Math.random() * 5000; // 3-8s random delay
+      console.log(`[IG Inspiration] Retry ${attempt}/${maxRetries} after ${(delay / 1000).toFixed(1)}s...`);
+      await new Promise((r) => setTimeout(r, delay));
     }
-  );
 
-  const user = res.data?.data?.user;
-  if (!user) throw new Error(`User @${cleanUsername} not found or profile is private`);
+    try {
+      const ua = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
+      const res = await axios.get(
+        `https://www.instagram.com/api/v1/users/web_profile_info/?username=${cleanUsername}`,
+        {
+          headers: {
+            "User-Agent": ua,
+            "X-IG-App-ID": "936619743392459",
+          },
+          timeout: 15_000,
+        }
+      );
 
-  const edges = user?.edge_owner_to_timeline_media?.edges ?? [];
+      const user = res.data?.data?.user;
+      if (!user) throw new Error(`User @${cleanUsername} not found or profile is private`);
+
+      return parseWebApiResponse(user, cleanUsername);
+    } catch (err: any) {
+      lastErr = err;
+      if (err.response?.status !== 429) throw err; // only retry on 429
+      console.warn(`[IG Inspiration] 429 rate limited for @${cleanUsername}`);
+    }
+  }
+
+  throw lastErr ?? new Error("Web API failed after retries");
+}
+
+function parseWebApiResponse(user: any, cleanUsername: string): InspirationVideoData[] {
+
+  const edges = user.edge_owner_to_timeline_media?.edges ?? [];
   if (edges.length === 0) {
     console.warn(`[IG Inspiration] Web API returned 0 posts for @${cleanUsername}`);
     return [];
