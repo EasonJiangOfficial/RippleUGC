@@ -11,6 +11,7 @@ import type { PublishJobData, WarmupJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
 import { getSiteSettings } from "@/lib/site-settings";
 import { notifyNewPost } from "@/lib/messaging";
+import { checkRateLimit } from "@/lib/rate-limit";
 import dayjs from "dayjs";
 
 const createSchema = z.object({
@@ -35,6 +36,11 @@ export async function POST(req: NextRequest) {
   try {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  const rl = await checkRateLimit(`posts:${userId}`, { maxRequests: 30, windowSec: 60 });
+  if (!rl.allowed) {
+    return NextResponse.json({ error: "Too many requests. Please slow down." }, { status: 429 });
+  }
 
   const body = await req.json();
   const parsed = createSchema.safeParse(body);

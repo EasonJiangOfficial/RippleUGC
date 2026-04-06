@@ -9,14 +9,29 @@
  * 5. Closes itself
  */
 import { NextRequest, NextResponse } from "next/server";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
   const platform = req.nextUrl.searchParams.get("platform")?.toUpperCase();
   const accountId = req.nextUrl.searchParams.get("accountId") ?? "";
   const extensionId = process.env.NEXT_PUBLIC_COOKIE_BRIDGE_EXTENSION_ID ?? "";
 
   if (!platform || !["INSTAGRAM", "TIKTOK"].includes(platform)) {
     return NextResponse.json({ error: "Invalid platform" }, { status: 400 });
+  }
+
+  // Validate accountId belongs to the authenticated user
+  if (accountId) {
+    const account = await prisma.connectedAccount.findFirst({
+      where: { id: accountId, userId: userId! },
+    });
+    if (!account) {
+      return NextResponse.json({ error: "Account not found" }, { status: 404 });
+    }
   }
 
   const loginUrl =
@@ -44,7 +59,7 @@ const PLATFORM = ${JSON.stringify(platform)};
 
 const status = document.getElementById("status");
 
-function msg(text) { status.innerHTML = "<p>" + text + "</p>"; }
+function msg(text) { status.textContent = text; }
 
 async function clearCookies() {
   return new Promise((resolve) => {
@@ -110,7 +125,7 @@ const pollInterval = setInterval(async () => {
         platform: PLATFORM,
         accountId: ACCOUNT_ID,
         cookies: cookies.map(c => ({ name: c.name, value: c.value, domain: c.domain, path: c.path })),
-      }, "*");
+      }, ${JSON.stringify(process.env.NEXTAUTH_URL ?? "")});
       msg("Linked! Closing...");
       setTimeout(() => window.close(), 500);
     } else {

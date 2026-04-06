@@ -5,12 +5,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function POST(_req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  const rl = await checkRateLimit(`scrape-all:${userId}`, { maxRequests: 5, windowSec: 3600 });
+  if (!rl.allowed) {
+    return NextResponse.json({ error: "Too many scrape requests. Try again later." }, { status: 429 });
+  }
 
   const { id } = await params;
 

@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
 
   const { videoId } = body;
 
-  // Look up the video record
+  // Look up the video record (PublicCreatorVideos are shared inspiration content, not user-owned)
   const video = await prisma.publicCreatorVideo.findUnique({
     where: { id: videoId },
     select: { mediaUrl: true, postUrl: true, transcript: true },

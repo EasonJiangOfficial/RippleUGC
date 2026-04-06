@@ -4,6 +4,7 @@ import { getToken } from "next-auth/jwt";
 /**
  * In-memory sliding window rate limiter for Edge runtime.
  * Works without external Redis — suitable for single-instance deployments.
+ * (A Redis-backed rate limit also exists in lib/auth.ts authorize() as a second layer.)
  */
 const isDev = process.env.NODE_ENV !== "production";
 const LOGIN_MAX = isDev ? 500 : 10;
@@ -43,6 +44,22 @@ function getIp(req: NextRequest): string {
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
+
+  // ── Generate CSP nonce ────────────────────────────────────────────────────
+  const nonce = crypto.randomUUID();
+  const csp = [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: https:",
+    "connect-src 'self' https:",
+    "font-src 'self' data:",
+    "frame-ancestors 'none'",
+  ].join("; ");
+
+  // Pass nonce to server components via request header
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set("x-nonce", nonce);
 
   // ── Login rate limiting ────────────────────────────────────────────────────
   if (
@@ -88,14 +105,24 @@ export async function middleware(req: NextRequest) {
     }
   }
 
-  return NextResponse.next();
+  // ── Set CSP on response ────────────────────────────────────────────────────
+  const response = NextResponse.next({
+    request: { headers: requestHeaders },
+  });
+  response.headers.set("Content-Security-Policy", csp);
+
+  return response;
 }
 
 export const config = {
   matcher: [
-    "/api/auth/callback/credentials",
-    "/admin",
-    "/admin/:path*",
-    "/api/admin/:path*",
+    /*
+     * Match all request paths except:
+     * - _next/static (static files)
+     * - _next/image (image optimization)
+     * - favicon.ico, icon.png (browser icons)
+     * - public assets
+     */
+    "/((?!_next/static|_next/image|favicon\\.ico|icon\\.png|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

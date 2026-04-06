@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
 
     const rlEmail = parsed.success ? parsed.data.email : undefined;
     const rlKey = `verify-email:${rlEmail || getClientIp(req)}`;
-    const rl = await checkRateLimit(rlKey, { maxRequests: 5, windowSec: 60 });
+    const rl = await checkRateLimit(rlKey, { maxRequests: 5, windowSec: 60, failClosed: true });
     if (!rl.allowed) {
       return NextResponse.json(
         { error: `Too many requests. Try again in ${rl.retryAfterSec} seconds.` },

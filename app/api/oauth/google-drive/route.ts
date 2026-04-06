@@ -4,12 +4,13 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { storeOAuthNonce } from "@/lib/oauth-state";
 import crypto from "crypto";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireSession();
+  const { userId, error } = await requireSession();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
@@ -22,8 +23,9 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // Encode campaignId into state param so it survives the redirect
+  // Generate nonce and store in Redis for CSRF verification on callback
   const nonce = crypto.randomUUID();
+  await storeOAuthNonce(userId!, nonce);
   const state = `${nonce}:${campaignId}`;
 
   const redirectUri = `${process.env.NEXTAUTH_URL}/api/oauth/google-drive/callback`;

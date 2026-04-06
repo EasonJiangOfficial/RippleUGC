@@ -12,6 +12,7 @@ import { requireSession } from "@/lib/session";
 import { createSignedUploadUrl } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { canUploadVideo, incrementUploadCount } from "@/lib/plan";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const ALLOWED_MIME = ["video/mp4", "video/quicktime", "video/x-msvideo", "video/webm"];
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
@@ -25,6 +26,11 @@ const schema = z.object({
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  const rl = await checkRateLimit(`presign:${userId}`, { maxRequests: 20, windowSec: 60 });
+  if (!rl.allowed) {
+    return NextResponse.json({ error: "Too many upload requests. Please slow down." }, { status: 429 });
+  }
 
   const body = await req.json();
   const parsed = schema.safeParse(body);

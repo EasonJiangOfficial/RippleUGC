@@ -22,14 +22,13 @@ const GCM_PREFIX = "gcm:";
 
 function getKey(): Buffer {
   const hex = process.env.ENCRYPTION_KEY;
-  if (hex && hex.length === 64) {
-    return Buffer.from(hex, "hex"); // 32 bytes
+  if (!hex || hex.length !== 64) {
+    throw new Error(
+      "ENCRYPTION_KEY must be set to a 64-character hex string (32 bytes). " +
+      "Generate one with: node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\""
+    );
   }
-  // Derive 32 bytes from NEXTAUTH_SECRET via SHA-256 as fallback
-  const secret = process.env.NEXTAUTH_SECRET;
-  if (!secret) throw new Error("Neither ENCRYPTION_KEY nor NEXTAUTH_SECRET is set");
-  const { createHash } = require("crypto") as typeof import("crypto");
-  return createHash("sha256").update(secret).digest();
+  return Buffer.from(hex, "hex"); // 32 bytes
 }
 
 function getLegacyKey(): string {

@@ -4,20 +4,21 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { storeOAuthNonce } from "@/lib/oauth-state";
 import crypto from "crypto";
 
 const INSTAGRAM_AUTH_URL = "https://www.instagram.com/oauth/authorize";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireSession();
+  const { userId, error } = await requireSession();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
   const campaignId = searchParams.get("campaignId") ?? "";
 
-  // Encode campaignId into state param so it survives the cross-origin redirect
-  // (cookies don't persist through Instagram's OAuth redirect on Vercel)
+  // Generate nonce and store in Redis for CSRF verification on callback
   const nonce = crypto.randomUUID();
+  await storeOAuthNonce(userId!, nonce);
   const state = campaignId ? `${nonce}:${campaignId}` : nonce;
 
   const redirectUri = `${process.env.NEXTAUTH_URL}/api/oauth/instagram/callback`;

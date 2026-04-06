@@ -20,7 +20,7 @@ const registerSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const rl = await checkRateLimit(`register:${getClientIp(req)}`, { maxRequests: 5, windowSec: 60 });
+  const rl = await checkRateLimit(`register:${getClientIp(req)}`, { maxRequests: 5, windowSec: 60, failClosed: true });
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Too many requests. Try again in ${rl.retryAfterSec} seconds.` },

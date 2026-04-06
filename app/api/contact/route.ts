@@ -1,6 +1,14 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { Resend } from "resend";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+
+const contactSchema = z.object({
+  name: z.string().min(1, "Name is required").max(200),
+  email: z.string().email("Invalid email").max(254),
+  company: z.string().max(200).optional(),
+  message: z.string().min(1, "Message is required").max(5000),
+});
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 const fromAddress =
@@ -16,27 +24,12 @@ export async function POST(req: Request) {
 
   try {
     const body = await req.json();
-    const { name, email, company, message } = body as {
-      name?: string;
-      email?: string;
-      company?: string;
-      message?: string;
-    };
-
-    if (!name || !email || !message) {
-      return NextResponse.json(
-        { error: "Name, email, and message are required." },
-        { status: 400 },
-      );
+    const parsed = contactSchema.safeParse(body);
+    if (!parsed.success) {
+      const firstError = parsed.error.errors[0]?.message ?? "Invalid input";
+      return NextResponse.json({ error: firstError }, { status: 400 });
     }
-
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      return NextResponse.json(
-        { error: "Invalid email address." },
-        { status: 400 },
-      );
-    }
+    const { name, email, company, message } = parsed.data;
 
     await resend.emails.send({
       from: fromAddress,

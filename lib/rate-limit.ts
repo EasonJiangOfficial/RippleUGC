@@ -22,6 +22,8 @@ interface RateLimitOptions {
   maxRequests: number;
   /** Window size in seconds */
   windowSec: number;
+  /** If true, deny requests when Redis is unavailable (use for auth-critical endpoints) */
+  failClosed?: boolean;
 }
 
 export interface RateLimitResult {
@@ -37,7 +39,7 @@ export interface RateLimitResult {
  */
 export async function checkRateLimit(
   key: string,
-  { maxRequests, windowSec }: RateLimitOptions,
+  { maxRequests, windowSec, failClosed }: RateLimitOptions,
 ): Promise<RateLimitResult> {
   try {
     const client = getRedis();
@@ -73,7 +75,10 @@ export async function checkRateLimit(
       retryAfterSec: 0,
     };
   } catch (err) {
-    // If Redis is down, allow the request (fail open) but log
+    if (failClosed) {
+      console.error("[rate-limit] Redis error, failing CLOSED for security-critical endpoint:", err);
+      return { allowed: false, remaining: 0, retryAfterSec: 60 };
+    }
     console.error("[rate-limit] Redis error, failing open:", err);
     return { allowed: true, remaining: maxRequests, retryAfterSec: 0 };
   }

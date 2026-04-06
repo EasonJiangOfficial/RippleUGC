@@ -27,7 +27,7 @@ async function main() {
   const token = decrypt(account.accessToken);
   const userId = account.platformUserId;
   console.log("Account:", account.username, "| platformUserId:", userId);
-  console.log("Token starts with:", token.substring(0, 20) + "...");
+  console.log("Token present:", token.length > 0 ? "yes" : "no");
   console.log("Token expires:", account.tokenExpiresAt);
 
   // Step 0: Verify token is valid by fetching user info

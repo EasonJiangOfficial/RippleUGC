@@ -3,6 +3,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export const authOptions: NextAuthOptions = {
   // No adapter — we handle Google OAuth user creation/linking manually in signIn callback
@@ -31,6 +32,14 @@ export const authOptions: NextAuthOptions = {
       },
       async authorize(credentials) {
         if (!credentials?.email || !credentials?.password) return null;
+
+        // Redis-backed rate limit (works across all instances, unlike middleware in-memory check)
+        const rl = await checkRateLimit(`login:${credentials.email}`, {
+          maxRequests: 10,
+          windowSec: 900,
+          failClosed: true,
+        });
+        if (!rl.allowed) return null;
 
         const user = await prisma.user.findUnique({
           where: { email: credentials.email },

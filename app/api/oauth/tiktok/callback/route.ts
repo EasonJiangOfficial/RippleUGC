@@ -11,6 +11,7 @@ import { encrypt } from "@/lib/encrypt";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
 import { matchQueue } from "@/lib/queue";
 import { requireDefined } from "@/lib/guards";
+import { verifyOAuthNonce } from "@/lib/oauth-state";
 
 const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
@@ -22,10 +23,11 @@ function popupCloseOrRedirect(
 ): NextResponse {
   const safeData = JSON.stringify({ type: "oauth_complete", platform, success });
   const safeFallback = JSON.stringify(fallbackUrl);
+  const safeOrigin = JSON.stringify(process.env.NEXTAUTH_URL ?? "");
   const html = `<!DOCTYPE html><html><body><script>
     try {
       if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(${safeData}, "*");
+        window.opener.postMessage(${safeData}, ${safeOrigin});
         setTimeout(function() { window.close(); }, 500);
       } else {
         window.location.href = ${safeFallback};
@@ -49,8 +51,18 @@ export async function GET(req: NextRequest) {
   const state = searchParams.get("state");
   const errorParam = searchParams.get("error");
 
+  // Verify OAuth state nonce to prevent CSRF
+  const nonceValid = await verifyOAuthNonce(userId!, state);
+  if (!nonceValid) {
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=invalid_state`,
+      "tiktok",
+      false,
+    );
+  }
+
   // Extract campaignId from the state param (format: "nonce:campaignId" or just "nonce")
-  const campaignId = state?.includes(":") ? state.split(":").slice(1).join(":") : null;
+  const campaignId = state?.includes(":") ? state!.split(":").slice(1).join(":") : null;
 
   requireDefined(code, 'OAuth authorization code');
   requireDefined(userId, 'authenticated session');
@@ -83,7 +95,6 @@ export async function GET(req: NextRequest) {
       headers: { Authorization: `Bearer ${access_token}` },
     });
 
-    console.log("[tiktok/callback] user data:", JSON.stringify(userRes.data));
     const username: string =
       userRes.data.data?.user?.username ?? userRes.data.data?.user?.display_name ?? "TikTok User";
 

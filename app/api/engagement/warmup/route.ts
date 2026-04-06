@@ -6,6 +6,7 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { warmupQueue, WarmupJobData } from "@/lib/queue";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const startWarmupSchema = z.object({
   accountId: z.string().min(1),
@@ -16,6 +17,11 @@ export async function POST(req: NextRequest) {
   try {
     const { userId, error } = await requireSession();
     if (error) return error;
+
+    const rl = await checkRateLimit(`warmup:${userId}`, { maxRequests: 10, windowSec: 3600 });
+    if (!rl.allowed) {
+      return NextResponse.json({ error: "Too many warmup requests. Try again later." }, { status: 429 });
+    }
 
     const body = await req.json();
     const parsed = startWarmupSchema.safeParse(body);

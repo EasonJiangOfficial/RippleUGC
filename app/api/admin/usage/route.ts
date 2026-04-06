@@ -101,34 +101,31 @@ export async function GET(req: NextRequest) {
     }),
 
     // Posts per day over range
-    prisma.$queryRawUnsafe<{ date: string; count: bigint }[]>(
-      `SELECT DATE("createdAt") as date, COUNT(*)::bigint as count
-       FROM "ScheduledPost"
-       WHERE "createdAt" >= $1
-       GROUP BY DATE("createdAt")
-       ORDER BY date ASC`,
-      rangeStart
-    ),
+    prisma.$queryRaw<{ date: string; count: bigint }[]>`
+      SELECT DATE("createdAt") as date, COUNT(*)::bigint as count
+      FROM "ScheduledPost"
+      WHERE "createdAt" >= ${rangeStart}
+      GROUP BY DATE("createdAt")
+      ORDER BY date ASC
+    `,
 
     // Videos uploaded per day over range
-    prisma.$queryRawUnsafe<{ date: string; count: bigint }[]>(
-      `SELECT DATE("createdAt") as date, COUNT(*)::bigint as count
-       FROM "Video"
-       WHERE "createdAt" >= $1
-       GROUP BY DATE("createdAt")
-       ORDER BY date ASC`,
-      rangeStart
-    ),
+    prisma.$queryRaw<{ date: string; count: bigint }[]>`
+      SELECT DATE("createdAt") as date, COUNT(*)::bigint as count
+      FROM "Video"
+      WHERE "createdAt" >= ${rangeStart}
+      GROUP BY DATE("createdAt")
+      ORDER BY date ASC
+    `,
 
     // New users per day over range
-    prisma.$queryRawUnsafe<{ date: string; count: bigint }[]>(
-      `SELECT DATE("createdAt") as date, COUNT(*)::bigint as count
-       FROM "User"
-       WHERE "createdAt" >= $1
-       GROUP BY DATE("createdAt")
-       ORDER BY date ASC`,
-      rangeStart
-    ),
+    prisma.$queryRaw<{ date: string; count: bigint }[]>`
+      SELECT DATE("createdAt") as date, COUNT(*)::bigint as count
+      FROM "User"
+      WHERE "createdAt" >= ${rangeStart}
+      GROUP BY DATE("createdAt")
+      ORDER BY date ASC
+    `,
 
     // Total users (for cumulative line)
     prisma.user.count(),

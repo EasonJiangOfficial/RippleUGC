@@ -8,7 +8,7 @@ import { randomInt } from "crypto";
 const schema = z.object({ email: z.string().email() });
 
 export async function POST(req: NextRequest) {
-  const rl = await checkRateLimit(`forgot-password:${getClientIp(req)}`, { maxRequests: 3, windowSec: 60 });
+  const rl = await checkRateLimit(`forgot-password:${getClientIp(req)}`, { maxRequests: 3, windowSec: 60, failClosed: true });
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Too many requests. Try again in ${rl.retryAfterSec} seconds.` },

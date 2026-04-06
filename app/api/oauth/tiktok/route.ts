@@ -4,19 +4,21 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
-import { createId } from "@paralleldrive/cuid2";
+import { storeOAuthNonce } from "@/lib/oauth-state";
+import crypto from "crypto";
 
 const TIKTOK_AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/";
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireSession();
+  const { userId, error } = await requireSession();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
   const campaignId = searchParams.get("campaignId") ?? "";
 
-  // Encode campaignId into state param (cookies don't survive cross-origin redirects on Vercel)
-  const nonce = createId();
+  // Generate nonce and store in Redis for CSRF verification on callback
+  const nonce = crypto.randomUUID();
+  await storeOAuthNonce(userId!, nonce);
   const state = campaignId ? `${nonce}:${campaignId}` : nonce;
 
   const params = new URLSearchParams({

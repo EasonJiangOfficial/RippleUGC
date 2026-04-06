@@ -9,15 +9,28 @@
  */
 import { NextRequest } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { getToken } from "next-auth/jwt";
 
 export const runtime = "edge";
 
 const BUCKET = "videos";
 
 export async function GET(req: NextRequest) {
+  // Authenticate: verify JWT token (Edge-compatible)
+  const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET });
+  if (!token?.sub) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+  const userId = token.sub;
+
   const path = req.nextUrl.searchParams.get("path");
   if (!path) {
     return new Response("Missing path parameter", { status: 400 });
+  }
+
+  // Enforce ownership: path must start with the authenticated user's ID
+  if (!path.startsWith(`${userId}/`)) {
+    return new Response("Forbidden", { status: 403 });
   }
 
   const supabase = createClient(

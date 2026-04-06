@@ -12,6 +12,7 @@ import { encrypt } from "@/lib/encrypt";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { matchQueue } from "@/lib/queue";
 import { requireDefined } from "@/lib/guards";
+import { verifyOAuthNonce } from "@/lib/oauth-state";
 
 const IG_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
 const IG_GRAPH = "https://graph.instagram.com";
@@ -29,10 +30,11 @@ function popupCloseOrRedirect(
   // Sanitize all values via JSON.stringify to prevent XSS injection
   const safeData = JSON.stringify({ type: "oauth_complete", platform, success });
   const safeFallback = JSON.stringify(fallbackUrl);
+  const safeOrigin = JSON.stringify(process.env.NEXTAUTH_URL ?? "");
   const html = `<!DOCTYPE html><html><body><script>
     try {
       if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(${safeData}, "*");
+        window.opener.postMessage(${safeData}, ${safeOrigin});
         setTimeout(function() { window.close(); }, 500);
       } else {
         window.location.href = ${safeFallback};
@@ -48,30 +50,29 @@ function popupCloseOrRedirect(
 }
 
 export async function GET(req: NextRequest) {
-  // Debug: log cookies to diagnose session issues
-  const allCookies = req.cookies.getAll();
-  console.log("[instagram/callback] cookies:", allCookies.map(c => c.name));
-
   const { userId, error } = await requireSession();
-  if (error) {
-    console.error("[instagram/callback] Session check failed — no valid session. userId:", userId);
-    return error;
-  }
-  console.log("[instagram/callback] Session OK, userId:", userId);
+  if (error) return error;
 
   const { searchParams } = new URL(req.url);
   const code = searchParams.get("code");
   const state = searchParams.get("state");
   const errorParam = searchParams.get("error");
 
+  // Verify OAuth state nonce to prevent CSRF
+  const nonceValid = await verifyOAuthNonce(userId!, state);
+  if (!nonceValid) {
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=invalid_state`,
+      "instagram",
+      false,
+    );
+  }
+
   // Extract campaignId from the state param (format: "nonce:campaignId" or just "nonce")
-  const campaignId = state?.includes(":") ? state.split(":").slice(1).join(":") : null;
-  console.log("[instagram/callback] campaignId from state:", campaignId);
+  const campaignId = state?.includes(":") ? state!.split(":").slice(1).join(":") : null;
 
   requireDefined(code, 'OAuth authorization code');
   requireDefined(userId, 'authenticated session');
-
-  console.log("[instagram/callback] Received params — code:", code ? "present" : "MISSING", "error:", errorParam ?? "none", "campaignId:", campaignId);
 
   if (errorParam || !code) {
     console.error("[instagram/callback] Denied or no code. errorParam:", errorParam);
@@ -84,7 +85,6 @@ export async function GET(req: NextRequest) {
 
   try {
     // Step 1: Exchange code for short-lived token
-    console.log("[instagram/callback] Step 1: Exchanging code for short-lived token...");
     const tokenForm = new URLSearchParams({
       client_id: process.env.INSTAGRAM_APP_ID!,
       client_secret: process.env.INSTAGRAM_APP_SECRET!,
@@ -98,10 +98,8 @@ export async function GET(req: NextRequest) {
     });
     const shortToken: string = shortRes.data.access_token;
     const igUserId: string = String(shortRes.data.user_id);
-    console.log("[instagram/callback] Step 1 OK — got short-lived token, igUserId:", igUserId);
 
     // Step 2: Exchange for long-lived token (60 days)
-    console.log("[instagram/callback] Step 2: Exchanging for long-lived token...");
     const longRes = await axios.get(`${IG_GRAPH}/access_token`, {
       params: {
         grant_type: "ig_exchange_token",
@@ -111,7 +109,6 @@ export async function GET(req: NextRequest) {
     });
     const longToken: string = longRes.data.access_token;
     const expiresIn: number = longRes.data.expires_in;
-    console.log("[instagram/callback] Step 2 OK — got long-lived token, expires in:", expiresIn, "seconds");
 
     // Step 3: Get Instagram username and Graph API user ID (for publishing)
     const userRes = await axios.get(`${IG_GRAPH}/me`, {
@@ -121,7 +118,6 @@ export async function GET(req: NextRequest) {
     // user_id is the Facebook Graph API IG Business Account ID — required for content publishing
     // id is the Instagram Login API ID — only works for reading, not publishing
     const graphApiUserId: string = userRes.data.user_id ?? igUserId;
-    console.log("[instagram/callback] Step 3 OK — username:", username, "graphApiUserId:", graphApiUserId, "loginApiId:", igUserId);
 
     const encryptedToken = encrypt(longToken);
 
@@ -196,15 +192,13 @@ export async function GET(req: NextRequest) {
       : err?.config?.url?.includes("/me")
       ? "fetch_profile"
       : "unknown_step";
-    console.error(`[instagram/callback] ===== INSTAGRAM OAUTH ERROR =====`);
-    console.error(`[instagram/callback] Step: ${step}`);
-    console.error(`[instagram/callback] HTTP Status: ${status}`);
-    console.error(`[instagram/callback] Detail: ${detail}`);
-    console.error(`[instagram/callback] Response body:`, JSON.stringify(err?.response?.data, null, 2));
+    // Sanitize params to avoid logging secrets
+    const safeParams = { ...err?.config?.params };
+    delete safeParams.client_secret;
+    delete safeParams.access_token;
+    console.error(`[instagram/callback] OAuth error — step: ${step}, HTTP ${status}, detail: ${detail}`);
     console.error(`[instagram/callback] Request URL:`, err?.config?.url);
-    console.error(`[instagram/callback] Request params:`, JSON.stringify(err?.config?.params));
-    console.error(`[instagram/callback] Error message:`, err?.message);
-    console.error(`[instagram/callback] ================================`);
+    console.error(`[instagram/callback] Request params (sanitized):`, JSON.stringify(safeParams));
     const errorMsg = encodeURIComponent(`${step}: ${detail} (HTTP ${status})`);
     return popupCloseOrRedirect(
       `${process.env.NEXTAUTH_URL}/accounts?error=instagram_failed&detail=${errorMsg}`,
