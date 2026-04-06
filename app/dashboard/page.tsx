@@ -59,6 +59,7 @@ interface DashboardData {
   refreshCount: number;
   maxRefreshes: number;
   canRefresh: boolean;
+  plan?: string;
   recentPosts: any[];
   campaigns: any[];
 }
@@ -190,11 +191,11 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 2xl:space-y-8">
       {/* Greeting + Actions */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-themed">
+          <h1 className="text-2xl 2xl:text-3xl font-bold text-themed">
             {getGreeting()}, <span className="font-display italic text-[1.12em]">{session?.user?.name || "Creator"}</span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
@@ -227,7 +228,7 @@ export default function DashboardPage() {
             )}
           </div>
           <span className="text-xs text-themed-dim">
-            {data.maxRefreshes - data.refreshCount}/{data.maxRefreshes} left
+            {data.plan === "ADMIN" ? "unlimited" : `${data.maxRefreshes - data.refreshCount}/${data.maxRefreshes} left`}
           </span>
         </div>
       </div>
@@ -298,7 +299,7 @@ export default function DashboardPage() {
             return (
               <motion.div
                 key={stat.label}
-                className="flex items-center gap-3 p-4"
+                className="flex items-center gap-3 p-4 2xl:p-5"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{ delay: i * 0.04 }}
@@ -306,7 +307,7 @@ export default function DashboardPage() {
                 <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
                 <div className="min-w-0">
                   <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
+                  <p className="text-lg 2xl:text-xl font-semibold text-themed tabular-nums">
                     {stat.prefix ?? ""}
                     <AnimatedNumber value={stat.value} />
                   </p>
@@ -453,7 +454,7 @@ export default function DashboardPage() {
                   <Eye className="h-3.5 w-3.5 text-themed-dim" />
                   <span className="text-xs text-themed-dim">Views</span>
                 </div>
-                <p className="text-xl font-semibold text-themed tabular-nums">
+                <p className="text-xl 2xl:text-2xl font-semibold text-themed tabular-nums">
                   <AnimatedNumber value={data.totalViews} />
                 </p>
               </div>
@@ -462,7 +463,7 @@ export default function DashboardPage() {
                   <Heart className="h-3.5 w-3.5 text-themed-dim" />
                   <span className="text-xs text-themed-dim">Likes</span>
                 </div>
-                <p className="text-xl font-semibold text-themed tabular-nums">
+                <p className="text-xl 2xl:text-2xl font-semibold text-themed tabular-nums">
                   <AnimatedNumber value={data.totalLikes} />
                 </p>
               </div>
@@ -471,7 +472,7 @@ export default function DashboardPage() {
                   <MessageCircle className="h-3.5 w-3.5 text-themed-dim" />
                   <span className="text-xs text-themed-dim">Comments</span>
                 </div>
-                <p className="text-xl font-semibold text-themed tabular-nums">
+                <p className="text-xl 2xl:text-2xl font-semibold text-themed tabular-nums">
                   <AnimatedNumber value={data.totalComments} />
                 </p>
               </div>

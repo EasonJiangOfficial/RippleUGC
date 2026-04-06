@@ -21,7 +21,7 @@ model User {
   name          String?
   image         String?   // Supabase Storage path for profile picture
   passwordHash  String?
-  plan                 String    @default("FREE") // FREE | PRO
+  plan                 String    @default("FREE") // FREE | PRO | ADMIN
   stripeCustomerId     String?   @unique
   stripeSubscriptionId String?
   stripePriceId        String?

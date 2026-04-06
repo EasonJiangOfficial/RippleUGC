@@ -864,20 +864,20 @@ export default function CampaignDetailPage() {
             <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
               <defs>
                 <linearGradient id="igGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
-                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                  <stop offset="5%" stopColor="#E1306C" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#E1306C" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="ttGradD" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.4} />
-                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                  <stop offset="5%" stopColor="#6366f1" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
               <XAxis dataKey="date" tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} interval={timeRange === "7d" ? 0 : timeRange === "30d" ? 4 : 13} />
               <YAxis allowDecimals={false} tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
               {(hasPosts || hasGraphData) && <Tooltip content={<CustomTooltip />} />}
-              {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="#3b82f6" strokeWidth={2} fill="url(#igGradD)" dot={false} />}
-              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="#3b82f6" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
+              {(chartPlatform === "ALL" || chartPlatform === "instagram") && <Area type="monotone" dataKey="instagram" stroke="#E1306C" strokeWidth={2} fill="url(#igGradD)" dot={false} />}
+              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && <Area type="monotone" dataKey="tiktok" stroke="#6366f1" strokeWidth={2} fill="url(#ttGradD)" dot={false} />}
             </AreaChart>
           </ResponsiveContainer>
           {!hasPosts && !hasGraphData && (

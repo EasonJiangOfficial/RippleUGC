@@ -56,6 +56,8 @@ export function InspirationCard({
   cachedTranscript,
 }: InspirationCardProps) {
   const toast = useToast();
+  // Use proxy to avoid expired CDN URLs
+  const proxiedThumb = `/api/thumbnail?id=${encodeURIComponent(id)}`;
 
   // Detail slideout state
   const [detailOpen, setDetailOpen] = useState(false);
@@ -138,7 +140,7 @@ export function InspirationCard({
           >
             {thumbnailUrl ? (
               <img
-                src={thumbnailUrl}
+                src={proxiedThumb}
                 alt={caption ?? "Video thumbnail"}
                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
               />
@@ -246,7 +248,7 @@ export function InspirationCard({
                 >
                   {thumbnailUrl ? (
                     <img
-                      src={thumbnailUrl}
+                      src={proxiedThumb}
                       alt={caption ?? "Video thumbnail"}
                       className="w-full h-full object-cover"
                     />

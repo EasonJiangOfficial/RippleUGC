@@ -11,7 +11,7 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import dayjs from "dayjs";
 
-const GRAPH = "https://graph.instagram.com/v21.0";
+const GRAPH = "https://graph.instagram.com/v25.0";
 const DEFAULT_VIEW_FREEZE_DAYS = 30;
 
 interface IGMedia {
@@ -23,7 +23,7 @@ interface IGMedia {
   timestamp: string;
   like_count?: number;
   comments_count?: number;
-  ig_reels_video_view_count?: number;
+  view_count?: number;
 }
 
 /**
@@ -33,7 +33,7 @@ async function fetchAllMedia(igUserId: string, accessToken: string): Promise<IGM
   const allMedia: IGMedia[] = [];
   let url: string | null = `${GRAPH}/${igUserId}/media`;
   const params: Record<string, string> = {
-    fields: "id,caption,media_type,media_url,thumbnail_url,timestamp,like_count,comments_count",
+    fields: "id,caption,media_type,media_url,thumbnail_url,timestamp,like_count,comments_count,view_count",
     limit: "50",
     access_token: accessToken,
   };
@@ -53,20 +53,51 @@ async function fetchAllMedia(igUserId: string, accessToken: string): Promise<IGM
 
 /**
  * Fetch view count for a single reel.
+ * Tries: 1) view_count field, 2) insights endpoint with "views" metric.
  */
 async function fetchReelViews(mediaId: string, accessToken: string): Promise<number> {
+  // Strategy 1: direct view_count field
   try {
     const res = await axios.get(`${GRAPH}/${mediaId}`, {
       params: {
-        fields: "ig_reels_video_view_count",
+        fields: "view_count",
         access_token: accessToken,
       },
       timeout: 10_000,
     });
-    return res.data?.ig_reels_video_view_count ?? 0;
-  } catch {
-    return 0;
+    const count = res.data?.view_count;
+    if (typeof count === "number" && count > 0) {
+      console.log(`[IG Views] ${mediaId}: ${count} views (via view_count field)`);
+      return count;
+    }
+    console.log(`[IG Views] ${mediaId}: view_count field returned ${JSON.stringify(count)}, trying insights...`);
+  } catch (err: any) {
+    console.log(`[IG Views] ${mediaId}: view_count field failed (${err?.response?.status ?? err?.message}), trying insights...`);
   }
+
+  // Strategy 2: insights endpoint (requires instagram_business_manage_insights)
+  try {
+    const res = await axios.get(`${GRAPH}/${mediaId}/insights`, {
+      params: {
+        metric: "views",
+        access_token: accessToken,
+      },
+      timeout: 10_000,
+    });
+    const viewsMetric = res.data?.data?.find(
+      (m: { name: string }) => m.name === "views"
+    );
+    const value = viewsMetric?.values?.[0]?.value;
+    if (typeof value === "number" && value > 0) {
+      console.log(`[IG Views] ${mediaId}: ${value} views (via insights endpoint)`);
+      return value;
+    }
+    console.log(`[IG Views] ${mediaId}: insights returned ${JSON.stringify(res.data?.data)}`);
+  } catch (err: any) {
+    console.log(`[IG Views] ${mediaId}: insights failed (${err?.response?.status ?? err?.message})`);
+  }
+
+  return 0;
 }
 
 /**
@@ -82,6 +113,11 @@ export async function syncInstagramPosts(
   const media = await fetchAllMedia(igUserId, accessToken);
   console.log(`[IG Sync] Fetched ${media.length} posts from Instagram`);
 
+  // Log first 3 items to debug what fields the API actually returns
+  for (const item of media.slice(0, 3)) {
+    console.log(`[IG Sync] Sample media item: id=${item.id}, type=${item.media_type}, view_count=${item.view_count}, keys=${Object.keys(item).join(",")}`);
+  }
+
   let synced = 0;
   let errors = 0;
 
@@ -91,10 +127,15 @@ export async function syncInstagramPosts(
       const isFrozen = dayjs().diff(dayjs(postedAt), "day") > viewFreezeDays;
       const isReel = item.media_type === "VIDEO" || item.media_type === "REELS";
 
-      // Fetch views for reels that aren't frozen
+      // Use view_count from the media listing if available (free, no extra API call)
+      // For non-frozen reels, also try individual fetch if listing didn't include it
       let viewCount = 0;
-      if (isReel && !isFrozen) {
-        viewCount = await fetchReelViews(item.id, accessToken);
+      if (isReel) {
+        if (typeof item.view_count === "number" && item.view_count > 0) {
+          viewCount = item.view_count;
+        } else if (!isFrozen) {
+          viewCount = await fetchReelViews(item.id, accessToken);
+        }
       }
 
       await prisma.platformPost.upsert({

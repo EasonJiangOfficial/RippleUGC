@@ -7,6 +7,7 @@
  * - After trial: $30/mo or $240/yr
  * - FREE plan = trial or expired trial
  * - PRO plan = active Stripe subscription
+ * - ADMIN plan = unlimited everything, set via admin panel
  */
 import { prisma } from "@/lib/prisma";
 import { stripe } from "@/lib/stripe";
@@ -16,7 +17,7 @@ export type LimitCheckResult =
   | { allowed: false; reason: string };
 
 const PRO_DAILY_UPLOAD_LIMIT = 30;
-const FREE_DAILY_UPLOAD_LIMIT = 5;
+const FREE_DAILY_UPLOAD_LIMIT = 3;
 const PRO_MAX_CAMPAIGNS = 5;
 const FREE_MAX_CAMPAIGNS = 1;
 
@@ -33,7 +34,7 @@ export async function canCreatePost(userId: string): Promise<LimitCheckResult> {
   });
   if (!user) return { allowed: false, reason: "User not found" };
 
-  if (user.plan === "PRO") return { allowed: true };
+  if (user.plan === "ADMIN" || user.plan === "PRO") return { allowed: true };
 
   // During trial: full access
   if (isTrialActive(user.trialEndsAt)) return { allowed: true };
@@ -50,6 +51,8 @@ export async function canCreateCampaign(userId: string): Promise<LimitCheckResul
     select: { plan: true, trialEndsAt: true },
   });
   if (!user) return { allowed: false, reason: "User not found" };
+
+  if (user.plan === "ADMIN") return { allowed: true };
 
   const hasAccess = user.plan === "PRO" || isTrialActive(user.trialEndsAt);
   if (!hasAccess) {
@@ -81,7 +84,7 @@ export async function incrementPostUsage(userId: string): Promise<void> {
     where: { id: userId },
     select: { plan: true },
   });
-  if (user?.plan !== "PRO") {
+  if (user?.plan !== "PRO" && user?.plan !== "ADMIN") {
     await prisma.user.update({
       where: { id: userId },
       data: { trialPostsUsed: { increment: 1 } },
@@ -95,7 +98,7 @@ export async function incrementCampaignUsage(userId: string): Promise<void> {
     where: { id: userId },
     select: { plan: true },
   });
-  if (user?.plan !== "PRO") {
+  if (user?.plan !== "PRO" && user?.plan !== "ADMIN") {
     await prisma.user.update({
       where: { id: userId },
       data: { trialCampaignsUsed: { increment: 1 } },
@@ -115,6 +118,8 @@ export async function canUploadVideo(userId: string): Promise<LimitCheckResult> 
     },
   });
   if (!user) return { allowed: false, reason: "User not found" };
+
+  if (user.plan === "ADMIN") return { allowed: true };
 
   const hasAccess = user.plan === "PRO" || isTrialActive(user.trialEndsAt);
   if (!hasAccess) {
@@ -186,6 +191,9 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
     select: { plan: true, stripeCustomerId: true, stripeSubscriptionId: true },
   });
   if (!user?.stripeCustomerId) return;
+
+  // Never touch ADMIN plan — it's manually set
+  if (user.plan === "ADMIN") return;
 
   // If DB already shows PRO with a subscription, nothing to sync
   if (user.plan === "PRO" && user.stripeSubscriptionId) return;
@@ -302,12 +310,14 @@ export async function getPlanStatus(userId: string) {
     storedDate.getUTCDate() === today.getUTCDate();
   const uploadsToday = isUploadToday ? user.dailyUploadCount : 0;
 
-  const isPro = user.plan === "PRO";
+  const isAdmin = user.plan === "ADMIN";
+  const isPro = user.plan === "PRO" || isAdmin;
 
   return {
     plan: user.plan,
     planExpiresAt: user.planExpiresAt,
     isPro,
+    isAdmin,
     trial: {
       isTrialing,
       trialExpired: !isPro && trialExpired,
@@ -316,11 +326,11 @@ export async function getPlanStatus(userId: string) {
       postsUsed: user.trialPostsUsed,
       postsLimit: Infinity,
       campaignsUsed: user.trialCampaignsUsed,
-      campaignsLimit: (isPro || isTrialing) ? PRO_MAX_CAMPAIGNS : FREE_MAX_CAMPAIGNS,
+      campaignsLimit: isAdmin ? Infinity : (isPro || isTrialing) ? PRO_MAX_CAMPAIGNS : FREE_MAX_CAMPAIGNS,
     },
     uploads: {
       today: uploadsToday,
-      limit: (isPro || isTrialing) ? PRO_DAILY_UPLOAD_LIMIT : FREE_DAILY_UPLOAD_LIMIT,
+      limit: isAdmin ? Infinity : (isPro || isTrialing) ? PRO_DAILY_UPLOAD_LIMIT : FREE_DAILY_UPLOAD_LIMIT,
     },
   };
 }

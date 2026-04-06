@@ -27,6 +27,7 @@ export async function GET(_req: NextRequest) {
     totalUsers,
     freeUsers,
     proUsers,
+    adminUsers,
     activeUsers7d,
     newUsersToday,
     newUsersWeek,
@@ -55,6 +56,7 @@ export async function GET(_req: NextRequest) {
     prisma.user.count(),
     prisma.user.count({ where: { plan: "FREE" } }),
     prisma.user.count({ where: { plan: "PRO" } }),
+    prisma.user.count({ where: { plan: "ADMIN" } }),
     prisma.user.count({
       where: {
         scheduledPosts: {
@@ -164,6 +166,7 @@ export async function GET(_req: NextRequest) {
       total: totalUsers,
       free: freeUsers,
       pro: proUsers,
+      admin: adminUsers,
       active7d: activeUsers7d,
       newToday: newUsersToday,
       newThisWeek: newUsersWeek,
@@ -226,7 +229,7 @@ export async function GET(_req: NextRequest) {
 
 const updateUserSchema = z.object({
   userId: z.string().min(1),
-  plan: z.enum(["FREE", "PRO"]).optional(),
+  plan: z.enum(["FREE", "PRO", "ADMIN"]).optional(),
   onboardingCompleted: z.boolean().optional(),
 }).refine(
   (data) => data.plan !== undefined || data.onboardingCompleted !== undefined,
@@ -261,9 +264,8 @@ export async function PATCH(req: NextRequest) {
       updateData.stripeSubscriptionId = null;
       updateData.stripePriceId = null;
       updateData.planExpiresAt = null;
-    } else if (plan === "PRO") {
+    } else if (plan === "PRO" || plan === "ADMIN") {
       // Mark as admin-override so syncPlanFromStripe doesn't downgrade
-      // Use a sentinel value that sync will recognize as "don't touch"
       updateData.stripeSubscriptionId = "admin-override";
     }
   }

@@ -187,7 +187,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
       </nav>
 
       {/* Upgrade to Pro — visible for all non-Pro users */}
-      {userPlan !== "PRO" && (
+      {userPlan !== "PRO" && userPlan !== "ADMIN" && (
         <div className="mx-4 mb-3">
           <Link
             href="/pricing"
@@ -200,7 +200,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
       )}
 
       {/* Trial countdown — active trial */}
-      {userPlan !== "PRO" && isTrialing && (
+      {userPlan !== "PRO" && userPlan !== "ADMIN" && isTrialing && (
         <div className="mx-4 mb-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 p-3">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
@@ -224,7 +224,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
       )}
 
       {/* Trial expired — not subscribed */}
-      {userPlan !== "PRO" && trialExpired && (
+      {userPlan !== "PRO" && userPlan !== "ADMIN" && trialExpired && (
         <div className="mx-4 mb-3 rounded-xl bg-red-500/10 border border-red-500/20 p-3">
           <div className="flex items-center gap-1.5 mb-2">
             <AlertTriangle className="h-3.5 w-3.5 text-red-500" />
@@ -288,7 +288,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
                 <Settings className="h-4 w-4" />
                 Settings
               </Link>
-              {userPlan === "PRO" && !isExpiring ? (
+              {(userPlan === "PRO" || userPlan === "ADMIN") && !isExpiring ? (
                 <button
                   onClick={async () => {
                     setMenuOpen(false);

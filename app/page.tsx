@@ -25,6 +25,10 @@ import {
   X,
   HardDrive,
   Bot,
+  Instagram,
+  CheckCircle2,
+  Eye,
+  AlertCircle,
 } from "lucide-react";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
@@ -167,7 +171,10 @@ function HeroIconField() {
       absX: 0, absY: 0,
     }))
   );
-  const lineAlphasRef = useRef(new Map<string, number>());
+  // Flat array for line alphas — index = i * N + j, zero GC pressure
+  const N_PARTICLES = ICON_PARTICLES.length;
+  const lineAlphasRef = useRef(new Float64Array(N_PARTICLES * N_PARTICLES));
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const poofRef = useRef<(number | null)[]>(ICON_PARTICLES.map(() => null));
 
   // Resize canvas
@@ -308,17 +315,18 @@ function HeroIconField() {
         el.style.opacity = String(s.sOpacity);
       }
 
-      // ── Draw dynamic lines ────────────────────────────────────
+      // ── Draw dynamic lines (zero-alloc loop) ──────────────────
       if (canvas) {
-        const ctx = canvas.getContext("2d");
+        if (!ctxRef.current) ctxRef.current = canvas.getContext("2d");
+        const ctx = ctxRef.current;
         if (ctx) {
           const dpr = devicePixelRatio;
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           ctx.lineCap = "round";
           const localMx = mx - rect.left;
           const localMy = my - rect.top;
-          const lineAlphas = lineAlphasRef.current;
-          const N = ICON_PARTICLES.length;
+          const alphas = lineAlphasRef.current;
+          const N = N_PARTICLES;
 
           for (let i = 0; i < N; i++) {
             const a = states[i];
@@ -327,48 +335,45 @@ function HeroIconField() {
               const pdx = a.absX - b.absX;
               const pdy = a.absY - b.absY;
               const pDist = Math.sqrt(pdx * pdx + pdy * pdy);
-              const key = (i << 10) | j; // numeric key, fast
-              const keyStr = String(key);
+              const idx = i * N + j;
 
-              // Hard cap — never draw lines across wrapped edges or very far icons
+              // Hard cap
               if (pDist > LINE_HARD_MAX_PX) {
-                lineAlphas.delete(keyStr);
+                alphas[idx] = 0;
                 continue;
               }
 
               if (pDist > LINE_CONNECT_PX) {
-                // Fade out disconnected lines — fast
-                const cur = lineAlphas.get(keyStr);
-                if (cur !== undefined) {
-                  const next = cur * 0.9; // fast multiplicative fade
-                  if (next < 0.01) { lineAlphas.delete(keyStr); }
-                  else {
-                    lineAlphas.set(keyStr, next);
-                    ctx.strokeStyle = `rgba(147, 197, 253, ${next})`;
-                    ctx.lineWidth = (1.0 + next * 1.5) * dpr;
-                    ctx.beginPath();
-                    ctx.moveTo(a.absX * dpr, a.absY * dpr);
-                    ctx.lineTo(b.absX * dpr, b.absY * dpr);
-                    ctx.stroke();
-                  }
+                const cur = alphas[idx];
+                if (cur > 0.01) {
+                  const next = cur * 0.9;
+                  alphas[idx] = next;
+                  ctx.strokeStyle = `rgba(147, 197, 253, ${next})`;
+                  ctx.lineWidth = (1.0 + next * 1.5) * dpr;
+                  ctx.beginPath();
+                  ctx.moveTo(a.absX * dpr, a.absY * dpr);
+                  ctx.lineTo(b.absX * dpr, b.absY * dpr);
+                  ctx.stroke();
+                } else {
+                  alphas[idx] = 0;
                 }
                 continue;
               }
 
-              // Connected — distance-based fade
+              // Connected
               const distFade = Math.max(0.4, 1 - (pDist / LINE_CONNECT_PX) * 0.6);
-              const midX = (a.absX + b.absX) / 2;
-              const midY = (a.absY + b.absY) / 2;
+              const midX = (a.absX + b.absX) * 0.5;
+              const midY = (a.absY + b.absY) * 0.5;
               const mDx = localMx - midX;
               const mDy = localMy - midY;
               const mDist = Math.sqrt(mDx * mDx + mDy * mDy);
               const lineProx = Math.max(0, 1 - mDist / LINE_MOUSE_RADIUS);
 
               const targetAlpha = 0.7 * distFade + lineProx * lineProx * 0.25;
-              const cur = lineAlphas.get(keyStr) ?? 0;
+              const cur = alphas[idx];
               const lerp = targetAlpha > cur ? 0.08 : 0.02;
               const next = cur + (targetAlpha - cur) * lerp;
-              lineAlphas.set(keyStr, next);
+              alphas[idx] = next;
 
               if (next < 0.01) continue;
               ctx.strokeStyle = `rgba(147, 197, 253, ${next})`;
@@ -434,7 +439,7 @@ function HeroIconField() {
             key={i}
             ref={(el) => { iconsRef.current[i] = el; }}
             viewBox="0 0 24 24"
-            className="absolute will-change-transform"
+            className="absolute"
             style={{
               left: 0,
               top: 0,
@@ -1000,12 +1005,154 @@ export default function LandingPage() {
               ))}
             </ul>
           </motion.div>
-          <motion.div variants={fadeUp}>
-            <FeatureImg
-              src="/features/schedule-form.png"
-              placeholder="Schedule posts to Instagram and TikTok with caption, hashtags, and multi-account selection"
-              className="w-full rounded-2xl"
-            />
+          <motion.div variants={fadeUp} className="relative h-[520px] md:h-[580px]">
+            {/* Card 1 (back-left): Caption + Script + Hashtags */}
+            <div className="absolute left-0 top-0 w-[65%] bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-5 md:p-6 z-0 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300">
+              <div className="flex items-center justify-between mb-5">
+                <h3 className="text-base font-semibold text-gray-900">New Post</h3>
+                <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center">
+                  <X className="w-3.5 h-3.5 text-gray-400" />
+                </div>
+              </div>
+
+              {/* Caption */}
+              <div className="mb-4">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-medium text-gray-500">Caption</label>
+                  <span className="text-[10px] text-gray-400">0 / 5000</span>
+                </div>
+                <p className="text-[10px] text-gray-400 mb-1.5">This will be posted as the caption on Instagram & TikTok</p>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                  <p className="text-xs text-gray-400">Write an engaging caption...</p>
+                </div>
+              </div>
+
+              {/* Script */}
+              <div className="mb-4">
+                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
+                  <MessageSquare className="w-3 h-3" /> Script
+                </label>
+                <p className="text-[10px] text-gray-400 mb-1.5">Personal notes only — not included when posting</p>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                  <p className="text-xs text-gray-400">Your talking points, script notes...</p>
+                </div>
+              </div>
+
+              {/* Hashtags */}
+              <div className="mb-4">
+                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
+                  # Hashtags
+                </label>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                  <p className="text-xs text-gray-700">#studying #college #essays #midterms #student</p>
+                </div>
+                <p className="text-[10px] text-gray-400 mt-1">Appended to description at posting time</p>
+              </div>
+
+              {/* Video (partial) */}
+              <div>
+                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
+                  <CalendarDays className="w-3 h-3" /> Video
+                </label>
+                <div className="flex gap-1 p-0.5 bg-gray-100 rounded-lg w-fit">
+                  <span className="px-3 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">File</span>
+                  <span className="px-3 py-1 text-[10px] font-medium rounded-md text-gray-400">Drive</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Card 2 (front-right): Hashtags + Video + Schedule + Accounts */}
+            <div className="absolute right-0 top-10 w-[65%] bg-white rounded-2xl shadow-2xl shadow-gray-300/50 border border-gray-200 p-5 md:p-6 z-10 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300">
+              {/* Hashtags */}
+              <div className="mb-4">
+                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5"># Hashtags</label>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                  <p className="text-xs text-gray-700">#studying #college #essays #midterms #student</p>
+                </div>
+                <div className="flex items-center justify-between mt-1">
+                  <p className="text-[10px] text-gray-400">Appended to description at posting time</p>
+                  <p className="text-[10px] text-red-400 font-medium">5 / 5</p>
+                </div>
+              </div>
+
+              {/* Video upload */}
+              <div className="mb-4">
+                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
+                  <CalendarDays className="w-3 h-3" /> Video
+                </label>
+                <div className="flex gap-1 p-0.5 bg-gray-100 rounded-lg w-fit mb-2">
+                  <span className="px-3 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">File</span>
+                  <span className="px-3 py-1 text-[10px] font-medium rounded-md text-gray-400">Drive</span>
+                </div>
+                <div className="rounded-xl border-2 border-dashed border-gray-200 bg-gray-50 py-6 flex flex-col items-center gap-1">
+                  <CloudUpload className="w-5 h-5 text-gray-300" />
+                  <p className="text-xs font-medium text-gray-500">Click or drag to upload</p>
+                  <p className="text-[10px] text-gray-400">MP4, MOV, WebM up to 500MB</p>
+                </div>
+              </div>
+
+              {/* Schedule */}
+              <div className="mb-4">
+                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
+                  <Clock className="w-3 h-3" /> Schedule
+                </label>
+                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
+                  <p className="text-xs text-gray-700">Apr 1, 2026 at 9:00 AM</p>
+                </div>
+              </div>
+
+              {/* Accounts */}
+              <div className="mb-4">
+                <label className="text-xs font-medium text-gray-500 mb-2 block">Accounts</label>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <div className="w-5 h-5 rounded-full bg-gray-900 flex items-center justify-center">
+                        <svg className="w-3 h-3 fill-white" viewBox="0 0 448 512"><path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" /></svg>
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-gray-900">@writingwitheason</p>
+                        <p className="text-[10px] text-gray-400">TIKTOK</p>
+                      </div>
+                    </div>
+                    <div className="w-5 h-5 rounded-full border-2 border-blue-500 bg-blue-500 flex items-center justify-center">
+                      <Check className="w-3 h-3 text-white" />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-200 px-3 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <div className="w-5 h-5 rounded-full bg-gradient-to-br from-purple-500 via-pink-500 to-orange-400 flex items-center justify-center">
+                        <Instagram className="w-3 h-3 text-white" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-medium text-gray-900">@writingwitheason</p>
+                        <p className="text-[10px] text-gray-400">INSTAGRAM</p>
+                      </div>
+                    </div>
+                    <div className="w-5 h-5 rounded-full border-2 border-blue-500 bg-blue-500 flex items-center justify-center">
+                      <Check className="w-3 h-3 text-white" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Feedback + Submit */}
+              <div className="flex items-center justify-between rounded-xl bg-gray-50 border border-gray-200 px-3 py-2.5 mb-4">
+                <div className="flex items-center gap-2">
+                  <MessageSquare className="w-3.5 h-3.5 text-gray-400" />
+                  <div>
+                    <p className="text-xs font-medium text-gray-700">Feedback</p>
+                    <p className="text-[10px] text-gray-400">Get approval via Discord/Slack</p>
+                  </div>
+                </div>
+                <div className="w-9 h-5 rounded-full bg-blue-600 flex items-center justify-end px-0.5">
+                  <div className="w-4 h-4 rounded-full bg-white" />
+                </div>
+              </div>
+              <div className="w-full py-2.5 rounded-xl bg-gray-100 text-center">
+                <span className="text-xs font-semibold text-gray-500">Submit for Approval</span>
+              </div>
+            </div>
           </motion.div>
         </motion.div>
       </section>
@@ -1033,11 +1180,95 @@ export default function LandingPage() {
             </p>
           </motion.div>
           <motion.div variants={fadeUp}>
-            <FeatureImg
-              src="/features/earnings-detail.png"
-              placeholder="UGC creator earnings dashboard with per-video base pay and view bonus tracking"
-              className="w-full rounded-2xl"
-            />
+            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-5 md:p-7 max-w-4xl mx-auto hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300">
+              {/* Header */}
+              <div className="flex items-center justify-between mb-5">
+                <div>
+                  <h3 className="text-lg font-bold text-gray-900">Finances</h3>
+                  <p className="text-xs text-gray-400 mt-0.5">Track your earnings across all campaigns and videos.</p>
+                </div>
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 text-xs text-gray-500">
+                  <CloudUpload className="w-3 h-3" /> Export CSV
+                </div>
+              </div>
+
+              {/* Stat cards */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+                {[
+                  { label: "Total Earned", value: "$1,847.10", icon: DollarSign, color: "text-emerald-500", bg: "bg-emerald-50" },
+                  { label: "This Month", value: "$625.10", icon: BarChart3, color: "text-blue-500", bg: "bg-blue-50" },
+                  { label: "Avg per Video", value: "$39.30", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
+                  { label: "Total Videos", value: "47", icon: CalendarDays, color: "text-violet-500", bg: "bg-violet-50" },
+                ].map((s) => (
+                  <div key={s.label} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-3">
+                    <div className={`w-8 h-8 rounded-lg ${s.bg} flex items-center justify-center`}>
+                      <s.icon className={`w-4 h-4 ${s.color}`} />
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-gray-400">{s.label}</p>
+                      <p className="text-sm font-bold text-gray-900">{s.value}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Chart mockup */}
+              <div className="rounded-xl border border-gray-100 bg-gray-50/30 p-4">
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 text-gray-400" />
+                    <span className="text-sm font-semibold text-gray-700">Earnings Over Time</span>
+                  </div>
+                  <div className="flex gap-0.5 p-0.5 bg-gray-100 rounded-lg">
+                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md text-gray-400">Week</span>
+                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md bg-white text-blue-600 shadow-sm">Month</span>
+                    <span className="px-2.5 py-1 text-[10px] font-medium rounded-md text-gray-400">Year</span>
+                  </div>
+                </div>
+                {/* SVG chart lines */}
+                <div className="relative h-40 md:h-48">
+                  {/* Grid lines */}
+                  <div className="absolute inset-0 flex flex-col justify-between">
+                    {["$800", "$600", "$400", "$200", "$0"].map((label) => (
+                      <div key={label} className="flex items-center gap-2">
+                        <span className="text-[9px] text-gray-400 w-7 text-right shrink-0">{label}</span>
+                        <div className="flex-1 border-t border-dashed border-gray-200" />
+                      </div>
+                    ))}
+                  </div>
+                  {/* Chart lines - blue (base pay) and amber (view bonus) */}
+                  <svg className="absolute inset-0 w-full h-full" viewBox="0 0 400 160" preserveAspectRatio="none" fill="none">
+                    {/* Base pay line - blue */}
+                    <path d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55" stroke="#3b82f6" strokeWidth="2" fill="none" />
+                    <path d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55 V160 H40 Z" fill="url(#blueGrad)" opacity="0.15" />
+                    {/* View bonus line - amber */}
+                    <path d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35" stroke="#f59e0b" strokeWidth="2" fill="none" />
+                    <path d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35 V160 H40 Z" fill="url(#amberGrad)" opacity="0.15" />
+                    <defs>
+                      <linearGradient id="blueGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#3b82f6" /><stop offset="100%" stopColor="#3b82f6" stopOpacity="0" /></linearGradient>
+                      <linearGradient id="amberGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f59e0b" /><stop offset="100%" stopColor="#f59e0b" stopOpacity="0" /></linearGradient>
+                    </defs>
+                  </svg>
+                  {/* X-axis labels */}
+                  <div className="absolute bottom-0 left-9 right-0 flex justify-between">
+                    {["Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr"].map((m) => (
+                      <span key={m} className="text-[9px] text-gray-400">{m}</span>
+                    ))}
+                  </div>
+                </div>
+                {/* Legend */}
+                <div className="flex items-center gap-5 mt-3">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-blue-500" />
+                    <span className="text-[10px] text-gray-500">Base Pay</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                    <span className="text-[10px] text-gray-500">View Bonus</span>
+                  </div>
+                </div>
+              </div>
+            </div>
           </motion.div>
           <motion.div variants={fadeUp} className="flex flex-wrap justify-center gap-x-8 gap-y-3 mt-10">
             {[
@@ -1089,11 +1320,28 @@ export default function LandingPage() {
             </ul>
           </motion.div>
           <motion.div variants={fadeUp}>
-            <FeatureImg
-              src="/features/dashboard-stats.png"
-              placeholder="Real-time dashboard with scheduled, published, and failed post counts and recent activity feed"
-              className="w-full rounded-2xl shadow-xl shadow-gray-200/50 border border-gray-100"
-            />
+            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-4 md:p-5 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300">
+              <div className="grid grid-cols-3 gap-2.5">
+                {[
+                  { label: "Total Posted", value: "847", icon: CheckCircle2, color: "text-emerald-500", bg: "bg-emerald-50" },
+                  { label: "Scheduled", value: "12", icon: CalendarDays, color: "text-blue-500", bg: "bg-blue-50" },
+                  { label: "Total Views", value: "2,483,219", icon: Eye, color: "text-violet-500", bg: "bg-violet-50" },
+                  { label: "Earnings", value: "$18,725", icon: DollarSign, color: "text-amber-500", bg: "bg-amber-50" },
+                  { label: "This Week", value: "23", icon: BarChart3, color: "text-cyan-500", bg: "bg-cyan-50" },
+                  { label: "Failed", value: "1", icon: AlertCircle, color: "text-red-400", bg: "bg-red-50" },
+                ].map((s) => (
+                  <div key={s.label} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3 flex items-center gap-2.5">
+                    <div className={`w-7 h-7 rounded-lg ${s.bg} flex items-center justify-center shrink-0`}>
+                      <s.icon className={`w-3.5 h-3.5 ${s.color}`} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[9px] text-gray-400 truncate">{s.label}</p>
+                      <p className="text-sm font-bold text-gray-900 tabular-nums">{s.value}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </motion.div>
         </motion.div>
       </section>
@@ -1108,7 +1356,7 @@ export default function LandingPage() {
           className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
           <motion.div variants={fadeUp} className="order-2 lg:order-1">
-            <div className="relative aspect-square max-w-md mx-auto">
+            <div className="relative aspect-square max-w-md mx-auto hover:-translate-y-2 transition-transform duration-300">
               <div className="absolute inset-0 bg-gradient-to-br from-blue-100 to-blue-50 rounded-3xl" />
               <div className="absolute inset-6 bg-white rounded-2xl shadow-lg border border-gray-100 p-6 flex flex-col justify-center">
                 <div className="flex items-center gap-3 mb-6">
@@ -1194,7 +1442,7 @@ export default function LandingPage() {
               <motion.div
                 key={f.title}
                 variants={fadeUp}
-                className="bg-white border border-gray-200 rounded-2xl overflow-hidden hover:shadow-xl hover:shadow-gray-300/40 hover:-translate-y-1 transition-all duration-300 flex flex-col"
+                className="bg-white border border-gray-200 rounded-2xl overflow-hidden hover:shadow-xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 flex flex-col"
               >
                 <div className="p-6 flex-shrink-0">
                   <div className={`w-10 h-10 rounded-lg ${f.iconBg} flex items-center justify-center mb-4`}>
@@ -1204,11 +1452,144 @@ export default function LandingPage() {
                   <p className="text-gray-500 text-sm leading-relaxed">{f.desc}</p>
                 </div>
                 <div className="flex-1 px-4 pb-4">
-                  <FeatureImg
-                    src={f.image}
-                    placeholder={f.placeholder}
-                    className="w-full rounded-xl border border-gray-100"
-                  />
+                  {f.title === "Visual Content Calendar" && (
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3 text-[10px]">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="font-semibold text-gray-700">April 2026</span>
+                        <div className="flex gap-1">
+                          <span className="px-1.5 py-0.5 rounded bg-white text-gray-400 border border-gray-200">Week</span>
+                          <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white">Month</span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-7 gap-px bg-gray-200 rounded overflow-hidden">
+                        {["M","T","W","T","F","S","S"].map((d,i) => (
+                          <div key={i} className="bg-gray-50 py-1 text-center text-[8px] text-gray-400 font-medium">{d}</div>
+                        ))}
+                        {Array.from({length: 28}, (_, i) => (
+                          <div key={i} className={`bg-white py-2 text-center ${i === 7 || i === 14 ? "relative" : ""}`}>
+                            <span className="text-gray-500">{i + 1}</span>
+                            {(i === 3 || i === 10 || i === 17 || i === 22) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-blue-400" />}
+                            {(i === 5 || i === 12 || i === 19) && <div className="mx-auto mt-0.5 w-4 h-0.5 rounded-full bg-pink-400" />}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {f.title === "Video Inspiration Scraper" && (
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
+                      <div className="flex items-center gap-2 mb-2">
+                        <span className="text-[10px] font-semibold text-gray-700">Trending Videos</span>
+                        <span className="text-[9px] text-gray-400">@competitor</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {[
+                          { views: "2.1M", color: "bg-blue-100" },
+                          { views: "847K", color: "bg-pink-100" },
+                          { views: "1.5M", color: "bg-violet-100" },
+                          { views: "523K", color: "bg-amber-100" },
+                          { views: "3.2M", color: "bg-emerald-100" },
+                          { views: "978K", color: "bg-cyan-100" },
+                        ].map((v, i) => (
+                          <div key={i} className={`${v.color} rounded-lg aspect-[9/16] flex items-end justify-center pb-1.5`}>
+                            <span className="text-[8px] font-bold text-gray-600 bg-white/80 px-1 rounded">{v.views}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {f.title === "Cloud Video Library" && (
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[10px] font-semibold text-gray-700">Your Videos</span>
+                        <span className="text-[9px] text-gray-400">12 files</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {["Morning_Routine.mp4", "GRWM_Skincare.mp4", "Product_Unboxing.mp4", "Day_In_My_Life.mp4"].map((name, i) => (
+                          <div key={i} className="flex items-center gap-2 bg-white rounded-lg px-2.5 py-2 border border-gray-100">
+                            <div className={`w-8 h-8 rounded ${["bg-blue-100", "bg-pink-100", "bg-violet-100", "bg-amber-100"][i]} flex items-center justify-center`}>
+                              <svg className="w-3 h-3 text-gray-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="5 3 19 12 5 21 5 3" /></svg>
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <p className="text-[10px] font-medium text-gray-700 truncate">{name}</p>
+                              <p className="text-[8px] text-gray-400">{["1:24", "0:58", "2:15", "3:02"][i]} · {["24MB", "18MB", "45MB", "62MB"][i]}</p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {f.title === "Batch Upload from Google Drive" && (
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
+                      <div className="flex items-center gap-2 mb-2">
+                        <div className="w-5 h-5 rounded bg-blue-50 flex items-center justify-center"><svg className="w-3 h-3 text-blue-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="18" rx="2" /><path d="M2 10h20" /></svg></div>
+                        <span className="text-[10px] font-semibold text-gray-700">Batch Upload</span>
+                      </div>
+                      <div className="space-y-1">
+                        {["video_01.mp4", "video_02.mp4", "video_03.mp4"].map((name, i) => (
+                          <div key={i} className="flex items-center justify-between bg-white rounded-lg px-2.5 py-1.5 border border-gray-100">
+                            <div className="flex items-center gap-2">
+                              <div className="w-5 h-5 rounded bg-blue-100 flex items-center justify-center text-[8px] font-bold text-blue-600">{i + 1}</div>
+                              <span className="text-[10px] text-gray-700">{name}</span>
+                            </div>
+                            <span className="text-[8px] text-gray-400">{["9:00 AM", "12:00 PM", "6:00 PM"][i]}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-2 w-full py-1.5 rounded-lg bg-blue-600 text-center">
+                        <span className="text-[9px] font-semibold text-white">Upload & Schedule (3)</span>
+                      </div>
+                    </div>
+                  )}
+                  {f.title === "Automatic Feedback via Discord" && (
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
+                      <div className="space-y-2">
+                        {[
+                          { platform: "TikTok", status: "Published", color: "text-emerald-500", account: "@creator1" },
+                          { platform: "Instagram", status: "Pending", color: "text-amber-500", account: "@creator2" },
+                        ].map((item, i) => (
+                          <div key={i} className="bg-white rounded-lg px-2.5 py-2 border border-gray-100">
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-[10px] font-medium text-gray-700">{item.platform}</span>
+                              <span className={`text-[9px] font-medium ${item.color}`}>{item.status}</span>
+                            </div>
+                            <p className="text-[9px] text-gray-400">{item.account} · Sent to #approvals</p>
+                          </div>
+                        ))}
+                        <div className="flex items-center gap-1.5 text-[9px] text-gray-400 pt-1">
+                          <div className="w-3 h-3 rounded-full bg-indigo-100 flex items-center justify-center"><span className="text-[6px] text-indigo-600">D</span></div>
+                          Notifications via Discord
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {f.title === "Auto Engagement Warmup Bot" && (
+                    <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[10px] font-semibold text-gray-700">Warmup Session</span>
+                        <span className="text-[9px] text-emerald-500 font-medium">Active</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {[
+                          { action: "Watched", count: 24, icon: "\u{1F441}" },
+                          { action: "Liked", count: 8, icon: "\u2764\uFE0F" },
+                          { action: "Followed", count: 3, icon: "\u{1F464}" },
+                          { action: "Commented", count: 2, icon: "\u{1F4AC}" },
+                        ].map((a, i) => (
+                          <div key={i} className="flex items-center justify-between bg-white rounded-lg px-2.5 py-1.5 border border-gray-100">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[10px]">{a.icon}</span>
+                              <span className="text-[10px] text-gray-600">{a.action}</span>
+                            </div>
+                            <span className="text-[10px] font-bold text-gray-900 tabular-nums">{a.count}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="mt-2 h-1 rounded-full bg-gray-200 overflow-hidden">
+                        <div className="h-full w-[65%] rounded-full bg-emerald-400" />
+                      </div>
+                      <p className="text-[8px] text-gray-400 mt-1">Session 65% complete · 4m 12s</p>
+                    </div>
+                  )}
                 </div>
               </motion.div>
             ))}
@@ -1353,7 +1734,7 @@ export default function LandingPage() {
               <motion.div
                 key={t.name}
                 variants={fadeUp}
-                className="bg-white border border-gray-200 rounded-2xl p-8 flex flex-col hover:shadow-lg hover:shadow-gray-200/50 hover:-translate-y-0.5 transition-all duration-300"
+                className="bg-white border border-gray-200 rounded-2xl p-8 flex flex-col hover:shadow-lg hover:shadow-gray-200/50 hover:-translate-y-2 transition-all duration-300"
               >
                 <div className="flex gap-1 mb-4">
                   {Array.from({ length: 5 }).map((_, i) => (
@@ -1449,7 +1830,7 @@ export default function LandingPage() {
 
             <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
               {[
-                "5 video uploads per day",
+                "3 video uploads per day",
                 "1 campaign",
                 "3 view refreshes per day",
                 "Manual upload only",

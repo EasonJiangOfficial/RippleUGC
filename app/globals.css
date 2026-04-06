@@ -26,7 +26,7 @@
     /* platform colors */
     --color-instagram: #E1306C;
     --color-tiktok: #010101;
-    --color-tiktok-accent: #00f2ea;
+    --color-tiktok-accent: #6366f1;
 
     /* semantic */
     --color-primary: #2563eb;
@@ -65,7 +65,7 @@
     /* platform colors */
     --color-instagram: #E1306C;
     --color-tiktok: #ffffff;
-    --color-tiktok-accent: #00f2ea;
+    --color-tiktok-accent: #6366f1;
 
     /* semantic */
     --color-primary: #3b82f6;
@@ -80,6 +80,12 @@
     --input-focus-border: #3b82f6;
     --input-text: #f4f4f5;
     --input-placeholder: #71717a;
+  }
+
+  /* Fluid root font size — scales proportionally with viewport width.
+     16px at 1024px → 20px at 2560px. Everything rem-based scales with it. */
+  html {
+    font-size: clamp(16px, calc(14px + 0.4vw), 20px);
   }
 
   body {
@@ -202,9 +208,6 @@
   }
   .animate-scroll {
     animation: scroll 30s linear infinite;
-  }
-  .animate-scroll:hover {
-    animation-play-state: paused;
   }
   .logo-fade {
     mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);

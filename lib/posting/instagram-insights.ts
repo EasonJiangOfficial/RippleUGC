@@ -1,14 +1,14 @@
 /**
  * Fetch view counts for published Instagram Reels.
  *
- * Uses the `ig_reels_video_view_count` field on the media object.
- * Requires: instagram_basic or instagram_content_publish scope (no insights scope needed).
+ * Uses the `view_count` field on the media object (v25.0+).
+ * Requires: instagram_business_basic scope.
  *
- * Docs: https://developers.facebook.com/docs/instagram-api/reference/ig-media/
+ * Docs: https://developers.facebook.com/docs/instagram-platform/reference/ig-media
  */
 import axios from "axios";
 
-const GRAPH = "https://graph.instagram.com/v21.0";
+const GRAPH = "https://graph.instagram.com/v25.0";
 
 /**
  * Fetch view count for a single Instagram Reel.
@@ -21,12 +21,12 @@ export async function fetchInstagramReelViews(
   try {
     const res = await axios.get(`${GRAPH}/${mediaId}`, {
       params: {
-        fields: "ig_reels_video_view_count",
+        fields: "view_count",
         access_token: accessToken,
       },
       timeout: 10_000,
     });
-    const count = res.data?.ig_reels_video_view_count;
+    const count = res.data?.view_count;
     return typeof count === "number" ? count : null;
   } catch {
     return null;

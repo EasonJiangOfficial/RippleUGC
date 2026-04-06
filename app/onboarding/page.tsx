@@ -31,11 +31,18 @@ import {
   Plus,
   RefreshCw,
   Video as VideoIcon,
+  Heart,
+  MessageCircle,
   Download,
   Calendar,
   ArrowUpDown,
   ChevronLeft,
   Pencil,
+  Zap,
+  UserPlus,
+  Link2,
+  Play,
+  Monitor,
 } from "lucide-react";
 import {
   AreaChart,
@@ -49,6 +56,7 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
+  Legend,
 } from "recharts";
 import { completeTutorialWithCleanup, PHASE_ORDER, TOTAL_PHASES, PHASE_LABELS } from "@/lib/tutorial-state";
 import { Spinner } from "@/components/ui/Spinner";
@@ -57,9 +65,9 @@ import { Button } from "@/components/ui/Button";
 
 // ─── Types ────────────────────────────────────────────────────────────────
 
-type DemoPhase = "dashboard" | "campaigns" | "campaign-detail" | "create-post" | "finances";
+type DemoPhase = "dashboard" | "campaigns" | "campaign-detail" | "create-post" | "finances" | "engagement";
 
-const DEMO_PHASES: DemoPhase[] = ["dashboard", "campaigns", "campaign-detail", "create-post", "finances"];
+const DEMO_PHASES: DemoPhase[] = ["dashboard", "campaigns", "campaign-detail", "create-post", "finances", "engagement"];
 
 const PHASE_DISPLAY_NAMES: Record<DemoPhase, string> = {
   dashboard: "Dashboard",
@@ -67,6 +75,7 @@ const PHASE_DISPLAY_NAMES: Record<DemoPhase, string> = {
   "campaign-detail": "Campaign Detail",
   "create-post": "Create Post",
   finances: "Finances",
+  engagement: "Engagement",
 };
 
 // ─── TikTok icon ─────────────────────────────────────────────────────────
@@ -147,6 +156,12 @@ const DEMO_EARNINGS = [
   { id: "e4", video: "Dorm room glow up on a budget", campaign: "Campus Life", basePay: 45, views: 180_000, bonus: 65, total: 110, date: "2026-03-15" },
   { id: "e5", video: "Best productivity apps 2026", campaign: "Productivity", basePay: 45, views: 410_000, bonus: 100, total: 145, date: "2026-03-10" },
 ];
+
+const demoCampaignPostActivityData = Array.from({ length: 30 }, (_, i) => ({
+  date: `Mar ${i + 1}`,
+  instagram: Math.max(0, Math.round(Math.sin(i * 0.5) * 2 + 3)),
+  tiktok: Math.max(0, Math.round(Math.cos(i * 0.4) * 1.5 + 2)),
+}));
 
 // ─── Format helpers ───────────────────────────────────────────────────────
 
@@ -400,6 +415,45 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
         },
       ];
 
+    case "engagement":
+      return [
+        {
+          popover: {
+            title: "Engagement Warmup Bot",
+            description: progressHtml("RippleUGC's warmup bot automatically engages with content on Instagram and TikTok before and after your posts go live — boosting your account's algorithmic reach."),
+            side: "over" as const,
+            align: "center" as const,
+          },
+        },
+        {
+          element: '[data-tutorial="engagement-explainer"]',
+          popover: {
+            title: "How It Works",
+            description: progressHtml("The bot watches videos, likes, comments, follows, and shares — mimicking real user behavior. It runs automatically around your scheduled posts to warm up the algorithm."),
+            side: "bottom" as const,
+            align: "start" as const,
+          },
+        },
+        {
+          element: '[data-tutorial="engagement-stats"]',
+          popover: {
+            title: "Session Analytics",
+            description: progressHtml("Track total warmup sessions, videos watched, average session duration, and this week's activity. All automated, zero manual effort."),
+            side: "bottom" as const,
+            align: "start" as const,
+          },
+        },
+        {
+          element: '[data-tutorial="engagement-sessions"]',
+          popover: {
+            title: "Session History",
+            description: progressHtml("Every warmup session is logged with detailed action counts — watches, likes, comments, follows. You can even watch recordings of each session."),
+            side: "top" as const,
+            align: "start" as const,
+          },
+        },
+      ];
+
     default:
       return [];
   }
@@ -414,48 +468,55 @@ const SIDEBAR_ITEMS = [
   { name: "Calendar", icon: CalendarDays, phase: null },
   { name: "Accounts", icon: Share2, phase: null },
   { name: "Finances", icon: DollarSign, phase: "finances" as DemoPhase },
+  { name: "Engagement", icon: Zap, phase: "engagement" as DemoPhase },
 ];
 
 function DemoSidebar({ currentPhase }: { currentPhase: DemoPhase }) {
   return (
     <div
       data-tutorial="demo-sidebar"
-      className="hidden md:flex w-56 flex-col border-r border-white/10 dark:border-white/5 bg-white/50 dark:bg-zinc-900/50 backdrop-blur-xl"
+      className="hidden md:flex w-56 flex-col bg-[var(--surface)] border-r border-[var(--glass-border)]"
     >
-      <div className="px-5 py-6">
-        <h1 className="text-lg font-bold text-themed flex items-center gap-2">
-          <Sparkles className="h-5 w-5 text-blue-500" />
-          Ripple UGC
-        </h1>
+      <div className="flex h-16 shrink-0 items-center px-5">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/Full-black-transparent.png" alt="RippleUGC logo" className="h-8 dark:hidden" />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/full-white-transparent.png" className="h-8 hidden dark:block" />
       </div>
-      <nav className="flex-1 px-3 space-y-1">
+      <nav className="flex-1 px-4 pt-4 pb-8 space-y-2">
         {SIDEBAR_ITEMS.map((item) => {
-          const active = item.phase === currentPhase ||
+          const active =
+            item.phase === currentPhase ||
             (item.phase === "campaigns" && currentPhase === "campaign-detail");
           return (
             <div
               key={item.name}
               className={cn(
-                "flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-default",
-                active
-                  ? "bg-blue-500/10 text-blue-600 dark:text-blue-400"
-                  : "text-themed-muted"
+                "group relative flex items-center gap-x-3 rounded-lg p-2.5 text-sm font-medium transition-colors duration-150 cursor-default",
+                active ? "bg-blue-600/10 text-themed" : "text-themed-muted"
               )}
             >
-              <item.icon className="h-4.5 w-4.5" />
+              <item.icon
+                className={cn(
+                  "h-[18px] w-[18px] shrink-0 transition-colors",
+                  active ? "text-blue-600" : "text-themed-dim"
+                )}
+              />
               {item.name}
             </div>
           );
         })}
       </nav>
-      <div className="p-4 border-t border-white/10 dark:border-white/5">
-        <div className="flex items-center gap-3 px-2">
-          <div className="h-8 w-8 rounded-full bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center text-white text-xs font-bold">
-            JD
-          </div>
-          <div className="text-xs">
-            <div className="font-medium text-themed">Jane Doe</div>
-            <div className="text-themed-muted">Demo Account</div>
+      <div className="p-4 mt-auto">
+        <div className="flex items-center gap-3 rounded-xl p-3">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/profile-picture.jpeg"
+            className="h-8 w-8 rounded-lg object-cover border border-[var(--glass-border)]"
+          />
+          <div className="flex-1 min-w-0">
+            <p className="truncate text-sm font-medium text-themed">Eason Jiang</p>
+            <p className="truncate text-xs text-themed-dim">eason@rippleugc.com</p>
           </div>
         </div>
       </div>
@@ -466,190 +527,243 @@ function DemoSidebar({ currentPhase }: { currentPhase: DemoPhase }) {
 // ─── Phase views ──────────────────────────────────────────────────────────
 
 function DashboardView() {
-  const statCards = [
-    { title: "Total Posted", value: DEMO_STATS.totalPosted, icon: CheckCircle2, color: "text-emerald-500 dark:text-emerald-400" },
-    { title: "Scheduled", value: DEMO_STATS.scheduled, icon: CalendarClock, color: "text-blue-500 dark:text-blue-400" },
-    { title: "Total Views", value: DEMO_STATS.totalViews, icon: Eye, color: "text-blue-600 dark:text-blue-500" },
-    { title: "Earnings", value: DEMO_STATS.earnings, icon: DollarSign, color: "text-amber-500 dark:text-amber-400", prefix: "$" },
-    { title: "This Week", value: DEMO_STATS.publishedThisWeek, icon: TrendingUp, color: "text-cyan-500 dark:text-cyan-400" },
-    { title: "Failed", value: DEMO_STATS.failed, icon: AlertOctagon, color: "text-red-500 dark:text-red-400" },
-  ];
-
   return (
-    <div className="space-y-8">
-      {/* Greeting Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="space-y-6">
+      {/* Greeting + Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-themed">
-            Good afternoon, Jess
+            Good afternoon, <span className="font-display italic text-[1.12em]">Jess</span>
           </h1>
-          <p className="mt-2 text-themed-muted">
-            Here&apos;s your content performance at a glance.
+          <p className="mt-1 text-sm text-themed-muted">
+            Here&apos;s your content performance overview.
           </p>
         </div>
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="sm" className="border border-themed">
             <RefreshCw className="h-4 w-4 mr-2" />
-            Refresh Views
+            Refresh
           </Button>
-          <span className="text-xs text-themed-dim">3/3 remaining</span>
+          <span className="text-xs text-themed-dim">3/3 left</span>
         </div>
       </div>
 
-      {/* Stat Cards */}
-      <div data-tutorial="stat-cards" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {statCards.map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <motion.div
-              key={stat.title}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05 }}
-            >
-              <GlassCard className="flex items-center gap-5 p-5">
-                <div className={`rounded-xl p-3 surface-secondary border border-themed ${stat.color}`}>
-                  <Icon className="h-6 w-6" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-themed-muted">{stat.title}</p>
-                  <p className="mt-0.5 text-2xl font-bold tracking-tight text-themed">
+      {/* Quick Actions — above stat strip for discoverability */}
+      <div data-tutorial="quick-actions" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
+          <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
+            <div className="rounded-lg p-2 bg-blue-600/10 text-blue-600 dark:text-blue-400">
+              <PlusCircle className="h-4 w-4" />
+            </div>
+            <div>
+              <p className="text-sm font-medium text-themed">Create Post</p>
+              <p className="text-xs text-themed-dim">Schedule new content</p>
+            </div>
+          </div>
+        </motion.div>
+        <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
+          <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
+            <div className="rounded-lg p-2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <Folders className="h-4 w-4" />
+            </div>
+            <div>
+              <p className="text-sm font-medium text-themed">Campaigns</p>
+              <p className="text-xs text-themed-dim">Manage campaigns</p>
+            </div>
+          </div>
+        </motion.div>
+        <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
+          <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
+            <div className="rounded-lg p-2 bg-purple-500/10 text-purple-600 dark:text-purple-400">
+              <Share2 className="h-4 w-4" />
+            </div>
+            <div>
+              <p className="text-sm font-medium text-themed">Accounts</p>
+              <p className="text-xs text-themed-dim">Connect social accounts</p>
+            </div>
+          </div>
+        </motion.div>
+      </div>
+
+      {/* Compact Stat Strip */}
+      <div data-tutorial="stat-cards" className="surface-card p-0 overflow-hidden">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-[var(--glass-border)]">
+          {[
+            { label: "Posted", value: DEMO_STATS.totalPosted, icon: CheckCircle2, color: "text-emerald-500" },
+            { label: "Scheduled", value: DEMO_STATS.scheduled, icon: CalendarClock, color: "text-blue-500" },
+            { label: "This Week", value: DEMO_STATS.publishedThisWeek, icon: TrendingUp, color: "text-cyan-500" },
+            { label: "Videos", value: DEMO_STATS.platformPostCount, icon: VideoIcon, color: "text-violet-500" },
+            { label: "Earnings", value: DEMO_STATS.earnings, icon: DollarSign, color: "text-amber-500", prefix: "$" },
+            { label: "Failed", value: DEMO_STATS.failed, icon: AlertOctagon, color: DEMO_STATS.failed > 0 ? "text-red-500" : "text-themed-dim" },
+          ].map((stat, i) => {
+            const Icon = stat.icon;
+            return (
+              <motion.div
+                key={stat.label}
+                className="flex items-center gap-3 p-4"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: i * 0.04 }}
+              >
+                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
+                <div className="min-w-0">
+                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
+                  <p className="text-lg font-semibold text-themed tabular-nums">
                     {stat.prefix ?? ""}{stat.value.toLocaleString()}
                   </p>
                 </div>
-              </GlassCard>
-            </motion.div>
-          );
-        })}
+              </motion.div>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Views by Platform */}
-        <GlassCard>
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Eye className="text-blue-600 dark:text-blue-500 h-5 w-5" />
-            <h2 className="text-lg font-semibold text-themed">Views by Platform</h2>
-          </div>
-          <div className="flex items-center gap-8 mb-6">
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                <Instagram className="h-4 w-4 text-blue-500" />
-                <span className="text-sm text-themed-muted">Instagram</span>
+      {/* Charts Row — 5-col grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+        {/* Views by Campaign — wider */}
+        <motion.div
+          data-tutorial="views-by-campaign"
+          className="lg:col-span-3"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.15 }}
+        >
+          <GlassCard>
+            <div className="flex items-center justify-between mb-5">
+              <h2 className="text-sm font-semibold text-themed">Views by Campaign</h2>
+              <div className="flex items-center gap-1 surface-secondary rounded-lg p-1">
+                {["7d", "30d", "90d"].map((range) => (
+                  <button
+                    key={range}
+                    className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+                      range === "30d" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed"
+                    }`}
+                  >
+                    {range}
+                  </button>
+                ))}
               </div>
-              <span className="text-xl font-bold text-themed">{DEMO_STATS.instagramViews.toLocaleString()}</span>
             </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                <TikTokIcon className="h-4 w-4 text-themed" />
-                <span className="text-sm text-themed-muted">TikTok</span>
-              </div>
-              <span className="text-xl font-bold text-themed">{DEMO_STATS.tiktokViews.toLocaleString()}</span>
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={demoCampaignViewsData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+                <XAxis dataKey="date" tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} interval={6} />
+                <YAxis tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${(v / 1000).toFixed(0)}K`} />
+                <Tooltip contentStyle={chartTooltipStyle} />
+                {DEMO_CAMPAIGNS.map((campaign) => (
+                  <Line key={campaign.id} type="monotone" dataKey={campaign.name} stroke={campaign.color} strokeWidth={2} dot={false} />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+            <div className="flex flex-wrap items-center gap-3 mt-3 pt-3 border-t border-themed">
+              {DEMO_CAMPAIGNS.map((campaign) => (
+                <div key={campaign.id} className="flex items-center gap-1.5">
+                  <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: campaign.color }} />
+                  <span className="text-xs text-themed-muted">{campaign.name}</span>
+                </div>
+              ))}
             </div>
-          </div>
-          <ResponsiveContainer width="100%" height={200}>
-            <AreaChart data={demoViewsData}>
-              <defs>
-                <linearGradient id="demoIgGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#2563eb" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#2563eb" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="demoTtGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#06b6d4" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#06b6d4" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-              <XAxis dataKey="date" tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} interval={6} />
-              <YAxis tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${(v / 1000).toFixed(0)}K`} />
-              <Tooltip contentStyle={chartTooltipStyle} />
-              <Area type="monotone" dataKey="instagram" stroke="#2563eb" fill="url(#demoIgGrad)" strokeWidth={2} dot={false} />
-              <Area type="monotone" dataKey="tiktok" stroke="#06b6d4" fill="url(#demoTtGrad)" strokeWidth={2} dot={false} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </GlassCard>
+          </GlassCard>
+        </motion.div>
 
-        {/* Engagement Summary */}
-        <GlassCard>
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <TrendingUp className="text-cyan-500 dark:text-cyan-400 h-5 w-5" />
-            <h2 className="text-lg font-semibold text-themed">Engagement Summary</h2>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            {[
-              { label: "Total Views", value: formatNumber(DEMO_STATS.totalViews) },
-              { label: "Total Likes", value: formatNumber(DEMO_STATS.totalLikes) },
-              { label: "Total Comments", value: formatNumber(DEMO_STATS.totalComments) },
-              { label: "Unique Videos", value: formatNumber(DEMO_STATS.platformPostCount) },
-            ].map((item) => (
-              <div key={item.label} className="rounded-xl surface-secondary border border-themed p-4 text-center">
-                <p className="text-2xl font-bold text-themed">{item.value}</p>
-                <p className="text-xs text-themed-dim mt-1">{item.label}</p>
+        {/* Engagement + Platform split — narrower */}
+        <motion.div
+          className="lg:col-span-2 space-y-4"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.2 }}
+        >
+          {/* Engagement summary */}
+          <GlassCard className="p-5">
+            <h2 className="text-sm font-semibold text-themed mb-4">Engagement</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="surface-secondary p-3 rounded-lg">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <Eye className="h-3.5 w-3.5 text-themed-dim" />
+                  <span className="text-xs text-themed-dim">Views</span>
+                </div>
+                <p className="text-xl font-semibold text-themed tabular-nums">{formatNumber(DEMO_STATS.totalViews)}</p>
               </div>
-            ))}
-          </div>
-          <div className="mt-4 rounded-xl bg-gradient-to-r from-amber-500/10 to-orange-500/10 border border-amber-500/20 p-4 text-center">
-            <p className="text-sm text-themed-muted">Total Earnings</p>
-            <p className="text-2xl sm:text-3xl font-bold text-amber-500 dark:text-amber-400 mt-1">
-              ${DEMO_STATS.earnings.toLocaleString()}
-            </p>
-          </div>
-        </GlassCard>
+              <div className="surface-secondary p-3 rounded-lg">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <Heart className="h-3.5 w-3.5 text-themed-dim" />
+                  <span className="text-xs text-themed-dim">Likes</span>
+                </div>
+                <p className="text-xl font-semibold text-themed tabular-nums">{formatNumber(DEMO_STATS.totalLikes)}</p>
+              </div>
+              <div className="surface-secondary p-3 rounded-lg">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <MessageCircle className="h-3.5 w-3.5 text-themed-dim" />
+                  <span className="text-xs text-themed-dim">Comments</span>
+                </div>
+                <p className="text-xl font-semibold text-themed tabular-nums">{formatNumber(DEMO_STATS.totalComments)}</p>
+              </div>
+              <div className="surface-secondary p-3 rounded-lg border border-amber-500/20">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <DollarSign className="h-3.5 w-3.5 text-amber-500" />
+                  <span className="text-xs text-amber-600 dark:text-amber-400">Earnings</span>
+                </div>
+                <p className="text-xl font-semibold text-amber-600 dark:text-amber-400 tabular-nums">${DEMO_STATS.earnings.toLocaleString()}</p>
+              </div>
+            </div>
+          </GlassCard>
+
+          {/* Platform split */}
+          <GlassCard data-tutorial="views-chart" className="p-5">
+            <h2 className="text-sm font-semibold text-themed mb-4">Views by Platform</h2>
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Instagram className="h-4 w-4 text-pink-500" />
+                  <span className="text-sm text-themed">Instagram</span>
+                </div>
+                <span className="text-sm font-semibold text-themed tabular-nums">{DEMO_STATS.instagramViews.toLocaleString()}</span>
+              </div>
+              <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+                <motion.div
+                  className="h-full rounded-full bg-pink-500 origin-left"
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: DEMO_STATS.instagramViews / DEMO_STATS.totalViews }}
+                  transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.3 }}
+                />
+              </div>
+              <div className="flex items-center justify-between mt-2">
+                <div className="flex items-center gap-2">
+                  <TikTokIcon className="h-4 w-4 text-themed" />
+                  <span className="text-sm text-themed">TikTok</span>
+                </div>
+                <span className="text-sm font-semibold text-themed tabular-nums">{DEMO_STATS.tiktokViews.toLocaleString()}</span>
+              </div>
+              <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+                <motion.div
+                  className="h-full rounded-full bg-cyan-400 origin-left"
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: DEMO_STATS.tiktokViews / DEMO_STATS.totalViews }}
+                  transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.3 }}
+                />
+              </div>
+            </div>
+          </GlassCard>
+        </motion.div>
       </div>
-
-      {/* Views by Campaign */}
-      <GlassCard>
-        <div className="flex items-center justify-between mb-6 pb-4 border-b border-themed">
-          <div className="flex items-center gap-3">
-            <Folders className="text-blue-500 dark:text-blue-400 h-5 w-5" />
-            <h2 className="text-lg font-semibold text-themed">Views by Campaign</h2>
-          </div>
-          <div className="flex items-center gap-1 rounded-lg surface-secondary border border-themed p-1">
-            {["7d", "30d", "90d"].map((range) => (
-              <button
-                key={range}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                  range === "30d" ? "bg-blue-600 text-white" : "text-themed-muted hover:text-themed"
-                }`}
-              >
-                {range}
-              </button>
-            ))}
-          </div>
-        </div>
-        <ResponsiveContainer width="100%" height={250}>
-          <LineChart data={demoCampaignViewsData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-            <XAxis dataKey="date" tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} interval={6} />
-            <YAxis tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${(v / 1000).toFixed(0)}K`} />
-            <Tooltip contentStyle={chartTooltipStyle} />
-            {DEMO_CAMPAIGNS.map((campaign) => (
-              <Line key={campaign.id} type="monotone" dataKey={campaign.name} stroke={campaign.color} strokeWidth={2} dot={false} />
-            ))}
-          </LineChart>
-        </ResponsiveContainer>
-        <div className="flex flex-wrap items-center gap-4 mt-4 pt-4 border-t border-themed">
-          {DEMO_CAMPAIGNS.map((campaign) => (
-            <div key={campaign.id} className="flex items-center gap-2">
-              <span className="inline-block h-3 w-3 rounded-full" style={{ backgroundColor: campaign.color }} />
-              <span className="text-xs text-themed-muted">{campaign.name}</span>
-            </div>
-          ))}
-        </div>
-      </GlassCard>
 
       {/* Recent Activity */}
-      <div data-tutorial="recent-activity">
+      <motion.div
+        data-tutorial="recent-activity"
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.25 }}
+      >
         <GlassCard>
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Activity className="text-blue-600 dark:text-blue-500" />
-            <h2 className="text-lg font-semibold text-themed">Recent Activity</h2>
+          <div className="flex items-center gap-2 mb-4">
+            <Activity className="text-themed-muted h-4 w-4" />
+            <h2 className="text-sm font-semibold text-themed">Recent Activity</h2>
           </div>
-          <div className="space-y-3">
+          <div className="space-y-2">
             {DEMO_RECENT_POSTS.map((post) => (
-              <div key={post.id} className="flex items-center justify-between p-3 rounded-xl bg-black/[0.02] dark:bg-white/[0.02] border border-themed hover:bg-black/[0.04] dark:hover:bg-white/[0.04] transition-colors">
+              <div key={post.id} className="flex items-center justify-between p-3 rounded-xl hover:bg-[var(--surface-hover)] transition-colors">
                 <div className="flex items-center gap-3">
-                  <div className="h-10 w-10 rounded-xl surface-secondary border border-themed flex items-center justify-center">
+                  <div className="h-10 w-10 rounded-xl surface-secondary border border-themed flex items-center justify-center shrink-0">
                     <VideoIcon className="h-4 w-4 text-themed-muted" />
                   </div>
                   <div className="min-w-0">
@@ -681,47 +795,43 @@ function DashboardView() {
             ))}
           </div>
         </GlassCard>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <GlassCard className="flex items-center gap-4 p-5 cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
-          <div className="rounded-xl p-3 bg-blue-600/10 border border-blue-600/20 text-blue-600 dark:text-blue-500">
-            <PlusCircle className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="font-medium text-themed">Create Post</p>
-            <p className="text-xs text-themed-dim">Schedule a new post</p>
-          </div>
-        </GlassCard>
-        <GlassCard className="flex items-center gap-4 p-5 cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
-          <div className="rounded-xl p-3 bg-blue-500/10 border border-blue-500/20 text-blue-500 dark:text-blue-400">
-            <Folders className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="font-medium text-themed">Campaigns</p>
-            <p className="text-xs text-themed-dim">Manage your campaigns</p>
-          </div>
-        </GlassCard>
-        <GlassCard className="flex items-center gap-4 p-5 cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
-          <div className="rounded-xl p-3 bg-blue-500/10 border border-blue-500/20 text-blue-500 dark:text-blue-400">
-            <Share2 className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="font-medium text-themed">Accounts</p>
-            <p className="text-xs text-themed-dim">Connect social accounts</p>
-          </div>
-        </GlassCard>
-      </div>
+      </motion.div>
     </div>
   );
 }
+
+const CampaignsCustomTooltip = ({ active, payload, label }: any) => {
+  if (!active || !payload?.length) return null;
+  return (
+    <div className="bg-[var(--surface)] border border-themed rounded-lg p-3 text-sm shadow-lg">
+      <p className="text-themed-muted mb-2 text-xs">{label}</p>
+      {payload.map((entry: any) => (
+        <div key={entry.name} className="flex items-center gap-2">
+          <div className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }} />
+          <span className="text-themed capitalize">{entry.name}</span>
+          <span className="text-themed font-semibold ml-1">{entry.value}</span>
+        </div>
+      ))}
+    </div>
+  );
+};
 
 function CampaignsView() {
   const totalVideos = 38;
   const totalPublished = 34;
   const igPosts = 22;
   const ttPosts = 16;
+
+  const [chartPlatform, setChartPlatform] = useState<"ALL" | "instagram" | "tiktok">("ALL");
+  const [timeRange, setTimeRange] = useState<"7d" | "30d" | "90d">("30d");
+
+  const chartData = (() => {
+    const days = timeRange === "7d" ? 7 : timeRange === "30d" ? 30 : 90;
+    const slice = demoCampaignPostActivityData.slice(-days);
+    if (chartPlatform === "instagram") return slice.map((d) => ({ ...d, tiktok: 0 }));
+    if (chartPlatform === "tiktok") return slice.map((d) => ({ ...d, instagram: 0 }));
+    return slice;
+  })();
 
   return (
     <div className="space-y-8">
@@ -737,52 +847,68 @@ function CampaignsView() {
         </Button>
       </div>
 
-      {/* Campaign count bar */}
-      <div className="flex items-center gap-3 px-4 py-2 rounded-xl bg-blue-500/10 border border-blue-500/20 w-fit">
-        <span className="text-xs font-semibold whitespace-nowrap text-blue-600 dark:text-blue-400">
-          3/5 campaigns
-        </span>
-        <div className="w-28 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-          <div className="h-full rounded-full bg-blue-500 transition-all duration-300" style={{ width: "60%" }} />
-        </div>
+      {/* Campaign count */}
+      <div className="flex items-center gap-2 text-xs text-themed-muted">
+        <span className="font-medium">3/5 campaigns used</span>
       </div>
 
       {/* Analytics Section */}
       <GlassCard className="p-6 space-y-6">
         {/* Stats row */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          {([
-            { label: "Total Videos", value: totalVideos, color: "text-blue-500", renderIcon: () => <VideoIcon className="w-4 h-4" /> },
-            { label: "Published", value: totalPublished, color: "text-emerald-400", renderIcon: () => <CheckCircle2 className="w-4 h-4" /> },
-            { label: "Instagram", value: igPosts, color: "text-blue-400", renderIcon: () => <Instagram className="w-4 h-4" /> },
-            { label: "TikTok", value: ttPosts, color: "text-themed", renderIcon: () => <TikTokIcon className="w-4 h-4" /> },
-          ] as const).map((stat) => (
-            <div key={stat.label} className="surface-secondary border border-themed rounded-xl p-4 flex items-center gap-3">
-              <div className={`shrink-0 ${stat.color}`}>
-                {stat.renderIcon()}
+          {[
+            { label: "Total Videos", value: totalVideos, color: "text-violet-500", icon: VideoIcon },
+            { label: "Published", value: totalPublished, color: "text-emerald-500", icon: CheckCircle2 },
+            { label: "Instagram", value: igPosts, color: "text-pink-500", icon: Instagram },
+            { label: "TikTok", value: ttPosts, color: "text-themed", icon: TikTokIcon },
+          ].map((stat) => {
+            const Icon = stat.icon as any;
+            return (
+              <div key={stat.label} className="surface-secondary rounded-lg p-4 flex items-center gap-3">
+                <div className={`shrink-0 ${stat.color}`}>
+                  <Icon className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs text-themed-dim">{stat.label}</p>
+                  <p className="text-xl font-semibold text-themed tabular-nums">{stat.value}</p>
+                </div>
               </div>
-              <div>
-                <p className="text-xs text-themed-dim">{stat.label}</p>
-                <p className="text-2xl font-bold text-themed">{stat.value}</p>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Chart controls */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-themed-muted uppercase tracking-wider">Post Activity</h2>
           <div className="flex gap-2">
-            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
-              {["All", "Instagram", "TikTok"].map((p) => (
-                <button key={p} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${p === "All" ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
-                  {p}
+            {/* Platform filter */}
+            <div className="flex gap-1 p-1 surface-secondary rounded-lg">
+              {(["ALL", "instagram", "tiktok"] as const).map((p) => (
+                <button
+                  key={p}
+                  onClick={() => setChartPlatform(p)}
+                  className={`px-3 py-2.5 rounded-md text-xs font-medium transition-all min-h-[44px] ${
+                    chartPlatform === p
+                      ? "bg-[var(--surface)] text-themed shadow-sm"
+                      : "text-themed-dim hover:text-themed-muted"
+                  }`}
+                >
+                  {p === "ALL" ? "All" : p.charAt(0).toUpperCase() + p.slice(1)}
                 </button>
               ))}
             </div>
-            <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
-              {["7d", "30d", "90d"].map((r) => (
-                <button key={r} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${r === "30d" ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+            {/* Time range */}
+            <div className="flex gap-1 p-1 surface-secondary rounded-lg">
+              {(["7d", "30d", "90d"] as const).map((r) => (
+                <button
+                  key={r}
+                  onClick={() => setTimeRange(r)}
+                  className={`px-3 py-2.5 rounded-md text-xs font-medium transition-all min-h-[44px] ${
+                    timeRange === r
+                      ? "bg-[var(--surface)] text-themed shadow-sm"
+                      : "text-themed-dim hover:text-themed-muted"
+                  }`}
+                >
                   {r}
                 </button>
               ))}
@@ -790,18 +916,64 @@ function CampaignsView() {
           </div>
         </div>
 
-        {/* Placeholder chart */}
-        <div className="h-52 flex items-end justify-around gap-1 px-2">
-          {Array.from({ length: 30 }, (_, i) => {
-            const igH = Math.max(4, Math.sin(i * 0.5) * 25 + 35);
-            const ttH = Math.max(4, Math.cos(i * 0.4) * 20 + 25);
-            return (
-              <div key={i} className="flex-1 flex flex-col gap-0.5 items-stretch">
-                <div className="rounded-t-sm bg-blue-500/40" style={{ height: `${igH}%` }} />
-                <div className="rounded-b-sm bg-blue-400/25" style={{ height: `${ttH}%` }} />
-              </div>
-            );
-          })}
+        {/* Chart */}
+        <div className="h-52">
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+              <defs>
+                <linearGradient id="demoCampaignIgGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#E1306C" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#E1306C" stopOpacity={0} />
+                </linearGradient>
+                <linearGradient id="demoCampaignTtGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#6366f1" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <XAxis
+                dataKey="date"
+                tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                interval={timeRange === "7d" ? 0 : 4}
+              />
+              <YAxis
+                allowDecimals={false}
+                tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <Tooltip content={<CampaignsCustomTooltip />} />
+              {(chartPlatform === "ALL" || chartPlatform === "instagram") && (
+                <Area
+                  type="monotone"
+                  dataKey="instagram"
+                  stroke="#E1306C"
+                  strokeWidth={2}
+                  fill="url(#demoCampaignIgGrad)"
+                  dot={false}
+                  activeDot={{ r: 4, fill: "#E1306C" }}
+                />
+              )}
+              {(chartPlatform === "ALL" || chartPlatform === "tiktok") && (
+                <Area
+                  type="monotone"
+                  dataKey="tiktok"
+                  stroke="#6366f1"
+                  strokeWidth={2}
+                  fill="url(#demoCampaignTtGrad)"
+                  dot={false}
+                  activeDot={{ r: 4, fill: "#6366f1" }}
+                />
+              )}
+              {chartPlatform === "ALL" && (
+                <Legend
+                  wrapperStyle={{ paddingTop: 12, fontSize: 12, color: "var(--glass-text-muted)" }}
+                />
+              )}
+            </AreaChart>
+          </ResponsiveContainer>
         </div>
       </GlassCard>
 
@@ -836,9 +1008,9 @@ function CampaignsView() {
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {accounts.map((account) => (
-                        <div key={account.id} className="flex items-center gap-1.5 surface-secondary border border-themed rounded-full px-2.5 py-1 text-xs text-themed-muted">
+                        <div key={account.id} className="flex items-center gap-1.5 surface-secondary rounded-full px-2.5 py-1 text-xs text-themed-muted">
                           {account.platform === "instagram" ? (
-                            <Instagram className="w-3 h-3 text-blue-400" />
+                            <Instagram className="w-3 h-3 text-pink-500" />
                           ) : (
                             <TikTokIcon className="w-3 h-3" />
                           )}
@@ -938,14 +1110,14 @@ function CampaignDetailView() {
           <div className="flex gap-2">
             <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {["All", "Instagram", "TikTok"].map((p) => (
-                <button key={p} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${p === "All" ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                <button key={p} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${p === "All" ? "bg-[var(--surface)] text-themed shadow-sm" : "text-themed-dim hover:text-themed-muted"}`}>
                   {p}
                 </button>
               ))}
             </div>
             <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {["7d", "30d", "90d"].map((r) => (
-                <button key={r} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${r === "30d" ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                <button key={r} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${r === "30d" ? "bg-[var(--surface)] text-themed shadow-sm" : "text-themed-dim hover:text-themed-muted"}`}>
                   {r}
                 </button>
               ))}
@@ -1141,6 +1313,48 @@ function CreatePostView() {
   const demoCampaigns = DEMO_CAMPAIGNS;
   const demoAccounts = DEMO_CAMPAIGN_DETAIL.accounts;
 
+  // Static demo data for the Notion-style planner grid
+  const plannerCampaigns = [
+    { id: "c1", name: "Study Content", color: "#6366f1" },
+    { id: "c2", name: "Travel Vlogs", color: "#f59e0b" },
+  ];
+
+  const demoPlannerDays = [
+    {
+      date: "2026-04-05",
+      label: "Today, April 5",
+      slots: [
+        { campaignName: "Study Content", color: "#6366f1", post: { description: "5 study hacks that changed my GPA forever!", status: "PUBLISHED", time: "9:00 AM" } },
+        { campaignName: "Study Content", color: "#6366f1", post: { description: "How I stay focused for 4 hours straight 📚", status: "SCHEDULED", time: "2:00 PM" } },
+        { campaignName: "Study Content", color: "#6366f1", post: null },
+        { campaignName: "Travel Vlogs", color: "#f59e0b", post: { description: "Hidden spots in Tokyo you've never seen 🇯🇵", status: "PUBLISHED", time: "11:00 AM" } },
+        { campaignName: "Travel Vlogs", color: "#f59e0b", post: null },
+      ],
+    },
+    {
+      date: "2026-04-06",
+      label: "Tomorrow, April 6",
+      slots: [
+        { campaignName: "Study Content", color: "#6366f1", post: { description: "My exact morning routine before exams", status: "SCHEDULED", time: "8:00 AM" } },
+        { campaignName: "Study Content", color: "#6366f1", post: null },
+        { campaignName: "Study Content", color: "#6366f1", post: null },
+        { campaignName: "Travel Vlogs", color: "#f59e0b", post: { description: "Street food tour: Bangkok night market 🍜", status: "SCHEDULED", time: "6:00 PM" } },
+        { campaignName: "Travel Vlogs", color: "#f59e0b", post: null },
+      ],
+    },
+    {
+      date: "2026-04-07",
+      label: "Tuesday, April 7",
+      slots: [
+        { campaignName: "Study Content", color: "#6366f1", post: null },
+        { campaignName: "Study Content", color: "#6366f1", post: null },
+        { campaignName: "Study Content", color: "#6366f1", post: null },
+        { campaignName: "Travel Vlogs", color: "#f59e0b", post: null },
+        { campaignName: "Travel Vlogs", color: "#f59e0b", post: null },
+      ],
+    },
+  ];
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -1166,7 +1380,7 @@ function CreatePostView() {
           <div className="flex gap-2">
             <div className="flex gap-1 p-1 surface-secondary border border-themed rounded-xl">
               {["7d", "30d", "90d"].map((r) => (
-                <button key={r} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${r === "30d" ? "bg-black/10 dark:bg-white/10 text-themed" : "text-themed-dim hover:text-themed-muted"}`}>
+                <button key={r} className={`px-3 py-1 rounded-lg text-xs font-medium transition-all ${r === "30d" ? "bg-[var(--surface)] text-themed shadow-sm" : "text-themed-dim hover:text-themed-muted"}`}>
                   {r}
                 </button>
               ))}
@@ -1192,125 +1406,132 @@ function CreatePostView() {
         </div>
       </GlassCard>
 
-      {/* Post creation form - 3-column layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left column - Video upload */}
-        <div data-tutorial="post-video-upload">
-          <GlassCard className="p-6 h-full">
-            <h3 className="text-sm font-semibold text-themed mb-4 flex items-center gap-2">
-              <VideoIcon className="w-4 h-4 text-blue-500" />
-              Upload Video
-            </h3>
-            <div className="border-2 border-dashed border-black/10 dark:border-white/10 rounded-xl p-8 text-center hover:border-blue-500/30 transition-colors cursor-pointer">
-              <Upload className="h-10 w-10 text-themed-muted mx-auto mb-3" />
-              <p className="text-sm font-medium text-themed">Drag & drop your video here</p>
-              <p className="text-xs text-themed-muted mt-1">MP4, MOV, up to 500MB</p>
-              <button className="mt-4 text-sm text-blue-500 font-semibold hover:text-blue-400 transition-colors">
-                Browse Files
+      {/* Notion-style planner grid */}
+      <div data-tutorial="post-planner-grid" className="space-y-4">
+        {/* Planner header: legend + view toggles */}
+        <div className="flex items-center justify-between flex-wrap gap-4">
+          <div className="flex items-center gap-4 flex-wrap">
+            <div className="flex items-center gap-2 text-xs text-themed-dim">
+              <CalendarDays className="w-4 h-4" />
+              <span>Planning — 7 days</span>
+            </div>
+            {demoCampaigns.map((c) => (
+              <div key={c.id} className="flex items-center gap-1.5 text-xs text-themed-muted">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: c.color }}
+                />
+                <span>{c.name}</span>
+                <span className="text-themed-dim">(3/day)</span>
+              </div>
+            ))}
+          </div>
+          <div className="flex items-center gap-3">
+            {/* Mode toggle */}
+            <div
+              data-tutorial="planner-mode"
+              className="flex rounded-lg border border-themed overflow-hidden text-xs font-medium"
+            >
+              <button className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white">
+                <Calendar className="w-3 h-3" />
+                Planning
+              </button>
+              <button className="flex items-center gap-1.5 px-3 py-1.5 surface-secondary text-themed-muted">
+                <CalendarClock className="w-3 h-3" />
+                Schedule
               </button>
             </div>
-            <div className="mt-4 flex items-center gap-3 text-xs text-themed-dim">
-              <div className="flex-1 h-px bg-themed" />
-              <span>or</span>
-              <div className="flex-1 h-px bg-themed" />
+            {/* Week toggle */}
+            <div className="flex rounded-lg border border-themed overflow-hidden text-xs font-medium">
+              <button className="px-4 py-1.5 bg-black/5 dark:bg-white/5 text-themed-muted">Day</button>
+              <button className="px-4 py-1.5 bg-blue-600 text-white">Week</button>
             </div>
-            <button className="mt-3 w-full text-sm text-themed-muted border border-themed rounded-xl py-2.5 flex items-center justify-center gap-2 hover:border-blue-500/30 transition-colors">
-              <Sparkles className="w-4 h-4" />
-              Paste Google Drive link
-            </button>
-          </GlassCard>
+          </div>
         </div>
 
-        {/* Center column - Post details */}
-        <div data-tutorial="post-caption" className="space-y-4">
-          <GlassCard className="p-5">
-            <label className="text-sm font-semibold text-themed block mb-2 flex items-center gap-2">
-              Caption
-            </label>
-            <div className="surface-secondary border border-themed rounded-xl p-3 text-sm text-themed min-h-[100px]">
-              5 study hacks that changed my GPA forever! Which one are you trying first? 🔥
-            </div>
-            <div className="flex items-center justify-between mt-2">
-              <span className="text-xs text-themed-dim">72 / 2,200</span>
-            </div>
-          </GlassCard>
-
-          <GlassCard className="p-5">
-            <label className="text-sm font-semibold text-themed block mb-2 flex items-center gap-2">
-              <Hash className="w-4 h-4 text-blue-500" />
-              Hashtags
-            </label>
-            <div className="surface-secondary border border-themed rounded-xl p-3 text-sm text-themed-muted">
-              #study #college #productivity #studytips #gpa
-            </div>
-            <span className="text-xs text-themed-dim mt-2 block">5 / 5 hashtags</span>
-          </GlassCard>
-        </div>
-
-        {/* Right column - Schedule + Campaign */}
-        <div className="space-y-4">
-          {/* Campaign selector */}
-          <div data-tutorial="post-accounts">
-            <GlassCard className="p-5">
-              <label className="text-sm font-semibold text-themed block mb-3">Campaign</label>
-              <div className="surface-secondary border border-themed rounded-xl p-3 flex items-center justify-between cursor-pointer">
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: "#6366f1" }} />
-                  <span className="text-sm text-themed">Study Content</span>
-                </div>
-                <ChevronRight className="w-4 h-4 text-themed-dim rotate-90" />
-              </div>
-
-              <label className="text-sm font-semibold text-themed block mt-4 mb-3">Post To</label>
-              <div className="space-y-2">
-                {demoAccounts.map((acc) => (
-                  <div key={acc.id} className="flex items-center gap-3 p-2.5 rounded-xl bg-blue-500/10 border border-blue-500/20">
-                    <div className="h-5 w-5 rounded border-2 border-blue-500 bg-blue-500 flex items-center justify-center">
-                      <CheckCircle2 className="h-3 w-3 text-white" />
-                    </div>
-                    <div className="flex items-center gap-1.5 flex-1">
-                      {acc.platform === "instagram" ? (
-                        <Instagram className="w-3.5 h-3.5 text-blue-400" />
-                      ) : (
-                        <TikTokIcon className="w-3.5 h-3.5 text-themed-muted" />
-                      )}
-                      <span className="text-sm text-themed">@{acc.username}</span>
-                    </div>
-                    <span className="text-xs text-themed-muted capitalize">{acc.platform}</span>
-                  </div>
-                ))}
-              </div>
-            </GlassCard>
-          </div>
-
-          {/* Schedule */}
-          <div data-tutorial="post-schedule">
-            <GlassCard className="p-5">
-              <label className="text-sm font-semibold text-themed block mb-3">Schedule</label>
-              <div className="flex items-center gap-3 p-3 rounded-xl surface-secondary border border-themed">
-                <Clock className="h-4 w-4 text-blue-500" />
-                <span className="text-sm text-themed">April 5, 2026 at 2:00 PM</span>
-              </div>
-              <div className="flex flex-wrap gap-2 mt-3">
-                {["In 1 hour", "In 3 hours", "Tomorrow 9 AM", "Tomorrow 6 PM"].map((preset) => (
-                  <button key={preset} className="text-xs text-themed-muted border border-themed rounded-lg px-2.5 py-1.5 hover:border-blue-500/30 transition-colors">
-                    {preset}
-                  </button>
-                ))}
-              </div>
-            </GlassCard>
-          </div>
-
-          {/* Submit */}
-          <Button
-            data-tutorial="post-submit"
-            variant="primary"
-            className="w-full py-3 text-sm font-semibold"
+        {/* Day rows */}
+        {demoPlannerDays.map((day, dayIdx) => (
+          <motion.div
+            key={day.date}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: dayIdx * 0.04 }}
           >
-            <CalendarClock className="h-4 w-4 mr-2" />
-            Schedule Post
-          </Button>
-        </div>
+            {/* Day header */}
+            <div className="flex items-center gap-3 mb-3">
+              <h3 className="text-sm font-semibold text-themed-muted whitespace-nowrap">
+                <span className="text-themed">{day.label.split(",")[0]},</span>
+                <span className="text-blue-500 ml-1">{day.label.split(",").slice(1).join(",").trim()}</span>
+              </h3>
+              <div className="flex-1 h-px bg-black/10 dark:bg-white/10" />
+            </div>
+
+            {/* Block grid */}
+            <div
+              data-tutorial={dayIdx === 0 ? "post-video-upload" : undefined}
+              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2"
+            >
+              {day.slots.map((slot, slotIdx) =>
+                slot.post ? (
+                  <div
+                    key={`${day.date}-slot-${slotIdx}`}
+                    className="w-full p-3 rounded-xl border-2 text-left shadow-sm bg-white dark:bg-white/5"
+                    style={{ borderColor: slot.color }}
+                  >
+                    <div className="flex items-center gap-1.5 mb-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: slot.color }} />
+                      <span className="text-[10px] truncate max-w-[60px] font-medium" style={{ color: slot.color }}>
+                        {slot.campaignName}
+                      </span>
+                      <span
+                        className={cn(
+                          "ml-auto text-[10px] px-1.5 py-0.5 rounded-full font-medium",
+                          slot.post.status === "PUBLISHED"
+                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                            : "bg-blue-500/15 text-blue-600 dark:text-blue-400"
+                        )}
+                      >
+                        {slot.post.status === "PUBLISHED" ? "Published" : "Scheduled"}
+                      </span>
+                    </div>
+                    <p className="text-xs text-themed font-medium line-clamp-2 leading-relaxed">
+                      {slot.post.description}
+                    </p>
+                    <p className="text-[10px] text-themed-muted mt-1">{slot.post.time}</p>
+                  </div>
+                ) : (
+                  <div
+                    key={`${day.date}-empty-${slotIdx}`}
+                    data-tutorial={dayIdx === 0 && slotIdx === 0 ? "post-caption" : undefined}
+                    className="w-full p-3 rounded-xl border cursor-pointer transition-all text-left"
+                    style={{
+                      backgroundColor: `${slot.color}10`,
+                      borderColor: `${slot.color}25`,
+                    }}
+                  >
+                    <div className="flex items-center gap-1.5 mb-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: slot.color, opacity: 0.6 }} />
+                      <span className="text-[10px] truncate" style={{ color: slot.color, opacity: 0.7 }}>
+                        {slot.campaignName}
+                      </span>
+                    </div>
+                    <p className="text-xs text-themed-muted">Video {slotIdx + 1}</p>
+                    <p className="text-[10px] text-themed-dim mt-1 opacity-50">Not scheduled</p>
+                  </div>
+                )
+              )}
+
+              {/* Add post button */}
+              <div
+                data-tutorial={dayIdx === 0 ? "post-schedule" : undefined}
+                className="w-full h-[82px] rounded-xl border-2 border-dashed border-black/15 dark:border-white/15 flex flex-col items-center justify-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-5 h-5 text-themed-dim" />
+                <span className="text-[10px] text-themed-dim">Add post</span>
+              </div>
+            </div>
+          </motion.div>
+        ))}
       </div>
     </div>
   );
@@ -1467,6 +1688,205 @@ function FinancesView() {
   );
 }
 
+function EngagementView() {
+  const demoSessions = [
+    { id: "s1", platform: "INSTAGRAM" as const, username: "studywithjess", type: "pre-post", status: "COMPLETED", duration: 342000, actions: { watched: 24, liked: 8, commented: 3, followed: 1, reshared: 0, copied: 0 }, date: "2026-04-03T13:45:00Z", recording: true },
+    { id: "s2", platform: "TIKTOK" as const, username: "studyjess", type: "pre-post", status: "COMPLETED", duration: 285000, actions: { watched: 31, liked: 12, commented: 5, followed: 2, reshared: 1, copied: 0 }, date: "2026-04-03T13:50:00Z", recording: true },
+    { id: "s3", platform: "INSTAGRAM" as const, username: "studywithjess", type: "post-post", status: "COMPLETED", duration: 198000, actions: { watched: 15, liked: 6, commented: 2, followed: 0, reshared: 0, copied: 1 }, date: "2026-04-02T15:30:00Z", recording: false },
+    { id: "s4", platform: "TIKTOK" as const, username: "studyjess", type: "manual", status: "RUNNING", duration: 120000, actions: { watched: 8, liked: 3, commented: 1, followed: 0, reshared: 0, copied: 0 }, date: "2026-04-04T09:00:00Z", recording: false },
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-themed">Engagement</h1>
+          <p className="mt-1 text-sm text-themed-muted">Warmup bot session history and analytics</p>
+        </div>
+        <Button variant="primary">
+          <Play className="w-4 h-4 mr-2" />
+          Start Warmup
+        </Button>
+      </div>
+
+      {/* Explainer */}
+      <div data-tutorial="engagement-explainer">
+        <GlassCard className="p-6">
+          <div className="flex items-start gap-4">
+            <div className="p-3 rounded-xl bg-blue-600/10 border border-blue-600/20 shrink-0">
+              <Zap className="w-6 h-6 text-blue-600" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-themed mb-2">How Engagement Warmup Works</h2>
+              <p className="text-sm text-themed-muted leading-relaxed mb-4">
+                RippleUGC&apos;s warmup bot automatically engages with content on Instagram and TikTok before and after your posts go live.
+                This mimics natural user behavior and signals to the algorithm that your account is active — boosting your reach and engagement rates.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {[
+                  { icon: Clock, title: "Pre-Post Warmup", desc: "30 min before your post, the bot watches, likes, and comments on trending content" },
+                  { icon: Activity, title: "Post-Post Boost", desc: "After posting, the bot continues engaging to keep your account active in the algorithm" },
+                  { icon: Monitor, title: "Session Recording", desc: "Every session is recorded so you can review exactly what actions were taken" },
+                ].map((item) => (
+                  <div key={item.title} className="surface-secondary rounded-xl p-3">
+                    <item.icon className="w-4 h-4 text-blue-500 mb-2" />
+                    <p className="text-xs font-semibold text-themed mb-1">{item.title}</p>
+                    <p className="text-xs text-themed-dim leading-relaxed">{item.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </GlassCard>
+      </div>
+
+      {/* Stats strip */}
+      <div data-tutorial="engagement-stats" className="surface-card p-0 overflow-hidden">
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
+          {[
+            { label: "Total Sessions", value: "48", icon: Zap, color: "text-blue-500" },
+            { label: "Videos Watched", value: "1,247", icon: Eye, color: "text-cyan-500" },
+            { label: "Avg Duration", value: "5m 42s", icon: Clock, color: "text-violet-500" },
+            { label: "This Week", value: "12", icon: Calendar, color: "text-emerald-400" },
+          ].map((stat, i) => {
+            const Icon = stat.icon;
+            return (
+              <motion.div
+                key={stat.label}
+                className="flex items-center gap-3 p-4"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: i * 0.04 }}
+              >
+                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
+                <div className="min-w-0">
+                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
+                  <p className="text-lg font-semibold text-themed tabular-nums">{stat.value}</p>
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Session History Table */}
+      <div data-tutorial="engagement-sessions">
+        <GlassCard className="overflow-hidden">
+          <div className="px-6 py-4 border-b border-themed">
+            <h2 className="text-lg font-semibold text-themed">Session History</h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-themed">
+                  <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Date / Time</th>
+                  <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Platform</th>
+                  <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Type</th>
+                  <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Duration</th>
+                  <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Actions</th>
+                  <th className="text-center px-4 py-3 text-xs text-themed-dim font-medium">Recording</th>
+                  <th className="text-center px-4 py-3 text-xs text-themed-dim font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {demoSessions.map((s, i) => (
+                  <motion.tr
+                    key={s.id}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ delay: i * 0.03 }}
+                    className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
+                  >
+                    <td className="px-4 py-3 text-themed-muted whitespace-nowrap">
+                      <div className="flex flex-col">
+                        <span>{new Date(s.date).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>
+                        <span className="text-xs text-themed-dim">{new Date(s.date).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        {s.platform === "INSTAGRAM" ? (
+                          <Instagram className="w-4 h-4 text-[var(--color-instagram)]" />
+                        ) : (
+                          <TikTokIcon className="w-4 h-4 text-themed" />
+                        )}
+                        <span className="text-themed text-xs">@{s.username}</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className="text-xs px-2 py-1 rounded-md surface-secondary text-themed-muted">
+                        {s.type === "pre-post" ? "Pre-post" : s.type === "post-post" ? "Post-post" : "Manual"}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right text-themed tabular-nums">
+                      {Math.floor(s.duration / 60000)}m {Math.floor((s.duration % 60000) / 1000)}s
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {s.actions.watched > 0 && (
+                          <span className="inline-flex items-center gap-1 text-xs text-themed-muted surface-secondary rounded-md px-1.5 py-0.5">
+                            <Eye className="w-3 h-3" />{s.actions.watched}
+                          </span>
+                        )}
+                        {s.actions.liked > 0 && (
+                          <span className="inline-flex items-center gap-1 text-xs text-themed-muted surface-secondary rounded-md px-1.5 py-0.5">
+                            <Heart className="w-3 h-3" />{s.actions.liked}
+                          </span>
+                        )}
+                        {s.actions.commented > 0 && (
+                          <span className="inline-flex items-center gap-1 text-xs text-themed-muted surface-secondary rounded-md px-1.5 py-0.5">
+                            <MessageCircle className="w-3 h-3" />{s.actions.commented}
+                          </span>
+                        )}
+                        {s.actions.followed > 0 && (
+                          <span className="inline-flex items-center gap-1 text-xs text-themed-muted surface-secondary rounded-md px-1.5 py-0.5">
+                            <UserPlus className="w-3 h-3" />{s.actions.followed}
+                          </span>
+                        )}
+                        {s.actions.reshared > 0 && (
+                          <span className="inline-flex items-center gap-1 text-xs text-themed-muted surface-secondary rounded-md px-1.5 py-0.5">
+                            <Share2 className="w-3 h-3" />{s.actions.reshared}
+                          </span>
+                        )}
+                        {s.actions.copied > 0 && (
+                          <span className="inline-flex items-center gap-1 text-xs text-themed-muted surface-secondary rounded-md px-1.5 py-0.5">
+                            <Link2 className="w-3 h-3" />{s.actions.copied}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-center">
+                      {s.recording ? (
+                        <span className="inline-flex items-center gap-1 text-xs text-blue-400">
+                          <Play className="w-3 h-3" /> Watch
+                        </span>
+                      ) : (
+                        <span className="text-xs text-themed-dim">&mdash;</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-center">
+                      <span className={cn(
+                        "text-xs font-semibold px-2.5 py-1 rounded-full",
+                        s.status === "COMPLETED" && "bg-emerald-500/20 text-emerald-500",
+                        s.status === "RUNNING" && "bg-blue-500/20 text-blue-500",
+                        s.status === "FAILED" && "bg-red-500/20 text-red-500",
+                      )}>
+                        {s.status === "RUNNING" && <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse mr-1.5" />}
+                        {s.status.charAt(0) + s.status.slice(1).toLowerCase()}
+                      </span>
+                    </td>
+                  </motion.tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </GlassCard>
+      </div>
+    </div>
+  );
+}
+
 // ─── Phase content renderer ───────────────────────────────────────────────
 
 function PhaseContent({ phase }: { phase: DemoPhase }) {
@@ -1481,6 +1901,8 @@ function PhaseContent({ phase }: { phase: DemoPhase }) {
       return <CreatePostView />;
     case "finances":
       return <FinancesView />;
+    case "engagement":
+      return <EngagementView />;
     default:
       return null;
   }

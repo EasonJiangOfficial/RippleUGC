@@ -506,8 +506,8 @@ export default function CampaignsPage() {
                   <stop offset="95%" stopColor="#E1306C" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="ttGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#00f2ea" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#00f2ea" stopOpacity={0} />
+                  <stop offset="5%" stopColor="#6366f1" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
@@ -540,11 +540,11 @@ export default function CampaignsPage() {
                 <Area
                   type="monotone"
                   dataKey="tiktok"
-                  stroke="#00f2ea"
+                  stroke="#6366f1"
                   strokeWidth={2}
                   fill="url(#ttGrad)"
                   dot={false}
-                  activeDot={{ r: 4, fill: "#00f2ea" }}
+                  activeDot={{ r: 4, fill: "#6366f1" }}
                 />
               )}
               {chartPlatform === "ALL" && (

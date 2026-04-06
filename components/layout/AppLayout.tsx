@@ -145,7 +145,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
             <Sidebar />
           </div>
           <main className="flex-1 overflow-y-auto relative z-10">
-            <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
+            <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20 py-6 lg:py-8 2xl:py-10">
               {children}
             </div>
           </main>

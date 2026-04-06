@@ -41,7 +41,7 @@ The app uses a **surface hierarchy** instead of glass-everywhere:
 |---|---|---|
 | --color-instagram | #E1306C | Instagram icons, chart lines, badges |
 | --color-tiktok | #010101 (light) / #ffffff (dark) | TikTok icons, text |
-| --color-tiktok-accent | #00f2ea | TikTok chart lines, progress bars |
+| --color-tiktok-accent | #6366f1 (indigo) | TikTok chart lines, progress bars |
 
 ### Accent Colors (Tailwind)
 | Use | Color |

@@ -13,6 +13,9 @@ import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
 import { getSiteSettings } from "@/lib/site-settings";
 import { matchQueue } from "@/lib/queue";
+import { matchByCaption } from "@/lib/matching/caption-match";
+import { generateHashes } from "@/lib/matching/hash";
+import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 
@@ -180,6 +183,7 @@ export async function GET(_req: NextRequest) {
       _sum: { viewCount: true },
     }),
 
+    // Revenue: campaigns with payment config + their connected account IDs
     prisma.campaign.findMany({
       where: {
         userId: userId!,
@@ -190,30 +194,108 @@ export async function GET(_req: NextRequest) {
         name: true,
         paymentPerVideo: true,
         viewBonuses: true,
-        _count: {
-          select: {
-            scheduledPosts: { where: { status: "PUBLISHED" } },
-          },
-        },
+        viewBonusMode: true,
+        connectedAccounts: { select: { id: true } },
       },
     }),
   ]);
 
   // Calculate refresh limits
   const siteSettings = await getSiteSettings();
-  const plan = (user?.plan ?? "FREE") as "FREE" | "PRO";
-  const maxRefreshes = plan === "PRO" ? siteSettings.maxProRefreshes : siteSettings.maxFreeRefreshes;
+  const plan = (user?.plan ?? "FREE") as string;
+  const maxRefreshes = (plan === "PRO" || plan === "ADMIN") ? siteSettings.maxProRefreshes : siteSettings.maxFreeRefreshes;
   const isToday =
     user?.dashboardRefreshDate &&
     dayjs.utc(user.dashboardRefreshDate).isSame(dayjs.utc(), "day");
   const refreshCount = isToday ? (user?.dashboardRefreshCount ?? 0) : 0;
 
-  // Calculate total earnings
-  let totalEarnings = 0;
+  // Calculate total earnings using PlatformPost (same as finances page)
+  // Build accountId → campaign payment config map
+  const accountToCampaign = new Map<string, {
+    paymentPerVideo: number;
+    viewBonuses: { views: number; bonus: number }[];
+    viewBonusMode: string;
+  }>();
   for (const campaign of revenueData) {
-    const publishedCount = campaign._count.scheduledPosts;
-    const basePay = campaign.paymentPerVideo ?? 0;
-    totalEarnings += publishedCount * basePay;
+    const bonuses = (campaign.viewBonuses as { views: number; bonus: number }[] | null) ?? [];
+    for (const acc of campaign.connectedAccounts) {
+      accountToCampaign.set(acc.id, {
+        paymentPerVideo: campaign.paymentPerVideo ?? 0,
+        viewBonuses: bonuses,
+        viewBonusMode: (campaign.viewBonusMode as string) ?? "REPLACE",
+      });
+    }
+  }
+
+  let totalEarnings = 0;
+  const earningsAccountIds = [...accountToCampaign.keys()];
+  if (earningsAccountIds.length > 0) {
+    // Query actual synced PlatformPosts (real posted videos with real view counts)
+    const platformPosts = await prisma.platformPost.findMany({
+      where: {
+        connectedAccountId: { in: earningsAccountIds },
+        mediaType: { in: ["VIDEO", "REELS", "REEL"] },
+        excludeFromEarnings: false,
+      },
+      select: {
+        viewCount: true,
+        connectedAccountId: true,
+        unifiedVideoLink: { select: { unifiedVideoId: true } },
+      },
+    });
+
+    // Group by unified video (deduplicate cross-platform), or standalone
+    const groupedByUnified = new Map<string, number[]>();
+    const standalone: { viewCount: number; accountId: string }[] = [];
+
+    for (const post of platformPosts) {
+      const uvId = post.unifiedVideoLink?.unifiedVideoId;
+      if (uvId) {
+        const views = groupedByUnified.get(uvId) ?? [];
+        views.push(post.viewCount);
+        groupedByUnified.set(uvId, views);
+      } else {
+        standalone.push({ viewCount: post.viewCount, accountId: post.connectedAccountId });
+      }
+    }
+
+    // Calculate earnings for grouped videos (use first account's campaign)
+    for (const [, views] of groupedByUnified) {
+      // Use the first matching account's campaign config
+      const firstPost = platformPosts.find((p) => p.unifiedVideoLink?.unifiedVideoId);
+      if (!firstPost) continue;
+      const config = accountToCampaign.get(firstPost.connectedAccountId);
+      if (!config) continue;
+
+      const bestViews = Math.max(0, ...views);
+      let bonus = 0;
+      if (bestViews > 0 && config.viewBonuses.length > 0) {
+        const sorted = [...config.viewBonuses].sort((a, b) => a.views - b.views);
+        for (const tier of sorted) {
+          if (bestViews >= tier.views) bonus = tier.bonus;
+        }
+      }
+      totalEarnings += bonus > 0
+        ? (config.viewBonusMode === "ADD" ? config.paymentPerVideo + bonus : Math.max(config.paymentPerVideo, bonus))
+        : config.paymentPerVideo;
+    }
+
+    // Calculate earnings for standalone videos
+    for (const post of standalone) {
+      const config = accountToCampaign.get(post.accountId);
+      if (!config) continue;
+
+      let bonus = 0;
+      if (post.viewCount > 0 && config.viewBonuses.length > 0) {
+        const sorted = [...config.viewBonuses].sort((a, b) => a.views - b.views);
+        for (const tier of sorted) {
+          if (post.viewCount >= tier.views) bonus = tier.bonus;
+        }
+      }
+      totalEarnings += bonus > 0
+        ? (config.viewBonusMode === "ADD" ? config.paymentPerVideo + bonus : Math.max(config.paymentPerVideo, bonus))
+        : config.paymentPerVideo;
+    }
   }
 
   // Views by platform
@@ -241,7 +323,8 @@ export async function GET(_req: NextRequest) {
     tiktokViews: viewsMap["TIKTOK"] ?? 0,
     refreshCount,
     maxRefreshes,
-    canRefresh: refreshCount < maxRefreshes,
+    canRefresh: plan === "ADMIN" || refreshCount < maxRefreshes,
+    plan,
     recentPosts,
     campaigns,
   });
@@ -272,14 +355,14 @@ export async function POST(_req: NextRequest) {
   }
 
   const settings = await getSiteSettings();
-  const plan = user.plan as "FREE" | "PRO";
-  const maxRefreshes = plan === "PRO" ? settings.maxProRefreshes : settings.maxFreeRefreshes;
+  const plan = user.plan as string;
+  const maxRefreshes = (plan === "PRO" || plan === "ADMIN") ? settings.maxProRefreshes : settings.maxFreeRefreshes;
   const isToday =
     user.dashboardRefreshDate &&
     dayjs.utc(user.dashboardRefreshDate).isSame(dayjs.utc(), "day");
   const currentCount = isToday ? user.dashboardRefreshCount : 0;
 
-  if (currentCount >= maxRefreshes) {
+  if (plan !== "ADMIN" && currentCount >= maxRefreshes) {
     return NextResponse.json(
       {
         error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
@@ -322,12 +405,25 @@ export async function POST(_req: NextRequest) {
     }
   }
 
-  // Trigger thumbnail matching to group cross-platform videos
-  await matchQueue.add(
-    "match-videos",
-    { userId: userId!, force: false },
-    { jobId: `match-${userId}-${Date.now()}` }
-  );
+  // Run cross-platform video matching:
+  // 1. Generate thumbnail hashes for any un-hashed videos
+  // 2. Unified match: within 20min AND (caption match OR thumbnail hash match)
+  // 3. Link posts that were scheduled through the platform
+  try {
+    await generateHashes(userId!);
+  } catch (err) {
+    console.error("[Dashboard Refresh] Hash generation failed (will match by caption only):", err);
+  }
+  try {
+    await matchByCaption(userId!);
+  } catch (err) {
+    console.error("[Dashboard Refresh] Unified matching failed:", err);
+  }
+  try {
+    await linkFromScheduledPosts(userId!);
+  } catch (err) {
+    console.error("[Dashboard Refresh] Scheduled post linking failed:", err);
+  }
 
   return NextResponse.json({
     updated: totalSynced,

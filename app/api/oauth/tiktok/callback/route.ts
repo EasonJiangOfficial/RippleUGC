@@ -9,6 +9,7 @@ import { prisma } from "@/lib/prisma";
 import dayjs from "dayjs";
 import { encrypt } from "@/lib/encrypt";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
+import { matchQueue } from "@/lib/queue";
 import { requireDefined } from "@/lib/guards";
 
 const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
@@ -121,9 +122,17 @@ export async function GET(req: NextRequest) {
       where: { userId: userId!, platform: "TIKTOK", platformUserId: open_id },
     });
     if (savedAccount) {
-      syncTikTokPosts(savedAccount.id, access_token).catch((err) =>
-        console.error("[tiktok/callback] Initial sync failed:", err)
-      );
+      syncTikTokPosts(savedAccount.id, access_token)
+        .then(() => {
+          return matchQueue.add(
+            "match-after-oauth",
+            { userId: userId! },
+            { jobId: `match-oauth-${userId}-${Date.now()}` }
+          );
+        })
+        .catch((err) =>
+          console.error("[tiktok/callback] Initial sync or match trigger failed:", err)
+        );
     }
 
     const redirect = campaignId

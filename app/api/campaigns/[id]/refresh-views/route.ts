@@ -18,6 +18,9 @@ import { getSiteSettings } from "@/lib/site-settings";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
 import { matchQueue } from "@/lib/queue";
+import { matchByCaption } from "@/lib/matching/caption-match";
+import { generateHashes } from "@/lib/matching/hash";
+import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import dayjs from "dayjs";
 
 type Params = { params: Promise<{ id: string }> };
@@ -28,9 +31,9 @@ async function getRefreshStatus(user: {
   dashboardRefreshDate: Date | null;
 }) {
   const settings = await getSiteSettings();
-  const plan = (user.plan ?? "FREE") as "FREE" | "PRO";
+  const plan = (user.plan ?? "FREE") as string;
   const maxRefreshes =
-    plan === "PRO" ? settings.maxProRefreshes : settings.maxFreeRefreshes;
+    (plan === "PRO" || plan === "ADMIN") ? settings.maxProRefreshes : settings.maxFreeRefreshes;
   const isToday =
     user.dashboardRefreshDate &&
     dayjs(user.dashboardRefreshDate).format("YYYY-MM-DD") ===
@@ -74,7 +77,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
 
   const { maxRefreshes, usedToday, isToday } = await getRefreshStatus(user);
 
-  if (usedToday >= maxRefreshes) {
+  if (user.plan !== "ADMIN" && usedToday >= maxRefreshes) {
     return NextResponse.json(
       {
         error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
@@ -134,12 +137,22 @@ export async function POST(_req: NextRequest, { params }: Params) {
     }
   }
 
-  // Trigger thumbnail matching to group cross-platform videos
-  await matchQueue.add(
-    "match-videos",
-    { userId: userId!, force: false },
-    { jobId: `match-${userId}-${Date.now()}` }
-  );
+  // Run cross-platform video matching
+  try {
+    await generateHashes(userId!);
+  } catch (err) {
+    console.error("[Campaign Refresh] Hash generation failed (will match by caption only):", err);
+  }
+  try {
+    await matchByCaption(userId!);
+  } catch (err) {
+    console.error("[Campaign Refresh] Unified matching failed:", err);
+  }
+  try {
+    await linkFromScheduledPosts(userId!);
+  } catch (err) {
+    console.error("[Campaign Refresh] Scheduled post linking failed:", err);
+  }
 
   // Increment the shared user-level refresh counter
   await prisma.user.update({

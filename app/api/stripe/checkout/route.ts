@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
   // Already on Pro
-  if (user.plan === "PRO") {
+  if (user.plan === "PRO" || user.plan === "ADMIN") {
     return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
   }
 

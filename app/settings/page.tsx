@@ -410,17 +410,19 @@ export default function SettingsPage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Badge
-              variant={profile?.plan === "PRO" ? "success" : "default"}
+              variant={profile?.plan === "PRO" || profile?.plan === "ADMIN" ? "success" : "default"}
             >
               {profile?.plan ?? "FREE"}
             </Badge>
             <span className="text-sm text-themed-muted">
-              {profile?.plan === "PRO"
+              {profile?.plan === "ADMIN"
+                ? "Admin — unlimited access to all features."
+                : profile?.plan === "PRO"
                 ? "You have full access to all features."
                 : "Upgrade to PRO for unlimited features."}
             </span>
           </div>
-          {profile?.plan === "PRO" ? (
+          {profile?.plan === "PRO" || profile?.plan === "ADMIN" ? (
             <Button
               variant="secondary"
               size="sm"

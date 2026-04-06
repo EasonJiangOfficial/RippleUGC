@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import dayjs from "dayjs";
 import { encrypt } from "@/lib/encrypt";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
+import { matchQueue } from "@/lib/queue";
 import { requireDefined } from "@/lib/guards";
 
 const IG_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
@@ -163,9 +164,18 @@ export async function GET(req: NextRequest) {
       where: { userId: userId!, platform: "INSTAGRAM", platformUserId: graphApiUserId },
     });
     if (savedAccount) {
-      syncInstagramPosts(savedAccount.id, graphApiUserId, longToken).catch((err) =>
-        console.error("[instagram/callback] Initial sync failed:", err)
-      );
+      syncInstagramPosts(savedAccount.id, graphApiUserId, longToken)
+        .then(() => {
+          // Trigger thumbnail matching after sync to deduplicate cross-platform videos
+          return matchQueue.add(
+            "match-after-oauth",
+            { userId: userId! },
+            { jobId: `match-oauth-${userId}-${Date.now()}` }
+          );
+        })
+        .catch((err) =>
+          console.error("[instagram/callback] Initial sync or match trigger failed:", err)
+        );
     }
 
     const redirect = campaignId
