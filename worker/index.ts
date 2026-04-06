@@ -583,32 +583,6 @@ function getNextScheduleTime(
   return new Date(lastScheduledAt.getTime() + 30 * 60 * 1000);
 }
 
-// ─── Scrape worker — runs on Railway to avoid Vercel IP blocks ──────────────
-
-import type { ScrapeJobData } from "@/lib/queue";
-
-const scrapeWorker = new Worker<ScrapeJobData>(
-  "scrape-creator",
-  async (job: Job<ScrapeJobData>) => {
-    const { creatorId } = job.data;
-    console.log(`[scrape] Processing creator ${creatorId}`);
-
-    const { refreshPublicCreator } = await import("@/lib/scrape/refresh-public-creator");
-    const result = await refreshPublicCreator(creatorId);
-
-    if (result.error) {
-      console.error(`[scrape] Failed for @${result.username}: ${result.error}`);
-    } else {
-      console.log(`[scrape] ${result.platform} @${result.username}: ${result.videosFound} videos`);
-    }
-  },
-  { connection: getRedisConnection(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
-);
-
-scrapeWorker.on("failed", (job, err) => {
-  console.error(`[scrape] Job ${job?.id} failed:`, err.message);
-});
-
 // ─── Drive watch worker ─────────────────────────────────────────────────────
 
 const driveWatchWorker = new Worker(
