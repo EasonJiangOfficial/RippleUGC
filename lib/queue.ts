@@ -84,6 +84,22 @@ export interface WarmupJobData {
   recordVideo?: boolean;
 }
 
+// ─── Scrape queue (runs on Railway worker to avoid Vercel IP blocks) ────────
+
+export const scrapeQueue = new Queue("scrape-creator", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 2,
+    backoff: { type: "fixed", delay: 5000 },
+    removeOnComplete: { count: 200 },
+    removeOnFail: { count: 200 },
+  },
+});
+
+export interface ScrapeJobData {
+  creatorId: string;
+}
+
 // ─── Drive watch queue ──────────────────────────────────────────────────────
 
 export const driveWatchQueue = new Queue("drive-watch", {

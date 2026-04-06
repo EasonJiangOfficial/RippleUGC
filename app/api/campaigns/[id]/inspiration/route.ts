@@ -147,21 +147,12 @@ export async function POST(req: NextRequest, { params }: Params) {
       });
     }
 
-    const scrapeResult = await refreshPublicCreator(creator.id);
-
-    if (scrapeResult.error) {
-      // Scrape failed — roll back the creator record only if we just created it
-      if (isNewCreator) {
-        await prisma.publicCreator.delete({ where: { id: creator.id } });
-      }
-      console.error(
-        `[Inspiration POST] Scrape failed for ${platform} @${username}: ${scrapeResult.error}`
-      );
-      return NextResponse.json(
-        { error: `Scrape failed: ${scrapeResult.error}` },
-        { status: 422 }
-      );
-    }
+    // Queue scrape to Railway worker (Vercel IPs get rate-limited by Instagram)
+    const { scrapeQueue } = await import("@/lib/queue");
+    await scrapeQueue.add(`scrape-${creator.id}`, { creatorId: creator.id }, {
+      jobId: `scrape-${creator.id}-${Date.now()}`,
+    });
+    console.log(`[Inspiration POST] Queued scrape for ${platform} @${username} on Railway worker`);
   }
 
   const source = await prisma.inspirationSource.create({
