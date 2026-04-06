@@ -101,6 +101,7 @@ interface Campaign {
   description: string | null;
   createdAt: string;
   paymentPerVideo: number | null;
+  basePayMinViews: number;
   viewBonuses: ViewBonusTier[] | null;
   viewBonusMode: string;
   defaultHashtags: string | null;
@@ -183,16 +184,18 @@ function buildPlaceholderData() {
 }
 
 /** Returns the applicable pay for a video — uses the highest single-platform view count for tier matching */
-function calcPay(perPlatformViews: number[], basePayPerVideo: number, tiers: ViewBonusTier[], bonusMode: string = "REPLACE"): { pay: number; tier: ViewBonusTier | null } {
+function calcPay(perPlatformViews: number[], basePayPerVideo: number, tiers: ViewBonusTier[], bonusMode: string = "REPLACE", basePayMinViews: number = 0): { pay: number; tier: ViewBonusTier | null } {
   const bestViews = Math.max(0, ...perPlatformViews);
+  // Base pay requires minimum views (0 = no minimum)
+  const basePay = basePayMinViews > 0 && bestViews < basePayMinViews ? 0 : basePayPerVideo;
   const sorted = [...tiers].sort((a, b) => a.views - b.views);
   let matchedTier: ViewBonusTier | null = null;
   for (const tier of sorted) {
     if (bestViews >= tier.views) { matchedTier = tier; }
   }
   const pay = matchedTier
-    ? (bonusMode === "ADD" ? basePayPerVideo + matchedTier.bonus : Math.max(basePayPerVideo, matchedTier.bonus))
-    : basePayPerVideo;
+    ? (bonusMode === "ADD" ? basePay + matchedTier.bonus : Math.max(basePay, matchedTier.bonus))
+    : basePay;
   return { pay, tier: matchedTier };
 }
 
@@ -332,6 +335,7 @@ export default function CampaignDetailPage() {
   // Revenue editing
   const [editingRevenue, setEditingRevenue] = useState(false);
   const [draftPayment, setDraftPayment] = useState("");
+  const [draftMinViews, setDraftMinViews] = useState("");
   const [draftTiers, setDraftTiers] = useState<ViewBonusTier[]>([]);
   const [draftBonusMode, setDraftBonusMode] = useState("REPLACE");
   const [savingRevenue, setSavingRevenue] = useState(false);
@@ -375,6 +379,7 @@ export default function CampaignDetailPage() {
         const data = await campaignRes.json();
         setCampaign(data);
         setDraftPayment(String(data.paymentPerVideo ?? ""));
+        setDraftMinViews(String(data.basePayMinViews || ""));
         setDraftTiers(data.viewBonuses ?? []);
         setDraftBonusMode(data.viewBonusMode ?? "REPLACE");
         setDraftHashtags(data.defaultHashtags ?? "");
@@ -558,8 +563,10 @@ export default function CampaignDetailPage() {
     setSavingRevenue(true);
     try {
       const payment = parseFloat(draftPayment);
+      const minViews = parseInt(draftMinViews, 10);
       const body: Record<string, any> = {
         paymentPerVideo: isNaN(payment) ? null : payment,
+        basePayMinViews: isNaN(minViews) ? 0 : minViews,
         viewBonuses: draftTiers.filter((t) => t.views > 0 || t.bonus > 0),
         viewBonusMode: draftBonusMode,
       };
@@ -570,7 +577,7 @@ export default function CampaignDetailPage() {
       });
       if (res.ok) {
         const updated = await res.json();
-        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, viewBonuses: updated.viewBonuses, viewBonusMode: updated.viewBonusMode } : prev);
+        setCampaign((prev) => prev ? { ...prev, paymentPerVideo: updated.paymentPerVideo, basePayMinViews: updated.basePayMinViews, viewBonuses: updated.viewBonuses, viewBonusMode: updated.viewBonusMode } : prev);
         setEditingRevenue(false);
         toast.success("Revenue settings saved");
       } else {
@@ -626,7 +633,7 @@ export default function CampaignDetailPage() {
     return campaignVideos.map((video) => {
       const igViews = video.posts.filter((p) => p.platform === "INSTAGRAM").reduce((s, p) => s + p.viewCount, 0);
       const ttViews = video.posts.filter((p) => p.platform === "TIKTOK").reduce((s, p) => s + p.viewCount, 0);
-      const { pay, tier } = calcPay([igViews, ttViews], payPerVideo, bonusTiers, bonusMode);
+      const { pay, tier } = calcPay([igViews, ttViews], payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews ?? 0);
       return { video, igViews, ttViews, totalViews: video.totalViews, pay, total: pay, tier };
     });
   }, [campaignVideos, payPerVideo, bonusTiers, bonusMode]);
@@ -975,7 +982,7 @@ export default function CampaignDetailPage() {
             </button>
           ) : (
             <div className="flex gap-2">
-              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftTiers(campaign.viewBonuses ?? []); setDraftBonusMode(campaign.viewBonusMode ?? "REPLACE"); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
+              <button onClick={() => { setEditingRevenue(false); setDraftPayment(String(campaign.paymentPerVideo ?? "")); setDraftMinViews(String(campaign.basePayMinViews || "")); setDraftTiers(campaign.viewBonuses ?? []); setDraftBonusMode(campaign.viewBonusMode ?? "REPLACE"); }} className="text-xs text-themed-dim hover:text-themed-muted border border-themed rounded-lg px-3 py-1.5 transition-colors">
                 Cancel
               </button>
               <button onClick={handleSaveRevenue} disabled={savingRevenue} className="flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50">
@@ -1006,6 +1013,27 @@ export default function CampaignDetailPage() {
                 </div>
               ) : (
                 <p className="text-2xl font-bold text-themed">${fmt(payPerVideo)}</p>
+              )}
+            </div>
+
+            <div>
+              <label className="text-xs text-themed-dim mb-1.5 block">Minimum views for base pay</label>
+              {editingRevenue ? (
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="0 (no minimum)"
+                  value={draftMinViews}
+                  onChange={(e) => setDraftMinViews(e.target.value)}
+                  className="w-full bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 focus:ring-1 focus:ring-black/30 dark:focus:ring-white/30 rounded-xl px-4 py-2.5 text-themed text-sm focus:outline-none transition-all"
+                />
+              ) : (
+                <p className="text-sm text-themed-muted">
+                  {(campaign?.basePayMinViews ?? 0) > 0
+                    ? `${fmtViews(campaign!.basePayMinViews)} views required`
+                    : "No minimum"}
+                </p>
               )}
             </div>
 

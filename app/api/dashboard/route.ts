@@ -193,6 +193,7 @@ export async function GET(_req: NextRequest) {
         id: true,
         name: true,
         paymentPerVideo: true,
+        basePayMinViews: true,
         viewBonuses: true,
         viewBonusMode: true,
         connectedAccounts: { select: { id: true } },
@@ -213,6 +214,7 @@ export async function GET(_req: NextRequest) {
   // Build accountId → campaign payment config map
   const accountToCampaign = new Map<string, {
     paymentPerVideo: number;
+    basePayMinViews: number;
     viewBonuses: { views: number; bonus: number }[];
     viewBonusMode: string;
   }>();
@@ -221,6 +223,7 @@ export async function GET(_req: NextRequest) {
     for (const acc of campaign.connectedAccounts) {
       accountToCampaign.set(acc.id, {
         paymentPerVideo: campaign.paymentPerVideo ?? 0,
+        basePayMinViews: campaign.basePayMinViews,
         viewBonuses: bonuses,
         viewBonusMode: (campaign.viewBonusMode as string) ?? "REPLACE",
       });
@@ -268,6 +271,7 @@ export async function GET(_req: NextRequest) {
       if (!config) continue;
 
       const bestViews = Math.max(0, ...views);
+      const basePay = config.basePayMinViews > 0 && bestViews < config.basePayMinViews ? 0 : config.paymentPerVideo;
       let bonus = 0;
       if (bestViews > 0 && config.viewBonuses.length > 0) {
         const sorted = [...config.viewBonuses].sort((a, b) => a.views - b.views);
@@ -276,8 +280,8 @@ export async function GET(_req: NextRequest) {
         }
       }
       totalEarnings += bonus > 0
-        ? (config.viewBonusMode === "ADD" ? config.paymentPerVideo + bonus : Math.max(config.paymentPerVideo, bonus))
-        : config.paymentPerVideo;
+        ? (config.viewBonusMode === "ADD" ? basePay + bonus : Math.max(basePay, bonus))
+        : basePay;
     }
 
     // Calculate earnings for standalone videos
@@ -285,6 +289,7 @@ export async function GET(_req: NextRequest) {
       const config = accountToCampaign.get(post.accountId);
       if (!config) continue;
 
+      const basePay = config.basePayMinViews > 0 && post.viewCount < config.basePayMinViews ? 0 : config.paymentPerVideo;
       let bonus = 0;
       if (post.viewCount > 0 && config.viewBonuses.length > 0) {
         const sorted = [...config.viewBonuses].sort((a, b) => a.views - b.views);
@@ -293,8 +298,8 @@ export async function GET(_req: NextRequest) {
         }
       }
       totalEarnings += bonus > 0
-        ? (config.viewBonusMode === "ADD" ? config.paymentPerVideo + bonus : Math.max(config.paymentPerVideo, bonus))
-        : config.paymentPerVideo;
+        ? (config.viewBonusMode === "ADD" ? basePay + bonus : Math.max(basePay, bonus))
+        : basePay;
     }
   }
 
