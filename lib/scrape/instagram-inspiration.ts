@@ -8,7 +8,7 @@
  */
 import axios from "axios";
 
-const GRAPH = "https://graph.instagram.com/v21.0";
+const GRAPH = "https://graph.instagram.com/v25.0";
 
 export interface InspirationVideoData {
   platformVideoId: string;
@@ -35,7 +35,63 @@ const MEDIA_FIELDS = [
 ].join(",");
 
 /**
- * Scrape Instagram videos using RapidAPI as a fallback when no IG auth is available.
+ * Scrape Instagram videos using Instagram's public web API.
+ * Free, no API key needed. Works for public profiles.
+ * Falls back to RapidAPI if this fails (e.g., rate limited).
+ */
+export async function scrapeInstagramViaWebApi(
+  targetUsername: string
+): Promise<InspirationVideoData[]> {
+  const cleanUsername = targetUsername.replace(/^@/, "");
+  console.log(`[IG Inspiration] Scraping @${cleanUsername} via web API (free)`);
+
+  const res = await axios.get(
+    `https://www.instagram.com/api/v1/users/web_profile_info/?username=${cleanUsername}`,
+    {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+        "X-IG-App-ID": "936619743392459",
+      },
+      timeout: 15_000,
+    }
+  );
+
+  const user = res.data?.data?.user;
+  if (!user) throw new Error(`User @${cleanUsername} not found or profile is private`);
+
+  const edges = user?.edge_owner_to_timeline_media?.edges ?? [];
+  if (edges.length === 0) {
+    console.warn(`[IG Inspiration] Web API returned 0 posts for @${cleanUsername}`);
+    return [];
+  }
+
+  console.log(`[IG Inspiration] Web API returned ${edges.length} posts for @${cleanUsername}`);
+
+  const videos: InspirationVideoData[] = [];
+  for (const edge of edges) {
+    const node = edge.node;
+    if (!node.is_video) continue;
+
+    videos.push({
+      platformVideoId: String(node.id),
+      caption: node.edge_media_to_caption?.edges?.[0]?.node?.text ?? null,
+      thumbnailUrl: node.thumbnail_src ?? node.display_url ?? null,
+      mediaUrl: node.video_url ?? null,
+      postUrl: `https://www.instagram.com/reel/${node.shortcode}/`,
+      viewCount: Number(node.video_view_count ?? 0),
+      likeCount: Number(node.edge_liked_by?.count ?? node.edge_media_preview_like?.count ?? 0),
+      commentCount: Number(node.edge_media_to_comment?.count ?? 0),
+      postedAt: new Date((Number(node.taken_at_timestamp) ?? 0) * 1000),
+    });
+  }
+
+  console.log(`[IG Inspiration] ${videos.length} videos (of ${edges.length} posts) for @${cleanUsername}`);
+  return videos;
+}
+
+/**
+ * Scrape Instagram videos using RapidAPI as a fallback.
  * Uses instagram-scraper-stable-api.p.rapidapi.com (POST endpoint).
  */
 export async function scrapeInstagramViaRapidApi(

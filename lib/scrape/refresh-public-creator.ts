@@ -10,7 +10,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
-import { scrapeInstagramInspiration, scrapeInstagramViaRapidApi } from "./instagram-inspiration";
+import { scrapeInstagramInspiration, scrapeInstagramViaRapidApi, scrapeInstagramViaWebApi } from "./instagram-inspiration";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
 
 interface RefreshResult {
@@ -45,31 +45,29 @@ export async function refreshPublicCreator(
     if (creator.platform === "INSTAGRAM") {
       // Prefer RapidAPI — returns view counts, video URLs, and richer data
       // Fall back to Graph API if RapidAPI fails
+      // Priority: 1) Free web API  2) RapidAPI  3) Graph API
       try {
-        scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
-      } catch (rapidErr: any) {
+        scrapedVideos = await scrapeInstagramViaWebApi(creator.username);
+      } catch (webErr: any) {
         console.warn(
-          `[PublicCreator Refresh] RapidAPI failed for @${creator.username}: ${rapidErr.message}, falling back to Graph API`
+          `[PublicCreator Refresh] Web API failed for @${creator.username}: ${webErr.message}, trying RapidAPI`
         );
-        const auth = igAuth ?? (await findIgAuth());
-        if (auth) {
-          try {
+        try {
+          scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
+        } catch (rapidErr: any) {
+          console.warn(
+            `[PublicCreator Refresh] RapidAPI also failed for @${creator.username}: ${rapidErr.message}, trying Graph API`
+          );
+          const auth = igAuth ?? (await findIgAuth());
+          if (auth) {
             scrapedVideos = await scrapeInstagramInspiration(
               creator.username,
               auth.accessToken,
               auth.platformUserId
             );
-          } catch (graphErr: any) {
-            const msg = graphErr.message ?? String(graphErr);
-            if (msg.includes("business_discovery")) {
-              throw new Error(
-                `Instagram API error for @${creator.username}: ${msg}. The account may be personal (not business/creator).`
-              );
-            }
-            throw graphErr;
+          } else {
+            throw new Error(`All scrapers failed for @${creator.username}. Web: ${webErr.message}. RapidAPI: ${rapidErr.message}. No Graph API auth available.`);
           }
-        } else {
-          throw new Error(`RapidAPI failed and no IG auth available for Graph API fallback: ${rapidErr.message}`);
         }
       }
     } else {
