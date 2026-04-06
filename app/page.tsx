@@ -1008,6 +1008,9 @@ export default function LandingPage() {
                 <p className="text-lg font-bold text-emerald-600">$2,000+</p>
                 <p className="text-[9px] text-gray-500">extra / mo</p>
               </div>
+              <p className="text-[9px] text-gray-400 text-center mt-3">
+                Based on 3 videos/day. Not including view bonuses.
+              </p>
             </div>
 
             {/* Compact vertical timeline */}
@@ -1044,10 +1047,6 @@ export default function LandingPage() {
                 })}
               </div>
             </div>
-
-            <p className="text-[9px] text-gray-400 text-center mt-6">
-              Based on 3 videos/day. Not including view bonuses.
-            </p>
           </motion.div>
 
           {/* Desktop: horizontal timeline */}
