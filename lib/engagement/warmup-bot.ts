@@ -395,14 +395,18 @@ async function performInstagramInteractions(
       }
     }
 
-    // Follow
+    // Follow — only if button says "Follow" (not "Following")
     if (shouldPerform(ACTION_RATES.FOLLOW)) {
       await sleep(800 + Math.random() * 1_000);
       const followBtn = page.locator('button:has-text("Follow")').first();
       if (await followBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await followBtn.click({ timeout: 2_000 }).catch(() => {});
-        await recordAction("FOLLOW");
-        await sleep(1_500 + Math.random() * 1_500);
+        const btnText = await followBtn.innerText().catch(() => "");
+        if (btnText.trim() === "Follow") {
+          await followBtn.click({ timeout: 2_000 }).catch(() => {});
+          await recordAction("FOLLOW");
+          await sleep(1_500 + Math.random() * 1_500);
+        }
+        // Skip if "Following" — already following this user
       }
     }
   } catch {
