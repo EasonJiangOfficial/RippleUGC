@@ -22,7 +22,7 @@ const MIN_DELAY_MS = 3_000;
 const MAX_DELAY_MS = 10_000;
 
 const ACTION_RATES: Record<EngagementActionType, number> = {
-  LIKE: 0.55,
+  LIKE: 0.85,
   COPY_LINK: 0.25,
   FOLLOW: 0.10,
   RESHARE: 0.10,
@@ -230,8 +230,29 @@ export async function runWarmup(
         break;
       }
 
-      // Scroll to next video — both Reels and TikTok FYP use swipe/arrow down
-      await page.keyboard.press("ArrowDown");
+      // Scroll to next video
+      if (platform === "INSTAGRAM") {
+        // Find actual Reel item height by measuring DOM elements
+        await page.evaluate(() => {
+          // Find all Reel containers (they're the direct children of the scroll container)
+          const articles = document.querySelectorAll("article");
+          if (articles.length > 1) {
+            // Scroll the next article into view
+            const currentIdx = Array.from(articles).findIndex((el) => {
+              const rect = el.getBoundingClientRect();
+              return rect.top >= -50 && rect.top <= 50;
+            });
+            const nextIdx = Math.min(currentIdx + 1, articles.length - 1);
+            articles[nextIdx >= 0 ? nextIdx : 1]?.scrollIntoView({ behavior: "smooth" });
+          } else {
+            // Fallback: scroll by document height / number of reels
+            window.scrollBy({ top: window.innerHeight, behavior: "smooth" });
+          }
+        });
+        await sleep(1200);
+      } else {
+        await page.keyboard.press("ArrowDown");
+      }
       await recordAction("SCROLL");
       actionsPerformed++;
 
@@ -285,49 +306,77 @@ async function performInstagramInteractions(
   customComments?: readonly string[]
 ): Promise<void> {
   try {
+    // Like — tap the heart icon
     if (shouldPerform(ACTION_RATES.LIKE)) {
-      const likeButtons = page.locator(
-        'svg[aria-label="Like"], svg[aria-label="like"]'
-      );
-      const count = await likeButtons.count();
-      if (count > 0) {
-        const idx = Math.floor(Math.random() * Math.min(count, 3));
-        await likeButtons.nth(idx).click({ timeout: 2_000 }).catch(() => {});
+      await sleep(1_500 + Math.random() * 2_000); // wait before liking (natural)
+      const likeBtn = page.locator('svg[aria-label="Like"], svg[aria-label="like"], [aria-label="Like"]').first();
+      if (await likeBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+        await likeBtn.click({ timeout: 2_000 }).catch(() => {});
         await recordAction("LIKE");
-        await sleep(500 + Math.random() * 1_000);
-      }
-    }
-
-    if (shouldPerform(ACTION_RATES.COMMENT)) {
-      const comment = pickRandomComment(customComments);
-      const commentInput = page.locator(
-        'textarea[aria-label="Add a comment…"], textarea[placeholder="Add a comment…"]'
-      );
-      if ((await commentInput.count()) > 0) {
-        await commentInput.first().click({ timeout: 2_000 }).catch(() => {});
-        await commentInput.first().fill(comment).catch(() => {});
-        await page.keyboard.press("Enter");
-        await recordAction("COMMENT", comment);
-        await sleep(1_000 + Math.random() * 2_000);
-      }
-    }
-
-    if (shouldPerform(ACTION_RATES.FOLLOW)) {
-      const followButtons = page.locator('button:has-text("Follow")');
-      const count = await followButtons.count();
-      if (count > 0) {
-        const idx = Math.floor(Math.random() * Math.min(count, 2));
-        await followButtons.nth(idx).click({ timeout: 2_000 }).catch(() => {});
-        await recordAction("FOLLOW");
         await sleep(1_000 + Math.random() * 1_500);
       }
     }
 
-    if (shouldPerform(ACTION_RATES.COPY_LINK)) {
-      await recordAction("COPY_LINK");
+    // Comment
+    if (shouldPerform(ACTION_RATES.COMMENT)) {
+      await sleep(1_000 + Math.random() * 1_000);
+      const comment = pickRandomComment(customComments);
+      // Try clicking the comment icon first to open comment input
+      const commentIcon = page.locator('svg[aria-label="Comment"], [aria-label="Comment"]').first();
+      if (await commentIcon.isVisible({ timeout: 1_000 }).catch(() => false)) {
+        await commentIcon.click({ timeout: 2_000 }).catch(() => {});
+        await sleep(800);
+      }
+      const commentInput = page.locator(
+        'textarea[aria-label="Add a comment…"], textarea[placeholder="Add a comment…"], textarea'
+      ).first();
+      if (await commentInput.isVisible({ timeout: 1_500 }).catch(() => false)) {
+        await commentInput.click({ timeout: 2_000 }).catch(() => {});
+        await sleep(300);
+        await commentInput.fill(comment).catch(() => {});
+        await sleep(500);
+        // Look for Post button
+        const postBtn = page.locator('div[role="button"]:has-text("Post"), button:has-text("Post")').first();
+        if (await postBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+          await postBtn.click({ timeout: 2_000 }).catch(() => {});
+        } else {
+          await page.keyboard.press("Enter");
+        }
+        await recordAction("COMMENT", comment);
+        await sleep(1_500 + Math.random() * 2_000);
+      }
     }
-    if (shouldPerform(ACTION_RATES.RESHARE)) {
-      await recordAction("RESHARE");
+
+    // Share / Send — tap share icon then copy link
+    if (shouldPerform(ACTION_RATES.COPY_LINK)) {
+      await sleep(800 + Math.random() * 1_000);
+      const shareBtn = page.locator('svg[aria-label="Share"], [aria-label="Share Post"], [aria-label="Send"]').first();
+      if (await shareBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+        await shareBtn.click({ timeout: 2_000 }).catch(() => {});
+        await sleep(800);
+        // Look for "Copy link" option in share menu
+        const copyLink = page.getByText("Copy link", { exact: false }).first();
+        if (await copyLink.isVisible({ timeout: 1_500 }).catch(() => false)) {
+          await copyLink.click({ timeout: 2_000 }).catch(() => {});
+          await recordAction("COPY_LINK");
+          await sleep(1_000);
+        } else {
+          // Close share menu
+          await page.keyboard.press("Escape");
+          await sleep(500);
+        }
+      }
+    }
+
+    // Follow
+    if (shouldPerform(ACTION_RATES.FOLLOW)) {
+      await sleep(800 + Math.random() * 1_000);
+      const followBtn = page.locator('button:has-text("Follow")').first();
+      if (await followBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+        await followBtn.click({ timeout: 2_000 }).catch(() => {});
+        await recordAction("FOLLOW");
+        await sleep(1_500 + Math.random() * 1_500);
+      }
     }
   } catch {
     // Non-fatal

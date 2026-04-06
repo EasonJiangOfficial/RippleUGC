@@ -43,32 +43,53 @@ export async function refreshPublicCreator(
     let scrapedVideos;
 
     if (creator.platform === "INSTAGRAM") {
-      // Prefer RapidAPI — returns view counts, video URLs, and richer data
-      // Fall back to Graph API if RapidAPI fails
-      // Priority: 1) Free web API  2) RapidAPI  3) Graph API
+      // Priority: 1) RapidAPI (most reliable from servers)  2) Free web API  3) Graph API
+      const errors: string[] = [];
+
+      // 1) RapidAPI — most reliable from server IPs
       try {
-        scrapedVideos = await scrapeInstagramViaWebApi(creator.username);
-      } catch (webErr: any) {
+        scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
+      } catch (rapidErr: any) {
+        errors.push(`RapidAPI: ${rapidErr.message}`);
         console.warn(
-          `[PublicCreator Refresh] Web API failed for @${creator.username}: ${webErr.message}, trying RapidAPI`
+          `[PublicCreator Refresh] RapidAPI failed for @${creator.username}: ${rapidErr.message}, trying Web API`
         );
+      }
+
+      // 2) Free web API (often blocked from server IPs)
+      if (!scrapedVideos) {
         try {
-          scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
-        } catch (rapidErr: any) {
+          scrapedVideos = await scrapeInstagramViaWebApi(creator.username);
+        } catch (webErr: any) {
+          errors.push(`Web API: ${webErr.message}`);
           console.warn(
-            `[PublicCreator Refresh] RapidAPI also failed for @${creator.username}: ${rapidErr.message}, trying Graph API`
+            `[PublicCreator Refresh] Web API also failed for @${creator.username}: ${webErr.message}, trying Graph API`
           );
-          const auth = igAuth ?? (await findIgAuth());
-          if (auth) {
+        }
+      }
+
+      // 3) Graph API (only works for business/creator target accounts)
+      if (!scrapedVideos) {
+        const auth = igAuth ?? (await findIgAuth());
+        if (auth) {
+          try {
             scrapedVideos = await scrapeInstagramInspiration(
               creator.username,
               auth.accessToken,
               auth.platformUserId
             );
-          } else {
-            throw new Error(`All scrapers failed for @${creator.username}. Web: ${webErr.message}. RapidAPI: ${rapidErr.message}. No Graph API auth available.`);
+          } catch (graphErr: any) {
+            errors.push(`Graph API: ${graphErr.message}`);
           }
+        } else {
+          errors.push("Graph API: No connected Instagram account available");
         }
+      }
+
+      if (!scrapedVideos) {
+        throw new Error(
+          `Could not scrape @${creator.username}. All methods failed: ${errors.join(" | ")}`
+        );
       }
     } else {
       // TikTok — public profile scraping, no auth needed
