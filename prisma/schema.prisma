@@ -325,6 +325,7 @@ enum EngagementActionType {
   RESHARE
   COMMENT
   SCROLL
+  SAVE
 }
 
 model EngagementAction {

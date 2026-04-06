@@ -27,6 +27,7 @@ const ACTION_RATES: Record<EngagementActionType, number> = {
   FOLLOW: 0.40,
   RESHARE: 0.10,
   COMMENT: 0.10,
+  SAVE: 0.10,
   SCROLL: 1.0,
 };
 
@@ -235,28 +236,27 @@ export async function runWarmup(
         if (platform === "INSTAGRAM") {
           const reelNum = (actionCounts["SCROLL"] ?? 0) + 1;
           // Instagram Reels uses a custom scroll container (not window scroll)
-          // Find it by looking for the div with large scrollHeight and overflow scroll
-          await page.evaluate((targetIdx) => {
-            // Find the Reels scroll container
+          await page.evaluate(() => {
+            // Find the Reels scroll container — large scrollHeight, overflow scroll
             const all = document.querySelectorAll("div");
             let scrollEl: HTMLElement | null = null;
             for (const el of all) {
               const htmlEl = el as HTMLElement;
               if (htmlEl.scrollHeight > htmlEl.clientHeight * 2 && htmlEl.clientHeight > 500) {
                 const style = window.getComputedStyle(htmlEl);
-                if (style.overflowY === "scroll" || style.overflow === "auto scroll") {
+                if (style.overflowY === "scroll" || style.overflow.includes("scroll")) {
                   scrollEl = htmlEl;
                   break;
                 }
               }
             }
             if (scrollEl) {
-              scrollEl.scrollTo({ top: scrollEl.clientHeight * targetIdx, behavior: "smooth" });
+              // Scroll by exactly one viewport height from current position
+              scrollEl.scrollBy({ top: scrollEl.clientHeight, behavior: "smooth" });
             } else {
-              // Fallback: window scroll
-              window.scrollTo({ top: window.innerHeight * targetIdx, behavior: "smooth" });
+              window.scrollBy({ top: window.innerHeight, behavior: "smooth" });
             }
-          }, reelNum);
+          });
           await sleep(1000);
         } else {
           await page.keyboard.press("ArrowDown");
@@ -395,6 +395,17 @@ async function performInstagramInteractions(
           await recordAction("FOLLOW");
           await sleep(500);
         }
+      }
+    }
+
+    // Save — tap the bookmark icon
+    if (shouldPerform(ACTION_RATES.SAVE)) {
+      await sleep(500 + Math.random() * 500);
+      const saveBtn = page.locator('[aria-label="Save"]').first();
+      if (await saveBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+        await saveBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
+        await recordAction("SAVE");
+        await sleep(500);
       }
     }
   } catch {
