@@ -23,10 +23,10 @@ const MAX_DELAY_MS = 10_000;
 
 const ACTION_RATES: Record<EngagementActionType, number> = {
   LIKE: 0.85,
-  COPY_LINK: 0.25,
-  FOLLOW: 0.10,
+  COPY_LINK: 0.40,
+  FOLLOW: 0.40,
   RESHARE: 0.10,
-  COMMENT: 0.05,
+  COMMENT: 0.10,
   SCROLL: 1.0,
 };
 
