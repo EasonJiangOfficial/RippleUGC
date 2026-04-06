@@ -1,2 +1,5 @@
 [phases.setup]
-aptPkgs = ["ffmpeg"]
+aptPkgs = ["ffmpeg", "python3-minimal", "python3-pip"]
+
+[phases.install]
+cmds = ["pip install --break-system-packages yt-dlp"]
