@@ -1,13 +1,13 @@
 /**
  * Fetch public TikTok profile videos.
  *
- * Strategy 1 (preferred): RapidAPI TikTok Scraper — reliable, no bot detection.
- * Strategy 2 (fallback):  HTML scraping with embedded JSON parsing.
- * Strategy 3 (fallback):  TikTok internal web API.
- *
- * Set RAPIDAPI_KEY in .env to enable the RapidAPI strategy.
+ * Strategy 1 (preferred): yt-dlp — free, no API key, rich metadata.
+ * Strategy 2 (fallback):  RapidAPI TikTok Scraper — reliable, paid.
+ * Strategy 3 (fallback):  HTML scraping with embedded JSON parsing.
+ * Strategy 4 (fallback):  TikTok internal web API.
  */
 import axios from "axios";
+import { execFile } from "child_process";
 
 export interface InspirationVideoData {
   platformVideoId: string;
@@ -55,7 +55,15 @@ export async function scrapeTikTokInspiration(
   const cleanUsername = username.replace(/^@/, "");
   console.log(`[TikTok Inspiration] Scraping @${cleanUsername}`);
 
-  // Strategy 1: RapidAPI TikTok Scraper (most reliable)
+  // Strategy 1: yt-dlp (free, no API key)
+  try {
+    const videos = await scrapeViaYtDlp(cleanUsername, limit);
+    if (videos.length > 0) return videos;
+  } catch (err: any) {
+    console.warn(`[TikTok Inspiration] yt-dlp failed: ${err.message}`);
+  }
+
+  // Strategy 2: RapidAPI TikTok Scraper (paid fallback)
   const rapidApiKey = process.env.RAPIDAPI_KEY;
   if (rapidApiKey) {
     try {
@@ -68,7 +76,7 @@ export async function scrapeTikTokInspiration(
     }
   }
 
-  // Strategy 2: Parse embedded JSON from profile page HTML
+  // Strategy 3: Parse embedded JSON from profile page HTML
   try {
     const videos = await scrapeFromProfilePage(cleanUsername, limit);
     if (videos.length > 0) return videos;
@@ -78,7 +86,7 @@ export async function scrapeTikTokInspiration(
     );
   }
 
-  // Strategy 3: Try the TikTok web API endpoint directly
+  // Strategy 4: Try the TikTok web API endpoint directly
   try {
     const videos = await scrapeFromWebApi(cleanUsername, limit);
     if (videos.length > 0) return videos;
@@ -90,15 +98,71 @@ export async function scrapeTikTokInspiration(
 
   console.log(`[TikTok Inspiration] All strategies failed for @${cleanUsername}`);
   throw new Error(
-    `Could not scrape @${cleanUsername}. TikTok may be blocking server-side requests. ` +
-    (rapidApiKey
-      ? "RapidAPI also failed — check your API key or try again later."
-      : "Add RAPIDAPI_KEY to your .env for reliable scraping.")
+    `Could not scrape @${cleanUsername}. All strategies failed.`
   );
 }
 
 /**
- * Strategy 1: Use RapidAPI TikTok API (tiktok-api23) to fetch user posts.
+ * Strategy 1: Use yt-dlp to fetch user videos (free, no API key).
+ */
+async function scrapeViaYtDlp(
+  username: string,
+  limit: number
+): Promise<InspirationVideoData[]> {
+  console.log(`[TikTok Inspiration] Trying yt-dlp for @${username}`);
+
+  return new Promise((resolve, reject) => {
+    execFile(
+      "yt-dlp",
+      [
+        "--flat-playlist",
+        "--dump-json",
+        "--playlist-items", `1:${limit}`,
+        "--no-warnings",
+        `https://www.tiktok.com/@${username}`,
+      ],
+      { maxBuffer: 50 * 1024 * 1024, timeout: 60_000 },
+      (err, stdout, stderr) => {
+        if (err) {
+          return reject(new Error(`yt-dlp error: ${err.message}`));
+        }
+
+        const lines = stdout.trim().split("\n").filter(Boolean);
+        if (lines.length === 0) {
+          return resolve([]);
+        }
+
+        const videos: InspirationVideoData[] = [];
+        for (const line of lines) {
+          try {
+            const item = JSON.parse(line);
+            videos.push({
+              platformVideoId: String(item.id ?? ""),
+              caption: item.title ?? item.description ?? null,
+              thumbnailUrl: item.thumbnails?.[0]?.url ?? null,
+              mediaUrl: item.url ?? null,
+              postUrl: item.webpage_url ?? item.url ?? `https://www.tiktok.com/@${username}/video/${item.id}`,
+              viewCount: Number(item.view_count ?? 0),
+              likeCount: Number(item.like_count ?? 0),
+              commentCount: Number(item.comment_count ?? 0),
+              postedAt: item.timestamp
+                ? new Date(item.timestamp * 1000)
+                : new Date(),
+            });
+          } catch {
+            // skip unparseable lines
+          }
+        }
+
+        console.log(`[TikTok Inspiration] yt-dlp returned ${videos.length} videos for @${username}`);
+        resolve(videos);
+      }
+    );
+  });
+}
+
+/**
+ * Strategy 2: Use RapidAPI TikTok API (tiktok-api23) to fetch user posts.
  * Two-step: resolve username → secUid, then fetch posts.
  */
 async function scrapeFromRapidApi(
