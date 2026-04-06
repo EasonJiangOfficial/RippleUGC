@@ -146,7 +146,8 @@ function buildParticles(count: number): IconParticle[] {
   return particles;
 }
 
-const ICON_PARTICLES = buildParticles(104);
+const ICON_PARTICLES_DESKTOP = buildParticles(104);
+const ICON_PARTICLES_MOBILE = buildParticles(36);
 const PROXIMITY_RADIUS = 500;  // much bigger — effect fades with distance
 const PUSH_STRENGTH = 30;
 const LINE_CONNECT_PX = 160;
@@ -155,6 +156,13 @@ const LINE_MOUSE_RADIUS = 500;
 
 /* ─── Interactive social icon field ────────────────────────────── */
 function HeroIconField() {
+  // Fewer, more spread out particles on mobile
+  const [particles] = useState(() =>
+    typeof window !== "undefined" && window.innerWidth < 768
+      ? ICON_PARTICLES_MOBILE
+      : ICON_PARTICLES_DESKTOP
+  );
+
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const iconsRef = useRef<(SVGSVGElement | null)[]>([]);
@@ -165,17 +173,17 @@ function HeroIconField() {
 
   // Live particle state (mutated in-place each frame)
   const statesRef = useRef(
-    ICON_PARTICLES.map((p) => ({
+    particles.map((p) => ({
       x: p.x, y: p.y, rot: p.rotation,
       sScale: 1, sOpacity: 0.55,
       absX: 0, absY: 0,
     }))
   );
   // Flat array for line alphas — index = i * N + j, zero GC pressure
-  const N_PARTICLES = ICON_PARTICLES.length;
+  const N_PARTICLES = particles.length;
   const lineAlphasRef = useRef(new Float64Array(N_PARTICLES * N_PARTICLES));
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
-  const poofRef = useRef<(number | null)[]>(ICON_PARTICLES.map(() => null));
+  const poofRef = useRef<(number | null)[]>(particles.map(() => null));
 
   // Resize canvas
   useEffect(() => {
@@ -229,11 +237,11 @@ function HeroIconField() {
       const H = rect.height;
 
       // ── Update particles ──────────────────────────────────────
-      for (let i = 0; i < ICON_PARTICLES.length; i++) {
+      for (let i = 0; i < particles.length; i++) {
         const el = iconsRef.current[i];
         if (!el) continue;
 
-        const p = ICON_PARTICLES[i];
+        const p = particles[i];
         const s = states[i];
 
         // Move along velocity vector
@@ -397,7 +405,7 @@ function HeroIconField() {
       if (!container) return;
       const rect = container.getBoundingClientRect();
       let best = -1, bestD = 60;
-      for (let i = 0; i < ICON_PARTICLES.length; i++) {
+      for (let i = 0; i < particles.length; i++) {
         if (poofRef.current[i] !== null) continue;
         const s = statesRef.current[i];
         const d = Math.sqrt((e.clientX - rect.left - s.absX) ** 2 + (e.clientY - rect.top - s.absY) ** 2);
@@ -431,7 +439,7 @@ function HeroIconField() {
       }}
     >
       <canvas ref={canvasRef} className="absolute inset-0" style={{ pointerEvents: "none" }} />
-      {ICON_PARTICLES.map((p, i) => {
+      {particles.map((p, i) => {
         const iconData = SOCIAL_ICONS[p.icon];
         const half = p.size / 2;
         return (
@@ -882,7 +890,7 @@ export default function LandingPage() {
         onMouseMove={handleHeroMouseMove}
         onMouseLeave={handleHeroMouseLeave}
       >
-        {/* Interactive social icon field */}
+        {/* Interactive social icon field — fewer particles on mobile */}
         <HeroIconField />
 
         <div className="relative z-10 flex flex-col items-center text-center max-w-5xl mx-auto">
