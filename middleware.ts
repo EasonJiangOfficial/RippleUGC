@@ -45,21 +45,16 @@ function getIp(req: NextRequest): string {
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  // ── Generate CSP nonce ────────────────────────────────────────────────────
-  const nonce = crypto.randomUUID();
+  // ── CSP header ──────────────────────────────────────────────────────────────
   const csp = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}'`,
+    "script-src 'self' 'unsafe-inline'",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "connect-src 'self' https:",
     "font-src 'self' data:",
     "frame-ancestors 'none'",
   ].join("; ");
-
-  // Pass nonce to server components via request header
-  const requestHeaders = new Headers(req.headers);
-  requestHeaders.set("x-nonce", nonce);
 
   // ── Login rate limiting ────────────────────────────────────────────────────
   if (
@@ -106,9 +101,7 @@ export async function middleware(req: NextRequest) {
   }
 
   // ── Set CSP on response ────────────────────────────────────────────────────
-  const response = NextResponse.next({
-    request: { headers: requestHeaders },
-  });
+  const response = NextResponse.next();
   response.headers.set("Content-Security-Policy", csp);
 
   return response;
