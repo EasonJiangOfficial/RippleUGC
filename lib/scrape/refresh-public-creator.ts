@@ -53,11 +53,21 @@ export async function refreshPublicCreator(
         );
         const auth = igAuth ?? (await findIgAuth());
         if (auth) {
-          scrapedVideos = await scrapeInstagramInspiration(
-            creator.username,
-            auth.accessToken,
-            auth.platformUserId
-          );
+          try {
+            scrapedVideos = await scrapeInstagramInspiration(
+              creator.username,
+              auth.accessToken,
+              auth.platformUserId
+            );
+          } catch (graphErr: any) {
+            const msg = graphErr.message ?? String(graphErr);
+            if (msg.includes("business_discovery")) {
+              throw new Error(
+                `Instagram API error for @${creator.username}: ${msg}. The account may be personal (not business/creator).`
+              );
+            }
+            throw graphErr;
+          }
         } else {
           throw new Error(`RapidAPI failed and no IG auth available for Graph API fallback: ${rapidErr.message}`);
         }
