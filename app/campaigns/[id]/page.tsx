@@ -582,9 +582,11 @@ export default function CampaignDetailPage() {
         toast.success("Revenue settings saved");
       } else {
         const d = await res.json().catch(() => ({}));
-        toast.error(d.error || "Failed to save revenue settings");
+        console.error("[Revenue Save] API error:", res.status, d);
+        toast.error(typeof d.error === "string" ? d.error : JSON.stringify(d.error) || "Failed to save revenue settings");
       }
-    } catch {
+    } catch (err) {
+      console.error("[Revenue Save] Exception:", err);
       toast.error("Failed to save revenue settings");
     } finally {
       setSavingRevenue(false);

@@ -139,6 +139,7 @@ model Campaign {
 
   // Revenue tracking
   paymentPerVideo  Float?  // base payment per video posted
+  basePayMinViews  Int     @default(0) // minimum views required to earn base pay (0 = no minimum)
   viewBonuses      Json?   // [{views: number, bonus: number}] sorted by views asc
   viewBonusMode    String  @default("REPLACE") // REPLACE = bonus replaces base pay, ADD = bonus adds onto base pay
 

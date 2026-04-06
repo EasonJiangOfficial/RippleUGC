@@ -8,7 +8,7 @@ import { z } from "zod";
 import dayjs from "dayjs";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { createSignedDownloadUrl } from "@/lib/storage";
+
 
 const viewBonusTierSchema = z.object({
   views: z.number().int().nonnegative(),
@@ -23,6 +23,7 @@ const patchSchema = z.object({
     .regex(/^#[0-9a-fA-F]{6}$/)
     .optional(),
   paymentPerVideo: z.number().nonnegative().nullable().optional(),
+  basePayMinViews: z.number().int().nonnegative().optional(),
   viewBonuses: z.array(viewBonusTierSchema).optional(),
   viewBonusMode: z.enum(["REPLACE", "ADD"]).optional(),
   dailyVideos: z.number().int().min(1).optional(),
@@ -76,25 +77,18 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  // Generate presigned video URLs for thumbnails (non-fatal — page loads even if Storage is down)
-  const postsWithThumbnails = await Promise.all(
-    campaign.scheduledPosts.map(async (post) => {
-      let thumbnailUrl: string | null = null;
-      if (post.video?.storagePath) {
-        try {
-          thumbnailUrl = await createSignedDownloadUrl(post.video.storagePath);
-        } catch {
-          // Storage not configured or file missing — skip thumbnail
-        }
-      }
-      return {
-        ...post,
-        video: post.video
-          ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
-          : post.video,
-      };
-    })
-  );
+  // Use public proxy URLs for video thumbnails (bucket is public, no signed URLs needed)
+  const postsWithThumbnails = campaign.scheduledPosts.map((post) => {
+    const thumbnailUrl = post.video?.storagePath
+      ? `/api/videos/proxy/${post.video.storagePath}`
+      : null;
+    return {
+      ...post,
+      video: post.video
+        ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
+        : post.video,
+    };
+  });
 
   // Compute cookie status fields for connected accounts
   const enrichedCampaign = {
@@ -143,13 +137,17 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const updated = await prisma.campaign.update({
-    where: { id },
-    data: parsed.data,
-    include: { connectedAccounts: true },
-  });
-
-  return NextResponse.json(updated);
+  try {
+    const updated = await prisma.campaign.update({
+      where: { id },
+      data: parsed.data,
+      include: { connectedAccounts: true },
+    });
+    return NextResponse.json(updated);
+  } catch (err: any) {
+    console.error("[Campaign PATCH] Update failed:", err.message);
+    return NextResponse.json({ error: err.message ?? "Update failed" }, { status: 500 });
+  }
 }
 
 export async function DELETE(_req: NextRequest, { params }: Params) {

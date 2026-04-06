@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { VideoLinks } from "@/components/ui/VideoLinks";
@@ -31,37 +31,41 @@ function fmtViews(n: number) {
   return n.toLocaleString();
 }
 
-/** Fetches a signed thumbnail URL once and renders as <img> */
-function VideoThumbnail({ videoId }: { videoId: string }) {
-  const [src, setSrc] = useState<string | null>(null);
+/** Renders video thumbnail using the signed URL passed from the API */
+function VideoThumbnail({ preloadedUrl }: { videoId: string; preloadedUrl?: string }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/videos/${videoId}/thumb`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!cancelled && data?.url) setSrc(data.url);
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [videoId]);
-
-  if (!src) {
+  if (!preloadedUrl || failed) {
     return (
-      <div className="w-full h-full flex items-center justify-center">
-        <div className="w-4 h-4 rounded-full border-2 border-blue-500/30 border-t-blue-500 animate-spin" />
+      <div className="w-full h-full flex items-center justify-center surface-secondary">
+        <VideoIcon className="w-5 h-5 text-blue-500/50" />
       </div>
     );
   }
 
   return (
-    <video
-      src={`${src}#t=0.1`}
-      className="w-full h-full object-cover"
-      muted
-      playsInline
-      preload="metadata"
-    />
+    <>
+      <video
+        ref={videoRef}
+        src={preloadedUrl}
+        className={`w-full h-full object-cover ${loaded ? "" : "hidden"}`}
+        muted
+        playsInline
+        preload="metadata"
+        onLoadedMetadata={() => {
+          if (videoRef.current) videoRef.current.currentTime = 0.1;
+        }}
+        onSeeked={() => setLoaded(true)}
+        onError={() => setFailed(true)}
+      />
+      {!loaded && (
+        <div className="w-full h-full flex items-center justify-center surface-secondary">
+          <div className="w-4 h-4 rounded-full border-2 border-blue-500/30 border-t-blue-500 animate-spin" />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -98,7 +102,7 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
       {/* Video thumbnail */}
       {video?.id ? (
         <div className="shrink-0 w-16 h-28 rounded-lg overflow-hidden bg-black/10 dark:bg-white/5">
-          <VideoThumbnail videoId={video.id} />
+          <VideoThumbnail videoId={video.id} preloadedUrl={video.thumbnailUrl ?? undefined} />
         </div>
       ) : (
         <div className="shrink-0 w-16 h-28 rounded-lg surface-secondary border border-themed flex items-center justify-center">

@@ -2,8 +2,16 @@ import { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Terms of Service — RippleUGC",
+  title: "Terms of Service",
   description: "Terms and conditions for using the RippleUGC platform.",
+  alternates: {
+    canonical: "https://rippleugc.com/terms",
+  },
+  openGraph: {
+    title: "Terms of Service — RippleUGC",
+    description: "Terms and conditions for using the RippleUGC platform.",
+    url: "https://rippleugc.com/terms",
+  },
 };
 
 export default function TermsOfServicePage() {

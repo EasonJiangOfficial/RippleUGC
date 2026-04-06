@@ -2,8 +2,16 @@ import { Metadata } from "next";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy — RippleUGC",
+  title: "Privacy Policy",
   description: "How RippleUGC collects, uses, and protects your personal information.",
+  alternates: {
+    canonical: "https://rippleugc.com/privacy",
+  },
+  openGraph: {
+    title: "Privacy Policy — RippleUGC",
+    description: "How RippleUGC collects, uses, and protects your personal information.",
+    url: "https://rippleugc.com/privacy",
+  },
 };
 
 export default function PrivacyPolicyPage() {

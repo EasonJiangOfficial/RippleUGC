@@ -10,7 +10,10 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const libreCaslon = Libre_Caslon_Display({ subsets: ["latin"], variable: "--font-display", weight: ["400"] });
 
 export const metadata: Metadata = {
-  title: "RippleUGC — Schedule & Auto-Post Videos to Instagram & TikTok",
+  title: {
+    default: "RippleUGC — Schedule & Auto-Post Videos to Instagram & TikTok",
+    template: "%s — RippleUGC",
+  },
   description:
     "RippleUGC is the all-in-one UGC creator tool. Schedule videos, auto-post to Instagram Reels & TikTok, track views & earnings, and manage campaigns — all from one dashboard.",
   keywords:
@@ -18,6 +21,10 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://rippleugc.com"),
   alternates: {
     canonical: "https://rippleugc.com",
+  },
+  icons: {
+    icon: "/icon.png",
+    apple: "/icon.png",
   },
   openGraph: {
     title: "RippleUGC — Schedule & Auto-Post Videos to Instagram & TikTok",
@@ -52,6 +59,35 @@ export default function RootLayout({
   return (
     <html lang="en" className={`light ${inter.variable} ${libreCaslon.variable}`} suppressHydrationWarning>
       <body className={`${inter.variable} ${libreCaslon.variable} antialiased`} suppressHydrationWarning>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify({
+              "@context": "https://schema.org",
+              "@type": "SoftwareApplication",
+              name: "RippleUGC",
+              applicationCategory: "BusinessApplication",
+              operatingSystem: "Web",
+              url: "https://rippleugc.com",
+              description:
+                "Schedule videos, auto-post to Instagram Reels & TikTok, track views & earnings, and manage UGC campaigns.",
+              offers: {
+                "@type": "Offer",
+                price: "0",
+                priceCurrency: "USD",
+              },
+              publisher: {
+                "@type": "Organization",
+                name: "RippleUGC",
+                url: "https://rippleugc.com",
+                logo: {
+                  "@type": "ImageObject",
+                  url: "https://rippleugc.com/icon.png",
+                },
+              },
+            }),
+          }}
+        />
         <ThemeProvider>
           <AuthProvider>
             <AppLayout>{children}</AppLayout>

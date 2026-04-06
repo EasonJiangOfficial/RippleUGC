@@ -1,14 +1,12 @@
 /**
  * GET /api/videos/[id]/thumb
  *
- * Returns a signed URL for the video thumbnail (or video itself as fallback).
- * Responds as JSON { url } so the client can use it in an <img> tag.
- * Response is cached for 50 minutes (signed URLs last 60 min).
+ * Returns a proxy URL for the video (public bucket, no signed URL needed).
+ * Responds as JSON { url } so the client can use it in a <video> tag.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { createSignedDownloadUrl } from "@/lib/storage";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -27,23 +25,15 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Video not found" }, { status: 404 });
   }
 
-  try {
-    const path = video.thumbnailPath ?? video.storagePath;
-    const signedUrl = await createSignedDownloadUrl(path);
+  const path = video.thumbnailPath ?? video.storagePath;
+  const proxyUrl = `/api/videos/proxy/${path}`;
 
-    return NextResponse.json(
-      { url: signedUrl },
-      {
-        headers: {
-          "Cache-Control": "private, max-age=3000",
-        },
+  return NextResponse.json(
+    { url: proxyUrl },
+    {
+      headers: {
+        "Cache-Control": "public, max-age=86400",
       },
-    );
-  } catch (err) {
-    console.error("[video/thumb] Failed to create signed URL:", err);
-    return NextResponse.json(
-      { error: "Failed to generate thumbnail URL" },
-      { status: 502 },
-    );
-  }
+    },
+  );
 }
