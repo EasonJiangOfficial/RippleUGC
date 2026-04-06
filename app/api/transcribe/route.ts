@@ -1,19 +1,16 @@
 /**
- * POST /api/transcribe — Transcribe a video using Deepgram
+ * POST /api/transcribe — Transcribe a video using Groq Whisper API (free)
  *
  * Body: { videoId: string }
  *
- * - videoId: PublicCreatorVideo ID — looks up the direct mediaUrl for transcription
- *
- * For Instagram: uses the Graph API media_url (direct CDN link).
- * For TikTok: uses the postUrl and attempts transcription (may fail
- * if the URL doesn't resolve to a direct media stream).
+ * Downloads the video, sends audio to Groq's whisper-large-v3-turbo model,
+ * and caches the transcript in the database.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const bodySchema = z.object({
   videoId: z.string().min(1, "videoId is required"),
@@ -23,15 +20,15 @@ export async function POST(req: NextRequest) {
   const { error: authError, userId } = await requireSession();
   if (authError) return authError;
 
-  const rl = await checkRateLimit(`transcribe:${userId}`, { maxRequests: 10, windowSec: 3600 });
+  const rl = await checkRateLimit(`transcribe:${userId}`, { maxRequests: 20, windowSec: 3600 });
   if (!rl.allowed) {
     return NextResponse.json({ error: "Transcription rate limit reached. Try again later." }, { status: 429 });
   }
 
-  const apiKey = process.env.DEEPGRAM_API_KEY;
+  const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) {
     return NextResponse.json(
-      { error: "DEEPGRAM_API_KEY is not configured" },
+      { error: "GROQ_API_KEY is not configured" },
       { status: 500 },
     );
   }
@@ -64,96 +61,74 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ transcript: video.transcript });
   }
 
-  // Use mediaUrl (direct CDN) if available, fall back to postUrl
-  const transcriptionUrl = video.mediaUrl || video.postUrl;
-
-  // Call Deepgram REST API
+  // Download the video
+  const downloadUrl = video.mediaUrl || video.postUrl;
+  let videoBuffer: ArrayBuffer;
   try {
-    let dgResponse: Response;
+    const videoResponse = await fetch(downloadUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      },
+      redirect: "follow",
+    });
 
-    if (video.mediaUrl) {
-      // Direct CDN URL — pass as URL reference to Deepgram
-      dgResponse = await fetch(
-        "https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&paragraphs=true",
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Token ${apiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ url: transcriptionUrl }),
-        },
-      );
-    } else {
-      // No direct media URL — try downloading the video and uploading binary to Deepgram
-      // This handles TikTok/Instagram page URLs where Deepgram can't fetch directly
-      let videoBuffer: ArrayBuffer;
-      try {
-        const videoResponse = await fetch(transcriptionUrl, {
-          headers: {
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-          },
-          redirect: "follow",
-        });
-
-        if (!videoResponse.ok) {
-          return NextResponse.json(
-            { error: "Could not download the video for transcription. The video URL may be expired or inaccessible." },
-            { status: 502 },
-          );
-        }
-
-        const contentType = videoResponse.headers.get("content-type") || "";
-        // If we got HTML back instead of a video, the URL is a page, not a media file
-        if (contentType.includes("text/html")) {
-          return NextResponse.json(
-            { error: "This video cannot be transcribed automatically — the platform doesn't provide a direct media link. Try a video with a direct URL." },
-            { status: 422 },
-          );
-        }
-
-        videoBuffer = await videoResponse.arrayBuffer();
-      } catch {
-        return NextResponse.json(
-          { error: "Failed to download the video for transcription." },
-          { status: 502 },
-        );
-      }
-
-      dgResponse = await fetch(
-        "https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&paragraphs=true",
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Token ${apiKey}`,
-            "Content-Type": "application/octet-stream",
-          },
-          body: videoBuffer,
-        },
-      );
-    }
-
-    if (!dgResponse.ok) {
-      const errText = await dgResponse.text();
-      console.error(
-        `[transcribe] Deepgram error for video ${videoId}: ${dgResponse.status} ${errText}`,
-      );
+    if (!videoResponse.ok) {
       return NextResponse.json(
-        {
-          error: `Transcription service error (${dgResponse.status}). The video URL may not be directly accessible.`,
-        },
+        { error: "Could not download the video for transcription. The video URL may be expired or inaccessible." },
         { status: 502 },
       );
     }
 
-    const dgData = await dgResponse.json();
+    const contentType = videoResponse.headers.get("content-type") || "";
+    if (contentType.includes("text/html")) {
+      return NextResponse.json(
+        { error: "This video cannot be transcribed — the URL points to an HTML page, not a media file." },
+        { status: 422 },
+      );
+    }
 
-    // Extract transcript text from Deepgram response
-    const transcript: string =
-      dgData?.results?.channels?.[0]?.alternatives?.[0]?.paragraphs
-        ?.transcript ||
-      dgData?.results?.channels?.[0]?.alternatives?.[0]?.transcript ||
-      "";
+    videoBuffer = await videoResponse.arrayBuffer();
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to download the video for transcription." },
+      { status: 502 },
+    );
+  }
+
+  // Send to Groq Whisper API
+  try {
+    const formData = new FormData();
+    formData.append(
+      "file",
+      new Blob([videoBuffer], { type: "video/mp4" }),
+      "video.mp4"
+    );
+    formData.append("model", "whisper-large-v3-turbo");
+    formData.append("response_format", "verbose_json");
+
+    const groqResponse = await fetch(
+      "https://api.groq.com/openai/v1/audio/transcriptions",
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: formData,
+      }
+    );
+
+    if (!groqResponse.ok) {
+      const errText = await groqResponse.text();
+      console.error(
+        `[transcribe] Groq error for video ${videoId}: ${groqResponse.status} ${errText}`
+      );
+      return NextResponse.json(
+        { error: `Transcription service error (${groqResponse.status})` },
+        { status: 502 },
+      );
+    }
+
+    const groqData = await groqResponse.json();
+    const transcript: string = groqData?.text ?? "";
 
     if (!transcript) {
       return NextResponse.json(
