@@ -433,20 +433,22 @@ cron.schedule("0 * * * *", async () => {
     const currentHour = new Date().getHours();
     if (currentHour !== settings.inspirationRefreshHour) return;
 
-    console.log("[cron] Running daily public creator inspiration refresh...");
+    console.log("[cron] Queuing daily public creator inspiration refresh...");
 
-    const { refreshAllPublicCreators } = await import(
-      "@/lib/scrape/refresh-public-creator"
-    );
-    const results = await refreshAllPublicCreators(
-      settings.inspirationMaxScrapePerRun
-    );
+    const { scrapeQueue } = await import("@/lib/queue");
+    const creators = await prisma.publicCreator.findMany({
+      orderBy: { lastScrapedAt: "asc" },
+      take: settings.inspirationMaxScrapePerRun,
+      select: { id: true, username: true, platform: true },
+    });
 
-    const succeeded = results.filter((r) => !r.error).length;
-    const failed = results.filter((r) => r.error).length;
-    console.log(
-      `[cron] Inspiration refresh done: ${succeeded} succeeded, ${failed} failed out of ${results.length}`
-    );
+    for (const creator of creators) {
+      await scrapeQueue.add(`daily-${creator.id}`, { creatorId: creator.id }, {
+        jobId: `daily-${creator.id}-${Date.now()}`,
+      });
+    }
+
+    console.log(`[cron] Queued ${creators.length} creators for scraping via scrape worker`);
   } catch (err) {
     console.error("[cron] Inspiration refresh error:", err);
   }
