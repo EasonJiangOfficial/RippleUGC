@@ -203,15 +203,15 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
 
       {/* Trial countdown — active trial (PRO plan but no Stripe subscription) */}
       {isTrialUser && (
-        <div className="mx-4 mb-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 p-3">
+        <div className="mx-4 mb-3 rounded-xl bg-blue-500/10 border border-blue-500/20 p-3">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+            <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
               {trialDaysLeft} day{trialDaysLeft !== 1 ? "s" : ""} left in free trial
             </span>
           </div>
-          <div className="h-1.5 rounded-full bg-emerald-500/10 overflow-hidden">
+          <div className="h-1.5 rounded-full bg-blue-500/10 overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500 transition-all duration-300"
+              className="h-full rounded-full bg-gradient-to-r from-blue-500 to-blue-400 transition-all duration-300"
               style={{ width: `${trialProgress * 100}%` }}
             />
           </div>
