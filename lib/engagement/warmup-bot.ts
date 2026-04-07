@@ -439,94 +439,105 @@ async function performTikTokInteractions(
   customComments?: readonly string[]
 ): Promise<void> {
   try {
-    // Like — data-e2e="like-icon"
+    // Target the ACTIVE video container — TikTok desktop loads multiple videos
+    // but only the active one has data-e2e="video-slide-active" or is in the viewport
+    const activeVideo = page.locator('[data-e2e="recommend-list-item-container"]:nth-child(1), [data-e2e="feed-video"]').last();
+
+    // Skip ads — check for "Sponsored" or "Ad" text on the current video
+    const isAd = await page.evaluate(() => {
+      const active = document.querySelector('[data-e2e="feed-video"]');
+      if (!active) return false;
+      const text = active.textContent ?? "";
+      return text.includes("Sponsored") || text.includes("Ad ·") || text.includes("Promoted");
+    }).catch(() => false);
+
+    if (isAd) {
+      console.log("[tt-warmup] Skipping ad");
+      return;
+    }
+
+    // Like — use .last() to target the current (bottom-most visible) video's icon
     if (shouldPerform(ACTION_RATES.LIKE)) {
       await sleep(500 + Math.random() * 500);
-      const likeBtn = page.locator('[data-e2e="like-icon"]').first();
-      if (await likeBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await likeBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
+      const allLikes = page.locator('[data-e2e="like-icon"]');
+      const count = await allLikes.count();
+      if (count > 0) {
+        // Click the last visible like icon (current video)
+        await allLikes.nth(count - 1).click({ force: true, timeout: 2_000 }).catch(() => {});
         await recordAction("LIKE");
         await sleep(500);
       }
     }
 
-    // Comment — click comment icon, then type
+    // Comment
     if (shouldPerform(ACTION_RATES.COMMENT)) {
       await sleep(500 + Math.random() * 500);
       const comment = pickRandomComment(customComments);
-      const commentIcon = page.locator('[data-e2e="comment-icon"]').first();
-      if (await commentIcon.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await commentIcon.click({ force: true, timeout: 2_000 }).catch(() => {});
-        await sleep(1200);
-        const commentInput = page.locator(
-          '[data-e2e="comment-input"], textarea, [contenteditable="true"]'
-        ).first();
+      const allComments = page.locator('[data-e2e="comment-icon"]');
+      const count = await allComments.count();
+      if (count > 0) {
+        await allComments.nth(count - 1).click({ force: true, timeout: 2_000 }).catch(() => {});
+        await sleep(1500);
+        const commentInput = page.locator('[data-e2e="comment-input"]').first();
         if (await commentInput.isVisible({ timeout: 2_000 }).catch(() => false)) {
           await commentInput.click({ force: true }).catch(() => {});
           await sleep(300);
-          await page.keyboard.type(comment, { delay: 40 });
-          await sleep(300);
-          // Post button
-          const postBtn = page.locator('[data-e2e="comment-post"], [data-e2e="comment-post-button"], button:has-text("Post")').first();
+          await page.keyboard.type(comment, { delay: 50 });
+          await sleep(500);
+          const postBtn = page.locator('[data-e2e="comment-post"]').first();
           if (await postBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
             await postBtn.click({ force: true }).catch(() => {});
             await recordAction("COMMENT", comment);
           }
           await sleep(800);
         }
-        // Go back
-        const backBtn = page.locator('[aria-label="Back"], [aria-label="Close"]').first();
-        if (await backBtn.isVisible({ timeout: 500 }).catch(() => false)) {
-          await backBtn.click({ force: true }).catch(() => {});
-          await sleep(300);
-        }
-      }
-    }
-
-    // Share / Copy link — click share icon then copy link
-    if (shouldPerform(ACTION_RATES.COPY_LINK)) {
-      await sleep(500 + Math.random() * 500);
-      const shareBtn = page.locator('[data-e2e="share-icon"]').first();
-      if (await shareBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await shareBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
-        await sleep(1200);
-        const copyLink = page.locator('[data-e2e="copy-link"], [aria-label="Copy link"]').first();
-        const copyText = page.getByText("Copy link").first();
-        if (await copyLink.isVisible({ timeout: 1_500 }).catch(() => false)) {
-          await copyLink.click({ force: true }).catch(() => {});
-          await recordAction("COPY_LINK");
-          await sleep(500);
-        } else if (await copyText.isVisible({ timeout: 500 }).catch(() => false)) {
-          await copyText.click({ force: true }).catch(() => {});
-          await recordAction("COPY_LINK");
-          await sleep(500);
-        }
-        // Close share menu
         await page.keyboard.press("Escape");
         await sleep(300);
       }
     }
 
-    // Follow — data-e2e="follow-button"
+    // Share / Copy link
+    if (shouldPerform(ACTION_RATES.COPY_LINK)) {
+      await sleep(500 + Math.random() * 500);
+      const allShares = page.locator('[data-e2e="share-icon"]');
+      const count = await allShares.count();
+      if (count > 0) {
+        await allShares.nth(count - 1).click({ force: true, timeout: 2_000 }).catch(() => {});
+        await sleep(1200);
+        const copyLink = page.getByText("Copy link").first();
+        if (await copyLink.isVisible({ timeout: 1_000 }).catch(() => false)) {
+          await copyLink.click({ force: true }).catch(() => {});
+          await recordAction("COPY_LINK");
+          await sleep(500);
+        }
+        await page.keyboard.press("Escape");
+        await sleep(300);
+      }
+    }
+
+    // Follow
     if (shouldPerform(ACTION_RATES.FOLLOW)) {
       await sleep(500 + Math.random() * 500);
-      const followBtn = page.locator('[data-e2e="follow-button"]').first();
-      if (await followBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        const btnText = await followBtn.innerText().catch(() => "");
-        if (btnText.trim() === "Follow" || btnText.includes("Follow")) {
-          await followBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
+      const allFollows = page.locator('[data-e2e="follow-button"]');
+      const count = await allFollows.count();
+      if (count > 0) {
+        const btn = allFollows.nth(count - 1);
+        const btnText = await btn.innerText().catch(() => "");
+        if (btnText.trim() === "Follow") {
+          await btn.click({ force: true, timeout: 2_000 }).catch(() => {});
           await recordAction("FOLLOW");
           await sleep(500);
         }
       }
     }
 
-    // Save — bookmark icon (TikTok uses data-e2e="undefined-icon" for save)
+    // Save
     if (shouldPerform(ACTION_RATES.SAVE)) {
       await sleep(500 + Math.random() * 500);
-      const saveBtn = page.locator('[data-e2e="undefined-icon"], [data-e2e="video-save"], [aria-label="Save"], [aria-label="Bookmark"]').first();
-      if (await saveBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await saveBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
+      const allSaves = page.locator('[data-e2e="undefined-icon"]');
+      const count = await allSaves.count();
+      if (count > 0) {
+        await allSaves.nth(count - 1).click({ force: true, timeout: 2_000 }).catch(() => {});
         await recordAction("SAVE");
         await sleep(500);
       }
