@@ -1,7 +1,6 @@
 /**
- * POST   /api/user/avatar — get S3 presigned upload URL
- * PATCH  /api/user/avatar — confirm upload completed (saves path to DB)
- * GET    /api/user/avatar — serve avatar (redirect to signed S3 URL)
+ * POST   /api/user/avatar — get S3 presigned upload URL + save path to DB
+ * GET    /api/user/avatar — serve avatar (redirect to signed S3 URL or external URL)
  * DELETE /api/user/avatar — remove avatar
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -10,25 +9,24 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createSignedUploadUrl, createSignedDownloadUrl, deleteStorageObject } from "@/lib/storage";
 
-const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
-
 const schema = z.object({
   contentType: z.string().transform((t) => {
-    // Normalize common variants
-    if (t === "image/jpg") return "image/jpeg";
-    if (!t || t === "application/octet-stream") return "image/jpeg";
-    return t;
-  }).refine((t) => ALLOWED_TYPES.includes(t), {
+    const lower = (t || "").toLowerCase();
+    if (lower === "image/jpg" || !lower || lower === "application/octet-stream") return "image/jpeg";
+    if (lower.includes("heic") || lower.includes("heif")) return "image/jpeg";
+    return lower;
+  }).refine((t) => ["image/jpeg", "image/png", "image/webp"].includes(t), {
     message: "Only JPEG, PNG, and WebP images are allowed",
   }),
 });
 
-// POST — generate presigned upload URL (does NOT save to DB yet)
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  const body = await req.json();
+  let body;
+  try { body = await req.json(); } catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
+
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -37,35 +35,21 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const ext = parsed.data.contentType.split("/")[1] === "jpeg" ? "jpg" : parsed.data.contentType.split("/")[1];
+  const ext = parsed.data.contentType === "image/jpeg" ? "jpg" : parsed.data.contentType.split("/")[1];
   const storagePath = `avatars/${userId!}/profile.${ext}`;
 
   const uploadUrl = await createSignedUploadUrl(storagePath, parsed.data.contentType);
   const imageUrl = `/api/user/avatar?v=${Date.now()}`;
 
-  return NextResponse.json({ uploadUrl, imageUrl, storagePath });
-}
-
-// PATCH — confirm upload completed, save path to DB
-export async function PATCH(req: NextRequest) {
-  const { userId, error } = await requireSession();
-  if (error) return error;
-
-  const body = await req.json();
-  const storagePath = body?.storagePath;
-  if (!storagePath || typeof storagePath !== "string" || !storagePath.startsWith("avatars/")) {
-    return NextResponse.json({ error: "Invalid storage path" }, { status: 400 });
-  }
-
+  // Save path to DB now — if upload fails, the old avatar still shows via GET
   await prisma.user.update({
     where: { id: userId! },
     data: { image: storagePath },
   });
 
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ uploadUrl, imageUrl });
 }
 
-// GET — serve avatar via redirect to signed S3 URL
 export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
@@ -79,13 +63,18 @@ export async function GET(_req: NextRequest) {
     return NextResponse.json({ error: "No avatar" }, { status: 404 });
   }
 
+  // If image is an external URL (e.g., Google profile pic), redirect directly
+  if (user.image.startsWith("http://") || user.image.startsWith("https://")) {
+    return NextResponse.redirect(user.image);
+  }
+
+  // S3 storage path — generate signed download URL
   const signedUrl = await createSignedDownloadUrl(user.image);
   const response = NextResponse.redirect(signedUrl);
   response.headers.set("Cache-Control", "no-cache, no-store, must-revalidate");
   return response;
 }
 
-// DELETE — remove avatar
 export async function DELETE(_req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
@@ -95,11 +84,11 @@ export async function DELETE(_req: NextRequest) {
     select: { image: true },
   });
 
-  if (user?.image) {
+  if (user?.image && !user.image.startsWith("http")) {
     try {
       await deleteStorageObject(user.image);
     } catch {
-      // Storage delete may fail if object doesn't exist — that's fine
+      // Storage delete may fail if object doesn't exist
     }
   }
 

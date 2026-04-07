@@ -247,17 +247,6 @@ export default function SettingsPage() {
         return;
       }
 
-      // Step 3: Confirm upload — saves path to DB
-      const confirmRes = await fetch("/api/user/avatar", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ storagePath: data.storagePath }),
-      });
-      if (!confirmRes.ok) {
-        toast.error("Upload succeeded but failed to save. Try again.");
-        return;
-      }
-
       setProfile((prev) => prev ? { ...prev, image: data.imageUrl } : prev);
       await updateSession({});
       toast.success("Profile picture updated");

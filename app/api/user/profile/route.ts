@@ -71,10 +71,13 @@ export async function GET() {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  // Convert storage path to avatar API URL for the frontend
+  // For external URLs (Google profile pic), use directly
+  // For S3 paths, use the avatar API endpoint which generates signed URLs
   const result = {
     ...user,
-    image: user.image ? `/api/user/avatar?v=${Date.now()}` : null,
+    image: user.image
+      ? user.image.startsWith("http") ? user.image : `/api/user/avatar?v=${Date.now()}`
+      : null,
   };
 
   return NextResponse.json(result);
