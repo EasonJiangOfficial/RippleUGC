@@ -17,15 +17,15 @@ const COOKIE_LIFETIME: Record<string, number> = {
 const cookieSchema = z.object({
   cookies: z.array(
     z.object({
-      name: z.string(),
-      value: z.string(),
-      domain: z.string(),
-      path: z.string().default("/"),
+      name: z.string().max(255),
+      value: z.string().max(4096),
+      domain: z.string().max(255),
+      path: z.string().max(255).default("/"),
       httpOnly: z.boolean().optional(),
       secure: z.boolean().optional(),
       sameSite: z.enum(["Strict", "Lax", "None"]).optional(),
     })
-  ).min(1, "At least one cookie is required"),
+  ).min(1, "At least one cookie is required").max(100, "Maximum 100 cookies allowed"),
 });
 
 type RouteParams = { params: Promise<{ id: string }> };
@@ -124,10 +124,6 @@ export async function POST(
       cookieExpiresAt: expiresAt,
     },
   });
-
-  console.log(
-    `[cookies-api] Saved ${cookies.length} browser cookies for ${account.platform} @${account.username} (expires ${expiresAt.toISOString()})`
-  );
 
   return NextResponse.json({
     success: true,

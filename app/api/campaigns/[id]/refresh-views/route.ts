@@ -130,8 +130,12 @@ export async function POST(_req: NextRequest, { params }: Params) {
           syncErrors.push(`${label}: ${result.errors} sync errors`);
         }
       }
-    } catch (err: any) {
-      const msg = err?.response?.data?.error?.message ?? err?.message ?? "Unknown error";
+    } catch (err: unknown) {
+      const isAxiosLike = (e: unknown): e is { response?: { data?: { error?: { message?: string } } } } =>
+        typeof e === "object" && e !== null && "response" in e;
+      const msg = isAxiosLike(err)
+        ? err.response?.data?.error?.message ?? (err instanceof Error ? err.message : "Unknown error")
+        : (err instanceof Error ? err.message : "Unknown error");
       syncErrors.push(`${label}: ${msg}`);
       console.error(`[Campaign Refresh] Error syncing account ${account.id} (${label}):`, err);
     }

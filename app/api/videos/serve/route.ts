@@ -1,19 +1,15 @@
 /**
  * GET /api/videos/serve?path=xxx
  *
- * Proxies a video from Supabase Storage so that external services
- * (Instagram, TikTok) can download it without being blocked by
- * Supabase's Cloudflare Bot Management.
+ * Proxies a video from S3 so the frontend can stream it
+ * without exposing direct S3 URLs to the client.
  *
  * Uses Edge runtime for streaming support (no 4.5MB body limit).
  */
 import { NextRequest } from "next/server";
-import { createClient } from "@supabase/supabase-js";
 import { getToken } from "next-auth/jwt";
 
 export const runtime = "edge";
-
-const BUCKET = "videos";
 
 export async function GET(req: NextRequest) {
   // Authenticate: verify JWT token (Edge-compatible)
@@ -33,18 +29,20 @@ export async function GET(req: NextRequest) {
     return new Response("Forbidden", { status: 403 });
   }
 
-  const supabase = createClient(
-    process.env.SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
-
-  const { data, error } = await supabase.storage.from(BUCKET).download(path);
-
-  if (error || !data) {
-    return new Response(error?.message ?? "Not found", { status: 404 });
+  const bucket = process.env.S3_BUCKET_NAME;
+  const region = process.env.AWS_REGION ?? "us-east-1";
+  if (!bucket) {
+    return new Response("Storage not configured", { status: 500 });
   }
 
-  const arrayBuffer = await data.arrayBuffer();
+  const s3Url = `https://${bucket}.s3.${region}.amazonaws.com/${path}`;
+  const response = await fetch(s3Url);
+
+  if (!response.ok) {
+    return new Response("Not found", { status: 404 });
+  }
+
+  const arrayBuffer = await response.arrayBuffer();
 
   return new Response(arrayBuffer, {
     headers: {

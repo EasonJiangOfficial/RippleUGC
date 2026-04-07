@@ -46,7 +46,7 @@ export async function POST(
     );
 
     return NextResponse.json(result);
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error(`[Sync API] Error syncing account ${id}:`, err);
     return NextResponse.json(
       { error: "Sync failed" },

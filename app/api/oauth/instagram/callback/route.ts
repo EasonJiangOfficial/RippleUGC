@@ -3,8 +3,8 @@
  * Instagram Login API (instagram.com/oauth) — works with Business & Creator accounts.
  * Exchanges code for long-lived token and saves ConnectedAccount.
  */
-import { NextRequest, NextResponse } from "next/server";
-import axios from "axios";
+import { NextRequest } from "next/server";
+import axios, { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import dayjs from "dayjs";
@@ -13,41 +13,10 @@ import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { matchQueue } from "@/lib/queue";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
+import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 
 const IG_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
 const IG_GRAPH = "https://graph.instagram.com";
-
-/**
- * If the callback was opened in a popup, render an HTML page that
- * notifies the opener via postMessage and closes itself.
- * If opened as a normal redirect, fall back to a standard redirect.
- */
-function popupCloseOrRedirect(
-  fallbackUrl: string,
-  platform: string,
-  success: boolean,
-): NextResponse {
-  // Sanitize all values via JSON.stringify to prevent XSS injection
-  const safeData = JSON.stringify({ type: "oauth_complete", platform, success });
-  const safeFallback = JSON.stringify(fallbackUrl);
-  const safeOrigin = JSON.stringify(process.env.NEXTAUTH_URL ?? "");
-  const html = `<!DOCTYPE html><html><body><script>
-    try {
-      if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(${safeData}, ${safeOrigin});
-        setTimeout(function() { window.close(); }, 500);
-      } else {
-        window.location.href = ${safeFallback};
-      }
-    } catch(e) {
-      window.location.href = ${safeFallback};
-    }
-  </script><noscript><a href="${encodeURI(fallbackUrl)}">Click here to continue</a></noscript></body></html>`;
-
-  return new NextResponse(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
 
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -71,9 +40,6 @@ export async function GET(req: NextRequest) {
   // Extract campaignId from the state param (format: "nonce:campaignId" or just "nonce")
   const campaignId = state?.includes(":") ? state!.split(":").slice(1).join(":") : null;
 
-  requireDefined(code, 'OAuth authorization code');
-  requireDefined(userId, 'authenticated session');
-
   if (errorParam || !code) {
     console.error("[instagram/callback] Denied or no code. errorParam:", errorParam);
     return popupCloseOrRedirect(
@@ -82,6 +48,9 @@ export async function GET(req: NextRequest) {
       false,
     );
   }
+
+  requireDefined(code, 'OAuth authorization code');
+  requireDefined(userId, 'authenticated session');
 
   try {
     // Step 1: Exchange code for short-lived token
@@ -179,29 +148,27 @@ export async function GET(req: NextRequest) {
       : `/accounts?success=instagram`;
     // If opened in a popup, close it and notify the opener; otherwise redirect normally
     return popupCloseOrRedirect(`${process.env.NEXTAUTH_URL}${redirect}`, "instagram", true);
-  } catch (err: any) {
-    const detail = err?.response?.data?.error_message
-      ?? err?.response?.data?.error?.message
-      ?? err?.message
-      ?? "Unknown error";
-    const status = err?.response?.status ?? "unknown";
-    const step = err?.config?.url?.includes("oauth/access_token")
+  } catch (err: unknown) {
+    const axErr = isAxiosError(err) ? err : null;
+    const detail = axErr?.response?.data?.error_message
+      ?? axErr?.response?.data?.error?.message
+      ?? (err instanceof Error ? err.message : "Unknown error");
+    const status = axErr?.response?.status ?? "unknown";
+    const step = axErr?.config?.url?.includes("oauth/access_token")
       ? "token_exchange"
-      : err?.config?.url?.includes("ig_exchange_token") || err?.config?.url?.includes("/access_token")
+      : axErr?.config?.url?.includes("ig_exchange_token") || axErr?.config?.url?.includes("/access_token")
       ? "long_lived_token"
-      : err?.config?.url?.includes("/me")
+      : axErr?.config?.url?.includes("/me")
       ? "fetch_profile"
       : "unknown_step";
-    // Sanitize params to avoid logging secrets
-    const safeParams = { ...err?.config?.params };
+    const safeParams = { ...axErr?.config?.params };
     delete safeParams.client_secret;
     delete safeParams.access_token;
     console.error(`[instagram/callback] OAuth error — step: ${step}, HTTP ${status}, detail: ${detail}`);
-    console.error(`[instagram/callback] Request URL:`, err?.config?.url);
+    console.error(`[instagram/callback] Request URL:`, axErr?.config?.url);
     console.error(`[instagram/callback] Request params (sanitized):`, JSON.stringify(safeParams));
-    const errorMsg = encodeURIComponent(`${step}: ${detail} (HTTP ${status})`);
     return popupCloseOrRedirect(
-      `${process.env.NEXTAUTH_URL}/accounts?error=instagram_failed&detail=${errorMsg}`,
+      `${process.env.NEXTAUTH_URL}/accounts?error=instagram_failed`,
       "instagram",
       false,
     );

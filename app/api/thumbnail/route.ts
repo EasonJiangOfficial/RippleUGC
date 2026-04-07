@@ -12,13 +12,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
+import { checkRateLimit } from "@/lib/rate-limit";
 import axios from "axios";
 
 const CACHE_SECONDS = 3600; // cache proxied images for 1 hour
 
 export async function GET(req: NextRequest) {
-  const { error } = await requireSession();
+  const { userId, error } = await requireSession();
   if (error) return error;
+
+  const rl = await checkRateLimit(`thumbnail:${userId}`, { maxRequests: 60, windowSec: 60 });
+  if (!rl.allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
 
   const id = req.nextUrl.searchParams.get("id");
   if (!id) {

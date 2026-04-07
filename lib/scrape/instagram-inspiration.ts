@@ -6,7 +6,7 @@
  *
  * Docs: https://developers.facebook.com/docs/instagram-api/guides/business-discovery
  */
-import axios from "axios";
+import axios, { isAxiosError } from "axios";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
 
@@ -70,7 +70,7 @@ export async function scrapeInstagramViaWebApi(
         {
           headers: {
             "User-Agent": ua,
-            "X-IG-App-ID": "936619743392459",
+            "X-IG-App-ID": process.env.IG_WEB_APP_ID ?? "936619743392459",
           },
           timeout: 15_000,
         }
@@ -80,9 +80,9 @@ export async function scrapeInstagramViaWebApi(
       if (!user) throw new Error(`User @${cleanUsername} not found or profile is private`);
 
       return parseWebApiResponse(user, cleanUsername);
-    } catch (err: any) {
-      lastErr = err;
-      if (err.response?.status !== 429) throw err; // only retry on 429
+    } catch (err: unknown) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+      if (!isAxiosError(err) || err.response?.status !== 429) throw lastErr; // only retry on 429
       console.warn(`[IG Inspiration] 429 rate limited for @${cleanUsername}`);
     }
   }
@@ -280,9 +280,10 @@ export async function scrapeInstagramInspiration(
       const nextCursor: string | undefined = mediaData?.paging?.cursors?.after;
       if (!nextCursor || nextCursor === cursor) break;
       cursor = nextCursor;
-    } catch (err: any) {
-      const status = err.response?.status;
-      const fbError = err.response?.data?.error;
+    } catch (err: unknown) {
+      const axErr = isAxiosError(err) ? err : null;
+      const status = axErr?.response?.status;
+      const fbError = axErr?.response?.data?.error;
 
       if (status === 400) {
         const subcode = fbError?.error_subcode;

@@ -59,8 +59,8 @@ export async function scrapeTikTokInspiration(
   try {
     const videos = await scrapeViaYtDlp(cleanUsername, limit);
     if (videos.length > 0) return videos;
-  } catch (err: any) {
-    console.warn(`[TikTok Inspiration] yt-dlp failed: ${err.message}`);
+  } catch (err: unknown) {
+    console.warn(`[TikTok Inspiration] yt-dlp failed: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   // Strategy 2: RapidAPI TikTok Scraper (paid fallback)
@@ -69,9 +69,9 @@ export async function scrapeTikTokInspiration(
     try {
       const videos = await scrapeFromRapidApi(cleanUsername, rapidApiKey, limit);
       if (videos.length > 0) return videos;
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn(
-        `[TikTok Inspiration] RapidAPI scrape failed: ${err.message}`
+        `[TikTok Inspiration] RapidAPI scrape failed: ${err instanceof Error ? err.message : String(err)}`
       );
     }
   }
@@ -80,9 +80,9 @@ export async function scrapeTikTokInspiration(
   try {
     const videos = await scrapeFromProfilePage(cleanUsername, limit);
     if (videos.length > 0) return videos;
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.warn(
-      `[TikTok Inspiration] Profile page scrape failed: ${err.message}`
+      `[TikTok Inspiration] Profile page scrape failed: ${err instanceof Error ? err.message : String(err)}`
     );
   }
 
@@ -90,9 +90,9 @@ export async function scrapeTikTokInspiration(
   try {
     const videos = await scrapeFromWebApi(cleanUsername, limit);
     if (videos.length > 0) return videos;
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.warn(
-      `[TikTok Inspiration] Web API scrape failed: ${err.message}`
+      `[TikTok Inspiration] Web API scrape failed: ${err instanceof Error ? err.message : String(err)}`
     );
   }
 

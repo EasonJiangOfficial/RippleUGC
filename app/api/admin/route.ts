@@ -254,7 +254,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   // Build the update payload
-  const updateData: Record<string, unknown> = {};
+  const updateData: import("@prisma/client").Prisma.UserUpdateInput = {};
 
   if (plan !== undefined) {
     updateData.plan = plan;

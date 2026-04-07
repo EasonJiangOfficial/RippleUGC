@@ -197,10 +197,10 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json(post, { status: 201 });
-  } catch (err) {
+  } catch (err: unknown) {
     console.error("[posts] POST error:", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Internal server error" },
+      { error: "Internal server error" },
       { status: 500 }
     );
   }

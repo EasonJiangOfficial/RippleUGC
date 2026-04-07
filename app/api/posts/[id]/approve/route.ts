@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { handleApprovalDecision } from "@/lib/messaging";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export async function POST(
   _req: NextRequest,
@@ -13,6 +14,9 @@ export async function POST(
 ) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  const rl = await checkRateLimit(`approve:${userId}`, { maxRequests: 20, windowSec: 60 });
+  if (!rl.allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
 
   const { id } = await params;
 

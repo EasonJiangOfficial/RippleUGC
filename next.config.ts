@@ -9,14 +9,7 @@ const nextConfig: NextConfig = {
     },
   },
   async rewrites() {
-    return [
-      {
-        // Proxy video files for Instagram/TikTok publishing
-        // Bypasses Supabase's Cloudflare Bot Management
-        source: "/api/videos/proxy/:path*",
-        destination: `${process.env.SUPABASE_URL}/storage/v1/object/public/videos/:path*`,
-      },
-    ];
+    return [];
   },
   async headers() {
     const securityHeaders = [

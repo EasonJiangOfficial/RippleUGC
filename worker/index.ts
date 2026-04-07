@@ -11,7 +11,7 @@
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
-import { createSignedDownloadUrl, uploadBuffer } from "@/lib/storage";
+import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/storage";
 import { publishToInstagram } from "@/lib/posting/instagram";
 import { publishToTikTok } from "@/lib/posting/tiktok";
 import { decrypt, encrypt } from "@/lib/encrypt";
@@ -92,27 +92,9 @@ const worker = new Worker<PublishJobData>(
     });
     publishPostEvent(scheduledPostId, { status: "PUBLISHING" });
 
-    // 2. Download video from Supabase and upload to external host for publishing.
-    // Supabase's Cloudflare Bot Management blocks Meta/TikTok download bots,
-    // so we re-host the original video (no transcoding — Instagram accepts HEVC/MOV).
-    await log("INFO", "Preparing video for publishing...");
-    const { getPublicUrl, uploadForPublishing } = await import("@/lib/storage");
-    const originalUrl = getPublicUrl(post.video.storagePath);
-
-    let videoUrl = originalUrl;
-    try {
-      await log("INFO", "Downloading video from storage...");
-      const response = await fetch(originalUrl);
-      if (!response.ok) throw new Error(`Download failed: ${response.status}`);
-      const buffer = Buffer.from(await response.arrayBuffer());
-      await log("INFO", `Downloaded ${(buffer.length / 1024 / 1024).toFixed(1)} MB — uploading to publishing host...`);
-      const filename = `reel-${post.id}-${Date.now()}.mp4`;
-      videoUrl = await uploadForPublishing(buffer, filename);
-      await log("INFO", `Publishing URL ready: ${videoUrl}`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      await log("WARN", `Publishing upload failed, using original: ${msg}`);
-    }
+    // 2. Get the public S3 URL for publishing.
+    // S3 URLs are directly accessible by Meta/TikTok bots — no re-upload needed.
+    const videoUrl = getPublicUrl(post.video.storagePath);
     await log("INFO", `Video URL ready: ${videoUrl.substring(0, 150)}`);
 
     // Build final caption = description + hashtags (if any)
@@ -163,13 +145,15 @@ const worker = new Worker<PublishJobData>(
         });
 
         await log("INFO", `[${i + 1}/${post.targets.length}] Published to ${label} — post ID: ${platformPostId}`);
-      } catch (err: any) {
+      } catch (err: unknown) {
         anyFailed = true;
         const message = err instanceof Error ? err.message : "Unknown error";
-        const apiResponse = err?.response?.data
+        const isAxiosLike = (e: unknown): e is { response?: { data?: unknown; status?: number } } =>
+          typeof e === "object" && e !== null && "response" in e;
+        const apiResponse = isAxiosLike(err) && err.response?.data
           ? JSON.stringify(err.response.data)
           : "No response body";
-        const httpStatus = err?.response?.status ?? "unknown";
+        const httpStatus = isAxiosLike(err) ? err.response?.status ?? "unknown" : "unknown";
 
         await prisma.postTarget.update({
           where: { id: target.id },
@@ -522,9 +506,17 @@ function getNextScheduleTime(
     nextDay.setDate(nextDay.getDate() + 1);
 
     if (customTimes) {
-      const times: string[] = JSON.parse(customTimes);
-      if (times.length > 0) {
-        const [h, m] = times[0].split(":").map(Number);
+      let parsedTimes: string[] = [];
+      try {
+        const raw = JSON.parse(customTimes);
+        if (Array.isArray(raw)) {
+          parsedTimes = raw.filter((t): t is string => typeof t === "string" && /^\d{2}:\d{2}$/.test(t));
+        }
+      } catch {
+        // Invalid JSON — fall through to default behavior
+      }
+      if (parsedTimes.length > 0) {
+        const [h, m] = parsedTimes[0].split(":").map(Number);
         nextDay.setHours(h, m, 0, 0);
       } else {
         nextDay.setHours(startH, startM, 0, 0);
@@ -536,25 +528,36 @@ function getNextScheduleTime(
   }
 
   if (customTimes) {
-    const times: string[] = JSON.parse(customTimes);
-    const now = new Date();
-
-    // Find the next available time slot today
-    for (const timeStr of times) {
-      const [h, m] = timeStr.split(":").map(Number);
-      const candidate = new Date(now);
-      candidate.setHours(h, m, 0, 0);
-      if (candidate > now && candidate > lastScheduledAt) {
-        return candidate;
+    let parsedTimes: string[] = [];
+    try {
+      const raw = JSON.parse(customTimes);
+      if (Array.isArray(raw)) {
+        parsedTimes = raw.filter((t): t is string => typeof t === "string" && /^\d{2}:\d{2}$/.test(t));
       }
+    } catch {
+      // Invalid JSON — fall through to default behavior
     }
 
-    // No slots left today — use first slot tomorrow
-    const tomorrow = new Date(now);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const [h, m] = times[0].split(":").map(Number);
-    tomorrow.setHours(h, m, 0, 0);
-    return tomorrow;
+    if (parsedTimes.length > 0) {
+      const now = new Date();
+
+      // Find the next available time slot today
+      for (const timeStr of parsedTimes) {
+        const [h, m] = timeStr.split(":").map(Number);
+        const candidate = new Date(now);
+        candidate.setHours(h, m, 0, 0);
+        if (candidate > now && candidate > lastScheduledAt) {
+          return candidate;
+        }
+      }
+
+      // No slots left today — use first slot tomorrow
+      const tomorrow = new Date(now);
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      const [h, m] = parsedTimes[0].split(":").map(Number);
+      tomorrow.setHours(h, m, 0, 0);
+      return tomorrow;
+    }
   }
 
   if (scheduleInterval) {
@@ -787,15 +790,13 @@ async function processDriveWatchFolder(
       });
 
       // Create PostTarget entries
-      for (const accountId of folder.postToAccountIds) {
-        await prisma.postTarget.create({
-          data: {
-            scheduledPostId: post.id,
-            connectedAccountId: accountId,
-            status,
-          },
-        });
-      }
+      await prisma.postTarget.createMany({
+        data: folder.postToAccountIds.map((accountId) => ({
+          scheduledPostId: post.id,
+          connectedAccountId: accountId,
+          status,
+        })),
+      });
 
       console.log(
         `${label} Scheduled "${file.name}" → ${scheduleTime.toISOString()} (${status})`

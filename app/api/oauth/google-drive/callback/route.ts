@@ -10,39 +10,9 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
+import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
-
-/**
- * If the callback was opened in a popup, render an HTML page that
- * notifies the opener via postMessage and closes itself.
- * If opened as a normal redirect, fall back to a standard redirect.
- */
-function popupCloseOrRedirect(
-  fallbackUrl: string,
-  platform: string,
-  success: boolean,
-): NextResponse {
-  const safeData = JSON.stringify({ type: "oauth_complete", platform, success });
-  const safeFallback = JSON.stringify(fallbackUrl);
-  const safeOrigin = JSON.stringify(process.env.NEXTAUTH_URL ?? "");
-  const html = `<!DOCTYPE html><html><body><script>
-    try {
-      if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(${safeData}, ${safeOrigin});
-        setTimeout(function() { window.close(); }, 500);
-      } else {
-        window.location.href = ${safeFallback};
-      }
-    } catch(e) {
-      window.location.href = ${safeFallback};
-    }
-  </script><noscript><a href="${encodeURI(fallbackUrl)}">Click here to continue</a></noscript></body></html>`;
-
-  return new NextResponse(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
 
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();

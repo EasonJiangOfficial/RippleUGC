@@ -2,8 +2,8 @@
  * GET /api/oauth/tiktok/callback
  * Exchanges auth code for tokens, saves ConnectedAccount with optional campaignId.
  */
-import { NextRequest, NextResponse } from "next/server";
-import axios from "axios";
+import { NextRequest } from "next/server";
+import axios, { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import dayjs from "dayjs";
@@ -12,35 +12,10 @@ import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
 import { matchQueue } from "@/lib/queue";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
+import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 
 const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
-
-function popupCloseOrRedirect(
-  fallbackUrl: string,
-  platform: string,
-  success: boolean,
-): NextResponse {
-  const safeData = JSON.stringify({ type: "oauth_complete", platform, success });
-  const safeFallback = JSON.stringify(fallbackUrl);
-  const safeOrigin = JSON.stringify(process.env.NEXTAUTH_URL ?? "");
-  const html = `<!DOCTYPE html><html><body><script>
-    try {
-      if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(${safeData}, ${safeOrigin});
-        setTimeout(function() { window.close(); }, 500);
-      } else {
-        window.location.href = ${safeFallback};
-      }
-    } catch(e) {
-      window.location.href = ${safeFallback};
-    }
-  </script><noscript><a href="${encodeURI(fallbackUrl)}">Click here to continue</a></noscript></body></html>`;
-
-  return new NextResponse(html, {
-    headers: { "Content-Type": "text/html" },
-  });
-}
 
 export async function GET(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -64,9 +39,6 @@ export async function GET(req: NextRequest) {
   // Extract campaignId from the state param (format: "nonce:campaignId" or just "nonce")
   const campaignId = state?.includes(":") ? state!.split(":").slice(1).join(":") : null;
 
-  requireDefined(code, 'OAuth authorization code');
-  requireDefined(userId, 'authenticated session');
-
   if (errorParam || !code) {
     return popupCloseOrRedirect(
       `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_denied`,
@@ -74,6 +46,9 @@ export async function GET(req: NextRequest) {
       false,
     );
   }
+
+  requireDefined(code, 'OAuth authorization code');
+  requireDefined(userId, 'authenticated session');
 
   try {
     const tokenRes = await axios.post(
@@ -150,12 +125,12 @@ export async function GET(req: NextRequest) {
       ? `/campaigns/${campaignId}?success=tiktok`
       : `/accounts?success=tiktok`;
     return popupCloseOrRedirect(`${process.env.NEXTAUTH_URL}${redirect}`, "tiktok", true);
-  } catch (err: any) {
-    const detail = err?.response?.data?.error_description
-      ?? err?.response?.data?.message
-      ?? err?.message
-      ?? "Unknown error";
-    console.error("[tiktok/callback]", detail, err?.response?.data ?? err);
+  } catch (err: unknown) {
+    const axErr = isAxiosError(err) ? err : null;
+    const detail = axErr?.response?.data?.error_description
+      ?? axErr?.response?.data?.message
+      ?? (err instanceof Error ? err.message : "Unknown error");
+    console.error("[tiktok/callback]", detail, axErr?.response?.data ?? err);
     return popupCloseOrRedirect(
       `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_failed`,
       "tiktok",

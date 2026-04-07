@@ -49,10 +49,11 @@ export async function refreshPublicCreator(
       // 1) Free web API (with retry on 429)
       try {
         scrapedVideos = await scrapeInstagramViaWebApi(creator.username);
-      } catch (webErr: any) {
-        errors.push(`Web API: ${webErr.message}`);
+      } catch (webErr: unknown) {
+        const webMsg = webErr instanceof Error ? webErr.message : String(webErr);
+        errors.push(`Web API: ${webMsg}`);
         console.warn(
-          `[PublicCreator Refresh] Web API failed for @${creator.username}: ${webErr.message}, trying RapidAPI`
+          `[PublicCreator Refresh] Web API failed for @${creator.username}: ${webMsg}, trying RapidAPI`
         );
       }
 
@@ -60,10 +61,11 @@ export async function refreshPublicCreator(
       if (!scrapedVideos) {
         try {
           scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
-        } catch (rapidErr: any) {
-          errors.push(`RapidAPI: ${rapidErr.message}`);
+        } catch (rapidErr: unknown) {
+          const rapidMsg = rapidErr instanceof Error ? rapidErr.message : String(rapidErr);
+          errors.push(`RapidAPI: ${rapidMsg}`);
           console.warn(
-            `[PublicCreator Refresh] RapidAPI also failed for @${creator.username}: ${rapidErr.message}, trying Graph API`
+            `[PublicCreator Refresh] RapidAPI also failed for @${creator.username}: ${rapidMsg}, trying Graph API`
           );
         }
       }
@@ -78,8 +80,8 @@ export async function refreshPublicCreator(
               auth.accessToken,
               auth.platformUserId
             );
-          } catch (graphErr: any) {
-            errors.push(`Graph API: ${graphErr.message}`);
+          } catch (graphErr: unknown) {
+            errors.push(`Graph API: ${graphErr instanceof Error ? graphErr.message : String(graphErr)}`);
           }
         } else {
           errors.push("Graph API: No connected Instagram account available");
@@ -146,8 +148,8 @@ export async function refreshPublicCreator(
       platform: creator.platform,
       videosFound: upsertCount,
     };
-  } catch (err: any) {
-    const errMsg = err.message ?? "Unknown error";
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : "Unknown error";
     console.error(
       `[PublicCreator Refresh] ${creator.platform} @${creator.username} failed:`,
       errMsg
@@ -254,9 +256,9 @@ async function findIgAuth(): Promise<{
       const accessToken = decrypt(account.accessToken);
       console.log(`[findIgAuth] Using IG account @${account.username} for scraping`);
       return { accessToken, platformUserId: account.platformUserId };
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn(
-        `[findIgAuth] Failed to decrypt token for @${account.username}: ${err.message}`
+        `[findIgAuth] Failed to decrypt token for @${account.username}: ${err instanceof Error ? err.message : String(err)}`
       );
     }
   }

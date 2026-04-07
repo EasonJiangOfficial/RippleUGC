@@ -71,8 +71,10 @@ async function fetchReelViews(mediaId: string, accessToken: string): Promise<num
       return count;
     }
     console.log(`[IG Views] ${mediaId}: view_count field returned ${JSON.stringify(count)}, trying insights...`);
-  } catch (err: any) {
-    console.log(`[IG Views] ${mediaId}: view_count field failed (${err?.response?.status ?? err?.message}), trying insights...`);
+  } catch (err: unknown) {
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+    const msg = err instanceof Error ? err.message : String(err);
+    console.log(`[IG Views] ${mediaId}: view_count field failed (${status ?? msg}), trying insights...`);
   }
 
   // Strategy 2: insights endpoint (requires instagram_business_manage_insights)
@@ -93,8 +95,10 @@ async function fetchReelViews(mediaId: string, accessToken: string): Promise<num
       return value;
     }
     console.log(`[IG Views] ${mediaId}: insights returned ${JSON.stringify(res.data?.data)}`);
-  } catch (err: any) {
-    console.log(`[IG Views] ${mediaId}: insights failed (${err?.response?.status ?? err?.message})`);
+  } catch (err: unknown) {
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+    const msg = err instanceof Error ? err.message : String(err);
+    console.log(`[IG Views] ${mediaId}: insights failed (${status ?? msg})`);
   }
 
   return 0;

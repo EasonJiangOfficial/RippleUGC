@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const createSessionSchema = z.object({
   connectedAccountId: z.string().min(1),
@@ -30,6 +31,9 @@ export async function POST(req: NextRequest) {
   try {
     const { userId, error } = await requireSession();
     if (error) return error;
+
+    const rl = await checkRateLimit(`eng-session:${userId}`, { maxRequests: 30, windowSec: 60 });
+    if (!rl.allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
 
     const body = await req.json();
     const parsed = createSessionSchema.safeParse(body);

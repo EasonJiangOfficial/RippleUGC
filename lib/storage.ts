@@ -1,60 +1,77 @@
 /**
- * Supabase Storage helpers — replaces the former S3 module.
+ * AWS S3 Storage helpers.
  *
- * Bucket: "videos" (must be created in the Supabase dashboard or via API).
- * All paths are relative to this bucket.
+ * All video and file storage uses S3. Supabase is used only for the database.
+ * S3 URLs are directly accessible by Instagram/TikTok bots — no proxy needed.
+ *
+ * Required env vars:
+ *  - AWS_REGION (e.g. "us-east-1")
+ *  - AWS_ACCESS_KEY_ID
+ *  - AWS_SECRET_ACCESS_KEY
+ *  - S3_BUCKET_NAME (e.g. "ripple-videos")
  */
-import { supabase, STORAGE_BUCKET } from "@/lib/supabase";
+import {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+  DeleteObjectCommand,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+
+function getS3Client(): S3Client {
+  return new S3Client({
+    region: process.env.AWS_REGION ?? "us-east-1",
+    credentials: {
+      accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
+      secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
+    },
+  });
+}
+
+function getBucket(): string {
+  const bucket = process.env.S3_BUCKET_NAME;
+  if (!bucket) throw new Error("S3_BUCKET_NAME env var is not configured");
+  return bucket;
+}
 
 /**
- * Generate a signed upload URL so the browser can upload directly to Supabase Storage.
+ * Generate a presigned PUT URL so the browser can upload directly to S3.
  * The URL expires in 15 minutes (900 seconds).
  */
-export async function createSignedUploadUrl(
-  path: string
-): Promise<string> {
-  const { data, error } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .createSignedUploadUrl(path);
-
-  if (error || !data) {
-    throw new Error(`Failed to create signed upload URL: ${error?.message ?? "unknown error"}`);
-  }
-
-  return data.signedUrl;
+export async function createSignedUploadUrl(path: string): Promise<string> {
+  const client = getS3Client();
+  const command = new PutObjectCommand({
+    Bucket: getBucket(),
+    Key: path,
+  });
+  return getSignedUrl(client, command, { expiresIn: 900 });
 }
 
 /**
- * Generate a signed download URL so the worker can fetch the video
- * and stream it to Instagram/TikTok. Expires in 1 hour (3600 seconds).
+ * Generate a presigned GET URL so the worker can fetch the video.
+ * Expires in 1 hour (3600 seconds).
  */
 export async function createSignedDownloadUrl(path: string): Promise<string> {
-  const { data, error } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .createSignedUrl(path, 3600);
-
-  if (error || !data) {
-    throw new Error(`Failed to create signed download URL: ${error?.message ?? "unknown error"}`);
-  }
-
-  return data.signedUrl;
+  const client = getS3Client();
+  const command = new GetObjectCommand({
+    Bucket: getBucket(),
+    Key: path,
+  });
+  return getSignedUrl(client, command, { expiresIn: 3600 });
 }
 
 /**
- * Delete a file from Supabase Storage.
+ * Delete a file from S3.
  */
 export async function deleteStorageObject(path: string): Promise<void> {
-  const { error } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .remove([path]);
-
-  if (error) {
-    throw new Error(`Failed to delete storage object: ${error.message}`);
-  }
+  const client = getS3Client();
+  await client.send(
+    new DeleteObjectCommand({ Bucket: getBucket(), Key: path })
+  );
 }
 
 /**
- * Upload a buffer directly to Supabase Storage (server-side upload).
+ * Upload a buffer directly to S3 (server-side upload).
  * Used for Google Drive imports where the server downloads and re-uploads.
  */
 export async function uploadBuffer(
@@ -62,74 +79,43 @@ export async function uploadBuffer(
   buffer: Buffer,
   contentType: string
 ): Promise<void> {
-  const { error } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .upload(path, buffer, {
-      contentType,
-      upsert: true,
-    });
-
-  if (error) {
-    throw new Error(`Failed to upload to storage: ${error.message}`);
-  }
+  const client = getS3Client();
+  await client.send(
+    new PutObjectCommand({
+      Bucket: getBucket(),
+      Key: path,
+      Body: buffer,
+      ContentType: contentType,
+    })
+  );
 }
 
 /**
- * Get a public URL for a file in Supabase Storage.
- * Used for in-app display and non-publishing purposes.
+ * Get a public URL for a file in S3.
+ * The bucket must have public read enabled, or use CloudFront.
+ * Used for in-app display AND Instagram/TikTok publishing
+ * (S3 doesn't block Meta/TikTok bots like Supabase does).
  */
 export function getPublicUrl(path: string): string {
-  const { data } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(path);
-  return data.publicUrl;
+  const bucket = getBucket();
+  const region = process.env.AWS_REGION ?? "us-east-1";
+  return `https://${bucket}.s3.${region}.amazonaws.com/${path}`;
 }
 
 /**
- * Get a URL for Instagram/TikTok publishing.
- * Proxies through our own API to bypass Supabase's Cloudflare Bot Management
- * which blocks Meta/TikTok download bots from fetching videos directly.
- */
-export function getPublishingUrl(path: string): string {
-  const appUrl = process.env.NEXTAUTH_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? "";
-  return `${appUrl}/api/videos/proxy/${path}`;
-}
-
-/**
- * Upload a video buffer to a temporary public host for Instagram/TikTok publishing.
- * Returns a publicly-accessible URL that Instagram/TikTok bots can download.
- * Supabase's Cloudflare Bot Management blocks Meta's download bots, so we
- * upload the transcoded video to an external host for publishing.
- */
-export async function uploadForPublishing(
-  buffer: Buffer,
-  filename: string
-): Promise<string> {
-  const FormData = (await import("form-data")).default;
-  const form = new FormData();
-  form.append("reqtype", "fileupload");
-  form.append("fileToUpload", buffer, { filename, contentType: "video/mp4" });
-
-  const axios = (await import("axios")).default;
-  const res = await axios.post("https://catbox.moe/user/api.php", form, {
-    headers: form.getHeaders(),
-    maxContentLength: Infinity,
-    maxBodyLength: Infinity,
-  });
-
-  return res.data; // Returns the URL string
-}
-
-/**
- * Download a file from Supabase Storage as a Blob.
+ * Download a file from S3 as a Buffer.
  * Used for streaming video content to the client.
  */
 export async function downloadFile(path: string): Promise<Blob> {
-  const { data, error } = await supabase.storage
-    .from(STORAGE_BUCKET)
-    .download(path);
+  const client = getS3Client();
+  const response = await client.send(
+    new GetObjectCommand({ Bucket: getBucket(), Key: path })
+  );
 
-  if (error || !data) {
-    throw new Error(`Failed to download from storage: ${error?.message ?? "unknown error"}`);
+  if (!response.Body) {
+    throw new Error(`Failed to download from S3: empty body for ${path}`);
   }
 
-  return data;
+  const bytes = await response.Body.transformToByteArray();
+  return new Blob([Buffer.from(bytes)]);
 }

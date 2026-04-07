@@ -144,9 +144,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       include: { connectedAccounts: true },
     });
     return NextResponse.json(updated);
-  } catch (err: any) {
-    console.error("[Campaign PATCH] Update failed:", err.message);
-    return NextResponse.json({ error: err.message ?? "Update failed" }, { status: 500 });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Update failed";
+    console.error("[Campaign PATCH] Update failed:", msg);
+    return NextResponse.json({ error: msg }, { status: 500 });
   }
 }
 

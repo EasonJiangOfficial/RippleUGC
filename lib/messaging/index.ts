@@ -53,13 +53,8 @@ export async function notifyNewPost(post: PostForNotification): Promise<NotifyRe
   if (video) {
     videoFilename = video.filename ?? `video-${post.id}.mp4`;
     try {
-      const { supabase, STORAGE_BUCKET } = await import("@/lib/supabase");
-      const { data, error } = await supabase.storage
-        .from(STORAGE_BUCKET)
-        .createSignedUrl(video.storagePath, 86400, { download: false }); // 24h, inline viewing
-      if (data && !error) {
-        videoUrl = data.signedUrl;
-      }
+      const { createSignedDownloadUrl } = await import("@/lib/storage");
+      videoUrl = await createSignedDownloadUrl(video.storagePath);
     } catch (err) {
       console.warn("[messaging] Failed to create video URL:", err);
     }
