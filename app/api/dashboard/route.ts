@@ -316,7 +316,7 @@ export async function GET(_req: NextRequest) {
   // Build thumbnail URLs for recent posts (same as campaign route)
   const recentPostsWithThumbnails = recentPosts.map((post) => {
     const thumbnailUrl = post.video?.storagePath
-      ? `/api/videos/proxy/${post.video.storagePath}`
+      ? `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION ?? "us-east-1"}.amazonaws.com/${post.video.storagePath}`
       : null;
     return {
       ...post,

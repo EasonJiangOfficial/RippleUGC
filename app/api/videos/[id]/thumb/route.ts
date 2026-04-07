@@ -26,7 +26,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   }
 
   const path = video.thumbnailPath ?? video.storagePath;
-  const proxyUrl = `/api/videos/proxy/${path}`;
+  const proxyUrl = `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION ?? "us-east-1"}.amazonaws.com/${path}`;
 
   return NextResponse.json(
     { url: proxyUrl },
