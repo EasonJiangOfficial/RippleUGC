@@ -1818,21 +1818,9 @@ export default function LandingPage() {
             </div>
             </ParallaxLayer>
 
-            {/* Card 2 (front-right): Hashtags + Video + Schedule + Accounts */}
+            {/* Card 2 (front-right): Video + Schedule + Accounts */}
             <ParallaxLayer speed={0.03} className="absolute right-0 top-10 w-[65%] z-10">
             <div className="bg-white rounded-2xl shadow-2xl shadow-gray-300/50 border border-gray-200 p-5 md:p-6 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
-              {/* Hashtags */}
-              <div className="mb-4">
-                <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5"># Hashtags</label>
-                <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-                  <p className="text-xs text-gray-700">#studying #college #essays #midterms #student</p>
-                </div>
-                <div className="flex items-center justify-between mt-1">
-                  <p className="text-[10px] text-gray-400">Appended to description at posting time</p>
-                  <p className="text-[10px] text-red-400 font-medium">5 / 5</p>
-                </div>
-              </div>
-
               {/* Video upload */}
               <div className="mb-4">
                 <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5">
