@@ -22,45 +22,55 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // Step 1: Parse FormData
+  let formData: FormData;
   try {
-    const formData = await req.formData();
-    const file = formData.get("file");
-
-    if (!file || !(file instanceof Blob)) {
-      return NextResponse.json({ error: "No file provided" }, { status: 400 });
-    }
-
-    if (file.size > MAX_SIZE) {
-      return NextResponse.json({ error: "Image must be under 10 MB" }, { status: 413 });
-    }
-
-    const contentType = normalizeContentType(file.type);
-    if (!ALLOWED_TYPES.includes(contentType)) {
-      return NextResponse.json(
-        { error: "Only JPEG, PNG, and WebP images are allowed" },
-        { status: 400 },
-      );
-    }
-
-    const ext = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1];
-    const storagePath = `avatars/${userId!}/profile.${ext}`;
-
-    // Upload directly to S3 server-side (no presigned URL, no CORS issues)
-    const arrayBuffer = await file.arrayBuffer();
-    await uploadBuffer(storagePath, Buffer.from(arrayBuffer), contentType);
-
-    const imageUrl = `/api/user/avatar?v=${Date.now()}`;
-
-    await prisma.user.update({
-      where: { id: userId! },
-      data: { image: storagePath },
-    });
-
-    return NextResponse.json({ imageUrl });
+    formData = await req.formData();
   } catch (err) {
-    console.error("[Avatar] Upload failed:", err);
-    return NextResponse.json({ error: "Upload failed" }, { status: 500 });
+    console.error("[Avatar] FormData parse failed:", err);
+    return NextResponse.json(
+      { error: "Could not read upload. The image may be too large (max 4 MB)." },
+      { status: 400 },
+    );
   }
+
+  // Step 2: Extract file
+  const file = formData.get("file");
+  if (!file || typeof file === "string") {
+    return NextResponse.json({ error: "No file provided" }, { status: 400 });
+  }
+
+  const blob = file as Blob;
+  if (blob.size > MAX_SIZE) {
+    return NextResponse.json({ error: "Image must be under 10 MB" }, { status: 413 });
+  }
+
+  const contentType = normalizeContentType((file as File).type ?? "");
+  if (!ALLOWED_TYPES.includes(contentType)) {
+    return NextResponse.json(
+      { error: "Only JPEG, PNG, and WebP images are allowed" },
+      { status: 400 },
+    );
+  }
+
+  // Step 3: Upload to S3
+  const storagePath = `avatars/${userId!}/profile.jpg`;
+  try {
+    const arrayBuffer = await blob.arrayBuffer();
+    await uploadBuffer(storagePath, Buffer.from(arrayBuffer), contentType);
+  } catch (err) {
+    console.error("[Avatar] S3 upload failed:", err);
+    return NextResponse.json({ error: "Storage upload failed" }, { status: 500 });
+  }
+
+  // Step 4: Save to DB
+  const imageUrl = `/api/user/avatar?v=${Date.now()}`;
+  await prisma.user.update({
+    where: { id: userId! },
+    data: { image: storagePath },
+  });
+
+  return NextResponse.json({ imageUrl });
 }
 
 export async function GET(_req: NextRequest) {

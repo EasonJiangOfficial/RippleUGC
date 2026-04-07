@@ -186,48 +186,38 @@ export default function SettingsPage() {
 
     setIsUploadingAvatar(true);
     try {
-      let uploadFile: File | Blob = file;
-
-      // Normalize content type — iOS may send unexpected types or empty string
-      let contentType = file.type?.toLowerCase() || "";
-      if (!contentType || contentType === "image/jpg" || contentType === "application/octet-stream" || contentType.includes("heic") || contentType.includes("heif")) {
-        contentType = "image/jpeg";
-      }
-
-      // Convert non-standard formats to JPEG via canvas
-      const directTypes = ["image/jpeg", "image/png", "image/webp"];
-      if (!directTypes.includes(contentType)) {
-        let objectUrl = "";
-        try {
-          objectUrl = URL.createObjectURL(file);
-          const img = new Image();
-          await new Promise<void>((resolve, reject) => {
-            img.onload = () => resolve();
-            img.onerror = () => reject(new Error("Image load failed"));
-            img.src = objectUrl;
-          });
-          const maxSize = 1024;
-          const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
-          const canvas = document.createElement("canvas");
-          canvas.width = Math.round(img.width * scale);
-          canvas.height = Math.round(img.height * scale);
-          const ctx = canvas.getContext("2d")!;
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const blob = await new Promise<Blob>((resolve, reject) =>
-            canvas.toBlob((b) => b ? resolve(b) : reject(new Error("Conversion failed")), "image/jpeg", 0.9)
-          );
-          uploadFile = new File([blob], "profile.jpg", { type: "image/jpeg" });
-        } catch {
-          toast.error("This image format is not supported. Please use JPEG, PNG, or WebP.");
-          return;
-        } finally {
-          if (objectUrl) URL.revokeObjectURL(objectUrl);
-        }
+      // Always resize to 512x512 max via canvas — keeps upload under Vercel's
+      // 4.5 MB body limit and ensures fast loading (avatars don't need full res)
+      let objectUrl = "";
+      let uploadBlob: Blob;
+      try {
+        objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error("Image load failed"));
+          img.src = objectUrl;
+        });
+        const maxSize = 512;
+        const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d")!;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        uploadBlob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob((b) => b ? resolve(b) : reject(new Error("Conversion failed")), "image/jpeg", 0.85)
+        );
+      } catch {
+        toast.error("This image format is not supported. Please use JPEG, PNG, or WebP.");
+        return;
+      } finally {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
       }
 
       // Upload directly to server (server handles S3 — no CORS issues)
       const formData = new FormData();
-      formData.append("file", uploadFile);
+      formData.append("file", new File([uploadBlob], "profile.jpg", { type: "image/jpeg" }));
 
       const res = await fetch("/api/user/avatar", {
         method: "POST",
