@@ -288,9 +288,12 @@ export async function PATCH(req: NextRequest) {
     if (trialDays === 0) {
       updateData.trialEndsAt = new Date(0); // expired
       updateData.plan = "FREE";
+      updateData.stripeSubscriptionId = null;
     } else {
       updateData.trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000);
-      updateData.plan = "PRO"; // trial = PRO plan
+      updateData.plan = "PRO";
+      // Clear subscription so syncPlanFromStripe treats this as a trial user
+      updateData.stripeSubscriptionId = null;
     }
   }
 
