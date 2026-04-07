@@ -531,6 +531,25 @@ export default function CampaignDetailPage() {
   };
 
   const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
+    // If enabling, check if cookies are linked first
+    if (!currentValue) {
+      const account = campaign?.connectedAccounts.find((a) => a.id === accountId);
+      if (account && !account.cookieLinked) {
+        // Check if extension is available
+        try {
+          const { isExtensionAvailable } = await import("@/lib/cookie-bridge");
+          if (!isExtensionAvailable()) {
+            toast.error("Browser extension required for warmup. Install the RippleUGC extension first, then link your cookies on the Accounts page.");
+            return;
+          }
+        } catch {
+          // cookie-bridge not available
+        }
+        toast.error("Link your browser cookies first. Go to the Accounts page and click 'Link Cookies' for this account.");
+        return;
+      }
+    }
+
     try {
       const res = await fetch(`/api/accounts/${accountId}/auto-warmup`, {
         method: "PATCH",

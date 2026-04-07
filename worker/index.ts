@@ -86,6 +86,50 @@ const worker = new Worker<PublishJobData>(
 
     await log("INFO", `Publishing started — ${post.targets.length} target(s)`);
 
+    // Pre-post warmup: queue 5-min warmup for accounts with autoWarmup enabled
+    const warmupAccounts = post.targets
+      .map((t) => t.connectedAccount)
+      .filter((a) => a.autoWarmup && a.browserCookies);
+
+    if (warmupAccounts.length > 0) {
+      await log("INFO", `Pre-post warmup for ${warmupAccounts.length} account(s)...`);
+      const { warmupQueue } = await import("@/lib/queue");
+      const warmupSessionIds: string[] = [];
+
+      for (const account of warmupAccounts) {
+        const session = await prisma.engagementSession.create({
+          data: {
+            connectedAccountId: account.id,
+            scheduledPostId,
+            platform: account.platform,
+            sessionType: "pre-post",
+            status: "PENDING",
+          },
+        });
+        warmupSessionIds.push(session.id);
+        await warmupQueue.add(`pre-${account.id}`, {
+          connectedAccountId: account.id,
+          platform: account.platform as "INSTAGRAM" | "TIKTOK",
+          username: account.username,
+          scheduledPostId,
+          sessionType: "pre-post" as const,
+          recordVideo: false,
+        });
+      }
+
+      // Wait for warmup sessions to complete (max 6 min timeout)
+      const warmupTimeout = 6 * 60 * 1000;
+      const warmupStart = Date.now();
+      while (Date.now() - warmupStart < warmupTimeout) {
+        const pending = await prisma.engagementSession.count({
+          where: { id: { in: warmupSessionIds }, status: { in: ["PENDING", "RUNNING"] } },
+        });
+        if (pending === 0) break;
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+      await log("INFO", "Pre-post warmup complete");
+    }
+
     await prisma.scheduledPost.update({
       where: { id: scheduledPostId },
       data: { status: "PUBLISHING" },
@@ -191,6 +235,32 @@ const worker = new Worker<PublishJobData>(
       await sendFailureEmail(post.user.email, scheduledPostId).catch((e) =>
         console.error("[worker] Failed to send failure email:", e)
       );
+    }
+
+    // 6. Post-post warmup: queue 5-min warmup after publishing
+    if (warmupAccounts.length > 0) {
+      await log("INFO", `Post-post warmup for ${warmupAccounts.length} account(s)...`);
+      const { warmupQueue } = await import("@/lib/queue");
+      for (const account of warmupAccounts) {
+        const session = await prisma.engagementSession.create({
+          data: {
+            connectedAccountId: account.id,
+            scheduledPostId,
+            platform: account.platform,
+            sessionType: "post-post",
+            status: "PENDING",
+          },
+        });
+        await warmupQueue.add(`post-${account.id}`, {
+          connectedAccountId: account.id,
+          platform: account.platform as "INSTAGRAM" | "TIKTOK",
+          username: account.username,
+          scheduledPostId,
+          sessionType: "post-post" as const,
+          recordVideo: false,
+        });
+      }
+      // Fire-and-forget — don't wait for post-post warmup
     }
   },
   { connection: getRedisConnection(), concurrency: 5, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
