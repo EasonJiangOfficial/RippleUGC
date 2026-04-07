@@ -1652,15 +1652,15 @@ export function PlannerSlideout({
           )}
         </div>
 
-        {/* Feedback toggle */}
-        <div className="rounded-xl border border-themed surface-secondary p-4">
+        {/* Feedback toggle — Pro only */}
+        <div className={`rounded-xl border border-themed surface-secondary p-4 ${!isPro ? "opacity-50" : ""}`}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-lg bg-blue-600/10 flex items-center justify-center">
                 <MessageSquare className="w-4 h-4 text-blue-500" />
               </div>
               <div>
-                <p className="text-sm font-medium text-themed">Feedback</p>
+                <p className="text-sm font-medium text-themed">Feedback {!isPro && <span className="text-[10px] text-themed-dim ml-1">(Pro)</span>}</p>
                 <p className="text-xs text-themed-dim">
                   Get approval via Discord/Slack
                 </p>
@@ -1668,8 +1668,12 @@ export function PlannerSlideout({
             </div>
             <button
               type="button"
-              onClick={() => setFeedbackEnabled(!feedbackEnabled)}
+              onClick={() => {
+                if (!isPro) return;
+                setFeedbackEnabled(!feedbackEnabled);
+              }}
               className={`relative w-11 h-6 rounded-full transition-colors ${
+                !isPro ? "cursor-not-allowed" :
                 feedbackEnabled
                   ? "bg-blue-600"
                   : "bg-black/10 dark:bg-white/10"
@@ -1677,7 +1681,7 @@ export function PlannerSlideout({
             >
               <span
                 className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
-                  feedbackEnabled
+                  feedbackEnabled && isPro
                     ? "bg-white translate-x-5.5"
                     : "bg-black/30 dark:bg-white/30 translate-x-0.5"
                 }`}

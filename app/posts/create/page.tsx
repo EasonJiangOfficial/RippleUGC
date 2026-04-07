@@ -603,8 +603,8 @@ export default function CreatePostPage() {
         }}
       />
 
-      {/* ─── Google Drive Auto-Post Section ─────────────────────────────── */}
-      <div>
+      {/* ─── Google Drive Auto-Post Section — Pro only ─────────────────── */}
+      <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
         <GlassCard className="p-6">
             {/* Section header */}
             <div className="flex items-center justify-between mb-6">
