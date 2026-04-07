@@ -178,20 +178,47 @@ export default function SettingsPage() {
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      toast.error("Only JPEG, PNG, and WebP images are allowed");
+
+    // Accept common image types including HEIC (iPhone default)
+    const allowed = ["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+    if (!allowed.includes(file.type) && !file.name.match(/\.(jpe?g|png|webp|heic|heif)$/i)) {
+      toast.error("Only JPEG, PNG, WebP, and HEIC images are allowed");
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("Image must be under 5 MB");
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error("Image must be under 10 MB");
       return;
     }
+
     setIsUploadingAvatar(true);
     try {
+      // Convert any format to JPEG using canvas (handles HEIC on supported browsers)
+      let uploadFile = file;
+      let uploadContentType = file.type;
+
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+        // Convert to JPEG via canvas
+        const bitmap = await createImageBitmap(file);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.min(bitmap.width, 1024);
+        canvas.height = Math.min(bitmap.height, 1024);
+        // Maintain aspect ratio
+        const scale = Math.min(1024 / bitmap.width, 1024 / bitmap.height, 1);
+        canvas.width = Math.round(bitmap.width * scale);
+        canvas.height = Math.round(bitmap.height * scale);
+        const ctx = canvas.getContext("2d")!;
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise<Blob>((resolve) =>
+          canvas.toBlob((b) => resolve(b!), "image/jpeg", 0.9)
+        );
+        uploadFile = new File([blob], "profile.jpg", { type: "image/jpeg" });
+        uploadContentType = "image/jpeg";
+      }
+
       const res = await fetch("/api/user/avatar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contentType: file.type }),
+        body: JSON.stringify({ contentType: uploadContentType }),
       });
       const data = await res.json();
       if (!res.ok) { toast.error(data.error ?? "Upload failed"); return; }
@@ -199,8 +226,8 @@ export default function SettingsPage() {
       // Upload directly to S3
       const uploadRes = await fetch(data.uploadUrl, {
         method: "PUT",
-        headers: { "Content-Type": file.type },
-        body: file,
+        headers: { "Content-Type": uploadContentType },
+        body: uploadFile,
       });
       if (!uploadRes.ok) {
         console.error("[Settings] S3 upload failed:", uploadRes.status, uploadRes.statusText);
@@ -211,7 +238,7 @@ export default function SettingsPage() {
       setProfile((prev) => prev ? { ...prev, image: data.imageUrl } : prev);
       await updateSession({});
       toast.success("Profile picture updated");
-    } catch (err) {
+    } catch (err: unknown) {
       console.error("[Settings] Failed to upload image:", err);
       toast.error("Failed to upload image");
     } finally {
@@ -292,7 +319,7 @@ export default function SettingsPage() {
                   )}
                   <input
                     type="file"
-                    accept="image/jpeg,image/png,image/webp"
+                    accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
                     className="hidden"
                     onChange={handleAvatarUpload}
                     disabled={isUploadingAvatar}
