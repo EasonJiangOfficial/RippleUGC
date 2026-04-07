@@ -8,10 +8,33 @@
  * Start with: npx tsx worker/scrape.ts
  */
 import "dotenv/config";
+import { execSync } from "child_process";
+import { existsSync } from "fs";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import type { ScrapeJobData } from "@/lib/queue";
+
+// Install yt-dlp binary if not already present (needed for TikTok scraping)
+try {
+  execSync("which yt-dlp", { stdio: "ignore" });
+  console.log("[scrape-worker] yt-dlp found");
+} catch {
+  console.log("[scrape-worker] Installing yt-dlp...");
+  try {
+    execSync("curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && chmod +x /usr/local/bin/yt-dlp", { stdio: "inherit" });
+    console.log("[scrape-worker] yt-dlp installed ✓");
+  } catch (e) {
+    // Try alternate location if /usr/local/bin isn't writable
+    try {
+      execSync("curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp && chmod +x /tmp/yt-dlp", { stdio: "inherit" });
+      process.env.PATH = `/tmp:${process.env.PATH}`;
+      console.log("[scrape-worker] yt-dlp installed to /tmp ✓");
+    } catch {
+      console.warn("[scrape-worker] Failed to install yt-dlp — TikTok scraping will use RapidAPI fallback");
+    }
+  }
+}
 
 // ─── Redis connection ────────────────────────────────────────────────────────
 
