@@ -10,10 +10,15 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createSignedUploadUrl, createSignedDownloadUrl, deleteStorageObject } from "@/lib/storage";
 
-const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
 
 const schema = z.object({
-  contentType: z.string().refine((t) => ALLOWED_TYPES.includes(t), {
+  contentType: z.string().transform((t) => {
+    // Normalize common variants
+    if (t === "image/jpg") return "image/jpeg";
+    if (!t || t === "application/octet-stream") return "image/jpeg";
+    return t;
+  }).refine((t) => ALLOWED_TYPES.includes(t), {
     message: "Only JPEG, PNG, and WebP images are allowed",
   }),
 });

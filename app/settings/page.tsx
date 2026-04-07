@@ -187,7 +187,12 @@ export default function SettingsPage() {
     setIsUploadingAvatar(true);
     try {
       let uploadFile: File | Blob = file;
-      let contentType = file.type || "image/jpeg";
+      // Normalize content type — iOS may send unexpected types or empty string
+      let contentType = file.type?.toLowerCase() || "";
+      // Map all variants to standard MIME types
+      if (!contentType || contentType === "image/jpg" || contentType === "application/octet-stream" || contentType.includes("heic") || contentType.includes("heif")) {
+        contentType = "image/jpeg";
+      }
 
       // If it's already JPEG/PNG/WebP, upload directly
       const directTypes = ["image/jpeg", "image/png", "image/webp"];
