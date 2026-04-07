@@ -130,7 +130,8 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
   const expiryProgress = isExpiring ? Math.max(0, Math.min(1, daysLeft / totalDays)) : 0;
 
   // Trial progress bar: full = lots of time, drains as trial nears end
-  const trialProgress = isTrialing ? Math.max(0, Math.min(1, trialDaysLeft / 7)) : 0;
+  // Use isTrialUser (which implies isTrialing) to avoid stale-state issues
+  const trialProgress = isTrialUser ? Math.max(0, Math.min(1, trialDaysLeft / 7)) : 0;
 
   return (
     <>

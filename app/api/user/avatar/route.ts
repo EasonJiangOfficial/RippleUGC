@@ -1,53 +1,66 @@
 /**
- * POST   /api/user/avatar — get S3 presigned upload URL + save path to DB
+ * POST   /api/user/avatar — upload avatar (server-side S3 upload, no CORS issues)
  * GET    /api/user/avatar — serve avatar (redirect to signed S3 URL or external URL)
  * DELETE /api/user/avatar — remove avatar
  */
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { createSignedUploadUrl, createSignedDownloadUrl, deleteStorageObject } from "@/lib/storage";
+import { uploadBuffer, createSignedDownloadUrl, deleteStorageObject } from "@/lib/storage";
 
-const schema = z.object({
-  contentType: z.string().transform((t) => {
-    const lower = (t || "").toLowerCase();
-    if (lower === "image/jpg" || !lower || lower === "application/octet-stream") return "image/jpeg";
-    if (lower.includes("heic") || lower.includes("heif")) return "image/jpeg";
-    return lower;
-  }).refine((t) => ["image/jpeg", "image/png", "image/webp"].includes(t), {
-    message: "Only JPEG, PNG, and WebP images are allowed",
-  }),
-});
+const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const MAX_SIZE = 10 * 1024 * 1024; // 10 MB
+
+function normalizeContentType(raw: string): string {
+  const lower = (raw || "").toLowerCase();
+  if (!lower || lower === "image/jpg" || lower === "application/octet-stream") return "image/jpeg";
+  if (lower.includes("heic") || lower.includes("heif")) return "image/jpeg";
+  return lower;
+}
 
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  let body;
-  try { body = await req.json(); } catch { return NextResponse.json({ error: "Invalid JSON" }, { status: 400 }); }
+  try {
+    const formData = await req.formData();
+    const file = formData.get("file");
 
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message ?? "Invalid input" },
-      { status: 400 }
-    );
+    if (!file || !(file instanceof Blob)) {
+      return NextResponse.json({ error: "No file provided" }, { status: 400 });
+    }
+
+    if (file.size > MAX_SIZE) {
+      return NextResponse.json({ error: "Image must be under 10 MB" }, { status: 413 });
+    }
+
+    const contentType = normalizeContentType(file.type);
+    if (!ALLOWED_TYPES.includes(contentType)) {
+      return NextResponse.json(
+        { error: "Only JPEG, PNG, and WebP images are allowed" },
+        { status: 400 },
+      );
+    }
+
+    const ext = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1];
+    const storagePath = `avatars/${userId!}/profile.${ext}`;
+
+    // Upload directly to S3 server-side (no presigned URL, no CORS issues)
+    const arrayBuffer = await file.arrayBuffer();
+    await uploadBuffer(storagePath, Buffer.from(arrayBuffer), contentType);
+
+    const imageUrl = `/api/user/avatar?v=${Date.now()}`;
+
+    await prisma.user.update({
+      where: { id: userId! },
+      data: { image: storagePath },
+    });
+
+    return NextResponse.json({ imageUrl });
+  } catch (err) {
+    console.error("[Avatar] Upload failed:", err);
+    return NextResponse.json({ error: "Upload failed" }, { status: 500 });
   }
-
-  const ext = parsed.data.contentType === "image/jpeg" ? "jpg" : parsed.data.contentType.split("/")[1];
-  const storagePath = `avatars/${userId!}/profile.${ext}`;
-
-  const uploadUrl = await createSignedUploadUrl(storagePath, parsed.data.contentType);
-  const imageUrl = `/api/user/avatar?v=${Date.now()}`;
-
-  // Save path to DB now — if upload fails, the old avatar still shows via GET
-  await prisma.user.update({
-    where: { id: userId! },
-    data: { image: storagePath },
-  });
-
-  return NextResponse.json({ uploadUrl, imageUrl });
 }
 
 export async function GET(_req: NextRequest) {

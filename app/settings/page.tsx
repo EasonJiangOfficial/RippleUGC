@@ -187,17 +187,16 @@ export default function SettingsPage() {
     setIsUploadingAvatar(true);
     try {
       let uploadFile: File | Blob = file;
+
       // Normalize content type — iOS may send unexpected types or empty string
       let contentType = file.type?.toLowerCase() || "";
-      // Map all variants to standard MIME types
       if (!contentType || contentType === "image/jpg" || contentType === "application/octet-stream" || contentType.includes("heic") || contentType.includes("heif")) {
         contentType = "image/jpeg";
       }
 
-      // If it's already JPEG/PNG/WebP, upload directly
+      // Convert non-standard formats to JPEG via canvas
       const directTypes = ["image/jpeg", "image/png", "image/webp"];
       if (!directTypes.includes(contentType)) {
-        // Try canvas conversion for HEIC/unknown formats
         let objectUrl = "";
         try {
           objectUrl = URL.createObjectURL(file);
@@ -218,7 +217,6 @@ export default function SettingsPage() {
             canvas.toBlob((b) => b ? resolve(b) : reject(new Error("Conversion failed")), "image/jpeg", 0.9)
           );
           uploadFile = new File([blob], "profile.jpg", { type: "image/jpeg" });
-          contentType = "image/jpeg";
         } catch {
           toast.error("This image format is not supported. Please use JPEG, PNG, or WebP.");
           return;
@@ -227,23 +225,20 @@ export default function SettingsPage() {
         }
       }
 
-      // Step 1: Get presigned upload URL
+      // Upload directly to server (server handles S3 — no CORS issues)
+      const formData = new FormData();
+      formData.append("file", uploadFile);
+
       const res = await fetch("/api/user/avatar", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contentType }),
+        body: formData,
       });
-      const data = await res.json();
-      if (!res.ok) { toast.error(data.error ?? "Upload failed"); return; }
 
-      // Step 2: Upload to S3
-      const uploadRes = await fetch(data.uploadUrl, {
-        method: "PUT",
-        headers: { "Content-Type": contentType },
-        body: uploadFile,
-      });
-      if (!uploadRes.ok) {
-        toast.error("Failed to upload image");
+      let data;
+      try { data = await res.json(); } catch { data = {}; }
+
+      if (!res.ok) {
+        toast.error(data.error ?? "Upload failed");
         return;
       }
 
