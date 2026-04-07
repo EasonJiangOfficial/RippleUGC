@@ -57,10 +57,14 @@ export async function POST(req: NextRequest) {
   const storagePath = `avatars/${userId!}/profile.jpg`;
   try {
     const arrayBuffer = await blob.arrayBuffer();
-    await uploadBuffer(storagePath, Buffer.from(arrayBuffer), contentType);
+    const buffer = Buffer.from(arrayBuffer);
+    console.log(`[Avatar] Uploading ${buffer.length} bytes as ${contentType} to ${storagePath}`);
+    await uploadBuffer(storagePath, buffer, contentType);
+    console.log("[Avatar] S3 upload succeeded");
   } catch (err) {
-    console.error("[Avatar] S3 upload failed:", err);
-    return NextResponse.json({ error: "Storage upload failed" }, { status: 500 });
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("[Avatar] S3 upload failed:", msg, err);
+    return NextResponse.json({ error: `Storage upload failed: ${msg}` }, { status: 500 });
   }
 
   // Step 4: Save to DB
