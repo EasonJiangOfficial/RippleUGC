@@ -1682,7 +1682,7 @@ export function PlannerSlideout({
               <span
                 className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
                   feedbackEnabled && isPro
-                    ? "bg-white translate-x-5.5"
+                    ? "bg-white translate-x-5"
                     : "bg-white translate-x-0.5"
                 }`}
               />

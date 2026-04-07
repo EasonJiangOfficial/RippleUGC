@@ -8,6 +8,7 @@ import { z } from "zod";
 import dayjs from "dayjs";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { getPublicUrl } from "@/lib/storage";
 
 
 const viewBonusTierSchema = z.object({
@@ -80,7 +81,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   // Use public proxy URLs for video thumbnails (bucket is public, no signed URLs needed)
   const postsWithThumbnails = campaign.scheduledPosts.map((post) => {
     const thumbnailUrl = post.video?.storagePath
-      ? `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION ?? "us-east-1"}.amazonaws.com/${post.video.storagePath}`
+      ? getPublicUrl(post.video.storagePath)
       : null;
     return {
       ...post,

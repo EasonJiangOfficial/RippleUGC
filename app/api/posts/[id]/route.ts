@@ -418,6 +418,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   // Update post targets (accounts) if provided
   if (postToAccountIds) {
+    // Verify all accounts belong to the authenticated user
+    const ownedAccounts = await prisma.connectedAccount.findMany({
+      where: { id: { in: postToAccountIds }, userId: userId! },
+      select: { id: true },
+    });
+    if (ownedAccounts.length !== postToAccountIds.length) {
+      return NextResponse.json({ error: "One or more accounts not found" }, { status: 400 });
+    }
+
     // Remove old targets
     await prisma.postTarget.deleteMany({
       where: { scheduledPostId: id },

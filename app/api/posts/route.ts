@@ -12,6 +12,7 @@ import { canCreatePost, incrementPostUsage } from "@/lib/plan";
 import { getSiteSettings } from "@/lib/site-settings";
 import { notifyNewPost } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { getPublicUrl } from "@/lib/storage";
 import dayjs from "dayjs";
 
 const createSchema = z.object({
@@ -242,5 +243,17 @@ export async function GET(req: NextRequest) {
     },
   });
 
-  return NextResponse.json(posts);
+  const postsWithThumbnails = posts.map((post) => {
+    const thumbnailUrl = post.video?.storagePath
+      ? getPublicUrl(post.video.storagePath)
+      : null;
+    return {
+      ...post,
+      video: post.video
+        ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
+        : post.video,
+    };
+  });
+
+  return NextResponse.json(postsWithThumbnails);
 }

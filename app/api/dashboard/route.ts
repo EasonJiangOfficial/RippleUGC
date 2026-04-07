@@ -16,6 +16,7 @@ import { matchQueue } from "@/lib/queue";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { generateHashes } from "@/lib/matching/hash";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
+import { getPublicUrl } from "@/lib/storage";
 import dayjs from "dayjs";
 import utc from "dayjs/plugin/utc";
 
@@ -316,7 +317,7 @@ export async function GET(_req: NextRequest) {
   // Build thumbnail URLs for recent posts (same as campaign route)
   const recentPostsWithThumbnails = recentPosts.map((post) => {
     const thumbnailUrl = post.video?.storagePath
-      ? `https://${process.env.S3_BUCKET_NAME}.s3.${process.env.AWS_REGION ?? "us-east-1"}.amazonaws.com/${post.video.storagePath}`
+      ? getPublicUrl(post.video.storagePath)
       : null;
     return {
       ...post,
