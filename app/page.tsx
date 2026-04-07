@@ -147,13 +147,13 @@ function buildParticles(count: number): IconParticle[] {
   return particles;
 }
 
-const ICON_PARTICLES_DESKTOP = buildParticles(140);
-const ICON_PARTICLES_MOBILE = buildParticles(48);
-const PROXIMITY_RADIUS = 500;  // much bigger — effect fades with distance
+const ICON_PARTICLES_DESKTOP = buildParticles(70);
+const ICON_PARTICLES_MOBILE = buildParticles(30);
+const PROXIMITY_RADIUS = 350;
 const PUSH_STRENGTH = 30;
-const LINE_CONNECT_PX = 160;
-const LINE_HARD_MAX_PX = 240;  // never draw a line longer than this
-const LINE_MOUSE_RADIUS = 500;
+const LINE_CONNECT_PX = 120;
+const LINE_HARD_MAX_PX = 180;
+const LINE_MOUSE_RADIUS = 350;
 
 /* ─── Interactive social icon field ────────────────────────────── */
 function HeroIconField() {
@@ -767,38 +767,59 @@ function ScrollDrawLine({ className = "" }: { className?: string }) {
 
 
 /* ─── Parallax wrapper (zero re-renders, direct DOM mutation) ───── */
+/* ─── Shared parallax scroll listener (single RAF for all layers) ── */
+const parallaxLayers = new Set<{ el: HTMLDivElement; speed: number }>();
+let parallaxRaf = 0;
+let parallaxListening = false;
+
+function parallaxTick() {
+  const viewCenter = window.innerHeight / 2;
+  parallaxLayers.forEach(({ el, speed }) => {
+    const rect = el.getBoundingClientRect();
+    const center = rect.top + rect.height / 2;
+    el.style.transform = `translateY(${(center - viewCenter) * speed}px)`;
+  });
+}
+
+function parallaxOnScroll() {
+  cancelAnimationFrame(parallaxRaf);
+  parallaxRaf = requestAnimationFrame(parallaxTick);
+}
+
+function startParallaxListener() {
+  if (parallaxListening) return;
+  parallaxListening = true;
+  window.addEventListener("scroll", parallaxOnScroll, { passive: true });
+}
+
+function stopParallaxListener() {
+  if (parallaxLayers.size > 0) return;
+  parallaxListening = false;
+  window.removeEventListener("scroll", parallaxOnScroll);
+  cancelAnimationFrame(parallaxRaf);
+}
+
 function ParallaxLayer({ children, speed = 0.05, className = "" }: { children: React.ReactNode; speed?: number; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // No parallax on mobile
     if (window.innerWidth < 768) return;
     const el = ref.current;
     if (!el) return;
 
-    let raf = 0;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      const center = rect.top + rect.height / 2;
-      const viewCenter = window.innerHeight / 2;
-      el.style.transform = `translateY(${(center - viewCenter) * speed}px)`;
-    };
+    const entry = { el, speed };
+    parallaxLayers.add(entry);
+    startParallaxListener();
+    parallaxTick();
 
-    const onScroll = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(update);
-    };
-
-    window.addEventListener("scroll", onScroll, { passive: true });
-    update();
     return () => {
-      window.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(raf);
+      parallaxLayers.delete(entry);
+      stopParallaxListener();
     };
   }, [speed]);
 
   return (
-    <div ref={ref} className={className}>
+    <div ref={ref} className={className} style={{ willChange: "transform" }}>
       {children}
     </div>
   );
@@ -1413,7 +1434,7 @@ export default function LandingPage() {
   };
 
   return (
-    <div className="min-h-screen text-gray-900 bg-white">
+    <div className="min-h-screen text-gray-900 bg-white" style={{ overflowX: "clip" }}>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
@@ -2140,9 +2161,9 @@ export default function LandingPage() {
           variants={stagger}
           className="w-[90vw] max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
-          <motion.div variants={fadeUp} className="order-2 lg:order-1 justify-self-start">
+          <motion.div variants={fadeUp} className="order-2 lg:order-1 justify-self-start lg:justify-self-auto">
             <ParallaxLayer speed={0.04} className="w-full">
-            <div className="relative aspect-square max-w-md hover:-translate-y-2 transition-transform duration-300 rounded-3xl">
+            <div className="relative aspect-[4/5] max-w-md lg:max-w-[480px] hover:-translate-y-2 transition-transform duration-300 rounded-3xl">
               <div className="absolute inset-0 bg-gradient-to-br from-blue-100 to-blue-50 rounded-3xl" />
               <div className="absolute inset-6 bg-white rounded-2xl shadow-lg border border-gray-100 p-6 flex flex-col justify-center conic-border">
                 <div className="flex items-center gap-3 mb-6">
