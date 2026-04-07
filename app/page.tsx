@@ -767,59 +767,38 @@ function ScrollDrawLine({ className = "" }: { className?: string }) {
 
 
 /* ─── Parallax wrapper (zero re-renders, direct DOM mutation) ───── */
-/* ─── Shared parallax scroll listener (single RAF for all layers) ── */
-const parallaxLayers = new Set<{ el: HTMLDivElement; speed: number }>();
-let parallaxRaf = 0;
-let parallaxListening = false;
-
-function parallaxTick() {
-  const viewCenter = window.innerHeight / 2;
-  parallaxLayers.forEach(({ el, speed }) => {
-    const rect = el.getBoundingClientRect();
-    const center = rect.top + rect.height / 2;
-    el.style.transform = `translateY(${(center - viewCenter) * speed}px)`;
-  });
-}
-
-function parallaxOnScroll() {
-  cancelAnimationFrame(parallaxRaf);
-  parallaxRaf = requestAnimationFrame(parallaxTick);
-}
-
-function startParallaxListener() {
-  if (parallaxListening) return;
-  parallaxListening = true;
-  window.addEventListener("scroll", parallaxOnScroll, { passive: true });
-}
-
-function stopParallaxListener() {
-  if (parallaxLayers.size > 0) return;
-  parallaxListening = false;
-  window.removeEventListener("scroll", parallaxOnScroll);
-  cancelAnimationFrame(parallaxRaf);
-}
-
 function ParallaxLayer({ children, speed = 0.05, className = "" }: { children: React.ReactNode; speed?: number; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    // No parallax on mobile
     if (window.innerWidth < 768) return;
     const el = ref.current;
     if (!el) return;
 
-    const entry = { el, speed };
-    parallaxLayers.add(entry);
-    startParallaxListener();
-    parallaxTick();
+    let raf = 0;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const center = rect.top + rect.height / 2;
+      const viewCenter = window.innerHeight / 2;
+      el.style.transform = `translateY(${(center - viewCenter) * speed}px)`;
+    };
 
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(update);
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    update();
     return () => {
-      parallaxLayers.delete(entry);
-      stopParallaxListener();
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
     };
   }, [speed]);
 
   return (
-    <div ref={ref} className={className} style={{ willChange: "transform" }}>
+    <div ref={ref} className={className}>
       {children}
     </div>
   );
