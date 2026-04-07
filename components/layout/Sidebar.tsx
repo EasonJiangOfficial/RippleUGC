@@ -39,6 +39,7 @@ const navigation = [
 interface PlanData {
   plan: string;
   planExpiresAt?: string | null;
+  trialUser?: boolean;
   trial?: {
     isTrialing: boolean;
     trialExpired: boolean;
@@ -113,6 +114,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
   }, [menuOpen]);
 
   const userPlan = planData.plan;
+  const isTrialUser = planData.trialUser ?? false;
   const isTrialing = planData.trial?.isTrialing ?? false;
   const trialExpired = planData.trial?.trialExpired ?? false;
   const trialDaysLeft = planData.trial?.daysLeft ?? 0;
@@ -199,8 +201,8 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
         </div>
       )}
 
-      {/* Trial countdown — active trial */}
-      {userPlan !== "PRO" && userPlan !== "ADMIN" && isTrialing && (
+      {/* Trial countdown — active trial (PRO plan but no Stripe subscription) */}
+      {isTrialUser && (
         <div className="mx-4 mb-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 p-3">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
@@ -224,7 +226,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
       )}
 
       {/* Trial expired — not subscribed */}
-      {userPlan !== "PRO" && userPlan !== "ADMIN" && trialExpired && (
+      {userPlan === "FREE" && trialExpired && (
         <div className="mx-4 mb-3 rounded-xl bg-red-500/10 border border-red-500/20 p-3">
           <div className="flex items-center gap-1.5 mb-2">
             <AlertTriangle className="h-3.5 w-3.5 text-red-500" />
