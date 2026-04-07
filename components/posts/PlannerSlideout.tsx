@@ -169,6 +169,15 @@ export function PlannerSlideout({
   const toast = useToast();
   const router = useRouter();
 
+  // ─── Pro plan check ───────────────────────────────────────────────────────
+  const [isPro, setIsPro] = useState(false);
+  useEffect(() => {
+    fetch("/api/user/plan")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setIsPro(d?.isPro || d?.trial?.isTrialing || false))
+      .catch(() => {});
+  }, []);
+
   // ─── Delete state ──────────────────────────────────────────────────────────
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -1753,8 +1762,8 @@ export function PlannerSlideout({
           {feedbackEnabled ? "Submit for Approval" : "Schedule Post"}
         </Button>
 
-        {/* Inspiration section */}
-        <div className="pt-4">
+        {/* Inspiration section — Pro only */}
+        <div className={`pt-4 ${!isPro ? "pointer-events-none grayscale opacity-50" : ""}`}>
           <InspirationSection campaignId={campaignId} />
         </div>
       </form>
