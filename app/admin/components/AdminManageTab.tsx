@@ -28,6 +28,7 @@ interface AdminManageTabProps {
   onDeleteUser: (id: string) => void;
   onTogglePlan: (userId: string, currentPlan: string) => void;
   onToggleOnboarding: (userId: string, currentValue: boolean) => void;
+  onSetTrialDays: (userId: string, days: number) => void;
   onCreateBrand: (form: {
     email: string;
     password: string;
@@ -51,6 +52,7 @@ export default function AdminManageTab({
   onDeleteUser,
   onTogglePlan,
   onToggleOnboarding,
+  onSetTrialDays,
   onCreateBrand,
   onLoadStats,
 }: AdminManageTabProps) {
@@ -297,11 +299,24 @@ export default function AdminManageTab({
                 >
                   {togglingPlanId === u.id ? "..." : u.trialUser ? "TRIAL" : u.plan}
                 </button>
-                {u.trialUser && u.trialDaysLeft !== null && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/20 text-emerald-400">
-                    {u.trialDaysLeft}d left
-                  </span>
-                )}
+                <button
+                  onClick={() => {
+                    const input = prompt(
+                      `Set trial days for ${u.name || u.email}\nCurrent: ${u.trialUser ? u.trialDaysLeft + " days left" : u.trialEndsAt ? "expired" : "no trial"}\n\nEnter number of days (0 to expire):`,
+                      String(u.trialDaysLeft ?? 7)
+                    );
+                    if (input === null) return;
+                    const days = parseInt(input, 10);
+                    if (isNaN(days) || days < 0) return;
+                    onSetTrialDays(u.id, days);
+                  }}
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium cursor-pointer hover:opacity-80 transition-opacity ${
+                    u.trialUser ? "bg-emerald-500/20 text-emerald-400" : "bg-zinc-500/20 text-themed-dim"
+                  }`}
+                  title="Click to set trial days"
+                >
+                  {u.trialUser ? `${u.trialDaysLeft}d trial` : "Set trial"}
+                </button>
                 <button
                   onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}
                   disabled={togglingOnboardingId === u.id}

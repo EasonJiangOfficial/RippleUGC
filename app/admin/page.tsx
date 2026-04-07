@@ -423,6 +423,24 @@ export default function AdminPage() {
     }
   };
 
+  const handleSetTrialDays = async (userId: string, days: number) => {
+    try {
+      const res = await fetch("/api/admin", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, trialDays: days }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        alert(data.error ?? "Failed to update trial");
+        return;
+      }
+      loadStats();
+    } catch {
+      alert("Failed to update trial");
+    }
+  };
+
   const handleToggleOnboarding = async (userId: string, currentValue: boolean) => {
     const newValue = !currentValue;
     setTogglingOnboardingId(userId);
@@ -624,6 +642,7 @@ export default function AdminPage() {
               onDeleteUser={handleDeleteUser}
               onTogglePlan={handleTogglePlan}
               onToggleOnboarding={handleToggleOnboarding}
+              onSetTrialDays={handleSetTrialDays}
               onCreateBrand={handleCreateBrand}
               onLoadStats={loadStats}
             />
