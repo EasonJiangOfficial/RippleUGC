@@ -747,8 +747,8 @@ export function PlannerSlideout({
           scheduledAt: scheduleDate.toISOString(),
           accountIds: Array.from(selectedAccounts),
           campaignId,
-          feedback: feedbackEnabled,
-          recordWarmup,
+          feedback: isPro && feedbackEnabled,
+          recordWarmup: isPro && recordWarmup,
         }),
       });
 
@@ -1652,8 +1652,8 @@ export function PlannerSlideout({
           )}
         </div>
 
-        {/* Feedback toggle — Pro only */}
-        <div className={`rounded-xl border border-themed surface-secondary p-4 ${!isPro ? "opacity-50" : ""}`}>
+        {/* Feedback toggle — Pro only (greyed out but doesn't block free features) */}
+        <div className={`rounded-xl border border-themed surface-secondary p-4 ${!isPro ? "opacity-40" : ""}`}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-lg bg-blue-600/10 flex items-center justify-center">
@@ -1673,7 +1673,7 @@ export function PlannerSlideout({
                 setFeedbackEnabled(!feedbackEnabled);
               }}
               className={`relative w-11 h-6 rounded-full transition-colors ${
-                !isPro ? "cursor-not-allowed" :
+                !isPro ? "cursor-not-allowed bg-black/10 dark:bg-white/10" :
                 feedbackEnabled
                   ? "bg-blue-600"
                   : "bg-black/10 dark:bg-white/10"
@@ -1699,10 +1699,10 @@ export function PlannerSlideout({
           )}
         </div>
 
-        {/* Record Warmup */}
-        <div className="flex items-center justify-between">
+        {/* Record Warmup — Pro only */}
+        <div className={`flex items-center justify-between ${!isPro ? "opacity-50" : ""}`}>
           <div>
-            <p className="text-sm font-medium text-themed">Record Warmup</p>
+            <p className="text-sm font-medium text-themed">Record Warmup {!isPro && <span className="text-[10px] text-themed-dim ml-1">(Pro)</span>}</p>
             <p className="text-[10px] text-themed-dim mt-0.5">
               Only recommended for testing. Do not use regularly.
             </p>
@@ -1710,6 +1710,7 @@ export function PlannerSlideout({
           <button
             type="button"
             onClick={() => {
+              if (!isPro) return;
               if (!recordWarmup) {
                 setShowRecordConfirm(true);
               } else {
@@ -1717,11 +1718,12 @@ export function PlannerSlideout({
               }
             }}
             className={`relative w-10 h-5 rounded-full transition-colors ${
+              !isPro ? "cursor-not-allowed" :
               recordWarmup ? "bg-green-500" : "bg-gray-300 dark:bg-gray-600"
             }`}
           >
             <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
-              recordWarmup ? "translate-x-5" : ""
+              recordWarmup && isPro ? "translate-x-5" : ""
             }`} />
           </button>
         </div>
@@ -1761,9 +1763,9 @@ export function PlannerSlideout({
           size="lg"
           className="w-full"
           isLoading={isUploading || isSubmitting}
-          disabled={!hasVideo || !campaignId || selectedAccounts.size === 0 || !scheduledAt || (feedbackEnabled && !hasMessagingConnected)}
+          disabled={!hasVideo || !campaignId || selectedAccounts.size === 0 || !scheduledAt || (feedbackEnabled && isPro && !hasMessagingConnected)}
         >
-          {feedbackEnabled ? "Submit for Approval" : "Schedule Post"}
+          {feedbackEnabled && isPro ? "Submit for Approval" : "Schedule Post"}
         </Button>
 
         {/* Inspiration section — Pro only */}
