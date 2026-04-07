@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RippleUGC Warmup</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <!-- Login Section -->
+  <div id="login-section" class="section">
+    <div class="logo-header">
+      <h1>RippleUGC</h1>
+      <p class="subtitle">Engagement Warmup Bot</p>
+    </div>
+    <div class="login-form">
+      <label for="api-key-input">API Key</label>
+      <input
+        type="password"
+        id="api-key-input"
+        placeholder="Enter your API key"
+        autocomplete="off"
+      />
+      <button id="connect-btn" class="btn btn-primary">Connect to RippleUGC</button>
+      <p class="hint">Get your API key from <a href="https://rippleugc.com/settings" target="_blank">rippleugc.com/settings</a></p>
+    </div>
+    <div id="login-error" class="error-msg hidden"></div>
+  </div>
+
+  <!-- Main Section -->
+  <div id="main-section" class="section hidden">
+    <!-- User Info -->
+    <div class="user-bar">
+      <div class="user-info">
+        <span id="user-name" class="user-name"></span>
+        <span id="user-email" class="user-email"></span>
+      </div>
+      <div id="status-badge" class="status-badge idle">
+        <span class="status-dot"></span>
+        <span id="status-text">No upcoming posts</span>
+      </div>
+    </div>
+
+    <!-- Manual Warmup -->
+    <div class="card">
+      <h2>Start Warmup</h2>
+      <div class="platform-selector">
+        <button class="platform-btn selected" data-platform="both">Both</button>
+        <button class="platform-btn" data-platform="instagram">Instagram</button>
+        <button class="platform-btn" data-platform="tiktok">TikTok</button>
+      </div>
+      <button id="start-warmup-btn" class="btn btn-primary btn-full">Start Warmup Now</button>
+    </div>
+
+    <!-- Active Session -->
+    <div id="active-session" class="card hidden">
+      <h2>Active Session</h2>
+      <div class="session-info">
+        <div class="session-row">
+          <span class="label">Platform</span>
+          <span id="session-platform" class="value"></span>
+        </div>
+        <div class="session-row">
+          <span class="label">Elapsed</span>
+          <span id="session-elapsed" class="value">0:00</span>
+        </div>
+        <div class="session-stats">
+          <div class="stat">
+            <span id="stat-watched" class="stat-value">0</span>
+            <span class="stat-label">Watched</span>
+          </div>
+          <div class="stat">
+            <span id="stat-liked" class="stat-value">0</span>
+            <span class="stat-label">Liked</span>
+          </div>
+          <div class="stat">
+            <span id="stat-commented" class="stat-value">0</span>
+            <span class="stat-label">Commented</span>
+          </div>
+        </div>
+      </div>
+      <button id="stop-warmup-btn" class="btn btn-danger btn-full">Stop Warmup</button>
+    </div>
+
+    <!-- Settings -->
+    <div class="card collapsible">
+      <h2 class="collapsible-header">
+        Settings
+        <span class="chevron">&#9662;</span>
+      </h2>
+      <div class="collapsible-body">
+        <div class="setting-row">
+          <label for="duration-select">Session Duration</label>
+          <select id="duration-select">
+            <option value="5">5 min</option>
+            <option value="10" selected>10 min</option>
+            <option value="15">15 min</option>
+            <option value="20">20 min</option>
+            <option value="30">30 min</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <label for="intensity-select">Engagement Intensity</label>
+          <select id="intensity-select">
+            <option value="low">Low (watch only)</option>
+            <option value="medium" selected>Medium (watch + like)</option>
+            <option value="high">High (watch + like + comment)</option>
+          </select>
+        </div>
+        <div class="setting-row toggle-row">
+          <label>Instagram</label>
+          <label class="toggle">
+            <input type="checkbox" id="toggle-instagram" checked />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div class="setting-row toggle-row">
+          <label>TikTok</label>
+          <label class="toggle">
+            <input type="checkbox" id="toggle-tiktok" checked />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <label for="api-base-input">API Base URL</label>
+          <input type="text" id="api-base-input" placeholder="https://rippleugc.com" />
+        </div>
+      </div>
+    </div>
+
+    <!-- History -->
+    <div class="card collapsible">
+      <h2 class="collapsible-header">
+        Recent Sessions
+        <span class="chevron">&#9662;</span>
+      </h2>
+      <div class="collapsible-body">
+        <div id="history-list" class="history-list">
+          <p class="empty-state">No sessions yet</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Disconnect -->
+    <div class="footer">
+      <a href="#" id="disconnect-link" class="disconnect-link">Disconnect</a>
+    </div>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div id="loading-overlay" class="loading-overlay hidden">
+    <div class="spinner"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
