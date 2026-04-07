@@ -56,16 +56,16 @@ beforeEach(() => {
 // ─── PHASE_ORDER ─────────────────────────────────────────────────────────────
 
 describe("PHASE_ORDER", () => {
-  it("has exactly 8 entries", () => {
-    expect(PHASE_ORDER).toHaveLength(8);
+  it("has exactly 5 entries", () => {
+    expect(PHASE_ORDER).toHaveLength(5);
   });
 
   it("starts with dashboard", () => {
     expect(PHASE_ORDER[0]).toBe("dashboard");
   });
 
-  it("ends with settings", () => {
-    expect(PHASE_ORDER[PHASE_ORDER.length - 1]).toBe("settings");
+  it("ends with finances", () => {
+    expect(PHASE_ORDER[PHASE_ORDER.length - 1]).toBe("finances");
   });
 
   it("contains all expected phases in order", () => {
@@ -74,10 +74,7 @@ describe("PHASE_ORDER", () => {
       "campaigns",
       "campaign-detail",
       "create-post",
-      "calendar",
       "finances",
-      "accounts",
-      "settings",
     ]);
   });
 
@@ -224,24 +221,14 @@ describe("getCurrentPhase()", () => {
     expect(getCurrentPhase()).toBe("create-post");
   });
 
-  it("maps index 4 to 'calendar'", () => {
+  it("maps index 4 to 'finances' (last phase)", () => {
     store["tutorial-current-phase"] = "4";
-    expect(getCurrentPhase()).toBe("calendar");
-  });
-
-  it("maps index 5 to 'finances'", () => {
-    store["tutorial-current-phase"] = "5";
     expect(getCurrentPhase()).toBe("finances");
   });
 
-  it("maps index 6 to 'accounts'", () => {
-    store["tutorial-current-phase"] = "6";
-    expect(getCurrentPhase()).toBe("accounts");
-  });
-
-  it("maps index 7 to 'settings' (last phase)", () => {
-    store["tutorial-current-phase"] = "7";
-    expect(getCurrentPhase()).toBe("settings");
+  it("clamps out-of-range index to last phase", () => {
+    store["tutorial-current-phase"] = "10";
+    expect(getCurrentPhase()).toBe("finances");
   });
 });
 
@@ -302,7 +289,7 @@ describe("setPhase()", () => {
 
   it("getCurrentPhase returns the expected phase after setPhase", () => {
     setPhase(4);
-    expect(getCurrentPhase()).toBe("calendar");
+    expect(getCurrentPhase()).toBe("finances");
   });
 });
 
