@@ -310,6 +310,7 @@ export async function getPlanStatus(userId: string) {
       trialCampaignsUsed: true,
       dailyUploadCount: true,
       dailyUploadDate: true,
+      stripeSubscriptionId: true,
     },
   });
   if (!user) return null;
@@ -335,12 +336,15 @@ export async function getPlanStatus(userId: string) {
 
   const isAdmin = user.plan === "ADMIN";
   const isPro = user.plan === "PRO" || isAdmin;
+  // Trial user = PRO plan but no Stripe subscription (hasn't paid yet)
+  const trialUser = isPro && !user.stripeSubscriptionId && isTrialing;
 
   return {
     plan: user.plan,
     planExpiresAt: user.planExpiresAt,
     isPro,
     isAdmin,
+    trialUser,
     trial: {
       isTrialing,
       trialExpired: !isPro && trialExpired,
