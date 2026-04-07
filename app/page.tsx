@@ -1434,7 +1434,7 @@ export default function LandingPage() {
   };
 
   return (
-    <div className="min-h-screen text-gray-900 bg-white" style={{ overflowX: "clip" }}>
+    <div className="min-h-screen text-gray-900 bg-white">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
