@@ -38,11 +38,12 @@ function getBucket(): string {
  * Generate a presigned PUT URL so the browser can upload directly to S3.
  * The URL expires in 15 minutes (900 seconds).
  */
-export async function createSignedUploadUrl(path: string): Promise<string> {
+export async function createSignedUploadUrl(path: string, contentType?: string): Promise<string> {
   const client = getS3Client();
   const command = new PutObjectCommand({
     Bucket: getBucket(),
     Key: path,
+    ...(contentType ? { ContentType: contentType } : {}),
   });
   return getSignedUrl(client, command, { expiresIn: 900 });
 }

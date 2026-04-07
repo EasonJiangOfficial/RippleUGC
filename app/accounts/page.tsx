@@ -224,26 +224,24 @@ export default function AccountsPage() {
             <Link2 className="w-4 h-4 mr-1.5" />
             Link Accounts to Auto Warmup
           </Button>
-          <Button
+          <button
             data-tutorial="connect-instagram"
-            variant="ghost"
-            className="bg-gradient-to-tr from-blue-500/20 to-orange-400/20 hover:from-blue-500/30 hover:to-orange-400/30 border border-themed"
+            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-white shadow-md shadow-pink-500/25 hover:shadow-lg hover:shadow-pink-500/30 transition-all duration-200"
             onClick={() => (openOAuthPopup("/api/oauth/instagram"))}
           >
             <Instagram className="mr-2 h-4 w-4" />
             Connect Instagram
-          </Button>
-          <Button
+          </button>
+          <button
             data-tutorial="connect-tiktok"
-            variant="ghost"
-            className="bg-black/40 hover:bg-black/60 border border-themed"
+            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gray-900 hover:bg-black text-white shadow-md shadow-gray-900/25 hover:shadow-lg hover:shadow-black/30 transition-all duration-200"
             onClick={() => (openOAuthPopup("/api/oauth/tiktok"))}
           >
             <svg className="mr-2 h-4 w-4 fill-current" viewBox="0 0 448 512" xmlns="http://www.w3.org/2000/svg">
                <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z"/>
             </svg>
             Connect TikTok
-          </Button>
+          </button>
         </div>
       </div>
 

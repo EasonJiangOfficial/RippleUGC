@@ -4,25 +4,14 @@
  */
 
 const DEFAULT_COMMENTS: readonly string[] = [
-  "Love this! 🔥",
-  "This is amazing! 🙌",
-  "So good!! 💯",
-  "Wow, great content! 👏",
-  "Need more of this! 😍",
-  "This is fire 🔥🔥",
-  "Absolutely love this ❤️",
-  "So inspiring! ✨",
-  "This made my day 😊",
-  "Incredible work! 💪",
-  "Can't stop watching this 👀",
-  "This deserves more views! 🚀",
+  "naw fr tho thats valid 🙌",
+  "shi is fire 🔥🔥",
+  "love this shi so relatable ❤️",
+  "dayuuum so inspiring",
+  "Can't stop watching this shi is sick👀",
+  "shi deserves more views 🚀",
   "Obsessed with this content 😭",
-  "Keep creating! 🎬",
-  "This is everything 💫",
-  "So underrated! 👑",
-  "Vibes are immaculate ✨",
-  "Saved this for later 🔖",
-  "The quality is insane 🤯",
+  "ur shi is underrated 👑",
   "Legend 🐐",
 ] as const;
 
