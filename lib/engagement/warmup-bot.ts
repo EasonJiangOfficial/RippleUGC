@@ -78,7 +78,7 @@ async function dismissPopups(
     const dismissTexts =
       platform === "INSTAGRAM"
         ? ["Not now", "Not Now", "Decline optional cookies", "Allow all cookies"]
-        : ["Not now", "Not Now", "Decline", "Close", "Maybe later"];
+        : ["Not now", "Not Now", "Decline", "Close", "Maybe later", "Got it", "Return to TikTok"];
 
     for (const text of dismissTexts) {
       try {
@@ -259,7 +259,16 @@ export async function runWarmup(
           });
           await sleep(1000);
         } else {
+          // TikTok desktop: ArrowDown advances to next video
           await page.keyboard.press("ArrowDown");
+          await sleep(1000);
+          // Dismiss any notification toasts that appeared
+          await page.evaluate(() => {
+            // TikTok notification toasts block the screen — click them away
+            document.querySelectorAll('[class*="NotificationList"], [class*="toast"], [class*="notification"]').forEach(el => {
+              (el as HTMLElement).style.display = 'none';
+            });
+          }).catch(() => {});
         }
       } catch (scrollErr) {
         console.warn(`[${tag}] scroll failed:`, scrollErr instanceof Error ? scrollErr.message : scrollErr);
@@ -422,47 +431,97 @@ async function performTikTokInteractions(
   customComments?: readonly string[]
 ): Promise<void> {
   try {
+    // Like — data-e2e="like-icon"
     if (shouldPerform(ACTION_RATES.LIKE)) {
-      const likeButton = page.locator(
-        '[data-e2e="like-icon"], [data-e2e="browse-like-icon"]'
-      );
-      if ((await likeButton.count()) > 0) {
-        await likeButton.first().click({ timeout: 2_000 }).catch(() => {});
+      await sleep(500 + Math.random() * 500);
+      const likeBtn = page.locator('[data-e2e="like-icon"]').first();
+      if (await likeBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+        await likeBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
         await recordAction("LIKE");
-        await sleep(500 + Math.random() * 1_000);
+        await sleep(500);
       }
     }
 
+    // Comment — click comment icon, then type
     if (shouldPerform(ACTION_RATES.COMMENT)) {
+      await sleep(500 + Math.random() * 500);
       const comment = pickRandomComment(customComments);
-      const commentInput = page.locator(
-        '[data-e2e="comment-input"], [contenteditable="true"]'
-      );
-      if ((await commentInput.count()) > 0) {
-        await commentInput.first().click({ timeout: 2_000 }).catch(() => {});
-        await commentInput.first().fill(comment).catch(() => {});
-        await page.keyboard.press("Enter");
-        await recordAction("COMMENT", comment);
-        await sleep(1_000 + Math.random() * 2_000);
+      const commentIcon = page.locator('[data-e2e="comment-icon"]').first();
+      if (await commentIcon.isVisible({ timeout: 1_000 }).catch(() => false)) {
+        await commentIcon.click({ force: true, timeout: 2_000 }).catch(() => {});
+        await sleep(1200);
+        const commentInput = page.locator(
+          '[data-e2e="comment-input"], textarea, [contenteditable="true"]'
+        ).first();
+        if (await commentInput.isVisible({ timeout: 2_000 }).catch(() => false)) {
+          await commentInput.click({ force: true }).catch(() => {});
+          await sleep(300);
+          await page.keyboard.type(comment, { delay: 40 });
+          await sleep(300);
+          // Post button
+          const postBtn = page.locator('[data-e2e="comment-post-button"], button:has-text("Post")').first();
+          if (await postBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+            await postBtn.click({ force: true }).catch(() => {});
+            await recordAction("COMMENT", comment);
+          }
+          await sleep(800);
+        }
+        // Go back
+        const backBtn = page.locator('[aria-label="Back"], [aria-label="Close"]').first();
+        if (await backBtn.isVisible({ timeout: 500 }).catch(() => false)) {
+          await backBtn.click({ force: true }).catch(() => {});
+          await sleep(300);
+        }
       }
     }
 
-    if (shouldPerform(ACTION_RATES.FOLLOW)) {
-      const followButton = page.locator(
-        '[data-e2e="browse-follow"], button:has-text("Follow")'
-      );
-      if ((await followButton.count()) > 0) {
-        await followButton.first().click({ timeout: 2_000 }).catch(() => {});
-        await recordAction("FOLLOW");
-        await sleep(1_000 + Math.random() * 1_500);
-      }
-    }
-
+    // Share / Copy link — click share icon then copy link
     if (shouldPerform(ACTION_RATES.COPY_LINK)) {
-      await recordAction("COPY_LINK");
+      await sleep(500 + Math.random() * 500);
+      const shareBtn = page.locator('[data-e2e="share-icon"]').first();
+      if (await shareBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+        await shareBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
+        await sleep(1200);
+        const copyLink = page.locator('[data-e2e="copy-link"], [aria-label="Copy link"]').first();
+        const copyText = page.getByText("Copy link").first();
+        if (await copyLink.isVisible({ timeout: 1_500 }).catch(() => false)) {
+          await copyLink.click({ force: true }).catch(() => {});
+          await recordAction("COPY_LINK");
+          await sleep(500);
+        } else if (await copyText.isVisible({ timeout: 500 }).catch(() => false)) {
+          await copyText.click({ force: true }).catch(() => {});
+          await recordAction("COPY_LINK");
+          await sleep(500);
+        }
+        // Close share menu
+        await page.keyboard.press("Escape");
+        await sleep(300);
+      }
     }
-    if (shouldPerform(ACTION_RATES.RESHARE)) {
-      await recordAction("RESHARE");
+
+    // Follow — data-e2e="follow-button"
+    if (shouldPerform(ACTION_RATES.FOLLOW)) {
+      await sleep(500 + Math.random() * 500);
+      const followBtn = page.locator('[data-e2e="follow-button"]').first();
+      if (await followBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+        const btnText = await followBtn.innerText().catch(() => "");
+        if (btnText.trim() === "Follow" || btnText.includes("Follow")) {
+          await followBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
+          await recordAction("FOLLOW");
+          await sleep(500);
+        }
+      }
+    }
+
+    // Save — bookmark icon
+    if (shouldPerform(ACTION_RATES.SAVE)) {
+      await sleep(500 + Math.random() * 500);
+      const saveBtn = page.locator('[data-e2e="video-save"], [aria-label="Save"], [aria-label="Bookmark"]').first();
+      if (await saveBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+        await saveBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
+        await recordAction("SAVE");
+        await sleep(500);
+      }
     }
   } catch {
     // Non-fatal

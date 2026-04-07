@@ -118,13 +118,16 @@ const warmupWorker = new Worker<WarmupJobData>(
     const sharedBrowser = await getBrowser();
     const viewport = platform === "INSTAGRAM"
       ? { width: 390, height: 844 }
-      : { width: 412, height: 915 };
+      : { width: 900, height: 800 }; // TikTok desktop needs wider viewport for icons
     const context = await sharedBrowser.newContext({
       userAgent:
         platform === "INSTAGRAM"
           ? "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-          : "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.36",
+          // TikTok: desktop UA — mobile swiper doesn't respond to programmatic scroll
+          : "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
       viewport,
+      // Instagram needs isMobile for proper Reels layout
+      ...(platform === "INSTAGRAM" ? { hasTouch: true, isMobile: true } : {}),
       ...(shouldRecord ? { recordVideo: { dir: `/tmp/warmup-recordings`, size: viewport } } : {}),
     });
 
