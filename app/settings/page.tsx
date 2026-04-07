@@ -186,33 +186,25 @@ export default function SettingsPage() {
 
     setIsUploadingAvatar(true);
     try {
-      // Always resize to 512x512 max via canvas — keeps upload under Vercel's
-      // 4.5 MB body limit and ensures fast loading (avatars don't need full res)
-      let objectUrl = "";
+      // Resize to 512px max and convert to JPEG — handles HEIC, PNG, WebP, etc.
+      // Uses createImageBitmap which decodes HEIC natively on iOS Safari
       let uploadBlob: Blob;
       try {
-        objectUrl = URL.createObjectURL(file);
-        const img = new Image();
-        await new Promise<void>((resolve, reject) => {
-          img.onload = () => resolve();
-          img.onerror = () => reject(new Error("Image load failed"));
-          img.src = objectUrl;
-        });
+        const bitmap = await createImageBitmap(file);
         const maxSize = 512;
-        const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
+        const scale = Math.min(maxSize / bitmap.width, maxSize / bitmap.height, 1);
         const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
+        canvas.width = Math.round(bitmap.width * scale);
+        canvas.height = Math.round(bitmap.height * scale);
         const ctx = canvas.getContext("2d")!;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
         uploadBlob = await new Promise<Blob>((resolve, reject) =>
           canvas.toBlob((b) => b ? resolve(b) : reject(new Error("Conversion failed")), "image/jpeg", 0.85)
         );
       } catch {
-        toast.error("This image format is not supported. Please use JPEG, PNG, or WebP.");
+        toast.error("Could not process this image. Please try a different photo.");
         return;
-      } finally {
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
       }
 
       // Upload directly to server (server handles S3 — no CORS issues)
