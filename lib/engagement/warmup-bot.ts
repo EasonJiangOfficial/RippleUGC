@@ -235,29 +235,10 @@ export async function runWarmup(
       try {
         if (platform === "INSTAGRAM") {
           const reelNum = (actionCounts["SCROLL"] ?? 0) + 1;
-          // Instagram Reels uses a custom scroll container (not window scroll)
-          await page.evaluate(() => {
-            // Find the Reels scroll container — large scrollHeight, overflow scroll
-            const all = document.querySelectorAll("div");
-            let scrollEl: HTMLElement | null = null;
-            for (const el of all) {
-              const htmlEl = el as HTMLElement;
-              if (htmlEl.scrollHeight > htmlEl.clientHeight * 2 && htmlEl.clientHeight > 500) {
-                const style = window.getComputedStyle(htmlEl);
-                if (style.overflowY === "scroll" || style.overflow.includes("scroll")) {
-                  scrollEl = htmlEl;
-                  break;
-                }
-              }
-            }
-            if (scrollEl) {
-              // Scroll by exactly one viewport height from current position
-              scrollEl.scrollBy({ top: scrollEl.clientHeight, behavior: "smooth" });
-            } else {
-              window.scrollBy({ top: window.innerHeight, behavior: "smooth" });
-            }
-          });
-          await sleep(1000);
+          // Instagram Reels: mouse.wheel triggers natural snap-scroll behavior
+          await page.mouse.move(195, 400);
+          await page.mouse.wheel(0, 900);
+          await sleep(1200);
         } else {
           // TikTok desktop: ArrowDown advances to next video
           await page.keyboard.press("ArrowDown");
@@ -273,22 +254,36 @@ export async function runWarmup(
       } catch (scrollErr) {
         console.warn(`[${tag}] scroll failed:`, scrollErr instanceof Error ? scrollErr.message : scrollErr);
       }
-      await recordAction("SCROLL");
+      try { await recordAction("SCROLL"); } catch { /* DB write failed, non-fatal */ }
       actionsPerformed++;
 
-      // Watch video — 15-45 seconds (realistic, avoids bot detection)
-      const viewDuration = 15_000 + Math.floor(Math.random() * 30_000);
-      await sleep(viewDuration);
-
-      // Random mouse movement to look human
+      // Detect video duration, then interact WHILE watching (more natural)
+      let viewDuration = 10_000 + Math.floor(Math.random() * 10_000);
       try {
-        const mx = 100 + Math.floor(Math.random() * 300);
-        const my = 200 + Math.floor(Math.random() * 400);
-        await page.mouse.move(mx, my, { steps: 5 + Math.floor(Math.random() * 10) });
-      } catch { /* ignore */ }
-      await sleep(500 + Math.random() * 1500);
+        const videoDuration = await page.evaluate(() => {
+          const videos = document.querySelectorAll("video");
+          for (const v of videos) {
+            if (!v.paused && v.duration && v.duration > 0 && v.duration < 300) {
+              return Math.ceil(v.duration * 1000);
+            }
+          }
+          for (const v of videos) {
+            if (v.duration && v.duration > 0 && v.duration < 300) {
+              return Math.ceil(v.duration * 1000);
+            }
+          }
+          return 0;
+        });
+        if (videoDuration > 0) {
+          viewDuration = videoDuration + 1_000 + Math.floor(Math.random() * 2_000);
+        }
+      } catch { /* use default */ }
+      console.log(`[${tag}] [${ts()}] @${username} watching for ${(viewDuration / 1000).toFixed(0)}s`);
 
-      // Only do ONE interaction per video (more human-like, avoids bot detection)
+      // Interact partway through the video (like a real user)
+      const interactAfter = 2_000 + Math.floor(Math.random() * Math.min(viewDuration - 3000, 5000));
+      await sleep(interactAfter);
+
       try {
         if (platform === "INSTAGRAM") {
           await performInstagramInteractions(page, sessionId, recordAction, customComments);
@@ -299,9 +294,12 @@ export async function runWarmup(
         console.warn(`[${tag}] interaction error (non-fatal):`, interactionErr instanceof Error ? interactionErr.message : interactionErr);
       }
 
-      // Human-like delay before next scroll (3-8 seconds)
-      const delay = 3_000 + Math.floor(Math.random() * 5_000);
-      await sleep(delay);
+      // Wait for the rest of the video to finish
+      const remaining = Math.max(0, viewDuration - interactAfter - 2000);
+      if (remaining > 0) await sleep(remaining);
+
+      // Brief pause before next scroll (1-3 seconds)
+      await sleep(1_000 + Math.floor(Math.random() * 2_000));
     }
 
     await prisma.engagementSession.update({
