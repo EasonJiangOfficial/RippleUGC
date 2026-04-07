@@ -188,19 +188,37 @@ export async function incrementUploadCount(userId: string): Promise<void> {
 export async function syncPlanFromStripe(userId: string): Promise<void> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { plan: true, stripeCustomerId: true, stripeSubscriptionId: true },
+    select: { plan: true, stripeCustomerId: true, stripeSubscriptionId: true, trialEndsAt: true },
   });
-  if (!user?.stripeCustomerId) return;
+  if (!user) return;
 
   // Never touch ADMIN plan — it's manually set
   if (user.plan === "ADMIN") return;
 
-  // If DB already shows PRO with a subscription, nothing to sync
-  if (user.plan === "PRO" && user.stripeSubscriptionId) return;
-
   // If plan is FREE and subscriptionId was explicitly cleared (admin override),
   // don't re-sync from Stripe — respect the manual override
   if (user.plan === "FREE" && !user.stripeSubscriptionId) return;
+
+  // Trial users on PRO without Stripe subscription — check if trial expired
+  if (user.plan === "PRO" && !user.stripeSubscriptionId && !user.stripeCustomerId) {
+    const trialExpired = user.trialEndsAt && user.trialEndsAt.getTime() <= Date.now();
+    if (trialExpired) {
+      await prisma.user.update({
+        where: { id: userId },
+        data: { plan: "FREE" },
+      });
+      await prisma.connectedAccount.updateMany({
+        where: { userId },
+        data: { autoWarmup: false },
+      });
+    }
+    return;
+  }
+
+  if (!user.stripeCustomerId) return;
+
+  // If DB already shows PRO with a subscription, nothing to sync
+  if (user.plan === "PRO" && user.stripeSubscriptionId) return;
 
   try {
     const subscriptions = await stripe.subscriptions.list({

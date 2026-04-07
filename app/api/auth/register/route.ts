@@ -67,6 +67,7 @@ export async function POST(req: NextRequest) {
           role,
           verificationCode,
           verificationExpiry,
+          plan: "PRO",
           trialEndsAt: new Date(Date.now() + TRIAL_DURATION_MS),
           ...(role === "BRAND" ? {
             brandName: brandName || name,

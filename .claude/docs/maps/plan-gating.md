@@ -17,13 +17,18 @@
 | Unlimited campaigns | API: `canCreateCampaign()` | Free = 1, Pro = 5 |
 | Daily uploads | API: `canUploadVideo()` | Free = 3/day, Pro = 30/day |
 
-## Free Features
+## Trial (7 days)
+- New users are created with `plan: "PRO"` + `trialEndsAt: now + 7 days`
+- Full Pro access during trial — no credit card required
+- After trial expires: `syncPlanFromStripe()` downgrades to FREE if no Stripe subscription
+- Auto warmup disabled on all accounts on downgrade
+
+## Free Features (after trial or no trial)
 - Post scheduling
 - Video upload (3/day limit)
 - Account connections (Instagram/TikTok OAuth)
 - Basic dashboard
 - 1 campaign
-- 7-day free trial with full Pro access
 
 ## How to Gate
 - Pages: wrap content in `{isPro ? <Content /> : <UpgradePrompt />}` or apply `opacity-50 pointer-events-none grayscale` with an upgrade button
