@@ -22,12 +22,12 @@ const MIN_DELAY_MS = 3_000;
 const MAX_DELAY_MS = 10_000;
 
 const ACTION_RATES: Record<EngagementActionType, number> = {
-  LIKE: 0.85,
-  COPY_LINK: 0.40,
-  FOLLOW: 0.40,
-  RESHARE: 0.10,
-  COMMENT: 0.10,
-  SAVE: 0.10,
+  LIKE: 0.60,
+  COPY_LINK: 0.15,
+  FOLLOW: 0.10,
+  RESHARE: 0.05,
+  COMMENT: 0.05,
+  SAVE: 0.08,
   SCROLL: 1.0,
 };
 
@@ -276,11 +276,19 @@ export async function runWarmup(
       await recordAction("SCROLL");
       actionsPerformed++;
 
-      // Watch video — 8-20 seconds (realistic viewing time for short reels)
-      const viewDuration = 8_000 + Math.floor(Math.random() * 12_000);
+      // Watch video — 15-45 seconds (realistic, avoids bot detection)
+      const viewDuration = 15_000 + Math.floor(Math.random() * 30_000);
       await sleep(viewDuration);
 
-      // Interactions
+      // Random mouse movement to look human
+      try {
+        const mx = 100 + Math.floor(Math.random() * 300);
+        const my = 200 + Math.floor(Math.random() * 400);
+        await page.mouse.move(mx, my, { steps: 5 + Math.floor(Math.random() * 10) });
+      } catch { /* ignore */ }
+      await sleep(500 + Math.random() * 1500);
+
+      // Only do ONE interaction per video (more human-like, avoids bot detection)
       try {
         if (platform === "INSTAGRAM") {
           await performInstagramInteractions(page, sessionId, recordAction, customComments);
@@ -291,8 +299,8 @@ export async function runWarmup(
         console.warn(`[${tag}] interaction error (non-fatal):`, interactionErr instanceof Error ? interactionErr.message : interactionErr);
       }
 
-      // Brief delay before next scroll
-      const delay = 1_000 + Math.floor(Math.random() * 2_000);
+      // Human-like delay before next scroll (3-8 seconds)
+      const delay = 3_000 + Math.floor(Math.random() * 5_000);
       await sleep(delay);
     }
 
