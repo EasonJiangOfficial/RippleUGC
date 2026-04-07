@@ -90,6 +90,8 @@ export async function GET(_req: NextRequest) {
         name: true,
         plan: true,
         onboardingCompleted: true,
+        trialEndsAt: true,
+        stripeSubscriptionId: true,
         _count: { select: { scheduledPosts: true } },
       },
       orderBy: { scheduledPosts: { _count: "desc" } },
@@ -182,14 +184,21 @@ export async function GET(_req: NextRequest) {
       published: publishedPosts,
       failed: failedPosts,
       avgPerUser: avgPostsPerUser,
-      topUsers: topUsers.map((u) => ({
-        id: u.id,
-        email: u.email,
-        name: u.name,
-        plan: u.plan,
-        onboardingCompleted: u.onboardingCompleted,
-        postCount: u._count.scheduledPosts,
-      })),
+      topUsers: topUsers.map((u) => {
+        const isTrialUser = u.plan === "PRO" && !u.stripeSubscriptionId && u.trialEndsAt && u.trialEndsAt.getTime() > Date.now();
+        const trialDaysLeft = u.trialEndsAt ? Math.max(0, Math.ceil((u.trialEndsAt.getTime() - Date.now()) / (1000 * 60 * 60 * 24))) : 0;
+        return {
+          id: u.id,
+          email: u.email,
+          name: u.name,
+          plan: u.plan,
+          onboardingCompleted: u.onboardingCompleted,
+          postCount: u._count.scheduledPosts,
+          trialUser: !!isTrialUser,
+          trialDaysLeft: isTrialUser ? trialDaysLeft : null,
+          trialEndsAt: u.trialEndsAt?.toISOString() ?? null,
+        };
+      }),
     },
     bot: {
       totalSessions,
@@ -231,9 +240,10 @@ const updateUserSchema = z.object({
   userId: z.string().min(1),
   plan: z.enum(["FREE", "PRO", "ADMIN"]).optional(),
   onboardingCompleted: z.boolean().optional(),
+  trialDays: z.number().int().min(0).max(365).optional(),
 }).refine(
-  (data) => data.plan !== undefined || data.onboardingCompleted !== undefined,
-  { message: "At least one of 'plan' or 'onboardingCompleted' must be provided" },
+  (data) => data.plan !== undefined || data.onboardingCompleted !== undefined || data.trialDays !== undefined,
+  { message: "At least one field to update must be provided" },
 );
 
 export async function PATCH(req: NextRequest) {
@@ -246,7 +256,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
 
-  const { userId, plan, onboardingCompleted } = parsed.data;
+  const { userId, plan, onboardingCompleted, trialDays } = parsed.data;
 
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, plan: true } });
   if (!user) {
@@ -272,6 +282,14 @@ export async function PATCH(req: NextRequest) {
 
   if (onboardingCompleted !== undefined) {
     updateData.onboardingCompleted = onboardingCompleted;
+  }
+
+  if (trialDays !== undefined) {
+    if (trialDays === 0) {
+      updateData.trialEndsAt = new Date(0); // expired
+    } else {
+      updateData.trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000);
+    }
   }
 
   await prisma.user.update({

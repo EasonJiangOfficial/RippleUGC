@@ -295,8 +295,13 @@ export default function AdminManageTab({
                   }`}
                   title={`Click to cycle plan: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                 >
-                  {togglingPlanId === u.id ? "..." : u.plan}
+                  {togglingPlanId === u.id ? "..." : u.trialUser ? "TRIAL" : u.plan}
                 </button>
+                {u.trialUser && u.trialDaysLeft !== null && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/20 text-emerald-400">
+                    {u.trialDaysLeft}d left
+                  </span>
+                )}
                 <button
                   onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}
                   disabled={togglingOnboardingId === u.id}

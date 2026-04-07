@@ -28,6 +28,9 @@ export interface AdminStats {
       plan: string;
       onboardingCompleted: boolean;
       postCount: number;
+      trialUser: boolean;
+      trialDaysLeft: number | null;
+      trialEndsAt: string | null;
     }[];
   };
   bot: {

@@ -76,6 +76,15 @@ export async function POST(req: NextRequest, { params }: Params) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // Pro feature — check plan
+  const user = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: { plan: true },
+  });
+  if (user?.plan === "FREE") {
+    return NextResponse.json({ error: "Inspiration is a Pro feature. Upgrade to add inspiration sources." }, { status: 403 });
+  }
+
   const { id } = await params;
 
   const campaign = await prisma.campaign.findFirst({
