@@ -200,7 +200,7 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
   if (user.plan === "FREE" && !user.stripeSubscriptionId) return;
 
   // Trial users on PRO without Stripe subscription — check if trial expired
-  if (user.plan === "PRO" && !user.stripeSubscriptionId && !user.stripeCustomerId) {
+  if (user.plan === "PRO" && !user.stripeSubscriptionId) {
     const trialExpired = user.trialEndsAt && user.trialEndsAt.getTime() <= Date.now();
     if (trialExpired) {
       await prisma.user.update({
