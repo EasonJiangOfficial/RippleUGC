@@ -1,10 +1,8 @@
 /**
- * POST /api/user/avatar
- * Body: { contentType: "image/jpeg" | "image/png" | "image/webp" }
- * Returns a signed Supabase Storage upload URL and the final image URL.
- *
- * DELETE /api/user/avatar
- * Removes the user's profile picture.
+ * POST   /api/user/avatar — get S3 presigned upload URL
+ * PATCH  /api/user/avatar — confirm upload completed (saves path to DB)
+ * GET    /api/user/avatar — serve avatar (redirect to signed S3 URL)
+ * DELETE /api/user/avatar — remove avatar
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -20,6 +18,7 @@ const schema = z.object({
   }),
 });
 
+// POST — generate presigned upload URL (does NOT save to DB yet)
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
@@ -36,21 +35,33 @@ export async function POST(req: NextRequest) {
   const ext = parsed.data.contentType.split("/")[1] === "jpeg" ? "jpg" : parsed.data.contentType.split("/")[1];
   const storagePath = `avatars/${userId!}/profile.${ext}`;
 
-  const uploadUrl = await createSignedUploadUrl(storagePath);
-
-  // Store the storage path as the image reference — served via GET /api/user/avatar
+  const uploadUrl = await createSignedUploadUrl(storagePath, parsed.data.contentType);
   const imageUrl = `/api/user/avatar?v=${Date.now()}`;
 
-  // Save the storage path to the user record
+  return NextResponse.json({ uploadUrl, imageUrl, storagePath });
+}
+
+// PATCH — confirm upload completed, save path to DB
+export async function PATCH(req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const body = await req.json();
+  const storagePath = body?.storagePath;
+  if (!storagePath || typeof storagePath !== "string" || !storagePath.startsWith("avatars/")) {
+    return NextResponse.json({ error: "Invalid storage path" }, { status: 400 });
+  }
+
   await prisma.user.update({
     where: { id: userId! },
     data: { image: storagePath },
   });
 
-  return NextResponse.json({ uploadUrl, imageUrl });
+  return NextResponse.json({ success: true });
 }
 
-export async function GET(req: NextRequest) {
+// GET — serve avatar via redirect to signed S3 URL
+export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -63,11 +74,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "No avatar" }, { status: 404 });
   }
 
-  // image field stores the storage path — generate a signed download URL and redirect
   const signedUrl = await createSignedDownloadUrl(user.image);
-  return NextResponse.redirect(signedUrl);
+  const response = NextResponse.redirect(signedUrl);
+  response.headers.set("Cache-Control", "no-cache, no-store, must-revalidate");
+  return response;
 }
 
+// DELETE — remove avatar
 export async function DELETE(_req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;

@@ -186,48 +186,70 @@ export default function SettingsPage() {
 
     setIsUploadingAvatar(true);
     try {
-      // Always convert to JPEG via canvas — handles all formats including HEIC,
-      // unknown types, and camera captures where file.type may be empty.
-      // This also resizes to max 1024px and normalizes quality.
-      const img = new Image();
-      const objectUrl = URL.createObjectURL(file);
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = () => reject(new Error("Could not load image"));
-        img.src = objectUrl;
-      });
+      let uploadFile: File | Blob = file;
+      let contentType = file.type || "image/jpeg";
 
-      const maxSize = 1024;
-      const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      const ctx = canvas.getContext("2d")!;
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      URL.revokeObjectURL(objectUrl);
+      // If it's already JPEG/PNG/WebP, upload directly
+      const directTypes = ["image/jpeg", "image/png", "image/webp"];
+      if (!directTypes.includes(contentType)) {
+        // Try canvas conversion for HEIC/unknown formats
+        let objectUrl = "";
+        try {
+          objectUrl = URL.createObjectURL(file);
+          const img = new Image();
+          await new Promise<void>((resolve, reject) => {
+            img.onload = () => resolve();
+            img.onerror = () => reject(new Error("Image load failed"));
+            img.src = objectUrl;
+          });
+          const maxSize = 1024;
+          const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext("2d")!;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const blob = await new Promise<Blob>((resolve, reject) =>
+            canvas.toBlob((b) => b ? resolve(b) : reject(new Error("Conversion failed")), "image/jpeg", 0.9)
+          );
+          uploadFile = new File([blob], "profile.jpg", { type: "image/jpeg" });
+          contentType = "image/jpeg";
+        } catch {
+          toast.error("This image format is not supported. Please use JPEG, PNG, or WebP.");
+          return;
+        } finally {
+          if (objectUrl) URL.revokeObjectURL(objectUrl);
+        }
+      }
 
-      const blob = await new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob((b) => b ? resolve(b) : reject(new Error("Canvas conversion failed")), "image/jpeg", 0.9)
-      );
-
-      const uploadFile = new File([blob], "profile.jpg", { type: "image/jpeg" });
-
+      // Step 1: Get presigned upload URL
       const res = await fetch("/api/user/avatar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contentType: "image/jpeg" }),
+        body: JSON.stringify({ contentType }),
       });
       const data = await res.json();
       if (!res.ok) { toast.error(data.error ?? "Upload failed"); return; }
 
-      // Upload directly to S3
+      // Step 2: Upload to S3
       const uploadRes = await fetch(data.uploadUrl, {
         method: "PUT",
-        headers: { "Content-Type": "image/jpeg" },
+        headers: { "Content-Type": contentType },
         body: uploadFile,
       });
       if (!uploadRes.ok) {
         toast.error("Failed to upload image");
+        return;
+      }
+
+      // Step 3: Confirm upload — saves path to DB
+      const confirmRes = await fetch("/api/user/avatar", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ storagePath: data.storagePath }),
+      });
+      if (!confirmRes.ok) {
+        toast.error("Upload succeeded but failed to save. Try again.");
         return;
       }
 
@@ -325,7 +347,7 @@ export default function SettingsPage() {
               </div>
               <div className="space-y-1">
                 <p className="text-xs text-themed-dim">
-                  JPEG, PNG, or WebP. Max 5 MB.
+                  JPEG, PNG, or WebP. Max 10 MB.
                 </p>
                 {profile?.image && (
                   <button
