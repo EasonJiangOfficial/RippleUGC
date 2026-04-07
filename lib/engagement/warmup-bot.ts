@@ -335,6 +335,21 @@ async function performInstagramInteractions(
   customComments?: readonly string[]
 ): Promise<void> {
   try {
+    // Skip ads — check for "Sponsored" label on the current Reel
+    const isAd = await page.evaluate(() => {
+      const body = document.body.textContent ?? "";
+      // Instagram marks ads with "Sponsored" text near the username
+      const sponsored = document.querySelectorAll("span");
+      for (const span of sponsored) {
+        if (span.textContent?.trim() === "Sponsored" && span.offsetParent !== null) {
+          return true;
+        }
+      }
+      return false;
+    }).catch(() => false);
+
+    if (isAd) return; // Skip all interactions on ads
+
     // Like — force:true bypasses Instagram's video overlay intercepting clicks
     if (shouldPerform(ACTION_RATES.LIKE)) {
       await sleep(1_000 + Math.random() * 1_500);
