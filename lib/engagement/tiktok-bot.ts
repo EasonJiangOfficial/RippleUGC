@@ -23,6 +23,7 @@ const ACTION_RATES: Record<EngagementActionType, number> = {
   FOLLOW: 0.10,
   RESHARE: 0.10,
   COMMENT: 0.05,
+  SAVE: 0.10,
   SCROLL: 1.0,
 };
 

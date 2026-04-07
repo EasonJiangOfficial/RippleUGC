@@ -120,7 +120,7 @@ export async function GET(_req: NextRequest) {
       orderBy: { scheduledAt: "desc" },
       take: 10,
       include: {
-        video: { select: { id: true, filename: true } },
+        video: { select: { id: true, filename: true, storagePath: true } },
         campaign: { select: { id: true, name: true, color: true } },
         targets: {
           include: {
@@ -313,6 +313,19 @@ export async function GET(_req: NextRequest) {
   const [groupedVideoCount, ungroupedPostCount] = uniqueVideoCounts;
   const uniqueVideoCount = groupedVideoCount + ungroupedPostCount;
 
+  // Build thumbnail URLs for recent posts (same as campaign route)
+  const recentPostsWithThumbnails = recentPosts.map((post) => {
+    const thumbnailUrl = post.video?.storagePath
+      ? `/api/videos/proxy/${post.video.storagePath}`
+      : null;
+    return {
+      ...post,
+      video: post.video
+        ? { id: post.video.id, filename: post.video.filename, thumbnailUrl }
+        : post.video,
+    };
+  });
+
   return NextResponse.json({
     scheduledCount,
     publishedToday,
@@ -330,7 +343,7 @@ export async function GET(_req: NextRequest) {
     maxRefreshes,
     canRefresh: plan === "ADMIN" || refreshCount < maxRefreshes,
     plan,
-    recentPosts,
+    recentPosts: recentPostsWithThumbnails,
     campaigns,
   });
   } catch (err) {

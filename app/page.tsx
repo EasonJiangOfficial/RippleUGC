@@ -30,6 +30,7 @@ import {
   Eye,
   AlertCircle,
 } from "lucide-react";
+import { useInView } from "framer-motion";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
@@ -146,8 +147,8 @@ function buildParticles(count: number): IconParticle[] {
   return particles;
 }
 
-const ICON_PARTICLES_DESKTOP = buildParticles(104);
-const ICON_PARTICLES_MOBILE = buildParticles(36);
+const ICON_PARTICLES_DESKTOP = buildParticles(140);
+const ICON_PARTICLES_MOBILE = buildParticles(48);
 const PROXIMITY_RADIUS = 500;  // much bigger — effect fades with distance
 const PUSH_STRENGTH = 30;
 const LINE_CONNECT_PX = 160;
@@ -156,12 +157,9 @@ const LINE_MOUSE_RADIUS = 500;
 
 /* ─── Interactive social icon field ────────────────────────────── */
 function HeroIconField() {
-  // Fewer, more spread out particles on mobile
-  const [particles] = useState(() =>
-    typeof window !== "undefined" && window.innerWidth < 768
-      ? ICON_PARTICLES_MOBILE
-      : ICON_PARTICLES_DESKTOP
-  );
+  // Always use desktop particles — same on server and client to avoid hydration mismatch.
+  // Mobile just gets fewer visible particles (most are off-screen anyway).
+  const [particles] = useState(ICON_PARTICLES_DESKTOP);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -184,6 +182,7 @@ function HeroIconField() {
   const lineAlphasRef = useRef(new Float64Array(N_PARTICLES * N_PARTICLES));
   const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const poofRef = useRef<(number | null)[]>(particles.map(() => null));
+
 
   // Resize canvas
   useEffect(() => {
@@ -428,14 +427,45 @@ function HeroIconField() {
     };
   }, []);
 
+  // Fade out icon field as user scrolls past initial viewport
+  const fieldRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = fieldRef.current;
+    if (!el) return;
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        // Fade from full opacity to 0 over the first 40% of viewport scroll
+        const scrollY = window.scrollY;
+        const viewH = window.innerHeight;
+        const fade = Math.max(0, 1 - scrollY / (viewH * 0.4));
+        el.style.opacity = String(fade);
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, []);
+
   return (
+    <div
+      ref={fieldRef}
+      className="absolute top-0 left-0 right-0 pointer-events-none overflow-hidden"
+      style={{
+        height: "100vh",
+        zIndex: 0,
+      }}
+    >
     <div
       ref={containerRef}
       className="absolute inset-0 pointer-events-none overflow-hidden"
       style={{
-        zIndex: 0,
-        maskImage: "radial-gradient(ellipse 75% 65% at 50% 45%, black 15%, transparent 70%)",
-        WebkitMaskImage: "radial-gradient(ellipse 75% 65% at 50% 45%, black 15%, transparent 70%)",
+        maskImage: "radial-gradient(ellipse 90% 80% at 50% 45%, black 20%, transparent 75%)",
+        WebkitMaskImage: "radial-gradient(ellipse 90% 80% at 50% 45%, black 20%, transparent 75%)",
       }}
     >
       <canvas ref={canvasRef} className="absolute inset-0" style={{ pointerEvents: "none" }} />
@@ -465,6 +495,7 @@ function HeroIconField() {
           </svg>
         );
       })}
+    </div>
     </div>
   );
 }
@@ -546,10 +577,8 @@ function HeroCTA() {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.6, delay: 0.35, ease: [0.25, 0.4, 0.25, 1] }}
     >
-      <Link
-        ref={btnRef}
+      <MagneticButton
         href="/register"
-        onMouseMove={handleMouseMove}
         className="group mt-7 relative inline-block px-8 py-4 text-base font-bold text-white bg-gray-900 rounded-xl overflow-hidden transition-shadow hover:shadow-lg hover:shadow-gray-900/20"
       >
         {/* Radial glow that follows cursor */}
@@ -565,8 +594,578 @@ function HeroCTA() {
             &rarr;
           </span>
         </span>
-      </Link>
+      </MagneticButton>
     </motion.div>
+  );
+}
+
+/* ─── Morphing hero word ─────────────────────────────────────────── */
+const MORPH_WORDS = ["Automate", "Scale", "Simplify", "Monetize"];
+function MorphingWord() {
+  const [index, setIndex] = useState(0);
+  const measureRef = useRef<HTMLSpanElement>(null);
+  const [width, setWidth] = useState<number | undefined>(undefined);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setIndex((i) => (i + 1) % MORPH_WORDS.length);
+    }, 2800);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Measure the current word after each change (add buffer for italic + shimmer padding)
+  useEffect(() => {
+    if (measureRef.current) {
+      setWidth(measureRef.current.offsetWidth + 8);
+    }
+  }, [index]);
+
+  return (
+    <span
+      className="inline-block relative font-display italic text-[1.12em] mr-[0.28em] align-baseline overflow-visible"
+      style={{ width: width ? `${width}px` : "auto", transition: "width 0.35s cubic-bezier(0.25, 0.4, 0.25, 1)" }}
+    >
+      {/* Hidden measurer — renders current word offscreen to get its width */}
+      <span ref={measureRef} className="invisible absolute whitespace-nowrap" aria-hidden="true">
+        {MORPH_WORDS[index]}
+      </span>
+      <AnimatePresence mode="popLayout">
+        <motion.span
+          key={MORPH_WORDS[index]}
+          initial={{ opacity: 0, y: 30, filter: "blur(8px)" }}
+          animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+          exit={{ opacity: 0, y: -30, filter: "blur(8px)" }}
+          transition={{ duration: 0.35, ease: [0.25, 0.4, 0.25, 1] }}
+          className="absolute left-0 top-0 text-shimmer whitespace-nowrap"
+        >
+          {MORPH_WORDS[index]}
+        </motion.span>
+      </AnimatePresence>
+      {/* Invisible height keeper */}
+      <span className="invisible">A</span>
+    </span>
+  );
+}
+
+/* ─── Animated number counter ────────────────────────────────────── */
+function AnimatedCounter({ value, prefix = "", suffix = "" }: { value: number; prefix?: string; suffix?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const isInView = useInView(ref, { once: true, amount: 0.5 });
+  const motionVal = useMotionValue(0);
+  const springVal = useSpring(motionVal, { stiffness: 80, damping: 20 });
+  const [display, setDisplay] = useState("0");
+
+  useEffect(() => {
+    if (isInView) motionVal.set(value);
+  }, [isInView, value, motionVal]);
+
+  useEffect(() => {
+    const unsub = springVal.on("change", (v) => {
+      if (value >= 1000) {
+        setDisplay(Math.round(v).toLocaleString());
+      } else if (Number.isInteger(value)) {
+        setDisplay(String(Math.round(v)));
+      } else {
+        setDisplay(v.toFixed(0));
+      }
+    });
+    return unsub;
+  }, [springVal, value]);
+
+  return <span ref={ref}>{prefix}{display}{suffix}</span>;
+}
+
+/* ─── Magnetic button wrapper ────────────────────────────────────── */
+function MagneticButton({ children, className = "", href }: { children: React.ReactNode; className?: string; href: string }) {
+  const ref = useRef<HTMLAnchorElement>(null);
+  const x = useSpring(useMotionValue(0), { stiffness: 300, damping: 20 });
+  const y = useSpring(useMotionValue(0), { stiffness: 300, damping: 20 });
+
+  const handleMouseMove = useCallback((e: React.MouseEvent) => {
+    if (!ref.current) return;
+    const rect = ref.current.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const distX = e.clientX - centerX;
+    const distY = e.clientY - centerY;
+    const dist = Math.sqrt(distX * distX + distY * distY);
+    const maxDist = 120;
+    if (dist < maxDist) {
+      const strength = (1 - dist / maxDist) * 8;
+      x.set(distX * strength / maxDist * 4);
+      y.set(distY * strength / maxDist * 4);
+    }
+  }, [x, y]);
+
+  const handleMouseLeave = useCallback(() => {
+    x.set(0);
+    y.set(0);
+  }, [x, y]);
+
+  return (
+    <motion.a
+      ref={ref}
+      href={href}
+      style={{ x, y }}
+      onMouseMove={handleMouseMove}
+      onMouseLeave={handleMouseLeave}
+      className={className}
+    >
+      {children}
+    </motion.a>
+  );
+}
+
+/* ─── Scroll-drawing line (CSS scaleX, no SVG) ───────────────────── */
+function ScrollDrawLine({ className = "" }: { className?: string }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const fillRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const fill = fillRef.current;
+    if (!container || !fill) return;
+
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const rect = container.getBoundingClientRect();
+        const viewH = window.innerHeight;
+        const start = viewH * 1.0;
+        const end = viewH * 0.65;
+        const p = Math.max(0, Math.min(1, (start - rect.top) / (start - end)));
+        fill.style.transform = `scaleX(${p})`;
+      });
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  return (
+    <div ref={containerRef} className={`absolute ${className}`}>
+      {/* Background track */}
+      <div className="absolute inset-0 bg-gray-200 rounded-full" />
+      {/* Animated fill */}
+      <div
+        ref={fillRef}
+        className="absolute inset-0 rounded-full origin-left"
+        style={{
+          background: "linear-gradient(90deg, #93c5fd, #3b82f6, #10b981)",
+          transform: "scaleX(0)",
+          transition: "transform 0.1s linear",
+        }}
+      />
+    </div>
+  );
+}
+
+
+/* ─── Parallax wrapper (zero re-renders, direct DOM mutation) ───── */
+function ParallaxLayer({ children, speed = 0.05, className = "" }: { children: React.ReactNode; speed?: number; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // No parallax on mobile
+    if (window.innerWidth < 768) return;
+    const el = ref.current;
+    if (!el) return;
+
+    let raf = 0;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const center = rect.top + rect.height / 2;
+      const viewCenter = window.innerHeight / 2;
+      el.style.transform = `translateY(${(center - viewCenter) * speed}px)`;
+    };
+
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(update);
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    update();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, [speed]);
+
+  return (
+    <div ref={ref} className={className}>
+      {children}
+    </div>
+  );
+}
+
+/* ─── Scroll-driven timeline (line + node activation) ────────────── */
+const TIMELINE_STEPS = [
+  { step: "Finding Inspiration", icon: Sparkles, automated: true },
+  { step: "Filming", icon: Play, automated: false },
+  { step: "Editing", icon: LayoutGrid, automated: false },
+  { step: "Getting Feedback", icon: MessageSquare, automated: true },
+  { step: "Warming Up Account", icon: Zap, automated: true },
+  { step: "Posting", icon: CloudUpload, automated: true },
+  { step: "Tracking Payment", icon: DollarSign, automated: true },
+];
+
+function ScrollTimeline() {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const fillRef = useRef<HTMLDivElement>(null);
+  const nodeRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const labelRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const tagRefs = useRef<(HTMLSpanElement | null)[]>([]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const fill = fillRef.current;
+    if (!container || !fill) return;
+
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const rect = container.getBoundingClientRect();
+        const viewH = window.innerHeight;
+        // Completes while heading is still in view
+        const start = viewH * 0.85;
+        const end = viewH * 0.45;
+        const p = Math.max(0, Math.min(1, (start - rect.top) / (start - end)));
+        fill.style.transform = `scaleX(${p})`;
+
+        // Activate nodes as line reaches them
+        const totalNodes = TIMELINE_STEPS.length;
+        for (let i = 0; i < totalNodes; i++) {
+          const nodeThreshold = (i + 0.5) / totalNodes;
+          const active = p >= nodeThreshold;
+          const node = nodeRefs.current[i];
+          const label = labelRefs.current[i];
+          const step = TIMELINE_STEPS[i];
+          if (!node || !label) continue;
+
+          const tag = tagRefs.current[i];
+
+          if (active && step.automated) {
+            node.style.backgroundColor = "#ecfdf5";
+            node.style.borderColor = "#a7f3d0";
+            node.style.color = "#059669";
+            label.style.opacity = "1";
+            if (tag) { tag.style.transform = "scale(1)"; tag.style.opacity = "1"; }
+          } else if (active && !step.automated) {
+            node.style.backgroundColor = "#ffffff";
+            node.style.borderColor = "#e5e7eb";
+            node.style.color = "#9ca3af";
+            label.style.opacity = "1";
+            if (tag) { tag.style.transform = "scale(1)"; tag.style.opacity = "1"; }
+          } else {
+            node.style.backgroundColor = "#f9fafb";
+            node.style.borderColor = "#e5e7eb";
+            node.style.color = "#d1d5db";
+            label.style.opacity = "0.4";
+            if (tag) { tag.style.transform = "scale(0)"; tag.style.opacity = "0"; }
+          }
+        }
+      });
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  return (
+    <motion.div variants={fadeUp} ref={containerRef} className="relative hidden md:block">
+      {/* Background track */}
+      <div className="absolute top-[32px] left-0 right-0 h-0.5 bg-gray-200 z-0" />
+      {/* Animated fill */}
+      <div
+        ref={fillRef}
+        className="absolute top-[32px] left-0 right-0 h-0.5 z-[1] origin-left"
+        style={{
+          background: "linear-gradient(90deg, #93c5fd, #3b82f6, #10b981)",
+          transform: "scaleX(0)",
+        }}
+      />
+
+      <div className="grid grid-cols-7 gap-0 relative z-10">
+        {TIMELINE_STEPS.map((item, i) => {
+          const Icon = item.icon;
+          return (
+            <div key={item.step} className="flex flex-col items-center text-center">
+              <div
+                ref={(el) => { nodeRefs.current[i] = el; }}
+                className="w-16 h-16 rounded-2xl flex items-center justify-center mb-3 border-2 bg-gray-50 border-gray-200 text-gray-300"
+                style={{ transition: "all 0.4s ease" }}
+              >
+                <Icon className="w-6 h-6" />
+              </div>
+              <div
+                ref={(el) => { labelRefs.current[i] = el; }}
+                style={{ opacity: 0.4, transition: "opacity 0.4s ease" }}
+              >
+                <p className={`text-sm font-medium mb-1.5 ${item.automated ? "text-gray-900" : "text-gray-500"}`}>{item.step}</p>
+                {item.automated ? (
+                  <span
+                    ref={(el) => { tagRefs.current[i] = el; }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold"
+                    style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
+                  ><Check className="w-3 h-3" />Automated</span>
+                ) : (
+                  <span
+                    ref={(el) => { tagRefs.current[i] = el; }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-100 text-gray-500 text-[10px] font-medium"
+                    style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
+                  >You</span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </motion.div>
+  );
+}
+
+/* ─── Horizontal scroll feature carousel ─────────────────────────── */
+function FeatureCarousel({ features, renderCard }: {
+  features: typeof smallFeatures;
+  renderCard: (f: typeof smallFeatures[number], idx: number) => React.ReactNode;
+}) {
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const [isMobile, setIsMobile] = useState(false);
+  const seenRef = useRef<Set<number>>(new Set());
+  const [cardH, setCardH] = useState<number>(0);
+  const [sectionHeight, setSectionHeight] = useState<string>("280vh");
+
+  useEffect(() => {
+    setIsMobile(window.innerWidth < 768);
+  }, []);
+
+  // Measure tallest card and calculate needed section height
+  useEffect(() => {
+    if (isMobile) return;
+    const measure = () => {
+      let maxH = 0;
+      cardRefs.current.forEach((c) => {
+        if (c) maxH = Math.max(maxH, c.offsetHeight);
+      });
+      if (maxH > 0) setCardH(maxH);
+
+      // Calculate how tall the section needs to be so the track can scroll fully
+      const cardW = cardRefs.current[0]?.offsetWidth ?? 380;
+      const viewW = window.innerWidth;
+      const viewH = window.innerHeight;
+      const gap = viewW * 0.02;
+      const totalTrackW = features.length * (cardW + gap) - gap;
+      const plOffset = viewW * 0.1;
+      const lastCardCenter = plOffset + totalTrackW - cardW / 2;
+      const maxTranslate = lastCardCenter - viewW * 0.45;
+      // Section height = viewport + offset + enough scroll for full track traverse
+      // Add extra buffer (1.3x) so last card comfortably clears the spotlight
+      const offset = viewH * 0.4;
+      const neededHeight = maxTranslate * 1.3 + viewH + offset;
+      setSectionHeight(`${Math.max(neededHeight, maxH + 32 + viewH * 2)}px`);
+    };
+    const t = setTimeout(measure, 100);
+    window.addEventListener("resize", measure);
+    return () => { clearTimeout(t); window.removeEventListener("resize", measure); };
+  }, [isMobile, features.length]);
+
+  useEffect(() => {
+    if (isMobile) return;
+    const section = sectionRef.current;
+    const track = trackRef.current;
+    if (!section || !track) return;
+
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const rect = section.getBoundingClientRect();
+        const viewH = window.innerHeight;
+        const sectionH = section.offsetHeight;
+
+        // Scroll progress — start when section is well into view
+        const offset = viewH * 0.4;
+        const scrolled = Math.max(0, -rect.top - offset);
+        const maxScroll = sectionH - viewH - offset;
+        const progress = Math.max(0, Math.min(1, scrolled / maxScroll));
+
+        // Horizontal scroll: move track left based on progress
+        const cardW = cardRefs.current[0]?.offsetWidth ?? 380;
+        const viewW = window.innerWidth;
+        const gap = viewW * 0.02; // matches gap-[2vw]
+        const totalTrackW = features.length * (cardW + gap) - gap;
+        const plOffset = viewW * 0.1; // pl-[10vw]
+        // Ensure last card's center reaches the spotlight center (viewW * 0.45)
+        const lastCardCenter = plOffset + totalTrackW - cardW / 2;
+        const maxTranslate = lastCardCenter - viewW * 0.45;
+
+        track.style.transform = `translateX(${-progress * maxTranslate}px)`;
+
+        // Per-card effects — center of viewport is the "spotlight"
+        const centerX = viewW * 0.45;
+
+        // When near the end of scroll, reveal all remaining cards
+        if (progress >= 0.85) {
+          for (let j = 0; j < features.length; j++) seenRef.current.add(j);
+        }
+
+        cardRefs.current.forEach((card, i) => {
+          if (!card) return;
+          const cardRect = card.getBoundingClientRect();
+          const cardCenter = cardRect.left + cardRect.width / 2;
+          const distFromCenter = Math.abs(cardCenter - centerX);
+          const normalizedDist = Math.min(1, distFromCenter / (viewW * 0.35));
+
+          // Track which cards have been in the center spotlight
+          if (normalizedDist < 0.5) seenRef.current.add(i);
+          const hasBeenSeen = seenRef.current.has(i);
+
+          // Currently centered card gets scale bump — but not at the end
+          const isFocused = progress < 0.85 && normalizedDist < 0.3;
+
+          // Blur: 0 if seen, up to 4px if unseen and far
+          const blur = hasBeenSeen ? 0 : normalizedDist * 4;
+          // Scale: 1.06 when focused, 1 otherwise. At end, all cards same size.
+          const cardScale = isFocused ? 1.06 : 1;
+          // Opacity: dim if unseen
+          const opacity = hasBeenSeen ? 1 : 0.35 + (1 - normalizedDist) * 0.65;
+          // Saturation: greyed out until seen
+          const saturate = hasBeenSeen ? 1 : 0.3 + (1 - normalizedDist) * 0.7;
+
+          card.style.filter = `blur(${blur}px) saturate(${saturate})`;
+          card.style.transform = `scale(${cardScale})`;
+          card.style.opacity = String(opacity);
+        });
+      });
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, [isMobile, features.length]);
+
+  // Mobile: just render the grid directly
+  if (isMobile) {
+    return (
+      <div className="grid grid-cols-1 gap-6">
+        {features.map((f, i) => (
+          <div key={f.title}>{renderCard(f, i)}</div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={sectionRef}
+      className="relative"
+      style={{ height: sectionHeight }}
+    >
+      <div className="sticky overflow-visible" style={{ top: "max(15vh, 120px)", height: cardH > 0 ? `${cardH + 32}px` : "auto" }}>
+        <div
+          ref={trackRef}
+          className="flex gap-[2vw] pl-[10vw] items-stretch"
+          style={{ willChange: "transform" }}
+        >
+          {features.map((f, i) => (
+            <div
+              key={f.title}
+              ref={(el) => { cardRefs.current[i] = el; }}
+              className="shrink-0 flex"
+              style={{
+                width: "clamp(300px, 28vw, 500px)",
+                transition: "filter 0.4s ease, transform 0.4s ease, opacity 0.4s ease",
+              }}
+            >
+              {renderCard(f, i)}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ─── Scroll-reveal chart lines ──────────────────────────────────── */
+function ScrollRevealChart() {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const blueLineRef = useRef<SVGPathElement>(null);
+  const amberLineRef = useRef<SVGPathElement>(null);
+  const blueFillRef = useRef<SVGPathElement>(null);
+  const amberFillRef = useRef<SVGPathElement>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    // No scroll-reveal effect on mobile
+    if (window.innerWidth < 768) { setReady(true); return; }
+    const blue = blueLineRef.current;
+    const amber = amberLineRef.current;
+    if (!blue || !amber) return;
+
+    const blueLen = blue.getTotalLength();
+    const amberLen = amber.getTotalLength();
+    blue.style.strokeDasharray = `${blueLen}`;
+    blue.style.strokeDashoffset = `${blueLen}`;
+    amber.style.strokeDasharray = `${amberLen}`;
+    amber.style.strokeDashoffset = `${amberLen}`;
+    setReady(true);
+
+    const svg = svgRef.current;
+    if (!svg) return;
+
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const rect = svg.getBoundingClientRect();
+        const viewH = window.innerHeight;
+        const start = viewH * 0.85;
+        const end = viewH * 0.45;
+        const p = Math.max(0, Math.min(1, (start - rect.top) / (start - end)));
+
+        blue.style.strokeDashoffset = `${blueLen * (1 - p)}`;
+        amber.style.strokeDashoffset = `${amberLen * (1 - p)}`;
+
+        if (blueFillRef.current) blueFillRef.current.style.opacity = `${p * 0.15}`;
+        if (amberFillRef.current) amberFillRef.current.style.opacity = `${p * 0.15}`;
+      });
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, []);
+
+  return (
+    <svg ref={svgRef} className="absolute inset-0 w-full h-full" viewBox="0 0 400 160" preserveAspectRatio="none" fill="none">
+      <path ref={blueLineRef} d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55" stroke="#3b82f6" strokeWidth="2" fill="none" strokeLinecap="round" />
+      <path ref={blueFillRef} d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55 V160 H40 Z" fill="url(#blueGrad)" style={{ opacity: ready ? 0 : 0.15 }} />
+      <path ref={amberLineRef} d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35" stroke="#f59e0b" strokeWidth="2" fill="none" strokeLinecap="round" />
+      <path ref={amberFillRef} d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35 V160 H40 Z" fill="url(#amberGrad)" style={{ opacity: ready ? 0 : 0.15 }} />
+      <defs>
+        <linearGradient id="blueGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#3b82f6" /><stop offset="100%" stopColor="#3b82f6" stopOpacity="0" /></linearGradient>
+        <linearGradient id="amberGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f59e0b" /><stop offset="100%" stopColor="#f59e0b" stopOpacity="0" /></linearGradient>
+      </defs>
+    </svg>
   );
 }
 
@@ -733,6 +1332,13 @@ function FeatureImg({
    ════════════════════════════════════════════════════════════════════ */
 export default function LandingPage() {
   const { setTheme } = useTheme();
+  // Prevent scroll-in animations from firing during initial hydration
+  const [mounted, setMounted] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+    setIsMobile(window.innerWidth < 768);
+  }, []);
   const [yearly, setYearly] = useState(true);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [showContact, setShowContact] = useState(false);
@@ -884,19 +1490,25 @@ export default function LandingPage() {
       </AnimatePresence>
 
       {/* ── SECTION 2: Hero (Interactive) ─────────────────────────── */}
+      {/* Hero text area — icon field covers only this part */}
       <section
         ref={heroRef}
-        className="relative pt-24 pb-10 px-6"
+        className="relative pt-20 pb-10 px-6"
         onMouseMove={handleHeroMouseMove}
         onMouseLeave={handleHeroMouseLeave}
       >
-        {/* Interactive social icon field — fewer particles on mobile */}
+        {/* Interactive social icon field */}
         <HeroIconField />
 
-        <div className="relative z-10 flex flex-col items-center text-center max-w-5xl mx-auto">
+        {/* Text content — centered in first viewport */}
+        {/* Everything: pill, heading, paragraph, CTA, demo — one container, vertically centered */}
+        <div
+          className="relative z-10 flex flex-col items-center text-center w-[90vw] max-w-[1200px] mx-auto"
+          style={mounted && isMobile ? undefined : { paddingTop: "clamp(0px, calc((100vh - 5rem - 750px) / 2), 10vh)" }}
+        >
           {/* Status pill */}
           <motion.div
-            initial={{ opacity: 0, y: 20, filter: "blur(8px)" }}
+            initial={mounted && !isMobile ? { opacity: 0, y: 20, filter: "blur(8px)" } : false}
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             transition={{ duration: 0.6, delay: 0.1 }}
             className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-4 py-1.5 rounded-full text-sm text-gray-600 mb-5"
@@ -905,15 +1517,20 @@ export default function LandingPage() {
             Now scheduling to Instagram &amp; TikTok
           </motion.div>
 
-          {/* Headline — staggered word reveal, forced 2-line split */}
+          {/* Headline — morphing accent word on desktop, static on mobile */}
           <motion.h1
             className="text-4xl md:text-6xl font-extrabold tracking-tight max-w-4xl leading-[1.12] text-gray-900"
           >
-            {["Automate", "your", "UGC"].map((word, i) => (
+            {mounted && isMobile ? (
+              <><span className="font-display italic text-shimmer text-[1.12em]">Automate</span>{" "}</>
+            ) : (
+              <MorphingWord />
+            )}
+            {[" your", " UGC"].map((word, i) => (
               <motion.span
                 key={word}
-                className={`inline-block mr-[0.28em]${word === "Automate" ? " font-display italic text-blue-600 text-[1.12em]" : ""}`}
-                initial={{ opacity: 0, y: 40, filter: "blur(8px)" }}
+                className="inline-block mr-[0.28em]"
+                initial={mounted && !isMobile ? { opacity: 0, y: 40, filter: "blur(8px)" } : false}
                 animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                 transition={{ duration: 0.5, delay: 0.15 + i * 0.08, ease: [0.25, 0.4, 0.25, 1] }}
               >
@@ -925,7 +1542,7 @@ export default function LandingPage() {
               <motion.span
                 key={word}
                 className="inline-block mr-[0.28em]"
-                initial={{ opacity: 0, y: 40, filter: "blur(8px)" }}
+                initial={mounted && !isMobile ? { opacity: 0, y: 40, filter: "blur(8px)" } : false}
                 animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                 transition={{ duration: 0.5, delay: 0.39 + i * 0.08, ease: [0.25, 0.4, 0.25, 1] }}
               >
@@ -936,7 +1553,7 @@ export default function LandingPage() {
 
           {/* Subheadline */}
           <motion.p
-            initial={{ opacity: 0, y: 20, filter: "blur(6px)" }}
+            initial={mounted && !isMobile ? { opacity: 0, y: 20, filter: "blur(6px)" } : false}
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             transition={{ duration: 0.6, delay: 0.5 }}
             className="mt-4 text-sm md:text-base text-gray-500 max-w-2xl leading-relaxed"
@@ -948,17 +1565,17 @@ export default function LandingPage() {
           {/* CTA with glow-follow */}
           <HeroCTA />
 
-          {/* Interactive demo mini-site */}
+          {/* Interactive demo */}
           <InteractiveDemo mouseX={mouseNorm.x} mouseY={mouseNorm.y} onHoverChange={setDemoHovered} />
         </div>
       </section>
 
       {/* ── SECTION 3: Logo Bar (Auto-Scrolling) ──────────────────── */}
-      <section className={`py-12 bg-white transition-opacity duration-300 ${demoHovered ? "opacity-0" : "opacity-100"}`}>
+      <section className="py-12 bg-white">
         <motion.p
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={fadeIn}
           className="text-center text-sm text-gray-500 uppercase tracking-widest font-medium mb-8"
         >
@@ -980,20 +1597,20 @@ export default function LandingPage() {
       </section>
 
       {/* ── Workflow Automation Timeline ─────────────────────────────── */}
-      <section className="py-14 md:py-24 bg-gray-50">
+      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="max-w-5xl mx-auto px-6 flex flex-col"
+          className="w-[90vw] max-w-[1200px] mx-auto flex flex-col"
         >
           <motion.div variants={fadeUp} className="text-center mb-10 md:mb-14">
             <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-emerald-600 uppercase tracking-widest mb-4">
               WORKFLOW
             </div>
-            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-4">
-              You create. We handle <span className="font-display italic text-blue-600 text-[1.12em]">the rest.</span>
+            <h2 className="text-fluid-heading font-bold text-gray-900 mb-4">
+              You create. We handle <span className="font-display italic text-shimmer text-[1.12em]">the rest.</span>
             </h2>
             <p className="text-gray-500 text-base md:text-lg max-w-2xl mx-auto leading-relaxed">
               RippleUGC automates every step of your content workflow except the creative part — so you can focus on what matters.
@@ -1003,23 +1620,23 @@ export default function LandingPage() {
           {/* ── Mobile: stats row then compact timeline ────────────── */}
           <motion.div variants={fadeUp} className="md:hidden">
             {/* Stats row */}
-            <div className="grid grid-cols-3 gap-2 mb-8">
+            <div className="grid grid-cols-3 gap-2">
               <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-gray-900">5 of 7</p>
+                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={5} /> of 7</p>
                 <p className="text-[9px] text-gray-500">automated</p>
               </div>
               <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-gray-900">30 hrs</p>
+                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={30} suffix=" hrs" /></p>
                 <p className="text-[9px] text-gray-500">saved / mo</p>
               </div>
               <div className="bg-white rounded-xl border border-emerald-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-emerald-600">$2,000+</p>
+                <p className="text-lg font-bold text-emerald-600"><AnimatedCounter value={2000} prefix="$" suffix="+" /></p>
                 <p className="text-[9px] text-gray-500">extra / mo</p>
               </div>
-              <p className="text-[9px] text-gray-400 text-center mt-3">
-                Based on 3 videos/day. Not including view bonuses.
-              </p>
             </div>
+            <p className="text-[9px] text-gray-400 text-center mt-1.5 mb-6">
+              Based on 3 videos/day. Not including view bonuses.
+            </p>
 
             {/* Compact vertical timeline */}
             <div className="relative pl-8">
@@ -1057,54 +1674,22 @@ export default function LandingPage() {
             </div>
           </motion.div>
 
-          {/* Desktop: horizontal timeline */}
-          <motion.div variants={fadeUp} className="relative hidden md:block">
-            {/* Horizontal connecting line */}
-            <div className="absolute top-1/2 left-0 right-0 h-0.5 bg-gray-200 -translate-y-1/2 z-0" />
-
-            <div className="grid grid-cols-7 gap-0 relative z-10">
-              {[
-                { step: "Finding Inspiration", icon: Sparkles, automated: true },
-                { step: "Filming", icon: Play, automated: false },
-                { step: "Editing", icon: LayoutGrid, automated: false },
-                { step: "Getting Feedback", icon: MessageSquare, automated: true },
-                { step: "Warming Up Account", icon: Zap, automated: true },
-                { step: "Posting", icon: CloudUpload, automated: true },
-                { step: "Tracking Payment", icon: DollarSign, automated: true },
-              ].map((item) => {
-                const Icon = item.icon;
-                return (
-                  <div key={item.step} className="flex flex-col items-center text-center">
-                    <div className={`w-16 h-16 rounded-2xl flex items-center justify-center mb-3 border-2 ${
-                      item.automated ? "bg-emerald-50 border-emerald-200 text-emerald-600" : "bg-white border-gray-200 text-gray-400"
-                    }`}>
-                      <Icon className="w-6 h-6" />
-                    </div>
-                    <p className={`text-sm font-medium mb-1.5 ${item.automated ? "text-gray-900" : "text-gray-500"}`}>{item.step}</p>
-                    {item.automated ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold"><Check className="w-3 h-3" />Automated</span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-100 text-gray-500 text-[10px] font-medium">You</span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </motion.div>
+          {/* Desktop: horizontal timeline with scroll-driven activation */}
+          <ScrollTimeline />
 
           {/* Desktop stats row — below timeline */}
           <motion.div variants={fadeUp} className="hidden md:block mt-14">
             <div className="flex items-center justify-center gap-3">
-              <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300">
-                <p className="text-4xl font-bold text-gray-900">5 of 7</p>
+              <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
+                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={5} /> of 7</p>
                 <p className="text-sm text-gray-500 mt-1">steps automated</p>
               </div>
-              <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300">
-                <p className="text-4xl font-bold text-gray-900">30 hrs</p>
+              <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
+                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={30} suffix=" hrs" /></p>
                 <p className="text-sm text-gray-500 mt-1">saved per month</p>
               </div>
-              <div className="bg-white rounded-2xl border border-emerald-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300">
-                <p className="text-4xl font-bold text-emerald-600">$2,000+</p>
+              <div className="bg-white rounded-2xl border border-emerald-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
+                <p className="text-4xl font-bold text-emerald-600"><AnimatedCounter value={2000} prefix="$" suffix="+" /></p>
                 <p className="text-sm text-gray-500 mt-1">extra earning potential/mo</p>
               </div>
             </div>
@@ -1120,22 +1705,22 @@ export default function LandingPage() {
           ════════════════════════════════════════════════════════════════ */}
 
       {/* ── SOLO 1: Scheduling ─────────────────────────────────────── */}
-      <section id="features" className="py-14 md:py-24">
+      <section id="features" className="py-[6vh] md:py-[10vh]">
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
+          className="w-[90vw] max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
           <motion.div variants={fadeUp}>
             <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
               SCHEDULING
             </div>
-            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
-              Schedule once, publish <span className="font-display italic text-blue-600 text-[1.12em]">everywhere</span>
+            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
+              Schedule once, publish <span className="font-display italic text-shimmer text-[1.12em]">everywhere</span>
             </h2>
-            <p className="text-gray-500 text-base md:text-xl leading-relaxed mb-8">
+            <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
               Connect all your Instagram and TikTok accounts. Pick your video, write your caption,
               choose the time — RippleUGC posts it automatically across every account you select. Drag
               and drop in the calendar to reschedule instantly.
@@ -1156,7 +1741,8 @@ export default function LandingPage() {
           </motion.div>
           <motion.div variants={fadeUp} className="relative hidden md:block h-[580px]">
             {/* Card 1 (back-left): Caption + Script + Hashtags */}
-            <div className="absolute left-0 top-0 w-[65%] bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-6 z-0 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300">
+            <ParallaxLayer speed={-0.04} className="absolute left-0 top-0 w-[65%] z-0">
+            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-6 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
               <div className="flex items-center justify-between mb-5">
                 <h3 className="text-base font-semibold text-gray-900">New Post</h3>
                 <div className="w-6 h-6 rounded-full bg-gray-100 flex items-center justify-center">
@@ -1209,9 +1795,11 @@ export default function LandingPage() {
                 </div>
               </div>
             </div>
+            </ParallaxLayer>
 
             {/* Card 2 (front-right): Hashtags + Video + Schedule + Accounts */}
-            <div className="absolute right-0 top-10 w-[65%] bg-white rounded-2xl shadow-2xl shadow-gray-300/50 border border-gray-200 p-5 md:p-6 z-10 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300">
+            <ParallaxLayer speed={0.03} className="absolute right-0 top-10 w-[65%] z-10">
+            <div className="bg-white rounded-2xl shadow-2xl shadow-gray-300/50 border border-gray-200 p-5 md:p-6 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
               {/* Hashtags */}
               <div className="mb-4">
                 <label className="text-xs font-medium text-gray-500 flex items-center gap-1.5 mb-1.5"># Hashtags</label>
@@ -1302,6 +1890,7 @@ export default function LandingPage() {
                 <span className="text-xs font-semibold text-gray-500">Submit for Approval</span>
               </div>
             </div>
+            </ParallaxLayer>
           </motion.div>
 
           {/* Mobile: single card (no overlap) */}
@@ -1365,29 +1954,29 @@ export default function LandingPage() {
       </section>
 
       {/* ── SOLO 2: Earnings ──────────────────────────────────────── */}
-      <section className="py-14 md:py-24 bg-gray-50">
+      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="max-w-6xl mx-auto px-6"
+          className="w-[90vw] max-w-[1400px] mx-auto"
         >
           <motion.div variants={fadeUp} className="text-center mb-12">
             <div className="inline-flex items-center gap-2 bg-amber-50 border border-amber-100 px-3 py-1 rounded-full text-xs text-amber-600 uppercase tracking-widest mb-4">
               EARNINGS
             </div>
-            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
-              Track <span className="font-display italic text-blue-600 text-[1.12em]">every</span> dollar you earn
+            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
+              Track <span className="font-display italic text-shimmer text-[1.12em]">every</span> dollar you earn
             </h2>
-            <p className="text-gray-500 text-base md:text-xl leading-relaxed max-w-2xl mx-auto">
+            <p className="text-gray-500 text-sm md:text-base leading-relaxed max-w-2xl mx-auto">
               See exactly how much you&apos;ve made — per video, per campaign, per month. RippleUGC
               automatically calculates base pay plus view-based bonuses, so you always know what
               you&apos;re owed.
             </p>
           </motion.div>
           <motion.div variants={fadeUp}>
-            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-5 md:p-7 max-w-4xl mx-auto hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300">
+            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-5 md:p-7 w-[80vw] max-w-[1100px] mx-auto hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
               {/* Header */}
               <div className="flex items-center justify-between mb-5">
                 <div>
@@ -1443,19 +2032,8 @@ export default function LandingPage() {
                       </div>
                     ))}
                   </div>
-                  {/* Chart lines - blue (base pay) and amber (view bonus) */}
-                  <svg className="absolute inset-0 w-full h-full" viewBox="0 0 400 160" preserveAspectRatio="none" fill="none">
-                    {/* Base pay line - blue */}
-                    <path d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55" stroke="#3b82f6" strokeWidth="2" fill="none" />
-                    <path d="M40,120 C80,115 120,110 160,105 S240,90 280,70 S340,60 380,55 V160 H40 Z" fill="url(#blueGrad)" opacity="0.15" />
-                    {/* View bonus line - amber */}
-                    <path d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35" stroke="#f59e0b" strokeWidth="2" fill="none" />
-                    <path d="M40,130 C80,125 120,115 160,95 S240,60 280,40 S340,30 380,35 V160 H40 Z" fill="url(#amberGrad)" opacity="0.15" />
-                    <defs>
-                      <linearGradient id="blueGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#3b82f6" /><stop offset="100%" stopColor="#3b82f6" stopOpacity="0" /></linearGradient>
-                      <linearGradient id="amberGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f59e0b" /><stop offset="100%" stopColor="#f59e0b" stopOpacity="0" /></linearGradient>
-                    </defs>
-                  </svg>
+                  {/* Chart lines - scroll-reveal from left to right */}
+                  <ScrollRevealChart />
                   {/* X-axis labels */}
                   <div className="absolute bottom-0 left-9 right-0 flex justify-between">
                     {["Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr"].map((m) => (
@@ -1493,22 +2071,22 @@ export default function LandingPage() {
       </section>
 
       {/* ── SOLO 3: Live Dashboard ─────────────────────────────────── */}
-      <section className="py-14 md:py-24">
+      <section className="py-[6vh] md:py-[10vh]">
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
+          className="w-[90vw] max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
           <motion.div variants={fadeUp}>
             <div className="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full text-xs text-emerald-600 uppercase tracking-widest mb-4">
               DASHBOARD
             </div>
-            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
-              Your <span className="font-display italic text-blue-600 text-[1.12em]">command center</span> at a glance
+            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
+              Your <span className="font-display italic text-shimmer text-[1.12em]">command center</span><br />at a glance
             </h2>
-            <p className="text-gray-500 text-base md:text-xl leading-relaxed mb-8">
+            <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
               See exactly how many posts are scheduled, how many went live today, and flag any failures
               — all from one dashboard. Real-time stats, recent activity, and actionable insights
               without digging through menus.
@@ -1527,7 +2105,7 @@ export default function LandingPage() {
             </ul>
           </motion.div>
           <motion.div variants={fadeUp}>
-            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-4 md:p-5 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300">
+            <div className="bg-white rounded-2xl shadow-xl shadow-gray-200/60 border border-gray-200 p-4 md:p-5 hover:shadow-2xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 conic-border">
               <div className="grid grid-cols-3 gap-2.5">
                 {[
                   { label: "Total Posted", value: "847", icon: CheckCircle2, color: "text-emerald-500", bg: "bg-emerald-50" },
@@ -1554,18 +2132,19 @@ export default function LandingPage() {
       </section>
 
       {/* ── SOLO 4: Google Drive Auto-Schedule ─────────────────────── */}
-      <section className="py-14 md:py-24 bg-gray-50">
+      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
+          className="w-[90vw] max-w-[1400px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center"
         >
-          <motion.div variants={fadeUp} className="order-2 lg:order-1">
-            <div className="relative aspect-square max-w-md mx-auto hover:-translate-y-2 transition-transform duration-300">
+          <motion.div variants={fadeUp} className="order-2 lg:order-1 justify-self-start">
+            <ParallaxLayer speed={0.04} className="w-full">
+            <div className="relative aspect-square max-w-md hover:-translate-y-2 transition-transform duration-300 rounded-3xl">
               <div className="absolute inset-0 bg-gradient-to-br from-blue-100 to-blue-50 rounded-3xl" />
-              <div className="absolute inset-6 bg-white rounded-2xl shadow-lg border border-gray-100 p-6 flex flex-col justify-center">
+              <div className="absolute inset-6 bg-white rounded-2xl shadow-lg border border-gray-100 p-6 flex flex-col justify-center conic-border">
                 <div className="flex items-center gap-3 mb-6">
                   <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center">
                     <HardDrive className="w-5 h-5 text-blue-600" />
@@ -1590,15 +2169,17 @@ export default function LandingPage() {
                 </div>
               </div>
             </div>
+            </ParallaxLayer>
           </motion.div>
           <motion.div variants={fadeUp} className="order-1 lg:order-2">
             <div className="inline-flex items-center gap-2 bg-violet-50 border border-violet-100 px-3 py-1 rounded-full text-xs text-violet-600 uppercase tracking-widest mb-4">
               AUTO-SCHEDULE
             </div>
-            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 mb-6">
-              Drop videos in Drive, we handle <span className="font-display italic text-blue-600 text-[1.12em]">the rest</span>
+            <h2 className="text-fluid-heading font-bold text-gray-900 mb-6">
+              <span className="block whitespace-nowrap">Drop videos in Drive,</span>
+              <span className="block whitespace-nowrap">we handle <span className="font-display italic text-shimmer text-[1.12em]">the&nbsp;rest</span></span>
             </h2>
-            <p className="text-gray-500 text-base md:text-xl leading-relaxed mb-8">
+            <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
               Connect a Google Drive folder to any campaign. Every time you add a new video,
               RippleUGC automatically detects it, uploads it, and schedules it across your accounts
               — with smart time spacing based on your daily posting target.
@@ -1624,32 +2205,31 @@ export default function LandingPage() {
       {/* ════════════════════════════════════════════════════════════════
           SMALL FEATURES CARD GRID
           ════════════════════════════════════════════════════════════════ */}
-      <section id="how-it-works" className="py-14 md:py-24 bg-gray-50">
+      <section id="how-it-works" className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="max-w-6xl mx-auto px-6"
+          className="w-[90vw] max-w-[1400px] mx-auto"
         >
-          <motion.div variants={fadeUp} className="text-center mb-10 md:mb-16">
-            <div className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-3 py-1 rounded-full text-xs text-gray-600 uppercase tracking-widest mb-4">
+          <motion.div variants={fadeUp} className="text-center mb-16">
+            <div className="inline-flex items-center gap-2 bg-gray-100 border border-gray-200 px-3 py-1 rounded-full text-xs text-gray-600 uppercase tracking-widest mb-3">
               AND MORE
             </div>
-            <h2 className="text-4xl md:text-6xl font-bold text-gray-900 max-w-3xl mx-auto">
-              Everything <span className="font-display italic text-blue-600 text-[1.12em]">else</span> you need
+            <h2 className="text-fluid-heading font-bold text-gray-900 max-w-3xl mx-auto">
+              Everything <span className="font-display italic text-shimmer text-[1.12em]">else</span> you need
             </h2>
-            <p className="mt-4 text-lg text-gray-500 max-w-2xl mx-auto">
+            <p className="mt-3 text-sm md:text-base text-gray-500 max-w-2xl mx-auto">
               Powerful tools that round out your content workflow.
             </p>
           </motion.div>
 
-          <motion.div variants={stagger} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {smallFeatures.map((f) => (
-              <motion.div
-                key={f.title}
-                variants={fadeUp}
-                className="bg-white border border-gray-200 rounded-2xl overflow-hidden hover:shadow-xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-all duration-300 flex flex-col"
+          <FeatureCarousel
+            features={smallFeatures}
+            renderCard={(f) => (
+              <div
+                className="bg-white border border-gray-200 rounded-2xl hover:shadow-xl hover:shadow-gray-300/40 hover:-translate-y-2 transition-shadow duration-300 flex flex-col conic-border h-full"
               >
                 <div className="p-6 flex-shrink-0">
                   <div className={`w-10 h-10 rounded-lg ${f.iconBg} flex items-center justify-center mb-4`}>
@@ -1798,22 +2378,22 @@ export default function LandingPage() {
                     </div>
                   )}
                 </div>
-              </motion.div>
-            ))}
-          </motion.div>
+              </div>
+            )}
+          />
         </motion.div>
       </section>
 
       {/* ── BRAND FEATURES — COMMENTED OUT ─────────────────────────
-      <section id="brands" className="max-w-6xl mx-auto px-6 py-14 md:py-24">
+      <section id="brands" className="w-[90vw] max-w-[1400px] mx-auto py-[6vh] md:py-[10vh]">
         <div className="text-center mb-16">
           <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
             FOR BRANDS
           </div>
-          <h2 className="text-4xl md:text-6xl font-bold text-gray-900 max-w-3xl mx-auto">
+          <h2 className="text-fluid-heading font-bold text-gray-900 max-w-3xl mx-auto">
             Built for brands that scale UGC
           </h2>
-          <p className="mt-4 text-lg text-gray-500 max-w-2xl mx-auto">
+          <p className="mt-4 text-sm md:text-base text-gray-500 max-w-2xl mx-auto">
             Track every creator, every video, every view. Automate payments and streamline your UGC pipeline.
           </p>
         </div>
@@ -1835,18 +2415,18 @@ export default function LandingPage() {
       ── END BRAND FEATURES ──────────────────────────────────────── */}
 
       {/* ── Video Demo — HIDDEN FOR NOW ──────────────────────────
-      <section className="py-14 md:py-24">
+      <section className="py-[6vh] md:py-[10vh]">
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="max-w-5xl mx-auto px-6 text-center"
+          className="w-[90vw] max-w-[1200px] mx-auto text-center"
         >
-          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 mb-4">
+          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 mb-4">
             See RippleUGC in action
           </motion.h2>
-          <motion.p variants={fadeUp} className="text-lg text-gray-500 max-w-xl mx-auto mb-12">
+          <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 max-w-xl mx-auto mb-12">
             Watch how creators schedule a week of content in under 2 minutes.
           </motion.p>
           <motion.div
@@ -1863,13 +2443,13 @@ export default function LandingPage() {
       ── END Video Demo ─────────────────────────────────────── */}
 
       {/* ── Dark Section — Why RippleUGC — HIDDEN FOR NOW ─────────
-      <section className="py-14 md:py-24" style={{ backgroundColor: "#0f1d3d" }}>
+      <section className="py-[6vh] md:py-[10vh]" style={{ backgroundColor: "#0f1d3d" }}>
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="max-w-6xl mx-auto px-6"
+          className="w-[90vw] max-w-[1400px] mx-auto"
         >
           <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-white text-center mb-4">
             Why creators choose RippleUGC
@@ -1898,13 +2478,13 @@ export default function LandingPage() {
       ── END Why RippleUGC ─── */}
 
       {/* ── Stats Callout — HIDDEN FOR NOW ─────────────────────────
-      <section className="py-14 md:py-24">
+      <section className="py-[6vh] md:py-[10vh]">
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="max-w-4xl mx-auto px-6 flex flex-col md:flex-row items-center justify-center gap-12 md:gap-0 md:divide-x divide-gray-200"
+          className="w-[85vw] max-w-[1100px] mx-auto flex flex-col md:flex-row items-center justify-center gap-12 md:gap-0 md:divide-x divide-gray-200"
         >
           {[
             { number: "10,000+", label: "creators on the platform" },
@@ -1921,18 +2501,18 @@ export default function LandingPage() {
       ── END Stats Callout ──────────────────────────────────────── */}
 
       {/* ── Testimonials — HIDDEN FOR NOW ──────────────────────────
-      <section className="py-14 md:py-24 bg-gray-50">
+      <section className="py-[6vh] md:py-[10vh] bg-gray-50">
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="max-w-6xl mx-auto px-6"
+          className="w-[90vw] max-w-[1400px] mx-auto"
         >
-          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 text-center mb-4">
+          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 text-center mb-4">
             Loved by creators
           </motion.h2>
-          <motion.p variants={fadeUp} className="text-lg text-gray-500 text-center mb-16">
+          <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 text-center mb-16">
             Here&apos;s what our community has to say.
           </motion.p>
 
@@ -1968,11 +2548,11 @@ export default function LandingPage() {
       ── END Testimonials ─────────────────────────────────────── */}
 
       {/* ── Pricing ────────────────────────────────────────────────── */}
-      <section id="pricing" className="max-w-5xl mx-auto px-6 py-14 md:py-24">
+      <section id="pricing" className="w-[90vw] max-w-[1200px] mx-auto py-[6vh] md:py-[10vh]">
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
           className="text-center"
         >
@@ -1980,10 +2560,10 @@ export default function LandingPage() {
             <Sparkles className="w-3 h-3" />
             7-day free trial included
           </motion.div>
-          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 mb-3">
+          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 mb-3">
             Simple, transparent pricing
           </motion.h2>
-          <motion.p variants={fadeUp} className="text-lg text-gray-500 mb-6">
+          <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 mb-6">
             Start with a 7-day free trial. Cancel anytime.
           </motion.p>
         </motion.div>
@@ -1999,13 +2579,13 @@ export default function LandingPage() {
             aria-checked={yearly}
             aria-label="Toggle yearly billing"
             onClick={() => setYearly(!yearly)}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors duration-200 ${
+            className={`relative inline-flex items-center h-[26px] w-[48px] shrink-0 cursor-pointer rounded-full transition-colors duration-200 ${
               yearly ? "bg-blue-600" : "bg-gray-300"
             }`}
           >
             <span
-              className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow ring-0 transition-transform duration-200 mt-0.5 ${
-                yearly ? "translate-x-[22px]" : "translate-x-0.5"
+              className={`pointer-events-none inline-block h-[20px] w-[20px] rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                yearly ? "translate-x-[25px]" : "translate-x-[3px]"
               }`}
             />
           </button>
@@ -2018,9 +2598,9 @@ export default function LandingPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl mx-auto">
           {/* Free Plan card (after trial expires) */}
           <motion.div
-            initial="hidden"
+            initial={mounted && !isMobile ? "hidden" : false}
             whileInView="visible"
-            viewport={{ once: true }}
+            viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
             className="relative border border-gray-200 rounded-2xl p-8 flex flex-col gap-5 bg-white"
           >
@@ -2071,9 +2651,9 @@ export default function LandingPage() {
 
           {/* Creator Pro plan */}
           <motion.div
-            initial="hidden"
+            initial={mounted && !isMobile ? "hidden" : false}
             whileInView="visible"
-            viewport={{ once: true }}
+            viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
             className="relative border border-blue-200 rounded-2xl p-8 flex flex-col gap-5"
             style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
@@ -2218,32 +2798,36 @@ export default function LandingPage() {
       </section>
 
       {/* ── Competitor Comparison ──────────────────────────────────── */}
-      <section className="max-w-5xl mx-auto px-6 pb-20">
+      <section className="w-[90vw] max-w-[1200px] mx-auto pb-20">
         <CompetitorComparisonTable variant="light" />
       </section>
 
       {/* ── Final CTA ──────────────────────────────────────────────── */}
-      <section className="py-14 md:py-24 bg-gray-50">
+      <section className="py-[6vh] md:py-[10vh] bg-gray-50 noise-bg">
         <motion.div
-          initial="hidden"
+          initial={mounted && !isMobile ? "hidden" : false}
           whileInView="visible"
-          viewport={{ once: true }}
+          viewport={{ once: true, amount: 0.2 }}
           variants={stagger}
-          className="max-w-3xl mx-auto px-6 text-center"
+          className="w-[90vw] max-w-[900px] mx-auto text-center"
         >
-          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 mb-4">
-            Ready to stop posting <span className="font-display italic text-blue-600 text-[1.12em]">manually</span>?
+          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 mb-4">
+            <div className="flex items-baseline justify-center gap-[0.25em] whitespace-nowrap">
+              <span>Ready to stop posting</span>
+              <span className="font-display italic text-shimmer text-[1.12em]">manually</span>
+              <span>?</span>
+            </div>
           </motion.h2>
-          <motion.p variants={fadeUp} className="text-lg text-gray-500 max-w-lg mx-auto mb-10">
-            Join creators automating their UGC content pipeline with RippleUGC.
+          <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 mx-auto mb-10 whitespace-nowrap">
+            Join creators automating their UGC content pipeline with&nbsp;RippleUGC.
           </motion.p>
           <motion.div variants={fadeUp}>
-            <Link
+            <MagneticButton
               href="/register"
               className="inline-block px-10 py-4 text-lg font-semibold rounded-xl text-white bg-gray-900 hover:bg-gray-800 transition-colors"
             >
               Get started free
-            </Link>
+            </MagneticButton>
           </motion.div>
           <motion.p variants={fadeIn} className="mt-4 text-sm text-gray-500">
             7-day free trial &middot; No credit card required &middot; Cancel anytime
@@ -2253,7 +2837,7 @@ export default function LandingPage() {
 
       {/* ── Footer ─────────────────────────────────────────────────── */}
       <footer className="border-t border-gray-200 py-16">
-        <div className="max-w-6xl mx-auto px-6">
+        <div className="w-[90vw] max-w-[1400px] mx-auto">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-12">
             <div className="col-span-2 md:col-span-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}

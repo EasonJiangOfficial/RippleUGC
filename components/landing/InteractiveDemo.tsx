@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence, useMotionValue, useSpring } from "framer-motion";
 import {
   LayoutDashboard,
@@ -667,6 +667,138 @@ function DemoFinances() {
 }
 
 /* ════════════════════════════════════════════════════════════════
+   REEL WAVE — scroll-driven video cards flowing behind the demo
+   ════════════════════════════════════════════════════════════════ */
+
+// Two sets of cards — one per wave path
+const REEL_CARDS_TOP = [
+  { platform: "ig", color: "#E1306C", label: "Morning Routine", views: "24.8K" },
+  { platform: "tt", color: "#6366f1", label: "GRWM Date Night", views: "102K" },
+  { platform: "ig", color: "#E1306C", label: "Product Review", views: "58.3K" },
+  { platform: "tt", color: "#6366f1", label: "Day in My Life", views: "312K" },
+  { platform: "ig", color: "#E1306C", label: "Skincare Haul", views: "89.1K" },
+  { platform: "tt", color: "#6366f1", label: "Study With Me", views: "47.2K" },
+  { platform: "ig", color: "#E1306C", label: "Outfit Inspo", views: "156K" },
+  { platform: "tt", color: "#6366f1", label: "Cooking Hack", views: "203K" },
+];
+const REEL_CARDS_BOTTOM = [
+  { platform: "tt", color: "#6366f1", label: "Apartment Tour", views: "71.5K" },
+  { platform: "ig", color: "#E1306C", label: "Get Ready", views: "445K" },
+  { platform: "tt", color: "#6366f1", label: "Workout Vlog", views: "33.9K" },
+  { platform: "ig", color: "#E1306C", label: "Unboxing", views: "267K" },
+  { platform: "tt", color: "#6366f1", label: "Date Night", views: "189K" },
+  { platform: "ig", color: "#E1306C", label: "Haul Video", views: "92.4K" },
+  { platform: "tt", color: "#6366f1", label: "Room Tour", views: "341K" },
+  { platform: "ig", color: "#E1306C", label: "Meal Prep", views: "78.6K" },
+];
+
+function ReelCard({ reel, elRef }: { reel: typeof REEL_CARDS_TOP[number]; elRef: (el: HTMLDivElement | null) => void }) {
+  return (
+    <div
+      ref={elRef}
+      className="absolute"
+      style={{
+        width: "12vw",
+        minWidth: "140px",
+        maxWidth: "220px",
+        aspectRatio: "9/16",
+        borderRadius: "clamp(10px, 1.2vw, 16px)",
+        background: `linear-gradient(145deg, ${reel.platform === "ig" ? "#f9f0f3" : "#eef0ff"}, white)`,
+        border: `1.5px solid ${reel.platform === "ig" ? "#f0c0d0" : "#c7c9f7"}`,
+        boxShadow: "0 8px 32px rgba(0,0,0,0.12)",
+        opacity: 0,
+        willChange: "transform, opacity",
+      }}
+    >
+      <div className="absolute top-[8%] left-[8%] w-[22%] aspect-square rounded-full flex items-center justify-center" style={{ backgroundColor: reel.color }}>
+        {reel.platform === "ig" ? (
+          <svg className="w-[60%] h-[60%] text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+            <rect x="2" y="2" width="20" height="20" rx="5" /><circle cx="12" cy="12" r="5" /><circle cx="18" cy="6" r="1.5" fill="currentColor" stroke="none" />
+          </svg>
+        ) : (
+          <svg className="w-[55%] h-[55%] fill-white" viewBox="0 0 448 512">
+            <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+          </svg>
+        )}
+      </div>
+      <div className="absolute inset-0 flex items-center justify-center opacity-15">
+        <svg className="w-[30%] h-[30%]" viewBox="0 0 24 24" fill={reel.color}><polygon points="5,3 19,12 5,21" /></svg>
+      </div>
+      <div className="absolute bottom-0 inset-x-0 px-[10%] py-[5%]">
+        <p className="font-semibold text-gray-700 truncate" style={{ fontSize: "clamp(6px, 0.55vw, 10px)" }}>{reel.label}</p>
+        <p className="text-gray-400 truncate" style={{ fontSize: "clamp(5px, 0.45vw, 8px)" }}>{reel.views} views</p>
+      </div>
+    </div>
+  );
+}
+
+function ReelWave({ progress }: { progress: number }) {
+  const topRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const botRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  useEffect(() => {
+    // Global fade: visible between 5% and 95% progress
+    const progressFade = progress < 0.05 ? progress / 0.05 : progress > 0.9 ? (1 - progress) / 0.1 : 1;
+
+    // Center of viewport
+    const viewH = window.innerHeight;
+    const demoCenter = viewH * 0.5;
+
+    // --- Top wave: left → right, arcs above then through center ---
+    const topTotal = REEL_CARDS_TOP.length;
+    for (let i = 0; i < topTotal; i++) {
+      const card = topRefs.current[i];
+      if (!card) continue;
+      const phase = i / topTotal;
+      const t = (progress * 1.6 - 0.3) + phase * 0.4;
+      // Center the path: -5vw to 105vw, symmetric around 50vw
+      const x = -5 + t * 110;
+      // Wave centered on viewport center, arcs above and below
+      const waveY = demoCenter + Math.sin(t * Math.PI * 1.3) * (viewH * 0.3);
+      const zDepth = Math.cos(t * Math.PI) * 100;
+      const rotZ = Math.sin(t * Math.PI * 1.3) * 10;
+      const rotY = (t - 0.5) * -18;
+      const edgeFade = t < -0.05 ? 0 : t > 1.05 ? 0 : t < 0.08 ? (t + 0.05) / 0.13 : t > 0.92 ? (1.05 - t) / 0.13 : 1;
+      const depthScale = 0.85 + (1 + Math.cos(t * Math.PI)) * 0.15;
+      card.style.transform = `translate3d(${x}vw, ${waveY}px, ${zDepth}px) rotateZ(${rotZ}deg) rotateY(${rotY}deg) scale(${depthScale})`;
+      card.style.opacity = String(Math.max(0, Math.min(1, edgeFade * progressFade)));
+    }
+
+    // --- Bottom wave: right → left, arcs below then through center ---
+    const botTotal = REEL_CARDS_BOTTOM.length;
+    for (let i = 0; i < botTotal; i++) {
+      const card = botRefs.current[i];
+      if (!card) continue;
+      const phase = i / botTotal;
+      const t = (progress * 1.6 - 0.3) + phase * 0.4;
+      const x = 105 - t * 110;
+      // Opposite wave phase — when top goes up, bottom goes down
+      const waveY = demoCenter + Math.sin(t * Math.PI * 1.3 + Math.PI) * (viewH * 0.3);
+      const zDepth = Math.cos(t * Math.PI + Math.PI * 0.5) * 100;
+      const rotZ = -Math.sin(t * Math.PI * 1.3) * 10;
+      const rotY = -(t - 0.5) * 18;
+      const edgeFade = t < -0.05 ? 0 : t > 1.05 ? 0 : t < 0.08 ? (t + 0.05) / 0.13 : t > 0.92 ? (1.05 - t) / 0.13 : 1;
+      const depthScale = 0.85 + (1 + Math.cos(t * Math.PI + Math.PI * 0.5)) * 0.15;
+      card.style.transform = `translate3d(${x}vw, ${waveY}px, ${zDepth}px) rotateZ(${rotZ}deg) rotateY(${rotY}deg) scale(${depthScale})`;
+      card.style.opacity = String(Math.max(0, Math.min(1, edgeFade * progressFade)));
+    }
+  }, [progress]);
+
+  return (
+    <div className="fixed inset-0 pointer-events-none" style={{ perspective: "1000px", zIndex: 20 }}>
+      {/* Top wave: left to right */}
+      {REEL_CARDS_TOP.map((reel, i) => (
+        <ReelCard key={`top-${i}`} reel={reel} elRef={(el) => { topRefs.current[i] = el; }} />
+      ))}
+      {/* Bottom wave: right to left */}
+      {REEL_CARDS_BOTTOM.map((reel, i) => (
+        <ReelCard key={`bot-${i}`} reel={reel} elRef={(el) => { botRefs.current[i] = el; }} />
+      ))}
+    </div>
+  );
+}
+
+/* ════════════════════════════════════════════════════════════════
    MAIN INTERACTIVE DEMO
    ════════════════════════════════════════════════════════════════ */
 
@@ -681,22 +813,105 @@ interface InteractiveDemoProps {
 
 export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: InteractiveDemoProps) {
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
-  const [hovered, setHovered] = useState(false);
 
   const rotateX = useSpring(useMotionValue(0), SPRING_CONFIG);
   const rotateY = useSpring(useMotionValue(0), SPRING_CONFIG);
   const scale = useSpring(useMotionValue(1), ZOOM_SPRING);
+  const translateY = useSpring(useMotionValue(0), ZOOM_SPRING);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [reelProgress, setReelProgress] = useState(0);
+  const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
-    // Disable 3D tilt when zoomed in so it stays readable
-    rotateX.set(hovered ? 0 : mouseY * -4);
-    rotateY.set(hovered ? 0 : mouseX * 4);
-  }, [mouseX, mouseY, rotateX, rotateY, hovered]);
+    setIsMobile(window.innerWidth < 768);
+  }, []);
+
+  // ── Scroll-driven scale + tab cycling ──────────────────────
+  const stickyRef = useRef<HTMLDivElement>(null);
+  const lastTabIndexRef = useRef(0);
+
+  const updateScroll = useCallback(() => {
+    if (isMobile) return;
+    const el = stickyRef.current;
+    if (!el) return;
+    const parent = el.parentElement;
+    if (!parent) return;
+
+    const parentRect = parent.getBoundingClientRect();
+    const parentH = parent.offsetHeight;
+    const viewH = window.innerHeight;
+
+    // How far we've scrolled through the tall wrapper (0 → 1)
+    const scrolled = Math.max(0, -parentRect.top);
+    const maxScroll = parentH - viewH;
+    const rawProgress = Math.max(0, Math.min(1, scrolled / maxScroll));
+
+    // Small dead zone: first 10% of scroll does nothing
+    const progress = Math.max(0, (rawProgress - 0.1) / 0.9);
+
+    // Phases: 0-15% scale up, 15-85% hold + cycle tabs, 85-100% scale back down
+    let scaleProgress: number;
+    if (progress < 0.15) {
+      scaleProgress = progress / 0.15;
+    } else if (progress > 0.85) {
+      scaleProgress = (1 - progress) / 0.15;
+    } else {
+      scaleProgress = 1;
+    }
+    // Scale up but never exceed viewport — leave 5vw padding on each side
+    const vw = window.innerWidth;
+    const demoW = innerRef.current?.offsetWidth ?? vw * 0.55;
+    const maxSafeWidth = vw * 0.9; // 5vw padding each side
+    const maxSafeScale = maxSafeWidth / demoW;
+    const maxExtraScale = Math.min(maxSafeScale - 1, 0.35);
+    const targetScale = 1 + scaleProgress * Math.max(0, maxExtraScale);
+    scale.set(targetScale);
+
+    // Vertically center the demo in the viewport as it scales up
+    // With transformOrigin "center center", the demo's center stays at its natural position.
+    // We need to translate so the center aligns with viewport center.
+    if (innerRef.current) {
+      const demoH = innerRef.current.offsetHeight;
+      const stickyTop = viewH * 0.12; // matches top-[12vh]
+      // Demo's natural center Y in viewport = stickyTop + demoH/2
+      const currentCenterY = stickyTop + demoH / 2;
+      // We want it at viewport center
+      const targetCenterY = viewH / 2;
+      const offsetY = targetCenterY - currentCenterY;
+      const easedProgress = 1 - Math.pow(1 - scaleProgress, 3); // cubic ease-out
+      translateY.set(easedProgress * offsetY);
+    }
+
+    // 3D tilt reduces as we scale up
+    const tiltFactor = 1 - scaleProgress;
+    rotateX.set(mouseY * -4 * tiltFactor);
+    rotateY.set(mouseX * 4 * tiltFactor);
+
+    // Tab cycling: use the middle 70% of scroll for tab changes
+    const tabProgress = Math.max(0, Math.min(1, (progress - 0.15) / 0.7));
+    const tabIndex = Math.min(TABS.length - 1, Math.floor(tabProgress * TABS.length));
+    if (tabIndex !== lastTabIndexRef.current) {
+      lastTabIndexRef.current = tabIndex;
+      setActiveTab(TABS[tabIndex].id);
+    }
+
+    onHoverChange?.(scaleProgress > 0.3);
+    setReelProgress(progress);
+  }, [isMobile, scale, translateY, rotateX, rotateY, mouseX, mouseY, onHoverChange]);
 
   useEffect(() => {
-    scale.set(hovered ? 1.35 : 1);
-    onHoverChange?.(hovered);
-  }, [hovered, scale, onHoverChange]);
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(updateScroll);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    updateScroll();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
+    };
+  }, [updateScroll]);
 
   const panels: Record<TabId, React.ReactNode> = {
     dashboard: <DemoDashboard />,
@@ -706,18 +921,86 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
     finances: <DemoFinances />,
   };
 
+  // Mobile: simple static demo, no effects
+  if (isMobile) {
+    return (
+      <div
+        className="relative z-30 mt-8 w-full mx-auto"
+        style={{ maxWidth: "600px" }}
+      >
+        <div className="relative z-30">
+  {/* Reflection/glow under the browser */}
+  <div
+    className="absolute -bottom-8 left-[10%] right-[10%] h-32 rounded-full blur-3xl opacity-20"
+    style={{ background: "linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899)" }}
+  />
+  {/* Browser chrome */}
+  <div className="relative z-10 rounded-xl border border-gray-200 shadow-2xl shadow-gray-400/30 overflow-hidden bg-gray-50">
+    <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-gray-100/80 border-b border-gray-200">
+      <div className="flex gap-1">
+        <span className="w-2 h-2 rounded-full bg-red-400" />
+        <span className="w-2 h-2 rounded-full bg-yellow-400" />
+        <span className="w-2 h-2 rounded-full bg-green-400" />
+      </div>
+      <div className="flex-1 mx-4">
+        <div className="bg-white rounded-md px-2 py-0.5 text-[9px] text-gray-400 text-center border border-gray-200 max-w-xs mx-auto">
+          rippleugc.com{TAB_PATHS[activeTab]}
+        </div>
+      </div>
+    </div>
+    <div className="flex h-[320px]">
+      <div className="w-10 shrink-0 bg-white border-r border-gray-100 flex flex-col py-2 px-1">
+        <div className="px-1 mb-3 flex justify-center">
+          <div className="w-5 h-5 rounded-lg bg-blue-600 flex items-center justify-center">
+            <span className="text-white text-[8px] font-bold">R</span>
+          </div>
+        </div>
+        <nav className="flex-1 space-y-0.5">
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button key={tab.id} onClick={() => setActiveTab(tab.id)}
+                className={`w-full flex items-center justify-center px-1.5 py-1.5 rounded-lg transition-colors ${isActive ? "bg-blue-50 text-blue-600" : "text-gray-500 hover:bg-gray-50"}`}>
+                <Icon className={`h-3 w-3 shrink-0 ${isActive ? "text-blue-600" : "text-gray-400"}`} />
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+      <div className="flex-1 overflow-y-auto p-4 bg-[#f7f7f8] text-left">
+        <AnimatePresence mode="wait">
+          <motion.div key={activeTab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2, ease: "easeOut" }}>
+            {panels[activeTab]}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </div>
+  </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
+    <div className="relative mt-8 md:mt-12 w-full" style={{ height: "280vh" }}>
+      <div ref={stickyRef} className="sticky top-[12vh] z-30 w-full">
+    {/* Reel wave effect behind the demo — full width */}
+    <ReelWave progress={reelProgress} />
     <motion.div
-      className="relative z-30 mt-8 md:mt-12 w-full max-w-4xl mx-auto"
+      className="mx-auto px-6"
+      style={{ width: "clamp(500px, 55vw, 950px)" }}
+    >
+    <motion.div
+      className="relative z-30 w-full"
       style={{ perspective: 1200 }}
       initial={{ opacity: 0, y: 60 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.8, delay: 0.5, ease: [0.25, 0.4, 0.25, 1] }}
     >
       <motion.div
-        style={{ rotateX, rotateY, scale, transformStyle: "preserve-3d", transformOrigin: "top center" }}
-        onHoverStart={() => setHovered(true)}
-        onHoverEnd={() => setHovered(false)}
+        ref={innerRef}
+        style={{ rotateX, rotateY, scale, y: translateY, transformStyle: "preserve-3d", transformOrigin: "center center" }}
         className="relative z-30"
       >
       {/* Reflection/glow under the browser */}
@@ -742,7 +1025,7 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
         </div>
 
         {/* App layout: sidebar + content */}
-        <div className="flex h-[320px] md:h-[560px]">
+        <div className="flex h-[45vw] min-h-[320px] max-h-[550px]">
           {/* Mini sidebar — icons only on mobile, full on md+ */}
           <div className="w-10 md:w-[140px] shrink-0 bg-white border-r border-gray-100 flex flex-col py-2 md:py-3 px-1 md:px-2">
             {/* Logo */}
@@ -807,5 +1090,8 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
       </div>
       </motion.div>
     </motion.div>
+    </motion.div>
+      </div>
+    </div>
   );
 }
