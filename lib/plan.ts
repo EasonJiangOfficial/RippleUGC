@@ -236,6 +236,11 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
           planExpiresAt: null,
         },
       });
+      // Disable auto warmup on all accounts (Pro feature)
+      await prisma.connectedAccount.updateMany({
+        where: { userId },
+        data: { autoWarmup: false },
+      });
     }
   } catch (err) {
     // Don't break the request if Stripe is unreachable

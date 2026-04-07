@@ -47,8 +47,16 @@ export default function AccountsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
   const [showBatchLink, setShowBatchLink] = useState(false);
+  const [isPro, setIsPro] = useState(false);
 
   const toast = useToast();
+
+  useEffect(() => {
+    fetch("/api/user/plan")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setIsPro(d?.isPro || d?.trial?.isTrialing || false))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     fetchAccounts();
@@ -201,13 +209,20 @@ export default function AccountsPage() {
         </div>
         <div className="flex flex-wrap gap-3">
           <Button
-            variant="secondary"
+            variant="primary"
             size="sm"
-            onClick={() => setShowBatchLink(true)}
+            onClick={() => {
+              if (!isPro) {
+                toast.error("Auto warmup is a Pro feature. Upgrade to link accounts.");
+                return;
+              }
+              setShowBatchLink(true);
+            }}
             disabled={accounts.length === 0}
+            className={!isPro ? "opacity-50 cursor-not-allowed" : ""}
           >
             <Link2 className="w-4 h-4 mr-1.5" />
-            Link All Sessions
+            Link Accounts to Auto Warmup
           </Button>
           <Button
             data-tutorial="connect-instagram"
@@ -303,12 +318,14 @@ export default function AccountsPage() {
 
 
                 {/* Auto Warmup row */}
-                <div className="mt-4 p-3 rounded-lg surface-secondary border border-themed">
+                <div className={`mt-4 p-3 rounded-lg surface-secondary border border-themed ${!isPro ? "opacity-50" : ""}`}>
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <Link2 className="w-4 h-4 text-themed-muted" />
                       <span className="text-xs font-medium text-themed-muted">Auto Warmup</span>
-                      {account.cookieLinked ? (
+                      {!isPro ? (
+                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Pro</Badge>
+                      ) : account.cookieLinked ? (
                         account.cookieExpired ? (
                           <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
                         ) : (
@@ -319,7 +336,7 @@ export default function AccountsPage() {
                       )}
                     </div>
                     <div className="flex items-center gap-2">
-                      {account.cookieLinked && !account.cookieExpired && (
+                      {isPro && account.cookieLinked && !account.cookieExpired && (
                         <button
                           onClick={() => handleToggleAutoWarmup(account.id, account.autoWarmup)}
                           className={`relative w-8 h-4 rounded-full transition-colors ${
