@@ -46,10 +46,9 @@ export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
   // ── CSP header ──────────────────────────────────────────────────────────────
-  const nonce = crypto.randomUUID();
   const csp = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
+    `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "connect-src 'self' https:",
@@ -104,7 +103,6 @@ export async function middleware(req: NextRequest) {
   // ── Set CSP on response ────────────────────────────────────────────────────
   const response = NextResponse.next();
   response.headers.set("Content-Security-Policy", csp);
-  response.headers.set("x-nonce", nonce);
 
   return response;
 }
