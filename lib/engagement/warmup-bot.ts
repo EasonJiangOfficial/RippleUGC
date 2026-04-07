@@ -467,7 +467,7 @@ async function performTikTokInteractions(
           await page.keyboard.type(comment, { delay: 40 });
           await sleep(300);
           // Post button
-          const postBtn = page.locator('[data-e2e="comment-post-button"], button:has-text("Post")').first();
+          const postBtn = page.locator('[data-e2e="comment-post"], [data-e2e="comment-post-button"], button:has-text("Post")').first();
           if (await postBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
             await postBtn.click({ force: true }).catch(() => {});
             await recordAction("COMMENT", comment);
@@ -521,10 +521,10 @@ async function performTikTokInteractions(
       }
     }
 
-    // Save — bookmark icon
+    // Save — bookmark icon (TikTok uses data-e2e="undefined-icon" for save)
     if (shouldPerform(ACTION_RATES.SAVE)) {
       await sleep(500 + Math.random() * 500);
-      const saveBtn = page.locator('[data-e2e="video-save"], [aria-label="Save"], [aria-label="Bookmark"]').first();
+      const saveBtn = page.locator('[data-e2e="undefined-icon"], [data-e2e="video-save"], [aria-label="Save"], [aria-label="Bookmark"]').first();
       if (await saveBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
         await saveBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
         await recordAction("SAVE");
