@@ -14,12 +14,25 @@
  */
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
-import { chromium, type Browser } from "playwright";
+import { chromium as playwrightChromium, type Browser } from "playwright";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { uploadBuffer, getPublicUrl } from "@/lib/storage";
 import { runWarmup } from "@/lib/engagement/warmup-bot";
 import type { WarmupJobData } from "@/lib/queue";
+
+// Use playwright-extra with stealth plugin to avoid CAPTCHA detection
+let chromium: typeof playwrightChromium;
+try {
+  const { chromium: stealthChromium } = require("playwright-extra");
+  const StealthPlugin = require("puppeteer-extra-plugin-stealth");
+  stealthChromium.use(StealthPlugin());
+  chromium = stealthChromium;
+  console.log("[warmup-worker] Stealth plugin loaded — anti-detection enabled");
+} catch {
+  chromium = playwrightChromium;
+  console.log("[warmup-worker] Stealth plugin not available — using standard Playwright");
+}
 
 // ─── Redis connection ────────────────────────────────────────────────────────
 
