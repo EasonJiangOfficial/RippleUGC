@@ -287,8 +287,10 @@ export async function PATCH(req: NextRequest) {
   if (trialDays !== undefined) {
     if (trialDays === 0) {
       updateData.trialEndsAt = new Date(0); // expired
+      updateData.plan = "FREE";
     } else {
       updateData.trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000);
+      updateData.plan = "PRO"; // trial = PRO plan
     }
   }
 
