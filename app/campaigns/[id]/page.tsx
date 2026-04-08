@@ -354,17 +354,55 @@ export default function CampaignDetailPage() {
     fetchCampaign();
   }, [id]);
 
+  // Track whether an OAuth popup is in-flight so we can re-fetch on focus
+  const oauthPendingRef = useRef(false);
+
   // Listen for OAuth popup completion and refresh campaign data
   useEffect(() => {
-    const handler = (e: MessageEvent) => {
+    const onOAuthComplete = (platform: string) => {
+      oauthPendingRef.current = false;
+      fetchCampaign();
+      toast.success(`${platform === "instagram" ? "Instagram" : "TikTok"} account connected!`);
+    };
+
+    const messageHandler = (e: MessageEvent) => {
       if (e.origin !== window.location.origin) return;
       if (e.data?.type === "oauth_complete" && e.data?.success) {
-        fetchCampaign();
-        toast.success(`${e.data.platform === "instagram" ? "Instagram" : "TikTok"} account connected!`);
+        onOAuthComplete(e.data.platform);
       }
     };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
+
+    // Fallback: listen for localStorage signal (window.opener can break
+    // after cross-origin OAuth redirects through Instagram/TikTok/Google)
+    const storageHandler = (e: StorageEvent) => {
+      if (e.key !== "oauth_signal" || !e.newValue) return;
+      try {
+        const data = JSON.parse(e.newValue);
+        if (data.type === "oauth_complete" && data.success) {
+          onOAuthComplete(data.platform);
+        }
+      } catch {}
+      localStorage.removeItem("oauth_signal");
+    };
+
+    // Ultimate fallback: when the user returns to this tab after an OAuth
+    // popup, re-fetch campaign data. This works even if postMessage and
+    // localStorage signals both fail (e.g. COOP headers, popup blockers).
+    const focusHandler = () => {
+      if (oauthPendingRef.current) {
+        oauthPendingRef.current = false;
+        fetchCampaign();
+      }
+    };
+
+    window.addEventListener("message", messageHandler);
+    window.addEventListener("storage", storageHandler);
+    window.addEventListener("focus", focusHandler);
+    return () => {
+      window.removeEventListener("message", messageHandler);
+      window.removeEventListener("storage", storageHandler);
+      window.removeEventListener("focus", focusHandler);
+    };
   }, []);
 
   const fetchCampaign = async () => {
@@ -1258,7 +1296,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">Instagram</h3>
             </div>
-            <button onClick={() => (openOAuthPopup(`/api/oauth/instagram?campaignId=${id}`))} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/instagram?campaignId=${id}`))} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -1266,7 +1304,7 @@ export default function CampaignDetailPage() {
           {instagramAccounts.length === 0 ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
-              <button onClick={() => (openOAuthPopup(`/api/oauth/instagram?campaignId=${id}`))} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
+              <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/instagram?campaignId=${id}`))} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -1282,7 +1320,7 @@ export default function CampaignDetailPage() {
                       </div>
                       {expired ? (
                         <button
-                          onClick={() => (openOAuthPopup(`/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`))}
+                          onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`))}
                           className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
                           title="Reconnect account"
                         >
@@ -1339,7 +1377,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">TikTok</h3>
             </div>
-            <button onClick={() => (openOAuthPopup(`/api/oauth/tiktok?campaignId=${id}`))} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/tiktok?campaignId=${id}`))} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -1347,7 +1385,7 @@ export default function CampaignDetailPage() {
           {tiktokAccounts.length === 0 ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No TikTok accounts linked</p>
-              <button onClick={() => (openOAuthPopup(`/api/oauth/tiktok?campaignId=${id}`))} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
+              <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/tiktok?campaignId=${id}`))} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -1363,7 +1401,7 @@ export default function CampaignDetailPage() {
                       </div>
                       {expired ? (
                         <button
-                          onClick={() => (openOAuthPopup(`/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`))}
+                          onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`))}
                           className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
                           title="Reconnect account"
                         >

@@ -13,7 +13,13 @@ export function popupCloseOrRedirect(
   const safeData = JSON.stringify({ type: "oauth_complete", platform, success });
   const safeFallback = JSON.stringify(fallbackUrl);
   const safeOrigin = JSON.stringify(process.env.NEXTAUTH_URL ?? "");
+  // Also write to localStorage so the parent can detect completion even if
+  // window.opener is broken (common after cross-origin OAuth redirects).
+  const storagePayload = JSON.stringify({ type: "oauth_complete", platform, success, ts: Date.now() });
   const html = `<!DOCTYPE html><html><body><script>
+    try {
+      localStorage.setItem("oauth_signal", ${JSON.stringify(storagePayload)});
+    } catch(e) {}
     try {
       if (window.opener && !window.opener.closed) {
         window.opener.postMessage(${safeData}, ${safeOrigin});
