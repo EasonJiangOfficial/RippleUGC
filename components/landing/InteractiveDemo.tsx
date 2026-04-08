@@ -1031,7 +1031,7 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
             {/* Logo */}
             <div className="px-1 md:px-2 mb-3 md:mb-4 flex justify-center md:justify-start">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/Full-black-transparent.png" alt="RippleUGC logo" className="hidden md:block h-5" />
+              <img src="/logo-black.webp" alt="RippleUGC logo" className="hidden md:block h-5" />
               <div className="md:hidden w-5 h-5 rounded-lg bg-blue-600 flex items-center justify-center">
                 <span className="text-white text-[8px] font-bold">R</span>
               </div>
@@ -1063,7 +1063,7 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
             <div className="mt-auto border-t border-gray-100 pt-2 px-0.5 md:px-2 flex justify-center md:justify-start">
               <div className="flex items-center gap-1.5">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/profile-picture.jpeg" alt="Eason" className="w-5 h-5 rounded-full object-cover border border-gray-200 shrink-0" />
+                <img src="/profile-picture.webp" alt="Eason" className="w-5 h-5 rounded-full object-cover border border-gray-200 shrink-0" />
                 <div className="hidden md:block min-w-0">
                   <p className="text-[8px] font-medium text-gray-900 truncate">Eason</p>
                   <p className="text-[7px] text-gray-400 truncate">Pro Plan</p>

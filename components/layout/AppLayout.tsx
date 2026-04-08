@@ -86,13 +86,13 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
           <Link href="/dashboard" className="flex items-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/Full-black-transparent.png"
+              src="/logo-black.webp"
               alt="RippleUGC logo"
               className="h-8 dark:hidden"
             />
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/full-white-transparent.png"
+              src="/logo-white.webp"
               alt="RippleUGC logo"
               className="h-8 hidden dark:block"
             />

@@ -1175,7 +1175,7 @@ const smallFeatures = [
     icon: LayoutGrid,
     title: "Visual Content Calendar",
     desc: "See your entire content schedule at a glance. Month, week, or day view — drag and drop to reschedule.",
-    image: "/features/content-calendar.png",
+    image: "/features/content-calendar.webp",
     placeholder: "Visual content calendar with month view showing scheduled Instagram and TikTok posts",
     iconBg: "bg-blue-50",
     iconColor: "text-blue-600",
@@ -1184,7 +1184,7 @@ const smallFeatures = [
     icon: Sparkles,
     title: "Video Inspiration Scraper",
     desc: "Scrape competitor accounts to see what's going viral. View counts, likes, engagement — find what works.",
-    image: "/features/inspiration-scraper.png",
+    image: "/features/inspiration-scraper.webp",
     placeholder: "Video inspiration scraper showing competitor TikTok and Instagram videos with view counts and engagement",
     iconBg: "bg-amber-50",
     iconColor: "text-amber-600",
@@ -1193,7 +1193,7 @@ const smallFeatures = [
     icon: CloudUpload,
     title: "Cloud Video Library",
     desc: "Upload once, reuse forever. All your videos stored securely, ready to schedule to any account.",
-    image: "/features/video-library.png",
+    image: "/features/video-library.webp",
     placeholder: "Cloud video library with uploaded UGC videos ready to schedule across social accounts",
     iconBg: "bg-emerald-50",
     iconColor: "text-emerald-600",
@@ -1202,7 +1202,7 @@ const smallFeatures = [
     icon: Layers,
     title: "Batch Upload from Google Drive",
     desc: "Paste a Drive folder link, scan all videos, and schedule in bulk with auto-spaced times.",
-    image: "/features/batch-upload.png",
+    image: "/features/batch-upload.webp",
     placeholder: "Batch upload videos from Google Drive with auto-spaced scheduling times",
     iconBg: "bg-violet-50",
     iconColor: "text-violet-600",
@@ -1211,7 +1211,7 @@ const smallFeatures = [
     icon: MessageSquare,
     title: "Automatic Feedback via Discord",
     desc: "Get real-time post notifications and failure alerts sent directly to your Discord server. Stay in the loop without checking the dashboard.",
-    image: "/features/discord-feedback.png",
+    image: "/features/discord-feedback.webp",
     placeholder: "Discord bot notifications showing real-time post success and failure alerts",
     iconBg: "bg-indigo-50",
     iconColor: "text-indigo-600",
@@ -1220,7 +1220,7 @@ const smallFeatures = [
     icon: Bot,
     title: "Auto Engagement Warmup Bot",
     desc: "Automatically scrolls your feed, likes posts, follows accounts, and leaves comments — all with human-like timing and anti-detection built in.",
-    image: "/features/engagement-bot.png",
+    image: "/features/engagement-bot.webp",
     placeholder: "Engagement warmup bot scrolling Instagram and TikTok feeds with automatic likes, follows, and comments",
     iconBg: "bg-rose-50",
     iconColor: "text-rose-600",
@@ -1275,15 +1275,15 @@ const testimonials = [
 
 /* ─── Brand logos ──────────────────────────────────────────────── */
 const brandLogos = [
-  { src: "/slider/sideshift-logo.png", alt: "SideShift" },
-  { src: "/slider/turbolearn-logo.png", alt: "Turbo AI" },
-  { src: "/slider/polymarket-logo.png", alt: "Polymarket" },
-  { src: "/slider/Manus-logo.png", alt: "Manus" },
-  { src: "/slider/Kalshi-logo.png", alt: "Kalshi" },
-  { src: "/slider/jobright-logo .png", alt: "Jobright" },
-  { src: "/slider/ape-logo.png", alt: "Ape" },
-  { src: "/slider/bloom-logo.png", alt: "Bloom" },
-  { src: "/slider/methods-logo.png", alt: "Methods" },
+  { src: "/slider/sideshift-logo.webp", alt: "SideShift" },
+  { src: "/slider/turbolearn-logo.webp", alt: "Turbo AI" },
+  { src: "/slider/polymarket-logo.webp", alt: "Polymarket" },
+  { src: "/slider/Manus-logo.webp", alt: "Manus" },
+  { src: "/slider/Kalshi-logo.webp", alt: "Kalshi" },
+  { src: "/slider/jobright-logo .webp", alt: "Jobright" },
+  { src: "/slider/ape-logo.webp", alt: "Ape" },
+  { src: "/slider/bloom-logo.webp", alt: "Bloom" },
+  { src: "/slider/methods-logo.webp", alt: "Methods" },
 ];
 
 /* ─── Image placeholder ─────────────────────────────────────────── */
@@ -1427,7 +1427,7 @@ export default function LandingPage() {
         }`}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/Full-black-transparent.png" alt="RippleUGC logo" className="h-10" />
+        <img src="/logo-black.webp" alt="RippleUGC logo" className="h-10" width={130} height={40} />
 
         <div className="hidden md:flex items-center gap-8 text-sm text-gray-500 absolute left-1/2 -translate-x-1/2">
           <a href="#features" className="hover:text-gray-900 transition-colors">
@@ -2607,7 +2607,7 @@ export default function LandingPage() {
               {[
                 "3 video uploads per day",
                 "1 campaign",
-                "3 view refreshes per day",
+                "1 view refresh per day",
                 "Manual upload only",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
@@ -2829,7 +2829,7 @@ export default function LandingPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-12">
             <div className="col-span-2 md:col-span-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/Full-black-transparent.png" alt="RippleUGC logo" className="h-8 mb-4" />
+              <img src="/logo-black.webp" alt="RippleUGC logo" className="h-8 mb-4" />
               <p className="text-sm text-gray-500 max-w-xs">
                 Automate your UGC content workflow.
               </p>

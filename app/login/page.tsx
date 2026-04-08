@@ -59,13 +59,13 @@ export default function LoginPage() {
         <div className="text-center mb-8">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/Full-black-transparent.png"
+            src="/logo-black.webp"
             alt="RippleUGC"
             className="h-8 mx-auto mb-6 dark:hidden"
           />
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/full-white-transparent.png"
+            src="/logo-white.webp"
             alt="RippleUGC"
             className="h-8 mx-auto mb-6 hidden dark:block"
           />

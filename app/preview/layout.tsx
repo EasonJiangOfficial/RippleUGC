@@ -31,9 +31,9 @@ function PreviewSidebar() {
       <div className="flex h-20 shrink-0 items-center justify-center px-4">
         <Link href="/preview/hero-dashboard" className="flex items-center justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/Full-black-transparent.png" alt="RippleUGC logo" className="h-12 dark:hidden" />
+          <img src="/logo-black.webp" alt="RippleUGC logo" className="h-12 dark:hidden" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/full-white-transparent.png" alt="RippleUGC logo" className="h-12 hidden dark:block" />
+          <img src="/logo-white.webp" alt="RippleUGC logo" className="h-12 hidden dark:block" />
         </Link>
       </div>
 

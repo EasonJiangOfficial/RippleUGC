@@ -479,9 +479,9 @@ function DemoSidebar({ currentPhase }: { currentPhase: DemoPhase }) {
     >
       <div className="flex h-16 shrink-0 items-center px-5">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/Full-black-transparent.png" alt="RippleUGC logo" className="h-8 dark:hidden" />
+        <img src="/logo-black.webp" alt="RippleUGC logo" className="h-8 dark:hidden" />
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/full-white-transparent.png" className="h-8 hidden dark:block" />
+        <img src="/logo-white.webp" className="h-8 hidden dark:block" />
       </div>
       <nav className="flex-1 px-4 pt-4 pb-8 space-y-2">
         {SIDEBAR_ITEMS.map((item) => {
@@ -511,7 +511,7 @@ function DemoSidebar({ currentPhase }: { currentPhase: DemoPhase }) {
         <div className="flex items-center gap-3 rounded-xl p-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/profile-picture.jpeg"
+            src="/profile-picture.webp"
             className="h-8 w-8 rounded-lg object-cover border border-[var(--glass-border)]"
           />
           <div className="flex-1 min-w-0">
