@@ -30,7 +30,7 @@ function fmtViews(n: number) {
   return n.toLocaleString();
 }
 
-/** Renders video thumbnail — simple video element, no JS seek tricks */
+/** Renders video thumbnail — autoplay+pause forces browser to render first frame */
 function VideoThumbnail({ preloadedUrl }: { videoId: string; preloadedUrl?: string }) {
   if (!preloadedUrl) {
     return (
@@ -40,15 +40,20 @@ function VideoThumbnail({ preloadedUrl }: { videoId: string; preloadedUrl?: stri
     );
   }
 
-  // #t=0.1 tells the browser to display frame at 0.1s
-  // No crossOrigin, no JS event handlers — let the browser handle it natively
+  // autoPlay + muted + playsInline = works on all browsers including mobile
+  // onPlay immediately pauses so we just see the first frame as a still image
   return (
     <video
-      src={`${preloadedUrl}#t=0.1`}
+      src={preloadedUrl}
       className="w-full h-full object-cover"
       muted
       playsInline
-      preload="metadata"
+      autoPlay
+      onPlay={(e) => {
+        const v = e.currentTarget;
+        v.pause();
+        v.currentTime = 0;
+      }}
     />
   );
 }
