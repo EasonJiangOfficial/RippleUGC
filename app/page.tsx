@@ -549,6 +549,8 @@ function HeroImage({ mouseX, mouseY, src, placeholder }: {
             src={src}
             alt={placeholder}
             className="w-full rounded-2xl shadow-2xl shadow-gray-400/30 border border-gray-200 relative z-10"
+            width={1200}
+            height={722}
             onError={() => setImgErr(true)}
           />
         )}
@@ -1307,11 +1309,15 @@ function FeatureImg({
   placeholder,
   className = "",
   dark = false,
+  width,
+  height,
 }: {
   src: string;
   placeholder: string;
   className?: string;
   dark?: boolean;
+  width?: number;
+  height?: number;
 }) {
   const [err, setErr] = useState(false);
   if (err) return <ImgPlaceholder label={placeholder} className={className} dark={dark} />;
@@ -1322,6 +1328,8 @@ function FeatureImg({
       alt={placeholder}
       className={className}
       loading="lazy"
+      width={width ?? 800}
+      height={height ?? 450}
       onError={() => setErr(true)}
     />
   );
@@ -1589,6 +1597,8 @@ export default function LandingPage() {
                 key={i}
                 src={logo.src}
                 alt={logo.alt}
+                width={148}
+                height={32}
                 className="mx-10 h-8 w-auto object-contain shrink-0 grayscale opacity-50 hover:grayscale-0 hover:opacity-100 transition-all duration-300"
               />
             ))}
@@ -2829,7 +2839,7 @@ export default function LandingPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-12">
             <div className="col-span-2 md:col-span-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/logo-black.webp" alt="RippleUGC logo" className="h-8 mb-4" />
+              <img src="/logo-black.webp" alt="RippleUGC logo" className="h-8 mb-4" width={104} height={32} />
               <p className="text-sm text-gray-500 max-w-xs">
                 Automate your UGC content workflow.
               </p>

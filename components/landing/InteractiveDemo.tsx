@@ -128,9 +128,9 @@ function DemoDashboard() {
     <div className="space-y-3">
       {/* Greeting — matches text-2xl font-bold + font-display italic */}
       <div>
-        <h2 className="text-sm font-bold text-gray-900">
+        <div className="text-sm font-bold text-gray-900">
           Good morning, <span className="font-serif italic" style={{ fontSize: "1.12em" }}>Eason</span>
-        </h2>
+        </div>
         <p className="text-[10px] text-gray-500 mt-0.5">Here&apos;s your content performance overview.</p>
       </div>
 
@@ -183,7 +183,7 @@ function DemoDashboard() {
         {/* Views by Campaign — LineChart */}
         <div className="col-span-3 bg-white border border-gray-100 rounded-[0.875rem] p-3">
           <div className="flex items-center justify-between mb-2">
-            <h3 className="text-[9px] font-semibold text-gray-900">Views by Campaign</h3>
+            <div className="text-[9px] font-semibold text-gray-900">Views by Campaign</div>
             <div className="flex gap-0.5 bg-gray-50 rounded-lg p-0.5">
               {["7d", "30d", "90d"].map((r, i) => (
                 <span key={r} className={`text-[7px] px-1.5 py-0.5 rounded-md ${i === 1 ? "bg-blue-600 text-white" : "text-gray-400"}`}>{r}</span>
@@ -207,7 +207,7 @@ function DemoDashboard() {
         <div className="col-span-2 space-y-2">
           {/* Engagement — surface-secondary grid */}
           <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
-            <h3 className="text-[9px] font-semibold text-gray-900 mb-2">Engagement</h3>
+            <div className="text-[9px] font-semibold text-gray-900 mb-2">Engagement</div>
             <div className="grid grid-cols-2 gap-1.5">
               {[
                 { icon: Eye, label: "Views", val: "24.8K" },
@@ -227,7 +227,7 @@ function DemoDashboard() {
           </div>
           {/* Views by Platform — progress bars */}
           <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
-            <h3 className="text-[9px] font-semibold text-gray-900 mb-2">Views by Platform</h3>
+            <div className="text-[9px] font-semibold text-gray-900 mb-2">Views by Platform</div>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[8px]">
                 <div className="flex items-center gap-1"><Instagram className="h-2.5 w-2.5 text-pink-500" /><span className="text-gray-700">Instagram</span></div>
@@ -248,7 +248,7 @@ function DemoDashboard() {
       <div className="bg-white border border-gray-100 rounded-[0.875rem] p-3">
         <div className="flex items-center gap-1.5 mb-2">
           <Activity className="h-2.5 w-2.5 text-gray-400" />
-          <h3 className="text-[9px] font-semibold text-gray-900">Recent Activity</h3>
+          <div className="text-[9px] font-semibold text-gray-900">Recent Activity</div>
         </div>
         <div className="space-y-1">
           {[
@@ -290,7 +290,7 @@ function DemoCampaigns() {
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-sm font-bold text-gray-900">Campaigns</h2>
+          <div className="text-sm font-bold text-gray-900">Campaigns</div>
           <p className="text-[9px] text-gray-400 mt-0.5">Track your posts and manage your campaigns.</p>
         </div>
         <button className="flex items-center gap-0.5 bg-blue-600 text-white rounded-lg px-2 py-1 text-[7px] font-medium">
@@ -387,7 +387,7 @@ function DemoPostPlanner() {
   return (
     <div className="space-y-3">
       <div>
-        <h2 className="text-sm font-bold text-gray-900">Post Planner</h2>
+        <div className="text-sm font-bold text-gray-900">Post Planner</div>
         <p className="text-[10px] text-gray-500">Plan your content calendar and schedule videos across platforms.</p>
       </div>
 
@@ -408,7 +408,7 @@ function DemoPostPlanner() {
       {/* Performance chart */}
       <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
         <div className="flex items-center justify-between mb-1.5">
-          <h3 className="text-[9px] font-semibold text-gray-900">Performance</h3>
+          <div className="text-[9px] font-semibold text-gray-900">Performance</div>
           <div className="flex gap-0.5 bg-gray-50 rounded-lg p-0.5">
             {["7d", "30d", "90d"].map((r, i) => (
               <span key={r} className={`text-[7px] px-1.5 py-0.5 rounded-md ${i === 0 ? "bg-blue-600 text-white" : "text-gray-400"}`}>{r}</span>
@@ -504,7 +504,7 @@ function DemoCalendar() {
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-sm font-bold text-gray-900">Calendar</h2>
+          <div className="text-sm font-bold text-gray-900">Calendar</div>
           <p className="text-[9px] text-gray-500">View and manage your posting schedule.</p>
         </div>
         <div className="flex rounded-lg overflow-hidden border border-gray-200">
@@ -561,7 +561,7 @@ function DemoCalendar() {
       <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
         <div className="flex items-center gap-1 mb-2">
           <CalendarDays className="w-3 h-3 text-blue-500" />
-          <h3 className="text-[9px] font-semibold text-gray-900">Upcoming Posts</h3>
+          <div className="text-[9px] font-semibold text-gray-900">Upcoming Posts</div>
         </div>
         <div className="space-y-1">
           {[
@@ -594,7 +594,7 @@ function DemoFinances() {
     <div className="space-y-3">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-sm font-bold text-gray-900">Finances</h2>
+          <div className="text-sm font-bold text-gray-900">Finances</div>
           <p className="text-[9px] text-gray-400 mt-0.5">Track your earnings across campaigns.</p>
         </div>
         <div className="flex gap-1">
@@ -625,7 +625,7 @@ function DemoFinances() {
 
       {/* Earnings chart — real SVG area chart */}
       <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
-        <h3 className="text-[9px] font-semibold text-gray-900 mb-2">Earnings Over Time</h3>
+        <div className="text-[9px] font-semibold text-gray-900 mb-2">Earnings Over Time</div>
         <MiniAreaChart data={[120, 180, 150, 220, 190, 280, 240, 320]} color="#34d399" gradientId="demoEarningsGrad" height={52} />
       </div>
 
@@ -638,7 +638,7 @@ function DemoFinances() {
 
       {/* Earnings list */}
       <div className="bg-white border border-gray-100 rounded-[0.875rem] p-2.5">
-        <h3 className="text-[9px] font-semibold text-gray-900 mb-2">Recent Earnings</h3>
+        <div className="text-[9px] font-semibold text-gray-900 mb-2">Recent Earnings</div>
         <div className="space-y-1">
           {[
             { desc: "Morning routine GRWM #skincare", campaign: "Summer Skincare", views: "4.2K", earned: "$32.00", platform: "ig" },
@@ -1063,7 +1063,7 @@ export function InteractiveDemo({ mouseX = 0, mouseY = 0, onHoverChange }: Inter
             <div className="mt-auto border-t border-gray-100 pt-2 px-0.5 md:px-2 flex justify-center md:justify-start">
               <div className="flex items-center gap-1.5">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/profile-picture.webp" alt="Eason" className="w-5 h-5 rounded-full object-cover border border-gray-200 shrink-0" />
+                <img src="/profile-picture.webp" alt="Eason" width={20} height={20} className="w-5 h-5 rounded-full object-cover border border-gray-200 shrink-0" />
                 <div className="hidden md:block min-w-0">
                   <p className="text-[8px] font-medium text-gray-900 truncate">Eason</p>
                   <p className="text-[7px] text-gray-400 truncate">Pro Plan</p>
