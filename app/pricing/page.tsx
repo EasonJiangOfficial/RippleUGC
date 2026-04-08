@@ -144,7 +144,7 @@ export default function PricingPage() {
               </div>
               <div className="flex items-center gap-2 text-themed-muted">
                 <Check className="w-3.5 h-3.5 text-themed-dim shrink-0" />
-                3 refreshes/day
+                1 refresh/day
               </div>
               <div className="flex items-center gap-2 text-themed-dim">
                 <X className="w-3.5 h-3.5 text-red-400/60 shrink-0" />

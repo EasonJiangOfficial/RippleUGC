@@ -82,7 +82,7 @@ const dashboardPhase: TutorialStep[] = [
     popover: {
       title: "Refresh Views",
       description:
-        "Sync your latest view counts from all connected platforms with one click. Free users get 3 refreshes per day, Pro gets 10.",
+        "Sync your latest view counts from all connected platforms with one click. Free users get 1 refresh per day, Pro gets 10.",
       side: "bottom",
       align: "end",
     },

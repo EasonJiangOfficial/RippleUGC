@@ -3,7 +3,7 @@
  * Returns comprehensive dashboard metrics including platform post stats.
  *
  * POST /api/dashboard
- * Triggers a view count refresh (rate-limited: FREE 3/day, PRO 10/day).
+ * Triggers a view count refresh (rate-limited: FREE 1/day, PRO 10/day).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
@@ -387,7 +387,7 @@ export async function POST(_req: NextRequest) {
     return NextResponse.json(
       {
         error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
-          plan === "FREE" ? "Upgrade to Pro for 10 daily refreshes." : ""
+          plan === "FREE" ? "Upgrade to Pro for more daily refreshes." : ""
         }`,
         refreshCount: currentCount,
         maxRefreshes,

@@ -333,8 +333,8 @@ export default function CampaignDetailPage() {
 
   // View refresh
   const [refreshingViews, setRefreshingViews] = useState(false);
-  const [refreshesRemaining, setRefreshesRemaining] = useState<number>(3);
-  const [maxRefreshes, setMaxRefreshes] = useState<number>(3);
+  const [refreshesRemaining, setRefreshesRemaining] = useState<number>(1);
+  const [maxRefreshes, setMaxRefreshes] = useState<number>(1);
 
   // Revenue editing
   const [editingRevenue, setEditingRevenue] = useState(false);
