@@ -9,7 +9,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { postQueue, engagementQueue } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
-import { createSignedDownloadUrl, deleteStorageObject } from "@/lib/storage";
+import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 
 const patchSchema = z.object({
   description: z.string().min(1).max(2200).optional(),
@@ -147,11 +147,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
       )
     : null;
 
-  // Generate presigned video URL for preview
+  // Use public S3 URL for video preview (no presigning overhead)
   let videoUrl: string | null = null;
   if (post.video) {
     try {
-      videoUrl = await createSignedDownloadUrl(post.video.storagePath);
+      videoUrl = getPublicUrl(post.video.storagePath);
     } catch {
       // Non-critical — video preview just won't load
     }

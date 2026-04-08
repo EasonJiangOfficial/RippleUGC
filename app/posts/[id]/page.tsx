@@ -486,9 +486,9 @@ export default function PostDetailPage() {
         {/* Video preview */}
         <GlassCard className="!p-0 overflow-hidden md:col-span-1">
           <div className="aspect-[9/16] bg-black/20 dark:bg-white/5 relative">
-            {post.video ? (
+            {post.videoUrl ? (
               <video
-                src={`/api/videos/${post.video.id}/stream`}
+                src={post.videoUrl}
                 className="w-full h-full object-cover"
                 controls
                 playsInline
