@@ -254,8 +254,9 @@ export async function GET(req: NextRequest) {
   });
 
   const postsWithThumbnails = posts.map((post) => {
-    const thumbPath = post.video?.thumbnailPath ?? post.video?.storagePath;
-    const thumbnailUrl = thumbPath ? getPublicUrl(thumbPath) : null;
+    const thumbnailUrl = post.video?.thumbnailPath
+      ? getPublicUrl(post.video.thumbnailPath)
+      : null;
     return {
       ...post,
       video: post.video

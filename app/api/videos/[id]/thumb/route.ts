@@ -24,11 +24,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Video not found" }, { status: 404 });
   }
 
-  const path = video.thumbnailPath ?? video.storagePath;
-  const proxyUrl = getPublicUrl(path);
+  if (!video.thumbnailPath) {
+    return NextResponse.json({ url: null, hasThumbnail: false });
+  }
 
   return NextResponse.json(
-    { url: proxyUrl, hasThumbnail: !!video.thumbnailPath },
+    { url: getPublicUrl(video.thumbnailPath), hasThumbnail: true },
     { headers: { "Cache-Control": "public, max-age=86400" } },
   );
 }

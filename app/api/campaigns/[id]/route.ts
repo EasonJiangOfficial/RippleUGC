@@ -80,8 +80,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   // Use public proxy URLs for video thumbnails (bucket is public, no signed URLs needed)
   const postsWithThumbnails = campaign.scheduledPosts.map((post) => {
-    const thumbPath = post.video?.thumbnailPath ?? post.video?.storagePath;
-    const thumbnailUrl = thumbPath ? getPublicUrl(thumbPath) : null;
+    const thumbnailUrl = post.video?.thumbnailPath
+      ? getPublicUrl(post.video.thumbnailPath)
+      : null;
     return {
       ...post,
       video: post.video

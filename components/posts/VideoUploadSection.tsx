@@ -171,6 +171,40 @@ export function VideoUploadSection({
       setUploadProgress(100);
       setShowUploadSuccess(true);
       setTimeout(() => setShowUploadSuccess(false), 1200);
+
+      // Generate JPEG thumbnail from the video and upload it
+      if (file) {
+        try {
+          const vid = document.createElement("video");
+          vid.muted = true;
+          vid.playsInline = true;
+          vid.preload = "auto";
+          const blobUrl = URL.createObjectURL(file);
+          vid.src = blobUrl;
+          await new Promise<void>((resolve) => {
+            vid.onloadeddata = () => resolve();
+            vid.onerror = () => resolve(); // Don't block on failure
+            setTimeout(resolve, 5000); // Timeout after 5s
+          });
+          if (vid.videoWidth > 0) {
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.min(vid.videoWidth, 480);
+            canvas.height = Math.round(canvas.width * (vid.videoHeight / vid.videoWidth));
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+              const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.7));
+              if (blob) {
+                const fd = new FormData();
+                fd.append("thumb", blob, "thumb.jpg");
+                fetch(`/api/videos/${videoId}/thumb`, { method: "POST", body: fd }).catch(() => {});
+              }
+            }
+          }
+          URL.revokeObjectURL(blobUrl);
+        } catch { /* thumbnail generation is best-effort */ }
+      }
+
       onVideoReady(videoId);
     } catch (err: unknown) {
       const message =

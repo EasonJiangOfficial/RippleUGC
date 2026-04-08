@@ -316,8 +316,11 @@ export async function GET(_req: NextRequest) {
 
   // Build thumbnail URLs for recent posts (same as campaign route)
   const recentPostsWithThumbnails = recentPosts.map((post) => {
-    const thumbPath = post.video?.thumbnailPath ?? post.video?.storagePath;
-    const thumbnailUrl = thumbPath ? getPublicUrl(thumbPath) : null;
+    // Only use thumbnailPath (JPEG) — never fall back to storagePath (.mp4)
+    // because <img src="...mp4"> doesn't work. Videos without thumbnails show an icon.
+    const thumbnailUrl = post.video?.thumbnailPath
+      ? getPublicUrl(post.video.thumbnailPath)
+      : null;
     return {
       ...post,
       video: post.video
