@@ -492,7 +492,26 @@ export default function PostDetailPage() {
                 className="w-full h-full object-cover"
                 controls
                 playsInline
-                preload="metadata"
+                preload="auto"
+                onLoadedData={(e) => {
+                  // Capture first frame as JPEG thumbnail and upload to S3
+                  const v = e.currentTarget;
+                  if (!post.video?.id || v.videoWidth === 0) return;
+                  try {
+                    const canvas = document.createElement("canvas");
+                    canvas.width = Math.min(v.videoWidth, 480);
+                    canvas.height = Math.round(canvas.width * (v.videoHeight / v.videoWidth));
+                    const ctx = canvas.getContext("2d");
+                    if (!ctx) return;
+                    ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+                    canvas.toBlob((blob) => {
+                      if (!blob) return;
+                      const fd = new FormData();
+                      fd.append("thumb", blob, "thumb.jpg");
+                      fetch(`/api/videos/${post.video!.id}/thumb`, { method: "POST", body: fd }).catch(() => {});
+                    }, "image/jpeg", 0.7);
+                  } catch { /* canvas tainted by CORS — ignore */ }
+                }}
               />
             ) : (() => {
               const thumbUrl = post.targets.find((t) => t.metrics?.mediaUrl)?.metrics?.mediaUrl;

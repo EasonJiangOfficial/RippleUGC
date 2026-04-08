@@ -228,7 +228,7 @@ export async function GET(req: NextRequest) {
     },
     orderBy: { scheduledAt: "asc" },
     include: {
-      video: { select: { id: true, filename: true, storagePath: true } },
+      video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
       targets: {
         select: {
           id: true,
@@ -244,9 +244,8 @@ export async function GET(req: NextRequest) {
   });
 
   const postsWithThumbnails = posts.map((post) => {
-    const thumbnailUrl = post.video?.storagePath
-      ? getPublicUrl(post.video.storagePath)
-      : null;
+    const thumbPath = post.video?.thumbnailPath ?? post.video?.storagePath;
+    const thumbnailUrl = thumbPath ? getPublicUrl(thumbPath) : null;
     return {
       ...post,
       video: post.video

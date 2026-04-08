@@ -121,7 +121,7 @@ export async function GET(_req: NextRequest) {
       orderBy: { scheduledAt: "desc" },
       take: 10,
       include: {
-        video: { select: { id: true, filename: true, storagePath: true } },
+        video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
         campaign: { select: { id: true, name: true, color: true } },
         targets: {
           include: {
@@ -316,9 +316,8 @@ export async function GET(_req: NextRequest) {
 
   // Build thumbnail URLs for recent posts (same as campaign route)
   const recentPostsWithThumbnails = recentPosts.map((post) => {
-    const thumbnailUrl = post.video?.storagePath
-      ? getPublicUrl(post.video.storagePath)
-      : null;
+    const thumbPath = post.video?.thumbnailPath ?? post.video?.storagePath;
+    const thumbnailUrl = thumbPath ? getPublicUrl(thumbPath) : null;
     return {
       ...post,
       video: post.video
