@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { VideoLinks } from "@/components/ui/VideoLinks";
@@ -31,11 +31,17 @@ function fmtViews(n: number) {
   return n.toLocaleString();
 }
 
-/** Renders video thumbnail using the signed URL passed from the API */
+/** Renders video thumbnail — uses #t=0.1 URL fragment for native first-frame seek */
 function VideoThumbnail({ preloadedUrl }: { videoId: string; preloadedUrl?: string }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+
+  // Timeout: if video doesn't load in 8 seconds, show fallback
+  useEffect(() => {
+    if (loaded || failed || !preloadedUrl) return;
+    const timer = setTimeout(() => setFailed(true), 8000);
+    return () => clearTimeout(timer);
+  }, [loaded, failed, preloadedUrl]);
 
   if (!preloadedUrl || failed) {
     return (
@@ -45,19 +51,19 @@ function VideoThumbnail({ preloadedUrl }: { videoId: string; preloadedUrl?: stri
     );
   }
 
+  // #t=0.1 tells the browser to seek to 0.1s natively — no JS seek needed
+  const thumbUrl = `${preloadedUrl}#t=0.1`;
+
   return (
     <>
       <video
-        ref={videoRef}
-        src={preloadedUrl}
+        src={thumbUrl}
         className={`w-full h-full object-cover ${loaded ? "" : "hidden"}`}
+        crossOrigin="anonymous"
         muted
         playsInline
         preload="metadata"
-        onLoadedMetadata={() => {
-          if (videoRef.current) videoRef.current.currentTime = 0.1;
-        }}
-        onSeeked={() => setLoaded(true)}
+        onLoadedData={() => setLoaded(true)}
         onError={() => setFailed(true)}
       />
       {!loaded && (
