@@ -1591,7 +1591,7 @@ export default function LandingPage() {
         </motion.p>
         <div className="overflow-hidden logo-fade">
           <div className="flex animate-scroll w-max items-center">
-            {[...brandLogos, ...brandLogos].map((logo, i) => (
+            {[...brandLogos, ...brandLogos, ...brandLogos, ...brandLogos].map((logo, i) => (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 key={i}

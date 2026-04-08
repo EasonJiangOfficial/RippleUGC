@@ -7,6 +7,7 @@
  * Docs: https://developers.facebook.com/docs/instagram-api/guides/business-discovery
  */
 import axios, { isAxiosError } from "axios";
+import { getProxyConfig } from "./proxy";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
 
@@ -73,6 +74,7 @@ export async function scrapeInstagramViaWebApi(
             "X-IG-App-ID": process.env.IG_WEB_APP_ID ?? "936619743392459",
           },
           timeout: 15_000,
+          ...getProxyConfig(),
         }
       );
 
@@ -153,6 +155,7 @@ export async function scrapeInstagramViaRapidApi(
         "X-RapidAPI-Host": "instagram-scraper-stable-api.p.rapidapi.com",
       },
       timeout: 30_000,
+      ...getProxyConfig(),
     }
   );
 
