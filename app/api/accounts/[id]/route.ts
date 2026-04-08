@@ -71,6 +71,30 @@ export async function DELETE(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  await prisma.connectedAccount.delete({ where: { id } });
+  // Soft-delete: preserve PostTargets, PlatformPosts, and historical data.
+  // Clear tokens so they can't be used, but keep the row for reconnect.
+  await prisma.connectedAccount.update({
+    where: { id },
+    data: {
+      disconnectedAt: new Date(),
+      accessToken: "",
+      refreshToken: null,
+      tokenExpiresAt: null,
+      browserCookies: null,
+      cookieLinkedAt: null,
+      cookieExpiresAt: null,
+      autoWarmup: false,
+    },
+  });
+
+  // Cancel any SCHEDULED PostTargets for this account
+  await prisma.postTarget.updateMany({
+    where: {
+      connectedAccountId: id,
+      status: { in: ["SCHEDULED", "PENDING_APPROVAL"] },
+    },
+    data: { status: "CANCELLED" },
+  });
+
   return NextResponse.json({ success: true });
 }

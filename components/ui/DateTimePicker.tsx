@@ -283,29 +283,51 @@ export function DateTimePicker({
     applyTime(editHour, editMinute, next);
   }, [editHour, editMinute, editPeriod, applyTime]);
 
+  // Raw string state so typing isn't clamped mid-keystroke
+  const [rawHour, setRawHour] = useState(() => editHour.toString().padStart(2, "0"));
+  const [rawMinute, setRawMinute] = useState(() => editMinute.toString().padStart(2, "0"));
+
+  // Sync raw strings when editHour/editMinute change from arrows or external value
+  useEffect(() => {
+    setRawHour(editHour.toString().padStart(2, "0"));
+  }, [editHour]);
+  useEffect(() => {
+    setRawMinute(editMinute.toString().padStart(2, "0"));
+  }, [editMinute]);
+
   const handleHourInput = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      const raw = e.target.value.replace(/\D/g, "");
-      const num = parseInt(raw, 10);
-      if (isNaN(num)) return;
-      const clamped = Math.max(1, Math.min(12, num));
-      setEditHour(clamped);
-      applyTime(clamped, editMinute, editPeriod);
+      const raw = e.target.value.replace(/\D/g, "").slice(0, 2);
+      setRawHour(raw);
     },
-    [editMinute, editPeriod, applyTime]
+    []
   );
 
   const handleMinuteInput = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      const raw = e.target.value.replace(/\D/g, "");
-      const num = parseInt(raw, 10);
-      if (isNaN(num)) return;
-      const clamped = Math.max(0, Math.min(59, num));
-      setEditMinute(clamped);
-      applyTime(editHour, clamped, editPeriod);
+      const raw = e.target.value.replace(/\D/g, "").slice(0, 2);
+      setRawMinute(raw);
     },
-    [editHour, editPeriod, applyTime]
+    []
   );
+
+  /** Validate and apply the typed time when user clicks Done */
+  const handleTimeDone = useCallback(() => {
+    const h = parseInt(rawHour, 10);
+    const m = parseInt(rawMinute, 10);
+    if (isNaN(h) || h < 1 || h > 12) {
+      setRawHour(editHour.toString().padStart(2, "0"));
+      return;
+    }
+    if (isNaN(m) || m < 0 || m > 59) {
+      setRawMinute(editMinute.toString().padStart(2, "0"));
+      return;
+    }
+    setEditHour(h);
+    setEditMinute(m);
+    applyTime(h, m, editPeriod);
+    setIsOpen(false);
+  }, [rawHour, rawMinute, editHour, editMinute, editPeriod, applyTime]);
 
   /* ── Quick picks ──────────────────────────────────────────────────────────── */
 
@@ -528,7 +550,8 @@ export function DateTimePicker({
                           </button>
                           <input
                             type="text"
-                            value={editHour.toString().padStart(2, "0")}
+                            inputMode="numeric"
+                            value={rawHour}
                             onChange={handleHourInput}
                             className="w-14 h-14 text-center text-2xl font-bold bg-white/5 border border-white/10 rounded-xl text-white focus:outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/30"
                           />
@@ -554,7 +577,8 @@ export function DateTimePicker({
                           </button>
                           <input
                             type="text"
-                            value={editMinute.toString().padStart(2, "0")}
+                            inputMode="numeric"
+                            value={rawMinute}
                             onChange={handleMinuteInput}
                             className="w-14 h-14 text-center text-2xl font-bold bg-white/5 border border-white/10 rounded-xl text-white focus:outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/30"
                           />
@@ -596,10 +620,10 @@ export function DateTimePicker({
                         </div>
                       </div>
 
-                      {/* Done button */}
+                      {/* Done button — validates and applies typed time */}
                       <button
                         type="button"
-                        onClick={() => setIsOpen(false)}
+                        onClick={handleTimeDone}
                         className="w-full py-2.5 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-sm font-medium transition-colors"
                       >
                         Done

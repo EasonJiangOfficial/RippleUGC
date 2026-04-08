@@ -165,6 +165,9 @@ export default function CreatePostPage() {
       .catch(() => {});
   }, []);
 
+  // ─── OAuth popup tracking ──────────────────────────────────────────────────
+  const oauthPendingRef = useRef(false);
+
   // ─── Campaigns ─────────────────────────────────────────────────────────────
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
 
@@ -204,7 +207,7 @@ export default function CreatePostPage() {
   const [showInstructions, setShowInstructions] = useState(false);
 
   // ─── Fetch campaigns ──────────────────────────────────────────────────────
-  useEffect(() => {
+  const fetchCampaigns = useCallback(() => {
     fetch("/api/campaigns")
       .then((res) => {
         if (!res.ok) throw new Error(`Campaigns API error: ${res.status}`);
@@ -215,6 +218,10 @@ export default function CreatePostPage() {
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    fetchCampaigns();
+  }, [fetchCampaigns]);
 
   // ─── Drive campaign derived data ──────────────────────────────────────────
   const driveCampaign = campaigns.find((c) => c.id === driveCampaignId);
@@ -296,13 +303,13 @@ export default function CreatePostPage() {
 
   // ─── Listen for OAuth postMessage ──────────────────────────────────────────
   useEffect(() => {
-    const handler = (e: MessageEvent) => {
-      if ((e.data?.type === "oauth_complete" || e.data?.type === "oauth-success") && e.data?.platform === "google-drive") {
-        if (e.data?.success === false) {
+    const handleOAuthComplete = (platform: string, success: boolean) => {
+      oauthPendingRef.current = false;
+      if (platform === "google-drive") {
+        if (!success) {
           toast.error("Google Drive connection failed. Please try again.");
           return;
         }
-        // Refetch drive watch config after OAuth
         if (driveCampaignId) {
           setDriveWatchLoading(true);
           fetch(`/api/campaigns/${driveCampaignId}/drive-watch`)
@@ -310,7 +317,6 @@ export default function CreatePostPage() {
             .then((data: DriveWatchConfig | null) => {
               setDriveWatch(data);
               toast.success("Google Drive connected!");
-              // Auto-fetch folders and show picker
               setShowFolderPicker(true);
               fetchDriveFolders();
             })
@@ -319,12 +325,56 @@ export default function CreatePostPage() {
             })
             .finally(() => setDriveWatchLoading(false));
         }
+      } else if ((platform === "instagram" || platform === "tiktok") && success) {
+        fetchCampaigns();
+        toast.success(`${platform === "instagram" ? "Instagram" : "TikTok"} account connected!`);
       }
     };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
+
+    const messageHandler = (e: MessageEvent) => {
+      if ((e.data?.type === "oauth_complete" || e.data?.type === "oauth-success") && e.data?.platform) {
+        handleOAuthComplete(e.data.platform, e.data.success !== false);
+      }
+    };
+
+    // Fallback: listen for localStorage signal (window.opener can break
+    // after cross-origin OAuth redirects through Instagram/TikTok/Google)
+    const storageHandler = (e: StorageEvent) => {
+      if (e.key !== "oauth_signal" || !e.newValue) return;
+      try {
+        const data = JSON.parse(e.newValue);
+        if (data.type === "oauth_complete") {
+          handleOAuthComplete(data.platform, data.success !== false);
+        }
+      } catch {}
+      localStorage.removeItem("oauth_signal");
+    };
+
+    // Ultimate fallback: re-fetch when window regains focus after an OAuth
+    // popup was opened (works even if postMessage + localStorage both fail)
+    const focusHandler = () => {
+      if (oauthPendingRef.current) {
+        oauthPendingRef.current = false;
+        fetchCampaigns();
+        if (driveCampaignId) {
+          fetch(`/api/campaigns/${driveCampaignId}/drive-watch`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: DriveWatchConfig | null) => { if (data) setDriveWatch(data); })
+            .catch(() => {});
+        }
+      }
+    };
+
+    window.addEventListener("message", messageHandler);
+    window.addEventListener("storage", storageHandler);
+    window.addEventListener("focus", focusHandler);
+    return () => {
+      window.removeEventListener("message", messageHandler);
+      window.removeEventListener("storage", storageHandler);
+      window.removeEventListener("focus", focusHandler);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [driveCampaignId]);
+  }, [driveCampaignId, fetchCampaigns]);
 
   // ─── Fetch Drive folders ───────────────────────────────────────────────────
   const fetchDriveFolders = useCallback(() => {
@@ -351,6 +401,7 @@ export default function CreatePostPage() {
       toast.error("Please select a campaign first.");
       return;
     }
+    oauthPendingRef.current = true;
     openOAuthPopup(`/api/oauth/google-drive?campaignId=${driveCampaignId}`);
   };
 
@@ -568,6 +619,9 @@ export default function CreatePostPage() {
             slotIndex={slideoutSlotIndex}
             onPostCreated={() => {
               setSlideoutOpen(false);
+              setPlannerKey((k) => k + 1);
+            }}
+            onPostUpdated={() => {
               setPlannerKey((k) => k + 1);
             }}
           />

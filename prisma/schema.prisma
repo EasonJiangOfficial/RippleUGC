@@ -189,6 +189,8 @@ model ConnectedAccount {
   cookieExpiresAt  DateTime?           // estimated expiry (IG: 90d, TikTok: 30d)
   autoWarmup       Boolean   @default(false) // auto warmup before/after scheduled posts
 
+  disconnectedAt DateTime?         // soft-delete: set when user disconnects, cleared on reconnect
+
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -212,11 +214,14 @@ model Video {
   sizeBytes     BigInt
   mimeType      String
   durationSec   Float?
+  driveFileId   String?  // Google Drive file ID — prevents duplicate imports
   createdAt     DateTime @default(now())
 
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   scheduledPosts ScheduledPost[]
   unifiedVideos  UnifiedVideo[]
+
+  @@index([driveFileId])
 }
 
 // ─── Scheduled Posts ──────────────────────────────────────────────────────────
@@ -242,6 +247,7 @@ model ScheduledPost {
   firstComment String?    @db.Text
   scheduledAt  DateTime
   recordWarmup Boolean    @default(false) // record warmup sessions for this post
+  publishJobId String?   // current BullMQ job ID — used to detect stale jobs after reschedule
   status      PostStatus @default(SCHEDULED)
   createdAt   DateTime   @default(now())
   updatedAt   DateTime   @updatedAt

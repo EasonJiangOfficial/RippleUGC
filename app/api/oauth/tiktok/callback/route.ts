@@ -99,6 +99,7 @@ export async function GET(req: NextRequest) {
         accessToken: encryptedAccessToken,
         refreshToken: encryptedRefreshToken,
         tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),
+        disconnectedAt: null,
         ...(campaignId ? { campaignId } : {}),
       },
     });

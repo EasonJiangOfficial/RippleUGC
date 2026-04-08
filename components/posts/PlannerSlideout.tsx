@@ -27,6 +27,7 @@ import {
   CalendarDays,
   Trash2,
   ExternalLink,
+  RotateCcw,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
@@ -76,6 +77,8 @@ interface PlannerSlideoutProps {
   /** Slot index within the day — used to key drafts separately for each block */
   slotIndex?: number;
   onPostCreated: () => void;
+  /** Called after editing an existing post (caption, accounts, time). Refreshes planner without closing slideout. */
+  onPostUpdated?: () => void;
 }
 
 interface TargetMetrics {
@@ -165,6 +168,7 @@ export function PlannerSlideout({
   existingPostId,
   slotIndex = 0,
   onPostCreated,
+  onPostUpdated,
 }: PlannerSlideoutProps) {
   const toast = useToast();
   const router = useRouter();
@@ -180,6 +184,7 @@ export function PlannerSlideout({
 
   // ─── Delete state ──────────────────────────────────────────────────────────
   const [isDeleting, setIsDeleting] = useState(false);
+  const [retryingTargetId, setRetryingTargetId] = useState<string | null>(null);
 
   // ─── Reschedule state ─────────────────────────────────────────────────────
   const [showReschedule, setShowReschedule] = useState(false);
@@ -443,7 +448,7 @@ export function PlannerSlideout({
       setIsEditingCaption(false);
       const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
       setExistingPost(updated);
-      onPostCreated();
+      (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update");
     } finally {
@@ -472,7 +477,7 @@ export function PlannerSlideout({
       setIsEditingAccounts(false);
       const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
       setExistingPost(updated);
-      onPostCreated();
+      (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update accounts");
     } finally {
@@ -500,11 +505,40 @@ export function PlannerSlideout({
       // Re-fetch post data
       const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
       setExistingPost(updated);
-      onPostCreated();
+      (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to reschedule");
     } finally {
       setIsRescheduling(false);
+    }
+  };
+
+  // ─── Retry single target handler ──────────────────────────────────────────
+
+  const handleRetryTarget = async (targetId: string) => {
+    if (!existingPost) return;
+    setRetryingTargetId(targetId);
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}/retry-target`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetId }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Retry failed");
+      }
+      toast.success("Published successfully!");
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Retry failed");
+      // Re-fetch to get updated logs
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
+    } finally {
+      setRetryingTargetId(null);
     }
   };
 
@@ -1210,6 +1244,16 @@ export function PlannerSlideout({
                     >
                       {t.status.replace("_", " ")}
                     </Badge>
+                    {t.status === "FAILED" && (
+                      <button
+                        onClick={() => handleRetryTarget(t.id)}
+                        disabled={retryingTargetId === t.id}
+                        className="ml-1 p-1 rounded-md text-orange-500 hover:bg-orange-500/10 transition-colors disabled:opacity-50 shrink-0"
+                        title="Retry publishing"
+                      >
+                        <RotateCcw className={`w-3.5 h-3.5 ${retryingTargetId === t.id ? "animate-spin" : ""}`} />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1666,27 +1710,19 @@ export function PlannerSlideout({
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (!isPro) return;
-                setFeedbackEnabled(!feedbackEnabled);
-              }}
-              className={`relative w-11 h-6 rounded-full transition-colors ${
-                !isPro ? "cursor-not-allowed bg-black/10 dark:bg-white/10" :
-                feedbackEnabled
-                  ? "bg-blue-600"
-                  : "bg-black/10 dark:bg-white/10"
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
-                  feedbackEnabled && isPro
-                    ? "bg-white translate-x-5"
-                    : "bg-white translate-x-0.5"
-                }`}
+            <label className={`relative inline-flex items-center ${!isPro ? "cursor-not-allowed" : "cursor-pointer"}`}>
+              <input
+                type="checkbox"
+                checked={feedbackEnabled && isPro}
+                onChange={() => {
+                  if (!isPro) return;
+                  setFeedbackEnabled(!feedbackEnabled);
+                }}
+                disabled={!isPro}
+                className="sr-only peer"
               />
-            </button>
+              <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
+            </label>
           </div>
           {feedbackEnabled && !hasMessagingConnected && (
             <p className="mt-3 text-xs text-amber-400">

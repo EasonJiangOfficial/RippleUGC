@@ -100,6 +100,7 @@ export async function GET(req: NextRequest) {
     });
 
     if (existingAccount) {
+      // Reactivate if soft-deleted, update tokens
       await prisma.connectedAccount.update({
         where: { id: existingAccount.id },
         data: {
@@ -107,6 +108,7 @@ export async function GET(req: NextRequest) {
           username,
           accessToken: encryptedToken,
           tokenExpiresAt: dayjs().add(expiresIn, "second").toDate(),
+          disconnectedAt: null,
           ...(campaignId ? { campaignId } : {}),
         },
       });

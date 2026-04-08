@@ -188,31 +188,33 @@ export async function handleApprovalDecision(
   if (decision === "APPROVED") {
     const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
 
+    const jobId = `post-${postId}-${Date.now()}`;
+
     if (timeUntilScheduled <= 0) {
       // Scheduled time has already passed — post in 5 minutes
       const bufferMs = 5 * 60 * 1000;
       const newScheduledAt = new Date(Date.now() + bufferMs);
       await prisma.scheduledPost.update({
         where: { id: postId },
-        data: { status: "SCHEDULED", scheduledAt: newScheduledAt },
+        data: { status: "SCHEDULED", scheduledAt: newScheduledAt, publishJobId: jobId },
       });
       await postQueue.add(
         "publish-post",
         { scheduledPostId: postId } satisfies PublishJobData,
-        { delay: bufferMs, jobId: `post-${postId}` }
+        { delay: bufferMs, jobId }
       );
       console.log(`[messaging] Post ${postId} approved — scheduled time passed, posting in 5 minutes`);
     } else {
       // Still in the future — schedule normally
       await prisma.scheduledPost.update({
         where: { id: postId },
-        data: { status: "SCHEDULED" },
+        data: { status: "SCHEDULED", publishJobId: jobId },
       });
 
       await postQueue.add(
         "publish-post",
         { scheduledPostId: postId } satisfies PublishJobData,
-        { delay: timeUntilScheduled, jobId: `post-${postId}` }
+        { delay: timeUntilScheduled, jobId }
       );
     }
 

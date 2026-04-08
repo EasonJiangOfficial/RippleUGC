@@ -17,6 +17,7 @@ export async function GET(req: NextRequest) {
   const accounts = await prisma.connectedAccount.findMany({
     where: {
       userId: userId!,
+      disconnectedAt: null,
       ...(campaignId ? { campaignId } : {}),
     },
     select: {

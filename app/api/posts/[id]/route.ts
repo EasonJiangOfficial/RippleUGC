@@ -361,7 +361,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL"];
   if (!editableStatuses.includes(post.status)) {
     return NextResponse.json(
-      { error: "Only scheduled, pending, or failed posts can be edited" },
+      { error: post.status === "PUBLISHING"
+        ? "This post is currently being published and cannot be edited"
+        : "Only scheduled, pending, or failed posts can be edited" },
       { status: 409 }
     );
   }
@@ -378,9 +380,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const { description, hashtags, script, scheduledAt, videoId, postToAccountIds } = parsed.data;
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
-  if (newDate && newDate <= new Date()) {
+  const MIN_SCHEDULE_BUFFER_MS = 5 * 60 * 1000; // 5 minutes
+  if (newDate && newDate.getTime() - Date.now() < MIN_SCHEDULE_BUFFER_MS) {
     return NextResponse.json(
-      { error: "scheduledAt must be in the future" },
+      { error: "Posts must be scheduled at least 5 minutes in the future" },
       { status: 400 }
     );
   }
@@ -455,19 +458,37 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // Only enqueue if the post is SCHEDULED (not PENDING_APPROVAL — that gets enqueued on approval)
   if (newDate && (updated.status === "SCHEDULED" || isReschedule)) {
     try {
-      // Try removing existing job (may not exist)
+      // Try removing existing job (may not exist or may be active)
       const job = await postQueue.getJob(`post-${id}`);
       if (job) await job.remove();
     } catch {
-      // Job may not exist — that's fine
+      // Job may not exist or be active — that's fine, publishJobId mismatch will abort it
     }
+
+    // Use a versioned jobId so stale active jobs detect the mismatch and abort
+    const newJobId = `post-${id}-${Date.now()}`;
+    await prisma.scheduledPost.update({
+      where: { id },
+      data: { publishJobId: newJobId },
+    });
 
     const delayMs = Math.max(0, newDate.getTime() - Date.now());
     await postQueue.add(
       "publish-post",
       { scheduledPostId: id },
-      { delay: delayMs, jobId: `post-${id}` }
+      { delay: delayMs, jobId: newJobId }
     );
+
+    // Cancel any running warmup sessions for this post
+    const runningWarmups = await prisma.engagementSession.findMany({
+      where: { scheduledPostId: id, status: { in: ["PENDING", "RUNNING"] } },
+    });
+    if (runningWarmups.length > 0) {
+      await prisma.engagementSession.updateMany({
+        where: { id: { in: runningWarmups.map((s) => s.id) } },
+        data: { status: "CANCELLED" },
+      });
+    }
   }
 
   // Notify SSE subscribers of the update

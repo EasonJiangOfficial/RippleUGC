@@ -185,11 +185,16 @@ export async function POST(req: NextRequest) {
       await incrementPostUsage(userId!);
 
       // Enqueue BullMQ publish job
+      const jobId = `post-${post.id}-${Date.now()}`;
+      await prisma.scheduledPost.update({
+        where: { id: post.id },
+        data: { publishJobId: jobId },
+      });
       const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
       await postQueue.add(
         "publish-post",
         { scheduledPostId: post.id } satisfies PublishJobData,
-        { delay: delayMs, jobId: `post-${post.id}` }
+        { delay: delayMs, jobId }
       );
 
       results.push({

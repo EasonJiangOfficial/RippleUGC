@@ -57,7 +57,17 @@ const worker = new Worker<PublishJobData>(
       },
     });
 
-    if (!post) throw new Error(`ScheduledPost ${scheduledPostId} not found`);
+    if (!post) {
+      console.log(`[worker] Post ${scheduledPostId} not found (deleted?) — skipping`);
+      return;
+    }
+
+    // Stale job check: if this job's ID doesn't match the post's current publishJobId,
+    // a reschedule happened and a newer job will handle this post.
+    if (post.publishJobId && job.id && post.publishJobId !== job.id) {
+      console.log(`[worker] Stale job ${job.id} for post ${scheduledPostId} — newer job ${post.publishJobId} exists, aborting`);
+      return;
+    }
 
     precondition(post.status === 'SCHEDULED' || post.status === 'PUBLISHING' || post.status === 'CANCELLED' || post.status === 'PENDING_APPROVAL' || post.status === 'REJECTED',
       `Post ${scheduledPostId} has unexpected status: ${post.status}`);
@@ -128,6 +138,32 @@ const worker = new Worker<PublishJobData>(
         await new Promise((r) => setTimeout(r, 5000));
       }
       await log("INFO", "Pre-post warmup complete");
+
+      // Re-check post status and publishJobId — it may have been cancelled/rescheduled during warmup
+      const freshPost = await prisma.scheduledPost.findUnique({
+        where: { id: scheduledPostId },
+        select: { status: true, publishJobId: true },
+      });
+      if (!freshPost) {
+        await log("INFO", "Post was deleted during warmup — aborting");
+        return;
+      }
+      if (freshPost.publishJobId && job.id && freshPost.publishJobId !== job.id) {
+        await log("INFO", "Post was rescheduled during warmup — aborting (newer job will handle it)");
+        return;
+      }
+      if (freshPost.status === "CANCELLED") {
+        await log("INFO", "Post was cancelled during warmup — aborting");
+        return;
+      }
+      if (freshPost.status === "REJECTED") {
+        await log("INFO", "Post was rejected during warmup — aborting");
+        return;
+      }
+      if (freshPost.status !== "SCHEDULED" && freshPost.status !== "PUBLISHING") {
+        await log("WARN", `Post status changed to ${freshPost.status} during warmup — aborting`);
+        return;
+      }
     }
 
     await prisma.scheduledPost.update({
@@ -154,6 +190,17 @@ const worker = new Worker<PublishJobData>(
       if (target.status === "PUBLISHED") continue; // already done (retry scenario)
 
       const account = target.connectedAccount;
+
+      // Skip disconnected accounts
+      if (account.disconnectedAt) {
+        await log("WARN", `Account @${account.username} disconnected — skipping target`);
+        await prisma.postTarget.update({
+          where: { id: target.id },
+          data: { status: "CANCELLED" },
+        });
+        continue;
+      }
+
       const decryptedToken = decrypt(account.accessToken);
       const label = `${account.platform} @${account.username}`;
 
@@ -612,13 +659,14 @@ function getNextScheduleTime(
 
     if (parsedTimes.length > 0) {
       const now = new Date();
+      const minTime = new Date(now.getTime() + 5 * 60 * 1000); // 5 min buffer
 
       // Find the next available time slot today
       for (const timeStr of parsedTimes) {
         const [h, m] = timeStr.split(":").map(Number);
         const candidate = new Date(now);
         candidate.setHours(h, m, 0, 0);
-        if (candidate > now && candidate > lastScheduledAt) {
+        if (candidate >= minTime && candidate > lastScheduledAt) {
           return candidate;
         }
       }
@@ -636,20 +684,22 @@ function getNextScheduleTime(
     const now = new Date();
     const intervalMs = scheduleInterval * 60 * 1000;
 
+    const minBuffer = 5 * 60 * 1000;
+
     if (scheduledTodayCount === 0) {
       // First post of the day
       const todayStart = new Date(now);
       todayStart.setHours(startH, startM, 0, 0);
-      if (todayStart > now) return todayStart;
-      // Start time passed — post soon (5 min from now)
-      return new Date(now.getTime() + 5 * 60 * 1000);
+      if (todayStart.getTime() >= now.getTime() + minBuffer) return todayStart;
+      // Start time too close or passed — post in 5 min
+      return new Date(now.getTime() + minBuffer);
     }
 
     // Subsequent posts: interval after the last scheduled post
     const next = new Date(lastScheduledAt.getTime() + intervalMs);
-    // If next slot is in the past, post soon and space from now
-    if (next <= now) {
-      return new Date(now.getTime() + 5 * 60 * 1000);
+    // Ensure at least 5 min buffer from now
+    if (next.getTime() < now.getTime() + minBuffer) {
+      return new Date(now.getTime() + minBuffer);
     }
     return next;
   }
@@ -759,9 +809,9 @@ async function processDriveWatchFolder(
   }
 
   const driveData = await driveRes.json();
-  const files: DriveFile[] = driveData.files ?? [];
+  const allFiles: DriveFile[] = driveData.files ?? [];
 
-  if (files.length === 0) {
+  if (allFiles.length === 0) {
     console.log(`${label} No new videos found`);
     await prisma.driveWatchFolder.update({
       where: { id: folder.id },
@@ -770,7 +820,26 @@ async function processDriveWatchFolder(
     return;
   }
 
-  console.log(`${label} Found ${files.length} new video(s)`);
+  // Deduplicate: skip Drive files that have already been imported
+  const driveFileIds = allFiles.map((f) => f.id);
+  const alreadyImported = await prisma.video.findMany({
+    where: { driveFileId: { in: driveFileIds } },
+    select: { driveFileId: true },
+  });
+  const importedSet = new Set(alreadyImported.map((v) => v.driveFileId));
+  const files = allFiles.filter((f) => !importedSet.has(f.id));
+
+  console.log(
+    `${label} Found ${allFiles.length} video(s) from Drive, ${allFiles.length - files.length} already imported, ${files.length} new`
+  );
+
+  if (files.length === 0) {
+    await prisma.driveWatchFolder.update({
+      where: { id: folder.id },
+      data: { lastCheckedAt: new Date() },
+    });
+    return;
+  }
 
   // Count posts already scheduled today for this campaign
   const todayStart = new Date();
@@ -816,7 +885,7 @@ async function processDriveWatchFolder(
       await uploadBuffer(storagePath, buffer, file.mimeType);
       console.log(`${label} Uploaded "${file.name}" to storage`);
 
-      // Create Video record
+      // Create Video record (with driveFileId for dedup)
       const video = await prisma.video.create({
         data: {
           userId: folder.userId,
@@ -824,6 +893,7 @@ async function processDriveWatchFolder(
           storagePath,
           sizeBytes: BigInt(file.size || "0"),
           mimeType: file.mimeType,
+          driveFileId: file.id,
         },
       });
 
@@ -898,11 +968,16 @@ async function processDriveWatchFolder(
         }
       } else {
         // Skip feedback — enqueue publish job directly
+        const jobId = `post-${post.id}-${Date.now()}`;
+        await prisma.scheduledPost.update({
+          where: { id: post.id },
+          data: { publishJobId: jobId },
+        });
         const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
         await postQueue.add(
           "publish-post",
           { scheduledPostId: post.id } satisfies PublishJobData,
-          { delay: delayMs, jobId: `post-${post.id}` }
+          { delay: delayMs, jobId }
         );
       }
 

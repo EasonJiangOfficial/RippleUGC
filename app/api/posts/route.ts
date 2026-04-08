@@ -55,9 +55,10 @@ export async function POST(req: NextRequest) {
   const { videoId, description, script, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment, recordWarmup } = parsed.data;
   const scheduledDate = new Date(scheduledAt);
 
-  if (scheduledDate <= new Date()) {
+  const MIN_SCHEDULE_BUFFER_MS = 5 * 60 * 1000; // 5 minutes
+  if (scheduledDate.getTime() - Date.now() < MIN_SCHEDULE_BUFFER_MS) {
     return NextResponse.json(
-      { error: "scheduledAt must be in the future" },
+      { error: "Posts must be scheduled at least 5 minutes in the future" },
       { status: 400 }
     );
   }
@@ -148,53 +149,62 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Only enqueue BullMQ job if feedback is off (post goes straight to SCHEDULED)
-  if (!feedback) {
-    const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
-    await postQueue.add(
-      "publish-post",
-      { scheduledPostId: post.id } satisfies PublishJobData,
-      { delay: delayMs, jobId: `post-${post.id}` }
-    );
+  // Enqueue jobs after post creation — failures here shouldn't return 500
+  // since the post is already saved in the database.
+  try {
+    if (!feedback) {
+      const jobId = `post-${post.id}-${Date.now()}`;
+      await prisma.scheduledPost.update({
+        where: { id: post.id },
+        data: { publishJobId: jobId },
+      });
+      const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
+      await postQueue.add(
+        "publish-post",
+        { scheduledPostId: post.id } satisfies PublishJobData,
+        { delay: delayMs, jobId }
+      );
 
-    // Schedule warmup sessions for accounts with autoWarmup enabled and cookies linked
-    const warmupAccounts = accounts.filter((a) => a.autoWarmup && !!a.browserCookies);
+      // Schedule warmup sessions for accounts with autoWarmup enabled and cookies linked
+      const warmupAccounts = accounts.filter((a) => a.autoWarmup && !!a.browserCookies);
 
-    if (warmupAccounts.length > 0) {
-      const siteSettings = await getSiteSettings();
-      const PRE_POST_OFFSET_MS = siteSettings.prePostScrollMin * 60 * 1000;
-      const prePostDelayMs = Math.max(0, delayMs - PRE_POST_OFFSET_MS);
+      if (warmupAccounts.length > 0) {
+        const siteSettings = await getSiteSettings();
+        const PRE_POST_OFFSET_MS = siteSettings.prePostScrollMin * 60 * 1000;
+        const prePostDelayMs = Math.max(0, delayMs - PRE_POST_OFFSET_MS);
 
-      for (const account of warmupAccounts) {
-        // Pre-post warmup (5 min before posting)
-        await warmupQueue.add(
-          "warmup-session",
-          {
-            connectedAccountId: account.id,
-            platform: account.platform,
-            username: account.username,
-            scheduledPostId: post.id,
-            sessionType: "pre-post",
-            recordVideo: recordWarmup,
-          } satisfies WarmupJobData,
-          { delay: prePostDelayMs, jobId: `warmup-pre-${post.id}-${account.id}` }
-        );
+        for (const account of warmupAccounts) {
+          await warmupQueue.add(
+            "warmup-session",
+            {
+              connectedAccountId: account.id,
+              platform: account.platform,
+              username: account.username,
+              scheduledPostId: post.id,
+              sessionType: "pre-post",
+              recordVideo: recordWarmup,
+            } satisfies WarmupJobData,
+            { delay: prePostDelayMs, jobId: `warmup-pre-${post.id}-${account.id}` }
+          );
 
-        // Post-post warmup (right after posting)
-        await warmupQueue.add(
-          "warmup-session",
-          {
-            connectedAccountId: account.id,
-            platform: account.platform,
-            username: account.username,
-            scheduledPostId: post.id,
-            sessionType: "post-post",
-            recordVideo: recordWarmup,
-          } satisfies WarmupJobData,
-          { delay: delayMs, jobId: `warmup-post-${post.id}-${account.id}` }
-        );
+          await warmupQueue.add(
+            "warmup-session",
+            {
+              connectedAccountId: account.id,
+              platform: account.platform,
+              username: account.username,
+              scheduledPostId: post.id,
+              sessionType: "post-post",
+              recordVideo: recordWarmup,
+            } satisfies WarmupJobData,
+            { delay: delayMs, jobId: `warmup-post-${post.id}-${account.id}` }
+          );
+        }
       }
     }
+  } catch (queueErr) {
+    // Post was created — queue/warmup failures are non-fatal
+    console.error("[posts] Failed to enqueue jobs (post was still created):", queueErr);
   }
 
   return NextResponse.json(post, { status: 201 });
