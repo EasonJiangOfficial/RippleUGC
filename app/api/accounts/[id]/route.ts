@@ -40,6 +40,23 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     if (!campaign) {
       return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
     }
+
+    // Enforce 1 account per platform per campaign
+    const existingSamePlatform = await prisma.connectedAccount.findFirst({
+      where: {
+        campaignId,
+        platform: account.platform,
+        disconnectedAt: null,
+        id: { not: id },
+      },
+      select: { username: true },
+    });
+    if (existingSamePlatform) {
+      return NextResponse.json(
+        { error: `This campaign already has a ${account.platform.toLowerCase()} account (@${existingSamePlatform.username}). Remove it first.` },
+        { status: 409 }
+      );
+    }
   }
 
   const updated = await prisma.connectedAccount.update({

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { GlassCard } from "@/components/ui/GlassCard";
 import {
@@ -108,6 +109,44 @@ export default function AdminStatsTab({
   onTogglePlan,
   onToggleOnboarding,
 }: AdminStatsTabProps) {
+  // ─── Worker status ────────────────────────────────────────────────────────
+
+  interface ServiceHB {
+    service: string;
+    status: "ok" | "error" | "running";
+    lastRunAt: string;
+    lastDurationMs?: number;
+    message?: string;
+    stale: boolean;
+  }
+
+  const [workerStatus, setWorkerStatus] = useState<{
+    services: Record<string, ServiceHB>;
+    workerStartedAt: string | null;
+  } | null>(null);
+  const [workerLoading, setWorkerLoading] = useState(false);
+
+  const loadWorkerStatus = useCallback(async () => {
+    setWorkerLoading(true);
+    try {
+      const res = await fetch("/api/admin/worker-status");
+      if (res.ok) setWorkerStatus(await res.json());
+    } catch {} finally { setWorkerLoading(false); }
+  }, []);
+
+  useEffect(() => { loadWorkerStatus(); }, [loadWorkerStatus]);
+
+  const SERVICE_LABELS: Record<string, { label: string; description: string }> = {
+    "posting-bot": { label: "Scheduling / Posting Bot", description: "Publishes scheduled posts to Instagram & TikTok" },
+    "engagement-bot": { label: "Engagement Bot", description: "Runs warmup/engagement sessions on accounts" },
+    "google-drive-watcher": { label: "Google Drive Watcher", description: "Polls Drive folders for new videos" },
+    "inspiration-scraper": { label: "Inspiration Scraper", description: "Refreshes public creator content daily" },
+    "auto-refresh-views": { label: "Auto View Refresh", description: "Daily view count sync for all users" },
+    "token-refresh": { label: "Token Refresh", description: "Renews expiring Instagram/TikTok tokens" },
+  };
+
+  const ALL_SERVICES = ["posting-bot", "engagement-bot", "google-drive-watcher", "inspiration-scraper", "auto-refresh-views", "token-refresh"];
+
   // ─── Service cost cards for usage tracker ─────────────────────────────────
 
   const costCards = usageData
@@ -474,6 +513,129 @@ export default function AdminStatsTab({
           </motion.div>
         </>
       ) : null}
+
+      {/* ════════════════════════════════════════════════════════════════
+          WORKER STATUS
+          ════════════════════════════════════════════════════════════ */}
+
+      <div className="border-t border-themed pt-6">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2 className="text-xl font-bold text-themed flex items-center gap-2">
+              <Server className="w-5 h-5 text-purple-500" />
+              Worker Services
+            </h2>
+            <p className="text-sm text-themed-muted mt-1">
+              Live status of background services
+              {workerStatus?.workerStartedAt && (
+                <span className="ml-2 text-xs text-themed-dim">
+                  &middot; Worker started {new Date(workerStatus.workerStartedAt).toLocaleString()}
+                </span>
+              )}
+            </p>
+          </div>
+          <button
+            onClick={loadWorkerStatus}
+            disabled={workerLoading}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium surface-secondary border border-themed hover:border-black/20 dark:hover:border-white/20 transition-colors flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${workerLoading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {ALL_SERVICES.map((key) => {
+            const hb = workerStatus?.services[key];
+            const meta = SERVICE_LABELS[key] ?? { label: key, description: "" };
+
+            const statusColor = !hb
+              ? "text-zinc-400"
+              : hb.stale
+              ? "text-amber-400"
+              : hb.status === "ok"
+              ? "text-emerald-400"
+              : hb.status === "error"
+              ? "text-red-400"
+              : "text-blue-400";
+
+            const statusBg = !hb
+              ? "bg-zinc-500/10"
+              : hb.stale
+              ? "bg-amber-500/10"
+              : hb.status === "ok"
+              ? "bg-emerald-500/10"
+              : hb.status === "error"
+              ? "bg-red-500/10"
+              : "bg-blue-500/10";
+
+            const statusLabel = !hb
+              ? "No data"
+              : hb.stale
+              ? "Stale"
+              : hb.status === "ok"
+              ? "Healthy"
+              : hb.status === "error"
+              ? "Error"
+              : "Running";
+
+            const timeAgo = hb?.lastRunAt
+              ? (() => {
+                  const ms = Date.now() - new Date(hb.lastRunAt).getTime();
+                  if (ms < 60_000) return "just now";
+                  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ago`;
+                  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h ago`;
+                  return `${Math.floor(ms / 86_400_000)}d ago`;
+                })()
+              : null;
+
+            return (
+              <div
+                key={key}
+                className="rounded-xl border border-themed surface-secondary p-4 space-y-2"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-themed">{meta.label}</h3>
+                  <span className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${statusBg} ${statusColor}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${statusColor.replace("text-", "bg-")}`} />
+                    {statusLabel}
+                  </span>
+                </div>
+                <p className="text-xs text-themed-dim">{meta.description}</p>
+                {hb ? (
+                  <div className="space-y-1 pt-1 border-t border-themed">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-themed-muted">Last run</span>
+                      <span className="text-themed">{timeAgo}</span>
+                    </div>
+                    {hb.lastDurationMs != null && (
+                      <div className="flex justify-between text-xs">
+                        <span className="text-themed-muted">Duration</span>
+                        <span className="text-themed">
+                          {hb.lastDurationMs < 1000
+                            ? `${hb.lastDurationMs}ms`
+                            : hb.lastDurationMs < 60_000
+                            ? `${(hb.lastDurationMs / 1000).toFixed(1)}s`
+                            : `${Math.floor(hb.lastDurationMs / 60_000)}m ${Math.floor((hb.lastDurationMs % 60_000) / 1000)}s`}
+                        </span>
+                      </div>
+                    )}
+                    {hb.message && (
+                      <p className={`text-xs mt-1 ${hb.status === "error" ? "text-red-400" : "text-themed-dim"}`}>
+                        {hb.message.length > 120 ? `${hb.message.slice(0, 120)}...` : hb.message}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-themed-dim italic pt-1">
+                    Never run — waiting for first execution
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       {/* ════════════════════════════════════════════════════════════════
           EXISTING STATS SECTIONS (preserved below usage tracker)

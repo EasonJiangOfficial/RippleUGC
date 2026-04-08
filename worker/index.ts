@@ -24,10 +24,37 @@ import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
+import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
+import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
+import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
 import { runInstagramEngagement } from "@/lib/engagement/instagram-bot";
 import { runTikTokEngagement } from "@/lib/engagement/tiktok-bot";
 import cron from "node-cron";
+import { writeHeartbeat, writeWorkerStarted } from "@/lib/worker-heartbeat";
+import type { ServiceName } from "@/lib/worker-heartbeat";
+
+/** Helper to record a service heartbeat after a cron/job run. */
+async function heartbeat(
+  service: ServiceName,
+  status: "ok" | "error",
+  message: string,
+  durationMs?: number,
+  nextRunAt?: string,
+) {
+  try {
+    await writeHeartbeat({
+      service,
+      status,
+      lastRunAt: new Date().toISOString(),
+      lastDurationMs: durationMs,
+      message,
+      nextRunAt,
+    });
+  } catch {
+    // Never let heartbeat failures affect the worker
+  }
+}
 
 function getRedisConnection() {
   const url = process.env.REDIS_URL ?? "redis://localhost:6379";
@@ -315,6 +342,7 @@ const worker = new Worker<PublishJobData>(
 
 worker.on("completed", (job) => {
   console.log(`[worker] Job ${job.id} completed`);
+  heartbeat("posting-bot", "ok", `Published post ${job.id}`);
 });
 
 worker.on("failed", (job, err) => {
@@ -322,6 +350,7 @@ worker.on("failed", (job, err) => {
     `[worker] Job ${job?.id} failed (attempt ${job?.attemptsMade}):`,
     err.message
   );
+  heartbeat("posting-bot", "error", `Job ${job?.id} failed: ${err.message}`);
 });
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
@@ -387,6 +416,7 @@ const engagementWorker = new Worker<EngagementJobData>(
 
 engagementWorker.on("completed", (job) => {
   console.log(`[engagement-worker] Job ${job.id} completed`);
+  heartbeat("engagement-bot", "ok", `Session ${job.id} completed`);
 });
 
 engagementWorker.on("failed", (job, err) => {
@@ -394,6 +424,7 @@ engagementWorker.on("failed", (job, err) => {
     `[engagement-worker] Job ${job?.id} failed:`,
     err.message
   );
+  heartbeat("engagement-bot", "error", `Session ${job?.id} failed: ${err.message}`);
 });
 
 // ─── Video matching worker ──────────────────────────────────────────────────
@@ -432,9 +463,14 @@ matchWorker.on("failed", (job, err) => {
 
 cron.schedule("0 2 * * *", async () => {
   console.log("[cron] Running token refresh...");
-  await refreshExpiringTokens().catch((e) =>
-    console.error("[cron] Token refresh error:", e)
-  );
+  const start = Date.now();
+  try {
+    await refreshExpiringTokens();
+    await heartbeat("token-refresh", "ok", "Token refresh completed", Date.now() - start);
+  } catch (e) {
+    console.error("[cron] Token refresh error:", e);
+    await heartbeat("token-refresh", "error", e instanceof Error ? e.message : "Unknown error", Date.now() - start);
+  }
 });
 
 // ─── Token expiry email alerts — runs daily at 09:00 ─────────────────────
@@ -566,8 +602,10 @@ cron.schedule("0 * * * *", async () => {
     }
 
     console.log(`[cron] Queued ${creators.length} creators for scraping via scrape worker`);
+    await heartbeat("inspiration-scraper", "ok", `Queued ${creators.length} creators for scraping`);
   } catch (err) {
     console.error("[cron] Inspiration refresh error:", err);
+    await heartbeat("inspiration-scraper", "error", err instanceof Error ? err.message : "Unknown error");
   }
 });
 
@@ -1004,10 +1042,12 @@ async function processDriveWatchFolder(
 
 driveWatchWorker.on("completed", (job) => {
   console.log(`[drive-watch] Job ${job.id} completed`);
+  heartbeat("google-drive-watcher", "ok", `Poll cycle completed`);
 });
 
 driveWatchWorker.on("failed", (job, err) => {
   console.error(`[drive-watch] Job ${job?.id} failed:`, err.message);
+  heartbeat("google-drive-watcher", "error", `Poll failed: ${err.message}`);
 });
 
 // Clean up old repeatable jobs and register fresh one
@@ -1061,4 +1101,142 @@ cron.schedule("*/45 * * * *", async () => {
   }
 });
 
+// ─── Daily auto-refresh views for all users ─────────────────────────────────
+// Runs every hour, but only executes when the hour matches the admin-configured
+// autoRefreshHour setting. Complementary — does NOT count towards user's daily
+// refresh limit. Processes users sequentially with delays to spread API load.
+let autoRefreshRunning = false;
+
+cron.schedule("0 * * * *", async () => {
+  // Overlap guard — if a previous run is still going, skip
+  if (autoRefreshRunning) {
+    console.log("[auto-refresh] Previous run still in progress — skipping");
+    return;
+  }
+
+  try {
+    const { getSiteSettings } = await import("@/lib/site-settings");
+    const settings = await getSiteSettings();
+
+    if (!settings.autoRefreshEnabled) return;
+
+    const currentHour = new Date().getUTCHours();
+    if (currentHour !== settings.autoRefreshHour) return;
+
+    autoRefreshRunning = true;
+    const start = Date.now();
+    console.log("[auto-refresh] Starting daily view refresh for all users...");
+
+    // Find all users that have at least one connected account with a valid token
+    // Include accounts with null tokenExpiresAt (no known expiry) as well
+    const users = await prisma.user.findMany({
+      where: {
+        campaigns: {
+          some: {
+            connectedAccounts: {
+              some: {
+                OR: [
+                  { tokenExpiresAt: { gt: new Date() } },
+                  { tokenExpiresAt: null },
+                ],
+              },
+            },
+          },
+        },
+      },
+      select: {
+        id: true,
+        campaigns: {
+          select: {
+            id: true,
+            connectedAccounts: {
+              where: {
+                OR: [
+                  { tokenExpiresAt: { gt: new Date() } },
+                  { tokenExpiresAt: null },
+                ],
+              },
+              select: {
+                id: true,
+                platform: true,
+                platformUserId: true,
+                username: true,
+                accessToken: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    let totalUsers = 0;
+    let totalSynced = 0;
+    let totalErrors = 0;
+
+    for (const user of users) {
+      totalUsers++;
+      // Deduplicate accounts across campaigns (same account can be in multiple campaigns)
+      const syncedAccountIds = new Set<string>();
+
+      for (const campaign of user.campaigns) {
+        for (const account of campaign.connectedAccounts) {
+          if (syncedAccountIds.has(account.id)) continue;
+          syncedAccountIds.add(account.id);
+
+          const label = `${account.platform} @${account.username}`;
+          try {
+            const token = decrypt(account.accessToken);
+            if (account.platform === "INSTAGRAM") {
+              const result = await syncInstagramPosts(
+                account.id,
+                account.platformUserId,
+                token,
+                settings.viewFreezeDays
+              );
+              totalSynced += result.synced;
+              if (result.errors > 0) totalErrors += result.errors;
+            } else if (account.platform === "TIKTOK") {
+              const result = await syncTikTokPosts(
+                account.id,
+                token,
+                settings.viewFreezeDays
+              );
+              totalSynced += result.synced;
+              if (result.errors > 0) totalErrors += result.errors;
+            }
+            // Per-account delay to respect platform rate limits
+            await new Promise((r) => setTimeout(r, 2000));
+          } catch (err) {
+            totalErrors++;
+            console.error(`[auto-refresh] Error syncing ${label}:`, err);
+          }
+        }
+      }
+
+      // Run matching after each user's accounts are synced
+      try { await generateHashes(user.id); } catch (e) { console.error("[auto-refresh] Hash generation error:", e); }
+      try { await matchByCaption(user.id); } catch (e) { console.error("[auto-refresh] Caption match error:", e); }
+      try { await linkFromScheduledPosts(user.id); } catch (e) { console.error("[auto-refresh] Scheduled post linking error:", e); }
+
+      // Delay between users to spread load
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+
+    const msg = `${totalUsers} users, ${totalSynced} posts synced, ${totalErrors} errors`;
+    console.log(`[auto-refresh] Done. ${msg}.`);
+    await heartbeat(
+      "auto-refresh-views",
+      totalErrors > 0 ? "error" : "ok",
+      msg,
+      Date.now() - start,
+    );
+  } catch (err) {
+    console.error("[auto-refresh] Cron error:", err);
+    await heartbeat("auto-refresh-views", "error", err instanceof Error ? err.message : "Unknown error");
+  } finally {
+    autoRefreshRunning = false;
+  }
+});
+
+writeWorkerStarted().catch(() => {});
 console.log("[worker] Started. Waiting for jobs...");

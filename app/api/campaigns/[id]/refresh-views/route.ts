@@ -141,17 +141,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
     }
   }
 
-  // Run cross-platform video matching
-  try {
-    await generateHashes(userId!);
-  } catch (err) {
-    console.error("[Campaign Refresh] Hash generation failed (will match by caption only):", err);
-  }
-  try {
-    await matchByCaption(userId!);
-  } catch (err) {
-    console.error("[Campaign Refresh] Unified matching failed:", err);
-  }
+  // Link posts from scheduled posts (known same-video pairs)
   try {
     await linkFromScheduledPosts(userId!);
   } catch (err) {

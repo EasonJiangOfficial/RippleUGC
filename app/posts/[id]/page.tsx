@@ -10,6 +10,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { useToast } from "@/lib/toast-context";
 import { motion } from "framer-motion";
+import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import {
@@ -52,6 +53,8 @@ interface PostTarget {
   readonly status: string;
   readonly publishedAt: string | null;
   readonly viewCount: number | null;
+  readonly linkId?: string;
+  readonly unifiedVideoId?: string;
   readonly connectedAccount: {
     readonly platform: string;
     readonly username: string;
@@ -926,6 +929,15 @@ export default function PostDetailPage() {
                   <div className="text-xs text-themed-dim shrink-0">
                     {dayjs(target.publishedAt).format("MMM D, h:mm A")}
                   </div>
+                )}
+
+                {/* Unlink from matched pair */}
+                {target.linkId && target.unifiedVideoId && post.targets.length >= 2 && (
+                  <UnlinkButton
+                    unifiedVideoId={target.unifiedVideoId}
+                    linkId={target.linkId}
+                    onUnlinked={() => fetchPost()}
+                  />
                 )}
               </div>
             );

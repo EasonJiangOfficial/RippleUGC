@@ -130,6 +130,34 @@ export default function AdminSettingsTab({
               </div>
             </div>
 
+            {/* Auto View Refresh */}
+            <div className="space-y-3">
+              <h3 className="text-sm font-medium text-themed-muted uppercase tracking-wide">
+                Daily Auto View Refresh
+              </h3>
+              <p className="text-xs text-themed-dim">
+                Automatically syncs view counts for all users once a day. Does not count towards their manual refresh limit.
+              </p>
+              <label className="flex items-center gap-3 cursor-pointer">
+                <div
+                  className={`w-11 h-6 rounded-full transition-colors relative ${
+                    settingsForm.autoRefreshEnabled ? "bg-emerald-500" : "bg-zinc-600"
+                  }`}
+                  onClick={() => onSetSettingsForm({ ...settingsForm, autoRefreshEnabled: !settingsForm.autoRefreshEnabled })}
+                >
+                  <div className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
+                    settingsForm.autoRefreshEnabled ? "translate-x-[22px]" : "translate-x-0.5"
+                  }`} />
+                </div>
+                <span className="text-sm text-themed">Enable daily auto-refresh</span>
+              </label>
+              <SettingField
+                label="Refresh hour (0-23 UTC)"
+                value={settingsForm.autoRefreshHour}
+                onChange={(v) => onSetSettingsForm({ ...settingsForm, autoRefreshHour: Math.max(0, Math.min(23, v)) })}
+              />
+            </div>
+
             {/* Maintenance Mode */}
             <div className="space-y-3">
               <h3 className="text-sm font-medium text-themed-muted uppercase tracking-wide">

@@ -51,7 +51,7 @@ export async function linkFromScheduledPosts(
     if (post.targets.length < 2) continue;
 
     // Find the PlatformPost records for each target
-    const platformPosts = await prisma.platformPost.findMany({
+    const allPlatformPosts = await prisma.platformPost.findMany({
       where: {
         OR: post.targets.map((t) => ({
           connectedAccountId: t.connectedAccountId,
@@ -60,11 +60,17 @@ export async function linkFromScheduledPosts(
       },
       select: {
         id: true,
+        connectedAccount: { select: { platform: true } },
         unifiedVideoLink: { select: { unifiedVideoId: true } },
       },
     });
 
-    if (platformPosts.length < 2) continue;
+    // Only take the first IG post and first TT post (max 2, cross-platform only)
+    const firstIG = allPlatformPosts.find((p) => p.connectedAccount.platform === "INSTAGRAM");
+    const firstTT = allPlatformPosts.find((p) => p.connectedAccount.platform === "TIKTOK");
+    if (!firstIG || !firstTT) continue; // need both platforms
+    const platformPosts = [firstIG, firstTT];
+
 
     // Check if any are already in a group
     const existingGroupId = platformPosts.find(

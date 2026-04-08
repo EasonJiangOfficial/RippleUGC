@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { AlertTriangle, Instagram, ExternalLink, CheckCircle, XCircle } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 import {
-  isExtensionAvailable,
+  checkExtensionReachable,
   getCookiesFromExtension,
   clearCookiesViaExtension,
 } from "@/lib/cookie-bridge";
@@ -54,7 +54,7 @@ export function BatchLinkCookiesModal({
   const popupRef = useRef<Window | null>(null);
 
   useEffect(() => {
-    setHasExtension(isExtensionAvailable());
+    checkExtensionReachable().then(setHasExtension);
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
     };

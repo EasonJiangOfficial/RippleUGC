@@ -121,7 +121,10 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
   for (let i = 0; i < enriched.length; i++) {
     if (matched.has(enriched[i].id)) continue;
     const a = enriched[i];
-    const group = [a];
+
+    // Find the best match from a DIFFERENT platform (not same platform as a)
+    let bestMatch: (typeof enriched)[number] | null = null;
+    let bestScore = -1;
 
     for (let j = i + 1; j < enriched.length; j++) {
       if (matched.has(enriched[j].id)) continue;
@@ -129,6 +132,9 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
 
       // Must be different accounts (cross-platform dedup)
       if (a.connectedAccountId === b.connectedAccountId) continue;
+
+      // Must be different platforms — groups must be 1 IG + 1 TT
+      if (a.connectedAccount.platform === b.connectedAccount.platform) continue;
 
       // Must be within TIME_WINDOW_MINUTES
       const minutesDiff =
@@ -152,17 +158,33 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
 
       if (!captionHit && !hashHit) continue;
 
-      console.log(
-        `[Matching] Paired ${a.connectedAccount.platform}:${a.id} ↔ ${b.connectedAccount.platform}:${b.id}` +
-          ` (${minutesDiff.toFixed(0)}min apart, caption=${captionHit}, hash=${hashHit})`
-      );
-
-      group.push(b);
-      matched.add(b.id);
+      // Score: prefer hash+caption > hash-only > caption-only, then closer time
+      const score = (captionHit ? 1 : 0) + (hashHit ? 2 : 0) + (1 - minutesDiff / TIME_WINDOW_MINUTES);
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatch = b;
+      }
     }
 
-    if (group.length < 2) continue;
+    if (!bestMatch) continue;
+
+    const b = bestMatch;
+    const minutesDiff =
+      Math.abs(a.postedAt.getTime() - b.postedAt.getTime()) / (1000 * 60);
+    const captionHit = captionsMatch(a.normalizedCaption, b.normalizedCaption);
+    let hashHit = false;
+    if (a.hashValue && b.hashValue) {
+      hashHit = hammingDistance(a.hashValue, b.hashValue) <= MATCH_THRESHOLD;
+    }
+
+    console.log(
+      `[Matching] Paired ${a.connectedAccount.platform}:${a.id} ↔ ${b.connectedAccount.platform}:${b.id}` +
+        ` (${minutesDiff.toFixed(0)}min apart, caption=${captionHit}, hash=${hashHit})`
+    );
+
+    const group = [a, b];
     matched.add(a.id);
+    matched.add(b.id);
 
     await prisma.unifiedVideo.create({
       data: {

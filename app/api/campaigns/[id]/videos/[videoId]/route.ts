@@ -78,6 +78,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       label: true,
       links: {
         select: {
+          id: true,
           platformPost: { select: postSelect },
         },
       },
@@ -86,8 +87,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   if (unified) {
     const posts = unified.links
-      .map((l) => l.platformPost)
-      .map(buildPostDetail);
+      .map((l) => ({
+        ...buildPostDetail(l.platformPost),
+        linkId: l.id,
+        unifiedVideoId: unified.id,
+      }));
 
     return NextResponse.json({
       id: unified.id,

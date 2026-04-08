@@ -1,0 +1,609 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { Instagram, Eye, Loader2, Link2, Link2Off, X } from "lucide-react";
+import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
+import { Spinner } from "@/components/ui/Spinner";
+import { useToast } from "@/lib/toast-context";
+
+// ─── Types ──────────────────────────────────────────────────────────────────
+
+interface UnmatchedPost {
+  id: string;
+  platform: "INSTAGRAM" | "TIKTOK";
+  username: string;
+  caption: string | null;
+  mediaUrl: string | null;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: string;
+  hashStatus: "pending" | "hashed" | "failed";
+}
+
+interface MatchedPairPost {
+  linkId: string;
+  platformPostId: string;
+  platform: string;
+  username: string;
+  caption: string | null;
+  mediaUrl: string | null;
+  viewCount: number;
+}
+
+interface MatchedGroup {
+  id: string;
+  platformPosts: MatchedPairPost[];
+}
+
+interface MatchPair {
+  igId: string;
+  ttId: string;
+}
+
+interface ManualMatchPanelProps {
+  open: boolean;
+  onClose: () => void;
+  onMatched: () => void;
+}
+
+// ─── Colors ─────────────────────────────────────────────────────────────────
+
+const PAIR_COLORS = [
+  { border: "border-blue-500", bg: "bg-blue-500/15", ring: "ring-blue-500/30", dot: "bg-blue-500" },
+  { border: "border-emerald-500", bg: "bg-emerald-500/15", ring: "ring-emerald-500/30", dot: "bg-emerald-500" },
+  { border: "border-amber-500", bg: "bg-amber-500/15", ring: "ring-amber-500/30", dot: "bg-amber-500" },
+  { border: "border-purple-500", bg: "bg-purple-500/15", ring: "ring-purple-500/30", dot: "bg-purple-500" },
+  { border: "border-rose-500", bg: "bg-rose-500/15", ring: "ring-rose-500/30", dot: "bg-rose-500" },
+  { border: "border-cyan-500", bg: "bg-cyan-500/15", ring: "ring-cyan-500/30", dot: "bg-cyan-500" },
+  { border: "border-orange-500", bg: "bg-orange-500/15", ring: "ring-orange-500/30", dot: "bg-orange-500" },
+  { border: "border-indigo-500", bg: "bg-indigo-500/15", ring: "ring-indigo-500/30", dot: "bg-indigo-500" },
+] as const;
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+function fmtCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+function truncate(text: string, maxLen: number): string {
+  return text.length <= maxLen ? text : text.slice(0, maxLen) + "...";
+}
+
+// ─── Main Component ─────────────────────────────────────────────────────────
+
+type Tab = "matched" | "unmatched";
+
+export function ManualMatchPanel({ open, onClose, onMatched }: ManualMatchPanelProps) {
+  const toast = useToast();
+  const [tab, setTab] = useState<Tab>("matched");
+  const [loading, setLoading] = useState(false);
+
+  // ── Matched tab state ──
+  const [matchedGroups, setMatchedGroups] = useState<MatchedGroup[]>([]);
+  const [unlinkingGroupId, setUnlinkingGroupId] = useState<string | null>(null);
+
+  // ── Unmatched tab state ──
+  const [unmatchedPosts, setUnmatchedPosts] = useState<UnmatchedPost[]>([]);
+  const [pairs, setPairs] = useState<MatchPair[]>([]);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [matching, setMatching] = useState(false);
+
+  // ── Fetch data ──
+  const fetchAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [matchedRes, unmatchedRes] = await Promise.all([
+        fetch("/api/unified-videos?limit=50"),
+        fetch("/api/unified-videos/unmatched?limit=100"),
+      ]);
+      if (matchedRes.ok) {
+        const data = await matchedRes.json();
+        setMatchedGroups(data.items ?? []);
+      }
+      if (unmatchedRes.ok) {
+        const data = await unmatchedRes.json();
+        setUnmatchedPosts(data.items ?? []);
+      }
+    } catch {
+      toast.error("Failed to load videos");
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    if (open) {
+      setPairs([]);
+      setPendingId(null);
+      setTab("matched");
+      fetchAll();
+    }
+  }, [open, fetchAll]);
+
+  // ── Unmatch a pair ──
+  async function handleUnmatch(group: MatchedGroup) {
+    if (!confirm("Unmatch this pair? They won't be auto-matched again.")) return;
+
+    setUnlinkingGroupId(group.id);
+    try {
+      // Delete all links in the group
+      for (const post of group.platformPosts) {
+        const res = await fetch(`/api/unified-videos/${group.id}/link/${post.linkId}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          // Group may already be dissolved after first unlink — that's fine
+          if (res.status !== 404) {
+            throw new Error(body?.error ?? "Failed to unmatch");
+          }
+        }
+        break; // Only need to unlink one — the backend dissolves the 2-post group
+      }
+      toast.success("Pair unmatched");
+      await fetchAll();
+      onMatched();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to unmatch");
+    } finally {
+      setUnlinkingGroupId(null);
+    }
+  }
+
+  // ── Match selection logic ──
+  const pairedIds = new Set(pairs.flatMap((p) => [p.igId, p.ttId]));
+
+  const postToPairIndex = new Map<string, number>();
+  pairs.forEach((pair, i) => {
+    postToPairIndex.set(pair.igId, i);
+    postToPairIndex.set(pair.ttId, i);
+  });
+
+  function handleSelect(postId: string, platform: "INSTAGRAM" | "TIKTOK") {
+    if (pairedIds.has(postId)) return;
+
+    if (!pendingId) {
+      setPendingId(postId);
+      return;
+    }
+    if (pendingId === postId) {
+      setPendingId(null);
+      return;
+    }
+
+    const pendingPost = unmatchedPosts.find((p) => p.id === pendingId);
+    if (!pendingPost) {
+      setPendingId(postId);
+      return;
+    }
+    if (pendingPost.platform === platform) {
+      toast.error("Select one from each platform");
+      setPendingId(postId);
+      return;
+    }
+
+    const igId = platform === "INSTAGRAM" ? postId : pendingId;
+    const ttId = platform === "TIKTOK" ? postId : pendingId;
+    setPairs((prev) => [...prev, { igId, ttId }]);
+    setPendingId(null);
+  }
+
+  function removePair(index: number) {
+    setPairs((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  async function handleMatchAll() {
+    if (pairs.length === 0) return;
+    setMatching(true);
+    let succeeded = 0;
+    let failed = 0;
+
+    for (const pair of pairs) {
+      try {
+        const res = await fetch("/api/unified-videos/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ platformPostIds: [pair.igId, pair.ttId] }),
+        });
+        if (!res.ok) throw new Error("Failed");
+        succeeded++;
+      } catch {
+        failed++;
+      }
+    }
+
+    setMatching(false);
+    if (failed === 0) {
+      toast.success(`Matched ${succeeded} pair${succeeded !== 1 ? "s" : ""}!`);
+    } else {
+      toast.error(`${succeeded} matched, ${failed} failed`);
+    }
+    setPairs([]);
+    setPendingId(null);
+    await fetchAll();
+    onMatched();
+  }
+
+  function getPostStyle(postId: string) {
+    const pairIndex = postToPairIndex.get(postId);
+    if (pairIndex !== undefined) {
+      const c = PAIR_COLORS[pairIndex % PAIR_COLORS.length];
+      return { border: c.border, bg: c.bg, ring: c.ring, dotColor: c.dot, label: `Pair ${pairIndex + 1}` };
+    }
+    if (pendingId === postId) {
+      return { border: "border-blue-500", bg: "bg-blue-500/10", ring: "ring-blue-500/30", dotColor: "bg-blue-500", label: "Selecting..." };
+    }
+    return null;
+  }
+
+  // ── Render ──
+  const igUnmatched = unmatchedPosts.filter((p) => p.platform === "INSTAGRAM");
+  const ttUnmatched = unmatchedPosts.filter((p) => p.platform === "TIKTOK");
+
+  return (
+    <SlideoutPanel open={open} onClose={onClose} title="Match Videos" width="max-w-2xl">
+      {/* Tabs */}
+      <div className="flex border-b border-themed mb-4">
+        <button
+          type="button"
+          onClick={() => setTab("matched")}
+          className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
+            tab === "matched"
+              ? "border-blue-500 text-blue-500"
+              : "border-transparent text-themed-dim hover:text-themed"
+          }`}
+        >
+          <Link2 className="w-3.5 h-3.5 inline mr-1.5" />
+          Matched ({matchedGroups.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("unmatched")}
+          className={`flex-1 pb-2.5 text-xs font-medium transition-colors border-b-2 ${
+            tab === "unmatched"
+              ? "border-blue-500 text-blue-500"
+              : "border-transparent text-themed-dim hover:text-themed"
+          }`}
+        >
+          <Link2Off className="w-3.5 h-3.5 inline mr-1.5" />
+          Unmatched ({unmatchedPosts.length})
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center py-20">
+          <Spinner size="md" />
+        </div>
+      ) : tab === "matched" ? (
+        /* ── Matched Tab ── */
+        <MatchedTab
+          groups={matchedGroups}
+          unlinkingGroupId={unlinkingGroupId}
+          onUnmatch={handleUnmatch}
+        />
+      ) : (
+        /* ── Unmatched Tab ── */
+        <UnmatchedTab
+          igPosts={igUnmatched}
+          ttPosts={ttUnmatched}
+          pairs={pairs}
+          pairedIds={pairedIds}
+          pendingId={pendingId}
+          matching={matching}
+          unmatchedPosts={unmatchedPosts}
+          getPostStyle={getPostStyle}
+          onSelect={handleSelect}
+          onRemovePair={removePair}
+          onMatchAll={handleMatchAll}
+        />
+      )}
+    </SlideoutPanel>
+  );
+}
+
+// ─── Matched Tab ────────────────────────────────────────────────────────────
+
+function MatchedTab({
+  groups,
+  unlinkingGroupId,
+  onUnmatch,
+}: {
+  groups: MatchedGroup[];
+  unlinkingGroupId: string | null;
+  onUnmatch: (group: MatchedGroup) => void;
+}) {
+  if (groups.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 text-themed/50">
+        <Link2 className="w-10 h-10 mb-3 opacity-40" />
+        <p className="text-sm font-medium">No matched pairs yet</p>
+        <p className="text-xs mt-1">Switch to the Unmatched tab to create pairs</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-themed-dim mb-2">
+        Click a pair to unmatch it
+      </p>
+      {groups.map((group, i) => {
+        const c = PAIR_COLORS[i % PAIR_COLORS.length];
+        const ig = group.platformPosts.find((p) => p.platform === "INSTAGRAM");
+        const tt = group.platformPosts.find((p) => p.platform === "TIKTOK");
+        const isUnlinking = unlinkingGroupId === group.id;
+
+        return (
+          <button
+            key={group.id}
+            type="button"
+            disabled={isUnlinking}
+            onClick={() => onUnmatch(group)}
+            className={`w-full rounded-xl border-2 ${c.border} ${c.bg} p-3 transition-all hover:opacity-80 disabled:opacity-50 text-left`}
+          >
+            <div className="flex items-center gap-3">
+              {/* Color dot */}
+              <div className={`w-3 h-3 rounded-full ${c.dot} shrink-0`} />
+
+              {/* IG post */}
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <Thumbnail url={ig?.mediaUrl ?? null} size={48} />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1">
+                    <Instagram className="w-3 h-3 text-pink-500 shrink-0" />
+                    <span className="text-xs font-medium text-themed truncate">@{ig?.username ?? "?"}</span>
+                  </div>
+                  {ig?.caption && (
+                    <p className="text-[10px] text-themed/50 truncate">{truncate(ig.caption, 50)}</p>
+                  )}
+                  <span className="text-[10px] text-themed/40">{fmtCount(ig?.viewCount ?? 0)} views</span>
+                </div>
+              </div>
+
+              {/* Arrow */}
+              <span className="text-themed-dim text-xs shrink-0">&harr;</span>
+
+              {/* TT post */}
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <Thumbnail url={tt?.mediaUrl ?? null} size={48} />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1">
+                    <TikTokIcon className="w-3 h-3 shrink-0" />
+                    <span className="text-xs font-medium text-themed truncate">@{tt?.username ?? "?"}</span>
+                  </div>
+                  {tt?.caption && (
+                    <p className="text-[10px] text-themed/50 truncate">{truncate(tt.caption, 50)}</p>
+                  )}
+                  <span className="text-[10px] text-themed/40">{fmtCount(tt?.viewCount ?? 0)} views</span>
+                </div>
+              </div>
+
+              {/* Unlink indicator */}
+              {isUnlinking ? (
+                <Loader2 className="w-4 h-4 animate-spin text-red-400 shrink-0" />
+              ) : (
+                <Link2Off className="w-4 h-4 text-red-400/50 shrink-0" />
+              )}
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// ─── Unmatched Tab ──────────────────────────────────────────────────────────
+
+function UnmatchedTab({
+  igPosts,
+  ttPosts,
+  pairs,
+  pairedIds,
+  pendingId,
+  matching,
+  unmatchedPosts,
+  getPostStyle,
+  onSelect,
+  onRemovePair,
+  onMatchAll,
+}: {
+  igPosts: UnmatchedPost[];
+  ttPosts: UnmatchedPost[];
+  pairs: MatchPair[];
+  pairedIds: Set<string>;
+  pendingId: string | null;
+  matching: boolean;
+  unmatchedPosts: UnmatchedPost[];
+  getPostStyle: (id: string) => { border: string; bg: string; ring: string; dotColor: string; label: string } | null;
+  onSelect: (id: string, platform: "INSTAGRAM" | "TIKTOK") => void;
+  onRemovePair: (index: number) => void;
+  onMatchAll: () => void;
+}) {
+  const hasNoPosts = igPosts.length === 0 && ttPosts.length === 0;
+
+  if (hasNoPosts) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 text-themed/50">
+        <Link2 className="w-10 h-10 mb-3 opacity-40" />
+        <p className="text-sm font-medium">All videos are matched!</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col h-full">
+      <p className="text-xs text-themed-dim mb-4">
+        Click one Instagram and one TikTok post to pair them. Repeat for multiple pairs.
+      </p>
+
+      {/* Pending pairs summary */}
+      {pairs.length > 0 && (
+        <div className="mb-4 space-y-1.5">
+          <p className="text-xs font-medium text-themed-dim">
+            {pairs.length} pair{pairs.length !== 1 ? "s" : ""} ready
+          </p>
+          {pairs.map((pair, i) => {
+            const ig = unmatchedPosts.find((p) => p.id === pair.igId);
+            const tt = unmatchedPosts.find((p) => p.id === pair.ttId);
+            const c = PAIR_COLORS[i % PAIR_COLORS.length];
+            return (
+              <div key={i} className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border ${c.border} ${c.bg} text-xs`}>
+                <div className={`w-2 h-2 rounded-full ${c.dot}`} />
+                <Instagram className="w-3 h-3 text-pink-500" />
+                <span className="text-themed truncate max-w-[100px]">@{ig?.username ?? "?"}</span>
+                <span className="text-themed-dim mx-1">&harr;</span>
+                <TikTokIcon className="w-3 h-3" />
+                <span className="text-themed truncate max-w-[100px]">@{tt?.username ?? "?"}</span>
+                <button type="button" onClick={() => onRemovePair(i)} className="ml-auto p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors">
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Two-column layout */}
+      <div className="grid grid-cols-2 gap-4 flex-1 min-h-0">
+        {/* Instagram column */}
+        <div className="flex flex-col min-h-0">
+          <div className="flex items-center gap-2 mb-3 pb-2 border-b border-themed">
+            <Instagram className="w-4 h-4 text-pink-500" />
+            <h3 className="text-sm font-semibold text-themed">Instagram</h3>
+            <span className="text-xs text-themed/50">({igPosts.length})</span>
+          </div>
+          {igPosts.length === 0 ? (
+            <p className="text-xs text-themed/40 text-center py-8">No unmatched Instagram posts</p>
+          ) : (
+            <div className="space-y-2 overflow-y-auto flex-1 pr-1">
+              {igPosts.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  style={getPostStyle(post.id)}
+                  disabled={pairedIds.has(post.id)}
+                  onSelect={() => onSelect(post.id, "INSTAGRAM")}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* TikTok column */}
+        <div className="flex flex-col min-h-0">
+          <div className="flex items-center gap-2 mb-3 pb-2 border-b border-themed">
+            <TikTokIcon className="w-4 h-4" />
+            <h3 className="text-sm font-semibold text-themed">TikTok</h3>
+            <span className="text-xs text-themed/50">({ttPosts.length})</span>
+          </div>
+          {ttPosts.length === 0 ? (
+            <p className="text-xs text-themed/40 text-center py-8">No unmatched TikTok posts</p>
+          ) : (
+            <div className="space-y-2 overflow-y-auto flex-1 pr-1">
+              {ttPosts.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  style={getPostStyle(post.id)}
+                  disabled={pairedIds.has(post.id)}
+                  onSelect={() => onSelect(post.id, "TIKTOK")}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Match button */}
+      <div className="pt-4 mt-4 border-t border-themed shrink-0">
+        <button
+          type="button"
+          onClick={onMatchAll}
+          disabled={pairs.length === 0 || matching}
+          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+        >
+          {matching ? (
+            <><Loader2 className="w-4 h-4 animate-spin" /> Matching {pairs.length} pair{pairs.length !== 1 ? "s" : ""}...</>
+          ) : (
+            <><Link2 className="w-4 h-4" /> Match {pairs.length} Pair{pairs.length !== 1 ? "s" : ""}</>
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ─── Shared Components ──────────────────────────────────────────────────────
+
+function Thumbnail({ url, size = 48 }: { url: string | null; size?: number }) {
+  return (
+    <div
+      className="rounded-md overflow-hidden bg-black/5 dark:bg-white/5 shrink-0"
+      style={{ width: size, height: size }}
+    >
+      {url ? (
+        <img src={url} alt="" className="w-full h-full object-cover" />
+      ) : (
+        <div className="w-full h-full flex items-center justify-center text-themed/20">
+          <Eye className="w-5 h-5" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface PostCardProps {
+  post: UnmatchedPost;
+  style: { border: string; bg: string; ring: string; dotColor: string; label: string } | null;
+  disabled: boolean;
+  onSelect: () => void;
+}
+
+function PostCard({ post, style, disabled, onSelect }: PostCardProps) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      disabled={disabled}
+      className={`w-full text-left rounded-lg border p-2.5 transition-all duration-150 ${
+        style
+          ? `${style.border} ${style.bg} ring-1 ${style.ring}`
+          : "border-themed hover:border-blue-500/30 bg-white/50 dark:bg-white/5"
+      } ${disabled && !style ? "opacity-40 cursor-not-allowed" : ""}`}
+    >
+      <div className="flex gap-2.5">
+        <div className="relative">
+          <Thumbnail url={post.mediaUrl} size={56} />
+          {style && (
+            <div className={`absolute top-1 right-1 w-3 h-3 rounded-full ${style.dotColor} border border-white/50`} />
+          )}
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-1.5 mb-0.5">
+            {post.platform === "INSTAGRAM" ? (
+              <Instagram className="w-3 h-3 text-pink-500 shrink-0" />
+            ) : (
+              <TikTokIcon className="w-3 h-3 shrink-0" />
+            )}
+            <span className="text-xs font-medium text-themed truncate">@{post.username}</span>
+            {style && <span className="text-[9px] font-semibold text-themed-dim ml-auto">{style.label}</span>}
+          </div>
+          {post.caption && (
+            <p className="text-[11px] text-themed/60 line-clamp-2 leading-snug mb-1">{truncate(post.caption, 80)}</p>
+          )}
+          <div className="flex items-center gap-2 text-[10px] text-themed/40">
+            {post.viewCount > 0 && (
+              <span className="flex items-center gap-0.5">
+                <Eye className="w-2.5 h-2.5" /> {fmtCount(post.viewCount)}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    </button>
+  );
+}

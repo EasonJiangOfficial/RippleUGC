@@ -426,20 +426,7 @@ export async function POST(_req: NextRequest) {
     }
   }
 
-  // Run cross-platform video matching:
-  // 1. Generate thumbnail hashes for any un-hashed videos
-  // 2. Unified match: within 20min AND (caption match OR thumbnail hash match)
-  // 3. Link posts that were scheduled through the platform
-  try {
-    await generateHashes(userId!);
-  } catch (err) {
-    console.error("[Dashboard Refresh] Hash generation failed (will match by caption only):", err);
-  }
-  try {
-    await matchByCaption(userId!);
-  } catch (err) {
-    console.error("[Dashboard Refresh] Unified matching failed:", err);
-  }
+  // Link posts from scheduled posts (these are known same-video pairs)
   try {
     await linkFromScheduledPosts(userId!);
   } catch (err) {

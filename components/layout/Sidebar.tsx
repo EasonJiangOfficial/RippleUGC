@@ -60,6 +60,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
   const { theme, toggle } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const [planData, setPlanData] = useState<PlanData>({ plan: "FREE" });
+  const [planLoaded, setPlanLoaded] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -68,7 +69,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
     const fetchPlan = () => {
       fetch("/api/user/plan")
         .then((res) => (res.ok ? res.json() : null))
-        .then((data) => { if (data?.plan) setPlanData(data); })
+        .then((data) => { if (data?.plan) { setPlanData(data); setPlanLoaded(true); } })
         .catch(() => { });
     };
 
@@ -203,16 +204,16 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
       )}
 
       {/* Trial countdown — active trial (PRO plan but no Stripe subscription) */}
-      {isTrialUser && (
+      {planLoaded && isTrialUser && (
         <div className="mx-4 mb-3 rounded-xl bg-blue-500/10 border border-blue-500/20 p-3">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
               {trialDaysLeft} day{trialDaysLeft !== 1 ? "s" : ""} left in free trial
             </span>
           </div>
-          <div className="h-1.5 rounded-full bg-blue-500/10 overflow-hidden">
+          <div className="h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-blue-500 to-blue-400 transition-all duration-300"
+              className="h-full rounded-full bg-blue-500"
               style={{ width: `${trialProgress * 100}%` }}
             />
           </div>
@@ -227,7 +228,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
       )}
 
       {/* Trial expired — not subscribed */}
-      {userPlan === "FREE" && trialExpired && (
+      {planLoaded && userPlan === "FREE" && trialExpired && (
         <div className="mx-4 mb-3 rounded-xl bg-red-500/10 border border-red-500/20 p-3">
           <div className="flex items-center gap-1.5 mb-2">
             <AlertTriangle className="h-3.5 w-3.5 text-red-500" />
@@ -249,7 +250,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
       )}
 
       {/* Pro expiry countdown */}
-      {isExpiring && (
+      {planLoaded && isExpiring && (
         <div className="mx-4 mb-3 rounded-xl bg-blue-600/10 border border-blue-600/20 p-3">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-blue-600 dark:text-blue-400">

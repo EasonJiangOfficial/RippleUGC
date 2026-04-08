@@ -183,6 +183,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       label: true,
       links: {
         select: {
+          id: true,
           platformPost: {
             select: {
               id: true,
@@ -219,29 +220,31 @@ async function handlePlatformPostFallback(id: string, userId: string) {
   });
 
   if (unified && unified.links.length > 0) {
-    const posts = unified.links.map((l) => l.platformPost);
-    const firstPost = posts[0];
+    const firstPost = unified.links[0].platformPost;
     const campaign = firstPost.connectedAccount.campaign;
 
-    const targets = posts.map((p) => ({
-      id: p.id,
-      platformPostId: p.platformPostId,
+    const targets = unified.links.map((l) => ({
+      id: l.platformPost.id,
+      platformPostId: l.platformPost.platformPostId,
       status: "PUBLISHED",
-      publishedAt: p.postedAt.toISOString(),
-      viewCount: p.viewCount,
+      publishedAt: l.platformPost.postedAt.toISOString(),
+      viewCount: l.platformPost.viewCount,
+      linkId: l.id,
+      unifiedVideoId: unified.id,
       connectedAccount: {
-        platform: p.connectedAccount.platform,
-        username: p.connectedAccount.username,
+        platform: l.platformPost.connectedAccount.platform,
+        username: l.platformPost.connectedAccount.username,
       },
       metrics: {
-        viewCount: p.viewCount,
-        likeCount: p.likeCount,
-        commentCount: p.commentCount,
-        mediaUrl: p.mediaUrl,
+        viewCount: l.platformPost.viewCount,
+        likeCount: l.platformPost.likeCount,
+        commentCount: l.platformPost.commentCount,
+        mediaUrl: l.platformPost.mediaUrl,
       },
     }));
 
-    const totalViews = posts.reduce((s, p) => s + p.viewCount, 0);
+    const posts = unified.links.map((l) => l.platformPost);
+    const totalViews = Math.max(...posts.map((p) => p.viewCount));
     const revenue = campaign
       ? calcRevenue(totalViews, campaign.paymentPerVideo, campaign.viewBonuses as ViewBonus[] | null, campaign.viewBonusMode)
       : null;

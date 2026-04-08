@@ -1,0 +1,103 @@
+/**
+ * Worker heartbeat system — workers write status to Redis,
+ * the admin panel reads it to show service health.
+ *
+ * Each service writes a JSON blob under a Redis hash key.
+ * The hash expires after 48h so stale data auto-cleans if
+ * the worker is down for an extended period.
+ */
+import IORedis from "ioredis";
+
+const HEARTBEAT_KEY = "worker:heartbeats";
+const HEARTBEAT_TTL_SECONDS = 48 * 60 * 60; // 48 hours
+
+// Services that report heartbeats
+export type ServiceName =
+  | "posting-bot"
+  | "engagement-bot"
+  | "google-drive-watcher"
+  | "inspiration-scraper"
+  | "auto-refresh-views"
+  | "token-refresh";
+
+export interface ServiceHeartbeat {
+  service: ServiceName;
+  status: "ok" | "error" | "running";
+  lastRunAt: string;          // ISO timestamp
+  lastDurationMs?: number;
+  message?: string;           // e.g. "Synced 42 posts" or error details
+  nextRunAt?: string;         // ISO timestamp (estimated)
+}
+
+export interface AllHeartbeats {
+  services: Record<string, ServiceHeartbeat & { stale: boolean }>;
+  workerStartedAt: string | null;
+}
+
+// Expected max intervals per service (ms) — if lastRunAt is older, mark stale
+const STALE_THRESHOLDS: Record<ServiceName, number> = {
+  "posting-bot":           6 * 60 * 60 * 1000,  // 6 hours (might not have jobs)
+  "engagement-bot":        6 * 60 * 60 * 1000,
+  "google-drive-watcher":  10 * 60 * 1000,       // 10 min (polls every 2 min)
+  "inspiration-scraper":   25 * 60 * 60 * 1000,  // 25 hours (runs daily)
+  "auto-refresh-views":    25 * 60 * 60 * 1000,  // 25 hours (runs daily)
+  "token-refresh":         25 * 60 * 60 * 1000,  // 25 hours (runs daily)
+};
+
+let redisClient: IORedis | null = null;
+
+function getRedis(): IORedis {
+  if (!redisClient) {
+    const url = process.env.REDIS_URL || "redis://localhost:6379";
+    const parsed = new URL(url);
+    redisClient = new IORedis({
+      host: parsed.hostname,
+      port: Number(parsed.port) || 6379,
+      password: parsed.password || undefined,
+      tls: parsed.protocol === "rediss:" ? {} : undefined,
+      maxRetriesPerRequest: 3,
+      lazyConnect: true,
+    });
+  }
+  return redisClient;
+}
+
+/** Write a heartbeat for a service (called by the worker). */
+export async function writeHeartbeat(hb: ServiceHeartbeat): Promise<void> {
+  const redis = getRedis();
+  await redis.hset(HEARTBEAT_KEY, hb.service, JSON.stringify(hb));
+  // Refresh TTL on every write so the hash stays alive while the worker is running
+  await redis.expire(HEARTBEAT_KEY, HEARTBEAT_TTL_SECONDS);
+}
+
+/** Record when the worker process started. */
+export async function writeWorkerStarted(): Promise<void> {
+  const redis = getRedis();
+  await redis.hset(HEARTBEAT_KEY, "__workerStartedAt", new Date().toISOString());
+  await redis.expire(HEARTBEAT_KEY, HEARTBEAT_TTL_SECONDS);
+}
+
+/** Read all heartbeats (called by the admin API). */
+export async function readAllHeartbeats(): Promise<AllHeartbeats> {
+  const redis = getRedis();
+  const all = await redis.hgetall(HEARTBEAT_KEY);
+
+  const workerStartedAt = all.__workerStartedAt ?? null;
+  delete all.__workerStartedAt;
+
+  const now = Date.now();
+  const services: Record<string, ServiceHeartbeat & { stale: boolean }> = {};
+
+  for (const [key, value] of Object.entries(all)) {
+    try {
+      const parsed: ServiceHeartbeat = JSON.parse(value);
+      const age = now - new Date(parsed.lastRunAt).getTime();
+      const threshold = STALE_THRESHOLDS[parsed.service] ?? 25 * 60 * 60 * 1000;
+      services[key] = { ...parsed, stale: age > threshold };
+    } catch {
+      // Skip corrupted entries
+    }
+  }
+
+  return { services, workerStartedAt };
+}

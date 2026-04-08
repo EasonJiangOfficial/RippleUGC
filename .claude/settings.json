@@ -1,0 +1,14 @@
+// /Users/easonjiang/Desktop/Eason/Dev Projects/Kalshi Trading bot/.claude/settings.json
+{
+  "disabledMcpServers": [
+    "magic",
+    "stitch",
+    "clickhouse",
+    "cloudflare-docs",
+    "cloudflare-workers-builds",
+    "cloudflare-workers-bindings",
+    "cloudflare-observability",
+    "fal-ai",
+    "browserbase"
+  ]
+}

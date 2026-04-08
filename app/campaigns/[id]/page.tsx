@@ -12,6 +12,7 @@ import { PostCard } from "@/components/posts/PostCard";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { MessagingIntegrations } from "@/components/campaigns/MessagingIntegrations";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
+import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
 
 import { useToast } from "@/lib/toast-context";
 import { openOAuthPopup } from "@/lib/oauth-popup";
@@ -326,6 +327,9 @@ export default function CampaignDetailPage() {
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [rescheduling, setRescheduling] = useState(false);
 
+
+  // Manual match panel
+  const [matchPanelOpen, setMatchPanelOpen] = useState(false);
 
   // View refresh
   const [refreshingViews, setRefreshingViews] = useState(false);
@@ -1460,6 +1464,13 @@ export default function CampaignDetailPage() {
           <h2 className="text-xl font-bold text-themed flex-1 text-left">Posted Videos</h2>
           <span className="text-xs text-themed-dim">{campaignVideos.length} video{campaignVideos.length !== 1 ? "s" : ""}</span>
         </button>
+        <button
+          onClick={(e) => { e.stopPropagation(); setMatchPanelOpen(true); }}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-white/10 text-themed-dim hover:text-themed hover:border-white/20 transition-colors mb-5"
+        >
+          <Link2 className="w-3.5 h-3.5" />
+          Match Videos
+        </button>
 
         <AnimatePresence initial={false}>
           {videosOpen && (
@@ -1669,6 +1680,15 @@ export default function CampaignDetailPage() {
           onSuccess={() => fetchCampaign()}
         />
       )}
+
+      <ManualMatchPanel
+        open={matchPanelOpen}
+        onClose={() => setMatchPanelOpen(false)}
+        onMatched={() => {
+          setMatchPanelOpen(false);
+          fetchCampaign();
+        }}
+      />
 
     </div>
   );

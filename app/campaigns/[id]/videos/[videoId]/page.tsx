@@ -9,6 +9,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { motion } from "framer-motion";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
+import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import {
   ArrowLeft,
   Eye,
@@ -37,6 +38,8 @@ interface VideoPost {
   readonly commentCount: number;
   readonly postedAt: string;
   readonly username: string;
+  readonly linkId?: string;
+  readonly unifiedVideoId?: string;
 }
 
 interface VideoDetail {
@@ -294,6 +297,17 @@ export default function PostedVideoDetailPage() {
                     >
                       <ExternalLink className="w-4 h-4" />
                     </a>
+                  )}
+
+                  {/* Unlink from matched pair */}
+                  {video.type === "unified" && video.posts.length >= 2 && post.linkId && post.unifiedVideoId && (
+                    <UnlinkButton
+                      unifiedVideoId={post.unifiedVideoId}
+                      linkId={post.linkId}
+                      onUnlinked={() => {
+                        router.push(`/campaigns/${campaignId}`);
+                      }}
+                    />
                   )}
 
                   {/* Posted time */}

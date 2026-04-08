@@ -76,6 +76,8 @@ export interface SiteSettingsData {
   inspirationAutoRefresh: boolean;
   inspirationRefreshHour: number;
   inspirationMaxScrapePerRun: number;
+  autoRefreshEnabled: boolean;
+  autoRefreshHour: number;
 }
 
 export interface InspirationStats {

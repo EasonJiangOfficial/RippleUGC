@@ -88,23 +88,5 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ items, total, page, limit });
 }
 
-export async function POST() {
-  const { userId, error } = await requireSession();
-  if (error) return error;
-
-  // Rate limit: 1 match job per user at a time
-  const activeJobs = await matchQueue.getJobs(["active", "waiting"]);
-  const hasActive = activeJobs.some(
-    (j) => j.data?.userId === userId
-  );
-  if (hasActive) {
-    return NextResponse.json(
-      { error: "A matching job is already running" },
-      { status: 429 }
-    );
-  }
-
-  const job = await matchQueue.add("match", { userId: userId! });
-
-  return NextResponse.json({ jobId: job.id, status: "queued" });
-}
+// POST removed — auto-matching now only runs on first OAuth connect.
+// Use POST /api/unified-videos/create for manual matching.

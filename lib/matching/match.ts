@@ -35,6 +35,7 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         select: {
           id: true,
           connectedAccountId: true,
+          connectedAccount: { select: { platform: true } },
           unifiedVideoLink: {
             select: {
               id: true,
@@ -75,6 +76,14 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         continue;
       }
 
+      // Skip same platform — groups must be 1 IG + 1 TT
+      if (
+        a.platformPost.connectedAccount.platform ===
+        b.platformPost.connectedAccount.platform
+      ) {
+        continue;
+      }
+
       // Check if this pair is excluded by user
       if (excludedPairs.has(pairKey(a.platformPostId, b.platformPostId))) {
         continue;
@@ -98,20 +107,17 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         continue;
       }
 
-      // Both in different groups → merge
+      // Both in different groups → skip (merging would create 3+ links)
       if (linkA && linkB) {
-        await mergeGroups(linkA.unifiedVideoId, linkB.unifiedVideoId);
-        // Update in-memory reference so subsequent iterations see the merge
-        b.platformPost.unifiedVideoLink = {
-          ...linkB,
-          unifiedVideoId: linkA.unifiedVideoId,
-        };
-        groupsMerged++;
         continue;
       }
 
-      // One in a group, other not → add to existing group
+      // One in a group, other not → add to existing group (only if group has < 2 links)
       if (linkA && !linkB) {
+        const existingCount = await prisma.unifiedVideoLink.count({
+          where: { unifiedVideoId: linkA.unifiedVideoId },
+        });
+        if (existingCount >= 2) continue; // group already full (max 2)
         await addToGroup(linkA.unifiedVideoId, b.platformPostId);
         b.platformPost.unifiedVideoLink = {
           id: "",
@@ -123,6 +129,10 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
       }
 
       if (!linkA && linkB) {
+        const existingCount = await prisma.unifiedVideoLink.count({
+          where: { unifiedVideoId: linkB.unifiedVideoId },
+        });
+        if (existingCount >= 2) continue; // group already full (max 2)
         await addToGroup(linkB.unifiedVideoId, a.platformPostId);
         a.platformPost.unifiedVideoLink = {
           id: "",

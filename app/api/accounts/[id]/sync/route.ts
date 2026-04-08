@@ -40,11 +40,6 @@ export async function POST(
       return NextResponse.json({ error: "Unsupported platform" }, { status: 400 });
     }
 
-    // Enqueue a match job to detect cross-platform duplicates
-    await matchQueue.add("match-after-sync", { userId: userId! }).catch((e) =>
-      console.error("[Sync API] Failed to enqueue match job:", e)
-    );
-
     return NextResponse.json(result);
   } catch (err: unknown) {
     console.error(`[Sync API] Error syncing account ${id}:`, err);

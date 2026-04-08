@@ -19,6 +19,9 @@ const patchSchema = z.object({
   inspirationAutoRefresh: z.boolean().optional(),
   inspirationRefreshHour: z.number().int().min(0).max(23).optional(),
   inspirationMaxScrapePerRun: z.number().int().min(1).max(500).optional(),
+  // Auto view-refresh settings
+  autoRefreshEnabled: z.boolean().optional(),
+  autoRefreshHour: z.number().int().min(0).max(23).optional(),
 });
 
 // ─── GET ─────────────────────────────────────────────────────────────────────

@@ -30,7 +30,8 @@ interface CookieResponse {
 }
 
 /**
- * Check if the Cookie Bridge extension is installed and reachable.
+ * Synchronous pre-check — only verifies the browser supports the API.
+ * Use `checkExtensionReachable()` for a real ping.
  */
 export function isExtensionAvailable(): boolean {
   return (
@@ -38,6 +39,37 @@ export function isExtensionAvailable(): boolean {
     !!chrome.runtime &&
     !!EXTENSION_ID
   );
+}
+
+/**
+ * Actually ping the extension to confirm it's installed and responding.
+ * Returns true if the extension replies within 2 seconds.
+ */
+export function checkExtensionReachable(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (!isExtensionAvailable()) {
+      resolve(false);
+      return;
+    }
+    const timeout = setTimeout(() => resolve(false), 2000);
+    try {
+      chrome.runtime.sendMessage(
+        EXTENSION_ID,
+        { action: "ping" },
+        (response: any) => {
+          clearTimeout(timeout);
+          if (chrome.runtime.lastError || !response) {
+            resolve(false);
+            return;
+          }
+          resolve(true);
+        }
+      );
+    } catch {
+      clearTimeout(timeout);
+      resolve(false);
+    }
+  });
 }
 
 /**

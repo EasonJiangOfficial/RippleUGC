@@ -11,6 +11,12 @@
 const ALLOWED_DOMAINS = ["instagram.com", "tiktok.com"];
 
 chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
+  // Ping check — used by the app to detect if extension is installed
+  if (message.action === "ping") {
+    sendResponse({ pong: true });
+    return true;
+  }
+
   const domain = message.domain;
   if (!domain || !ALLOWED_DOMAINS.some((d) => domain.includes(d))) {
     sendResponse({ error: "Invalid domain" });

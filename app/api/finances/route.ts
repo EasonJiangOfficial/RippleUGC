@@ -202,7 +202,7 @@ export async function GET(req: NextRequest) {
 
   // Process unified groups (cross-platform matched videos)
   for (const [uvId, posts] of groupedByUnified) {
-    const totalViews = posts.reduce((s, p) => s + p.viewCount, 0);
+    const totalViews = Math.max(...posts.map((p) => p.viewCount));
     const firstPost = posts[0];
     const campaign = accountToCampaign.get(firstPost.connectedAccountId);
     if (!campaign) continue;
