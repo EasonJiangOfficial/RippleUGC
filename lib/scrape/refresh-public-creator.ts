@@ -10,7 +10,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
-import { scrapeInstagramInspiration, scrapeInstagramViaRapidApi, scrapeInstagramViaWebApi } from "./instagram-inspiration";
+import { scrapeInstagramInspiration, scrapeInstagramViaRapidApi, scrapeInstagramViaWebApi, scrapeInstagramViaApify } from "./instagram-inspiration";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
 
 interface RefreshResult {
@@ -43,21 +43,36 @@ export async function refreshPublicCreator(
     let scrapedVideos;
 
     if (creator.platform === "INSTAGRAM") {
-      // Priority: 1) Free web API  2) RapidAPI (paid fallback)  3) Graph API
+      // Priority: 1) Apify  2) Free web API  3) RapidAPI  4) Graph API
       const errors: string[] = [];
 
-      // 1) Free web API (with retry on 429)
-      try {
-        scrapedVideos = await scrapeInstagramViaWebApi(creator.username);
-      } catch (webErr: unknown) {
-        const webMsg = webErr instanceof Error ? webErr.message : String(webErr);
-        errors.push(`Web API: ${webMsg}`);
-        console.warn(
-          `[PublicCreator Refresh] Web API failed for @${creator.username}: ${webMsg}, trying RapidAPI`
-        );
+      // 1) Apify (most reliable — handles proxies and anti-bot internally)
+      if (process.env.APIFY_TOKEN) {
+        try {
+          scrapedVideos = await scrapeInstagramViaApify(creator.username);
+        } catch (apifyErr: unknown) {
+          const apifyMsg = apifyErr instanceof Error ? apifyErr.message : String(apifyErr);
+          errors.push(`Apify: ${apifyMsg}`);
+          console.warn(
+            `[PublicCreator Refresh] Apify failed for @${creator.username}: ${apifyMsg}, trying web API`
+          );
+        }
       }
 
-      // 2) RapidAPI (paid fallback)
+      // 2) Free web API (with retry on 429)
+      if (!scrapedVideos) {
+        try {
+          scrapedVideos = await scrapeInstagramViaWebApi(creator.username);
+        } catch (webErr: unknown) {
+          const webMsg = webErr instanceof Error ? webErr.message : String(webErr);
+          errors.push(`Web API: ${webMsg}`);
+          console.warn(
+            `[PublicCreator Refresh] Web API failed for @${creator.username}: ${webMsg}, trying RapidAPI`
+          );
+        }
+      }
+
+      // 3) RapidAPI (paid fallback)
       if (!scrapedVideos) {
         try {
           scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
@@ -70,7 +85,7 @@ export async function refreshPublicCreator(
         }
       }
 
-      // 3) Graph API (only works for business/creator target accounts)
+      // 4) Graph API (only works for business/creator target accounts)
       if (!scrapedVideos) {
         const auth = igAuth ?? (await findIgAuth());
         if (auth) {
