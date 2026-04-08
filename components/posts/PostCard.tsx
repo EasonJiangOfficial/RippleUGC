@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/Badge";
 import { VideoLinks } from "@/components/ui/VideoLinks";
@@ -31,19 +30,9 @@ function fmtViews(n: number) {
   return n.toLocaleString();
 }
 
-/** Renders video thumbnail — uses #t=0.1 URL fragment for native first-frame seek */
+/** Renders video thumbnail — simple video element, no JS seek tricks */
 function VideoThumbnail({ preloadedUrl }: { videoId: string; preloadedUrl?: string }) {
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  // Timeout: if video doesn't load in 8 seconds, show fallback
-  useEffect(() => {
-    if (loaded || failed || !preloadedUrl) return;
-    const timer = setTimeout(() => setFailed(true), 8000);
-    return () => clearTimeout(timer);
-  }, [loaded, failed, preloadedUrl]);
-
-  if (!preloadedUrl || failed) {
+  if (!preloadedUrl) {
     return (
       <div className="w-full h-full flex items-center justify-center surface-secondary">
         <VideoIcon className="w-5 h-5 text-blue-500/50" />
@@ -51,27 +40,16 @@ function VideoThumbnail({ preloadedUrl }: { videoId: string; preloadedUrl?: stri
     );
   }
 
-  // #t=0.1 tells the browser to seek to 0.1s natively — no JS seek needed
-  const thumbUrl = `${preloadedUrl}#t=0.1`;
-
+  // #t=0.1 tells the browser to display frame at 0.1s
+  // No crossOrigin, no JS event handlers — let the browser handle it natively
   return (
-    <>
-      <video
-        src={thumbUrl}
-        className={`w-full h-full object-cover ${loaded ? "" : "hidden"}`}
-        crossOrigin="anonymous"
-        muted
-        playsInline
-        preload="metadata"
-        onLoadedData={() => setLoaded(true)}
-        onError={() => setFailed(true)}
-      />
-      {!loaded && (
-        <div className="w-full h-full flex items-center justify-center surface-secondary">
-          <div className="w-4 h-4 rounded-full border-2 border-blue-500/30 border-t-blue-500 animate-spin" />
-        </div>
-      )}
-    </>
+    <video
+      src={`${preloadedUrl}#t=0.1`}
+      className="w-full h-full object-cover"
+      muted
+      playsInline
+      preload="metadata"
+    />
   );
 }
 
