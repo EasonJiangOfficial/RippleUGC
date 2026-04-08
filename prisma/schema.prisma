@@ -259,6 +259,11 @@ model ScheduledPost {
   logs                PostLog[]
   engagementSessions  EngagementSession[]
   approvalRecords     ApprovalRecord[]
+
+  @@index([userId])
+  @@index([campaignId])
+  @@index([scheduledAt])
+  @@index([status])
 }
 
 model PostTarget {
@@ -292,6 +297,8 @@ model PostLog {
   createdAt       DateTime @default(now())
 
   scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+
+  @@index([scheduledPostId])
 }
 
 // ─── Engagement Bot ─────────────────────────────────────────────────────────
@@ -350,7 +357,7 @@ model SiteSettings {
   id                  String   @id @default("default")
   prePostScrollMin    Int      @default(5)
   postPostScrollMin   Int      @default(5)
-  maxFreeRefreshes    Int      @default(3)
+  maxFreeRefreshes    Int      @default(1)
   maxProRefreshes     Int      @default(10)
   viewFreezeDays      Int      @default(30)
   maintenanceMode     Boolean  @default(false)

@@ -15,7 +15,7 @@ import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/stora
 import { publishToInstagram } from "@/lib/posting/instagram";
 import { publishToTikTok } from "@/lib/posting/tiktok";
 import { decrypt, encrypt } from "@/lib/encrypt";
-import { refreshExpiringTokens } from "@/lib/token-refresh";
+import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
 import { sendFailureEmail, sendTokenExpiryEmail, sendTrialExpiryEmail } from "@/lib/notifications";
 import type { PublishJobData, EngagementJobData, MatchJobData } from "@/lib/queue";
 import { postQueue, driveWatchQueue } from "@/lib/queue";
@@ -199,9 +199,27 @@ const worker = new Worker<PublishJobData>(
     });
     publishPostEvent(scheduledPostId, { status: "PUBLISHING" });
 
-    // 2. Get the public S3 URL for publishing.
+    // 2. Verify video still exists before publishing
+    const videoCheck = await prisma.video.findUnique({
+      where: { id: post.videoId },
+      select: { storagePath: true },
+    });
+    if (!videoCheck) {
+      await log("ERROR", "Video file not found — it may have been deleted. Aborting publish.");
+      await prisma.scheduledPost.update({
+        where: { id: scheduledPostId },
+        data: { status: "FAILED" },
+      });
+      publishPostEvent(scheduledPostId, { status: "FAILED" });
+      if (post.user.email) {
+        await sendFailureEmail(post.user.email, scheduledPostId).catch(() => {});
+      }
+      return;
+    }
+
+    // Get the public S3 URL for publishing.
     // S3 URLs are directly accessible by Meta/TikTok bots — no re-upload needed.
-    const videoUrl = getPublicUrl(post.video.storagePath);
+    const videoUrl = getPublicUrl(videoCheck.storagePath);
     await log("INFO", `Video URL ready: ${videoUrl.substring(0, 150)}`);
 
     // Build final caption = description + hashtags (if any)
@@ -228,7 +246,32 @@ const worker = new Worker<PublishJobData>(
         continue;
       }
 
-      const decryptedToken = decrypt(account.accessToken);
+      // Auto-refresh expired tokens before publishing
+      let currentToken = account.accessToken;
+      if (account.tokenExpiresAt && new Date(account.tokenExpiresAt) < new Date()) {
+        await log("WARN", `Token expired for @${account.username} — attempting refresh...`);
+        try {
+          await refreshAccountToken(account);
+          // Re-fetch the updated token
+          const refreshed = await prisma.connectedAccount.findUnique({
+            where: { id: account.id },
+            select: { accessToken: true },
+          });
+          if (refreshed) currentToken = refreshed.accessToken;
+          await log("INFO", `Token refreshed for @${account.username}`);
+        } catch (refreshErr) {
+          const msg = refreshErr instanceof Error ? refreshErr.message : "Unknown error";
+          await log("ERROR", `Token refresh failed for @${account.username}: ${msg} — reconnect your account`);
+          anyFailed = true;
+          await prisma.postTarget.update({
+            where: { id: target.id },
+            data: { status: "FAILED" },
+          });
+          continue;
+        }
+      }
+
+      const decryptedToken = decrypt(currentToken);
       const label = `${account.platform} @${account.username}`;
 
       await log("INFO", `[${i + 1}/${post.targets.length}] Publishing to ${label}...`);
@@ -1237,6 +1280,22 @@ cron.schedule("0 * * * *", async () => {
     autoRefreshRunning = false;
   }
 });
+
+// ─── Stale session cleanup on startup ───────────────────────────────────────
+// Mark any engagement sessions stuck in RUNNING/PENDING as FAILED on restart
+(async () => {
+  try {
+    const stale = await prisma.engagementSession.updateMany({
+      where: { status: { in: ["RUNNING", "PENDING"] } },
+      data: { status: "FAILED", error: "Worker restarted — session was stale" },
+    });
+    if (stale.count > 0) {
+      console.log(`[worker] Cleaned up ${stale.count} stale engagement session(s)`);
+    }
+  } catch (err) {
+    console.error("[worker] Failed to clean up stale sessions:", err);
+  }
+})();
 
 writeWorkerStarted().catch(() => {});
 console.log("[worker] Started. Waiting for jobs...");

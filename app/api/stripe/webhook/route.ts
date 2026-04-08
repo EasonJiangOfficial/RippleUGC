@@ -112,6 +112,23 @@ export async function POST(req: NextRequest) {
         await deactivatePro(subscription.customer as string);
         break;
       }
+
+      case "invoice.payment_failed": {
+        const invoice = event.data.object as Stripe.Invoice;
+        if (!invoice.customer) break;
+        const user = await prisma.user.findFirst({
+          where: { stripeCustomerId: invoice.customer as string },
+          select: { email: true },
+        });
+        if (user?.email) {
+          const { sendPaymentFailedEmail } = await import("@/lib/notifications");
+          await sendPaymentFailedEmail(user.email).catch((e) =>
+            console.error("[stripe/webhook] Failed to send payment failed email:", e)
+          );
+        }
+        console.log(`[stripe/webhook] Payment failed for customer ${invoice.customer}`);
+        break;
+      }
     }
   } catch (err) {
     console.error(`[stripe/webhook] Error handling ${event.type}:`, err);

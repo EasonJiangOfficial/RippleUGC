@@ -14,6 +14,7 @@ export async function GET(_req: NextRequest) {
   const videos = await prisma.video.findMany({
     where: { userId: userId! },
     orderBy: { createdAt: "desc" },
+    take: 500,
     select: {
       id: true,
       filename: true,
@@ -40,10 +41,14 @@ export async function DELETE(req: NextRequest) {
 
   const video = await prisma.video.findFirst({
     where: { id, userId: userId! },
+    select: { id: true, storagePath: true, thumbnailPath: true },
   });
   if (!video) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   await deleteStorageObject(video.storagePath);
+  if (video.thumbnailPath) {
+    await deleteStorageObject(video.thumbnailPath).catch(() => {});
+  }
   await prisma.video.delete({ where: { id } });
 
   return NextResponse.json({ success: true });

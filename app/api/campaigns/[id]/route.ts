@@ -165,6 +165,20 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  // Guard: prevent deletion if posts are actively being published
+  const activePosts = await prisma.scheduledPost.count({
+    where: {
+      campaignId: id,
+      status: { in: ["SCHEDULED", "PUBLISHING", "PENDING_APPROVAL"] },
+    },
+  });
+  if (activePosts > 0) {
+    return NextResponse.json(
+      { error: `Cannot delete campaign with ${activePosts} active post(s). Cancel or wait for them to finish first.` },
+      { status: 409 }
+    );
+  }
+
   // Accounts become unassigned (campaignId → null) via schema's onDelete: SetNull
   await prisma.campaign.delete({ where: { id } });
   return NextResponse.json({ success: true });

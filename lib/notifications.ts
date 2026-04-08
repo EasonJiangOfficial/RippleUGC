@@ -149,3 +149,18 @@ export async function sendFailureEmail(
     `,
   });
 }
+
+export async function sendPaymentFailedEmail(to: string): Promise<void> {
+  const settingsUrl = `${process.env.NEXTAUTH_URL}/settings`;
+
+  await getResend().emails.send({
+    from: fromAddress,
+    to,
+    subject: "⚠️ Your payment failed — update your billing info",
+    html: `
+      <p>We were unable to process your latest payment for RippleUGC Pro.</p>
+      <p>Please <a href="${settingsUrl}">update your billing information</a> to keep your Pro features active.</p>
+      <p>If you need help, reply to this email.</p>
+    `,
+  });
+}

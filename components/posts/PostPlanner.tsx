@@ -5,7 +5,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { motion } from "framer-motion";
-import { Plus, CalendarDays, Folders, Info, ClipboardList, CalendarCheck } from "lucide-react";
+import { Plus, CalendarDays, Folders, Info, ClipboardList, CalendarCheck, FileEdit, Trash2 } from "lucide-react";
 import dayjs from "dayjs";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -43,6 +43,8 @@ interface PostPlannerProps {
   onBlockClick: (campaignId: string, date: string, postId?: string, slotIndex?: number) => void;
   /** Increment to trigger a data refresh */
   refreshKey?: number;
+  /** Increment to trigger a draft re-scan (e.g. after slideout closes) */
+  draftScanKey?: number;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -77,9 +79,60 @@ interface Slot {
   label?: string; // e.g. "Video 1"
 }
 
+// ─── Draft type (from localStorage) ─────────────────────────────────────────
+
+interface DraftCard {
+  draftKey: string;
+  initialCampaignId: string; // the campaignId in the key (may be "")
+  selectedCampaignId: string; // the campaign the user actually picked
+  date: string;
+  slotIndex: number;
+  description: string;
+}
+
+function scanDraftsForDays(daysList: string[], campaignMap: Map<string, Campaign>): Map<string, DraftCard[]> {
+  const result = new Map<string, DraftCard[]>();
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith("planner-draft:")) continue;
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const data = JSON.parse(raw);
+
+      // Parse key: planner-draft:{campaignId}:{YYYY-MM-DD}:{slotIndex}
+      // campaignId may be empty, so split from the end
+      const withoutPrefix = key.slice("planner-draft:".length);
+      const lastColon = withoutPrefix.lastIndexOf(":");
+      const slotIndex = parseInt(withoutPrefix.slice(lastColon + 1), 10);
+      const rest = withoutPrefix.slice(0, lastColon);
+      const dateColon = rest.lastIndexOf(":");
+      const date = rest.slice(dateColon + 1);
+      const initialCampaignId = rest.slice(0, dateColon);
+
+      if (!daysList.includes(date)) continue;
+
+      const draft: DraftCard = {
+        draftKey: key,
+        initialCampaignId,
+        selectedCampaignId: data.selectedCampaignId ?? initialCampaignId,
+        date,
+        slotIndex,
+        description: data.description ?? "",
+      };
+
+      const arr = result.get(date) ?? [];
+      result.set(date, [...arr, draft]);
+    }
+  } catch {
+    // localStorage access can fail in some environments
+  }
+  return result;
+}
+
 // ─── Component ──────────────────────────────────────────────────────────────
 
-export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
+export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlannerProps) {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -121,6 +174,15 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
     }
   }, [refreshKey, fetchData]);
 
+  // ─── Draft cards from localStorage ──────────────────────────────────────────
+
+  const [draftsByDay, setDraftsByDay] = useState<Map<string, DraftCard[]>>(new Map());
+
+  // Scan localStorage for drafts whenever data refreshes or view changes
+  const scanDrafts = useCallback((daysList: string[], cMap: Map<string, Campaign>) => {
+    setDraftsByDay(scanDraftsForDays(daysList, cMap));
+  }, []);
+
   // Generate days based on view mode
   const days = useMemo(() => {
     const count = viewMode === "day" ? 1 : 7;
@@ -143,6 +205,11 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
     for (const c of campaigns) map.set(c.id, c);
     return map;
   }, [campaigns]);
+
+  // Scan drafts when days, data, or draftScanKey change
+  useEffect(() => {
+    scanDrafts(days, campaignMap);
+  }, [days, campaignMap, scanDrafts, refreshKey, draftScanKey, posts]);
 
   // Build flat slots per day across all campaigns
   const getSlotsForDay = useCallback(
@@ -231,6 +298,45 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
       return slots;
     },
     [posts, activeCampaigns, campaignMap, plannerMode]
+  );
+
+  // ─── Draft helpers ──────────────────────────────────────────────────────────
+
+  /** Get a unique slot index for a new "Add post" draft on a given date */
+  const getNextDraftSlotIndex = useCallback(
+    (date: string): number => {
+      const existing = draftsByDay.get(date) ?? [];
+      const usedIndices = new Set(existing.map((d) => d.slotIndex));
+      let idx = 1000; // start at 1000 to avoid clashing with template slots
+      while (usedIndices.has(idx)) idx++;
+      return idx;
+    },
+    [draftsByDay]
+  );
+
+  /** Remove a draft from localStorage and re-scan */
+  const deleteDraft = useCallback(
+    (draftKey: string, e: React.MouseEvent) => {
+      e.stopPropagation();
+      localStorage.removeItem(draftKey);
+      scanDrafts(days, campaignMap);
+    },
+    [days, campaignMap, scanDrafts]
+  );
+
+  /** Get drafts for a day that don't correspond to an existing post's slot */
+  const getDraftCardsForDay = useCallback(
+    (date: string, slots: Slot[]): DraftCard[] => {
+      const dayDrafts = draftsByDay.get(date) ?? [];
+      return dayDrafts.filter((d) => {
+        // Keep drafts with high slot indices (add-post drafts) or drafts
+        // for template slots that don't yet have an actual post
+        return d.slotIndex >= 1000 || !slots.some(
+          (s) => s.post && s.campaignId === d.initialCampaignId
+        );
+      });
+    },
+    [draftsByDay]
   );
 
   // ─── Loading state ──────────────────────────────────────────────────────────
@@ -461,10 +567,69 @@ export function PostPlanner({ onBlockClick, refreshKey }: PostPlannerProps) {
                 ) : null
               )}
 
+              {/* Draft cards from localStorage */}
+              {getDraftCardsForDay(date, slots).map((draft) => {
+                const draftCampaign = draft.selectedCampaignId
+                  ? campaignMap.get(draft.selectedCampaignId)
+                  : null;
+                const color = draftCampaign?.color ?? "#f59e0b";
+                const name = draftCampaign?.name ?? "No campaign";
+
+                return (
+                  <button
+                    key={draft.draftKey}
+                    type="button"
+                    onClick={() =>
+                      onBlockClick(
+                        draft.initialCampaignId,
+                        date,
+                        undefined,
+                        draft.slotIndex
+                      )
+                    }
+                    className="w-full p-3 rounded-xl border-2 border-dashed transition-all text-left group cursor-pointer bg-amber-50/50 dark:bg-amber-900/10 relative"
+                    style={{ borderColor: `${color}60` }}
+                  >
+                    {/* Delete draft button */}
+                    <button
+                      type="button"
+                      onClick={(e) => deleteDraft(draft.draftKey, e)}
+                      className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-red-100 dark:hover:bg-red-900/30 transition-all"
+                    >
+                      <Trash2 className="w-3 h-3 text-red-400" />
+                    </button>
+                    <div className="flex items-center gap-1.5 mb-1.5">
+                      <FileEdit className="w-3 h-3 text-amber-500" />
+                      <span
+                        className="text-[10px] truncate max-w-[60px] font-medium"
+                        style={{ color }}
+                      >
+                        {name}
+                      </span>
+                      <Badge
+                        variant="warning"
+                        className="text-[10px] px-1.5 py-0 ml-auto"
+                      >
+                        Draft
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-themed-muted line-clamp-2 leading-relaxed">
+                      {draft.description
+                        ? draft.description.slice(0, 60) +
+                          (draft.description.length > 60 ? "..." : "")
+                        : "Untitled draft"}
+                    </p>
+                    <p className="text-[10px] text-themed-dim mt-1 opacity-60">
+                      Tap to continue editing
+                    </p>
+                  </button>
+                );
+              })}
+
               {/* Always show one "Add post" button — no campaign pre-assigned */}
               <button
                 type="button"
-                onClick={() => onBlockClick("", date)}
+                onClick={() => onBlockClick("", date, undefined, getNextDraftSlotIndex(date))}
                 className="w-full h-[82px] rounded-xl border-2 border-dashed border-black/15 dark:border-white/15 hover:border-blue-500/50 hover:bg-blue-600/5 transition-all flex flex-col items-center justify-center gap-1 group cursor-pointer"
               >
                 <Plus className="w-5 h-5 text-themed-dim group-hover:text-blue-500 transition-colors" />

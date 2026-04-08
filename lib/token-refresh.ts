@@ -96,6 +96,7 @@ export async function refreshExpiringTokens(): Promise<void> {
   const accounts = await prisma.connectedAccount.findMany({
     where: {
       tokenExpiresAt: { lte: threshold },
+      disconnectedAt: null, // skip disconnected accounts
     },
   });
 

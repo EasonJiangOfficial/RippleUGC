@@ -243,7 +243,9 @@ export function PlannerSlideout({
 
   // ─── Draft persistence ──────────────────────────────────────────────────────
 
-  const draftKey = `planner-draft:${campaignId}:${prefillDate}:${slotIndex}`;
+  // Use initialCampaignId (not derived campaignId) so the key stays stable
+  // even when the user picks a different campaign inside the slideout.
+  const draftKey = `planner-draft:${initialCampaignId}:${prefillDate}:${slotIndex}`;
   const submittedRef = useRef(false);
 
   function getSavedDraft() {

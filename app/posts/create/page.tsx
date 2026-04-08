@@ -178,6 +178,7 @@ export default function CreatePostPage() {
   const [slideoutPostId, setSlideoutPostId] = useState<string | undefined>();
   const [slideoutSlotIndex, setSlideoutSlotIndex] = useState<number>(0);
   const [plannerKey, setPlannerKey] = useState(0);
+  const [draftScanKey, setDraftScanKey] = useState(0);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
 
   // Listen for planner refresh events (e.g., post status changed in slideout)
@@ -563,6 +564,7 @@ export default function CreatePostPage() {
       <div data-tutorial="post-planner">
         <PostPlanner
           refreshKey={plannerKey}
+          draftScanKey={draftScanKey}
           onBlockClick={(campaignId, date, postId, slotIndex) => {
             setSlideoutCampaignId(campaignId);
             setSlideoutDate(date);
@@ -581,7 +583,10 @@ export default function CreatePostPage() {
         return (
           <PlannerSlideout
             open={slideoutOpen}
-            onClose={() => setSlideoutOpen(false)}
+            onClose={() => {
+              setSlideoutOpen(false);
+              setDraftScanKey((k) => k + 1);
+            }}
             campaignId={campaign?.id ?? ""}
             campaignName={campaign?.name ?? ""}
             campaignColor={campaign?.color ?? "#6366f1"}

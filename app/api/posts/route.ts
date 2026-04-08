@@ -237,6 +237,7 @@ export async function GET(req: NextRequest) {
       ...(status ? { status: status as typeof validStatuses[number] } : {}),
     },
     orderBy: { scheduledAt: "asc" },
+    take: 500,
     include: {
       video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },
       targets: {
