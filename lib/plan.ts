@@ -351,13 +351,13 @@ export async function getPlanStatus(userId: string) {
       daysLeft,
       trialEndsAt: user.trialEndsAt,
       postsUsed: user.trialPostsUsed,
-      postsLimit: Infinity,
+      postsLimit: 9999,
       campaignsUsed: user.trialCampaignsUsed,
-      campaignsLimit: isAdmin ? Infinity : (isPro || isTrialing) ? PRO_MAX_CAMPAIGNS : FREE_MAX_CAMPAIGNS,
+      campaignsLimit: isAdmin ? 9999 : (isPro || isTrialing) ? PRO_MAX_CAMPAIGNS : FREE_MAX_CAMPAIGNS,
     },
     uploads: {
       today: uploadsToday,
-      limit: isAdmin ? Infinity : (isPro || isTrialing) ? PRO_DAILY_UPLOAD_LIMIT : FREE_DAILY_UPLOAD_LIMIT,
+      limit: isAdmin ? 9999 : (isPro || isTrialing) ? PRO_DAILY_UPLOAD_LIMIT : FREE_DAILY_UPLOAD_LIMIT,
     },
   };
 }
