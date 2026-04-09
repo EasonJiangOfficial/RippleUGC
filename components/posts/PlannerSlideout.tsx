@@ -1431,7 +1431,8 @@ export function PlannerSlideout({
             Personal notes only — not included when posting
           </p>
           <textarea
-            className="w-full min-h-[10rem] glass-input resize-y p-4 text-sm"
+            className="w-full min-h-[6rem] glass-input resize-y p-4 text-sm"
+            style={{ fieldSizing: "content" } as React.CSSProperties}
             placeholder="Your talking points, script notes..."
             value={script}
             onChange={(e) => {
