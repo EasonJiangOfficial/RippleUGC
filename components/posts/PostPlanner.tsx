@@ -174,6 +174,14 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
     }
   }, [refreshKey, fetchData]);
 
+  // Poll for status changes every 15s (catches Slack/Discord approvals when slideout is closed)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      fetchData();
+    }, 15_000);
+    return () => clearInterval(interval);
+  }, [fetchData]);
+
   // ─── Draft cards from localStorage ──────────────────────────────────────────
 
   const [draftsByDay, setDraftsByDay] = useState<Map<string, DraftCard[]>>(new Map());
