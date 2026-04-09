@@ -43,6 +43,8 @@ interface InspirationCardProps {
   cachedTranscript?: string | null;
   /** When provided, shows "Use Transcript" button that passes transcript to parent (e.g. script field) */
   onUseTranscript?: (transcript: string) => void;
+  /** Highlights the card to indicate its transcript was used */
+  usedAsInspiration?: boolean;
 }
 
 export function InspirationCard({
@@ -57,6 +59,7 @@ export function InspirationCard({
   postUrl,
   cachedTranscript,
   onUseTranscript,
+  usedAsInspiration,
 }: InspirationCardProps) {
   const toast = useToast();
   // Use proxy to avoid expired CDN URLs
@@ -130,7 +133,11 @@ export function InspirationCard({
       {/* ── Compact Card ──────────────────────────────────────────── */}
       <div
         onClick={() => setDetailOpen(true)}
-        className="rounded-xl surface-secondary border border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30 transition-colors group cursor-pointer"
+        className={`rounded-xl surface-secondary border transition-colors group cursor-pointer ${
+          usedAsInspiration
+            ? "border-emerald-400 bg-emerald-50/50 dark:bg-emerald-900/10 ring-1 ring-emerald-400/30"
+            : "border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30"
+        }`}
       >
         <div className="flex gap-4 p-4">
           {/* Thumbnail — clicking opens the platform link */}

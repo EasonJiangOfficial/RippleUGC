@@ -49,10 +49,12 @@ interface InspirationSectionProps {
   /** When true, uses single-column layout (for slideout panels) */
   compact?: boolean;
   /** When provided, inspiration cards show "Use Transcript" that passes text to parent */
-  onUseTranscript?: (transcript: string) => void;
+  onUseTranscript?: (transcript: string, videoId: string) => void;
+  /** ID of the video whose transcript is currently used — highlights that card */
+  usedVideoId?: string | null;
 }
 
-export function InspirationSection({ campaignId, compact = false, onUseTranscript }: InspirationSectionProps) {
+export function InspirationSection({ campaignId, compact = false, onUseTranscript, usedVideoId }: InspirationSectionProps) {
   const [expanded, setExpanded] = useState(true);
   const [sources, setSources] = useState<InspirationSourceData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -374,7 +376,8 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                       caption={video.caption}
                       postUrl={video.postUrl}
                       cachedTranscript={video.transcript}
-                      onUseTranscript={onUseTranscript}
+                      onUseTranscript={onUseTranscript ? (t) => onUseTranscript(t, video.id) : undefined}
+                      usedAsInspiration={usedVideoId === video.id}
                     />
                   ))}
                 </div>

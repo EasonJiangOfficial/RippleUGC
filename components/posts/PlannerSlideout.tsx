@@ -301,6 +301,7 @@ export function PlannerSlideout({
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [inspirationVideoId, setInspirationVideoId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1809,7 +1810,15 @@ export function PlannerSlideout({
 
         {/* Inspiration section — Pro only */}
         <div className={`pt-4 ${!isPro ? "pointer-events-none grayscale opacity-50" : ""}`}>
-          <InspirationSection campaignId={campaignId} compact onUseTranscript={(t) => setScript(t)} />
+          <InspirationSection
+            campaignId={campaignId}
+            compact
+            usedVideoId={inspirationVideoId}
+            onUseTranscript={(t, videoId) => {
+              setScript(t);
+              setInspirationVideoId(videoId);
+            }}
+          />
         </div>
       </form>
     );
