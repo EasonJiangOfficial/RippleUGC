@@ -610,9 +610,10 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                     // Template slot with a draft → render as draft card
                     const color = slot.campaignColor;
                     return (
-                      <button
+                      <div
                         key={`prefilled-draft-${slot.campaignId}-${slotIdx}`}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => onBlockClick(slot.campaignId, date, undefined, slotIdx)}
                         className="w-full p-3 rounded-xl border-2 border-dashed transition-all text-left group cursor-pointer bg-amber-50/50 dark:bg-amber-900/10 relative"
                         style={{ borderColor: `${color}60` }}
@@ -642,15 +643,16 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                         <p className="text-[10px] text-themed-dim mt-1 opacity-60">
                           Tap to continue editing
                         </p>
-                      </button>
+                      </div>
                     );
                   }
                   // Template slot without draft → regular template card (with dismiss button)
                   if (isSlotDismissed(slot.campaignId, date, slotIdx)) return null;
                   return (
-                    <button
+                    <div
                       key={`prefilled-${slot.campaignId}-${slotIdx}`}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => onBlockClick(slot.campaignId, date, undefined, slotIdx)}
                       className="w-full p-3 rounded-xl border transition-all text-left group cursor-pointer relative"
                       style={{
@@ -683,7 +685,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                       <p className="text-[10px] text-themed-dim mt-1 opacity-50">
                         Not scheduled
                       </p>
-                    </button>
+                    </div>
                   );
                 })() : null
               )}
@@ -697,9 +699,10 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                 const name = draftCampaign?.name ?? "No campaign";
 
                 return (
-                  <button
+                  <div
                     key={draft.draftKey}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() =>
                       onBlockClick(
                         draft.initialCampaignId,
@@ -743,7 +746,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                     <p className="text-[10px] text-themed-dim mt-1 opacity-60">
                       Tap to continue editing
                     </p>
-                  </button>
+                  </div>
                 );
               })}
 
