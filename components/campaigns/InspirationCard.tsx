@@ -41,6 +41,8 @@ interface InspirationCardProps {
   caption: string | null;
   postUrl: string;
   cachedTranscript?: string | null;
+  /** When provided, shows "Use Transcript" button that passes transcript to parent (e.g. script field) */
+  onUseTranscript?: (transcript: string) => void;
 }
 
 export function InspirationCard({
@@ -54,6 +56,7 @@ export function InspirationCard({
   caption,
   postUrl,
   cachedTranscript,
+  onUseTranscript,
 }: InspirationCardProps) {
   const toast = useToast();
   // Use proxy to avoid expired CDN URLs
@@ -337,22 +340,38 @@ export function InspirationCard({
                       Transcript
                     </h4>
                     {transcript && (
-                      <button
-                        onClick={handleCopy}
-                        className="flex items-center gap-1 text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors"
-                      >
-                        {copied ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            Copied
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            Copy
-                          </>
+                      <div className="flex items-center gap-2">
+                        {onUseTranscript && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onUseTranscript(transcript);
+                              setDetailOpen(false);
+                              toast.success("Transcript added to script field");
+                            }}
+                            className="flex items-center gap-1 text-xs font-medium text-emerald-500 hover:text-emerald-400 transition-colors"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            Use Transcript
+                          </button>
                         )}
-                      </button>
+                        <button
+                          onClick={handleCopy}
+                          className="flex items-center gap-1 text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors"
+                        >
+                          {copied ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              Copy
+                            </>
+                          )}
+                        </button>
+                      </div>
                     )}
                   </div>
 

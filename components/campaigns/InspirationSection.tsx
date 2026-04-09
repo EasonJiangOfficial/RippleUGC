@@ -48,9 +48,11 @@ interface InspirationSectionProps {
   campaignId: string;
   /** When true, uses single-column layout (for slideout panels) */
   compact?: boolean;
+  /** When provided, inspiration cards show "Use Transcript" that passes text to parent */
+  onUseTranscript?: (transcript: string) => void;
 }
 
-export function InspirationSection({ campaignId, compact = false }: InspirationSectionProps) {
+export function InspirationSection({ campaignId, compact = false, onUseTranscript }: InspirationSectionProps) {
   const [expanded, setExpanded] = useState(true);
   const [sources, setSources] = useState<InspirationSourceData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -163,6 +165,7 @@ export function InspirationSection({ campaignId, compact = false }: InspirationS
     <GlassCard className="!p-0 overflow-hidden">
       {/* Header */}
       <button
+        type="button"
         onClick={() => setExpanded(!expanded)}
         className="w-full flex items-center justify-between p-5 hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
       >
@@ -284,6 +287,7 @@ export function InspirationSection({ campaignId, compact = false }: InspirationS
                           </span>
                         )}
                         <button
+                        type="button"
                           onClick={() => handleDeleteSource(source.id)}
                           disabled={deletingSourceId === source.id}
                           className="text-themed/40 hover:text-red-400 disabled:cursor-not-allowed transition-colors"
@@ -318,6 +322,7 @@ export function InspirationSection({ campaignId, compact = false }: InspirationS
                   </select>
                   <div className="flex items-center surface-secondary border border-themed rounded-lg overflow-hidden">
                     <button
+                        type="button"
                       onClick={() => setSortBy("recent")}
                       className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
                         sortBy === "recent"
@@ -328,6 +333,7 @@ export function InspirationSection({ campaignId, compact = false }: InspirationS
                       Most Recent
                     </button>
                     <button
+                        type="button"
                       onClick={() => setSortBy("views")}
                       className={`px-2.5 py-1.5 text-xs font-medium transition-colors ${
                         sortBy === "views"
@@ -368,12 +374,14 @@ export function InspirationSection({ campaignId, compact = false }: InspirationS
                       caption={video.caption}
                       postUrl={video.postUrl}
                       cachedTranscript={video.transcript}
+                      onUseTranscript={onUseTranscript}
                     />
                   ))}
                 </div>
                 {totalPages > 1 && (
                   <div className="flex items-center justify-center gap-1.5 pt-2">
                     <button
+                        type="button"
                       onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                       disabled={safePage <= 1}
                       className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
@@ -382,6 +390,7 @@ export function InspirationSection({ campaignId, compact = false }: InspirationS
                     </button>
                     {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
                       <button
+                        type="button"
                         key={page}
                         onClick={() => setCurrentPage(page)}
                         className={`w-8 h-8 text-xs font-medium rounded-lg transition-colors ${
@@ -394,6 +403,7 @@ export function InspirationSection({ campaignId, compact = false }: InspirationS
                       </button>
                     ))}
                     <button
+                        type="button"
                       onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                       disabled={safePage >= totalPages}
                       className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed disabled:opacity-30 disabled:cursor-not-allowed transition-colors"

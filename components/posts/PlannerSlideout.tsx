@@ -1431,7 +1431,7 @@ export function PlannerSlideout({
             Personal notes only — not included when posting
           </p>
           <textarea
-            className="w-full h-24 glass-input resize-none p-4 text-sm"
+            className="w-full min-h-[10rem] glass-input resize-y p-4 text-sm"
             placeholder="Your talking points, script notes..."
             value={script}
             onChange={(e) => {
@@ -1808,7 +1808,7 @@ export function PlannerSlideout({
 
         {/* Inspiration section — Pro only */}
         <div className={`pt-4 ${!isPro ? "pointer-events-none grayscale opacity-50" : ""}`}>
-          <InspirationSection campaignId={campaignId} compact />
+          <InspirationSection campaignId={campaignId} compact onUseTranscript={(t) => setScript(t)} />
         </div>
       </form>
     );
