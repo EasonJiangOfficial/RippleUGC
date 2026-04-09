@@ -332,17 +332,24 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
     [days, campaignMap, scanDrafts]
   );
 
-  /** Get drafts for a day that don't correspond to an existing post's slot */
+  /** Get standalone draft cards (add-post drafts only, not template-slot drafts) */
   const getDraftCardsForDay = useCallback(
-    (date: string, slots: Slot[]): DraftCard[] => {
+    (date: string): DraftCard[] => {
       const dayDrafts = draftsByDay.get(date) ?? [];
-      return dayDrafts.filter((d) => {
-        // Keep drafts with high slot indices (add-post drafts) or drafts
-        // for template slots that don't yet have an actual post
-        return d.slotIndex >= 1000 || !slots.some(
-          (s) => s.post && s.campaignId === d.initialCampaignId
-        );
-      });
+      // Only show add-post drafts (slotIndex >= 1000) as standalone cards.
+      // Template-slot drafts (slotIndex < 1000) are rendered inline in the template grid.
+      return dayDrafts.filter((d) => d.slotIndex >= 1000);
+    },
+    [draftsByDay]
+  );
+
+  /** Check if a template slot has a draft saved in localStorage */
+  const getTemplateDraft = useCallback(
+    (campaignId: string, date: string, slotIdx: number): DraftCard | null => {
+      const dayDrafts = draftsByDay.get(date) ?? [];
+      return dayDrafts.find(
+        (d) => d.initialCampaignId === campaignId && d.slotIndex === slotIdx
+      ) ?? null;
     },
     [draftsByDay]
   );
@@ -541,42 +548,84 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                       {dayjs(slot.post.scheduledAt).format("h:mm A")}
                     </p>
                   </button>
-                ) : slot.prefilled ? (
-                  /* Pre-filled empty block from dailyVideos target */
-                  <button
-                    key={`prefilled-${slot.campaignId}-${slotIdx}`}
-                    type="button"
-                    onClick={() => onBlockClick(slot.campaignId, date, undefined, slotIdx)}
-                    className="w-full p-3 rounded-xl border transition-all text-left group cursor-pointer"
-                    style={{
-                      backgroundColor: `${slot.campaignColor}10`,
-                      borderColor: `${slot.campaignColor}25`,
-                    }}
-                  >
-                    <div className="flex items-center gap-1.5 mb-1.5">
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: slot.campaignColor, opacity: 0.6 }}
-                      />
-                      <span
-                        className="text-[10px] truncate"
-                        style={{ color: slot.campaignColor, opacity: 0.7 }}
+                ) : slot.prefilled ? (() => {
+                  const templateDraft = getTemplateDraft(slot.campaignId, date, slotIdx);
+                  if (templateDraft) {
+                    // Template slot with a draft → render as draft card
+                    const color = slot.campaignColor;
+                    return (
+                      <button
+                        key={`prefilled-draft-${slot.campaignId}-${slotIdx}`}
+                        type="button"
+                        onClick={() => onBlockClick(slot.campaignId, date, undefined, slotIdx)}
+                        className="w-full p-3 rounded-xl border-2 border-dashed transition-all text-left group cursor-pointer bg-amber-50/50 dark:bg-amber-900/10 relative"
+                        style={{ borderColor: `${color}60` }}
                       >
-                        {slot.campaignName}
-                      </span>
-                    </div>
-                    <p className="text-xs text-themed-muted group-hover:text-blue-500 transition-colors">
-                      {slot.label ?? "Tap to schedule"}
-                    </p>
-                    <p className="text-[10px] text-themed-dim mt-1 opacity-50">
-                      Not scheduled
-                    </p>
-                  </button>
-                ) : null
+                        <button
+                          type="button"
+                          onClick={(e) => deleteDraft(templateDraft.draftKey, e)}
+                          className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-red-100 dark:hover:bg-red-900/30 transition-all"
+                        >
+                          <Trash2 className="w-3 h-3 text-red-400" />
+                        </button>
+                        <div className="flex items-center gap-1.5 mb-1.5">
+                          <FileEdit className="w-3 h-3 text-amber-500" />
+                          <span className="text-[10px] truncate max-w-[60px] font-medium" style={{ color }}>
+                            {slot.campaignName}
+                          </span>
+                          <Badge variant="warning" className="text-[10px] px-1.5 py-0 ml-auto">
+                            Draft
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-themed-muted line-clamp-2 leading-relaxed">
+                          {templateDraft.description
+                            ? templateDraft.description.slice(0, 60) +
+                              (templateDraft.description.length > 60 ? "..." : "")
+                            : slot.label ?? "Untitled draft"}
+                        </p>
+                        <p className="text-[10px] text-themed-dim mt-1 opacity-60">
+                          Tap to continue editing
+                        </p>
+                      </button>
+                    );
+                  }
+                  // Template slot without draft → regular template card
+                  return (
+                    <button
+                      key={`prefilled-${slot.campaignId}-${slotIdx}`}
+                      type="button"
+                      onClick={() => onBlockClick(slot.campaignId, date, undefined, slotIdx)}
+                      className="w-full p-3 rounded-xl border transition-all text-left group cursor-pointer"
+                      style={{
+                        backgroundColor: `${slot.campaignColor}10`,
+                        borderColor: `${slot.campaignColor}25`,
+                      }}
+                    >
+                      <div className="flex items-center gap-1.5 mb-1.5">
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: slot.campaignColor, opacity: 0.6 }}
+                        />
+                        <span
+                          className="text-[10px] truncate"
+                          style={{ color: slot.campaignColor, opacity: 0.7 }}
+                        >
+                          {slot.campaignName}
+                        </span>
+                      </div>
+                      <p className="text-xs text-themed-muted group-hover:text-blue-500 transition-colors">
+                        {slot.label ?? "Tap to schedule"}
+                      </p>
+                      <p className="text-[10px] text-themed-dim mt-1 opacity-50">
+                        Not scheduled
+                      </p>
+                    </button>
+                  );
+                })() : null
               )}
 
               {/* Draft cards from localStorage */}
-              {getDraftCardsForDay(date, slots).map((draft) => {
+              {getDraftCardsForDay(date).map((draft) => {
                 const draftCampaign = draft.selectedCampaignId
                   ? campaignMap.get(draft.selectedCampaignId)
                   : null;
