@@ -354,7 +354,7 @@ export default function AccountsPage() {
                   <span className="text-xs text-themed-dim">
                     Connected {dayjs(account.createdAt).format("MMM D")}
                   </span>
-                  {account.tokenExpired ? (
+                  {account.tokenExpired && account.platform.toUpperCase() !== "TIKTOK" ? (
                     <Button
                       size="sm"
                       className="h-8 px-3"
