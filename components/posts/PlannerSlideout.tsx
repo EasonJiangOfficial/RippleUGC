@@ -1808,7 +1808,7 @@ export function PlannerSlideout({
 
         {/* Inspiration section — Pro only */}
         <div className={`pt-4 ${!isPro ? "pointer-events-none grayscale opacity-50" : ""}`}>
-          <InspirationSection campaignId={campaignId} />
+          <InspirationSection campaignId={campaignId} compact />
         </div>
       </form>
     );

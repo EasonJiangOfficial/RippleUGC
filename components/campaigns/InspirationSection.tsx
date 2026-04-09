@@ -46,9 +46,11 @@ interface InspirationSourceData {
 
 interface InspirationSectionProps {
   campaignId: string;
+  /** When true, uses single-column layout (for slideout panels) */
+  compact?: boolean;
 }
 
-export function InspirationSection({ campaignId }: InspirationSectionProps) {
+export function InspirationSection({ campaignId, compact = false }: InspirationSectionProps) {
   const [expanded, setExpanded] = useState(true);
   const [sources, setSources] = useState<InspirationSourceData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -351,7 +353,7 @@ export function InspirationSection({ campaignId }: InspirationSectionProps) {
                 </div>
               ) : filteredVideos.length > 0 ? (
                 <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className={`grid gap-3 ${compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"}`}>
                   {paginatedVideos.map((video) => (
                     <InspirationCard
                       key={video.id}
