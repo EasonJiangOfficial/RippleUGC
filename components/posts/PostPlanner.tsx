@@ -322,6 +322,42 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
     [draftsByDay]
   );
 
+  /** Dismiss a template slot (hides it for the day) */
+  const [dismissedSlots, setDismissedSlots] = useState<Set<string>>(new Set());
+
+  // Load dismissed slots from localStorage on mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("planner-dismissed-slots");
+      if (raw) setDismissedSlots(new Set(JSON.parse(raw)));
+    } catch { /* ignore */ }
+  }, []);
+
+  const dismissTemplateSlot = useCallback(
+    (campaignId: string, date: string, slotIdx: number, e: React.MouseEvent) => {
+      e.stopPropagation();
+      const key = `${campaignId}:${date}:${slotIdx}`;
+      // Also remove any draft for this slot
+      const draftKey = `planner-draft:${campaignId}:${date}:${slotIdx}`;
+      localStorage.removeItem(draftKey);
+      setDismissedSlots((prev) => {
+        const next = new Set(prev);
+        next.add(key);
+        localStorage.setItem("planner-dismissed-slots", JSON.stringify([...next]));
+        return next;
+      });
+      scanDrafts(days, campaignMap);
+    },
+    [days, campaignMap, scanDrafts]
+  );
+
+  const isSlotDismissed = useCallback(
+    (campaignId: string, date: string, slotIdx: number): boolean => {
+      return dismissedSlots.has(`${campaignId}:${date}:${slotIdx}`);
+    },
+    [dismissedSlots]
+  );
+
   /** Remove a draft from localStorage and re-scan */
   const deleteDraft = useCallback(
     (draftKey: string, e: React.MouseEvent) => {
@@ -589,18 +625,26 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                       </button>
                     );
                   }
-                  // Template slot without draft → regular template card
+                  // Template slot without draft → regular template card (with dismiss button)
+                  if (isSlotDismissed(slot.campaignId, date, slotIdx)) return null;
                   return (
                     <button
                       key={`prefilled-${slot.campaignId}-${slotIdx}`}
                       type="button"
                       onClick={() => onBlockClick(slot.campaignId, date, undefined, slotIdx)}
-                      className="w-full p-3 rounded-xl border transition-all text-left group cursor-pointer"
+                      className="w-full p-3 rounded-xl border transition-all text-left group cursor-pointer relative"
                       style={{
                         backgroundColor: `${slot.campaignColor}10`,
                         borderColor: `${slot.campaignColor}25`,
                       }}
                     >
+                      <button
+                        type="button"
+                        onClick={(e) => dismissTemplateSlot(slot.campaignId, date, slotIdx, e)}
+                        className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-red-100 dark:hover:bg-red-900/30 transition-all"
+                      >
+                        <Trash2 className="w-3 h-3 text-red-400" />
+                      </button>
                       <div className="flex items-center gap-1.5 mb-1.5">
                         <span
                           className="w-1.5 h-1.5 rounded-full shrink-0"
