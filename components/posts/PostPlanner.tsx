@@ -325,11 +325,24 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
   /** Dismiss a template slot (hides it for the day) */
   const [dismissedSlots, setDismissedSlots] = useState<Set<string>>(new Set());
 
-  // Load dismissed slots from localStorage on mount
+  // Load dismissed slots from localStorage on mount, prune old dates
   useEffect(() => {
     try {
       const raw = localStorage.getItem("planner-dismissed-slots");
-      if (raw) setDismissedSlots(new Set(JSON.parse(raw)));
+      if (raw) {
+        const all: string[] = JSON.parse(raw);
+        // Keep only entries whose date part is today or in the future
+        const today = dayjs().format("YYYY-MM-DD");
+        const valid = all.filter((key) => {
+          const parts = key.split(":");
+          const date = parts[parts.length - 2]; // format: campaignId:date:slotIdx
+          return date >= today;
+        });
+        setDismissedSlots(new Set(valid));
+        if (valid.length !== all.length) {
+          localStorage.setItem("planner-dismissed-slots", JSON.stringify(valid));
+        }
+      }
     } catch { /* ignore */ }
   }, []);
 
@@ -615,6 +628,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                         role="button"
                         tabIndex={0}
                         onClick={() => onBlockClick(slot.campaignId, date, undefined, slotIdx)}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onBlockClick(slot.campaignId, date, undefined, slotIdx); } }}
                         className="w-full p-3 rounded-xl border-2 border-dashed transition-all text-left group cursor-pointer bg-amber-50/50 dark:bg-amber-900/10 relative"
                         style={{ borderColor: `${color}60` }}
                       >
@@ -654,6 +668,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                       role="button"
                       tabIndex={0}
                       onClick={() => onBlockClick(slot.campaignId, date, undefined, slotIdx)}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onBlockClick(slot.campaignId, date, undefined, slotIdx); } }}
                       className="w-full p-3 rounded-xl border transition-all text-left group cursor-pointer relative"
                       style={{
                         backgroundColor: `${slot.campaignColor}10`,
@@ -703,14 +718,8 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                     key={draft.draftKey}
                     role="button"
                     tabIndex={0}
-                    onClick={() =>
-                      onBlockClick(
-                        draft.initialCampaignId,
-                        date,
-                        undefined,
-                        draft.slotIndex
-                      )
-                    }
+                    onClick={() => onBlockClick(draft.initialCampaignId, date, undefined, draft.slotIndex)}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onBlockClick(draft.initialCampaignId, date, undefined, draft.slotIndex); } }}
                     className="w-full p-3 rounded-xl border-2 border-dashed transition-all text-left group cursor-pointer bg-amber-50/50 dark:bg-amber-900/10 relative"
                     style={{ borderColor: `${color}60` }}
                   >
