@@ -282,7 +282,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
               transition={{ duration: 0.15 }}
-              className="absolute bottom-full left-4 right-4 mb-2 bg-[var(--surface)] border border-themed p-2 shadow-xl rounded-lg"
+              className="absolute bottom-full left-4 mb-2 bg-[var(--surface)] border border-themed p-2 shadow-xl rounded-lg min-w-[200px] whitespace-nowrap"
             >
               <Link
                 href="/settings"
