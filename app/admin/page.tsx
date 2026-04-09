@@ -9,6 +9,7 @@ import {
   Shield,
   BarChart3,
   Bug,
+  DollarSign,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -21,6 +22,7 @@ import AdminStatsTab from "./components/AdminStatsTab";
 import AdminManageTab from "./components/AdminManageTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
 import AdminDebugTab from "./components/AdminDebugTab";
+import AdminCostsTab from "./components/AdminCostsTab";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -35,7 +37,7 @@ export default function AdminPage() {
   const [settingsForm, setSettingsForm] = useState<SiteSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [activeTab, setActiveTab] = useState<"stats" | "settings" | "manage" | "debug">("stats");
+  const [activeTab, setActiveTab] = useState<"stats" | "settings" | "manage" | "debug" | "costs">("stats");
 
   // Usage tracker
   const [usageData, setUsageData] = useState<UsageData | null>(null);
@@ -628,6 +630,17 @@ export default function AdminPage() {
                 </span>
               )}
             </button>
+            <button
+              onClick={() => setActiveTab("costs")}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                activeTab === "costs"
+                  ? "bg-emerald-600/20 text-emerald-400"
+                  : "text-themed-muted hover:text-themed"
+              }`}
+            >
+              <DollarSign className="w-4 h-4 inline mr-1.5" />
+              Costs
+            </button>
           </div>
         </div>
 
@@ -689,6 +702,8 @@ export default function AdminPage() {
               onUpdateDebugRequest={handleUpdateDebugRequest}
               updatingDebugId={updatingDebugId}
             />
+          ) : activeTab === "costs" ? (
+            <AdminCostsTab />
           ) : null}
         </AnimatePresence>
       </div>
