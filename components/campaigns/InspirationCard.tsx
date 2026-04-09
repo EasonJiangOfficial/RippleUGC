@@ -133,10 +133,10 @@ export function InspirationCard({
       {/* ── Compact Card ──────────────────────────────────────────── */}
       <div
         onClick={() => setDetailOpen(true)}
-        className={`rounded-xl surface-secondary border transition-colors group cursor-pointer ${
+        className={`rounded-xl border transition-colors group cursor-pointer ${
           usedAsInspiration
-            ? "border-emerald-400 bg-emerald-50/50 dark:bg-emerald-900/10 ring-1 ring-emerald-400/30"
-            : "border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30"
+            ? "border-emerald-400 bg-emerald-50 dark:bg-emerald-900/20 ring-1 ring-emerald-400/30"
+            : "surface-secondary border-themed hover:border-blue-600/30 dark:hover:border-blue-600/30"
         }`}
       >
         <div className="flex gap-4 p-4">

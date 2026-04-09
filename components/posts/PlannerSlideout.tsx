@@ -275,6 +275,7 @@ export function PlannerSlideout({
       feedbackEnabled,
       recordWarmup,
       selectedCampaignId,
+      inspirationVideoId,
     };
     localStorage.setItem(draftKey, JSON.stringify(draft));
   }
@@ -339,6 +340,7 @@ export function PlannerSlideout({
       setFeedbackEnabled(draft.feedbackEnabled ?? true);
       setRecordWarmup(draft.recordWarmup ?? false);
       setSelectedCampaignId(draft.selectedCampaignId ?? initialCampaignId);
+      setInspirationVideoId(draft.inspirationVideoId ?? null);
       if (draft.selectedAccounts?.length) {
         setSelectedAccounts(new Set(draft.selectedAccounts));
       } else {
@@ -353,6 +355,7 @@ export function PlannerSlideout({
       setFeedbackEnabled(true);
       setRecordWarmup(false);
       setSelectedCampaignId(initialCampaignId);
+      setInspirationVideoId(null);
 
       // Pre-fill schedule with the day at 9:00 AM
       if (prefillDate) {
