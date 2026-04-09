@@ -358,11 +358,31 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
     [dismissedSlots]
   );
 
-  /** Remove a draft from localStorage and re-scan */
+  /** Remove a draft from localStorage and dismiss its template slot if applicable */
   const deleteDraft = useCallback(
     (draftKey: string, e: React.MouseEvent) => {
       e.stopPropagation();
       localStorage.removeItem(draftKey);
+
+      // Parse the draft key to check if it's a template slot (slotIndex < 1000)
+      const withoutPrefix = draftKey.slice("planner-draft:".length);
+      const lastColon = withoutPrefix.lastIndexOf(":");
+      const slotIndex = parseInt(withoutPrefix.slice(lastColon + 1), 10);
+      if (slotIndex < 1000) {
+        // This was a template slot draft — also dismiss the template so it doesn't reappear
+        const rest = withoutPrefix.slice(0, lastColon);
+        const dateColon = rest.lastIndexOf(":");
+        const date = rest.slice(dateColon + 1);
+        const campaignId = rest.slice(0, dateColon);
+        const dismissKey = `${campaignId}:${date}:${slotIndex}`;
+        setDismissedSlots((prev) => {
+          const next = new Set(prev);
+          next.add(dismissKey);
+          localStorage.setItem("planner-dismissed-slots", JSON.stringify([...next]));
+          return next;
+        });
+      }
+
       scanDrafts(days, campaignMap);
     },
     [days, campaignMap, scanDrafts]
