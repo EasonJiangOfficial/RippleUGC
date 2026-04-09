@@ -70,7 +70,7 @@ export function InspirationSection({ campaignId, compact = false }: InspirationS
   const [filterCreator, setFilterCreator] = useState<string>("all");
   const [sortBy, setSortBy] = useState<"recent" | "views">("recent");
   const [currentPage, setCurrentPage] = useState(1);
-  const PAGE_SIZE = 10;
+  const PAGE_SIZE = 5;
 
   const fetchSources = useCallback(async () => {
     try {
