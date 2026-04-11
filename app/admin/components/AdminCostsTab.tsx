@@ -14,6 +14,9 @@ import {
   Loader2,
   AlertCircle,
   CheckCircle2,
+  Pencil,
+  Check,
+  X,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 
@@ -25,6 +28,13 @@ interface ServiceCost {
   plan?: string;
   error?: string;
   isManual: boolean;
+  editable?: boolean;
+}
+
+interface EditingState {
+  monthlyCost: string;
+  usage: string;
+  plan: string;
 }
 
 interface CostsData {
@@ -56,6 +66,49 @@ export default function AdminCostsTab() {
   const [data, setData] = useState<CostsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [editingService, setEditingService] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<EditingState>({ monthlyCost: "", usage: "", plan: "" });
+  const [saving, setSaving] = useState(false);
+
+  const startEditing = (service: ServiceCost) => {
+    setEditingService(service.name);
+    setEditForm({
+      monthlyCost: String(service.monthlyCost ?? 0),
+      usage: service.usage ?? "",
+      plan: service.plan ?? "",
+    });
+  };
+
+  const cancelEditing = () => {
+    setEditingService(null);
+  };
+
+  const saveEdit = async () => {
+    if (!editingService) return;
+    const cost = parseFloat(editForm.monthlyCost);
+    if (isNaN(cost) || cost < 0) return;
+
+    setSaving(true);
+    try {
+      const res = await fetch("/api/admin/costs", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editingService,
+          monthlyCost: cost,
+          usage: editForm.usage || undefined,
+          plan: editForm.plan || undefined,
+        }),
+      });
+      if (!res.ok) throw new Error("Save failed");
+      setEditingService(null);
+      await fetchCosts();
+    } catch {
+      // Stay in edit mode on failure
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const fetchCosts = async () => {
     setLoading(true);
@@ -194,53 +247,129 @@ export default function AdminCostsTab() {
             </div>
 
             <div className="space-y-3">
-              {catServices.map((service) => (
-                <div
-                  key={service.name}
-                  className="flex items-start justify-between gap-4 py-2 border-b border-themed last:border-0"
-                >
-                  <div className="min-w-0 flex-1">
+              {catServices.map((service) => {
+                const isEditing = editingService === service.name;
+
+                return isEditing ? (
+                  <div key={service.name} className="py-2 border-b border-themed last:border-0 space-y-2">
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-medium text-themed">{service.name}</span>
-                      {service.plan && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-500/10 text-blue-400 font-medium">
-                          {service.plan}
-                        </span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 font-medium">
+                        Editing
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="text-[10px] text-themed-dim uppercase tracking-wider block mb-1">Cost/mo ($)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={editForm.monthlyCost}
+                          onChange={(e) => setEditForm({ ...editForm, monthlyCost: e.target.value })}
+                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-themed-dim uppercase tracking-wider block mb-1">Plan</label>
+                        <input
+                          type="text"
+                          value={editForm.plan}
+                          onChange={(e) => setEditForm({ ...editForm, plan: e.target.value })}
+                          placeholder="e.g. Pro"
+                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-themed-dim uppercase tracking-wider block mb-1">Usage note</label>
+                        <input
+                          type="text"
+                          value={editForm.usage}
+                          onChange={(e) => setEditForm({ ...editForm, usage: e.target.value })}
+                          placeholder="e.g. Free tier"
+                          className="w-full surface-secondary border border-themed rounded-lg px-2.5 py-1.5 text-sm text-themed placeholder:text-themed/30 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={saveEdit}
+                        disabled={saving}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors"
+                      >
+                        {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelEditing}
+                        disabled={saving}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-themed-muted hover:text-themed border border-themed transition-colors"
+                      >
+                        <X className="w-3 h-3" />
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    key={service.name}
+                    className="flex items-start justify-between gap-4 py-2 border-b border-themed last:border-0"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-themed">{service.name}</span>
+                        {service.plan && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-500/10 text-blue-400 font-medium">
+                            {service.plan}
+                          </span>
+                        )}
+                        {service.error && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-red-500/10 text-red-400 font-medium flex items-center gap-0.5">
+                            <AlertCircle className="w-2.5 h-2.5" />
+                            Error
+                          </span>
+                        )}
+                        {!service.error && !service.isManual && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 font-medium flex items-center gap-0.5">
+                            <CheckCircle2 className="w-2.5 h-2.5" />
+                            Live
+                          </span>
+                        )}
+                        {service.editable && (
+                          <button
+                            type="button"
+                            onClick={() => startEditing(service)}
+                            className="text-themed-dim hover:text-blue-400 transition-colors"
+                            title="Edit cost"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      {service.usage && (
+                        <p className="text-xs text-themed-dim mt-0.5">{service.usage}</p>
                       )}
                       {service.error && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-red-500/10 text-red-400 font-medium flex items-center gap-0.5">
-                          <AlertCircle className="w-2.5 h-2.5" />
-                          Error
-                        </span>
-                      )}
-                      {!service.error && !service.isManual && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 font-medium flex items-center gap-0.5">
-                          <CheckCircle2 className="w-2.5 h-2.5" />
-                          Live
-                        </span>
+                        <p className="text-xs text-red-400/70 mt-0.5">{service.error}</p>
                       )}
                     </div>
-                    {service.usage && (
-                      <p className="text-xs text-themed-dim mt-0.5">{service.usage}</p>
-                    )}
-                    {service.error && (
-                      <p className="text-xs text-red-400/70 mt-0.5">{service.error}</p>
-                    )}
+                    <div className="text-right shrink-0">
+                      {service.monthlyCost !== null ? (
+                        <span className={`text-sm font-semibold tabular-nums ${
+                          service.category === "revenue" ? "text-emerald-500" : "text-themed"
+                        }`}>
+                          ${service.monthlyCost.toFixed(2)}
+                          <span className="text-themed-dim font-normal">/mo</span>
+                        </span>
+                      ) : (
+                        <span className="text-xs text-themed-dim">—</span>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    {service.monthlyCost !== null ? (
-                      <span className={`text-sm font-semibold tabular-nums ${
-                        service.category === "revenue" ? "text-emerald-500" : "text-themed"
-                      }`}>
-                        ${service.monthlyCost.toFixed(2)}
-                        <span className="text-themed-dim font-normal">/mo</span>
-                      </span>
-                    ) : (
-                      <span className="text-xs text-themed-dim">—</span>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </GlassCard>
         );

@@ -7,6 +7,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -317,8 +318,8 @@ export async function PATCH(req: NextRequest) {
 
   await prisma.siteSettings.upsert({
     where: { id: "default" },
-    update: { costOverrides: updated },
-    create: { id: "default", costOverrides: updated },
+    update: { costOverrides: updated as unknown as Prisma.InputJsonValue },
+    create: { id: "default", costOverrides: updated as unknown as Prisma.InputJsonValue },
   });
 
   return NextResponse.json({ ok: true });

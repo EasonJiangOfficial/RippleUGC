@@ -24,6 +24,10 @@ function nonceKey(userId: string): string {
   return `oauth_nonce:${userId}`;
 }
 
+function pkceKey(userId: string): string {
+  return `oauth_pkce:${userId}`;
+}
+
 /**
  * Store a nonce for the given user. Called during OAuth initiation.
  */
@@ -36,6 +40,29 @@ export async function storeOAuthNonce(userId: string, nonce: string): Promise<vo
  * Verify and consume a nonce. Returns true if valid, false otherwise.
  * The nonce is deleted after verification (single-use).
  */
+/**
+ * Store a PKCE code_verifier for the given user. Called during OAuth initiation.
+ */
+export async function storePkceVerifier(userId: string, verifier: string): Promise<void> {
+  const client = getRedis();
+  await client.set(pkceKey(userId), verifier, "EX", NONCE_TTL_SEC);
+}
+
+/**
+ * Retrieve and consume the PKCE code_verifier. Returns null if not found.
+ */
+export async function consumePkceVerifier(userId: string): Promise<string | null> {
+  try {
+    const client = getRedis();
+    const verifier = await client.get(pkceKey(userId));
+    if (verifier) await client.del(pkceKey(userId));
+    return verifier;
+  } catch {
+    console.error("[oauth-state] Redis error during PKCE verifier retrieval");
+    return null;
+  }
+}
+
 export async function verifyOAuthNonce(userId: string, state: string | null): Promise<boolean> {
   if (!state) return false;
 

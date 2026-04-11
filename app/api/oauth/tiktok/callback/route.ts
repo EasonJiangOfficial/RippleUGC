@@ -11,7 +11,7 @@ import { encrypt } from "@/lib/encrypt";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
 import { matchQueue } from "@/lib/queue";
 import { requireDefined } from "@/lib/guards";
-import { verifyOAuthNonce } from "@/lib/oauth-state";
+import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 
 const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
@@ -51,15 +51,21 @@ export async function GET(req: NextRequest) {
   requireDefined(userId, 'authenticated session');
 
   try {
+    // Retrieve the PKCE code_verifier stored during OAuth initiation
+    const codeVerifier = await consumePkceVerifier(userId!);
+
+    const tokenParams: Record<string, string> = {
+      client_key: process.env.TIKTOK_CLIENT_KEY!,
+      client_secret: process.env.TIKTOK_CLIENT_SECRET!,
+      code,
+      grant_type: "authorization_code",
+      redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/tiktok/callback`,
+    };
+    if (codeVerifier) tokenParams.code_verifier = codeVerifier;
+
     const tokenRes = await axios.post(
       TIKTOK_TOKEN_URL,
-      new URLSearchParams({
-        client_key: process.env.TIKTOK_CLIENT_KEY!,
-        client_secret: process.env.TIKTOK_CLIENT_SECRET!,
-        code,
-        grant_type: "authorization_code",
-        redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/tiktok/callback`,
-      }),
+      new URLSearchParams(tokenParams),
       { headers: { "Content-Type": "application/x-www-form-urlencoded" } }
     );
 

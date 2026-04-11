@@ -1143,7 +1143,7 @@ export default function CreatePostPage() {
               </ol>
 
               <div className="mt-5 p-3 rounded-xl bg-blue-600/5 border border-blue-600/10 text-xs text-themed-dim">
-                Videos use the filename as the caption and your campaign&apos;s default hashtags.
+                The caption is automatically set to the file title from Google Drive, along with your campaign&apos;s default hashtags.
                 You can edit any scheduled post before it publishes.
               </div>
 
