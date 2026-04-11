@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { CheckCircle, Loader2 } from "lucide-react";
+import { useState, useRef } from "react";
+import { CheckCircle, Loader2, ImagePlus, X, FileImage } from "lucide-react";
 
 interface FeedbackFormProps {
   onSwitchToHelp: () => void;
@@ -22,6 +22,71 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Validate type and size (5MB max)
+    const allowed = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowed.includes(file.type)) {
+      setError("Only JPEG, PNG, and WebP images are allowed");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError("Image must be under 5MB");
+      return;
+    }
+
+    setError(null);
+    setImageFile(file);
+    setImagePreview(URL.createObjectURL(file));
+  };
+
+  const removeImage = () => {
+    if (imagePreview) URL.revokeObjectURL(imagePreview);
+    setImageFile(null);
+    setImagePreview(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const uploadScreenshot = async (): Promise<string | undefined> => {
+    if (!imageFile) return undefined;
+
+    setUploadingImage(true);
+    try {
+      // Get presigned URL
+      const presignRes = await fetch("/api/help/screenshot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contentType: imageFile.type }),
+      });
+
+      if (!presignRes.ok) {
+        const data = await presignRes.json().catch(() => ({}));
+        throw new Error(data.error ?? "Failed to get upload URL");
+      }
+
+      const { uploadUrl, path } = await presignRes.json();
+
+      // Upload to S3
+      const uploadRes = await fetch(uploadUrl, {
+        method: "PUT",
+        headers: { "Content-Type": imageFile.type },
+        body: imageFile,
+      });
+
+      if (!uploadRes.ok) throw new Error("Failed to upload image");
+
+      return path;
+    } finally {
+      setUploadingImage(false);
+    }
+  };
 
   const handleSubmit = async () => {
     if (message.trim().length < 10 || submitting) return;
@@ -30,6 +95,17 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
     setError(null);
 
     try {
+      // Upload screenshot first if attached
+      let screenshotPath: string | undefined;
+      try {
+        screenshotPath = await uploadScreenshot();
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Failed to upload image";
+        setError(msg);
+        setSubmitting(false);
+        return;
+      }
+
       const res = await fetch("/api/help/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -38,6 +114,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
           message: message.trim(),
           pageUrl: window.location.href,
           userAgent: navigator.userAgent,
+          screenshotPath,
         }),
       });
 
@@ -74,6 +151,7 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
               setSubmitted(false);
               setMessage("");
               setCategory("BUG");
+              removeImage();
             }}
             className="rounded-xl px-4 py-2 text-sm font-medium text-[var(--glass-text-muted)] hover:bg-[var(--surface-hover)] transition-colors"
           >
@@ -128,9 +206,51 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
                 ? "What's hard to use or confusing?"
                 : "Share your feedback..."
         }
-        rows={6}
+        rows={5}
         className="mb-3 flex-1 resize-none rounded-xl border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-[var(--glass-text)] placeholder:text-[var(--glass-text-dim)] focus:border-[var(--color-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
       />
+
+      {/* Image upload */}
+      <div className="mb-3">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          onChange={handleImageSelect}
+          className="hidden"
+        />
+
+        {imageFile ? (
+          <div className="flex items-center gap-2.5 rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2">
+            <FileImage className="h-4 w-4 shrink-0 text-[var(--color-primary)]" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-medium text-[var(--glass-text)]">
+                {imageFile.name}
+              </p>
+              <p className="text-[10px] text-[var(--glass-text-dim)]">
+                {(imageFile.size / 1024).toFixed(0)} KB
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={removeImage}
+              className="shrink-0 rounded-md p-1 text-[var(--glass-text-dim)] hover:bg-[var(--surface-hover)] hover:text-red-500 transition-colors"
+              aria-label="Remove image"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[var(--glass-text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--glass-text)] transition-colors"
+          >
+            <ImagePlus className="h-3.5 w-3.5" />
+            Attach screenshot (max 5MB)
+          </button>
+        )}
+      </div>
 
       {error && (
         <p className="mb-2 text-xs text-red-500">{error}</p>
@@ -144,7 +264,10 @@ export function FeedbackForm({ onSwitchToHelp }: FeedbackFormProps) {
         className="flex h-10 items-center justify-center rounded-xl bg-[var(--color-primary)] text-sm font-medium text-white transition-opacity disabled:opacity-40"
       >
         {submitting ? (
-          <Loader2 className="h-4 w-4 animate-spin" />
+          <span className="flex items-center gap-2">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            {uploadingImage ? "Uploading image..." : "Submitting..."}
+          </span>
         ) : (
           "Submit Feedback"
         )}

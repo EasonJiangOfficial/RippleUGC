@@ -1,10 +1,12 @@
 /**
- * GET /api/admin/costs
- * Fetches live cost/usage data from integrated services.
+ * GET  /api/admin/costs — Fetches live cost/usage data from integrated services.
+ * PATCH /api/admin/costs — Save manual cost overrides for editable services.
+ *
  * Auto-fetches: Apify, Resend, Stripe (revenue)
- * Manual entries: stored in SiteSettings or returned as defaults
+ * Manual entries: defaults with DB overrides from SiteSettings.costOverrides
  */
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -82,31 +84,51 @@ async function fetchStripeRevenue(): Promise<ServiceCost> {
   }
 }
 
-async function fetchResendUsage(): Promise<ServiceCost> {
-  const key = process.env.RESEND_API_KEY;
-  if (!key) {
-    return { name: "Resend", category: "email", monthlyCost: null, error: "No RESEND_API_KEY configured", isManual: false };
-  }
+function getResendService(overrides: CostOverrides): ServiceCost {
+  const defaults: ServiceCost = {
+    name: "Resend",
+    category: "email",
+    monthlyCost: 0,
+    usage: "Free tier (3,000 emails/mo)",
+    plan: "Free",
+    isManual: true,
+  };
 
-  try {
-    // Resend doesn't have a billing API — return as manual with note
-    return {
-      name: "Resend",
-      category: "email",
-      monthlyCost: 0, // free tier
-      usage: "Free tier (3,000 emails/mo)",
-      plan: "Free",
-      isManual: true,
-    };
-  } catch (err) {
-    return { name: "Resend", category: "email", monthlyCost: null, error: err instanceof Error ? err.message : "Unknown error", isManual: false };
-  }
+  const ov = overrides["Resend"];
+  if (!ov) return defaults;
+  return {
+    ...defaults,
+    monthlyCost: ov.monthlyCost ?? defaults.monthlyCost,
+    usage: ov.usage ?? defaults.usage,
+    plan: ov.plan ?? defaults.plan,
+  };
+}
+
+// ─── Editable services (admin can change cost/plan/usage from UI) ───────────
+
+const EDITABLE_SERVICES = new Set(["Railway", "Supabase", "Resend"]);
+
+interface CostOverride {
+  monthlyCost?: number;
+  usage?: string;
+  plan?: string;
+}
+
+type CostOverrides = Record<string, CostOverride>;
+
+async function loadCostOverrides(): Promise<CostOverrides> {
+  const settings = await prisma.siteSettings.findUnique({
+    where: { id: "default" },
+    select: { costOverrides: true },
+  });
+  if (!settings?.costOverrides || typeof settings.costOverrides !== "object") return {};
+  return settings.costOverrides as CostOverrides;
 }
 
 // ─── Manual/static service entries ───────────────────────────────────────────
 
-function getManualServices(): ServiceCost[] {
-  return [
+function getManualServices(overrides: CostOverrides): ServiceCost[] {
+  const defaults: ServiceCost[] = [
     {
       name: "Railway",
       category: "hosting",
@@ -188,6 +210,18 @@ function getManualServices(): ServiceCost[] {
       isManual: true,
     },
   ];
+
+  // Apply overrides from DB
+  return defaults.map((s) => {
+    const ov = overrides[s.name];
+    if (!ov) return s;
+    return {
+      ...s,
+      monthlyCost: ov.monthlyCost ?? s.monthlyCost,
+      usage: ov.usage ?? s.usage,
+      plan: ov.plan ?? s.plan,
+    };
+  });
 }
 
 // ─── Route handler ───────────────────────────────────────────────────────────
@@ -205,14 +239,15 @@ export async function GET(_req: NextRequest) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  // Fetch auto services in parallel
-  const [apify, stripe, resend] = await Promise.all([
+  // Load overrides + fetch auto services in parallel
+  const [apify, stripe, overrides] = await Promise.all([
     fetchApifyUsage(),
     fetchStripeRevenue(),
-    fetchResendUsage(),
+    loadCostOverrides(),
   ]);
 
-  const manualServices = getManualServices();
+  const resend = getResendService(overrides);
+  const manualServices = getManualServices(overrides);
   const allServices = [apify, ...manualServices, resend, stripe];
 
   // Calculate totals
@@ -224,12 +259,67 @@ export async function GET(_req: NextRequest) {
     .filter((s) => s.category === "revenue" && s.monthlyCost !== null)
     .reduce((sum, s) => sum + (s.monthlyCost ?? 0), 0);
 
+  // Mark which services are editable
+  const servicesWithEditable = allServices.map((s) => ({
+    ...s,
+    editable: EDITABLE_SERVICES.has(s.name),
+  }));
+
   return NextResponse.json({
-    services: allServices,
+    services: servicesWithEditable,
     summary: {
       totalMonthlyCost,
       totalRevenue,
       netProfit: totalRevenue - totalMonthlyCost,
     },
   });
+}
+
+// ─── PATCH: Save cost overrides ─────────────────────────────────────────────
+
+const patchSchema = z.object({
+  name: z.string().min(1),
+  monthlyCost: z.number().min(0),
+  usage: z.string().optional(),
+  plan: z.string().optional(),
+});
+
+export async function PATCH(req: NextRequest) {
+  const session = await getServerSession(authOptions);
+  const userId = (session?.user as { id?: string })?.id;
+  if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { adminRole: true },
+  });
+  if (user?.adminRole !== "ADMIN") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const body = await req.json();
+  const parsed = patchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
+  }
+
+  const { name, monthlyCost, usage, plan } = parsed.data;
+
+  if (!EDITABLE_SERVICES.has(name)) {
+    return NextResponse.json({ error: `${name} is not an editable service` }, { status: 400 });
+  }
+
+  const existing = await loadCostOverrides();
+  const updated: CostOverrides = {
+    ...existing,
+    [name]: { monthlyCost, usage, plan },
+  };
+
+  await prisma.siteSettings.upsert({
+    where: { id: "default" },
+    update: { costOverrides: updated },
+    create: { id: "default", costOverrides: updated },
+  });
+
+  return NextResponse.json({ ok: true });
 }

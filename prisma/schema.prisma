@@ -372,6 +372,9 @@ model SiteSettings {
   autoRefreshEnabled  Boolean  @default(true)     // enable daily auto-refresh for all users
   autoRefreshHour     Int      @default(6)        // hour of day (0-23 UTC) to run
 
+  // Admin cost overrides — JSON map of service name → { monthlyCost, usage, plan }
+  costOverrides       Json     @default("{}")
+
   updatedAt           DateTime @updatedAt
 }
 

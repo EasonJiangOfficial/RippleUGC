@@ -8,6 +8,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { execFile } from "child_process";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -61,37 +62,60 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ transcript: video.transcript });
   }
 
-  // Download the video
-  const downloadUrl = video.mediaUrl || video.postUrl;
-  let videoBuffer: ArrayBuffer;
-  try {
-    const videoResponse = await fetch(downloadUrl, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      },
-      redirect: "follow",
-    });
+  // Download the video — try mediaUrl first, fall back to yt-dlp resolution
+  let downloadUrl = video.mediaUrl || "";
+  let videoBuffer: ArrayBuffer | null = null;
 
-    if (!videoResponse.ok) {
-      return NextResponse.json(
-        { error: "Could not download the video for transcription. The video URL may be expired or inaccessible." },
-        { status: 502 },
-      );
+  // Attempt direct download if we have a mediaUrl
+  if (downloadUrl) {
+    try {
+      const videoResponse = await fetch(downloadUrl, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        },
+        redirect: "follow",
+      });
+
+      const contentType = videoResponse.headers.get("content-type") || "";
+      if (videoResponse.ok && !contentType.includes("text/html")) {
+        videoBuffer = await videoResponse.arrayBuffer();
+      }
+    } catch {
+      // Direct download failed — will try yt-dlp below
     }
+  }
 
-    const contentType = videoResponse.headers.get("content-type") || "";
-    if (contentType.includes("text/html")) {
-      return NextResponse.json(
-        { error: "This video cannot be transcribed — the URL points to an HTML page, not a media file." },
-        { status: 422 },
-      );
+  // If no mediaUrl or direct download failed/returned HTML, resolve via yt-dlp
+  if (!videoBuffer && video.postUrl) {
+    try {
+      const resolvedUrl = await resolveVideoUrl(video.postUrl);
+      if (resolvedUrl) {
+        const videoResponse = await fetch(resolvedUrl, {
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          },
+          redirect: "follow",
+        });
+
+        if (videoResponse.ok) {
+          videoBuffer = await videoResponse.arrayBuffer();
+
+          // Cache the resolved mediaUrl for future transcriptions
+          await prisma.publicCreatorVideo
+            .update({ where: { id: videoId }, data: { mediaUrl: resolvedUrl } })
+            .catch(() => {});
+        }
+      }
+    } catch {
+      // yt-dlp resolution failed
     }
+  }
 
-    videoBuffer = await videoResponse.arrayBuffer();
-  } catch {
+  if (!videoBuffer) {
     return NextResponse.json(
-      { error: "Failed to download the video for transcription." },
+      { error: "Could not download the video for transcription. The video URL may be expired or inaccessible." },
       { status: 502 },
     );
   }
@@ -156,4 +180,26 @@ export async function POST(req: NextRequest) {
       { status: 500 },
     );
   }
+}
+
+/**
+ * Use yt-dlp to resolve the direct video download URL from a post URL.
+ * Works for TikTok and Instagram public video pages.
+ */
+function resolveVideoUrl(postUrl: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(
+      "yt-dlp",
+      ["--get-url", "--no-warnings", "--no-playlist", postUrl],
+      { timeout: 30_000 },
+      (err, stdout) => {
+        if (err || !stdout.trim()) {
+          return resolve(null);
+        }
+        // yt-dlp may return multiple URLs (video + audio); take the first
+        const firstUrl = stdout.trim().split("\n")[0];
+        resolve(firstUrl || null);
+      },
+    );
+  });
 }
