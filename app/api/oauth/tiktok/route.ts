@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
 
   const params = new URLSearchParams({
     client_key: process.env.TIKTOK_CLIENT_KEY!,
-    scope: "user.info.basic,user.info.profile,user.info.stats,video.list,video.publish,video.upload",
+    scope: "user.info.basic,video.list,video.publish,video.upload",
     response_type: "code",
     redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/tiktok/callback`,
     state,
