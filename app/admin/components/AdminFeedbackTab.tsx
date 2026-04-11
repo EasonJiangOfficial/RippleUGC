@@ -1,0 +1,322 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { motion } from "framer-motion";
+import {
+  MessageSquare,
+  Bug,
+  Lightbulb,
+  AlertTriangle,
+  HelpCircle,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+} from "lucide-react";
+
+interface FeedbackItem {
+  id: string;
+  userId: string;
+  userEmail: string;
+  userName: string | null;
+  category: "BUG" | "FEATURE_REQUEST" | "USABILITY" | "OTHER";
+  message: string;
+  pageUrl: string | null;
+  status: "OPEN" | "ACKNOWLEDGED" | "RESOLVED" | "DISMISSED";
+  adminNote: string | null;
+  createdAt: string;
+}
+
+interface FeedbackSummary {
+  open: number;
+  acknowledged: number;
+  resolved: number;
+  dismissed: number;
+  total: number;
+}
+
+const CATEGORY_CONFIG = {
+  BUG: { label: "Bug", icon: Bug, color: "text-red-400", bg: "bg-red-500/10" },
+  FEATURE_REQUEST: { label: "Feature", icon: Lightbulb, color: "text-amber-400", bg: "bg-amber-500/10" },
+  USABILITY: { label: "Usability", icon: AlertTriangle, color: "text-orange-400", bg: "bg-orange-500/10" },
+  OTHER: { label: "Other", icon: HelpCircle, color: "text-blue-400", bg: "bg-blue-500/10" },
+};
+
+const STATUS_CONFIG = {
+  OPEN: { label: "Open", color: "text-yellow-400", bg: "bg-yellow-500/10" },
+  ACKNOWLEDGED: { label: "Acknowledged", color: "text-blue-400", bg: "bg-blue-500/10" },
+  RESOLVED: { label: "Resolved", color: "text-emerald-400", bg: "bg-emerald-500/10" },
+  DISMISSED: { label: "Dismissed", color: "text-zinc-400", bg: "bg-zinc-500/10" },
+};
+
+export default function AdminFeedbackTab() {
+  const [feedbacks, setFeedbacks] = useState<FeedbackItem[]>([]);
+  const [summary, setSummary] = useState<FeedbackSummary | null>(null);
+  const [filter, setFilter] = useState<string>("");
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [noteEdits, setNoteEdits] = useState<Record<string, string>>({});
+
+  const loadFeedback = useCallback(async (statusFilter?: string, pageNum?: number) => {
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      const f = statusFilter ?? filter;
+      const p = pageNum ?? page;
+      if (f) params.set("status", f);
+      params.set("page", String(p));
+      params.set("limit", "20");
+      const res = await fetch(`/api/admin/feedback?${params}`);
+      if (res.ok) {
+        const data = await res.json();
+        setFeedbacks(data.feedbacks);
+        setTotal(data.total);
+        setSummary(data.summary);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoading(false);
+    }
+  }, [filter, page]);
+
+  useEffect(() => {
+    loadFeedback();
+  }, [loadFeedback]);
+
+  const handleUpdateStatus = async (id: string, status: string) => {
+    setUpdatingId(id);
+    try {
+      const res = await fetch("/api/admin/feedback", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, status }),
+      });
+      if (res.ok) {
+        loadFeedback();
+      }
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleSaveNote = async (id: string) => {
+    const note = noteEdits[id];
+    if (note === undefined) return;
+    setUpdatingId(id);
+    try {
+      const res = await fetch("/api/admin/feedback", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, adminNote: note }),
+      });
+      if (res.ok) {
+        loadFeedback();
+        setNoteEdits((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+      }
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const totalPages = Math.ceil(total / 20);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -12 }}
+      className="space-y-6"
+    >
+      {/* Summary strip */}
+      {summary && (
+        <div className="surface-card p-0 overflow-hidden">
+          <div className="grid grid-cols-5 divide-x divide-[var(--glass-border)]">
+            {[
+              { label: "Total", value: summary.total, color: "text-themed" },
+              { label: "Open", value: summary.open, color: "text-yellow-400" },
+              { label: "Acknowledged", value: summary.acknowledged, color: "text-blue-400" },
+              { label: "Resolved", value: summary.resolved, color: "text-emerald-400" },
+              { label: "Dismissed", value: summary.dismissed, color: "text-zinc-400" },
+            ].map((stat) => (
+              <div key={stat.label} className="flex items-center gap-3 p-4">
+                <div>
+                  <p className="text-xs text-themed-dim">{stat.label}</p>
+                  <p className={`text-lg font-semibold tabular-nums ${stat.color}`}>{stat.value}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Filters */}
+      <div className="flex gap-2">
+        {["", "OPEN", "ACKNOWLEDGED", "RESOLVED", "DISMISSED"].map((f) => (
+          <button
+            key={f}
+            type="button"
+            onClick={() => { setFilter(f); setPage(1); loadFeedback(f, 1); }}
+            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+              filter === f
+                ? "bg-blue-600/20 text-blue-400"
+                : "text-themed-muted hover:text-themed"
+            }`}
+          >
+            {f || "All"}
+          </button>
+        ))}
+      </div>
+
+      {/* Feedback list */}
+      {loading ? (
+        <div className="flex items-center justify-center p-12">
+          <Loader2 className="h-6 w-6 animate-spin text-themed-muted" />
+        </div>
+      ) : feedbacks.length === 0 ? (
+        <div className="surface-card p-12 text-center">
+          <MessageSquare className="h-8 w-8 text-themed-dim mx-auto mb-3" />
+          <p className="text-sm text-themed-muted">No feedback found</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {feedbacks.map((fb) => {
+            const catConfig = CATEGORY_CONFIG[fb.category];
+            const statusConfig = STATUS_CONFIG[fb.status];
+            const CatIcon = catConfig.icon;
+            const expanded = expandedId === fb.id;
+
+            return (
+              <div key={fb.id} className="surface-card overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setExpandedId(expanded ? null : fb.id)}
+                  className="w-full flex items-center gap-3 p-4 text-left hover:bg-[var(--surface-hover)] transition-colors"
+                >
+                  <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${catConfig.bg}`}>
+                    <CatIcon className={`h-4 w-4 ${catConfig.color}`} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-themed truncate">
+                        {fb.userName ?? fb.userEmail}
+                      </span>
+                      <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ${statusConfig.bg} ${statusConfig.color}`}>
+                        {statusConfig.label}
+                      </span>
+                      <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ${catConfig.bg} ${catConfig.color}`}>
+                        {catConfig.label}
+                      </span>
+                    </div>
+                    <p className="text-xs text-themed-muted truncate mt-0.5">
+                      {fb.message.slice(0, 100)}{fb.message.length > 100 ? "..." : ""}
+                    </p>
+                  </div>
+                  <span className="text-[10px] text-themed-dim shrink-0">
+                    {new Date(fb.createdAt).toLocaleDateString()}
+                  </span>
+                  {expanded ? (
+                    <ChevronUp className="h-4 w-4 text-themed-dim shrink-0" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-themed-dim shrink-0" />
+                  )}
+                </button>
+
+                {expanded && (
+                  <div className="border-t border-[var(--glass-border)] p-4 space-y-4">
+                    <div className="text-sm text-themed whitespace-pre-wrap">{fb.message}</div>
+
+                    {fb.pageUrl && (
+                      <p className="text-xs text-themed-dim">
+                        Page: <span className="text-themed-muted">{fb.pageUrl}</span>
+                      </p>
+                    )}
+                    <p className="text-xs text-themed-dim">
+                      User: <span className="text-themed-muted">{fb.userEmail}</span>
+                    </p>
+
+                    {/* Status buttons */}
+                    <div className="flex gap-2">
+                      {(["OPEN", "ACKNOWLEDGED", "RESOLVED", "DISMISSED"] as const).map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => handleUpdateStatus(fb.id, s)}
+                          disabled={fb.status === s || updatingId === fb.id}
+                          className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                            fb.status === s
+                              ? `${STATUS_CONFIG[s].bg} ${STATUS_CONFIG[s].color}`
+                              : "text-themed-muted hover:text-themed hover:bg-[var(--surface-hover)]"
+                          } disabled:opacity-40`}
+                        >
+                          {STATUS_CONFIG[s].label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Admin note */}
+                    <div>
+                      <label className="text-xs font-medium text-themed-muted block mb-1">
+                        Admin Note
+                      </label>
+                      <textarea
+                        value={noteEdits[fb.id] ?? fb.adminNote ?? ""}
+                        onChange={(e) =>
+                          setNoteEdits((prev) => ({ ...prev, [fb.id]: e.target.value }))
+                        }
+                        rows={2}
+                        className="w-full rounded-lg border border-[var(--glass-border)] bg-[var(--surface-secondary)] px-3 py-2 text-sm text-themed resize-none focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        placeholder="Add a note..."
+                      />
+                      {noteEdits[fb.id] !== undefined && noteEdits[fb.id] !== (fb.adminNote ?? "") && (
+                        <button
+                          type="button"
+                          onClick={() => handleSaveNote(fb.id)}
+                          disabled={updatingId === fb.id}
+                          className="mt-1 rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+                        >
+                          {updatingId === fb.id ? "Saving..." : "Save Note"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Pagination */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => { setPage((p) => Math.max(1, p - 1)); }}
+            disabled={page <= 1}
+            className="rounded-lg px-3 py-1.5 text-xs text-themed-muted hover:text-themed disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <span className="text-xs text-themed-muted">
+            Page {page} of {totalPages}
+          </span>
+          <button
+            type="button"
+            onClick={() => { setPage((p) => Math.min(totalPages, p + 1)); }}
+            disabled={page >= totalPages}
+            className="rounded-lg px-3 py-1.5 text-xs text-themed-muted hover:text-themed disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
+      )}
+    </motion.div>
+  );
+}

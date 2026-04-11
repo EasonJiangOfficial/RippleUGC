@@ -66,8 +66,8 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
-  // Scraping state (only used for initial scrape on add)
-  const [scrapingSourceId, setScrapingSourceId] = useState<string | null>(null);
+  // Scraping state — tracks sources whose videos are still being fetched
+  const [scrapingSourceIds, setScrapingSourceIds] = useState<Set<string>>(new Set());
   const [deletingSourceId, setDeletingSourceId] = useState<string | null>(null);
 
   // Filter, sort & pagination
@@ -93,6 +93,37 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
     fetchSources();
   }, [fetchSources]);
 
+  // Poll for scraping completion — re-fetch every 4s while any sources are loading
+  useEffect(() => {
+    if (scrapingSourceIds.size === 0) return;
+
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/campaigns/${campaignId}/inspiration`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const freshSources: InspirationSourceData[] = data.sources;
+        setSources(freshSources);
+
+        // Remove sources that now have videos or a lastScrapedAt (scrape finished)
+        setScrapingSourceIds((prev) => {
+          const still = new Set<string>();
+          for (const sid of prev) {
+            const found = freshSources.find((s) => s.id === sid);
+            if (found && found.videos.length === 0 && !found.lastScrapedAt) {
+              still.add(sid);
+            }
+          }
+          return still;
+        });
+      } catch {
+        // Silently retry on next interval
+      }
+    }, 4000);
+
+    return () => clearInterval(interval);
+  }, [scrapingSourceIds, campaignId]);
+
   const handleAddSource = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUsername.trim()) return;
@@ -112,8 +143,14 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
         return;
       }
       setNewUsername("");
+
+      // If the newly added source has no videos yet, mark it as scraping
+      const newSource = data.source;
+      if (newSource && newSource.videos.length === 0 && !newSource.lastScrapedAt) {
+        setScrapingSourceIds((prev) => new Set([...prev, newSource.id]));
+      }
+
       // Re-fetch all sources from server to ensure consistency
-      // (avoids race conditions with stale local state)
       await fetchSources();
     } catch {
       setAddError("Network error");
@@ -277,13 +314,17 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                         <span className="text-sm text-themed">
                           @{source.username}
                         </span>
-                        <span className="text-[10px] text-themed/40">
-                          {source.videos.length} videos
-                        </span>
-                        {scrapingSourceId === source.id && (
-                          <Loader2 className="w-3 h-3 animate-spin text-blue-500" />
+                        {scrapingSourceIds.has(source.id) ? (
+                          <span className="flex items-center gap-1 text-[10px] text-blue-400">
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            Fetching videos…
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-themed/40">
+                            {source.videos.length} videos
+                          </span>
                         )}
-                        {source.scrapeError && scrapingSourceId !== source.id && (
+                        {source.scrapeError && !scrapingSourceIds.has(source.id) && (
                           <span title={source.scrapeError}>
                             <AlertCircle className="w-3 h-3 text-red-400" />
                           </span>

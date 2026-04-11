@@ -21,7 +21,8 @@ export type TutorialPhase =
   | "calendar"
   | "finances"
   | "accounts"
-  | "settings";
+  | "settings"
+  | "engagement";
 
 export const PHASE_ORDER: TutorialPhase[] = [
   "dashboard",
@@ -29,6 +30,7 @@ export const PHASE_ORDER: TutorialPhase[] = [
   "campaign-detail",
   "create-post",
   "finances",
+  "engagement",
 ];
 
 export const TOTAL_PHASES = PHASE_ORDER.length;
@@ -42,6 +44,7 @@ export const PHASE_ROUTES: Record<TutorialPhase, string> = {
   finances: "/finances",
   accounts: "/accounts",
   settings: "/settings",
+  engagement: "/engagement",
 };
 
 export const PHASE_LABELS: Record<TutorialPhase, string> = {
@@ -53,6 +56,7 @@ export const PHASE_LABELS: Record<TutorialPhase, string> = {
   finances: "Finances",
   accounts: "Connect Accounts",
   settings: "Settings & Wrap-up",
+  engagement: "Engagement",
 };
 
 // ─── State helpers (localStorage) ──────────────────────────────────────────

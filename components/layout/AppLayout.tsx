@@ -10,6 +10,7 @@ import { ToastWrapper } from "@/components/ui/ToastWrapper";
 import { Menu, X } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
+import { HelpWidget } from "@/components/help/HelpWidget";
 
 export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const { data: session, status } = useSession();
@@ -150,6 +151,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
             </div>
           </main>
         </div>
+        <HelpWidget />
       </div>
     </ToastProvider>
   );

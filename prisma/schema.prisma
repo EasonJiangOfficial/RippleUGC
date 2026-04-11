@@ -80,6 +80,7 @@ model User {
   matchExclusions   MatchExclusion[]
   debugRequests     DebugRequest[]
   driveWatchFolders DriveWatchFolder[]
+  feedbacks         Feedback[]
 
 }
 
@@ -696,4 +697,41 @@ model ApprovalRecord {
   createdAt       DateTime          @default(now())
 
   scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+}
+
+// ─── User Feedback (help widget submissions) ────────────────────────────────
+
+enum FeedbackCategory {
+  BUG
+  FEATURE_REQUEST
+  USABILITY
+  OTHER
+}
+
+enum FeedbackStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+  DISMISSED
+}
+
+model Feedback {
+  id              String           @id @default(cuid())
+  userId          String
+  userEmail       String
+  userName        String?
+  category        FeedbackCategory
+  message         String           @db.Text
+  pageUrl         String?          @db.Text
+  userAgent       String?          @db.Text
+  screenshotPath  String?          // Supabase Storage path
+  status          FeedbackStatus   @default(OPEN)
+  adminNote       String?          @db.Text
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([userId])
 }

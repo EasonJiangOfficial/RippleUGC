@@ -709,11 +709,11 @@ export default function CreatePostPage() {
                     onChange={(e) => setDriveCampaignId(e.target.value)}
                     className="w-full appearance-none bg-black/5 dark:bg-white/5 border border-themed focus:border-black/30 dark:focus:border-white/30 rounded-xl px-4 py-3 text-themed text-sm focus:outline-none transition-all"
                   >
-                    <option value="" className="bg-zinc-900">
+                    <option value="" className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-white">
                       Select a campaign...
                     </option>
                     {campaigns.map((c) => (
-                      <option key={c.id} value={c.id} className="bg-zinc-900">
+                      <option key={c.id} value={c.id} className="bg-white dark:bg-zinc-900 text-gray-900 dark:text-white">
                         {c.name}
                       </option>
                     ))}

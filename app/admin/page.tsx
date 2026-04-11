@@ -10,6 +10,7 @@ import {
   BarChart3,
   Bug,
   DollarSign,
+  MessageSquare,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -23,6 +24,7 @@ import AdminManageTab from "./components/AdminManageTab";
 import AdminSettingsTab from "./components/AdminSettingsTab";
 import AdminDebugTab from "./components/AdminDebugTab";
 import AdminCostsTab from "./components/AdminCostsTab";
+import AdminFeedbackTab from "./components/AdminFeedbackTab";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -37,7 +39,7 @@ export default function AdminPage() {
   const [settingsForm, setSettingsForm] = useState<SiteSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [activeTab, setActiveTab] = useState<"stats" | "settings" | "manage" | "debug" | "costs">("stats");
+  const [activeTab, setActiveTab] = useState<"stats" | "settings" | "manage" | "debug" | "costs" | "feedback">("stats");
 
   // Usage tracker
   const [usageData, setUsageData] = useState<UsageData | null>(null);
@@ -631,6 +633,17 @@ export default function AdminPage() {
               )}
             </button>
             <button
+              onClick={() => setActiveTab("feedback")}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                activeTab === "feedback"
+                  ? "bg-purple-600/20 text-purple-400"
+                  : "text-themed-muted hover:text-themed"
+              }`}
+            >
+              <MessageSquare className="w-4 h-4 inline mr-1.5" />
+              Feedback
+            </button>
+            <button
               onClick={() => setActiveTab("costs")}
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
                 activeTab === "costs"
@@ -702,6 +715,8 @@ export default function AdminPage() {
               onUpdateDebugRequest={handleUpdateDebugRequest}
               updatingDebugId={updatingDebugId}
             />
+          ) : activeTab === "feedback" ? (
+            <AdminFeedbackTab />
           ) : activeTab === "costs" ? (
             <AdminCostsTab />
           ) : null}

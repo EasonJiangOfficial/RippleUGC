@@ -142,6 +142,8 @@ vite.config.ts.timestamp-*
 
 # Claude Code config (private, per-developer)
 .claude/
+CLAUDE.local.md
+.claude/settings.local.json
 
 # Test files (not needed in deployment)
 __tests__/

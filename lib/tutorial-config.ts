@@ -458,6 +458,7 @@ export const tutorialStepsByPhase: Record<TutorialPhase, TutorialStep[]> = {
   finances: financesPhase,
   accounts: accountsPhase,
   settings: settingsPhase,
+  engagement: [],
 };
 
 /** Flat list of all steps across all phases (in order). */
