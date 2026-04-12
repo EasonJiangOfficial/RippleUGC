@@ -10,6 +10,7 @@ import dayjs from "dayjs";
 import { encrypt } from "@/lib/encrypt";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
 import { matchQueue } from "@/lib/queue";
+import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
@@ -126,6 +127,7 @@ export async function GET(req: NextRequest) {
     });
     if (savedAccount) {
       syncTikTokPosts(savedAccount.id, access_token)
+        .then(() => migrateLinksAfterReconnect(userId!, savedAccount.id))
         .then(() => {
           return matchQueue.add(
             "match-after-oauth",

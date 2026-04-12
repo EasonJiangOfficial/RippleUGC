@@ -11,6 +11,7 @@ import dayjs from "dayjs";
 import { encrypt } from "@/lib/encrypt";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { matchQueue } from "@/lib/queue";
+import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
@@ -132,6 +133,7 @@ export async function GET(req: NextRequest) {
     });
     if (savedAccount) {
       syncInstagramPosts(savedAccount.id, graphApiUserId, longToken)
+        .then(() => migrateLinksAfterReconnect(userId!, savedAccount.id))
         .then(() => {
           // Trigger thumbnail matching after sync to deduplicate cross-platform videos
           return matchQueue.add(

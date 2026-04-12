@@ -13,6 +13,7 @@ import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { MessagingIntegrations } from "@/components/campaigns/MessagingIntegrations";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
+import { DocumentList } from "@/components/brand/DocumentList";
 
 import { useToast } from "@/lib/toast-context";
 import { openOAuthPopup } from "@/lib/oauth-popup";
@@ -100,6 +101,7 @@ interface Campaign {
   name: string;
   color: string | null;
   description: string | null;
+  brandId: string | null;
   createdAt: string;
   paymentPerVideo: number | null;
   basePayMinViews: number;
@@ -773,6 +775,9 @@ export default function CampaignDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* Brand onboarding documents (only for brand campaigns) */}
+      {campaign.brandId && <DocumentList campaignId={campaign.id} />}
 
       {/* Default Hashtags */}
       <GlassCard className="p-4">
@@ -1604,19 +1609,46 @@ export default function CampaignDetailPage() {
                   >
                     Prev
                   </button>
-                  {Array.from({ length: Math.ceil(campaignVideos.length / 5) }, (_, i) => (
-                    <button
-                      key={i + 1}
-                      onClick={() => setVideosPage(i + 1)}
-                      className={`w-7 h-7 text-xs rounded-lg border transition-colors ${
-                        videosPage === i + 1
-                          ? "border-blue-500 bg-blue-500/20 text-blue-400 font-medium"
-                          : "border-themed text-themed-muted hover:text-themed"
-                      }`}
-                    >
-                      {i + 1}
-                    </button>
-                  ))}
+                  {(() => {
+                    const totalPages = Math.ceil(campaignVideos.length / 5);
+                    const MAX_VISIBLE = 10;
+                    let start = Math.max(1, videosPage - Math.floor(MAX_VISIBLE / 2));
+                    let end = start + MAX_VISIBLE - 1;
+                    if (end > totalPages) {
+                      end = totalPages;
+                      start = Math.max(1, end - MAX_VISIBLE + 1);
+                    }
+                    const pages = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+                    return (
+                      <>
+                        {start > 1 && (
+                          <>
+                            <button onClick={() => setVideosPage(1)} className="w-7 h-7 text-xs rounded-lg border border-themed text-themed-muted hover:text-themed transition-colors">1</button>
+                            {start > 2 && <span className="text-xs text-themed-dim px-0.5">…</span>}
+                          </>
+                        )}
+                        {pages.map((page) => (
+                          <button
+                            key={page}
+                            onClick={() => setVideosPage(page)}
+                            className={`w-7 h-7 text-xs rounded-lg border transition-colors ${
+                              videosPage === page
+                                ? "border-blue-500 bg-blue-500/20 text-blue-400 font-medium"
+                                : "border-themed text-themed-muted hover:text-themed"
+                            }`}
+                          >
+                            {page}
+                          </button>
+                        ))}
+                        {end < totalPages && (
+                          <>
+                            {end < totalPages - 1 && <span className="text-xs text-themed-dim px-0.5">…</span>}
+                            <button onClick={() => setVideosPage(totalPages)} className="w-7 h-7 text-xs rounded-lg border border-themed text-themed-muted hover:text-themed transition-colors">{totalPages}</button>
+                          </>
+                        )}
+                      </>
+                    );
+                  })()}
                   <button
                     onClick={() => setVideosPage((p) => Math.min(Math.ceil(campaignVideos.length / 5), p + 1))}
                     disabled={videosPage === Math.ceil(campaignVideos.length / 5)}
