@@ -82,12 +82,12 @@ export async function GET(req: NextRequest) {
     const { access_token, refresh_token, expires_in, open_id } = tokenRes.data;
 
     const userRes = await axios.get(TIKTOK_USER_URL, {
-      params: { fields: "open_id,union_id,display_name,username,avatar_url" },
+      params: { fields: "open_id,display_name,avatar_url" },
       headers: { Authorization: `Bearer ${access_token}` },
     });
 
     const username: string =
-      userRes.data.data?.user?.username ?? userRes.data.data?.user?.display_name ?? "TikTok User";
+      userRes.data.data?.user?.display_name ?? "TikTok User";
 
     const encryptedAccessToken = encrypt(access_token);
     const encryptedRefreshToken = refresh_token ? encrypt(refresh_token) : null;
