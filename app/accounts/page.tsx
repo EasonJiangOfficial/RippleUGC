@@ -7,8 +7,9 @@ import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { Badge } from "@/components/ui/Badge";
 import { motion } from "framer-motion";
-import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2 } from "lucide-react";
+import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Globe } from "lucide-react";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
+import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal";
 import dayjs from "dayjs";
 import { useToast } from "@/lib/toast-context";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -36,6 +37,7 @@ interface ConnectedAccount {
   cookieExpired: boolean;
   cookieExpiresInDays: number | null;
   autoWarmup: boolean;
+  hasProxy: boolean;
   campaignId: string | null;
   campaign: Campaign | null;
 }
@@ -47,6 +49,7 @@ export default function AccountsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
   const [showBatchLink, setShowBatchLink] = useState(false);
+  const [proxyAccount, setProxyAccount] = useState<ConnectedAccount | null>(null);
   const [isPro, setIsPro] = useState(false);
 
   const toast = useToast();
@@ -350,6 +353,31 @@ export default function AccountsPage() {
                   </div>
                 </div>
 
+                {/* Warmup Proxy row — per-account residential/mobile proxy */}
+                <div className={`mt-3 p-3 rounded-lg surface-secondary border border-themed ${!isPro ? "opacity-50" : ""}`}>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Globe className="w-4 h-4 text-themed-muted" />
+                      <span className="text-xs font-medium text-themed-muted">Warmup Proxy</span>
+                      {!isPro ? (
+                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Pro</Badge>
+                      ) : account.hasProxy ? (
+                        <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Configured</Badge>
+                      ) : (
+                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not set</Badge>
+                      )}
+                    </div>
+                    {isPro && (
+                      <button
+                        onClick={() => setProxyAccount(account)}
+                        className="text-xs font-medium text-themed-muted hover:text-themed underline decoration-dotted underline-offset-2"
+                      >
+                        {account.hasProxy ? "Edit" : "Set up"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 <div className="mt-4 pt-4 border-t border-themed flex justify-between items-center">
                   <span className="text-xs text-themed-dim">
                     Connected {dayjs(account.createdAt).format("MMM D")}
@@ -397,6 +425,21 @@ export default function AccountsPage() {
           onSuccess={() => fetchAccounts()}
         />
       )}
+
+      <ProxyConfigModal
+        isOpen={proxyAccount !== null}
+        onClose={() => setProxyAccount(null)}
+        accountId={proxyAccount?.id ?? ""}
+        accountLabel={proxyAccount ? `@${proxyAccount.username || proxyAccount.platformUserId}` : ""}
+        hasProxy={proxyAccount?.hasProxy ?? false}
+        onSaved={(hasProxy) => {
+          if (proxyAccount) {
+            setAccounts((prev) =>
+              prev.map((a) => (a.id === proxyAccount.id ? { ...a, hasProxy } : a))
+            );
+          }
+        }}
+      />
     </div>
   );
 }

@@ -29,6 +29,8 @@ export async function GET(req: NextRequest) {
       cookieLinkedAt: true,
       cookieExpiresAt: true,
       autoWarmup: true,
+      // proxyUrl is encrypted; we only surface a boolean to the client.
+      proxyUrl: true,
       createdAt: true,
       campaignId: true,
       campaign: { select: { id: true, name: true, color: true } },
@@ -37,21 +39,27 @@ export async function GET(req: NextRequest) {
   });
 
   return NextResponse.json(
-    accounts.map((a) => ({
-      ...a,
-      tokenExpired: a.tokenExpiresAt
-        ? dayjs(a.tokenExpiresAt).isBefore(dayjs())
-        : false,
-      tokenExpiresInDays: a.tokenExpiresAt
-        ? dayjs(a.tokenExpiresAt).diff(dayjs(), "day")
-        : null,
-      cookieLinked: !!a.cookieLinkedAt,
-      cookieExpired: a.cookieExpiresAt
-        ? dayjs(a.cookieExpiresAt).isBefore(dayjs())
-        : false,
-      cookieExpiresInDays: a.cookieExpiresAt
-        ? dayjs(a.cookieExpiresAt).diff(dayjs(), "day")
-        : null,
-    }))
+    accounts.map((a) => {
+      // Strip the encrypted proxyUrl before sending to client — only expose
+      // a boolean so UI can show "configured / not configured".
+      const { proxyUrl, ...rest } = a;
+      return {
+        ...rest,
+        tokenExpired: a.tokenExpiresAt
+          ? dayjs(a.tokenExpiresAt).isBefore(dayjs())
+          : false,
+        tokenExpiresInDays: a.tokenExpiresAt
+          ? dayjs(a.tokenExpiresAt).diff(dayjs(), "day")
+          : null,
+        cookieLinked: !!a.cookieLinkedAt,
+        cookieExpired: a.cookieExpiresAt
+          ? dayjs(a.cookieExpiresAt).isBefore(dayjs())
+          : false,
+        cookieExpiresInDays: a.cookieExpiresAt
+          ? dayjs(a.cookieExpiresAt).diff(dayjs(), "day")
+          : null,
+        hasProxy: !!proxyUrl,
+      };
+    })
   );
 }

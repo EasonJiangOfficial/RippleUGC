@@ -15,6 +15,7 @@ UserAvatar → settings page → /api/user/avatar → S3
 /api/accounts → accounts, settings
 /api/accounts/[id]/cookies → BatchLinkCookiesModal
 /api/accounts/[id]/auto-warmup → accounts, campaigns/[id]
+/api/accounts/[id]/proxy → accounts (ProxyConfigModal, PATCH encrypted save / DELETE clear)
 /api/posts → PlannerSlideout (POST), posts pages (GET)
 /api/posts/[id] → posts/[id]
 /api/user/profile → settings, sidebar
@@ -48,3 +49,35 @@ Schedule post → BullMQ postQueue → worker/index.ts:
 3. Publish to Instagram (Graph API v25.0) / TikTok (Content Posting API v2)
 4. Post-post warmup (fire-and-forget)
 5. Send failure email if needed
+
+## Warmup Anti-Detection Stack (2026 hardening)
+
+worker/warmup.ts uses layered mitigations to avoid shadowban / action blocks:
+
+1. **Patchright** (drop-in Playwright replacement) — removes CDP `Runtime.enable`
+   leak (the #1 bot signal). Falls back to stock Playwright if unavailable.
+   Set `WARMUP_USE_REAL_CHROME=true` to opt into real Chrome binary (strongest
+   mode — requires Chrome installed on the host).
+2. **Per-account proxy** (`ConnectedAccount.proxyUrl`, AES-256-GCM encrypted)
+   — one residential/mobile IP per account prevents cross-account IP cluster
+   linkage. Without a proxy, all accounts share the worker's datacenter IP
+   (high shadowban risk).
+3. **Per-account deterministic fingerprint** (`ConnectedAccount.fingerprintSeed`,
+   UUID) — seeds `lib/engagement/fingerprint.ts` to derive stable per-account
+   UA / viewport / timezone / locale / WebGL renderer / canvas noise. Same
+   account → same fingerprint every session. Different accounts → different
+   fingerprints (no cluster signal).
+4. **Humanized interactions** (`lib/engagement/humanize.ts`) — curved Bezier
+   mouse paths, off-center clicks (30-70% inner region), variable scroll
+   distance (±20%) with ~12% over-scroll-and-correct, variable keystroke
+   timing (120-220ms per char with occasional longer pauses).
+5. **Action jitter** (`ActionJitter` class) — enforces 4-7s minimum gap
+   between consecutive same-type actions (e.g. LIKE → next LIKE) so the bot
+   never bursts "like, like, like" faster than human tap cadence.
+6. **Per-account comment voice** (`lib/engagement/comments.ts`) — 120+
+   comment pool partitioned into 6 voices (hype, relatable, underrated,
+   question, short-react, emoji). Account's `fingerprintSeed` biases it
+   toward one primary voice (70%) + full pool (30%) so account comment
+   histories look distinct.
+7. **Reduced surface area** — warmup runs only 5 min pre-post + 5 min
+   post-post (`WARMUP_DURATION_MS` default), not 24/7.

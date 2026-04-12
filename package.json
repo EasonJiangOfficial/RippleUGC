@@ -49,6 +49,7 @@
     "next": "^16.1.6",
     "next-auth": "^4.24.13",
     "node-cron": "^4.2.1",
+    "patchright": "^1.59.4",
     "playwright": "^1.58.2",
     "playwright-extra": "^4.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2",

@@ -61,6 +61,7 @@ model User {
   brandWebsite   String?
   brandRole      String?   // e.g. "CMO", "Marketing Manager", "Founder"
   brandCompanySize String? // e.g. "1-10", "11-50", "51-200", "201-500", "500+"
+  brandSlug      String?   @unique     // e.g. "acme" -> acme.rippleugc.com
   brandSeats     Int       @default(1) // number of seats for brand pricing
 
   createdAt     DateTime  @default(now())
@@ -81,6 +82,17 @@ model User {
   debugRequests     DebugRequest[]
   driveWatchFolders DriveWatchFolder[]
   feedbacks         Feedback[]
+
+  // Brand platform relations
+  brandMembers          BrandMembership[]     @relation("BrandMembers")
+  creatorMemberships    BrandMembership[]     @relation("CreatorMemberships")
+  brandInvites          BrandInvite[]         @relation("BrandInvitesCreated")
+  brandPayCycles        PayCycle[]            @relation("BrandPayCycles")
+  creatorPayCycleEntries PayCycleEntry[]      @relation("CreatorPayCycleEntries")
+  postComments          PostComment[]         @relation("PostComments")
+  notifications         Notification[]        @relation("UserNotifications")
+  brandTeam             BrandTeamMember[]     @relation("BrandTeam")
+  teamMemberships       BrandTeamMember[]     @relation("TeamMemberships")
 
 }
 
@@ -132,8 +144,11 @@ model Campaign {
   color       String   @default("#6366f1")
 
   // Brand integration
-  brandId     String?              // null for creator-only campaigns, set for brand campaigns
-  inviteCode  String?   @unique    // shareable invite link code
+  brandId          String?              // null for creator-only campaigns, set for brand campaigns
+  inviteCode       String?   @unique    // shareable invite link code
+  requireApproval  Boolean   @default(false) // brand must approve posts before publishing
+  approvalMode     String    @default("NONE") // NONE | ON_SITE | DISCORD | SLACK
+  payCycleFrequency String?  // WEEKLY | BIWEEKLY | MONTHLY (null = no auto pay cycles)
 
   // Hashtags
   defaultHashtags  String? @db.Text // space-separated default hashtags for posts in this campaign
@@ -162,6 +177,9 @@ model Campaign {
   inspirationSources       InspirationSource[]
   messagingIntegrations    CampaignMessaging[]
   driveWatchFolder         DriveWatchFolder?
+  payCycles                PayCycle[]
+  documents                CampaignDocument[]
+  brandInvites             BrandInvite[]
 
   @@unique([userId, name])
 }
@@ -189,6 +207,10 @@ model ConnectedAccount {
   cookieLinkedAt   DateTime?           // when cookies were last saved
   cookieExpiresAt  DateTime?           // estimated expiry (IG: 90d, TikTok: 30d)
   autoWarmup       Boolean   @default(false) // auto warmup before/after scheduled posts
+
+  // Warmup bot anti-detection config
+  proxyUrl         String?   @db.Text  // per-account residential/mobile proxy — AES-256-GCM encrypted "http://user:pass@host:port"
+  fingerprintSeed  String?             // stable random seed (UUID) for deterministic per-account browser fingerprint
 
   disconnectedAt DateTime?         // soft-delete: set when user disconnects, cleared on reconnect
 
@@ -248,10 +270,11 @@ model ScheduledPost {
   firstComment String?    @db.Text
   scheduledAt  DateTime
   recordWarmup Boolean    @default(false) // record warmup sessions for this post
-  publishJobId String?   // current BullMQ job ID — used to detect stale jobs after reschedule
-  status      PostStatus @default(SCHEDULED)
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  publishJobId    String?   // current BullMQ job ID — used to detect stale jobs after reschedule
+  rejectionReason String?   @db.Text // brand's reason for rejection
+  status          PostStatus @default(SCHEDULED)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
 
   user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
@@ -260,6 +283,7 @@ model ScheduledPost {
   logs                PostLog[]
   engagementSessions  EngagementSession[]
   approvalRecords     ApprovalRecord[]
+  comments            PostComment[]
 
   @@index([userId])
   @@index([campaignId])
@@ -374,6 +398,10 @@ model SiteSettings {
 
   // Admin cost overrides — JSON map of service name → { monthlyCost, usage, plan }
   costOverrides       Json     @default("{}")
+
+  // Brand billing
+  brandSeatPriceUsd   Float    @default(49)    // per-seat monthly price for brands
+  brandCalendlyUrl    String?                  // Calendly link for brand demo booking
 
   updatedAt           DateTime @updatedAt
 }
@@ -737,4 +765,150 @@ model Feedback {
 
   @@index([status])
   @@index([userId])
+}
+
+// ─── Brand Membership (creator-to-brand explicit link) ──────────────────────
+
+model BrandMembership {
+  id        String   @id @default(cuid())
+  brandId   String
+  creatorId String
+  joinedAt  DateTime @default(now())
+
+  brand   User @relation("BrandMembers", fields: [brandId], references: [id], onDelete: Cascade)
+  creator User @relation("CreatorMemberships", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@unique([brandId, creatorId])
+  @@index([brandId])
+  @@index([creatorId])
+}
+
+// ─── Brand Team Members (multi-user brand accounts) ─────────────────────────
+
+model BrandTeamMember {
+  id        String   @id @default(cuid())
+  brandId   String
+  userId    String
+  role      String   @default("MANAGER") // OWNER | MANAGER
+  invitedAt DateTime @default(now())
+
+  brand User @relation("BrandTeam", fields: [brandId], references: [id], onDelete: Cascade)
+  user  User @relation("TeamMemberships", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([brandId, userId])
+  @@index([brandId])
+}
+
+// ─── Pay Cycles (recurring payout periods) ──────────────────────────────────
+
+model PayCycle {
+  id          String    @id @default(cuid())
+  campaignId  String
+  brandId     String
+  frequency   String    // WEEKLY | BIWEEKLY | MONTHLY
+  periodStart DateTime
+  periodEnd   DateTime
+  status      String    @default("OPEN") // OPEN | CLOSED | PAID
+  totalAmount Float     @default(0)
+  closedAt    DateTime?
+  paidAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  campaign Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  brand    User         @relation("BrandPayCycles", fields: [brandId], references: [id])
+  entries  PayCycleEntry[]
+
+  @@index([campaignId])
+  @@index([brandId])
+  @@index([status])
+}
+
+model PayCycleEntry {
+  id         String   @id @default(cuid())
+  payCycleId String
+  creatorId  String
+  videoCount Int      @default(0)
+  totalViews Int      @default(0)
+  basePay    Float    @default(0)
+  bonusPay   Float    @default(0)
+  totalPay   Float    @default(0)
+  createdAt  DateTime @default(now())
+
+  payCycle PayCycle @relation(fields: [payCycleId], references: [id], onDelete: Cascade)
+  creator  User     @relation("CreatorPayCycleEntries", fields: [creatorId], references: [id])
+
+  @@unique([payCycleId, creatorId])
+}
+
+// ─── Campaign Documents (content briefs, onboarding files) ──────────────────
+
+model CampaignDocument {
+  id          String   @id @default(cuid())
+  campaignId  String
+  uploadedBy  String
+  filename    String
+  storagePath String   // Supabase Storage path in "campaign-documents" bucket
+  mimeType    String
+  sizeBytes   BigInt
+  category    String   @default("GENERAL") // GENERAL | BRAND_GUIDELINES | VIDEO_GUIDELINES | WARMUP | CONTACT
+  createdAt   DateTime @default(now())
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId])
+}
+
+// ─── Post Comments (brand pre-publish review feedback) ──────────────────────
+
+model PostComment {
+  id              String   @id @default(cuid())
+  scheduledPostId String
+  authorId        String
+  body            String   @db.Text
+  createdAt       DateTime @default(now())
+
+  scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+  author        User          @relation("PostComments", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([scheduledPostId])
+}
+
+// ─── Brand Invites (email invitations to creators) ──────────────────────────
+
+model BrandInvite {
+  id          String    @id @default(cuid())
+  campaignId  String
+  brandId     String
+  email       String
+  token       String    @unique                // random URL-safe token for the magic-link
+  status      String    @default("PENDING")    // PENDING | ACCEPTED | EXPIRED | CANCELLED
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  acceptedBy  String?                          // User id who accepted (creatorId)
+  createdAt   DateTime  @default(now())
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  brand    User     @relation("BrandInvitesCreated", fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@index([brandId])
+  @@index([email])
+  @@index([status])
+}
+
+// ─── Notifications (in-app notification center) ─────────────────────────────
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String   // POST_PUBLISHED | POST_FAILED | BRAND_APPROVED | BRAND_REJECTED | BRAND_COMMENT | PAY_CYCLE_CLOSED | CAMPAIGN_INVITE
+  title     String
+  body      String   @db.Text
+  linkUrl   String?
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation("UserNotifications", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read])
+  @@index([userId, createdAt])
 }

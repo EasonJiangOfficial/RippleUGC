@@ -1,38 +1,70 @@
 /**
  * Warmup Worker — runs as a separate process from the main post worker.
  *
- * Manages a single shared Playwright browser instance and processes warmup
- * jobs in parallel using isolated BrowserContext per account.
+ * Manages a single shared browser instance (Patchright-patched Chromium) and
+ * processes warmup jobs in parallel using isolated BrowserContext per account.
  *
  * Start with: npm run warmup-worker
  *
+ * Anti-detection architecture (2026 hardening):
+ *  - Patchright drop-in replaces Playwright — removes CDP Runtime.enable leak,
+ *    the #1 bot signal. Falls back to stock Playwright if patchright isn't
+ *    installed (e.g. in CI).
+ *  - Per-account mobile/residential proxy via ConnectedAccount.proxyUrl
+ *    (one IP per account — prevents cross-account IP cluster linkage).
+ *  - Per-account deterministic fingerprint (ConnectedAccount.fingerprintSeed)
+ *    seeds unique UA, viewport, timezone, locale, WebGL renderer, canvas
+ *    noise — so accounts don't share a fingerprint cluster.
+ *  - WARMUP_USE_REAL_CHROME=true opts into channel: "chrome" (requires real
+ *    Chrome install on the host — strongest Patchright mode). Defaults to
+ *    stock Chromium, still patched but weaker against advanced detection.
+ *
  * Architecture:
- *  - One shared chromium browser (stays warm, ~200MB)
+ *  - One shared browser (stays warm, ~200MB)
  *  - One BrowserContext per warmup job (~150MB each, isolated cookie jar)
  *  - All contexts run in parallel — true simultaneous multi-account warmup
  *  - Contexts are destroyed after each warmup completes
  */
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
-import { chromium as playwrightChromium, type Browser } from "playwright";
+import type { Browser, BrowserContextOptions } from "playwright";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { uploadBuffer, getPublicUrl } from "@/lib/storage";
 import { runWarmup } from "@/lib/engagement/warmup-bot";
+import { getFingerprint, buildFingerprintInitScript } from "@/lib/engagement/fingerprint";
 import type { WarmupJobData } from "@/lib/queue";
 
-// Use playwright-extra with stealth plugin to avoid CAPTCHA detection
-let chromium: typeof playwrightChromium;
+// ─── Browser driver selection ────────────────────────────────────────────────
+//
+// Prefer Patchright (patched Playwright that removes CDP leaks). Fall back to
+// stock Playwright if Patchright fails to load. We intentionally do NOT use
+// playwright-extra + stealth anymore — that plugin's patches are themselves a
+// recognized fingerprint in anti-bot training data (see research doc).
+
+type ChromiumLauncher = typeof import("playwright").chromium;
+
+let chromium: ChromiumLauncher;
+let driverName = "playwright";
 try {
-  const { chromium: stealthChromium } = require("playwright-extra");
-  const StealthPlugin = require("puppeteer-extra-plugin-stealth");
-  stealthChromium.use(StealthPlugin());
-  chromium = stealthChromium;
-  console.log("[warmup-worker] Stealth plugin loaded — anti-detection enabled");
-} catch {
-  chromium = playwrightChromium;
-  console.log("[warmup-worker] Stealth plugin not available — using standard Playwright");
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const patchright = require("patchright");
+  chromium = patchright.chromium as ChromiumLauncher;
+  driverName = "patchright";
+  console.log("[warmup-worker] Patchright loaded — CDP leak patched");
+} catch (err) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const pw = require("playwright");
+  chromium = pw.chromium as ChromiumLauncher;
+  console.warn(
+    "[warmup-worker] Patchright unavailable, falling back to stock Playwright:",
+    err instanceof Error ? err.message : err
+  );
 }
+
+// Use real Chrome binary if explicitly enabled (Patchright's strongest mode).
+// Requires Google Chrome installed on the host (e.g. via Railway Dockerfile).
+const USE_REAL_CHROME = process.env.WARMUP_USE_REAL_CHROME === "true";
 
 // ─── Redis connection ────────────────────────────────────────────────────────
 
@@ -54,14 +86,23 @@ let browser: Browser | null = null;
 async function getBrowser(): Promise<Browser> {
   if (browser && browser.isConnected()) return browser;
 
-  console.log("[warmup-worker] Launching shared Chromium browser...");
+  console.log(
+    `[warmup-worker] Launching shared browser (driver=${driverName}, channel=${USE_REAL_CHROME ? "chrome" : "chromium"})...`
+  );
   browser = await chromium.launch({
     headless: process.env.ENGAGEMENT_HEADLESS !== "false",
+    // channel: "chrome" uses real Google Chrome installed on the host.
+    // Patchright is significantly stronger with real Chrome — it can patch
+    // anti-detection values into the Chrome runtime that stock Chromium
+    // doesn't support. Requires Chrome installed on the container/host.
+    ...(USE_REAL_CHROME ? { channel: "chrome" } : {}),
     args: [
       "--no-sandbox",
       "--disable-setuid-sandbox",
       "--disable-dev-shm-usage",
-      "--disable-gpu",
+      // NOTE: --disable-gpu removed — some anti-bot systems flag missing
+      // WebGL output as a virtual-machine signal. Keep GPU enabled even
+      // in headless mode (SwiftShader will render).
     ],
   });
 
@@ -72,6 +113,40 @@ async function getBrowser(): Promise<Browser> {
 
   console.log("[warmup-worker] Browser ready");
   return browser;
+}
+
+// ─── Proxy helpers ───────────────────────────────────────────────────────────
+
+/**
+ * Parse an encrypted proxy URL field into Playwright-compatible proxy config.
+ * Returns null if the field is empty / invalid.
+ *
+ * Expected format after decrypt: "http://user:pass@host:port" OR
+ * "http://host:port" (unauthenticated).
+ */
+function parseProxyUrl(
+  encrypted: string | null | undefined
+): BrowserContextOptions["proxy"] | null {
+  if (!encrypted) return null;
+  let decrypted: string;
+  try {
+    decrypted = decrypt(encrypted);
+  } catch {
+    console.warn("[warmup-worker] proxy decrypt failed — skipping proxy");
+    return null;
+  }
+  try {
+    const parsed = new URL(decrypted);
+    const server = `${parsed.protocol}//${parsed.hostname}${parsed.port ? `:${parsed.port}` : ""}`;
+    return {
+      server,
+      ...(parsed.username ? { username: decodeURIComponent(parsed.username) } : {}),
+      ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}),
+    };
+  } catch {
+    console.warn("[warmup-worker] proxy URL malformed — skipping proxy");
+    return null;
+  }
 }
 
 // ─── Worker ──────────────────────────────────────────────────────────────────
@@ -86,10 +161,16 @@ const warmupWorker = new Worker<WarmupJobData>(
       `[warmup-worker] Starting ${platform} warmup for @${username} (${sessionType}${shouldRecord ? ", recording" : ""})`
     );
 
-    // Fetch cookies
+    // Fetch cookies + anti-detection config
     const account = await prisma.connectedAccount.findUnique({
       where: { id: connectedAccountId },
-      select: { browserCookies: true, cookieExpiresAt: true, autoWarmup: true },
+      select: {
+        browserCookies: true,
+        cookieExpiresAt: true,
+        autoWarmup: true,
+        proxyUrl: true,
+        fingerprintSeed: true,
+      },
     });
 
     if (!account?.autoWarmup) {
@@ -116,6 +197,18 @@ const warmupWorker = new Worker<WarmupJobData>(
       return;
     }
 
+    // Generate deterministic fingerprint for this account
+    const fp = getFingerprint(account.fingerprintSeed, platform);
+
+    // Parse per-account proxy if configured
+    const proxy = parseProxyUrl(account.proxyUrl);
+    if (!proxy) {
+      console.warn(
+        `[warmup-worker] @${username} no proxy configured — running through worker IP (cluster risk). ` +
+        `Configure ConnectedAccount.proxyUrl with a residential/mobile proxy.`
+      );
+    }
+
     // Create engagement session record
     const session = await prisma.engagementSession.create({
       data: {
@@ -129,23 +222,30 @@ const warmupWorker = new Worker<WarmupJobData>(
 
     // Get shared browser and create isolated context
     const sharedBrowser = await getBrowser();
-    const viewport = platform === "INSTAGRAM"
-      ? { width: 390, height: 844 }
-      : { width: 900, height: 800 }; // TikTok desktop needs wider viewport for icons
-    const context = await sharedBrowser.newContext({
-      userAgent:
-        platform === "INSTAGRAM"
-          ? "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-          // TikTok: desktop UA — mobile swiper doesn't respond to programmatic scroll
-          : "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      viewport,
-      // Instagram needs isMobile for proper Reels layout
+    const contextOptions: BrowserContextOptions = {
+      userAgent: fp.userAgent,
+      viewport: fp.viewport,
+      locale: fp.locale,
+      timezoneId: fp.timezone,
+      // Instagram needs isMobile + hasTouch for proper Reels layout
       ...(platform === "INSTAGRAM" ? { hasTouch: true, isMobile: true } : {}),
-      ...(shouldRecord ? { recordVideo: { dir: `/tmp/warmup-recordings`, size: viewport } } : {}),
-    });
+      ...(proxy ? { proxy } : {}),
+      ...(shouldRecord ? { recordVideo: { dir: `/tmp/warmup-recordings`, size: fp.viewport } } : {}),
+    };
+
+    const context = await sharedBrowser.newContext(contextOptions);
+
+    // Inject fingerprint spoofing script BEFORE any page JS runs
+    await context.addInitScript(buildFingerprintInitScript(fp));
 
     // Inject cookies
     await context.addCookies(cookies);
+
+    console.log(
+      `[warmup-worker] @${username} context ready — proxy=${proxy ? "yes" : "no"}, ` +
+      `fingerprint=${account.fingerprintSeed ? "seeded" : "random"}, tz=${fp.timezone}, ` +
+      `viewport=${fp.viewport.width}x${fp.viewport.height}`
+    );
 
     try {
       await runWarmup({
@@ -153,6 +253,7 @@ const warmupWorker = new Worker<WarmupJobData>(
         platform,
         username,
         context,
+        fingerprintSeed: account.fingerprintSeed,
       });
     } finally {
       // Upload recording to S3 if enabled
@@ -217,5 +318,6 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
 console.log(
-  `[warmup-worker] Ready — concurrency: ${concurrency}, listening for warmup-session jobs`
+  `[warmup-worker] Ready — driver=${driverName}, concurrency=${concurrency}, ` +
+  `realChrome=${USE_REAL_CHROME}, listening for warmup-session jobs`
 );

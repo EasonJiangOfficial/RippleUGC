@@ -43,12 +43,32 @@ InteractiveDemo → app/page.tsx (landing page demo widget)
 
 ## Warmup System Components
 
-warmup-bot.ts → lib/engagement/warmup-bot.ts (Playwright-based engagement bot)
-  - Instagram: mouse.wheel scroll, force:true clicks, video duration detection
-  - TikTok: ArrowDown (desktop UA), data-e2e selectors, .last() targeting
-  - Stealth: playwright-extra + puppeteer-extra-plugin-stealth
+warmup-bot.ts → lib/engagement/warmup-bot.ts (Patchright-based engagement bot)
+  - Instagram: humanScrollWheel (curved, variable), force:true clicks, video duration detection
+  - TikTok: humanScrollKey (ArrowDown + occasional double-tap), data-e2e selectors, .last() targeting
+  - Stealth: Patchright (removes CDP Runtime.enable leak) — NOT playwright-extra anymore
+  - Humanize: humanClick (off-center Bezier), humanType (variable keystrokes), ActionJitter (4-7s gap between same-type actions)
+  - Comment voice: pickCommentForAccount (per-seed voice bias across 120+ pool)
+  - Per-account: proxy URL (encrypted), fingerprintSeed (deterministic FP)
   - Ad skip: detects "Sponsored"/"Ad"/"Promoted" text
   - Actions: LIKE, COMMENT, COPY_LINK, FOLLOW, RESHARE, SAVE, SCROLL
+
+lib/engagement/fingerprint.ts → seededRng + getFingerprint + buildFingerprintInitScript
+  - Deterministic per-seed: UA, viewport, timezone, locale, hw concurrency, deviceMemory, WebGL vendor/renderer, canvas noise
+  - Patches: navigator.hardwareConcurrency/deviceMemory, WebGL getParameter (UNMASKED_VENDOR/RENDERER), Canvas toDataURL (per-account noise byte)
+
+lib/engagement/humanize.ts → pointInBox, humanMouseMove, humanClick, humanType, humanScrollWheel, humanScrollKey, ActionJitter
+
+lib/engagement/comments.ts → 120+ entries split into 6 voices; pickCommentForAccount (70% primary voice + 30% full pool per seed)
+
+components/engagement/ProxyConfigModal.tsx → accounts page (per-account proxy setup)
+  - PATCH /api/accounts/[id]/proxy — encrypt & save
+  - DELETE /api/accounts/[id]/proxy — clear
+  - hasProxy boolean surfaced in GET /api/accounts (plaintext never returned)
+
+Dockerfile.warmup → Railway warmup service build
+  - Installs both stock Chromium (Playwright default) AND Google Chrome stable
+  - Set WARMUP_USE_REAL_CHROME=true to opt into Patchright's strongest mode (uses real Chrome)
 
 worker/warmup.ts → Railway warmup worker service (chic-endurance)
 worker/scrape.ts → Railway scrape worker service (harmonious-intuition)

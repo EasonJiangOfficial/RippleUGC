@@ -1,15 +1,30 @@
 /**
- * Warmup Bot — lightweight Playwright engagement that accepts an existing BrowserContext.
+ * Warmup Bot — lightweight Playwright engagement that accepts an existing
+ * BrowserContext (shared-browser architecture).
  *
- * Unlike the full engagement bots (instagram-bot.ts, tiktok-bot.ts) which launch
- * their own browser, the warmup bot runs on a shared browser with parallel contexts.
- * Each context gets its own isolated cookie jar for a specific account.
+ * Session duration: 5 minutes default (WARMUP_DURATION_MS env override).
  *
- * Session duration: 5 minutes (configurable via WARMUP_DURATION_MS env var).
+ * Anti-detection layers baked in:
+ *   - Humanized mouse/scroll/click (curved Bezier paths, off-center clicks,
+ *     variable scroll distance with occasional over-scroll) — see humanize.ts
+ *   - Per-same-type-action jitter (avoids "like, like, like" bursts that
+ *     look machine-paced) — see ActionJitter
+ *   - Per-account comment voice (different accounts emphasize different
+ *     comment styles so the fleet doesn't share a comment fingerprint) —
+ *     see comments.ts pickCommentForAccount
+ *   - Gaussian watch duration centered on actual video length
+ *   - Ad detection + skip (Sponsored label on IG; Sponsored/Ad/Promoted on TT)
  */
 import type { BrowserContext, Page } from "playwright";
 import { prisma } from "@/lib/prisma";
-import { pickRandomComment } from "./comments";
+import { pickCommentForAccount } from "./comments";
+import {
+  ActionJitter,
+  humanClick,
+  humanScrollKey,
+  humanScrollWheel,
+  humanType,
+} from "./humanize";
 import type { EngagementActionType } from "@prisma/client";
 
 // ─── Config ──────────────────────────────────────────────────────────────────
@@ -18,11 +33,9 @@ const WARMUP_DURATION_MS = parseInt(
   process.env.WARMUP_DURATION_MS ?? String(5 * 60 * 1000),
   10
 );
-const MIN_DELAY_MS = 3_000;
-const MAX_DELAY_MS = 10_000;
 
 const ACTION_RATES: Record<EngagementActionType, number> = {
-  LIKE: 0.60,
+  LIKE: 0.55,
   COPY_LINK: 0.15,
   FOLLOW: 0.10,
   RESHARE: 0.05,
@@ -32,14 +45,6 @@ const ACTION_RATES: Record<EngagementActionType, number> = {
 };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function gaussianDelay(min: number, max: number): number {
-  const u1 = Math.random();
-  const u2 = Math.random();
-  const normal = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-  const normalized = Math.min(1, Math.max(0, (normal + 3) / 6));
-  return Math.round(min + normalized * (max - min));
-}
 
 function shouldPerform(rate: number): boolean {
   return Math.random() < rate;
@@ -60,7 +65,14 @@ export interface WarmupBotOptions {
   platform: "INSTAGRAM" | "TIKTOK";
   username: string;
   context: BrowserContext;
+  /** Optional custom per-campaign comments merged into the pool. */
   customComments?: readonly string[];
+  /**
+   * Account-level fingerprint seed — used to derive the account's comment
+   * voice bias. Same seed → same voice → distinct per-account comment
+   * pattern across the fleet.
+   */
+  fingerprintSeed?: string | null;
 }
 
 // ─── Popup dismissal ────────────────────────────────────────────────────────
@@ -147,10 +159,11 @@ async function dismissPopups(
 export async function runWarmup(
   options: WarmupBotOptions
 ): Promise<{ actionsPerformed: number }> {
-  const { sessionId, platform, username, context, customComments } = options;
+  const { sessionId, platform, username, context, customComments, fingerprintSeed } = options;
   const tag = platform === "INSTAGRAM" ? "ig-warmup" : "tt-warmup";
   const actionCounts: Record<string, number> = {};
   let actionsPerformed = 0;
+  const jitter = new ActionJitter();
 
   async function recordAction(
     action: EngagementActionType,
@@ -192,7 +205,7 @@ export async function runWarmup(
       timeout: 30_000,
     });
 
-    // Dismiss popups (Instagram: "Save login info?", "Turn on notifications?", etc.)
+    // Dismiss popups (IG: "Save login info?", "Turn on notifications?", etc.)
     // (TikTok: "Get the full app experience", cookie banners, etc.)
     await dismissPopups(page, platform, tag, username);
     await sleep(3_000 + Math.random() * 2_000);
@@ -231,21 +244,18 @@ export async function runWarmup(
         break;
       }
 
-      // Scroll to next video
+      // Humanized scroll to next video
       try {
         if (platform === "INSTAGRAM") {
-          const reelNum = (actionCounts["SCROLL"] ?? 0) + 1;
-          // Instagram Reels: mouse.wheel triggers natural snap-scroll behavior
-          await page.mouse.move(195, 400);
-          await page.mouse.wheel(0, 900);
-          await sleep(1200);
+          // Base 900px ± 20%, with ~12% over-scroll-and-correct motion
+          await humanScrollWheel(page, 900);
+          await sleep(1100 + Math.random() * 400);
         } else {
-          // TikTok desktop: ArrowDown advances to next video
-          await page.keyboard.press("ArrowDown");
-          await sleep(1000);
+          // TikTok desktop: ArrowDown (with occasional double-tap + correction)
+          await humanScrollKey(page);
+          await sleep(900 + Math.random() * 400);
           // Dismiss any notification toasts that appeared
           await page.evaluate(() => {
-            // TikTok notification toasts block the screen — click them away
             document.querySelectorAll('[class*="NotificationList"], [class*="toast"], [class*="notification"]').forEach(el => {
               (el as HTMLElement).style.display = 'none';
             });
@@ -286,9 +296,9 @@ export async function runWarmup(
 
       try {
         if (platform === "INSTAGRAM") {
-          await performInstagramInteractions(page, sessionId, recordAction, customComments);
+          await performInstagramInteractions(page, recordAction, jitter, fingerprintSeed, customComments);
         } else {
-          await performTikTokInteractions(page, sessionId, recordAction, customComments);
+          await performTikTokInteractions(page, recordAction, jitter, fingerprintSeed, customComments);
         }
       } catch (interactionErr) {
         console.warn(`[${tag}] interaction error (non-fatal):`, interactionErr instanceof Error ? interactionErr.message : interactionErr);
@@ -328,15 +338,14 @@ export async function runWarmup(
 
 async function performInstagramInteractions(
   page: Page,
-  sessionId: string,
   recordAction: (action: EngagementActionType, detail?: string) => Promise<void>,
+  jitter: ActionJitter,
+  fingerprintSeed: string | null | undefined,
   customComments?: readonly string[]
 ): Promise<void> {
   try {
     // Skip ads — check for "Sponsored" label on the current Reel
     const isAd = await page.evaluate(() => {
-      const body = document.body.textContent ?? "";
-      // Instagram marks ads with "Sponsored" text near the username
       const sponsored = document.querySelectorAll("span");
       for (const span of sponsored) {
         if (span.textContent?.trim() === "Sponsored" && span.offsetParent !== null) {
@@ -348,94 +357,85 @@ async function performInstagramInteractions(
 
     if (isAd) return; // Skip all interactions on ads
 
-    // Like — force:true bypasses Instagram's video overlay intercepting clicks
+    // Like
     if (shouldPerform(ACTION_RATES.LIKE)) {
-      await sleep(1_000 + Math.random() * 1_500);
-      const likeBtn = page.locator('[aria-label="Like"]').first();
-      if (await likeBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await likeBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
+      await jitter.waitFor("LIKE"); // enforce min gap since last LIKE
+      const clicked = await humanClick(page, '[aria-label="Like"]', { force: true });
+      if (clicked) {
         await recordAction("LIKE");
-        await sleep(500 + Math.random() * 500);
+        jitter.record("LIKE");
       }
     }
 
     // Comment
     if (shouldPerform(ACTION_RATES.COMMENT)) {
-      await sleep(500 + Math.random() * 500);
-      const comment = pickRandomComment(customComments);
-      const commentIcon = page.locator('[aria-label="Comment"]').first();
-      if (await commentIcon.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await commentIcon.click({ force: true, timeout: 2_000 }).catch(() => {});
-        await sleep(1200);
-        const commentInput = page.locator(
-          'textarea, input[placeholder*="comment" i], [contenteditable="true"]'
-        ).first();
-        if (await commentInput.isVisible({ timeout: 2_000 }).catch(() => false)) {
-          await commentInput.click({ force: true }).catch(() => {});
-          await sleep(300);
-          await page.keyboard.type(comment, { delay: 40 });
-          await sleep(300);
-          const postBtn = page.getByText("Post", { exact: true }).first();
-          if (await postBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-            await postBtn.click({ force: true }).catch(() => {});
+      await jitter.waitFor("COMMENT");
+      const comment = pickCommentForAccount(fingerprintSeed, customComments);
+      const opened = await humanClick(page, '[aria-label="Comment"]', { force: true });
+      if (opened) {
+        await sleep(1000 + Math.random() * 500);
+        const inputSelector =
+          'textarea, input[placeholder*="comment" i], [contenteditable="true"]';
+        const focused = await humanClick(page, inputSelector);
+        if (focused) {
+          await sleep(200 + Math.random() * 200);
+          await humanType(page, comment, { avgDelayMs: 140 });
+          await sleep(300 + Math.random() * 300);
+          // Post button
+          const posted = await humanClick(page, 'button:has-text("Post"), [role="button"]:has-text("Post")');
+          if (posted) {
             await recordAction("COMMENT", comment);
+            jitter.record("COMMENT");
           }
           await sleep(800);
         }
         // Go back
-        const backBtn = page.locator('[aria-label="Back"], [aria-label="Close"]').first();
-        if (await backBtn.isVisible({ timeout: 500 }).catch(() => false)) {
-          await backBtn.click({ force: true }).catch(() => {});
-          await sleep(300);
-        }
+        await humanClick(page, '[aria-label="Back"], [aria-label="Close"]', { timeout: 500 });
       }
     }
 
     // Share / Copy link
     if (shouldPerform(ACTION_RATES.COPY_LINK)) {
-      await sleep(500 + Math.random() * 500);
-      const shareBtn = page.locator('[aria-label="Share"], [aria-label="Send"]').first();
-      if (await shareBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await shareBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
-        await sleep(1200);
-        const copyLink = page.locator('[aria-label="Copy link"]').first();
-        if (await copyLink.isVisible({ timeout: 1_500 }).catch(() => false)) {
-          await copyLink.click({ force: true }).catch(() => {});
+      await jitter.waitFor("COPY_LINK");
+      const opened = await humanClick(page, '[aria-label="Share"], [aria-label="Send"]', { force: true });
+      if (opened) {
+        await sleep(1100 + Math.random() * 400);
+        const copied = await humanClick(page, '[aria-label="Copy link"]', { force: true });
+        if (copied) {
           await recordAction("COPY_LINK");
-          await sleep(500);
+          jitter.record("COPY_LINK");
         } else {
           // Close share menu
-          const shareClose = page.locator('[role="dialog"] [aria-label="Close"]').first();
-          if (await shareClose.isVisible({ timeout: 500 }).catch(() => false)) {
-            await shareClose.click({ force: true }).catch(() => {});
-          }
-          await sleep(300);
+          await humanClick(page, '[role="dialog"] [aria-label="Close"]', { timeout: 500 });
         }
       }
     }
 
     // Follow — only if text is exactly "Follow"
     if (shouldPerform(ACTION_RATES.FOLLOW)) {
-      await sleep(500 + Math.random() * 500);
-      const followBtn = page.locator('button:has-text("Follow")').first();
-      if (await followBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        const btnText = await followBtn.innerText().catch(() => "");
-        if (btnText.trim() === "Follow") {
-          await followBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
-          await recordAction("FOLLOW");
-          await sleep(500);
+      await jitter.waitFor("FOLLOW");
+      try {
+        const followBtn = page.locator('button:has-text("Follow")').first();
+        if (await followBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
+          const btnText = await followBtn.innerText().catch(() => "");
+          if (btnText.trim() === "Follow") {
+            const clicked = await humanClick(page, 'button:has-text("Follow")', { force: true });
+            if (clicked) {
+              await recordAction("FOLLOW");
+              jitter.record("FOLLOW");
+            }
+          }
         }
-      }
+      } catch { /* locator failed */ }
     }
 
     // Save — tap the bookmark icon
     if (shouldPerform(ACTION_RATES.SAVE)) {
-      await sleep(500 + Math.random() * 500);
-      const saveBtn = page.locator('[aria-label="Save"]').first();
-      if (await saveBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-        await saveBtn.click({ force: true, timeout: 2_000 }).catch(() => {});
+      await jitter.waitFor("SAVE");
+      const clicked = await humanClick(page, '[aria-label="Save"]', { force: true });
+      if (clicked) {
         await recordAction("SAVE");
-        await sleep(500);
+        jitter.record("SAVE");
       }
     }
   } catch {
@@ -447,16 +447,13 @@ async function performInstagramInteractions(
 
 async function performTikTokInteractions(
   page: Page,
-  sessionId: string,
   recordAction: (action: EngagementActionType, detail?: string) => Promise<void>,
+  jitter: ActionJitter,
+  fingerprintSeed: string | null | undefined,
   customComments?: readonly string[]
 ): Promise<void> {
   try {
-    // Target the ACTIVE video container — TikTok desktop loads multiple videos
-    // but only the active one has data-e2e="video-slide-active" or is in the viewport
-    const activeVideo = page.locator('[data-e2e="recommend-list-item-container"]:nth-child(1), [data-e2e="feed-video"]').last();
-
-    // Skip ads — check for "Sponsored" or "Ad" text on the current video
+    // Skip ads
     const isAd = await page.evaluate(() => {
       const active = document.querySelector('[data-e2e="feed-video"]');
       if (!active) return false;
@@ -469,91 +466,116 @@ async function performTikTokInteractions(
       return;
     }
 
-    // Like — use .last() to target the current (bottom-most visible) video's icon
+    // Like — use :nth-of-type indexing to target the current (last) video's icon
     if (shouldPerform(ACTION_RATES.LIKE)) {
-      await sleep(500 + Math.random() * 500);
-      const allLikes = page.locator('[data-e2e="like-icon"]');
-      const count = await allLikes.count();
-      if (count > 0) {
-        // Click the last visible like icon (current video)
-        await allLikes.nth(count - 1).click({ force: true, timeout: 2_000 }).catch(() => {});
-        await recordAction("LIKE");
-        await sleep(500);
-      }
+      await jitter.waitFor("LIKE");
+      try {
+        const allLikes = page.locator('[data-e2e="like-icon"]');
+        const count = await allLikes.count();
+        if (count > 0) {
+          // Click the last visible like icon (current video). humanClick works
+          // on selectors — build an nth selector via JavaScript evaluate.
+          const box = await allLikes.nth(count - 1).boundingBox().catch(() => null);
+          if (box) {
+            // Use direct mouse click on the computed box — humanClick's
+            // selector path doesn't support nth() chains directly.
+            await page.mouse.move(
+              box.x + box.width * (0.3 + Math.random() * 0.4),
+              box.y + box.height * (0.3 + Math.random() * 0.4)
+            );
+            await sleep(80 + Math.random() * 150);
+            await page.mouse.click(
+              box.x + box.width / 2,
+              box.y + box.height / 2
+            );
+            await recordAction("LIKE");
+            jitter.record("LIKE");
+            await sleep(500);
+          }
+        }
+      } catch { /* locator failed */ }
     }
 
     // Comment
     if (shouldPerform(ACTION_RATES.COMMENT)) {
-      await sleep(500 + Math.random() * 500);
-      const comment = pickRandomComment(customComments);
-      const allComments = page.locator('[data-e2e="comment-icon"]');
-      const count = await allComments.count();
-      if (count > 0) {
-        await allComments.nth(count - 1).click({ force: true, timeout: 2_000 }).catch(() => {});
-        await sleep(1500);
-        const commentInput = page.locator('[data-e2e="comment-input"]').first();
-        if (await commentInput.isVisible({ timeout: 2_000 }).catch(() => false)) {
-          await commentInput.click({ force: true }).catch(() => {});
-          await sleep(300);
-          await page.keyboard.type(comment, { delay: 50 });
-          await sleep(500);
-          const postBtn = page.locator('[data-e2e="comment-post"]').first();
-          if (await postBtn.isVisible({ timeout: 1_000 }).catch(() => false)) {
-            await postBtn.click({ force: true }).catch(() => {});
-            await recordAction("COMMENT", comment);
+      await jitter.waitFor("COMMENT");
+      const comment = pickCommentForAccount(fingerprintSeed, customComments);
+      try {
+        const allComments = page.locator('[data-e2e="comment-icon"]');
+        const count = await allComments.count();
+        if (count > 0) {
+          await allComments.nth(count - 1).click({ force: true, timeout: 2_000 }).catch(() => {});
+          await sleep(1500 + Math.random() * 400);
+          const focused = await humanClick(page, '[data-e2e="comment-input"]');
+          if (focused) {
+            await sleep(200 + Math.random() * 200);
+            await humanType(page, comment, { avgDelayMs: 160 });
+            await sleep(400 + Math.random() * 300);
+            const posted = await humanClick(page, '[data-e2e="comment-post"]');
+            if (posted) {
+              await recordAction("COMMENT", comment);
+              jitter.record("COMMENT");
+            }
+            await sleep(800);
           }
-          await sleep(800);
+          await page.keyboard.press("Escape").catch(() => {});
+          await sleep(300);
         }
-        await page.keyboard.press("Escape");
-        await sleep(300);
-      }
+      } catch { /* locator failed */ }
     }
 
     // Share / Copy link
     if (shouldPerform(ACTION_RATES.COPY_LINK)) {
-      await sleep(500 + Math.random() * 500);
-      const allShares = page.locator('[data-e2e="share-icon"]');
-      const count = await allShares.count();
-      if (count > 0) {
-        await allShares.nth(count - 1).click({ force: true, timeout: 2_000 }).catch(() => {});
-        await sleep(1200);
-        const copyLink = page.getByText("Copy link").first();
-        if (await copyLink.isVisible({ timeout: 1_000 }).catch(() => false)) {
-          await copyLink.click({ force: true }).catch(() => {});
-          await recordAction("COPY_LINK");
-          await sleep(500);
+      await jitter.waitFor("COPY_LINK");
+      try {
+        const allShares = page.locator('[data-e2e="share-icon"]');
+        const count = await allShares.count();
+        if (count > 0) {
+          await allShares.nth(count - 1).click({ force: true, timeout: 2_000 }).catch(() => {});
+          await sleep(1200 + Math.random() * 300);
+          const copied = await humanClick(page, 'text=Copy link');
+          if (copied) {
+            await recordAction("COPY_LINK");
+            jitter.record("COPY_LINK");
+          }
+          await page.keyboard.press("Escape").catch(() => {});
+          await sleep(300);
         }
-        await page.keyboard.press("Escape");
-        await sleep(300);
-      }
+      } catch { /* locator failed */ }
     }
 
     // Follow
     if (shouldPerform(ACTION_RATES.FOLLOW)) {
-      await sleep(500 + Math.random() * 500);
-      const allFollows = page.locator('[data-e2e="follow-button"]');
-      const count = await allFollows.count();
-      if (count > 0) {
-        const btn = allFollows.nth(count - 1);
-        const btnText = await btn.innerText().catch(() => "");
-        if (btnText.trim() === "Follow") {
-          await btn.click({ force: true, timeout: 2_000 }).catch(() => {});
-          await recordAction("FOLLOW");
-          await sleep(500);
+      await jitter.waitFor("FOLLOW");
+      try {
+        const allFollows = page.locator('[data-e2e="follow-button"]');
+        const count = await allFollows.count();
+        if (count > 0) {
+          const btn = allFollows.nth(count - 1);
+          const btnText = await btn.innerText().catch(() => "");
+          if (btnText.trim() === "Follow") {
+            await btn.click({ force: true, timeout: 2_000 }).catch(() => {});
+            await recordAction("FOLLOW");
+            jitter.record("FOLLOW");
+            await sleep(500);
+          }
         }
-      }
+      } catch { /* locator failed */ }
     }
 
     // Save
     if (shouldPerform(ACTION_RATES.SAVE)) {
-      await sleep(500 + Math.random() * 500);
-      const allSaves = page.locator('[data-e2e="undefined-icon"]');
-      const count = await allSaves.count();
-      if (count > 0) {
-        await allSaves.nth(count - 1).click({ force: true, timeout: 2_000 }).catch(() => {});
-        await recordAction("SAVE");
-        await sleep(500);
-      }
+      await jitter.waitFor("SAVE");
+      try {
+        const allSaves = page.locator('[data-e2e="undefined-icon"]');
+        const count = await allSaves.count();
+        if (count > 0) {
+          await allSaves.nth(count - 1).click({ force: true, timeout: 2_000 }).catch(() => {});
+          await recordAction("SAVE");
+          jitter.record("SAVE");
+          await sleep(500);
+        }
+      } catch { /* locator failed */ }
     }
   } catch {
     // Non-fatal
