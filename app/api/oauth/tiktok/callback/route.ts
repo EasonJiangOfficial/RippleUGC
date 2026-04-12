@@ -36,6 +36,7 @@ export async function GET(req: NextRequest) {
 
   // Verify OAuth state nonce to prevent CSRF
   const nonceValid = await verifyOAuthNonce(userId!, state);
+  console.log("[tiktok/callback] nonceValid:", nonceValid, "state:", state, "userId:", userId);
   if (!nonceValid) {
     return popupCloseOrRedirect(
       `${process.env.NEXTAUTH_URL}/accounts?error=invalid_state`,
@@ -46,7 +47,7 @@ export async function GET(req: NextRequest) {
 
   // Extract campaignId from the state param (format: "nonce:campaignId" or just "nonce")
   const campaignId = state?.includes(":") ? state!.split(":").slice(1).join(":") : null;
-  console.log("[tiktok/callback] state:", state, "campaignId:", campaignId);
+  console.log("[tiktok/callback] campaignId:", campaignId);
 
   if (errorParam || !code) {
     return popupCloseOrRedirect(
