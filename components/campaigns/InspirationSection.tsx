@@ -432,20 +432,47 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                     >
                       Prev
                     </button>
-                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
-                      <button
-                        type="button"
-                        key={page}
-                        onClick={() => setCurrentPage(page)}
-                        className={`w-8 h-8 text-xs font-medium rounded-lg transition-colors ${
-                          page === safePage
-                            ? "bg-blue-600 text-white"
-                            : "border border-themed text-themed-muted hover:text-themed"
-                        }`}
-                      >
-                        {page}
-                      </button>
-                    ))}
+                    {(() => {
+                      const MAX_VISIBLE = 10;
+                      let start = Math.max(1, safePage - Math.floor(MAX_VISIBLE / 2));
+                      let end = start + MAX_VISIBLE - 1;
+                      if (end > totalPages) {
+                        end = totalPages;
+                        start = Math.max(1, end - MAX_VISIBLE + 1);
+                      }
+                      const pages = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+
+                      return (
+                        <>
+                          {start > 1 && (
+                            <>
+                              <button type="button" onClick={() => setCurrentPage(1)} className="w-8 h-8 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed transition-colors">1</button>
+                              {start > 2 && <span className="text-xs text-themed-dim px-1">…</span>}
+                            </>
+                          )}
+                          {pages.map((page) => (
+                            <button
+                              type="button"
+                              key={page}
+                              onClick={() => setCurrentPage(page)}
+                              className={`w-8 h-8 text-xs font-medium rounded-lg transition-colors ${
+                                page === safePage
+                                  ? "bg-blue-600 text-white"
+                                  : "border border-themed text-themed-muted hover:text-themed"
+                              }`}
+                            >
+                              {page}
+                            </button>
+                          ))}
+                          {end < totalPages && (
+                            <>
+                              {end < totalPages - 1 && <span className="text-xs text-themed-dim px-1">…</span>}
+                              <button type="button" onClick={() => setCurrentPage(totalPages)} className="w-8 h-8 text-xs font-medium rounded-lg border border-themed text-themed-muted hover:text-themed transition-colors">{totalPages}</button>
+                            </>
+                          )}
+                        </>
+                      );
+                    })()}
                     <button
                         type="button"
                       onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
