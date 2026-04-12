@@ -18,10 +18,18 @@ const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
 
 export async function GET(req: NextRequest) {
+  // TikTok domain verification — serve verification token when no OAuth params present
+  const { searchParams } = new URL(req.url);
+  if (!searchParams.get("code") && !searchParams.get("error")) {
+    return new Response(
+      "tiktok-developers-site-verification=Dy8e04aDLfou5IMrfuZrNLAXUU4mCZCi",
+      { headers: { "Content-Type": "text/plain" } }
+    );
+  }
+
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  const { searchParams } = new URL(req.url);
   const code = searchParams.get("code");
   const state = searchParams.get("state");
   const errorParam = searchParams.get("error");
@@ -38,6 +46,7 @@ export async function GET(req: NextRequest) {
 
   // Extract campaignId from the state param (format: "nonce:campaignId" or just "nonce")
   const campaignId = state?.includes(":") ? state!.split(":").slice(1).join(":") : null;
+  console.log("[tiktok/callback] state:", state, "campaignId:", campaignId);
 
   if (errorParam || !code) {
     return popupCloseOrRedirect(
@@ -106,7 +115,7 @@ export async function GET(req: NextRequest) {
         refreshToken: encryptedRefreshToken,
         tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),
         disconnectedAt: null,
-        ...(campaignId ? { campaignId } : {}),
+        campaignId: campaignId ?? undefined,
       },
     });
 

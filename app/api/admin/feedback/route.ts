@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
+import { createSignedDownloadUrl } from "@/lib/storage";
 
 export async function GET(req: NextRequest) {
   const { error: authError } = await requireAdmin();
@@ -33,6 +34,7 @@ export async function GET(req: NextRequest) {
         category: true,
         message: true,
         pageUrl: true,
+        screenshotPath: true,
         status: true,
         adminNote: true,
         createdAt: true,
@@ -53,8 +55,21 @@ export async function GET(req: NextRequest) {
     })),
   ]);
 
+  // Generate signed URLs for screenshots
+  const feedbacksWithUrls = await Promise.all(
+    feedbacks.map(async (fb) => {
+      if (!fb.screenshotPath) return { ...fb, screenshotUrl: null };
+      try {
+        const screenshotUrl = await createSignedDownloadUrl(fb.screenshotPath);
+        return { ...fb, screenshotUrl };
+      } catch {
+        return { ...fb, screenshotUrl: null };
+      }
+    }),
+  );
+
   return NextResponse.json({
-    feedbacks,
+    feedbacks: feedbacksWithUrls,
     total,
     page,
     limit,

@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
+  ExternalLink,
 } from "lucide-react";
 
 interface FeedbackItem {
@@ -21,6 +22,7 @@ interface FeedbackItem {
   category: "BUG" | "FEATURE_REQUEST" | "USABILITY" | "OTHER";
   message: string;
   pageUrl: string | null;
+  screenshotUrl: string | null;
   status: "OPEN" | "ACKNOWLEDGED" | "RESOLVED" | "DISMISSED";
   adminNote: string | null;
   createdAt: string;
@@ -231,6 +233,29 @@ export default function AdminFeedbackTab() {
                 {expanded && (
                   <div className="border-t border-[var(--glass-border)] p-4 space-y-4">
                     <div className="text-sm text-themed whitespace-pre-wrap">{fb.message}</div>
+
+                    {fb.screenshotUrl && (
+                      <div>
+                        <p className="text-xs font-medium text-themed-muted mb-1.5">Screenshot</p>
+                        <a
+                          href={fb.screenshotUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="group relative inline-block"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={fb.screenshotUrl}
+                            alt="Feedback screenshot"
+                            className="max-h-64 max-w-full rounded-lg border border-[var(--glass-border)] object-contain"
+                          />
+                          <span className="absolute top-2 right-2 flex items-center gap-1 rounded-md bg-black/60 px-2 py-1 text-[10px] text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                            <ExternalLink className="h-3 w-3" />
+                            Open
+                          </span>
+                        </a>
+                      </div>
+                    )}
 
                     {fb.pageUrl && (
                       <p className="text-xs text-themed-dim">
