@@ -187,6 +187,36 @@ export async function PATCH(req: NextRequest) {
     data: updateData,
   });
 
+  // Propagate brand-controlled fields to every creator-side copy of this
+  // brand's campaign so creators see the same pay terms, approval settings,
+  // and hashtags the brand just set. Creators can't edit these themselves
+  // (they're read-only on the creator side).
+  const BRAND_CONTROLLED_KEYS = new Set([
+    "paymentPerVideo",
+    "basePayMinViews",
+    "viewBonuses",
+    "viewBonusMode",
+    "requireApproval",
+    "approvalMode",
+    "payCycleFrequency",
+    "defaultHashtags",
+    "dailyVideos",
+    "color",
+    "description",
+  ]);
+  const propagateData = Object.fromEntries(
+    Object.entries(updateData).filter(([k]) => BRAND_CONTROLLED_KEYS.has(k)),
+  );
+  if (Object.keys(propagateData).length > 0) {
+    await prisma.campaign.updateMany({
+      where: {
+        brandId: userId!,
+        NOT: { userId: userId! }, // exclude the brand's own row
+      },
+      data: propagateData,
+    });
+  }
+
   const payload = await buildCampaignResponse(campaign.id, userId!);
   return NextResponse.json(payload);
 }
