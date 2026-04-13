@@ -95,6 +95,7 @@ export async function POST(req: NextRequest) {
   // If campaignId provided, verify it belongs to the user
   let hasMessagingConnected = false;
   let brandRequiresApproval = false;
+  let brandApprovalMode: string | null = null;
   let campaignBrandId: string | null = null;
   let campaignName = "";
   if (campaignId) {
@@ -114,12 +115,18 @@ export async function POST(req: NextRequest) {
     });
     hasMessagingConnected = integrationCount > 0;
     brandRequiresApproval = campaign.requireApproval === true && campaign.brandId !== null;
+    brandApprovalMode = campaign.approvalMode ?? null;
     campaignBrandId = campaign.brandId;
     campaignName = campaign.name;
   }
 
-  // If feedback is requested, ensure a messaging channel is connected
-  if (feedback && !hasMessagingConnected) {
+  // Messaging is only needed when approval actually routes through Discord/Slack.
+  // Brand campaigns with approvalMode=ON_SITE (or personal campaigns with feedback
+  // enabled but no brand approval) don't need a messaging channel.
+  const needsMessagingChannel =
+    feedback &&
+    (brandApprovalMode === "DISCORD" || brandApprovalMode === "SLACK" || !campaignBrandId);
+  if (needsMessagingChannel && !hasMessagingConnected) {
     return NextResponse.json(
       { error: "Feedback requires a Discord or Slack channel connected to this campaign. Connect one in campaign settings or turn off feedback." },
       { status: 400 }

@@ -164,19 +164,26 @@ export async function POST(req: NextRequest) {
       // Create ScheduledPost + PostTargets
       const scheduledDate = new Date(file.scheduledAt);
 
+      // Brand campaigns with requireApproval must route through the brand's
+      // approval queue instead of publishing directly. Skip the BullMQ enqueue
+      // until the brand approves — the approve endpoint queues it then.
+      const needsApproval =
+        campaign.brandId !== null && campaign.requireApproval === true;
+      const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
+
       const post = await prisma.scheduledPost.create({
         data: {
           userId: userId!,
           videoId,
           description: file.description ?? "",
           scheduledAt: scheduledDate,
-          status: "SCHEDULED",
+          status: initialStatus,
           ...(file.hashtags ? { hashtags: file.hashtags } : {}),
           campaignId: file.campaignId,
           targets: {
             create: accounts.map((a) => ({
               connectedAccountId: a.id,
-              status: "SCHEDULED",
+              status: initialStatus,
             })),
           },
         },
@@ -184,18 +191,19 @@ export async function POST(req: NextRequest) {
 
       await incrementPostUsage(userId!);
 
-      // Enqueue BullMQ publish job
-      const jobId = `post-${post.id}-${Date.now()}`;
-      await prisma.scheduledPost.update({
-        where: { id: post.id },
-        data: { publishJobId: jobId },
-      });
-      const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
-      await postQueue.add(
-        "publish-post",
-        { scheduledPostId: post.id } satisfies PublishJobData,
-        { delay: delayMs, jobId }
-      );
+      if (!needsApproval) {
+        const jobId = `post-${post.id}-${Date.now()}`;
+        await prisma.scheduledPost.update({
+          where: { id: post.id },
+          data: { publishJobId: jobId },
+        });
+        const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
+        await postQueue.add(
+          "publish-post",
+          { scheduledPostId: post.id } satisfies PublishJobData,
+          { delay: delayMs, jobId }
+        );
+      }
 
       results.push({
         filename: file.filename,

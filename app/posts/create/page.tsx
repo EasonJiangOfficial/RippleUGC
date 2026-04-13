@@ -55,6 +55,7 @@ interface Campaign {
   messagingIntegrations?: MessagingIntegrationInfo[];
   brandId?: string | null;
   requireApproval?: boolean;
+  approvalMode?: "NONE" | "ON_SITE" | "DISCORD" | "SLACK" | null;
   brand?: { id: string; brandName: string | null; name?: string | null } | null;
 }
 
@@ -624,6 +625,7 @@ export default function CreatePostPage() {
               brandId: c.brandId ?? null,
               brandName: c.brand?.brandName ?? c.brand?.name ?? null,
               requireApproval: c.requireApproval ?? false,
+              approvalMode: c.approvalMode ?? null,
             }))}
             prefillDate={slideoutDate}
             existingPostId={slideoutPostId}
@@ -987,33 +989,69 @@ export default function CreatePostPage() {
                     </div>
 
                     {/* Auto submit for feedback toggle */}
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium text-themed">Auto submit for feedback</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!autoApprove && (driveCampaign?.messagingIntegrations?.length ?? 0) === 0) return;
-                            setAutoApprove(!autoApprove);
-                          }}
-                          disabled={(driveCampaign?.messagingIntegrations?.length ?? 0) === 0 && !autoApprove}
-                          className={`relative w-11 h-6 rounded-full transition-colors ${
-                            autoApprove ? "bg-blue-600" : "bg-black/10 dark:bg-white/10"
-                          } disabled:opacity-40 disabled:cursor-not-allowed`}
-                        >
-                          <span
-                            className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
-                              autoApprove
-                                ? "bg-white translate-x-5.5"
-                                : "bg-black/30 dark:bg-white/30 translate-x-0.5"
-                            }`}
-                          />
-                        </button>
-                      </div>
-                      {(driveCampaign?.messagingIntegrations?.length ?? 0) === 0 && (
-                        <p className="text-xs text-amber-400 mt-1">Connect Discord or Slack to this campaign first to enable feedback.</p>
-                      )}
-                    </div>
+                    {(() => {
+                      const isBrandCampaign = !!driveCampaign?.brandId;
+                      const brandRequireApproval = driveCampaign?.requireApproval === true;
+                      const brandMode = driveCampaign?.approvalMode ?? null;
+                      const brandLocked = isBrandCampaign && brandRequireApproval;
+                      const hasMessaging = (driveCampaign?.messagingIntegrations?.length ?? 0) > 0;
+                      const effectiveOn = brandLocked ? true : autoApprove;
+                      const canToggle = !brandLocked && (hasMessaging || autoApprove);
+                      const methodLabel =
+                        brandMode === "ON_SITE"
+                          ? "on-site review"
+                          : brandMode === "DISCORD"
+                            ? "Discord review"
+                            : brandMode === "SLACK"
+                              ? "Slack review"
+                              : null;
+                      return (
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-sm font-medium text-themed">
+                              Auto submit for feedback
+                              {brandLocked && methodLabel && (
+                                <span className="ml-2 text-[10px] font-normal text-themed-dim">
+                                  (Required — {methodLabel})
+                                </span>
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!canToggle) return;
+                                setAutoApprove(!autoApprove);
+                              }}
+                              disabled={!canToggle}
+                              className={`relative w-11 h-6 rounded-full transition-colors ${
+                                effectiveOn ? "bg-blue-600" : "bg-black/10 dark:bg-white/10"
+                              } disabled:cursor-not-allowed ${brandLocked ? "" : "disabled:opacity-40"}`}
+                            >
+                              <span
+                                className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
+                                  effectiveOn
+                                    ? "bg-white translate-x-5.5"
+                                    : "bg-black/30 dark:bg-white/30 translate-x-0.5"
+                                }`}
+                              />
+                            </button>
+                          </div>
+                          {brandLocked ? (
+                            <p className="text-xs text-themed-dim mt-1">
+                              {brandMode === "ON_SITE"
+                                ? "This brand program requires in-app approval. Drive uploads will queue for review before publishing."
+                                : `This brand program requires approval via ${brandMode === "DISCORD" ? "Discord" : "Slack"}.`}
+                            </p>
+                          ) : (
+                            !hasMessaging && (
+                              <p className="text-xs text-amber-400 mt-1">
+                                Connect Discord or Slack to this campaign first to enable feedback.
+                              </p>
+                            )
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Action buttons */}
                     <div className="flex items-center gap-3 pt-2">

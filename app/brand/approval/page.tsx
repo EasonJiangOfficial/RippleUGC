@@ -16,6 +16,8 @@ import {
   Inbox,
   CheckSquare,
   Save,
+  Play,
+  X,
 } from "lucide-react";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -31,6 +33,9 @@ interface PendingPost {
     readonly filename: string;
     readonly storagePath: string;
     readonly thumbnailPath: string | null;
+    readonly thumbnailUrl: string | null;
+    readonly url: string;
+    readonly mimeType: string | null;
   } | null;
   readonly user: {
     readonly id: string;
@@ -53,6 +58,32 @@ export default function BrandApprovalPage() {
   const [actioning, setActioning] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
+  const [previewPost, setPreviewPost] = useState<PendingPost | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!previewPost) {
+      setPreviewUrl(null);
+      setPreviewError(null);
+      return;
+    }
+    let cancelled = false;
+    setPreviewUrl(null);
+    setPreviewError(null);
+    fetch(`/api/brand/approval/${previewPost.id}/stream`)
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = (await r.json()) as { url?: string };
+        if (!cancelled && data.url) setPreviewUrl(data.url);
+      })
+      .catch((e) => {
+        if (!cancelled) setPreviewError(e instanceof Error ? e.message : "Failed to load");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewPost]);
   const [filterCreator, setFilterCreator] = useState("");
   const [filterCampaign, setFilterCampaign] = useState("");
 
@@ -335,18 +366,29 @@ export default function BrandApprovalPage() {
               >
                 <GlassCard className="!p-4">
                   <div className="flex flex-col sm:flex-row gap-4">
-                    {/* Video thumbnail */}
-                    <div className="w-full sm:w-32 h-24 rounded-lg surface-secondary flex items-center justify-center shrink-0 overflow-hidden">
-                      {post.video?.thumbnailPath ? (
+                    {/* Video thumbnail — click to preview */}
+                    <button
+                      type="button"
+                      onClick={() => post.video && setPreviewPost(post)}
+                      disabled={!post.video}
+                      className="group relative w-full sm:w-32 h-24 rounded-lg surface-secondary flex items-center justify-center shrink-0 overflow-hidden cursor-pointer disabled:cursor-default"
+                      aria-label={post.video ? "Preview video" : "No video"}
+                    >
+                      {post.video?.thumbnailUrl ? (
                         <img
-                          src={post.video.thumbnailPath}
+                          src={post.video.thumbnailUrl}
                           alt={post.video.filename}
                           className="w-full h-full object-cover"
                         />
                       ) : (
                         <FileVideo className="w-8 h-8 text-themed-dim" />
                       )}
-                    </div>
+                      {post.video && (
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/40 transition-colors">
+                          <Play className="w-7 h-7 text-white opacity-0 group-hover:opacity-100 transition-opacity" fill="currentColor" />
+                        </span>
+                      )}
+                    </button>
 
                     {/* Details */}
                     <div className="flex-1 min-w-0">
@@ -466,6 +508,56 @@ export default function BrandApprovalPage() {
           </AnimatePresence>
         </div>
       )}
+
+      {/* Video preview modal */}
+      <AnimatePresence>
+        {previewPost?.video && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setPreviewPost(null)}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-2xl"
+            >
+              <button
+                type="button"
+                onClick={() => setPreviewPost(null)}
+                className="absolute -top-10 right-0 text-white/70 hover:text-white transition-colors"
+                aria-label="Close preview"
+              >
+                <X className="w-6 h-6" />
+              </button>
+              {previewUrl ? (
+                <video
+                  src={previewUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="w-full max-h-[80vh] rounded-xl bg-black"
+                />
+              ) : (
+                <div className="w-full h-64 rounded-xl bg-black flex items-center justify-center">
+                  {previewError ? (
+                    <p className="text-sm text-red-400">Failed to load video: {previewError}</p>
+                  ) : (
+                    <Spinner size="lg" />
+                  )}
+                </div>
+              )}
+              <div className="mt-3 text-xs text-white/60 text-center">
+                {previewPost.video.filename}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

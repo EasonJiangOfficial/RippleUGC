@@ -70,6 +70,7 @@ export async function middleware(req: NextRequest) {
     `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
+    "media-src 'self' https: blob:",
     "connect-src 'self' https:",
     "font-src 'self' data:",
     "frame-ancestors 'none'",
@@ -107,6 +108,33 @@ export async function middleware(req: NextRequest) {
         return NextResponse.redirect(loginUrl);
       }
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+  }
+
+  // ── Creator route protection: redirect brand users to /brand/dashboard ─────
+  const CREATOR_ROUTE_PREFIXES = [
+    "/dashboard",
+    "/accounts",
+    "/calendar",
+    "/campaigns",
+    "/engagement",
+    "/finances",
+    "/onboarding",
+    "/posts",
+    "/settings",
+  ];
+  const isCreatorPage = CREATOR_ROUTE_PREFIXES.some(
+    (p) => pathname === p || pathname.startsWith(`${p}/`),
+  );
+
+  if (isCreatorPage) {
+    const token = await getToken({
+      req,
+      secret: process.env.NEXTAUTH_SECRET,
+    });
+
+    if (token && (token.role as string | undefined) === "BRAND") {
+      return NextResponse.redirect(new URL("/brand/dashboard", req.url));
     }
   }
 

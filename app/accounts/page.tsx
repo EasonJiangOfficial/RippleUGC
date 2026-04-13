@@ -7,9 +7,9 @@ import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { Badge } from "@/components/ui/Badge";
 import { motion } from "framer-motion";
-import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Globe } from "lucide-react";
+import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2 } from "lucide-react";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
-import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal";
+// import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal"; // re-enable when proxies ship
 import dayjs from "dayjs";
 import { useToast } from "@/lib/toast-context";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -49,7 +49,7 @@ export default function AccountsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
   const [showBatchLink, setShowBatchLink] = useState(false);
-  const [proxyAccount, setProxyAccount] = useState<ConnectedAccount | null>(null);
+  // const [proxyAccount, setProxyAccount] = useState<ConnectedAccount | null>(null); // re-enable with proxy UI
   const [isPro, setIsPro] = useState(false);
 
   const toast = useToast();
@@ -353,7 +353,8 @@ export default function AccountsPage() {
                   </div>
                 </div>
 
-                {/* Warmup Proxy row — per-account residential/mobile proxy */}
+                {/* Warmup Proxy row — hidden for now; managed proxy pool is deferred.
+                    Re-enable when BYO/auto-assigned proxies ship.
                 <div className={`mt-3 p-3 rounded-lg surface-secondary border border-themed ${!isPro ? "opacity-50" : ""}`}>
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -377,6 +378,7 @@ export default function AccountsPage() {
                     )}
                   </div>
                 </div>
+                */}
 
                 <div className="mt-4 pt-4 border-t border-themed flex justify-between items-center">
                   <span className="text-xs text-themed-dim">
@@ -426,6 +428,7 @@ export default function AccountsPage() {
         />
       )}
 
+      {/* ProxyConfigModal — hidden for now; managed proxy pool is deferred.
       <ProxyConfigModal
         isOpen={proxyAccount !== null}
         onClose={() => setProxyAccount(null)}
@@ -440,6 +443,7 @@ export default function AccountsPage() {
           }
         }}
       />
+      */}
     </div>
   );
 }

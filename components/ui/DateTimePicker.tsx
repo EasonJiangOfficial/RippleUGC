@@ -28,6 +28,10 @@ import {
 } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
+import { useToast } from "@/lib/toast-context";
+
+const MIN_LEAD_MINUTES = 5;
+const MIN_LEAD_MS = MIN_LEAD_MINUTES * 60 * 1000;
 
 /* ─── Types ──────────────────────────────────────────────────────────────────── */
 
@@ -94,6 +98,7 @@ export function DateTimePicker({
   allowPast = false,
 }: DateTimePickerProps) {
   const isLight = theme === "light";
+  const toast = useToast();
   const [isOpen, setIsOpen] = useState(false);
   const [view, setView] = useState<View>("calendar");
   const [viewMonth, setViewMonth] = useState(() => {
@@ -266,13 +271,13 @@ export function DateTimePicker({
   }, [editHour, editMinute, editPeriod, applyTime]);
 
   const incrementMinute = useCallback(() => {
-    const next = (editMinute + 5) % 60;
+    const next = (editMinute + 1) % 60;
     setEditMinute(next);
     applyTime(editHour, next, editPeriod);
   }, [editHour, editMinute, editPeriod, applyTime]);
 
   const decrementMinute = useCallback(() => {
-    const next = editMinute <= 0 ? 55 : editMinute - 5;
+    const next = editMinute <= 0 ? 59 : editMinute - 1;
     setEditMinute(next);
     applyTime(editHour, next, editPeriod);
   }, [editHour, editMinute, editPeriod, applyTime]);
@@ -323,11 +328,27 @@ export function DateTimePicker({
       setRawMinute(editMinute.toString().padStart(2, "0"));
       return;
     }
+    if (!allowPast && selectedDate) {
+      const hour24 = to24Hour(h, editPeriod);
+      const candidate = new Date(
+        selectedDate.getFullYear(),
+        selectedDate.getMonth(),
+        selectedDate.getDate(),
+        hour24,
+        m,
+      );
+      if (candidate.getTime() < Date.now() + MIN_LEAD_MS) {
+        toast.error(
+          `Posts must be scheduled at least ${MIN_LEAD_MINUTES} minutes from now.`,
+        );
+        return;
+      }
+    }
     setEditHour(h);
     setEditMinute(m);
     applyTime(h, m, editPeriod);
     setIsOpen(false);
-  }, [rawHour, rawMinute, editHour, editMinute, editPeriod, applyTime]);
+  }, [rawHour, rawMinute, editHour, editMinute, editPeriod, applyTime, allowPast, selectedDate, toast]);
 
   /* ── Quick picks ──────────────────────────────────────────────────────────── */
 
@@ -349,10 +370,16 @@ export function DateTimePicker({
 
   const handleQuickPick = useCallback(
     (date: Date) => {
+      if (!allowPast && date.getTime() < Date.now() + MIN_LEAD_MS) {
+        toast.error(
+          `Posts must be scheduled at least ${MIN_LEAD_MINUTES} minutes from now.`,
+        );
+        return;
+      }
       emitValue(date);
       setIsOpen(false);
     },
-    [emitValue]
+    [emitValue, allowPast, toast]
   );
 
   /* ── Calendar grid ────────────────────────────────────────────────────────── */

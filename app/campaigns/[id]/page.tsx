@@ -789,7 +789,7 @@ export default function CampaignDetailPage() {
             <Hash className="w-4 h-4 text-blue-500" />
             <span className="text-sm font-medium text-themed-muted">Default Hashtags</span>
           </div>
-          {!editingHashtags && (
+          {!editingHashtags && !campaign.brandId && (
             <button
               onClick={() => { setDraftHashtags(campaign.defaultHashtags ?? ""); setEditingHashtags(true); }}
               className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"
@@ -845,7 +845,7 @@ export default function CampaignDetailPage() {
             <CalendarClock className="w-4 h-4 text-blue-500" />
             <span className="text-sm font-medium text-themed-muted">Daily Video Target</span>
           </div>
-          {!editingDailyVideos && (
+          {!editingDailyVideos && !campaign.brandId && (
             <button
               onClick={() => { setDraftDailyVideos(campaign.dailyVideos ?? 1); setEditingDailyVideos(true); }}
               className="text-xs text-themed-dim hover:text-themed-muted transition-colors flex items-center gap-1"

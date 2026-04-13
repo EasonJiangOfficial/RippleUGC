@@ -280,6 +280,13 @@ export async function handleApprovalDecision(
       };
     }
 
+    // Flip all targets from PENDING_APPROVAL → REJECTED so the UI doesn't
+    // keep showing per-account "pending approval" badges on rejected posts.
+    await prisma.postTarget.updateMany({
+      where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
+      data: { status: "REJECTED" },
+    });
+
     publishPostEvent(postId, { status: "REJECTED" });
   }
 

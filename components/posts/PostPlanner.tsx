@@ -166,6 +166,24 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
   // Initial fetch
   useEffect(() => { fetchData(); }, [fetchData]);
 
+  const deleteRejectedPost = useCallback(
+    async (postId: string, e: React.MouseEvent) => {
+      e.stopPropagation();
+      e.preventDefault();
+      // Optimistic removal — the server DELETE is idempotent for rejected posts.
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+      try {
+        const res = await fetch(`/api/posts/${postId}`, { method: "DELETE" });
+        if (!res.ok) {
+          await fetchData();
+        }
+      } catch {
+        await fetchData();
+      }
+    },
+    [fetchData],
+  );
+
   // Re-fetch when refreshKey changes (but not on initial mount)
   useEffect(() => {
     if (prevRefreshKey.current !== refreshKey) {
@@ -235,9 +253,10 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
         const inDay = (d: dayjs.Dayjs) => d.isAfter(startOfDay.subtract(1, "ms")) && d.isBefore(endOfDay.add(1, "ms"));
 
         if (plannerMode === "planning" && isToday) {
-          // Today in planning mode: show posts created today (including published)
-          // Only hide cancelled/rejected
-          const hidden = ["CANCELLED", "REJECTED"].includes(p.status);
+          // Today in planning mode: show posts created today (including published
+          // and rejected). Only hide cancelled. Rejected posts stay visible so
+          // creators can dismiss them explicitly via the hover trash icon.
+          const hidden = p.status === "CANCELLED";
           return !hidden && (inDay(created) || inDay(scheduled));
         }
         // Schedule view OR planning future days: filter by scheduledAt
@@ -581,42 +600,62 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
               {slots.map((slot, slotIdx) =>
                 slot.post ? (
                   /* Existing post block */
-                  <button
-                    key={slot.post.id}
-                    type="button"
-                    onClick={() =>
-                      onBlockClick(slot.campaignId, date, slot.post!.id, slotIdx)
-                    }
-                    className="w-full p-3 rounded-xl border-2 transition-all text-left group cursor-pointer shadow-sm bg-white dark:bg-white/5"
-                    style={{
-                      borderColor: slot.campaignColor,
-                    }}
-                  >
-                    {/* Campaign name + status */}
-                    <div className="flex items-center gap-1.5 mb-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: slot.campaignColor }} />
-                      <span className="text-[10px] truncate max-w-[60px] font-medium" style={{ color: slot.campaignColor }}>
-                        {slot.campaignName}
-                      </span>
-                      <Badge
-                        variant={
-                          STATUS_BADGE_VARIANT[slot.post.status] ?? "default"
-                        }
-                        className="text-[10px] px-1.5 py-0 ml-auto"
+                  (() => {
+                    const isRejected = slot.post.status === "REJECTED";
+                    const post = slot.post;
+                    return (
+                      <div
+                        key={post.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => onBlockClick(slot.campaignId, date, post.id, slotIdx)}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onBlockClick(slot.campaignId, date, post.id, slotIdx); } }}
+                        className={`relative w-full p-3 rounded-xl border-2 transition-all text-left group cursor-pointer shadow-sm ${
+                          isRejected
+                            ? "bg-red-50/50 dark:bg-red-900/10 opacity-80"
+                            : "bg-white dark:bg-white/5"
+                        }`}
+                        style={{
+                          borderColor: isRejected ? `${slot.campaignColor}50` : slot.campaignColor,
+                        }}
                       >
-                        {slot.post.status.replace("_", " ")}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-themed font-medium line-clamp-2 leading-relaxed">
-                      {slot.post.description
-                        ? slot.post.description.slice(0, 60) +
-                          (slot.post.description.length > 60 ? "..." : "")
-                        : "No description"}
-                    </p>
-                    <p className="text-[10px] text-themed-muted mt-1">
-                      {dayjs(slot.post.scheduledAt).format("h:mm A")}
-                    </p>
-                  </button>
+                        {isRejected && (
+                          <button
+                            type="button"
+                            onClick={(e) => deleteRejectedPost(post.id, e)}
+                            className="absolute top-1.5 right-1.5 p-0.5 rounded-md opacity-0 group-hover:opacity-100 hover:bg-red-100 dark:hover:bg-red-900/30 transition-all z-10"
+                            aria-label="Delete rejected post"
+                          >
+                            <Trash2 className="w-3 h-3 text-red-500" />
+                          </button>
+                        )}
+                        {/* Campaign name + status */}
+                        <div className="flex items-center gap-1.5 mb-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: slot.campaignColor }} />
+                          <span className="text-[10px] truncate max-w-[60px] font-medium" style={{ color: slot.campaignColor }}>
+                            {slot.campaignName}
+                          </span>
+                          <Badge
+                            variant={
+                              STATUS_BADGE_VARIANT[post.status] ?? "default"
+                            }
+                            className={`text-[10px] px-1.5 py-0 ml-auto ${isRejected ? "group-hover:opacity-0 transition-opacity" : ""}`}
+                          >
+                            {post.status.replace("_", " ")}
+                          </Badge>
+                        </div>
+                        <p className={`text-xs font-medium line-clamp-2 leading-relaxed ${isRejected ? "text-themed-muted line-through" : "text-themed"}`}>
+                          {post.description
+                            ? post.description.slice(0, 60) +
+                              (post.description.length > 60 ? "..." : "")
+                            : "No description"}
+                        </p>
+                        <p className="text-[10px] text-themed-muted mt-1">
+                          {dayjs(post.scheduledAt).format("h:mm A")}
+                        </p>
+                      </div>
+                    );
+                  })()
                 ) : slot.prefilled ? (() => {
                   const templateDraft = getTemplateDraft(slot.campaignId, date, slotIdx);
                   if (templateDraft) {

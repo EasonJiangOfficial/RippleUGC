@@ -64,6 +64,8 @@ interface CampaignOption {
   brandName?: string | null;
   /** Brand-controlled. When `brandId` is set, the creator can't change it. */
   requireApproval?: boolean;
+  /** Brand-controlled. How approval is routed: on-site, Discord, or Slack. */
+  approvalMode?: "NONE" | "ON_SITE" | "DISCORD" | "SLACK" | null;
 }
 
 interface PlannerSlideoutProps {
@@ -100,6 +102,7 @@ interface ExistingPost {
   script: string | null;
   hashtags: string | null;
   status: string;
+  rejectionReason: string | null;
   scheduledAt: string;
   createdAt: string;
   video: { id: string; filename: string; sizeBytes: string; mimeType: string } | null;
@@ -249,8 +252,11 @@ export function PlannerSlideout({
   // for a brand campaign because the brand hasn't authorized routing.
   const activeCampaignBrandId = activeCampaign?.brandId ?? null;
   const brandRequireApproval = activeCampaign?.requireApproval === true;
+  const brandApprovalMode = activeCampaign?.approvalMode ?? null;
   const isBrandCampaign = !!activeCampaignBrandId;
   const brandNameLabel = activeCampaign?.brandName ?? "the brand";
+  const brandUsesOnSiteApproval =
+    isBrandCampaign && brandRequireApproval && brandApprovalMode === "ON_SITE";
   const feedbackLocked = isBrandCampaign;
   const effectiveFeedbackEnabled = isBrandCampaign
     ? brandRequireApproval
@@ -894,6 +900,27 @@ export function PlannerSlideout({
             )}
           </div>
         </div>
+
+        {/* Rejection reason banner */}
+        {existingPost.status === "REJECTED" && (
+          <div className="rounded-xl bg-red-500/5 border border-red-500/30 p-4">
+            <div className="flex items-center gap-2 mb-1.5">
+              <div className="w-2 h-2 rounded-full bg-red-500" />
+              <span className="text-xs font-semibold text-red-400">
+                Rejected by {existingPost.campaign?.name ?? "the brand"}
+              </span>
+            </div>
+            {existingPost.rejectionReason ? (
+              <p className="text-sm text-themed leading-relaxed whitespace-pre-wrap">
+                {existingPost.rejectionReason}
+              </p>
+            ) : (
+              <p className="text-xs text-themed-dim italic">
+                No reason provided.
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Publishing progress */}
         {isPublishing && (
@@ -1745,7 +1772,9 @@ export function PlannerSlideout({
                   )}
                 </p>
                 <p className="text-xs text-themed-dim">
-                  Get approval via Discord/Slack
+                  {brandUsesOnSiteApproval
+                    ? `Review by ${brandNameLabel} in-app`
+                    : "Get approval via Discord/Slack"}
                 </p>
               </div>
             </div>

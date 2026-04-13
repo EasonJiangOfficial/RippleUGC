@@ -1046,9 +1046,18 @@ async function processDriveWatchFolder(
       const filenameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
 
       // Create ScheduledPost
-      // autoApprove = true means "auto submit for feedback" → PENDING_APPROVAL
-      // autoApprove = false means skip feedback → SCHEDULED directly
-      const status = folder.autoApprove ? "PENDING_APPROVAL" : "SCHEDULED";
+      // Brand campaigns with requireApproval ALWAYS route through approval,
+      // overriding the creator's autoApprove setting. Otherwise autoApprove
+      // = true means "auto submit for feedback" → PENDING_APPROVAL.
+      const brandRequiresApproval =
+        folder.campaign.brandId !== null && folder.campaign.requireApproval === true;
+      const routesThroughMessaging =
+        brandRequiresApproval
+          ? folder.campaign.approvalMode === "DISCORD" ||
+            folder.campaign.approvalMode === "SLACK"
+          : folder.autoApprove;
+      const needsApproval = brandRequiresApproval || folder.autoApprove;
+      const status = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
       const post = await prisma.scheduledPost.create({
         data: {
           userId: folder.userId,
@@ -1074,8 +1083,10 @@ async function processDriveWatchFolder(
         `${label} Scheduled "${file.name}" → ${scheduleTime.toISOString()} (${status})`
       );
 
-      // Send feedback notification via Discord/Slack if submitting for approval
-      if (folder.autoApprove) {
+      // Send feedback notification via Discord/Slack only when approval
+      // actually routes through messaging. Brand ON_SITE approval needs no
+      // outbound notification — the brand reviews in-app.
+      if (needsApproval && routesThroughMessaging) {
         try {
           const { notifyNewPost } = await import("@/lib/messaging");
           const user = await prisma.user.findUnique({
@@ -1096,7 +1107,7 @@ async function processDriveWatchFolder(
           const msg = err instanceof Error ? err.message : "Unknown error";
           console.error(`${label} Failed to send feedback notification: ${msg}`);
         }
-      } else {
+      } else if (!needsApproval) {
         // Skip feedback — enqueue publish job directly
         const jobId = `post-${post.id}-${Date.now()}`;
         await prisma.scheduledPost.update({

@@ -192,6 +192,7 @@ export async function PATCH(req: NextRequest) {
   // and hashtags the brand just set. Creators can't edit these themselves
   // (they're read-only on the creator side).
   const BRAND_CONTROLLED_KEYS = new Set([
+    "name",
     "paymentPerVideo",
     "basePayMinViews",
     "viewBonuses",
@@ -208,13 +209,31 @@ export async function PATCH(req: NextRequest) {
     Object.entries(updateData).filter(([k]) => BRAND_CONTROLLED_KEYS.has(k)),
   );
   if (Object.keys(propagateData).length > 0) {
-    await prisma.campaign.updateMany({
-      where: {
-        brandId: userId!,
-        NOT: { userId: userId! }, // exclude the brand's own row
-      },
-      data: propagateData,
-    });
+    // If name is being propagated, update creator-side rows one-by-one so a
+    // unique-constraint collision on (userId, name) for one creator doesn't
+    // block propagation to the rest. Without name changes, a bulk updateMany
+    // is safe.
+    if ("name" in propagateData) {
+      const rows = await prisma.campaign.findMany({
+        where: { brandId: userId!, NOT: { userId: userId! } },
+        select: { id: true },
+      });
+      await Promise.all(
+        rows.map((r) =>
+          prisma.campaign
+            .update({ where: { id: r.id }, data: propagateData })
+            .catch(() => null),
+        ),
+      );
+    } else {
+      await prisma.campaign.updateMany({
+        where: {
+          brandId: userId!,
+          NOT: { userId: userId! },
+        },
+        data: propagateData,
+      });
+    }
   }
 
   const payload = await buildCampaignResponse(campaign.id, userId!);
