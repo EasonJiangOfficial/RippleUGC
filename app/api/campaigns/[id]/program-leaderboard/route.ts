@@ -1,0 +1,303 @@
+/**
+ * GET /api/campaigns/[id]/program-leaderboard?view=creators|videos
+ *
+ * Creator-facing leaderboard for a brand UGC program. Aggregates published posts
+ * across every creator's copy of the program (all Campaign rows that share the
+ * same brandId).
+ *
+ * Access: the caller must either own the campaign row or be a member of the
+ * brand program (BrandMembership) tied to the underlying brand.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { resolveDisplayImage } from "@/lib/resolve-image";
+
+type View = "creators" | "videos";
+
+interface CreatorHandle {
+  platform: string;
+  username: string;
+}
+
+interface CreatorEntry {
+  rank: number;
+  creatorId: string;
+  name: string | null;
+  image: string | null;
+  videoCount: number;
+  totalViews: number;
+  totalPaid: number;
+  joinedAt: string | null;
+  handles: CreatorHandle[];
+  accountCount: number;
+}
+
+interface VideoEntry {
+  rank: number;
+  postId: string;
+  creatorId: string;
+  creatorName: string | null;
+  creatorImage: string | null;
+  caption: string | null;
+  thumbnail: string | null;
+  platform: string;
+  username: string;
+  platformPostId: string | null;
+  postUrl: string | null;
+  postedAt: string | null;
+  views: number;
+}
+
+function buildPlatformUrl(
+  platform: string,
+  username: string,
+  platformPostId: string | null,
+): string | null {
+  if (!platformPostId) return null;
+  const normalized = platform.toUpperCase();
+  if (normalized === "INSTAGRAM") {
+    return `https://www.instagram.com/reel/${platformPostId}/`;
+  }
+  if (normalized === "TIKTOK") {
+    return `https://www.tiktok.com/@${username}/video/${platformPostId}`;
+  }
+  return null;
+}
+
+export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id: campaignId } = await params;
+  const view = (req.nextUrl.searchParams.get("view") ?? "creators") as View;
+  if (view !== "creators" && view !== "videos") {
+    return NextResponse.json(
+      { error: "view must be 'creators' or 'videos'" },
+      { status: 400 },
+    );
+  }
+
+  const campaign = await prisma.campaign.findUnique({
+    where: { id: campaignId },
+    select: { brandId: true, userId: true },
+  });
+
+  if (!campaign || !campaign.brandId) {
+    return NextResponse.json(
+      { error: "Campaign not found or not a brand campaign" },
+      { status: 404 },
+    );
+  }
+
+  const brandId = campaign.brandId;
+  const isOwner = campaign.userId === userId!;
+  const isBrand = brandId === userId!;
+
+  let isMember = isOwner || isBrand;
+  if (!isMember) {
+    const membership = await prisma.brandMembership.findUnique({
+      where: { brandId_creatorId: { brandId, creatorId: userId! } },
+      select: { id: true },
+    });
+    isMember = Boolean(membership);
+  }
+
+  if (!isMember) {
+    return NextResponse.json(
+      { error: "Not a member of this program" },
+      { status: 403 },
+    );
+  }
+
+  const programCampaigns = await prisma.campaign.findMany({
+    where: { brandId },
+    select: { id: true },
+  });
+  const programCampaignIds = programCampaigns.map((c) => c.id);
+
+  if (programCampaignIds.length === 0) {
+    return NextResponse.json([]);
+  }
+
+  if (view === "creators") {
+    // Source the creator list from BrandMembership so every creator who
+    // joined the program shows up — even those with zero published posts.
+    // Then layer on post stats (videoCount, totalViews) and payment totals.
+    const [memberships, posts, payments] = await Promise.all([
+      prisma.brandMembership.findMany({
+        where: { brandId },
+        select: {
+          creatorId: true,
+          joinedAt: true,
+          creator: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              image: true,
+              connectedAccounts: {
+                select: { platform: true, username: true },
+              },
+            },
+          },
+        },
+      }),
+      prisma.scheduledPost.findMany({
+        where: {
+          campaignId: { in: programCampaignIds },
+          status: "PUBLISHED",
+        },
+        select: {
+          userId: true,
+          targets: { select: { viewCount: true } },
+        },
+      }),
+      prisma.payment.findMany({
+        where: {
+          brandId,
+          status: { in: ["SENT", "CONFIRMED"] },
+        },
+        select: { creatorId: true, amount: true },
+      }),
+    ]);
+
+    // Aggregate post stats per creator
+    const postStats = new Map<string, { videoCount: number; totalViews: number }>();
+    for (const post of posts) {
+      const postViews = post.targets.reduce(
+        (sum, t) => sum + (t.viewCount ?? 0),
+        0,
+      );
+      const existing = postStats.get(post.userId) ?? { videoCount: 0, totalViews: 0 };
+      postStats.set(post.userId, {
+        videoCount: existing.videoCount + 1,
+        totalViews: existing.totalViews + postViews,
+      });
+    }
+
+    // Aggregate paid amounts per creator
+    const paidByCreator = new Map<string, number>();
+    for (const p of payments) {
+      paidByCreator.set(p.creatorId, (paidByCreator.get(p.creatorId) ?? 0) + p.amount);
+    }
+
+    const resolvedImages = await Promise.all(
+      memberships.map((m) => resolveDisplayImage(m.creator.image)),
+    );
+
+    const sortedCreators: CreatorEntry[] = memberships
+      .map((m, idx) => {
+        const stats = postStats.get(m.creatorId) ?? { videoCount: 0, totalViews: 0 };
+        // Dedup handles per platform+username pair
+        const handlesMap = new Map<string, CreatorHandle>();
+        for (const acc of m.creator.connectedAccounts) {
+          handlesMap.set(
+            `${acc.platform}:${acc.username}`,
+            { platform: acc.platform, username: acc.username },
+          );
+        }
+        return {
+          creatorId: m.creatorId,
+          name: m.creator.name ?? m.creator.email ?? "Unknown Creator",
+          image: resolvedImages[idx],
+          videoCount: stats.videoCount,
+          totalViews: stats.totalViews,
+          totalPaid: paidByCreator.get(m.creatorId) ?? 0,
+          joinedAt: m.joinedAt.toISOString(),
+          handles: Array.from(handlesMap.values()),
+          accountCount: handlesMap.size,
+        };
+      })
+      // Sort by totalViews desc; ties broken by videoCount then join-date (older first)
+      .sort((a, b) => {
+        if (b.totalViews !== a.totalViews) return b.totalViews - a.totalViews;
+        if (b.videoCount !== a.videoCount) return b.videoCount - a.videoCount;
+        const aJoin = a.joinedAt ? new Date(a.joinedAt).getTime() : 0;
+        const bJoin = b.joinedAt ? new Date(b.joinedAt).getTime() : 0;
+        return aJoin - bJoin;
+      })
+      .map((entry, index) => ({ rank: index + 1, ...entry }));
+
+    return NextResponse.json(sortedCreators);
+  }
+
+  // view === "videos"
+  const targets = await prisma.postTarget.findMany({
+    where: {
+      status: "PUBLISHED",
+      scheduledPost: {
+        campaignId: { in: programCampaignIds },
+        status: "PUBLISHED",
+      },
+    },
+    select: {
+      platformPostId: true,
+      publishedAt: true,
+      viewCount: true,
+      connectedAccount: {
+        select: { platform: true, username: true },
+      },
+      scheduledPost: {
+        select: {
+          id: true,
+          userId: true,
+          description: true,
+          video: { select: { thumbnailPath: true } },
+          user: { select: { name: true, image: true } },
+        },
+      },
+    },
+    orderBy: { viewCount: "desc" },
+    take: 100,
+  });
+
+  const rawVideos = targets
+    .map((t) => {
+      const platform = t.connectedAccount.platform;
+      const username = t.connectedAccount.username;
+      const platformPostId = t.platformPostId;
+      return {
+        postId: t.scheduledPost.id,
+        creatorId: t.scheduledPost.userId,
+        creatorName: t.scheduledPost.user.name,
+        creatorImageRaw: t.scheduledPost.user.image,
+        caption: t.scheduledPost.description ?? null,
+        thumbnailRaw: t.scheduledPost.video?.thumbnailPath ?? null,
+        platform,
+        username,
+        platformPostId,
+        postUrl: buildPlatformUrl(platform, username, platformPostId),
+        postedAt: t.publishedAt ? t.publishedAt.toISOString() : null,
+        views: t.viewCount ?? 0,
+      };
+    })
+    .sort((a, b) => b.views - a.views)
+    .slice(0, 50);
+
+  const [resolvedVideoImages, resolvedThumbnails] = await Promise.all([
+    Promise.all(rawVideos.map((v) => resolveDisplayImage(v.creatorImageRaw))),
+    Promise.all(rawVideos.map((v) => resolveDisplayImage(v.thumbnailRaw))),
+  ]);
+
+  const videos: VideoEntry[] = rawVideos.map((v, index) => ({
+    rank: index + 1,
+    postId: v.postId,
+    creatorId: v.creatorId,
+    creatorName: v.creatorName,
+    creatorImage: resolvedVideoImages[index],
+    caption: v.caption,
+    thumbnail: resolvedThumbnails[index],
+    platform: v.platform,
+    username: v.username,
+    platformPostId: v.platformPostId,
+    postUrl: v.postUrl,
+    postedAt: v.postedAt,
+    views: v.views,
+  }));
+
+  return NextResponse.json(videos);
+}

@@ -1,0 +1,615 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import Link from "next/link";
+import {
+  AlertCircle,
+  ArrowRightLeft,
+  Check,
+  CheckCircle2,
+  CreditCard,
+  Loader2,
+  Send,
+  Settings,
+  UserX,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { useToast } from "@/lib/toast-context";
+
+// ─── Types ──────────────────────────────────────────────────────────────────
+
+export interface PayNowPaymentRecord {
+  id: string;
+  creatorId: string;
+  amount: number;
+  currency: string;
+  method: string;
+  status: string;
+  creator: {
+    id: string;
+    name: string | null;
+    email: string;
+  };
+  campaign: {
+    id: string;
+    name: string;
+  };
+}
+
+interface PayNowModalProps {
+  payment: PayNowPaymentRecord | null;
+  onClose: () => void;
+  onPaid: () => void;
+}
+
+interface CreatorPayoutInfo {
+  method: "PAYPAL" | "WISE";
+  paypalEmail?: string;
+  wiseEmail?: string;
+  wisePaymentLink?: string;
+}
+
+interface ProviderStatus {
+  connected: boolean;
+  live: boolean;
+  accountEmail?: string;
+  profileName?: string;
+  lastTestedAt: string | null;
+  lastError: string | null;
+}
+
+interface IntegrationsResponse {
+  paypal: ProviderStatus | null;
+  wise: ProviderStatus | null;
+}
+
+type ModalState =
+  | { kind: "loading" }
+  | { kind: "load-error"; message: string }
+  | { kind: "no-creator-info" }
+  | { kind: "missing-integration"; method: "PAYPAL" | "WISE" }
+  | {
+      kind: "ready";
+      method: "PAYPAL" | "WISE";
+      payoutInfo: CreatorPayoutInfo;
+    }
+  | { kind: "sending"; method: "PAYPAL" | "WISE" }
+  | { kind: "send-error"; method: "PAYPAL" | "WISE"; message: string; payoutInfo: CreatorPayoutInfo }
+  | { kind: "success" };
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+function formatCurrency(amount: number, currency: string = "USD"): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount);
+}
+
+function methodLabel(method: "PAYPAL" | "WISE"): string {
+  return method === "PAYPAL" ? "PayPal" : "Wise";
+}
+
+function MethodIcon({ method, className }: { method: "PAYPAL" | "WISE"; className?: string }) {
+  if (method === "PAYPAL") {
+    return <CreditCard className={className} />;
+  }
+  return <ArrowRightLeft className={className} />;
+}
+
+function maskEmail(email: string | undefined): string {
+  if (!email) return "";
+  const [local, domain] = email.split("@");
+  if (!domain) return email;
+  if (local.length <= 2) return `${local[0] ?? "*"}***@${domain}`;
+  return `${local.slice(0, 2)}***@${domain}`;
+}
+
+function recipientDetails(info: CreatorPayoutInfo): string {
+  if (info.method === "PAYPAL") {
+    return maskEmail(info.paypalEmail);
+  }
+  if (info.wiseEmail) return maskEmail(info.wiseEmail);
+  if (info.wisePaymentLink) return "Wise payment link";
+  return "Wise account";
+}
+
+// ─── Component ──────────────────────────────────────────────────────────────
+
+export const PayNowModal = ({ payment, onClose, onPaid }: PayNowModalProps) => {
+  const toast = useToast();
+  const [state, setState] = useState<ModalState>({ kind: "loading" });
+  const [remindLoading, setRemindLoading] = useState(false);
+
+  const loadData = useCallback(async (target: PayNowPaymentRecord) => {
+    setState({ kind: "loading" });
+    try {
+      const [payoutRes, integrationsRes] = await Promise.all([
+        fetch(`/api/brand/creators/${target.creatorId}/payout-info`),
+        fetch("/api/brand/integrations"),
+      ]);
+
+      if (payoutRes.status === 404) {
+        setState({ kind: "no-creator-info" });
+        return;
+      }
+      if (!payoutRes.ok) {
+        const body = await payoutRes.json().catch(() => ({ error: "Request failed" }));
+        throw new Error(body.error ?? `Failed to load payout info (${payoutRes.status})`);
+      }
+      if (!integrationsRes.ok) {
+        const body = await integrationsRes
+          .json()
+          .catch(() => ({ error: "Request failed" }));
+        throw new Error(body.error ?? `Failed to load integrations (${integrationsRes.status})`);
+      }
+
+      const payoutInfo = (await payoutRes.json()) as CreatorPayoutInfo | null;
+      const integrations = (await integrationsRes.json()) as IntegrationsResponse;
+
+      if (!payoutInfo || !payoutInfo.method) {
+        setState({ kind: "no-creator-info" });
+        return;
+      }
+
+      const method = payoutInfo.method;
+      const providerConnected =
+        method === "PAYPAL"
+          ? integrations.paypal?.connected === true
+          : integrations.wise?.connected === true;
+
+      if (!providerConnected) {
+        setState({ kind: "missing-integration", method });
+        return;
+      }
+
+      setState({ kind: "ready", method, payoutInfo });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to load payout details";
+      setState({ kind: "load-error", message });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (payment) {
+      loadData(payment);
+    }
+  }, [payment, loadData]);
+
+  // Prevent background scroll
+  useEffect(() => {
+    if (payment) {
+      document.body.style.overflow = "hidden";
+    } else {
+      document.body.style.overflow = "unset";
+    }
+    return () => {
+      document.body.style.overflow = "unset";
+    };
+  }, [payment]);
+
+  // Close on Escape — only when not sending
+  useEffect(() => {
+    if (!payment) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && state.kind !== "sending") {
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [payment, state.kind, onClose]);
+
+  const handleClose = () => {
+    if (state.kind === "sending") return;
+    onClose();
+  };
+
+  const handleRemindCreator = () => {
+    setRemindLoading(true);
+    // TODO: wire to real notification endpoint — stub for now
+    window.setTimeout(() => {
+      toast.success("Reminder sent");
+      setRemindLoading(false);
+    }, 400);
+  };
+
+  const handleSend = async () => {
+    if (!payment) return;
+    if (state.kind !== "ready" && state.kind !== "send-error") return;
+
+    const method = state.method;
+    const payoutInfo = state.kind === "ready" ? state.payoutInfo : state.payoutInfo;
+    setState({ kind: "sending", method });
+    try {
+      const path =
+        method === "PAYPAL"
+          ? `/api/brand/payments/${payment.id}/payout/paypal`
+          : `/api/brand/payments/${payment.id}/payout/wise`;
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({ error: "Payout failed" }));
+        throw new Error(body.error ?? `Payout failed (${res.status})`);
+      }
+      setState({ kind: "success" });
+      toast.success("Payout sent!");
+      window.setTimeout(() => {
+        onPaid();
+        onClose();
+      }, 1500);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Payout failed";
+      setState({ kind: "send-error", method, message, payoutInfo });
+    }
+  };
+
+  if (!payment) return null;
+
+  return (
+    <AnimatePresence>
+      <motion.div
+        key="overlay"
+        className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.2 }}
+        onClick={handleClose}
+      />
+      <div
+        key="container"
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none"
+      >
+        <motion.div
+          className="glass-panel w-full max-w-md p-6 shadow-2xl pointer-events-auto"
+          initial={{ opacity: 0, scale: 0.95, y: 20 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.95, y: 20 }}
+          transition={{ type: "spring", damping: 25, stiffness: 400 }}
+        >
+          <ModalBody
+            payment={payment}
+            state={state}
+            remindLoading={remindLoading}
+            onClose={handleClose}
+            onSend={handleSend}
+            onRemindCreator={handleRemindCreator}
+            onRetryLoad={() => loadData(payment)}
+          />
+        </motion.div>
+      </div>
+    </AnimatePresence>
+  );
+};
+
+// ─── Body (switches on modal state) ─────────────────────────────────────────
+
+interface ModalBodyProps {
+  payment: PayNowPaymentRecord;
+  state: ModalState;
+  remindLoading: boolean;
+  onClose: () => void;
+  onSend: () => void;
+  onRemindCreator: () => void;
+  onRetryLoad: () => void;
+}
+
+function ModalBody({
+  payment,
+  state,
+  remindLoading,
+  onClose,
+  onSend,
+  onRemindCreator,
+  onRetryLoad,
+}: ModalBodyProps) {
+  const creatorName = payment.creator.name ?? payment.creator.email;
+  const initial = (creatorName[0] ?? "?").toUpperCase();
+
+  return (
+    <div>
+      {/* Header */}
+      <div className="flex items-start justify-between mb-5">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="h-10 w-10 rounded-full bg-[var(--color-primary)]/15 text-[var(--color-primary)] flex items-center justify-center font-semibold">
+            {initial}
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-lg font-semibold text-themed truncate">
+              {creatorName}
+            </h2>
+            <p className="text-xs text-themed-muted truncate">
+              {payment.campaign.name}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          disabled={state.kind === "sending"}
+          className="p-1 rounded-lg text-themed-dim hover:bg-themed-hover hover:text-themed transition-colors disabled:opacity-50"
+          aria-label="Close"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Amount — always visible */}
+      <div className="mb-5 flex items-baseline gap-2">
+        <span className="text-3xl font-bold tabular-nums text-themed">
+          {formatCurrency(payment.amount, payment.currency)}
+        </span>
+        <span className="text-xs uppercase tracking-wide text-themed-dim">
+          {payment.currency}
+        </span>
+      </div>
+
+      {/* State-specific body */}
+      {state.kind === "loading" && <LoadingBody />}
+      {state.kind === "load-error" && (
+        <ErrorBody message={state.message} onRetry={onRetryLoad} onClose={onClose} />
+      )}
+      {state.kind === "no-creator-info" && (
+        <NoCreatorInfoBody
+          onRemind={onRemindCreator}
+          remindLoading={remindLoading}
+          onClose={onClose}
+        />
+      )}
+      {state.kind === "missing-integration" && (
+        <MissingIntegrationBody method={state.method} onClose={onClose} />
+      )}
+      {state.kind === "ready" && (
+        <ReadyBody
+          method={state.method}
+          payoutInfo={state.payoutInfo}
+          amount={payment.amount}
+          currency={payment.currency}
+          isSending={false}
+          onSend={onSend}
+          onClose={onClose}
+        />
+      )}
+      {state.kind === "sending" && (
+        <ReadyBody
+          method={state.method}
+          payoutInfo={null}
+          amount={payment.amount}
+          currency={payment.currency}
+          isSending
+          onSend={onSend}
+          onClose={onClose}
+        />
+      )}
+      {state.kind === "send-error" && (
+        <>
+          <div className="mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+            <span>{state.message}</span>
+          </div>
+          <ReadyBody
+            method={state.method}
+            payoutInfo={state.payoutInfo}
+            amount={payment.amount}
+            currency={payment.currency}
+            isSending={false}
+            onSend={onSend}
+            onClose={onClose}
+            retryLabel
+          />
+        </>
+      )}
+      {state.kind === "success" && <SuccessBody />}
+    </div>
+  );
+}
+
+// ─── State-specific subcomponents ───────────────────────────────────────────
+
+function LoadingBody() {
+  return (
+    <div className="flex items-center justify-center py-8 text-themed-muted">
+      <Loader2 className="h-5 w-5 animate-spin mr-2" />
+      <span className="text-sm">Checking payout details…</span>
+    </div>
+  );
+}
+
+function ErrorBody({
+  message,
+  onRetry,
+  onClose,
+}: {
+  message: string;
+  onRetry: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div>
+      <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-300 flex items-start gap-2">
+        <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+        <span>{message}</span>
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+        <Button variant="secondary" onClick={onRetry}>
+          Retry
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function NoCreatorInfoBody({
+  onRemind,
+  remindLoading,
+  onClose,
+}: {
+  onRemind: () => void;
+  remindLoading: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <div>
+      <div className="mb-4 rounded-xl border border-themed p-4 bg-themed-hover">
+        <div className="flex items-start gap-3">
+          <UserX className="h-5 w-5 text-amber-500 flex-shrink-0 mt-0.5" />
+          <div>
+            <h3 className="text-sm font-medium text-themed">
+              Creator hasn&apos;t saved payout info
+            </h3>
+            <p className="mt-1 text-xs text-themed-muted leading-relaxed">
+              This creator needs to add their PayPal or Wise details on their
+              campaign page before you can send a payout.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+        <Button
+          variant="secondary"
+          onClick={onRemind}
+          isLoading={remindLoading}
+        >
+          <Send className="h-4 w-4 mr-1.5" />
+          Remind creator
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function MissingIntegrationBody({
+  method,
+  onClose,
+}: {
+  method: "PAYPAL" | "WISE";
+  onClose: () => void;
+}) {
+  return (
+    <div>
+      <div className="mb-4 rounded-xl border border-themed p-4 bg-themed-hover">
+        <div className="flex items-start gap-3">
+          <MethodIcon
+            method={method}
+            className="h-5 w-5 text-[var(--color-primary)] flex-shrink-0 mt-0.5"
+          />
+          <div>
+            <h3 className="text-sm font-medium text-themed">
+              {methodLabel(method)} not connected
+            </h3>
+            <p className="mt-1 text-xs text-themed-muted leading-relaxed">
+              This creator is set up to receive payouts via {methodLabel(method)}.
+              Connect {methodLabel(method)} in your brand settings to enable
+              automatic payouts.
+            </p>
+          </div>
+        </div>
+      </div>
+      <div className="flex items-center justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+        <Link href="/brand/settings#integrations">
+          <Button variant="primary">
+            <Settings className="h-4 w-4 mr-1.5" />
+            Connect {methodLabel(method)}
+          </Button>
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function ReadyBody({
+  method,
+  payoutInfo,
+  amount,
+  currency,
+  isSending,
+  onSend,
+  onClose,
+  retryLabel,
+}: {
+  method: "PAYPAL" | "WISE";
+  payoutInfo: CreatorPayoutInfo | null;
+  amount: number;
+  currency: string;
+  isSending: boolean;
+  onSend: () => void;
+  onClose: () => void;
+  retryLabel?: boolean;
+}) {
+  return (
+    <div>
+      <div className="mb-4 rounded-xl border border-themed p-4 bg-themed-hover">
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-themed-dim uppercase tracking-wide">
+            Method
+          </span>
+          <div className="flex items-center gap-1.5 text-sm font-medium text-themed">
+            <MethodIcon method={method} className="h-4 w-4" />
+            <span>{methodLabel(method)}</span>
+          </div>
+        </div>
+        {payoutInfo && (
+          <div className="mt-2 flex items-center justify-between">
+            <span className="text-xs text-themed-dim uppercase tracking-wide">
+              Recipient
+            </span>
+            <span className="text-sm text-themed-muted tabular-nums">
+              {recipientDetails(payoutInfo)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <p className="mb-4 text-xs text-themed-dim leading-relaxed">
+        Funds come from your {methodLabel(method)} account. Ripple never
+        holds funds.
+      </p>
+
+      <div className="flex items-center justify-end gap-2">
+        <Button variant="ghost" onClick={onClose} disabled={isSending}>
+          Cancel
+        </Button>
+        <Button variant="primary" onClick={onSend} isLoading={isSending}>
+          <Send className="h-4 w-4 mr-1.5" />
+          {retryLabel ? "Retry" : `Send ${formatCurrency(amount, currency)} via ${methodLabel(method)}`}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function SuccessBody() {
+  return (
+    <div className="flex flex-col items-center justify-center py-6">
+      <motion.div
+        initial={{ scale: 0.6, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        transition={{ type: "spring", damping: 15, stiffness: 300 }}
+        className="h-14 w-14 rounded-full bg-emerald-500/15 text-emerald-500 flex items-center justify-center mb-3"
+      >
+        <Check className="h-7 w-7" />
+      </motion.div>
+      <p className="text-sm font-medium text-themed">Payout sent!</p>
+      <p className="text-xs text-themed-muted mt-1 flex items-center gap-1">
+        <CheckCircle2 className="h-3 w-3" />
+        Recorded on your payment ledger
+      </p>
+    </div>
+  );
+}

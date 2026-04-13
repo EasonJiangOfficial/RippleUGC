@@ -1,1133 +1,2002 @@
 "use client";
 
-import { useState, useCallback } from "react";
-import { useSession } from "next-auth/react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
+import { driver, type Driver } from "driver.js";
+import "driver.js/dist/driver.css";
+import "@/app/tutorial.css";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  LayoutDashboard,
+  CheckSquare,
+  DollarSign,
+  BarChart3,
+  Users,
+  ChevronRight,
+  ChevronLeft,
+  Eye,
+  Video,
+  Clock,
+  Activity,
+  UserPlus,
+  Check,
+  X,
+  TrendingUp,
+  Crown,
+  Instagram,
+  Filter,
+  Calendar,
+  Send,
+  Shield,
+  Mail,
+  ArrowLeft,
+  Share2,
+} from "lucide-react";
+import {
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from "recharts";
+import { cn } from "@/lib/utils";
+import {
+  completeBrandTutorialWithCleanup,
+  BRAND_PHASE_ORDER,
+  BRAND_TOTAL_PHASES,
+  BRAND_PHASE_LABELS,
+  type BrandTutorialPhase,
+} from "@/lib/brand-tutorial-state";
+import { Spinner } from "@/components/ui/Spinner";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import {
-  Building2,
-  Globe,
-  Image,
-  Palette,
-  DollarSign,
-  CreditCard,
-  Users,
-  Plus,
-  Trash2,
-  AlertCircle,
-  Check,
-  Copy,
-  ChevronLeft,
-  ChevronRight,
-  Link as LinkIcon,
-} from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
+// ─── TikTok icon ─────────────────────────────────────────────────────────
 
-interface BrandProfile {
-  companyName: string;
-  websiteUrl: string;
-  logoUrl: string;
-}
+const TikTokIcon = ({ className }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
+    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+  </svg>
+);
 
-interface BrandColors {
-  primary: string;
-  secondary: string;
-}
+// ─── Demo data ────────────────────────────────────────────────────────────
 
-interface ViewTierBonus {
+const DEMO_BRAND = {
+  name: "Acme Corp",
+  logo: "/icon.png",
+  colors: { primary: "#3B82F6", secondary: "#06B6D4" },
+} as const;
+
+interface DemoCreator {
   id: string;
-  viewsThreshold: number;
-  bonusAmount: number;
+  name: string;
+  username: string;
+  videos: number;
+  views: number;
+  earnings: number;
+  pendingPayment: number;
 }
 
-interface PaymentStructure {
-  basePayPerVideo: number;
-  viewTierBonuses: readonly ViewTierBonus[];
-}
-
-type PaymentMethodType = "PAYPAL" | "WISE" | "GUSTO" | "WIRE";
-
-interface PaypalConfig {
-  email: string;
-}
-
-interface WiseConfig {
-  email: string;
-  apiKey: string;
-}
-
-interface GustoConfig {
-  apiKey: string;
-  companyId: string;
-}
-
-interface WireConfig {
-  bankName: string;
-  accountNumber: string;
-  routingNumber: string;
-}
-
-type PaymentConfig = PaypalConfig | WiseConfig | GustoConfig | WireConfig;
-
-interface PaymentMethod {
-  type: PaymentMethodType;
-  config: PaymentConfig;
-}
-
-interface InviteData {
-  emails: string;
-  inviteLink: string;
-}
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-const STEPS = [
-  { label: "Profile", icon: Building2 },
-  { label: "Colors", icon: Palette },
-  { label: "Payment Terms", icon: DollarSign },
-  { label: "Payment Method", icon: CreditCard },
-  { label: "Invite Creators", icon: Users },
+const DEMO_CREATORS: readonly DemoCreator[] = [
+  { id: "c1", name: "Sarah Mitchell", username: "@sarahm", videos: 24, views: 458_000, earnings: 2400, pendingPayment: 480 },
+  { id: "c2", name: "Jake Park", username: "@jakepark", videos: 18, views: 312_000, earnings: 1850, pendingPayment: 260 },
+  { id: "c3", name: "Maya Chen", username: "@mayac", videos: 15, views: 289_000, earnings: 1620, pendingPayment: 320 },
+  { id: "c4", name: "Alex Rivera", username: "@alexr", videos: 12, views: 198_000, earnings: 1180, pendingPayment: 180 },
+  { id: "c5", name: "Luna Kim", username: "@lunak", videos: 9, views: 142_000, earnings: 890, pendingPayment: 0 },
 ] as const;
 
-const PAYMENT_METHOD_OPTIONS: readonly {
-  type: PaymentMethodType;
-  label: string;
+interface DemoPendingPost {
+  id: string;
+  creatorName: string;
+  creatorUsername: string;
+  campaignName: string;
+  campaignColor: string;
   description: string;
-}[] = [
-  { type: "PAYPAL", label: "PayPal", description: "Pay via PayPal email" },
-  { type: "WISE", label: "Wise", description: "Global transfers via Wise" },
-  { type: "GUSTO", label: "Gusto", description: "Payroll via Gusto" },
-  { type: "WIRE", label: "Wire Transfer", description: "Direct bank wire" },
+  scheduledAt: string;
+  platform: "INSTAGRAM" | "TIKTOK";
+}
+
+const DEMO_PENDING_POSTS: readonly DemoPendingPost[] = [
+  {
+    id: "p1",
+    creatorName: "Sarah Mitchell",
+    creatorUsername: "@sarahm",
+    campaignName: "Summer Launch 2026",
+    campaignColor: "#3B82F6",
+    description: "Check out our new sunscreen line! Perfect for the beach days ahead — lightweight, reef-safe, and smells amazing.",
+    scheduledAt: "2026-04-15T14:00:00Z",
+    platform: "INSTAGRAM",
+  },
+  {
+    id: "p2",
+    creatorName: "Jake Park",
+    creatorUsername: "@jakepark",
+    campaignName: "Brand Awareness Q2",
+    campaignColor: "#10B981",
+    description: "Just received the Acme care package and I'm obsessed. Swipe to see everything inside!",
+    scheduledAt: "2026-04-15T18:30:00Z",
+    platform: "TIKTOK",
+  },
+  {
+    id: "p3",
+    creatorName: "Maya Chen",
+    creatorUsername: "@mayac",
+    campaignName: "Summer Launch 2026",
+    campaignColor: "#3B82F6",
+    description: "3 products you NEED from @acme this summer. Number 2 completely changed my morning routine.",
+    scheduledAt: "2026-04-16T09:00:00Z",
+    platform: "INSTAGRAM",
+  },
 ] as const;
 
-const INITIAL_PROFILE: BrandProfile = {
-  companyName: "",
-  websiteUrl: "",
-  logoUrl: "",
-};
+const DEMO_ANALYTICS_VIEWS = Array.from({ length: 30 }, (_, i) => ({
+  date: new Date(2026, 2, i + 1).toISOString().slice(5, 10),
+  views: Math.floor(35000 + Math.sin(i * 0.3) * 8000 + i * 1500),
+}));
 
-const INITIAL_COLORS: BrandColors = {
-  primary: "#7c3aed",
-  secondary: "#3b82f6",
-};
+interface DemoTopVideo {
+  postId: string;
+  creatorName: string;
+  caption: string;
+  views: number;
+  platform: "INSTAGRAM" | "TIKTOK";
+}
 
-const INITIAL_PAYMENT_STRUCTURE: PaymentStructure = {
-  basePayPerVideo: 0,
-  viewTierBonuses: [
-    { id: crypto.randomUUID(), viewsThreshold: 10000, bonusAmount: 50 },
-  ],
-};
+const DEMO_TOP_VIDEOS: readonly DemoTopVideo[] = [
+  { postId: "v1", creatorName: "Sarah Mitchell", caption: "Summer haul featuring the new sunscreen line", views: 128_000, platform: "INSTAGRAM" },
+  { postId: "v2", creatorName: "Jake Park", caption: "Unboxing the Acme spring collection", views: 97_000, platform: "TIKTOK" },
+  { postId: "v3", creatorName: "Maya Chen", caption: "3 products you NEED from @acme this summer", views: 82_000, platform: "INSTAGRAM" },
+  { postId: "v4", creatorName: "Alex Rivera", caption: "Trying Acme's new routine for 30 days", views: 64_000, platform: "TIKTOK" },
+];
 
-const INITIAL_PAYMENT_METHOD: PaymentMethod = {
-  type: "PAYPAL",
-  config: { email: "" } as PaypalConfig,
-};
+// ─── Creator detail demo data ─────────────────────────────────────────────
 
-const INITIAL_INVITE: InviteData = {
-  emails: "",
-  inviteLink: "",
-};
+const CREATOR_DETAIL_VIEWS = Array.from({ length: 30 }, (_, i) => ({
+  date: new Date(2026, 3, i + 1).toISOString().slice(5, 10),
+  views: Math.floor(8000 + Math.abs(Math.sin(i * 0.4)) * 12000 + i * 600),
+}));
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+const CREATOR_EARNINGS_MONTHLY = [
+  { month: "Jan", earnings: 420 },
+  { month: "Feb", earnings: 580 },
+  { month: "Mar", earnings: 640 },
+  { month: "Apr", earnings: 760 },
+];
 
-function createDefaultConfig(type: PaymentMethodType): PaymentConfig {
-  switch (type) {
-    case "PAYPAL":
-      return { email: "" };
-    case "WISE":
-      return { email: "", apiKey: "" };
-    case "GUSTO":
-      return { apiKey: "", companyId: "" };
-    case "WIRE":
-      return { bankName: "", accountNumber: "", routingNumber: "" };
+const CREATOR_POST_FREQUENCY = Array.from({ length: 30 }, (_, i) => ({
+  date: new Date(2026, 3, i + 1).toISOString().slice(5, 10),
+  posts: i % 7 === 0 ? 0 : i % 5 === 0 ? 3 : i % 3 === 0 ? 2 : 1,
+}));
+
+interface CreatorTopVideo {
+  id: string;
+  platform: "INSTAGRAM" | "TIKTOK";
+  caption: string;
+  views: number;
+  date: string;
+}
+
+const CREATOR_TOP_VIDEOS: readonly CreatorTopVideo[] = [
+  { id: "tv1", platform: "INSTAGRAM", caption: "Summer haul featuring the new sunscreen line", views: 128_000, date: "Apr 3, 2026" },
+  { id: "tv2", platform: "TIKTOK", caption: "Unboxing the Acme spring collection", views: 97_000, date: "Mar 28, 2026" },
+  { id: "tv3", platform: "INSTAGRAM", caption: "3 products you NEED from @acme this summer", views: 82_000, date: "Mar 21, 2026" },
+  { id: "tv4", platform: "TIKTOK", caption: "My morning routine with Acme basics", views: 64_000, date: "Mar 14, 2026" },
+  { id: "tv5", platform: "INSTAGRAM", caption: "Trying Acme's reef-safe line for a week", views: 51_000, date: "Mar 7, 2026" },
+];
+
+const CREATOR_PLATFORM_SPLIT = [
+  { platform: "Instagram", views: 287_000 },
+  { platform: "TikTok", views: 171_000 },
+];
+
+interface DemoTeamMember {
+  id: string;
+  name: string;
+  email: string;
+  role: "OWNER" | "MANAGER" | "VIEWER";
+  isOwner: boolean;
+}
+
+const DEMO_TEAM: readonly DemoTeamMember[] = [
+  { id: "t1", name: "You (Owner)", email: "testbrand@rippleugc.com", role: "OWNER", isOwner: true },
+  { id: "t2", name: "Dana Wright", email: "dana@acme.com", role: "MANAGER", isOwner: false },
+];
+
+// ─── Helpers ───────────────────────────────────────────────────────────────
+
+function formatNumber(n: number): string {
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M";
+  if (n >= 1_000) return (n / 1_000).toFixed(1) + "K";
+  return n.toString();
+}
+
+function formatCurrency(n: number): string {
+  return "$" + n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+}
+
+function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+function formatDateTime(iso: string): string {
+  return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+const chartTooltipStyle = {
+  background: "var(--glass-bg)",
+  border: "1px solid var(--glass-border)",
+  borderRadius: "0.75rem",
+  backdropFilter: "blur(12px)",
+  color: "var(--glass-text)",
+} as const;
+
+// ─── Driver.js steps per phase ─────────────────────────────────────────────
+
+interface BrandDriveStep {
+  element?: string;
+  popover: {
+    title: string;
+    description: string;
+    side: "over" | "bottom" | "top" | "left" | "right";
+    align: "start" | "center" | "end";
+  };
+}
+
+function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriveStep[] {
+  const progressHtml = (desc: string): string => {
+    const pct = ((phaseIndex + 1) / BRAND_TOTAL_PHASES) * 100;
+    return `<div style="margin-bottom:8px">${desc}</div><div style="display:flex;align-items:center;gap:8px;margin-top:12px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.1)"><div style="flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,0.1);overflow:hidden"><div style="height:100%;border-radius:2px;background:linear-gradient(to right,#2563eb,#06b6d4);width:${pct}%"></div></div><span style="font-size:11px;color:rgba(255,255,255,0.4);white-space:nowrap">Step ${phaseIndex + 1} of ${BRAND_TOTAL_PHASES}: ${BRAND_PHASE_LABELS[phase]}</span></div>`;
+  };
+
+  switch (phase) {
+    case "brand-dashboard":
+      return [
+        {
+          popover: {
+            title: "Welcome to your Brand Dashboard!",
+            description: progressHtml("This is your command center — track creators, views, spending, and payments at a glance. We've populated it with demo data so you can see how everything works."),
+            side: "over",
+            align: "center",
+          },
+        },
+        {
+          element: '[data-tutorial="stat-cards"]',
+          popover: {
+            title: "Key Metrics",
+            description: progressHtml("See your creator count, videos posted, views, spending, and pending payments. These update in real-time as creators publish content."),
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: '[data-tutorial="creator-performance"]',
+          popover: {
+            title: "Creator Performance",
+            description: progressHtml("Rank your creators by videos posted, views, or earnings. Click column headers to sort — click any creator to see their full profile."),
+            side: "top",
+            align: "start",
+          },
+        },
+        {
+          element: '[data-tutorial="creator-leaderboard"]',
+          popover: {
+            title: "Leaderboard",
+            description: progressHtml("Your top creators by views, showcased with gold/silver/bronze medals. A simple motivator for your creator roster."),
+            side: "left",
+            align: "start",
+          },
+        },
+      ];
+
+    case "brand-creators":
+      return [
+        {
+          popover: {
+            title: "Your Creators",
+            description: progressHtml("Manage every creator in your UGC program from one place. Track their performance, see how much you've paid, and invite new creators."),
+            side: "over",
+            align: "center",
+          },
+        },
+        {
+          element: '[data-tutorial="creators-stat-cards"]',
+          popover: {
+            title: "Creator Overview",
+            description: progressHtml("See total creators, active this week, videos produced, and combined views."),
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: '[data-tutorial="invite-creator-button"]',
+          popover: {
+            title: "Invite Creators",
+            description: progressHtml("Send email invites to bring creators into your program. They'll get a magic link to join with one click."),
+            side: "left",
+            align: "start",
+          },
+        },
+        {
+          element: '[data-tutorial="creators-table"]',
+          popover: {
+            title: "Creator Performance",
+            description: progressHtml("Every creator's stats at a glance. Click any row to see their full profile with detailed charts."),
+            side: "top",
+            align: "start",
+          },
+        },
+      ];
+
+    case "brand-creator-detail":
+      return [
+        {
+          popover: {
+            title: "Deep-dive Creator Analytics",
+            description: progressHtml("Everything you need to know about a creator — views, earnings, post frequency, and top videos."),
+            side: "over",
+            align: "center",
+          },
+        },
+        {
+          element: '[data-tutorial="creator-views-chart"]',
+          popover: {
+            title: "Views Over Time",
+            description: progressHtml("See how their content is performing over time. Spot trends, identify top posts."),
+            side: "top",
+            align: "center",
+          },
+        },
+        {
+          element: '[data-tutorial="platform-split"]',
+          popover: {
+            title: "Platform Performance",
+            description: progressHtml("Compare Instagram vs TikTok. Know which platform this creator crushes on."),
+            side: "top",
+            align: "start",
+          },
+        },
+        {
+          element: '[data-tutorial="top-videos"]',
+          popover: {
+            title: "Top Videos",
+            description: progressHtml("Their highest-performing content. Great for spotting what works and giving feedback."),
+            side: "top",
+            align: "start",
+          },
+        },
+      ];
+
+    case "brand-approval":
+      return [
+        {
+          popover: {
+            title: "Content Approval",
+            description: progressHtml("Review every piece of creator content BEFORE it goes live. Green-light on-brand work, reject anything off-brand."),
+            side: "over",
+            align: "center",
+          },
+        },
+        {
+          element: '[data-tutorial="approval-filter"]',
+          popover: {
+            title: "Filter Queue",
+            description: progressHtml("Narrow the queue by creator, campaign, or status. Stay focused on what's pending right now."),
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: '[data-tutorial="approval-queue"]',
+          popover: {
+            title: "Pending Posts",
+            description: progressHtml("Every scheduled post waits here for your decision. Approve to publish, reject with feedback. Creators are notified instantly."),
+            side: "top",
+            align: "start",
+          },
+        },
+      ];
+
+    case "brand-analytics":
+      return [
+        {
+          popover: {
+            title: "Analytics",
+            description: progressHtml("Roll-up performance across every campaign and creator. Spot what's working, double down on what's not."),
+            side: "over",
+            align: "center",
+          },
+        },
+        {
+          element: '[data-tutorial="analytics-stats"]',
+          popover: {
+            title: "Headline Metrics",
+            description: progressHtml("Total views, total videos, total creators — your top-line KPIs at a glance."),
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: '[data-tutorial="analytics-chart"]',
+          popover: {
+            title: "Views Over Time",
+            description: progressHtml("Daily view totals across all campaigns. Great for spotting trends, viral hits, and content that underperforms."),
+            side: "top",
+            align: "center",
+          },
+        },
+        {
+          element: '[data-tutorial="top-videos"]',
+          popover: {
+            title: "Top Performing Videos",
+            description: progressHtml("Your highest-performing content. Study what makes these work — the creators, hooks, and formats driving reach."),
+            side: "top",
+            align: "start",
+          },
+        },
+      ];
+
+    case "brand-team":
+      return [
+        {
+          popover: {
+            title: "Team",
+            description: progressHtml("Invite teammates to help manage campaigns, approve content, and run pay cycles."),
+            side: "over",
+            align: "center",
+          },
+        },
+        {
+          element: '[data-tutorial="team-invite"]',
+          popover: {
+            title: "Invite Teammates",
+            description: progressHtml("Send email invites and assign roles. Managers can do everything; Viewers can only see analytics."),
+            side: "bottom",
+            align: "start",
+          },
+        },
+        {
+          element: '[data-tutorial="team-list"]',
+          popover: {
+            title: "Your Team",
+            description: progressHtml("All team members show here with their role. Owners can remove or promote anyone. You're all set — let's finish the tour!"),
+            side: "top",
+            align: "start",
+          },
+        },
+      ];
   }
 }
 
-function generateId(): string {
-  return crypto.randomUUID();
+// ─── Mini sidebar for demo ─────────────────────────────────────────────────
+
+const SIDEBAR_ITEMS: { name: string; icon: typeof LayoutDashboard; phase: BrandTutorialPhase }[] = [
+  { name: "Dashboard", icon: LayoutDashboard, phase: "brand-dashboard" },
+  { name: "Creators", icon: Users, phase: "brand-creators" },
+  { name: "Content Approval", icon: CheckSquare, phase: "brand-approval" },
+  { name: "Analytics", icon: BarChart3, phase: "brand-analytics" },
+  { name: "Team", icon: Users, phase: "brand-team" },
+];
+
+// Map the creator-detail phase to Creators sidebar item for highlighting.
+function sidebarPhaseFor(phase: BrandTutorialPhase): BrandTutorialPhase {
+  return phase === "brand-creator-detail" ? "brand-creators" : phase;
 }
 
-// ---------------------------------------------------------------------------
-// Step Indicator
-// ---------------------------------------------------------------------------
-
-function StepIndicator({
-  currentStep,
-  totalSteps,
-}: {
-  currentStep: number;
-  totalSteps: number;
-}) {
+function BrandDemoSidebar({ currentPhase }: { currentPhase: BrandTutorialPhase }) {
   return (
-    <div className="flex items-center justify-center gap-2 mb-8">
-      {Array.from({ length: totalSteps }, (_, i) => {
-        const step = STEPS[i];
-        const Icon = step.icon;
-        const isActive = i === currentStep;
-        const isCompleted = i < currentStep;
-
-        return (
-          <div key={step.label} className="flex items-center gap-2">
-            {i > 0 && (
-              <div
-                className={`h-px w-6 sm:w-10 transition-colors duration-300 ${
-                  isCompleted
-                    ? "bg-blue-600"
-                    : "bg-white/10"
-                }`}
+    <div
+      data-tutorial="brand-demo-sidebar"
+      className="hidden md:flex w-60 flex-col bg-[var(--surface)] border-r border-[var(--glass-border)]"
+    >
+      <div className="flex h-16 shrink-0 items-center gap-2 px-5">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={DEMO_BRAND.logo} alt="Acme Corp logo" className="h-7 w-7 rounded-lg" />
+        <span className="text-sm font-semibold text-themed">{DEMO_BRAND.name}</span>
+      </div>
+      <nav className="flex-1 px-4 pt-4 pb-8 space-y-1">
+        {SIDEBAR_ITEMS.map((item) => {
+          const active = item.phase === sidebarPhaseFor(currentPhase);
+          return (
+            <div
+              key={item.name}
+              className={cn(
+                "group relative flex items-center gap-x-3 rounded-lg p-2.5 text-sm font-medium transition-colors duration-150 cursor-default",
+                active ? "bg-blue-600/10 text-themed" : "text-themed-muted",
+              )}
+            >
+              <item.icon
+                className={cn(
+                  "h-[18px] w-[18px] shrink-0 transition-colors",
+                  active ? "text-blue-600" : "text-themed-dim",
+                )}
               />
-            )}
-            <div className="flex flex-col items-center gap-1.5">
+              {item.name}
+            </div>
+          );
+        })}
+      </nav>
+      <div className="p-4 mt-auto">
+        <div className="flex items-center gap-3 rounded-xl p-3">
+          <div className="h-8 w-8 rounded-lg bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center text-white text-xs font-bold">
+            A
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="truncate text-sm font-medium text-themed">Test Brand</p>
+            <p className="truncate text-xs text-themed-dim">testbrand@rippleugc.com</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Phase: Dashboard ──────────────────────────────────────────────────────
+
+function BrandDashboardView() {
+  const totalVideos = DEMO_CREATORS.reduce((s, c) => s + c.videos, 0);
+  const totalViews = DEMO_CREATORS.reduce((s, c) => s + c.views, 0);
+  const totalSpent = DEMO_CREATORS.reduce((s, c) => s + c.earnings, 0);
+  const pendingPayments = DEMO_CREATORS.reduce((s, c) => s + c.pendingPayment, 0);
+
+  const sortedByViews = [...DEMO_CREATORS].sort((a, b) => b.views - a.views);
+
+  // Matches the real compact-strip stats exactly: Creators / Videos / Views / Spent / Pending
+  const stats = [
+    { label: "Creators", value: String(DEMO_CREATORS.length), icon: Users, color: "text-blue-500" },
+    { label: "Videos", value: String(totalVideos), icon: Video, color: "text-violet-500" },
+    { label: "Views", value: totalViews.toLocaleString(), icon: Eye, color: "text-cyan-500" },
+    { label: "Spent", value: formatCurrency(totalSpent), icon: DollarSign, color: "text-emerald-500" },
+    { label: "Pending", value: formatCurrency(pendingPayments), icon: Clock, color: "text-amber-500" },
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-themed">
+            Your <span className="font-display italic text-blue-600 dark:text-blue-400">command center</span>
+          </h1>
+          <p className="mt-1 text-sm text-themed-muted">
+            1 active campaign across {DEMO_CREATORS.length} creators
+          </p>
+        </div>
+        <Button variant="ghost" size="sm" className="border border-themed">
+          <Activity className="h-4 w-4 mr-2" />
+          Refresh
+        </Button>
+      </div>
+
+      {/* Compact Stat Strip — matches real surface-card + divide-x */}
+      <div data-tutorial="stat-cards" className="surface-card p-0 overflow-hidden">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-x divide-[var(--glass-border)]">
+          {stats.map((stat, i) => {
+            const Icon = stat.icon;
+            return (
+              <motion.div
+                key={stat.label}
+                className="flex items-center gap-3 p-4 2xl:p-5"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: i * 0.04 }}
+              >
+                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
+                <div className="min-w-0">
+                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
+                  <p className="text-lg font-semibold text-themed tabular-nums">
+                    {stat.value}
+                  </p>
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Creator Performance Table — matches real columns: Creator, Videos, Total Views, Avg Views, Earnings, Payment Status */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: "easeOut", delay: 0.1 }}
+        data-tutorial="creator-performance"
+      >
+        <GlassCard>
+          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+            <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <h2 className="text-base font-semibold text-themed">
+              Creator Performance
+            </h2>
+            <span className="ml-auto inline-flex items-center rounded-full border border-themed bg-themed-hover px-2.5 py-0.5 text-[11px] font-medium text-themed-muted">
+              {DEMO_CREATORS.length} creators
+            </span>
+          </div>
+          <div className="overflow-x-auto -mx-6">
+            <table className="w-full min-w-[700px]">
+              <thead>
+                <tr className="border-b border-themed">
+                  {["Creator", "Videos", "Total Views", "Avg Views", "Earnings", "Payment Status"].map((label) => (
+                    <th
+                      key={label}
+                      className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide"
+                    >
+                      {label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {sortedByViews.map((c) => {
+                  const avg = Math.round(c.views / Math.max(1, c.videos));
+                  return (
+                    <tr
+                      key={c.id}
+                      className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
+                    >
+                      <td className="px-4 py-3 text-sm">
+                        <span className="font-medium text-themed">{c.name}</span>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                        {c.videos}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                        {c.views.toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                        {avg.toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-sm font-medium text-themed tabular-nums">
+                        {formatCurrency(c.earnings)}
+                      </td>
+                      <td className="px-4 py-3">
+                        {c.pendingPayment > 0 ? (
+                          <span className="inline-flex items-center rounded-full bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-300">
+                            {formatCurrency(c.pendingPayment)} pending
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-300">
+                            Paid
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </GlassCard>
+      </motion.div>
+
+      {/* Recent Creator Activity — matches real layout (campaign · time + views) */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: "easeOut", delay: 0.15 }}
+      >
+        <GlassCard>
+          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+            <Activity className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <h2 className="text-base font-semibold text-themed">
+              Recent Creator Activity
+            </h2>
+          </div>
+          <div className="space-y-2">
+            {[
+              { creator: "Sarah Mitchell", campaign: "Acme Corp UGC Program", time: "2 hours ago", views: 12_400 },
+              { creator: "Jake Park", campaign: "Acme Corp UGC Program", time: "5 hours ago", views: 0 },
+              { creator: "Maya Chen", campaign: "Acme Corp UGC Program", time: "1 day ago", views: 52_000 },
+              { creator: "Alex Rivera", campaign: "Acme Corp UGC Program", time: "2 days ago", views: 0 },
+            ].map((item, i) => (
               <div
-                className={`flex items-center justify-center w-9 h-9 rounded-full border transition-all duration-300 ${
-                  isActive
-                    ? "border-blue-600 bg-blue-600/20 text-blue-400 shadow-[0_0_12px_rgba(37,99,235,0.3)]"
-                    : isCompleted
-                    ? "border-blue-600 bg-blue-600 text-white"
-                    : "border-white/10 bg-white/5 text-themed-muted"
-                }`}
+                key={i}
+                className="flex items-center justify-between rounded-lg p-4 surface-secondary hover:bg-[var(--surface-hover)] transition-colors"
               >
-                {isCompleted ? <Check size={16} /> : <Icon size={16} />}
+                <div className="flex items-start gap-4 flex-1 min-w-0">
+                  <div className="rounded-lg p-2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                    <Video className="h-4 w-4" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-themed truncate">
+                      {item.creator}
+                    </p>
+                    <div className="mt-1 flex items-center gap-2 text-xs text-themed-dim flex-wrap">
+                      <span>{item.campaign}</span>
+                      <span>·</span>
+                      <span>{item.time}</span>
+                    </div>
+                  </div>
+                </div>
+                {item.views > 0 && (
+                  <div className="flex items-center gap-1.5 text-themed-muted">
+                    <Eye className="h-4 w-4" />
+                    <span className="text-sm font-medium tabular-nums">{formatNumber(item.views)}</span>
+                  </div>
+                )}
               </div>
-              <span
-                className={`text-[10px] font-medium hidden sm:block ${
-                  isActive
-                    ? "text-blue-400"
-                    : isCompleted
-                    ? "text-blue-300"
-                    : "text-themed-muted"
-                }`}
+            ))}
+          </div>
+        </GlassCard>
+      </motion.div>
+    </div>
+  );
+}
+
+// ─── Phase: Creators ───────────────────────────────────────────────────────
+
+function BrandCreatorsView() {
+  const totalCreators = DEMO_CREATORS.length;
+  const totalVideos = DEMO_CREATORS.reduce((s, c) => s + c.videos, 0);
+  const totalViews = DEMO_CREATORS.reduce((s, c) => s + c.views, 0);
+  const totalPaid = DEMO_CREATORS.reduce((s, c) => s + c.earnings, 0);
+
+  // Matches the compact-stat strip on the real /brand/creators page:
+  // Total Creators / Total Videos / Total Views / Total Paid.
+  const stats = [
+    { label: "Total Creators", value: totalCreators, icon: Users, color: "text-blue-500" },
+    { label: "Total Videos", value: totalVideos, icon: Video, color: "text-blue-600" },
+    { label: "Total Views", value: formatNumber(totalViews), icon: Eye, color: "text-cyan-500" },
+    { label: "Total Paid", value: formatCurrency(totalPaid), icon: DollarSign, color: "text-emerald-500" },
+  ];
+
+  const leaderboard = [...DEMO_CREATORS]
+    .sort((a, b) => b.views - a.views)
+    .slice(0, 5);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-themed">
+          Your <span className="font-display italic text-blue-600 dark:text-blue-400">creators</span>
+        </h1>
+        <p className="mt-1 text-sm text-themed-muted">
+          Manage the creators in your UGC program.
+        </p>
+      </div>
+
+      {/* Invite Creators (collapsed preview — mirrors InviteCreatorsCard) */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: "spring", damping: 25, stiffness: 300 }}
+        data-tutorial="invite-creators-card"
+      >
+        <GlassCard>
+          <div className="flex items-center gap-3">
+            <Mail className="h-5 w-5 text-cyan-500 dark:text-cyan-400" />
+            <h2 className="text-base font-semibold text-themed flex-1">
+              Invite Creators
+            </h2>
+            <ChevronRight className="h-4 w-4 text-themed-dim rotate-90" />
+          </div>
+        </GlassCard>
+      </motion.div>
+
+      {/* Program Leaderboard — mirrors CampaignLeaderboard */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.05 }}
+        data-tutorial="creators-leaderboard"
+      >
+        <GlassCard className="p-0 overflow-hidden">
+          <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
+            <Crown className="w-4 h-4 text-amber-500" />
+            <h3 className="text-sm font-semibold text-themed flex-1 text-left">
+              Leaderboard
+            </h3>
+            <ChevronRight className="w-4 h-4 text-themed-dim rotate-90" />
+          </div>
+          <div className="px-5 pt-4 pb-2 flex gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-themed bg-themed-hover text-themed">
+              <Users className="w-3.5 h-3.5" />
+              Creators
+            </div>
+            <div className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-transparent text-themed-muted">
+              <Video className="w-3.5 h-3.5" />
+              Videos
+            </div>
+          </div>
+          <ul className="divide-y divide-themed">
+            {leaderboard.map((c, i) => (
+              <li
+                key={c.id}
+                className="flex items-center gap-3 px-5 py-3"
               >
-                {step.label}
+                {i === 0 ? (
+                  <span className="text-lg">🥇</span>
+                ) : i === 1 ? (
+                  <span className="text-lg">🥈</span>
+                ) : i === 2 ? (
+                  <span className="text-lg">🥉</span>
+                ) : (
+                  <span className="w-7 h-7 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
+                    {i + 1}
+                  </span>
+                )}
+                <div className="h-8 w-8 rounded-full bg-gradient-to-br from-blue-400 to-cyan-400 flex items-center justify-center text-white text-xs font-bold">
+                  {c.name.charAt(0)}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium text-themed truncate">
+                    {c.name}
+                  </p>
+                  <div className="flex items-center gap-1 text-[11px] text-themed-dim">
+                    <Instagram className="w-3 h-3" />
+                    {c.username}
+                  </div>
+                </div>
+                <div className="flex flex-col items-end">
+                  <div className="flex items-center gap-1 text-sm font-semibold text-themed">
+                    <Eye className="w-3.5 h-3.5 text-themed-dim" />
+                    {formatNumber(c.views)}
+                  </div>
+                  <span className="text-[11px] text-themed-dim">
+                    {c.videos} videos
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </GlassCard>
+      </motion.div>
+
+      {/* Compact Stat Strip — matches real page (surface-card + divide-x) */}
+      <div
+        data-tutorial="creators-stat-cards"
+        className="surface-card p-0 overflow-hidden"
+      >
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
+          {stats.map((stat, i) => {
+            const Icon = stat.icon;
+            return (
+              <motion.div
+                key={stat.label}
+                className="flex items-center gap-3 p-4"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: i * 0.04 }}
+              >
+                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
+                <div className="min-w-0">
+                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
+                  <p className="text-lg font-semibold text-themed tabular-nums">
+                    {stat.value}
+                  </p>
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Creators table — matches real columns: Creator / Accounts / Videos / Total Views / Total Paid / Joined */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.2 }}
+        data-tutorial="creators-table"
+      >
+        <GlassCard className="overflow-hidden !p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px]">
+              <thead>
+                <tr className="border-b border-themed text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
+                  <th className="px-4 py-3">Creator</th>
+                  <th className="px-4 py-3">Accounts</th>
+                  <th className="px-4 py-3">Videos</th>
+                  <th className="px-4 py-3">Total Views</th>
+                  <th className="px-4 py-3">Total Paid</th>
+                  <th className="px-4 py-3">Joined</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-themed">
+                {DEMO_CREATORS.map((c) => (
+                  <tr
+                    key={c.id}
+                    className="hover:bg-[var(--surface-hover)] transition-colors cursor-pointer"
+                  >
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <div className="h-9 w-9 rounded-full bg-gradient-to-br from-blue-600/30 to-cyan-500/30 border border-themed flex items-center justify-center text-xs font-bold text-themed">
+                          {c.name.charAt(0)}
+                        </div>
+                        <div>
+                          <p className="text-sm font-medium text-themed">{c.name}</p>
+                          <p className="text-xs text-themed-dim">{c.username}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-1.5">
+                        <Instagram className="h-3.5 w-3.5 text-pink-500" />
+                        <TikTokIcon className="h-3.5 w-3.5 text-themed" />
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">{c.videos}</td>
+                    <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                      {formatNumber(c.views)}
+                    </td>
+                    <td className="px-4 py-3 text-sm font-medium text-themed tabular-nums">
+                      {formatCurrency(c.earnings)}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-themed-dim">2 weeks ago</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </GlassCard>
+      </motion.div>
+    </div>
+  );
+}
+
+// ─── Phase: Creator Detail ─────────────────────────────────────────────────
+
+function BrandCreatorDetailView() {
+  // Mock data tailored to the real /brand/creators/[id] page shape.
+  const creator = {
+    name: "Sarah Mitchell",
+    username: "sarahm",
+    joinedAt: "Mar 28, 2026",
+    totalViews: 458_000,
+    videoCount: 24,
+    totalPaid: 2400,
+    platforms: ["INSTAGRAM", "TIKTOK"] as const,
+  };
+
+  const viewsOverTime90d = Array.from({ length: 90 }, (_, i) => {
+    const d = new Date(2026, 0, 12 + i);
+    return {
+      date: d.toISOString().slice(0, 10),
+      views: Math.floor(3200 + Math.abs(Math.sin(i * 0.18)) * 9000 + i * 90),
+    };
+  });
+
+  const earnings12m = [
+    { month: "May", earnings: 120 },
+    { month: "Jun", earnings: 180 },
+    { month: "Jul", earnings: 240 },
+    { month: "Aug", earnings: 210 },
+    { month: "Sep", earnings: 320 },
+    { month: "Oct", earnings: 280 },
+    { month: "Nov", earnings: 360 },
+    { month: "Dec", earnings: 410 },
+    { month: "Jan", earnings: 420 },
+    { month: "Feb", earnings: 580 },
+    { month: "Mar", earnings: 640 },
+    { month: "Apr", earnings: 760 },
+  ];
+
+  const postFrequency90d = Array.from({ length: 90 }, (_, i) => {
+    const d = new Date(2026, 0, 12 + i);
+    return {
+      date: d.toISOString().slice(0, 10),
+      posts: i % 9 === 0 ? 0 : i % 6 === 0 ? 3 : i % 3 === 0 ? 2 : 1,
+    };
+  });
+
+  const platformViews = [
+    { name: "Instagram", views: 287_000, fill: "#E1306C" },
+    { name: "TikTok", views: 171_000, fill: "#6366f1" },
+  ];
+
+  const topVideoDates = ["Apr 3, 2026", "Mar 28, 2026", "Mar 21, 2026", "Mar 14, 2026"];
+
+  const stats = [
+    { label: "Total Views", value: formatNumber(creator.totalViews), icon: Eye, color: "text-cyan-500" },
+    { label: "Total Videos", value: formatNumber(creator.videoCount), icon: Video, color: "text-violet-500" },
+    { label: "Total Paid", value: formatCurrency(creator.totalPaid), icon: DollarSign, color: "text-emerald-500" },
+    { label: "Platforms", value: String(creator.platforms.length), icon: Share2, color: "text-blue-500" },
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* Back button */}
+      <button
+        type="button"
+        className="flex items-center gap-2 text-sm text-themed-muted hover:text-themed transition-colors"
+      >
+        <ArrowLeft size={16} />
+        Back to Creators
+      </button>
+
+      {/* Creator header */}
+      <GlassCard>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-4">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-blue-600/30 to-cyan-500/30 border border-themed text-lg font-bold text-themed">
+              SM
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-themed">
+                {creator.name}
+              </h1>
+              <p className="mt-1 text-sm text-themed-muted">
+                @{creator.username}
+                <span className="mx-2 text-themed-dim">•</span>
+                Joined {creator.joinedAt}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Instagram className="h-5 w-5 text-[var(--color-instagram)]" />
+            <TikTokIcon className="h-5 w-5 text-themed" />
+          </div>
+        </div>
+      </GlassCard>
+
+      {/* Payout Info */}
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <DollarSign className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+          <h2 className="text-base font-semibold text-themed">Payout Info</h2>
+        </div>
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center rounded-full bg-[var(--surface-secondary)] px-2.5 py-0.5 text-xs font-medium text-themed">
+              PayPal
+            </span>
+          </div>
+          <p className="text-sm text-themed-muted">s••••@gmail.com</p>
+        </div>
+      </GlassCard>
+
+      {/* Compact Stat Strip */}
+      <div className="surface-card p-0 overflow-hidden">
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
+          {stats.map((stat, i) => {
+            const Icon = stat.icon;
+            return (
+              <motion.div
+                key={stat.label}
+                className="flex items-center gap-3 p-4"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: i * 0.04 }}
+              >
+                <Icon className={cn("h-4 w-4 shrink-0", stat.color)} />
+                <div className="min-w-0">
+                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
+                  <p className="text-lg font-semibold text-themed tabular-nums">
+                    {stat.value}
+                  </p>
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Chart 1: Views Over Time (last 90 days) */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.1 }}
+        data-tutorial="creator-views-chart"
+      >
+        <GlassCard>
+          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+            <BarChart3 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <h2 className="text-base font-semibold text-themed">Views Over Time (last 90 days)</h2>
+          </div>
+          <ResponsiveContainer width="100%" height={280}>
+            <AreaChart data={viewsOverTime90d}>
+              <defs>
+                <linearGradient id="demoCreatorViewsGradient" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <XAxis
+                dataKey="date"
+                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tickFormatter={(v: string) => v.slice(5)}
+              />
+              <YAxis
+                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tickFormatter={(v: number) => formatNumber(v)}
+              />
+              <Tooltip
+                contentStyle={chartTooltipStyle}
+                formatter={(value) => [formatNumber(Number(value ?? 0)), "Views"]}
+              />
+              <Area
+                type="monotone"
+                dataKey="views"
+                stroke="#3b82f6"
+                fill="url(#demoCreatorViewsGradient)"
+                strokeWidth={2}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        </GlassCard>
+      </motion.div>
+
+      {/* Chart 2: Views Per Platform */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.15 }}
+        data-tutorial="platform-split"
+      >
+        <GlassCard>
+          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+            <Share2 className="h-5 w-5 text-pink-500 dark:text-pink-400" />
+            <h2 className="text-base font-semibold text-themed">Views Per Platform</h2>
+          </div>
+          <ResponsiveContainer width="100%" height={240}>
+            <BarChart data={platformViews}>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <XAxis
+                dataKey="name"
+                tick={{ fill: "var(--glass-text-dim)", fontSize: 12 }}
+              />
+              <YAxis
+                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tickFormatter={(v: number) => formatNumber(v)}
+              />
+              <Tooltip
+                contentStyle={chartTooltipStyle}
+                formatter={(value) => [formatNumber(Number(value ?? 0)), "Views"]}
+              />
+              <Bar dataKey="views" radius={[8, 8, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </GlassCard>
+      </motion.div>
+
+      {/* Chart 3: Earnings Per Month (last 12 months) */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.2 }}
+      >
+        <GlassCard>
+          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+            <TrendingUp className="h-5 w-5 text-amber-500 dark:text-amber-400" />
+            <h2 className="text-base font-semibold text-themed">Earnings Per Month (last 12 months)</h2>
+          </div>
+          <ResponsiveContainer width="100%" height={280}>
+            <BarChart data={earnings12m}>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <XAxis
+                dataKey="month"
+                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              />
+              <YAxis
+                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tickFormatter={(v: number) => `$${formatNumber(v)}`}
+              />
+              <Tooltip
+                contentStyle={chartTooltipStyle}
+                formatter={(value) => [formatCurrency(Number(value ?? 0)), "Earnings"]}
+              />
+              <Bar dataKey="earnings" fill="#f59e0b" radius={[8, 8, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </GlassCard>
+      </motion.div>
+
+      {/* Chart 4: Post Frequency (last 90 days) */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.25 }}
+      >
+        <GlassCard>
+          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+            <Calendar className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+            <h2 className="text-base font-semibold text-themed">Post Frequency (last 90 days)</h2>
+          </div>
+          <ResponsiveContainer width="100%" height={240}>
+            <BarChart data={postFrequency90d}>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <XAxis
+                dataKey="date"
+                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                tickFormatter={(v: string) => v.slice(5)}
+              />
+              <YAxis
+                allowDecimals={false}
+                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              />
+              <Tooltip
+                contentStyle={chartTooltipStyle}
+                formatter={(value) => [String(value ?? 0), "Posts"]}
+              />
+              <Bar dataKey="posts" fill="#10b981" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </GlassCard>
+      </motion.div>
+
+      {/* Top Videos */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ type: "spring", damping: 25, stiffness: 300, delay: 0.3 }}
+        data-tutorial="top-videos"
+      >
+        <GlassCard>
+          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+            <Video className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+            <h2 className="text-base font-semibold text-themed">Top Videos</h2>
+          </div>
+          <div className="overflow-x-auto -mx-6">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-themed">
+                  <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
+                    Video
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
+                    Platform
+                  </th>
+                  <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
+                    Views
+                  </th>
+                  <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
+                    Published
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {DEMO_TOP_VIDEOS.map((v, i) => (
+                  <tr
+                    key={v.postId}
+                    className="border-b border-themed last:border-b-0 hover:bg-[var(--surface-hover)] transition-colors"
+                  >
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs text-themed-dim w-6 text-right font-mono">
+                          #{i + 1}
+                        </span>
+                        <div className="w-10 h-10 rounded-lg surface-secondary flex items-center justify-center overflow-hidden shrink-0">
+                          <Video className="w-4 h-4 text-themed-dim" />
+                        </div>
+                        <span className="text-sm text-themed truncate max-w-[240px]">
+                          {v.caption}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      {v.platform === "INSTAGRAM" ? (
+                        <Instagram className="h-4 w-4 text-[var(--color-instagram)]" />
+                      ) : (
+                        <TikTokIcon className="h-4 w-4 text-themed" />
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right text-sm text-themed tabular-nums">
+                      {formatNumber(v.views)}
+                    </td>
+                    <td className="px-4 py-3 text-right text-xs text-themed-dim tabular-nums">
+                      {topVideoDates[i] ?? ""}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </GlassCard>
+      </motion.div>
+    </div>
+  );
+}
+
+
+// ─── Phase: Content Approval ───────────────────────────────────────────────
+
+function BrandApprovalView() {
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-themed">
+          Content <span className="font-display italic text-blue-600 dark:text-blue-400">approval</span>
+        </h1>
+        <p className="mt-1 text-sm text-themed-muted">
+          Review and approve creator content before it goes live.
+        </p>
+      </div>
+
+      {/* Approval Settings — mirrors the real approval-settings card */}
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <CheckSquare className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
+          <h2 className="text-base font-semibold text-themed">Approval Settings</h2>
+        </div>
+        <div className="space-y-5">
+          <label className="flex items-center gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              defaultChecked
+              className="h-4 w-4 accent-blue-500"
+              readOnly
+            />
+            <span className="text-sm text-themed">
+              Require approval before publishing creator posts
+            </span>
+          </label>
+          <div>
+            <label className="block text-sm font-medium text-themed-muted mb-2">
+              Approval Channel
+            </label>
+            <div className="flex flex-wrap gap-3">
+              {[
+                { value: "ON_SITE", label: "On-site", checked: true },
+                { value: "DISCORD", label: "Discord", checked: false },
+                { value: "SLACK", label: "Slack", checked: false },
+              ].map((ch) => (
+                <label key={ch.value} className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="demo-approval-mode"
+                    defaultChecked={ch.checked}
+                    className="accent-blue-500"
+                    readOnly
+                  />
+                  <span className="text-sm text-themed">{ch.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="flex justify-end pt-2">
+            <Button size="sm" variant="primary">
+              <Check size={14} className="mr-1.5" />
+              Save settings
+            </Button>
+          </div>
+        </div>
+      </GlassCard>
+
+      {/* Filters — real page uses <select> chips once there are posts */}
+      <div data-tutorial="approval-filter" className="flex flex-wrap items-center gap-3">
+        <Filter className="h-4 w-4 text-themed-dim" />
+        <div className="surface-card rounded-lg px-3 py-2 text-sm text-themed border border-themed">
+          All Creators
+        </div>
+        <div className="surface-card rounded-lg px-3 py-2 text-sm text-themed border border-themed">
+          All Campaigns
+        </div>
+        <div className="ml-auto text-sm text-themed-muted">
+          {DEMO_PENDING_POSTS.length} pending
+        </div>
+      </div>
+
+      {/* Queue */}
+      <div data-tutorial="approval-queue" className="space-y-4">
+        {DEMO_PENDING_POSTS.map((post, i) => (
+          <motion.div
+            key={post.id}
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ type: "spring", damping: 25, stiffness: 300, delay: i * 0.06 }}
+          >
+            <GlassCard className="p-5">
+              <div className="flex flex-col md:flex-row gap-5">
+                {/* Thumbnail placeholder */}
+                <div className="relative w-full md:w-40 h-48 md:h-28 rounded-lg bg-gradient-to-br from-slate-700 to-slate-900 flex items-center justify-center shrink-0 overflow-hidden">
+                  <Video className="h-8 w-8 text-white/40" />
+                  <div className="absolute top-2 left-2 bg-black/60 backdrop-blur-sm rounded px-2 py-0.5 text-xs text-white flex items-center gap-1">
+                    {post.platform === "INSTAGRAM" ? (
+                      <Instagram className="h-3 w-3" />
+                    ) : (
+                      <TikTokIcon className="h-3 w-3" />
+                    )}
+                    <span>{post.platform === "INSTAGRAM" ? "Reel" : "TikTok"}</span>
+                  </div>
+                </div>
+
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-start justify-between gap-3 mb-2">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-semibold text-themed">{post.creatorName}</span>
+                        <span className="text-xs text-themed-dim">{post.creatorUsername}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 mt-1">
+                        <span
+                          className="inline-block h-2 w-2 rounded-full"
+                          style={{ backgroundColor: post.campaignColor }}
+                        />
+                        <span className="text-xs text-themed-muted">{post.campaignName}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-xs text-themed-dim shrink-0">
+                      <Calendar className="h-3 w-3" />
+                      {formatDateTime(post.scheduledAt)}
+                    </div>
+                  </div>
+
+                  <p className="text-sm text-themed-muted mb-4 line-clamp-2">{post.description}</p>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Button variant="primary" size="sm">
+                      <Check className="h-4 w-4 mr-1.5" />
+                      Approve
+                    </Button>
+                    <Button variant="ghost" size="sm" className="border border-themed">
+                      <X className="h-4 w-4 mr-1.5" />
+                      Reject
+                    </Button>
+                    <Button variant="ghost" size="sm" className="ml-auto text-themed-muted">
+                      View full post
+                      <ChevronRight className="h-4 w-4 ml-1" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </GlassCard>
+          </motion.div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── Phase: Analytics ──────────────────────────────────────────────────────
+
+function BrandAnalyticsView() {
+  const totalVideos = DEMO_CREATORS.reduce((s, c) => s + c.videos, 0);
+  const totalViews = DEMO_CREATORS.reduce((s, c) => s + c.views, 0);
+  const instagramShare = 0.62;
+  const tiktokShare = 0.38;
+
+  const stats = [
+    { label: "Total Views", value: formatNumber(totalViews), icon: Eye },
+    { label: "Total Videos", value: totalVideos, icon: Video },
+    { label: "Total Creators", value: DEMO_CREATORS.length, icon: Users },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-themed">
+          Program <span className="font-display italic text-blue-600 dark:text-blue-400">analytics</span>
+        </h1>
+        <p className="mt-1 text-sm text-themed-muted">
+          Performance roll-up across every campaign and creator.
+        </p>
+      </div>
+
+      {/* Stats */}
+      <div data-tutorial="analytics-stats" className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {stats.map((stat, i) => {
+          const Icon = stat.icon;
+          return (
+            <motion.div
+              key={stat.label}
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ type: "spring", damping: 25, stiffness: 300, delay: i * 0.05 }}
+            >
+              <GlassCard className="p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <p className="text-xs font-medium uppercase tracking-wide text-themed-muted">
+                    {stat.label}
+                  </p>
+                  <Icon className="h-4 w-4 text-themed-dim" />
+                </div>
+                <p className="text-lg font-semibold text-themed tabular-nums">{stat.value}</p>
+              </GlassCard>
+            </motion.div>
+          );
+        })}
+      </div>
+
+      {/* Views Chart */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.2 }}
+        data-tutorial="analytics-chart"
+      >
+        <GlassCard className="p-6">
+          <div className="flex items-center gap-3 mb-5">
+            <TrendingUp className="h-5 w-5 text-blue-500" />
+            <h2 className="text-base font-semibold text-themed">Views Over Time</h2>
+          </div>
+          <ResponsiveContainer width="100%" height={260}>
+            <AreaChart data={DEMO_ANALYTICS_VIEWS} margin={{ top: 4, right: 4, left: -12, bottom: 0 }}>
+              <defs>
+                <linearGradient id="brandViewsGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.35} />
+                  <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
+              <XAxis
+                dataKey="date"
+                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                interval={4}
+              />
+              <YAxis
+                tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={(v) => `${(v / 1000).toFixed(0)}K`}
+              />
+              <Tooltip contentStyle={chartTooltipStyle} />
+              <Area type="monotone" dataKey="views" stroke="#3B82F6" strokeWidth={2} fill="url(#brandViewsGrad)" />
+            </AreaChart>
+          </ResponsiveContainer>
+        </GlassCard>
+      </motion.div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Top Videos */}
+        <motion.div
+          className="lg:col-span-2"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.3 }}
+          data-tutorial="top-videos"
+        >
+          <GlassCard>
+            <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+              <Crown className="text-amber-500 h-5 w-5" />
+              <h2 className="text-base font-semibold text-themed">Top Performing Videos</h2>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[450px]">
+                <thead>
+                  <tr className="text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
+                    <th className="px-4 py-3">Rank</th>
+                    <th className="px-4 py-3">Video</th>
+                    <th className="px-4 py-3">Creator</th>
+                    <th className="px-4 py-3 text-right">Views</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-themed">
+                  {DEMO_TOP_VIDEOS.map((v, i) => (
+                    <tr key={v.postId}>
+                      <td className="px-4 py-3 text-sm font-semibold text-themed tabular-nums">#{i + 1}</td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-2">
+                          {v.platform === "INSTAGRAM" ? (
+                            <Instagram className="h-3.5 w-3.5 text-pink-500 shrink-0" />
+                          ) : (
+                            <TikTokIcon className="h-3.5 w-3.5 text-themed shrink-0" />
+                          )}
+                          <span className="text-sm text-themed truncate max-w-[260px]">{v.caption}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-themed-muted">{v.creatorName}</td>
+                      <td className="px-4 py-3 text-sm font-semibold text-themed text-right tabular-nums">
+                        {formatNumber(v.views)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </GlassCard>
+        </motion.div>
+
+        {/* Platform Split */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.4 }}
+        >
+          <GlassCard className="p-6">
+            <h2 className="text-sm font-semibold text-themed mb-5">Platform Split</h2>
+            <div className="space-y-4">
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <Instagram className="h-4 w-4 text-pink-500" />
+                    <span className="text-sm text-themed">Instagram</span>
+                  </div>
+                  <span className="text-sm font-semibold text-themed tabular-nums">
+                    {formatNumber(Math.round(totalViews * instagramShare))}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+                  <motion.div
+                    className="h-full rounded-full bg-pink-500 origin-left"
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: instagramShare }}
+                    transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.3 }}
+                  />
+                </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center gap-2">
+                    <TikTokIcon className="h-4 w-4 text-themed" />
+                    <span className="text-sm text-themed">TikTok</span>
+                  </div>
+                  <span className="text-sm font-semibold text-themed tabular-nums">
+                    {formatNumber(Math.round(totalViews * tiktokShare))}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+                  <motion.div
+                    className="h-full rounded-full bg-cyan-400 origin-left"
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: tiktokShare }}
+                    transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.4 }}
+                  />
+                </div>
+              </div>
+            </div>
+          </GlassCard>
+        </motion.div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Phase: Team ───────────────────────────────────────────────────────────
+
+function BrandTeamView() {
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-themed">
+          Your <span className="font-display italic text-blue-600 dark:text-blue-400">team</span>
+        </h1>
+        <p className="mt-1 text-sm text-themed-muted">
+          Invite teammates and assign roles to help manage your brand.
+        </p>
+      </div>
+
+      {/* Invite Form */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        data-tutorial="team-invite"
+      >
+        <GlassCard className="p-6">
+          <div className="flex items-center gap-3 mb-5 pb-4 border-b border-themed">
+            <UserPlus className="text-blue-500 h-5 w-5" />
+            <h2 className="text-base font-semibold text-themed">Invite Team Member</h2>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3">
+            <div className="flex-1 flex items-center gap-2 px-4 py-2.5 rounded-lg bg-black/5 dark:bg-white/5 border border-themed">
+              <Mail className="h-4 w-4 text-themed-dim shrink-0" />
+              <span className="text-sm text-themed-dim flex-1">teammate@acme.com</span>
+            </div>
+            <div className="surface-secondary rounded-lg px-4 py-2.5 border border-themed flex items-center gap-2 text-sm">
+              <Shield className="h-4 w-4 text-themed-dim" />
+              <span className="text-themed">Manager</span>
+            </div>
+            <Button variant="primary">
+              <Send className="h-4 w-4 mr-2" />
+              Send Invite
+            </Button>
+          </div>
+          <p className="text-xs text-themed-dim mt-3">
+            Managers can approve content, manage campaigns, and run pay cycles. Viewers can only see analytics.
+          </p>
+        </GlassCard>
+      </motion.div>
+
+      {/* Team List */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.15 }}
+        data-tutorial="team-list"
+      >
+        <GlassCard>
+          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+            <Users className="text-blue-600 h-5 w-5" />
+            <h2 className="text-base font-semibold text-themed">Team Members</h2>
+            <span className="ml-auto text-sm text-themed-muted">
+              {DEMO_TEAM.length} member{DEMO_TEAM.length === 1 ? "" : "s"}
+            </span>
+          </div>
+          <div className="space-y-3">
+            {DEMO_TEAM.map((member) => (
+              <div
+                key={member.id}
+                className="flex items-center gap-4 p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-themed"
+              >
+                <div className="h-10 w-10 rounded-full bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center text-white text-sm font-bold shrink-0">
+                  {member.name.charAt(0)}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-themed truncate">{member.name}</p>
+                  <p className="text-xs text-themed-dim truncate">{member.email}</p>
+                </div>
+                <span
+                  className={cn(
+                    "text-xs font-semibold px-2.5 py-1 rounded-full shrink-0",
+                    member.role === "OWNER" && "bg-amber-500/10 text-amber-600 dark:text-amber-400",
+                    member.role === "MANAGER" && "bg-blue-500/10 text-blue-600 dark:text-blue-400",
+                    member.role === "VIEWER" && "bg-slate-500/10 text-slate-600 dark:text-slate-400",
+                  )}
+                >
+                  {member.role}
+                </span>
+              </div>
+            ))}
+          </div>
+        </GlassCard>
+      </motion.div>
+    </div>
+  );
+}
+
+// ─── Phase content dispatcher ──────────────────────────────────────────────
+
+function PhaseContent({ phase }: { phase: BrandTutorialPhase }) {
+  switch (phase) {
+    case "brand-dashboard":
+      return <BrandDashboardView />;
+    case "brand-creators":
+      return <BrandCreatorsView />;
+    case "brand-creator-detail":
+      return <BrandCreatorDetailView />;
+    case "brand-approval":
+      return <BrandApprovalView />;
+    case "brand-analytics":
+      return <BrandAnalyticsView />;
+    case "brand-team":
+      return <BrandTeamView />;
+  }
+}
+
+// ─── Main onboarding page ──────────────────────────────────────────────────
+
+export default function BrandOnboardingPage() {
+  const router = useRouter();
+  const { data: session, status } = useSession();
+  const [currentPhaseIndex, setCurrentPhaseIndex] = useState(0);
+  const [isSkipping, setIsSkipping] = useState(false);
+  const [isFinishing, setIsFinishing] = useState(false);
+  const driverRef = useRef<Driver | null>(null);
+
+  const currentPhase = BRAND_PHASE_ORDER[currentPhaseIndex];
+
+  // Redirect non-BRAND users
+  useEffect(() => {
+    if (status === "unauthenticated") {
+      router.push("/login");
+      return;
+    }
+    if (status !== "authenticated") return;
+
+    // Ensure user is a brand — otherwise send them to creator onboarding
+    fetch("/api/user/profile")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((profile) => {
+        if (!profile) return;
+        if (profile.role !== "BRAND") {
+          router.push("/onboarding");
+        }
+      })
+      .catch(() => {});
+  }, [status, router]);
+
+  const destroyDriver = useCallback(() => {
+    if (driverRef.current) {
+      try {
+        driverRef.current.destroy();
+      } catch {
+        /* noop */
+      }
+      driverRef.current = null;
+    }
+  }, []);
+
+  const handleSkip = useCallback(async () => {
+    setIsSkipping(true);
+    destroyDriver();
+    await completeBrandTutorialWithCleanup();
+    router.push("/brand/dashboard");
+  }, [destroyDriver, router]);
+
+  const handleFinish = useCallback(async () => {
+    setIsFinishing(true);
+    destroyDriver();
+    await completeBrandTutorialWithCleanup();
+    router.push("/brand/dashboard");
+  }, [destroyDriver, router]);
+
+  const advanceToNextPhase = useCallback(() => {
+    const nextIndex = currentPhaseIndex + 1;
+    if (nextIndex >= BRAND_TOTAL_PHASES) {
+      handleFinish();
+    } else {
+      setCurrentPhaseIndex(nextIndex);
+    }
+  }, [currentPhaseIndex, handleFinish]);
+
+  const goToPreviousPhase = useCallback(() => {
+    if (currentPhaseIndex === 0) return;
+    setCurrentPhaseIndex(currentPhaseIndex - 1);
+  }, [currentPhaseIndex]);
+
+  // Start driver.js for current phase after DOM renders
+  useEffect(() => {
+    if (status !== "authenticated") return;
+
+    const timer = window.setTimeout(() => {
+      const steps = getBrandSteps(currentPhase, currentPhaseIndex);
+      if (steps.length === 0) return;
+
+      destroyDriver();
+
+      const isLastPhase = currentPhaseIndex === BRAND_TOTAL_PHASES - 1;
+
+      const driverObj = driver({
+        showProgress: true,
+        animate: true,
+        allowClose: false,
+        overlayColor: "rgba(0, 0, 0, 0.75)",
+        stagePadding: 8,
+        stageRadius: 12,
+        popoverClass: "tutorial-popover tutorial-popover-multi",
+        showButtons: ["next", "previous"],
+        nextBtnText: "Next",
+        prevBtnText: "Back",
+        doneBtnText: isLastPhase ? "Finish Tour" : "Next Section",
+        progressText: "{{current}} / {{total}}",
+        steps,
+        onNextClick: () => {
+          if (driverObj.isLastStep()) {
+            driverObj.destroy();
+            driverRef.current = null;
+            advanceToNextPhase();
+          } else {
+            driverObj.moveNext();
+          }
+        },
+        onPrevClick: () => {
+          driverObj.movePrevious();
+        },
+        onDestroyStarted: () => false,
+      });
+
+      driverRef.current = driverObj;
+      driverObj.drive();
+    }, 500);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+    // advanceToNextPhase is stable via useCallback
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPhaseIndex, status]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      destroyDriver();
+    };
+  }, [destroyDriver]);
+
+  if (status === "loading") {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-[var(--background)]">
+        <div className="text-center">
+          <Spinner size="lg" />
+          <p className="mt-4 text-themed-muted text-sm animate-pulse">
+            Preparing your brand demo...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (status === "unauthenticated") {
+    return null;
+  }
+
+  const progressPct = ((currentPhaseIndex + 1) / BRAND_TOTAL_PHASES) * 100;
+  const isFirstPhase = currentPhaseIndex === 0;
+  const isLastPhase = currentPhaseIndex === BRAND_TOTAL_PHASES - 1;
+
+  return (
+    <div className="min-h-screen bg-gray-50 dark:bg-[var(--background)] flex">
+      {/* Demo sidebar */}
+      <BrandDemoSidebar currentPhase={currentPhase} />
+
+      {/* Main content */}
+      <div className="flex-1 flex flex-col min-h-screen overflow-hidden">
+        {/* Top bar with progress */}
+        <div
+          className="sticky top-0 z-[50] flex items-center justify-between px-4 sm:px-6 py-3 border-b border-white/5"
+          style={{
+            background:
+              "linear-gradient(135deg, rgba(37,99,235,0.92) 0%, rgba(6,182,212,0.92) 100%)",
+          }}
+        >
+          <div className="flex items-center gap-4 flex-1 min-w-0">
+            {/* Brand badge */}
+            <div className="hidden sm:flex items-center gap-2 shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={DEMO_BRAND.logo} alt="" className="h-6 w-6 rounded" />
+              <span className="text-white text-sm font-semibold">
+                Brand Demo - {DEMO_BRAND.name}
+              </span>
+            </div>
+
+            {/* Progress */}
+            <div className="flex-1 max-w-md flex items-center gap-3">
+              <div className="flex-1 h-1.5 rounded-full bg-white/20 overflow-hidden">
+                <motion.div
+                  className="h-full rounded-full bg-white origin-left"
+                  initial={false}
+                  animate={{ scaleX: progressPct / 100 }}
+                  transition={{ type: "spring", stiffness: 120, damping: 20 }}
+                  style={{ transformOrigin: "left" }}
+                />
+              </div>
+              <span className="text-white/90 text-xs font-medium whitespace-nowrap">
+                {currentPhaseIndex + 1} / {BRAND_TOTAL_PHASES} - {BRAND_PHASE_LABELS[currentPhase]}
               </span>
             </div>
           </div>
-        );
-      })}
-    </div>
-  );
-}
 
-// ---------------------------------------------------------------------------
-// Step Components
-// ---------------------------------------------------------------------------
-
-function StepBrandProfile({
-  profile,
-  onChange,
-}: {
-  profile: BrandProfile;
-  onChange: (updated: BrandProfile) => void;
-}) {
-  return (
-    <div className="space-y-5">
-      <div className="text-center mb-6">
-        <h2 className="text-2xl font-bold text-themed">Brand Profile</h2>
-        <p className="text-themed-muted text-sm mt-1">
-          Tell us about your company
-        </p>
-      </div>
-
-      <Input
-        placeholder="Company Name"
-        icon={Building2}
-        value={profile.companyName}
-        onChange={(e) =>
-          onChange({ ...profile, companyName: e.target.value })
-        }
-        required
-      />
-      <Input
-        type="url"
-        placeholder="Website URL (https://...)"
-        icon={Globe}
-        value={profile.websiteUrl}
-        onChange={(e) =>
-          onChange({ ...profile, websiteUrl: e.target.value })
-        }
-      />
-      <Input
-        type="url"
-        placeholder="Logo URL (https://...)"
-        icon={Image}
-        value={profile.logoUrl}
-        onChange={(e) =>
-          onChange({ ...profile, logoUrl: e.target.value })
-        }
-      />
-
-      {profile.logoUrl && (
-        <div className="flex justify-center">
-          <div className="w-20 h-20 rounded-xl border border-themed overflow-hidden bg-white/5">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={profile.logoUrl}
-              alt="Brand logo preview"
-              className="w-full h-full object-contain"
-              onError={(e) => {
-                (e.target as HTMLImageElement).style.display = "none";
-              }}
-            />
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function StepBrandColors({
-  colors,
-  onChange,
-}: {
-  colors: BrandColors;
-  onChange: (updated: BrandColors) => void;
-}) {
-  return (
-    <div className="space-y-5">
-      <div className="text-center mb-6">
-        <h2 className="text-2xl font-bold text-themed">Brand Colors</h2>
-        <p className="text-themed-muted text-sm mt-1">
-          Set your brand&apos;s visual identity
-        </p>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <div className="space-y-2">
-          <label className="text-sm font-medium text-themed-muted">
-            Primary Color
-          </label>
-          <div className="flex items-center gap-3">
-            <input
-              type="color"
-              value={colors.primary}
-              onChange={(e) =>
-                onChange({ ...colors, primary: e.target.value })
-              }
-              className="w-12 h-12 rounded-lg border border-themed cursor-pointer bg-transparent"
-            />
-            <Input
-              value={colors.primary}
-              onChange={(e) =>
-                onChange({ ...colors, primary: e.target.value })
-              }
-              className="font-mono text-sm"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <label className="text-sm font-medium text-themed-muted">
-            Secondary Color
-          </label>
-          <div className="flex items-center gap-3">
-            <input
-              type="color"
-              value={colors.secondary}
-              onChange={(e) =>
-                onChange({ ...colors, secondary: e.target.value })
-              }
-              className="w-12 h-12 rounded-lg border border-themed cursor-pointer bg-transparent"
-            />
-            <Input
-              value={colors.secondary}
-              onChange={(e) =>
-                onChange({ ...colors, secondary: e.target.value })
-              }
-              className="font-mono text-sm"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Live preview */}
-      <div className="mt-6 p-6 rounded-xl border border-themed bg-white/5">
-        <p className="text-xs font-medium text-themed-muted mb-3 uppercase tracking-wider">
-          Preview
-        </p>
-        <div className="space-y-3">
-          <div
-            className="h-10 rounded-lg flex items-center justify-center text-white text-sm font-semibold"
-            style={{ backgroundColor: colors.primary }}
-          >
-            Primary Button
-          </div>
-          <div
-            className="h-10 rounded-lg flex items-center justify-center text-white text-sm font-semibold"
-            style={{ backgroundColor: colors.secondary }}
-          >
-            Secondary Button
-          </div>
-          <div
-            className="h-3 rounded-full"
-            style={{
-              background: `linear-gradient(to right, ${colors.primary}, ${colors.secondary})`,
-            }}
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function StepPaymentStructure({
-  structure,
-  onChange,
-}: {
-  structure: PaymentStructure;
-  onChange: (updated: PaymentStructure) => void;
-}) {
-  const addTier = () => {
-    const newTier: ViewTierBonus = {
-      id: generateId(),
-      viewsThreshold: 0,
-      bonusAmount: 0,
-    };
-    onChange({
-      ...structure,
-      viewTierBonuses: [...structure.viewTierBonuses, newTier],
-    });
-  };
-
-  const removeTier = (id: string) => {
-    onChange({
-      ...structure,
-      viewTierBonuses: structure.viewTierBonuses.filter((t) => t.id !== id),
-    });
-  };
-
-  const updateTier = (
-    id: string,
-    field: "viewsThreshold" | "bonusAmount",
-    value: number
-  ) => {
-    onChange({
-      ...structure,
-      viewTierBonuses: structure.viewTierBonuses.map((t) =>
-        t.id === id ? { ...t, [field]: value } : t
-      ),
-    });
-  };
-
-  return (
-    <div className="space-y-5">
-      <div className="text-center mb-6">
-        <h2 className="text-2xl font-bold text-themed">Payment Structure</h2>
-        <p className="text-themed-muted text-sm mt-1">
-          Set default pay rates for campaigns
-        </p>
-      </div>
-
-      <div className="space-y-2">
-        <label className="text-sm font-medium text-themed-muted">
-          Base Pay Per Video
-        </label>
-        <div className="relative">
-          <span className="absolute left-4 top-1/2 -translate-y-1/2 text-themed-muted font-medium">
-            $
-          </span>
-          <Input
-            type="number"
-            min={0}
-            step={1}
-            placeholder="100"
-            value={structure.basePayPerVideo || ""}
-            onChange={(e) =>
-              onChange({
-                ...structure,
-                basePayPerVideo: Number(e.target.value),
-              })
-            }
-            className="pl-8"
-          />
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <label className="text-sm font-medium text-themed-muted">
-            View Tier Bonuses
-          </label>
           <button
             type="button"
-            onClick={addTier}
-            className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors font-medium"
+            onClick={handleSkip}
+            disabled={isSkipping || isFinishing}
+            className={cn(
+              "shrink-0 ml-4 px-3 py-1.5 rounded-full text-xs font-medium transition-all",
+              "text-white/80 hover:text-white hover:bg-white/10",
+              (isSkipping || isFinishing) && "opacity-50 cursor-not-allowed",
+            )}
           >
-            <Plus size={14} /> Add Tier
+            {isSkipping ? "Finishing..." : "Skip Tour"}
           </button>
         </div>
 
-        <div className="space-y-2">
-          {structure.viewTierBonuses.map((tier) => (
-            <div
-              key={tier.id}
-              className="flex items-center gap-2 p-3 rounded-xl border border-themed bg-white/5"
-            >
-              <div className="flex-1 space-y-1">
-                <label className="text-[10px] uppercase tracking-wider text-themed-muted">
-                  Views
-                </label>
-                <Input
-                  type="number"
-                  min={0}
-                  step={1000}
-                  placeholder="10,000"
-                  value={tier.viewsThreshold || ""}
-                  onChange={(e) =>
-                    updateTier(
-                      tier.id,
-                      "viewsThreshold",
-                      Number(e.target.value)
-                    )
-                  }
-                />
-              </div>
-              <div className="flex-1 space-y-1">
-                <label className="text-[10px] uppercase tracking-wider text-themed-muted">
-                  Bonus ($)
-                </label>
-                <Input
-                  type="number"
-                  min={0}
-                  step={5}
-                  placeholder="50"
-                  value={tier.bonusAmount || ""}
-                  onChange={(e) =>
-                    updateTier(
-                      tier.id,
-                      "bonusAmount",
-                      Number(e.target.value)
-                    )
-                  }
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => removeTier(tier.id)}
-                className="mt-4 p-2 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg transition-colors"
-                aria-label="Remove tier"
-              >
-                <Trash2 size={16} />
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-300 text-xs">
-        These defaults will be applied to new campaigns. You can customize per
-        campaign.
-      </div>
-    </div>
-  );
-}
-
-function StepPaymentMethod({
-  method,
-  onChange,
-}: {
-  method: PaymentMethod;
-  onChange: (updated: PaymentMethod) => void;
-}) {
-  const handleTypeChange = (type: PaymentMethodType) => {
-    onChange({
-      type,
-      config: createDefaultConfig(type),
-    });
-  };
-
-  const updateConfig = (field: string, value: string) => {
-    onChange({
-      ...method,
-      config: { ...method.config, [field]: value },
-    });
-  };
-
-  return (
-    <div className="space-y-5">
-      <div className="text-center mb-6">
-        <h2 className="text-2xl font-bold text-themed">Payment Method</h2>
-        <p className="text-themed-muted text-sm mt-1">
-          How you&apos;ll pay creators
-        </p>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        {PAYMENT_METHOD_OPTIONS.map((option) => (
-          <button
-            key={option.type}
-            type="button"
-            onClick={() => handleTypeChange(option.type)}
-            className={`flex flex-col items-center gap-1.5 p-4 rounded-xl border transition-all duration-200 ${
-              method.type === option.type
-                ? "border-blue-600 bg-blue-600/10 text-blue-400 shadow-[0_0_12px_rgba(37,99,235,0.15)]"
-                : "border-themed bg-white/5 text-themed-muted hover:border-blue-600/50"
-            }`}
-          >
-            <CreditCard size={20} />
-            <span className="text-sm font-semibold">{option.label}</span>
-            <span className="text-[10px] opacity-70">{option.description}</span>
-          </button>
-        ))}
-      </div>
-
-      <div className="space-y-4 mt-4">
-        {method.type === "PAYPAL" && (
-          <Input
-            type="email"
-            placeholder="PayPal email address"
-            value={(method.config as PaypalConfig).email}
-            onChange={(e) => updateConfig("email", e.target.value)}
-            required
-          />
-        )}
-
-        {method.type === "WISE" && (
-          <>
-            <Input
-              type="email"
-              placeholder="Wise email address"
-              value={(method.config as WiseConfig).email}
-              onChange={(e) => updateConfig("email", e.target.value)}
-              required
-            />
-            <Input
-              type="password"
-              placeholder="Wise API Key"
-              value={(method.config as WiseConfig).apiKey}
-              onChange={(e) => updateConfig("apiKey", e.target.value)}
-              required
-            />
-          </>
-        )}
-
-        {method.type === "GUSTO" && (
-          <>
-            <Input
-              type="password"
-              placeholder="Gusto API Key"
-              value={(method.config as GustoConfig).apiKey}
-              onChange={(e) => updateConfig("apiKey", e.target.value)}
-              required
-            />
-            <Input
-              placeholder="Gusto Company ID"
-              value={(method.config as GustoConfig).companyId}
-              onChange={(e) => updateConfig("companyId", e.target.value)}
-              required
-            />
-          </>
-        )}
-
-        {method.type === "WIRE" && (
-          <>
-            <Input
-              placeholder="Bank Name"
-              value={(method.config as WireConfig).bankName}
-              onChange={(e) => updateConfig("bankName", e.target.value)}
-              required
-            />
-            <Input
-              placeholder="Account Number"
-              value={(method.config as WireConfig).accountNumber}
-              onChange={(e) => updateConfig("accountNumber", e.target.value)}
-              required
-            />
-            <Input
-              placeholder="Routing Number"
-              value={(method.config as WireConfig).routingNumber}
-              onChange={(e) => updateConfig("routingNumber", e.target.value)}
-              required
-            />
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function StepInviteCreators({
-  invite,
-  onChange,
-  onGenerateLink,
-  isGeneratingLink,
-  linkCopied,
-  onCopyLink,
-}: {
-  invite: InviteData;
-  onChange: (updated: InviteData) => void;
-  onGenerateLink: () => void;
-  isGeneratingLink: boolean;
-  linkCopied: boolean;
-  onCopyLink: () => void;
-}) {
-  return (
-    <div className="space-y-5">
-      <div className="text-center mb-6">
-        <h2 className="text-2xl font-bold text-themed">Invite Creators</h2>
-        <p className="text-themed-muted text-sm mt-1">
-          Bring your creators onto the platform
-        </p>
-      </div>
-
-      <div className="space-y-2">
-        <label className="text-sm font-medium text-themed-muted">
-          Email Addresses
-        </label>
-        <textarea
-          placeholder="creator1@email.com, creator2@email.com, ..."
-          value={invite.emails}
-          onChange={(e) => onChange({ ...invite, emails: e.target.value })}
-          rows={4}
-          className="glass-input w-full px-4 py-3 text-sm resize-none"
-        />
-        <p className="text-[10px] text-themed-muted">
-          Separate multiple emails with commas
-        </p>
-      </div>
-
-      <div className="border-t border-themed pt-4 space-y-3">
-        <p className="text-sm font-medium text-themed-muted">
-          Or share an invite link
-        </p>
-
-        {invite.inviteLink ? (
-          <div className="flex items-center gap-2">
-            <div className="flex-1 p-3 rounded-xl border border-themed bg-white/5 text-sm text-themed truncate font-mono">
-              {invite.inviteLink}
-            </div>
-            <Button
-              variant="secondary"
-              size="icon"
-              onClick={onCopyLink}
-              aria-label="Copy invite link"
-            >
-              {linkCopied ? <Check size={18} /> : <Copy size={18} />}
-            </Button>
-          </div>
-        ) : (
-          <Button
-            variant="secondary"
-            onClick={onGenerateLink}
-            isLoading={isGeneratingLink}
-            className="w-full"
-          >
-            <LinkIcon size={16} className="mr-2" />
-            Generate Invite Link
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Main Page Component
-// ---------------------------------------------------------------------------
-
-export default function BrandOnboardingPage() {
-  const { data: session } = useSession();
-  const router = useRouter();
-
-  // Step state
-  const [currentStep, setCurrentStep] = useState(0);
-
-  // Form data (immutable updates)
-  const [profile, setProfile] = useState<BrandProfile>(INITIAL_PROFILE);
-  const [colors, setColors] = useState<BrandColors>(INITIAL_COLORS);
-  const [paymentStructure, setPaymentStructure] = useState<PaymentStructure>(
-    INITIAL_PAYMENT_STRUCTURE
-  );
-  const [paymentMethod, setPaymentMethod] =
-    useState<PaymentMethod>(INITIAL_PAYMENT_METHOD);
-  const [invite, setInvite] = useState<InviteData>(INITIAL_INVITE);
-
-  // UI state
-  const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [isGeneratingLink, setIsGeneratingLink] = useState(false);
-  const [linkCopied, setLinkCopied] = useState(false);
-  const [campaignId, setCampaignId] = useState<string | null>(null);
-
-  // Direction for animation
-  const [direction, setDirection] = useState<1 | -1>(1);
-
-  // ---------------------------------------------------------------------------
-  // Validation
-  // ---------------------------------------------------------------------------
-
-  const validateCurrentStep = useCallback((): string | null => {
-    switch (currentStep) {
-      case 0:
-        if (!profile.companyName.trim()) return "Company name is required.";
-        return null;
-      case 1:
-        return null; // colors always have defaults
-      case 2:
-        if (paymentStructure.basePayPerVideo <= 0)
-          return "Base pay must be greater than zero.";
-        return null;
-      case 3: {
-        const cfg = paymentMethod.config;
-        if (paymentMethod.type === "PAYPAL" && !(cfg as PaypalConfig).email)
-          return "PayPal email is required.";
-        if (
-          paymentMethod.type === "WISE" &&
-          (!(cfg as WiseConfig).email || !(cfg as WiseConfig).apiKey)
-        )
-          return "Wise email and API key are required.";
-        if (
-          paymentMethod.type === "GUSTO" &&
-          (!(cfg as GustoConfig).apiKey || !(cfg as GustoConfig).companyId)
-        )
-          return "Gusto API key and company ID are required.";
-        if (
-          paymentMethod.type === "WIRE" &&
-          (!(cfg as WireConfig).bankName ||
-            !(cfg as WireConfig).accountNumber ||
-            !(cfg as WireConfig).routingNumber)
-        )
-          return "All wire transfer fields are required.";
-        return null;
-      }
-      case 4:
-        return null; // invite is optional
-      default:
-        return null;
-    }
-  }, [currentStep, profile, paymentStructure, paymentMethod]);
-
-  // ---------------------------------------------------------------------------
-  // API helpers
-  // ---------------------------------------------------------------------------
-
-  const saveBrandSettings = async () => {
-    const res = await fetch("/api/brand/settings", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        companyName: profile.companyName,
-        websiteUrl: profile.websiteUrl,
-        logoUrl: profile.logoUrl,
-        primaryColor: colors.primary,
-        secondaryColor: colors.secondary,
-      }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || "Failed to save brand settings.");
-    }
-  };
-
-  const savePaymentMethod = async () => {
-    // Send raw config to the API — the server will encrypt it before storing
-    const res = await fetch("/api/brand/payment-methods", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        type: paymentMethod.type,
-        config: paymentMethod.config,
-      }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || "Failed to save payment method.");
-    }
-  };
-
-  const createCampaignWithDefaults = async (): Promise<string> => {
-    const res = await fetch("/api/brand/campaigns", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: `${profile.companyName} - First Campaign`,
-        basePayPerVideo: paymentStructure.basePayPerVideo,
-        viewTierBonuses: paymentStructure.viewTierBonuses.map((t) => ({
-          viewsThreshold: t.viewsThreshold,
-          bonusAmount: t.bonusAmount,
-        })),
-      }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || "Failed to create campaign.");
-    }
-    const data = await res.json();
-    return data.id;
-  };
-
-  const inviteCreators = async (cId: string) => {
-    const emailList = invite.emails
-      .split(",")
-      .map((e) => e.trim())
-      .filter(Boolean);
-    if (emailList.length === 0) return;
-
-    const res = await fetch(`/api/brand/campaigns/${cId}/invite`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ emails: emailList }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || "Failed to send invitations.");
-    }
-  };
-
-  // ---------------------------------------------------------------------------
-  // Navigation handlers
-  // ---------------------------------------------------------------------------
-
-  const handleNext = async () => {
-    setError("");
-    const validationError = validateCurrentStep();
-    if (validationError) {
-      setError(validationError);
-      return;
-    }
-
-    setIsLoading(true);
-
-    try {
-      // Save data at key transition points
-      if (currentStep === 1) {
-        // After colors step, save brand profile + colors
-        await saveBrandSettings();
-      }
-
-      if (currentStep === 3) {
-        // After payment method step, save payment method + create campaign
-        await savePaymentMethod();
-        const cId = await createCampaignWithDefaults();
-        setCampaignId(cId);
-      }
-
-      setDirection(1);
-      setCurrentStep((prev) => prev + 1);
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "An unexpected error occurred.";
-      setError(message);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleBack = () => {
-    setError("");
-    setDirection(-1);
-    setCurrentStep((prev) => prev - 1);
-  };
-
-  const handleComplete = async () => {
-    setError("");
-    setIsLoading(true);
-
-    try {
-      if (campaignId) {
-        await inviteCreators(campaignId);
-      }
-      router.push("/brand/dashboard");
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "An unexpected error occurred.";
-      setError(message);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleSkipAndComplete = () => {
-    router.push("/brand/dashboard");
-  };
-
-  const handleGenerateLink = async () => {
-    setIsGeneratingLink(true);
-    try {
-      // Generate a client-side invite link for now
-      const userId = (session?.user as { id?: string })?.id ?? "unknown";
-      const link = `${window.location.origin}/invite/brand/${userId}`;
-      setInvite((prev) => ({ ...prev, inviteLink: link }));
-    } catch {
-      setError("Failed to generate invite link.");
-    } finally {
-      setIsGeneratingLink(false);
-    }
-  };
-
-  const handleCopyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(invite.inviteLink);
-      setLinkCopied(true);
-      setTimeout(() => setLinkCopied(false), 2000);
-    } catch {
-      // Fallback: select text approach — not critical
-    }
-  };
-
-  // ---------------------------------------------------------------------------
-  // Animation variants
-  // ---------------------------------------------------------------------------
-
-  const slideVariants = {
-    enter: (d: number) => ({
-      x: d > 0 ? 80 : -80,
-      opacity: 0,
-    }),
-    center: {
-      x: 0,
-      opacity: 1,
-    },
-    exit: (d: number) => ({
-      x: d > 0 ? -80 : 80,
-      opacity: 0,
-    }),
-  };
-
-  // ---------------------------------------------------------------------------
-  // Render
-  // ---------------------------------------------------------------------------
-
-  return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden bg-gray-50 dark:bg-[var(--background)]">
-      {/* Animated background blobs */}
-      <div className="absolute top-1/4 right-1/4 w-96 h-96 bg-blue-700/40 rounded-full filter blur-[100px] animate-blob" />
-      <div className="absolute bottom-1/3 left-1/4 w-96 h-96 bg-blue-600/40 rounded-full filter blur-[100px] animate-blob animation-delay-2000" />
-      <div className="absolute top-1/2 left-1/2 w-96 h-96 bg-indigo-600/30 rounded-full filter blur-[100px] animate-blob animation-delay-4000" />
-
-      <div className="w-full max-w-lg relative z-10">
-        {/* Header */}
-        <div className="text-center mb-4">
-          <h1 className="text-3xl font-extrabold text-themed tracking-tight">
-            Welcome,{" "}
-            <span className="text-black dark:text-white">
-              {session?.user?.name || "Brand"}
-            </span>
-          </h1>
-          <p className="text-themed-muted text-sm mt-1">
-            Let&apos;s set up your brand in a few steps
-          </p>
-        </div>
-
-        {/* Step indicator */}
-        <StepIndicator currentStep={currentStep} totalSteps={STEPS.length} />
-
-        {/* Main card */}
-        <GlassCard glowColor="accent" className="p-8">
-          {/* Error banner */}
-          <AnimatePresence mode="wait">
-            {error && (
+        {/* Phase content */}
+        <div className="flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-8">
+            <AnimatePresence mode="wait">
               <motion.div
-                initial={{ opacity: 0, y: -10 }}
+                key={currentPhase}
+                initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                className="mb-5 p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-400 text-sm"
+                exit={{ opacity: 0, y: -20 }}
+                transition={{ type: "spring", damping: 25, stiffness: 300 }}
               >
-                <AlertCircle size={16} className="flex-shrink-0" />
-                <p>{error}</p>
+                <PhaseContent phase={currentPhase} />
               </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Step content with animation */}
-          <AnimatePresence mode="wait" custom={direction}>
-            <motion.div
-              key={currentStep}
-              custom={direction}
-              variants={slideVariants}
-              initial="enter"
-              animate="center"
-              exit="exit"
-              transition={{ duration: 0.25, ease: "easeInOut" }}
-            >
-              {currentStep === 0 && (
-                <StepBrandProfile profile={profile} onChange={setProfile} />
-              )}
-              {currentStep === 1 && (
-                <StepBrandColors colors={colors} onChange={setColors} />
-              )}
-              {currentStep === 2 && (
-                <StepPaymentStructure
-                  structure={paymentStructure}
-                  onChange={setPaymentStructure}
-                />
-              )}
-              {currentStep === 3 && (
-                <StepPaymentMethod
-                  method={paymentMethod}
-                  onChange={setPaymentMethod}
-                />
-              )}
-              {currentStep === 4 && (
-                <StepInviteCreators
-                  invite={invite}
-                  onChange={setInvite}
-                  onGenerateLink={handleGenerateLink}
-                  isGeneratingLink={isGeneratingLink}
-                  linkCopied={linkCopied}
-                  onCopyLink={handleCopyLink}
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
-
-          {/* Navigation buttons */}
-          <div className="flex items-center justify-between mt-8 pt-6 border-t border-themed">
-            {currentStep > 0 ? (
-              <Button variant="ghost" onClick={handleBack} disabled={isLoading}>
-                <ChevronLeft size={16} className="mr-1" />
-                Back
-              </Button>
-            ) : (
-              <div />
-            )}
-
-            <div className="flex items-center gap-3">
-              {currentStep === 4 && (
-                <Button
-                  variant="ghost"
-                  onClick={handleSkipAndComplete}
-                  disabled={isLoading}
-                >
-                  Skip for now
-                </Button>
-              )}
-
-              {currentStep < STEPS.length - 1 ? (
-                <Button
-                  variant="primary"
-                  onClick={handleNext}
-                  isLoading={isLoading}
-                >
-                  Next
-                  <ChevronRight size={16} className="ml-1" />
-                </Button>
-              ) : (
-                <Button
-                  variant="primary"
-                  onClick={handleComplete}
-                  isLoading={isLoading}
-                >
-                  Complete Setup
-                </Button>
-              )}
-            </div>
+            </AnimatePresence>
           </div>
-        </GlassCard>
+        </div>
 
-        {/* Step count */}
-        <p className="text-center text-themed-muted text-xs mt-4">
-          Step {currentStep + 1} of {STEPS.length}
-        </p>
+        {/* Bottom nav — manual prev/next in case user wants to skip driver popover */}
+        <div className="sticky bottom-0 z-[40] flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-t border-themed bg-[var(--surface)]/80 backdrop-blur-md">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={goToPreviousPhase}
+            disabled={isFirstPhase || isFinishing}
+            className="border border-themed"
+          >
+            <ChevronLeft className="h-4 w-4 mr-1" />
+            Previous
+          </Button>
+          <span className="text-xs text-themed-dim hidden sm:inline">
+            Use the popover below to walk through each section
+          </span>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={advanceToNextPhase}
+            disabled={isFinishing}
+          >
+            {isLastPhase ? (isFinishing ? "Finishing..." : "Finish Tour") : "Next Section"}
+            <ChevronRight className="h-4 w-4 ml-1" />
+          </Button>
+        </div>
       </div>
     </div>
   );

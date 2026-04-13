@@ -52,13 +52,16 @@ export async function createSignedUploadUrl(path: string, contentType?: string):
  * Generate a presigned GET URL so the worker can fetch the video.
  * Expires in 1 hour (3600 seconds).
  */
-export async function createSignedDownloadUrl(path: string): Promise<string> {
+export async function createSignedDownloadUrl(
+  path: string,
+  expiresIn: number = 3600,
+): Promise<string> {
   const client = getS3Client();
   const command = new GetObjectCommand({
     Bucket: getBucket(),
     Key: path,
   });
-  return getSignedUrl(client, command, { expiresIn: 3600 });
+  return getSignedUrl(client, command, { expiresIn });
 }
 
 /**

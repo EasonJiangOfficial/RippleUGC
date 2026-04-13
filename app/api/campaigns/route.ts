@@ -44,6 +44,7 @@ export async function GET(_req: NextRequest) {
           id: true,
           brandName: true,
           brandLogo: true,
+          brandColors: true,
         },
       },
       messagingIntegrations: {

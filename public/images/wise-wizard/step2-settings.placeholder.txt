@@ -1,0 +1,3 @@
+Replace with screenshot: Wise Settings page showing Business profile selector.
+Recommended dimensions: 16:9 aspect ratio, 1280x720 or larger.
+Save the replacement file as: step2-settings.png

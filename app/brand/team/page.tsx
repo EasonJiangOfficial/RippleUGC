@@ -1,0 +1,260 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import { useSession } from "next-auth/react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Button } from "@/components/ui/Button";
+import { Users, UserPlus, Trash2, ChevronDown } from "lucide-react";
+
+interface TeamMember {
+  id: string;
+  userId?: string;
+  name: string | null;
+  email: string;
+  image: string | null;
+  role: string;
+  isOwner: boolean;
+}
+
+export default function BrandTeamPage() {
+  const { data: session } = useSession();
+  const [team, setTeam] = useState<TeamMember[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviting, setInviting] = useState(false);
+  const [inviteError, setInviteError] = useState("");
+  const [inviteSuccess, setInviteSuccess] = useState("");
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [changingRoleId, setChangingRoleId] = useState<string | null>(null);
+
+  const currentUserRole = session?.user
+    ? (session.user as { role?: string }).role
+    : null;
+  const isBrandOwner = currentUserRole === "BRAND";
+
+  const loadTeam = useCallback(async () => {
+    try {
+      const res = await fetch("/api/brand/team");
+      if (res.ok) {
+        const data = await res.json();
+        setTeam(data.team);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadTeam();
+  }, [loadTeam]);
+
+  const handleInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteEmail.trim()) return;
+
+    setInviting(true);
+    setInviteError("");
+    setInviteSuccess("");
+
+    try {
+      const res = await fetch("/api/brand/team", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: inviteEmail.trim() }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setInviteError(data.error ?? "Failed to invite");
+        return;
+      }
+
+      setInviteSuccess(`Invited ${data.email ?? inviteEmail}`);
+      setInviteEmail("");
+      loadTeam();
+      setTimeout(() => setInviteSuccess(""), 4000);
+    } catch {
+      setInviteError("Network error");
+    } finally {
+      setInviting(false);
+    }
+  };
+
+  const handleRemove = async (memberId: string) => {
+    if (!confirm("Remove this team member?")) return;
+
+    setRemovingId(memberId);
+    try {
+      const res = await fetch(`/api/brand/team/${memberId}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        loadTeam();
+      } else {
+        const data = await res.json();
+        alert(data.error ?? "Failed to remove");
+      }
+    } catch {
+      alert("Network error");
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
+  const handleChangeRole = async (memberId: string, newRole: string) => {
+    setChangingRoleId(memberId);
+    try {
+      const res = await fetch(`/api/brand/team/${memberId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: newRole }),
+      });
+      if (res.ok) {
+        loadTeam();
+      } else {
+        const data = await res.json();
+        alert(data.error ?? "Failed to change role");
+      }
+    } catch {
+      alert("Network error");
+    } finally {
+      setChangingRoleId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-themed">
+          Your <span className="font-display italic text-blue-600 dark:text-blue-400">team</span>
+        </h1>
+        <p className="text-sm text-themed-muted mt-1">
+          Manage who has access to your brand account.
+        </p>
+      </div>
+
+      {isBrandOwner && (
+        <GlassCard>
+          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+            <UserPlus className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <h2 className="text-base font-semibold text-themed">Invite Team Member</h2>
+          </div>
+          <form onSubmit={handleInvite} className="flex gap-3">
+            <input
+              type="email"
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              placeholder="team@example.com"
+              className="glass-input flex-1 h-10 px-3 text-sm"
+              required
+            />
+            <Button
+              type="submit"
+              size="sm"
+              disabled={inviting || !inviteEmail.trim()}
+              isLoading={inviting}
+            >
+              Invite
+            </Button>
+          </form>
+          {inviteError && (
+            <p className="text-sm text-red-500 dark:text-red-400 mt-2">{inviteError}</p>
+          )}
+          {inviteSuccess && (
+            <p className="text-sm text-emerald-600 dark:text-emerald-400 mt-2">{inviteSuccess}</p>
+          )}
+        </GlassCard>
+      )}
+
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <h2 className="text-base font-semibold text-themed">Team Members</h2>
+        </div>
+
+        {loading ? (
+          <p className="text-sm text-themed-muted py-8 text-center">
+            Loading team...
+          </p>
+        ) : team.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-10 text-center">
+            <Users className="h-10 w-10 text-themed-dim mb-3" />
+            <p className="text-sm text-themed-muted">No team members yet</p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {team.map((member) => (
+              <div
+                key={member.id}
+                className="flex items-center gap-4 p-3 rounded-lg surface-secondary"
+              >
+                {member.image ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={member.image}
+                    alt=""
+                    className="w-10 h-10 rounded-full object-cover"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-600/30 to-cyan-500/30 border border-themed flex items-center justify-center text-sm font-medium text-themed">
+                    {(member.name ?? member.email)[0]?.toUpperCase()}
+                  </div>
+                )}
+
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium text-themed truncate">
+                    {member.name ?? "Unnamed"}
+                  </p>
+                  <p className="text-xs text-themed-muted truncate">
+                    {member.email}
+                  </p>
+                </div>
+
+                <span
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
+                    member.role === "OWNER"
+                      ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                      : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+                  }`}
+                >
+                  {member.role}
+                </span>
+
+                {isBrandOwner && !member.isOwner && (
+                  <div className="flex items-center gap-2">
+                    <div className="relative">
+                      <select
+                        value={member.role}
+                        onChange={(e) =>
+                          handleChangeRole(member.id, e.target.value)
+                        }
+                        disabled={changingRoleId === member.id}
+                        className="appearance-none glass-input text-xs px-3 py-1.5 pr-7 rounded-lg cursor-pointer disabled:opacity-50"
+                      >
+                        <option value="MANAGER">Manager</option>
+                        <option value="OWNER">Owner</option>
+                      </select>
+                      <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-themed-muted pointer-events-none" />
+                    </div>
+
+                    <button
+                      onClick={() => handleRemove(member.id)}
+                      disabled={removingId === member.id}
+                      className="p-1.5 rounded-lg hover:bg-red-500/10 text-red-500 dark:text-red-400 transition-colors disabled:opacity-50"
+                      title="Remove member"
+                      aria-label="Remove member"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </GlassCard>
+    </div>
+  );
+}

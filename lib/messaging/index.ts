@@ -150,6 +150,12 @@ export async function notifyNewPost(post: PostForNotification): Promise<NotifyRe
 /**
  * Handle an approval decision from Discord or Slack button click.
  * Transitions post status and enqueues BullMQ job if approved.
+ *
+ * Concurrency: the PENDING_APPROVAL → SCHEDULED/REJECTED transition is an
+ * atomic compare-and-set via `updateMany(where: { status: PENDING_APPROVAL })`.
+ * Only the caller whose update returns `count === 1` enqueues a BullMQ job,
+ * publishes the SSE event, and performs the rest of the side effects. All
+ * other concurrent approvers/rejectors receive a 409 conflict.
  */
 export async function handleApprovalDecision(
   postId: string,
@@ -168,36 +174,39 @@ export async function handleApprovalDecision(
     return { success: false, error: `Post is already ${post.status}` };
   }
 
-  // Update the approval record
-  const approvalRecord = await prisma.approvalRecord.findFirst({
-    where: { scheduledPostId: postId, platform, status: "PENDING" },
-  });
-
-  if (approvalRecord) {
-    await prisma.approvalRecord.update({
-      where: { id: approvalRecord.id },
-      data: {
-        status: decision,
-        decidedBy,
-        decidedByName,
-        decidedAt: new Date(),
-      },
-    });
-  }
-
   if (decision === "APPROVED") {
     const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
-
     const jobId = `post-${postId}-${Date.now()}`;
+    const scheduledTimePassed = timeUntilScheduled <= 0;
+    const bufferMs = 5 * 60 * 1000;
+    const newScheduledAt = scheduledTimePassed
+      ? new Date(Date.now() + bufferMs)
+      : null;
 
-    if (timeUntilScheduled <= 0) {
-      // Scheduled time has already passed — post in 5 minutes
-      const bufferMs = 5 * 60 * 1000;
-      const newScheduledAt = new Date(Date.now() + bufferMs);
-      await prisma.scheduledPost.update({
+    // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
+    const claim = await prisma.scheduledPost.updateMany({
+      where: { id: postId, status: "PENDING_APPROVAL" },
+      data: {
+        status: "SCHEDULED",
+        publishJobId: jobId,
+        ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
+      },
+    });
+
+    if (claim.count === 0) {
+      // Someone else approved/rejected this first — re-read for error clarity.
+      const fresh = await prisma.scheduledPost.findUnique({
         where: { id: postId },
-        data: { status: "SCHEDULED", scheduledAt: newScheduledAt, publishJobId: jobId },
+        select: { status: true },
       });
+      return {
+        success: false,
+        error: `Post is already ${fresh?.status ?? "not pending approval"}`,
+      };
+    }
+
+    // Winner only: enqueue, update approval record, fan-out SSE, message ack.
+    if (scheduledTimePassed) {
       await postQueue.add(
         "publish-post",
         { scheduledPostId: postId } satisfies PublishJobData,
@@ -205,12 +214,6 @@ export async function handleApprovalDecision(
       );
       console.log(`[messaging] Post ${postId} approved — scheduled time passed, posting in 5 minutes`);
     } else {
-      // Still in the future — schedule normally
-      await prisma.scheduledPost.update({
-        where: { id: postId },
-        data: { status: "SCHEDULED", publishJobId: jobId },
-      });
-
       await postQueue.add(
         "publish-post",
         { scheduledPostId: postId } satisfies PublishJobData,
@@ -226,12 +229,44 @@ export async function handleApprovalDecision(
 
     publishPostEvent(postId, { status: "SCHEDULED" });
   } else {
-    await prisma.scheduledPost.update({
-      where: { id: postId },
+    // Atomic claim for REJECT.
+    const claim = await prisma.scheduledPost.updateMany({
+      where: { id: postId, status: "PENDING_APPROVAL" },
       data: { status: "REJECTED" },
     });
 
+    if (claim.count === 0) {
+      const fresh = await prisma.scheduledPost.findUnique({
+        where: { id: postId },
+        select: { status: true },
+      });
+      return {
+        success: false,
+        error: `Post is already ${fresh?.status ?? "not pending approval"}`,
+      };
+    }
+
     publishPostEvent(postId, { status: "REJECTED" });
+  }
+
+  // Below runs only for the WINNER of the atomic claim.
+
+  // Update the approval record (best-effort — records may not exist for
+  // approvals that came through the UI rather than Discord/Slack).
+  const approvalRecord = await prisma.approvalRecord.findFirst({
+    where: { scheduledPostId: postId, platform, status: "PENDING" },
+  });
+
+  if (approvalRecord) {
+    await prisma.approvalRecord.update({
+      where: { id: approvalRecord.id },
+      data: {
+        status: decision,
+        decidedBy,
+        decidedByName,
+        decidedAt: new Date(),
+      },
+    });
   }
 
   // Update all approval messages across platforms

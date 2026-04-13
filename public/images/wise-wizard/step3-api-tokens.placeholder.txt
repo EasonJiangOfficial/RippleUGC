@@ -1,0 +1,3 @@
+Replace with screenshot: Settings → Integrations and tools → API tokens section.
+Recommended dimensions: 16:9 aspect ratio, 1280x720 or larger.
+Save the replacement file as: step3-api-tokens.png

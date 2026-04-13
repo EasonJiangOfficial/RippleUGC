@@ -22,6 +22,9 @@ const patchSchema = z.object({
   // Auto view-refresh settings
   autoRefreshEnabled: z.boolean().optional(),
   autoRefreshHour: z.number().int().min(0).max(23).optional(),
+  // Brand billing settings
+  brandSeatPriceUsd: z.number().min(0).optional(),
+  brandCalendlyUrl: z.string().url().max(2048).nullish(),
 });
 
 // ─── GET ─────────────────────────────────────────────────────────────────────

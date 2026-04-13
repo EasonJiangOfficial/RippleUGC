@@ -1,0 +1,3 @@
+Replace with screenshot: PayPal Developer Dashboard → Apps & Credentials page, Sandbox tab selected.
+Recommended dimensions: 16:9 aspect ratio, 1280x720 or larger.
+Save the replacement file as: step2-dashboard.png

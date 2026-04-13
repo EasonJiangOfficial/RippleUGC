@@ -21,12 +21,16 @@ import {
   Moon,
   Sparkles,
   AlertTriangle,
+  CheckSquare,
+  BarChart3,
+  Users,
+  UserCog,
 } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
 
-const navigation = [
+const creatorNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "Campaigns", href: "/campaigns", icon: Folders },
   { name: "Post Planner", href: "/posts/create", icon: ListVideo },
@@ -34,6 +38,16 @@ const navigation = [
   { name: "Accounts", href: "/accounts", icon: Share2 },
   { name: "Finances", href: "/finances", icon: DollarSign },
   { name: "Engagement", href: "/engagement", icon: Zap },
+];
+
+const brandNavigation = [
+  { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
+  { name: "Creators", href: "/brand/creators", icon: Users },
+  { name: "Content Approval", href: "/brand/approval", icon: CheckSquare },
+  { name: "Analytics", href: "/brand/analytics", icon: BarChart3 },
+  { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
+  { name: "Team", href: "/brand/team", icon: UserCog },
+  { name: "Settings", href: "/brand/settings", icon: Settings },
 ];
 
 interface PlanData {
@@ -62,10 +76,14 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
   const [planData, setPlanData] = useState<PlanData>({ plan: "FREE" });
   const [planLoaded, setPlanLoaded] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [brandLogoUrl, setBrandLogoUrl] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Fetch user plan + trial usage (re-fetch when tab becomes visible, e.g. returning from Stripe portal)
+  // Fetch user plan + trial usage — skip for BRAND users (different account type, no plan/trial)
+  const sessionRole = (session?.user as { role?: string })?.role;
   useEffect(() => {
+    if (sessionRole === "BRAND") return;
+
     const fetchPlan = () => {
       fetch("/api/user/plan")
         .then((res) => (res.ok ? res.json() : null))
@@ -83,7 +101,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
-  }, []);
+  }, [sessionRole]);
 
   // Fetch avatar from profile API
   useEffect(() => {
@@ -93,7 +111,36 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
       .catch(() => { });
   }, []);
 
-  const userName = session?.user?.name ?? session?.user?.email ?? "User";
+  const userRole = (session?.user as { role?: string })?.role ?? "CREATOR";
+  const isBrand = userRole === "BRAND";
+
+  // Fetch brand logo (only for brand users) — re-fetches on "brand-logo-updated"
+  useEffect(() => {
+    if (!isBrand) return;
+
+    const loadLogo = () => {
+      fetch("/api/brand/settings")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.brandLogo) {
+            setBrandLogoUrl(`/api/brand/logo?v=${Date.now()}`);
+          } else {
+            setBrandLogoUrl(null);
+          }
+        })
+        .catch(() => { });
+    };
+
+    loadLogo();
+
+    const handler = () => loadLogo();
+    window.addEventListener("brand-logo-updated", handler);
+    return () => window.removeEventListener("brand-logo-updated", handler);
+  }, [isBrand]);
+  const navigation = isBrand ? brandNavigation : creatorNavigation;
+
+  const brandName = (session?.user as { brandName?: string | null })?.brandName ?? null;
+  const userName = (isBrand && brandName) || session?.user?.name || session?.user?.email || "User";
   const userEmail = session?.user?.email ?? "";
   const userImage = avatarUrl ?? session?.user?.image ?? null;
   const initials = userName
@@ -137,26 +184,46 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
   return (
     <>
       <div className="flex h-16 shrink-0 items-center px-5">
-        <Link href="/dashboard" className="flex items-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo-black.webp"
-            alt="RippleUGC logo"
-            className="h-8 dark:hidden"
-          />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo-white.webp"
-            alt="RippleUGC logo"
-            className="h-8 hidden dark:block"
-          />
+        <Link href={isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0">
+          {isBrand && brandLogoUrl ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={brandLogoUrl}
+                alt={brandName ?? "Brand"}
+                className="h-8 max-w-[170px] w-auto object-contain shrink-0"
+              />
+              {brandName && (
+                <span className="sr-only">
+                  {brandName}
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo-black.webp"
+                alt="RippleUGC logo"
+                className="h-8 dark:hidden"
+              />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/logo-white.webp"
+                alt="RippleUGC logo"
+                className="h-8 hidden dark:block"
+              />
+            </>
+          )}
         </Link>
       </div>
 
       <nav data-tutorial="sidebar-nav" className="flex flex-1 flex-col px-4 pt-4 pb-8 space-y-2 relative">
         <LayoutGroup>
           {navigation.map((item) => {
-            const isActive = pathname === item.href;
+            const isActive = item.href === "/dashboard" || item.href === "/brand/dashboard"
+              ? pathname === item.href
+              : pathname.startsWith(item.href);
             return (
               <Link
                 key={item.href}
@@ -190,8 +257,8 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
         </LayoutGroup>
       </nav>
 
-      {/* Upgrade to Pro — visible for all non-Pro users */}
-      {userPlan !== "PRO" && userPlan !== "ADMIN" && (
+      {/* Upgrade to Pro — visible for all non-Pro creators (hidden for brands) */}
+      {!isBrand && userPlan !== "PRO" && userPlan !== "ADMIN" && (
         <div className="mx-4 mb-3">
           <Link
             href="/pricing"
@@ -204,7 +271,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
       )}
 
       {/* Trial countdown — active trial (PRO plan but no Stripe subscription) */}
-      {planLoaded && isTrialUser && (
+      {!isBrand && planLoaded && isTrialUser && (
         <div className="mx-4 mb-3 rounded-xl bg-blue-500/10 border border-blue-500/20 p-3">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
@@ -228,7 +295,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
       )}
 
       {/* Trial expired — not subscribed */}
-      {planLoaded && userPlan === "FREE" && trialExpired && (
+      {!isBrand && planLoaded && userPlan === "FREE" && trialExpired && (
         <div className="mx-4 mb-3 rounded-xl bg-red-500/10 border border-red-500/20 p-3">
           <div className="flex items-center gap-1.5 mb-2">
             <AlertTriangle className="h-3.5 w-3.5 text-red-500" />
@@ -250,7 +317,7 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
       )}
 
       {/* Pro expiry countdown */}
-      {planLoaded && isExpiring && (
+      {!isBrand && planLoaded && isExpiring && (
         <div className="mx-4 mb-3 rounded-xl bg-blue-600/10 border border-blue-600/20 p-3">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
@@ -285,14 +352,14 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
               className="absolute bottom-full left-4 mb-2 bg-[var(--surface)] border border-themed p-2 shadow-xl rounded-lg min-w-[200px] whitespace-nowrap"
             >
               <Link
-                href="/settings"
+                href={isBrand ? "/brand/settings" : "/settings"}
                 onClick={() => setMenuOpen(false)}
                 className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-themed-muted hover:bg-themed-hover hover:text-themed transition-colors"
               >
                 <Settings className="h-4 w-4" />
                 Settings
               </Link>
-              {(userPlan === "PRO" || userPlan === "ADMIN") && !isExpiring ? (
+              {isBrand ? null : (userPlan === "PRO" || userPlan === "ADMIN") && !isExpiring ? (
                 <button
                   onClick={async () => {
                     setMenuOpen(false);

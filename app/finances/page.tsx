@@ -124,6 +124,89 @@ function buildPlatformUrl(platform: string, username: string, platformPostId: st
   return null;
 }
 
+interface BrandCampaignSummary {
+  campaignId: string;
+  campaignName: string;
+  videoCount: number;
+  totalViews: number;
+  basePay: number;
+  bonus: number;
+  totalEarned: number;
+}
+
+function BrandEarningsSummary({
+  earnings,
+  campaigns,
+  excludedIds,
+}: {
+  earnings: EarningRow[];
+  campaigns: { id: string; name: string }[];
+  excludedIds: Set<string>;
+}) {
+  const brandSummaries = useMemo(() => {
+    const map = new Map<string, BrandCampaignSummary>();
+    for (const e of earnings) {
+      if (!e.campaignId || excludedIds.has(e.id)) continue;
+      const existing = map.get(e.campaignId);
+      if (existing) {
+        map.set(e.campaignId, {
+          ...existing,
+          videoCount: existing.videoCount + 1,
+          totalViews: existing.totalViews + e.totalViews,
+          basePay: existing.basePay + e.basePay,
+          bonus: existing.bonus + e.bonus,
+          totalEarned: existing.totalEarned + e.totalEarned,
+        });
+      } else {
+        map.set(e.campaignId, {
+          campaignId: e.campaignId,
+          campaignName: e.campaignName,
+          videoCount: 1,
+          totalViews: e.totalViews,
+          basePay: e.basePay,
+          bonus: e.bonus,
+          totalEarned: e.totalEarned,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.totalEarned - a.totalEarned);
+  }, [earnings, excludedIds]);
+
+  if (brandSummaries.length === 0) return null;
+
+  return (
+    <GlassCard className="p-6">
+      <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
+        <DollarSign className="w-5 h-5 text-emerald-400" />
+        Earnings by Campaign
+      </h2>
+      <div className="space-y-3">
+        {brandSummaries.map((s) => (
+          <div key={s.campaignId} className="flex items-center justify-between p-3 rounded-xl surface-secondary">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-themed truncate">{s.campaignName}</p>
+              <div className="flex items-center gap-3 text-xs text-themed-muted mt-0.5">
+                <span className="flex items-center gap-1">
+                  <VideoIcon className="w-3 h-3" /> {s.videoCount} videos
+                </span>
+                <span className="flex items-center gap-1">
+                  <Eye className="w-3 h-3" /> {fmtViews(s.totalViews)}
+                </span>
+              </div>
+            </div>
+            <div className="text-right">
+              <p className="text-sm font-bold text-themed">{fmtMoney(s.totalEarned)}</p>
+              {s.bonus > 0 && (
+                <p className="text-xs text-emerald-400">+{fmtMoney(s.bonus)} bonus</p>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </GlassCard>
+  );
+}
+
 export default function FinancesPage() {
   const router = useRouter();
   const toast = useToast();
@@ -518,6 +601,9 @@ export default function FinancesPage() {
           )}
         </div>
       </div>
+
+      {/* Brand Campaign Summary */}
+      <BrandEarningsSummary earnings={filteredEarnings} campaigns={data.campaigns} excludedIds={excludedIds} />
 
       {/* Earnings Table */}
       <div data-tutorial="earnings-table">

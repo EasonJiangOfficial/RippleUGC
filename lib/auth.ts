@@ -165,29 +165,62 @@ export const authOptions: NextAuthOptions = {
         token.name = updateData.name;
       }
       if (trigger === "update") {
+        const refreshId = token.id as string;
         const dbUser = await prisma.user.findUnique({
-          where: { id: token.id as string },
-          select: { image: true, role: true, adminRole: true, onboardingCompleted: true },
+          where: { id: refreshId },
+          select: { image: true, role: true, adminRole: true, onboardingCompleted: true, brandName: true },
         });
         if (dbUser) {
           token.picture = dbUser.image;
           token.role = dbUser.role;
           token.adminRole = dbUser.adminRole ?? "USER";
           token.onboardingCompleted = dbUser.onboardingCompleted;
+
+          if (dbUser.role === "BRAND") {
+            token.teamMemberships = [
+              { brandId: refreshId, role: "OWNER", brandName: dbUser.brandName ?? null },
+            ];
+          } else {
+            const memberships = await prisma.brandTeamMember.findMany({
+              where: { userId: refreshId },
+              include: { brand: { select: { id: true, brandName: true } } },
+            });
+            token.teamMemberships =
+              memberships.length > 0
+                ? memberships.map((m) => ({
+                    brandId: m.brandId,
+                    role: m.role,
+                    brandName: m.brand.brandName ?? null,
+                  }))
+                : undefined;
+          }
         }
       }
-      // BRAND FEATURE — commented out for now
-      // if (user && (user as { role?: string }).role === "BRAND") {
-      //   const brandUser = await prisma.user.findUnique({
-      //     where: { id: user.id },
-      //     select: { brandName: true, brandLogo: true, brandColors: true },
-      //   });
-      //   if (brandUser) {
-      //     token.brandName = brandUser.brandName;
-      //     token.brandLogo = brandUser.brandLogo;
-      //     token.brandColors = brandUser.brandColors;
-      //   }
-      // }
+      // Load team memberships on initial sign-in
+      if (user) {
+        const userRole = (user as { role?: string }).role;
+        if (userRole === "BRAND") {
+          const brandUser = await prisma.user.findUnique({
+            where: { id: user.id },
+            select: { brandName: true },
+          });
+          token.teamMemberships = [
+            { brandId: user.id, role: "OWNER", brandName: brandUser?.brandName ?? null },
+          ];
+        } else {
+          const memberships = await prisma.brandTeamMember.findMany({
+            where: { userId: user.id },
+            include: { brand: { select: { id: true, brandName: true } } },
+          });
+          if (memberships.length > 0) {
+            token.teamMemberships = memberships.map((m) => ({
+              brandId: m.brandId,
+              role: m.role,
+              brandName: m.brand.brandName ?? null,
+            }));
+          }
+        }
+      }
       return token;
     },
     async session({ session, token }) {
@@ -197,10 +230,7 @@ export const authOptions: NextAuthOptions = {
           role?: string;
           adminRole?: string;
           onboardingCompleted?: boolean;
-          // BRAND FEATURE — commented out for now
-          // brandName?: string | null;
-          // brandLogo?: string | null;
-          // brandColors?: { primary: string; secondary: string } | null;
+          teamMemberships?: { brandId: string; role: string; brandName: string | null }[];
         };
         u.id = token.id as string;
         u.role = (token.role as string) ?? "CREATOR";
@@ -208,10 +238,13 @@ export const authOptions: NextAuthOptions = {
         u.onboardingCompleted = (token.onboardingCompleted as boolean) ?? false;
         if (token.name) session.user.name = token.name as string;
         session.user.image = (token.picture as string | null) ?? null;
-        // BRAND FEATURE — commented out for now
-        // u.brandName = (token.brandName as string | null) ?? null;
-        // u.brandLogo = (token.brandLogo as string | null) ?? null;
-        // u.brandColors = (token.brandColors as { primary: string; secondary: string } | null) ?? null;
+        if (token.teamMemberships) {
+          u.teamMemberships = token.teamMemberships as {
+            brandId: string;
+            role: string;
+            brandName: string | null;
+          }[];
+        }
       }
       return session;
     },

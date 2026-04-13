@@ -13,6 +13,7 @@ import { getSiteSettings } from "@/lib/site-settings";
 import { notifyNewPost } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
+import { createNotification } from "@/lib/notification-service";
 import dayjs from "dayjs";
 
 const createSchema = z.object({
@@ -93,6 +94,9 @@ export async function POST(req: NextRequest) {
 
   // If campaignId provided, verify it belongs to the user
   let hasMessagingConnected = false;
+  let brandRequiresApproval = false;
+  let campaignBrandId: string | null = null;
+  let campaignName = "";
   if (campaignId) {
     const campaign = await prisma.campaign.findFirst({
       where: { id: campaignId, userId: userId! },
@@ -102,6 +106,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
     }
     hasMessagingConnected = campaign.messagingIntegrations.length > 0;
+    brandRequiresApproval = campaign.requireApproval === true && campaign.brandId !== null;
+    campaignBrandId = campaign.brandId;
+    campaignName = campaign.name;
   }
 
   // If feedback is requested, ensure a messaging channel is connected
@@ -112,7 +119,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const initialStatus = feedback ? "PENDING_APPROVAL" : "SCHEDULED";
+  // Brand campaigns with requireApproval always start as PENDING_APPROVAL
+  const needsApproval = feedback || brandRequiresApproval;
+  const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
   const post = await prisma.scheduledPost.create({
     data: {
@@ -149,10 +158,21 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Notify brand that a new post needs approval
+  if (brandRequiresApproval && campaignBrandId) {
+    createNotification({
+      userId: campaignBrandId,
+      type: "CAMPAIGN_INVITE",
+      title: "New post pending approval",
+      body: `A creator submitted a post in "${campaignName}" that needs your approval.`,
+      linkUrl: "/brand/approval",
+    }).catch(() => {});
+  }
+
   // Enqueue jobs after post creation — failures here shouldn't return 500
   // since the post is already saved in the database.
   try {
-    if (!feedback) {
+    if (!needsApproval) {
       const jobId = `post-${post.id}-${Date.now()}`;
       await prisma.scheduledPost.update({
         where: { id: post.id },

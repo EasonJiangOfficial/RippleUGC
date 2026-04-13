@@ -154,6 +154,30 @@ export default function TermsOfServicePage() {
           </section>
 
           <section>
+            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">7.4 Creator Payouts &amp; Brand Responsibility</h2>
+            <p>
+              When you (the brand) use RippleUGC&apos;s payout integrations (PayPal, Wise), you are
+              the merchant of record. All funds flow directly from your connected PayPal or Wise
+              account to the creator&apos;s account — RippleUGC never holds, transmits, or custodies
+              funds on your behalf.
+            </p>
+            <p className="mt-2">You are solely responsible for:</p>
+            <ul className="list-disc pl-6 space-y-1">
+              <li>Maintaining sufficient funds in your connected payout accounts.</li>
+              <li>Complying with applicable tax laws (including 1099 reporting for US creators over $600/year).</li>
+              <li>Compliance with the anti-money-laundering (AML) and know-your-customer (KYC) requirements of your connected payout provider.</li>
+              <li>Any fees charged by PayPal or Wise on payouts you initiate.</li>
+              <li>Disputes, chargebacks, and refund requests raised by creators.</li>
+            </ul>
+            <p className="mt-2">
+              RippleUGC orchestrates the payout request but does not act as a financial
+              institution, money transmitter, or payment processor. By connecting a payout
+              provider, you agree to the terms of service of that provider and acknowledge that
+              RippleUGC is not liable for any funds lost, delayed, or misdirected.
+            </p>
+          </section>
+
+          <section>
             <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">8. Intellectual Property</h2>
             <ul className="list-disc pl-6 space-y-1">
               <li>The Service, including its design, features, code, and branding, is owned by RippleUGC and protected by intellectual property laws.</li>

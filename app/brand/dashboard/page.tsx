@@ -5,7 +5,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
-import { motion } from "framer-motion";
+import { motion, useMotionValue, useSpring } from "framer-motion";
 import {
   Users,
   Video,
@@ -18,7 +18,20 @@ import {
   ChevronUp,
   ChevronDown,
   RefreshCw,
+  MessageSquare,
+  TrendingUp,
 } from "lucide-react";
+import {
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from "recharts";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
@@ -45,6 +58,15 @@ interface CreatorActivity {
   publishedAt: string;
 }
 
+interface TimeSeriesPoint {
+  date: string;
+  views: number;
+  videos: number;
+  engagements: number;
+  paymentCount: number;
+  paymentAmount: number;
+}
+
 interface BrandDashboardData {
   brandName: string;
   totalCreators: number;
@@ -55,6 +77,7 @@ interface BrandDashboardData {
   campaignCount: number;
   creatorPerformance: CreatorPerformance[];
   recentActivity: CreatorActivity[];
+  timeSeries?: TimeSeriesPoint[];
 }
 
 type SortField =
@@ -69,36 +92,21 @@ type SortDirection = "asc" | "desc";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-function AnimatedNumber({ value, prefix }: { value: number; prefix?: string }) {
+function AnimatedNumber({ value }: { value: number }) {
+  const motionVal = useMotionValue(0);
+  const spring = useSpring(motionVal, { stiffness: 100, damping: 20, mass: 0.5 });
   const [display, setDisplay] = useState(0);
 
   useEffect(() => {
-    if (value === 0) {
-      setDisplay(0);
-      return;
-    }
-    const duration = 800;
-    const steps = 30;
-    const increment = value / steps;
-    let current = 0;
-    const timer = setInterval(() => {
-      current += increment;
-      if (current >= value) {
-        setDisplay(value);
-        clearInterval(timer);
-      } else {
-        setDisplay(Math.floor(current));
-      }
-    }, duration / steps);
-    return () => clearInterval(timer);
-  }, [value]);
+    motionVal.set(value);
+  }, [value, motionVal]);
 
-  return (
-    <>
-      {prefix}
-      {display.toLocaleString()}
-    </>
-  );
+  useEffect(() => {
+    const unsub = spring.on("change", (v) => setDisplay(Math.round(v)));
+    return unsub;
+  }, [spring]);
+
+  return <>{display.toLocaleString()}</>;
 }
 
 function formatCurrency(amount: number): string {
@@ -108,55 +116,6 @@ function formatCurrency(amount: number): string {
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
   }).format(amount);
-}
-
-// ─── Stat Card Config ───────────────────────────────────────────────────────
-
-function buildStatCards(data: BrandDashboardData) {
-  return [
-    {
-      title: "Total Creators",
-      value: data.totalCreators,
-      icon: Users,
-      gradient: "from-blue-500/20 to-blue-600/10",
-      iconBg: "bg-blue-500/10 border-blue-500/20",
-      iconColor: "text-blue-500 dark:text-blue-400",
-    },
-    {
-      title: "Videos Posted",
-      value: data.totalVideosPosted,
-      icon: Video,
-      gradient: "from-blue-600/20 to-blue-700/10",
-      iconBg: "bg-blue-600/10 border-blue-600/20",
-      iconColor: "text-blue-600 dark:text-blue-500",
-    },
-    {
-      title: "Total Views",
-      value: data.totalViews,
-      icon: Eye,
-      gradient: "from-emerald-500/20 to-emerald-600/10",
-      iconBg: "bg-emerald-500/10 border-emerald-500/20",
-      iconColor: "text-emerald-500 dark:text-emerald-400",
-    },
-    {
-      title: "Total Spent",
-      value: data.totalSpent,
-      icon: DollarSign,
-      gradient: "from-amber-500/20 to-amber-600/10",
-      iconBg: "bg-amber-500/10 border-amber-500/20",
-      iconColor: "text-amber-500 dark:text-amber-400",
-      prefix: "$",
-    },
-    {
-      title: "Pending Payments",
-      value: data.pendingPayments,
-      icon: Clock,
-      gradient: "from-red-500/20 to-red-600/10",
-      iconBg: "bg-red-500/10 border-red-500/20",
-      iconColor: "text-red-500 dark:text-red-400",
-      prefix: "$",
-    },
-  ] as { title: string; value: number; icon: any; gradient: string; iconBg: string; iconColor: string; prefix?: string }[];
 }
 
 // ─── Sort Icon ──────────────────────────────────────────────────────────────
@@ -245,12 +204,12 @@ export default function BrandDashboardPage() {
     return (
       <div className="flex h-[50vh] items-center justify-center">
         <GlassCard className="max-w-md text-center">
-          <AlertOctagon className="mx-auto h-12 w-12 text-red-400 mb-4" />
-          <h2 className="text-xl font-semibold mb-2 text-themed">
-            Error Loading Dashboard
+          <AlertOctagon className="mx-auto h-10 w-10 text-red-400 mb-3" />
+          <h2 className="text-lg font-semibold mb-1 text-themed">
+            Could not load dashboard
           </h2>
-          <p className="text-themed-muted mb-4">{error}</p>
-          <Button variant="secondary" size="sm" onClick={fetchData}>
+          <p className="text-themed-muted text-sm">{error}</p>
+          <Button variant="primary" size="sm" className="mt-4" onClick={fetchData}>
             <RefreshCw className="h-4 w-4 mr-2" />
             Retry
           </Button>
@@ -269,19 +228,25 @@ export default function BrandDashboardPage() {
     );
   }
 
-  const statCards = buildStatCards(data);
+  const stats = [
+    { label: "Creators", value: data.totalCreators, icon: Users, color: "text-blue-500" },
+    { label: "Videos", value: data.totalVideosPosted, icon: Video, color: "text-violet-500" },
+    { label: "Views", value: data.totalViews, icon: Eye, color: "text-cyan-500" },
+    { label: "Spent", value: data.totalSpent, icon: DollarSign, color: "text-emerald-500", prefix: "$" },
+    { label: "Pending", value: data.pendingPayments, icon: Clock, color: data.pendingPayments > 0 ? "text-amber-500" : "text-themed-dim", prefix: "$" },
+  ];
 
   // ── Render ──────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-bold text-black dark:text-white">
-            {data.brandName} Dashboard
+          <h1 className="text-2xl font-bold tracking-tight text-themed">
+            Your <span className="font-display italic text-blue-600 dark:text-blue-400">command center</span>
           </h1>
-          <p className="mt-2 text-themed-muted">
+          <p className="mt-1 text-sm text-themed-muted">
             {data.campaignCount} active campaign
             {data.campaignCount !== 1 ? "s" : ""} across{" "}
             {data.totalCreators} creator
@@ -299,52 +264,48 @@ export default function BrandDashboardPage() {
         </Button>
       </div>
 
-      {/* Overview Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        {statCards.map((stat, i) => {
-          const Icon = stat.icon;
-          return (
-            <motion.div
-              key={stat.title}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.05 }}
-            >
-              <GlassCard
-                className={`flex items-center gap-4 p-5 bg-gradient-to-br ${stat.gradient}`}
+      {/* Compact Stat Strip */}
+      <div className="surface-card p-0 overflow-hidden">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-x divide-[var(--glass-border)]">
+          {stats.map((stat, i) => {
+            const Icon = stat.icon;
+            return (
+              <motion.div
+                key={stat.label}
+                className="flex items-center gap-3 p-4 2xl:p-5"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: i * 0.04 }}
               >
-                <div
-                  className={`rounded-xl p-3 border ${stat.iconBg} ${stat.iconColor}`}
-                >
-                  <Icon className="h-6 w-6" />
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-themed-muted">
-                    {stat.title}
-                  </p>
-                  <p className="mt-0.5 text-2xl font-bold tracking-tight text-themed">
-                    <AnimatedNumber
-                      value={stat.value}
-                      prefix={stat.prefix}
-                    />
+                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
+                <div className="min-w-0">
+                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
+                  <p className="text-lg font-semibold text-themed tabular-nums">
+                    {stat.prefix ?? ""}
+                    <AnimatedNumber value={stat.value} />
                   </p>
                 </div>
-              </GlassCard>
-            </motion.div>
-          );
-        })}
+              </motion.div>
+            );
+          })}
+        </div>
       </div>
+
+      {/* Charts — 90-day trends for views, videos, engagements, payments */}
+      {data.timeSeries && data.timeSeries.length > 0 && (
+        <DashboardCharts series={data.timeSeries} />
+      )}
 
       {/* Creator Performance Table */}
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
+        initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.3 }}
+        transition={{ duration: 0.35, ease: "easeOut", delay: 0.1 }}
       >
         <GlassCard>
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Users className="text-blue-500 dark:text-blue-400 h-5 w-5" />
-            <h2 className="text-lg font-semibold text-themed">
+            <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <h2 className="text-base font-semibold text-themed">
               Creator Performance
             </h2>
             <Badge variant="glass" className="ml-auto">
@@ -354,37 +315,30 @@ export default function BrandDashboardPage() {
           </div>
 
           {sortedCreators.length === 0 ? (
-            <p className="text-themed-muted text-center py-8">
-              No creator activity yet. Invite creators to your campaigns to see
-              performance data.
-            </p>
+            <div className="flex flex-col items-center justify-center py-12 text-center">
+              <Users className="h-10 w-10 text-themed-dim mb-3" />
+              <p className="text-sm text-themed-muted">
+                No creator activity yet. Invite creators to your campaigns to see performance data.
+              </p>
+            </div>
           ) : (
             <div className="overflow-x-auto -mx-6">
               <table className="w-full min-w-[700px]">
                 <thead>
-                  <tr className="text-left text-xs font-semibold text-themed-dim uppercase tracking-wider">
+                  <tr className="border-b border-themed">
                     {(
                       [
                         { field: "creatorName" as SortField, label: "Creator" },
                         { field: "videosPosted" as SortField, label: "Videos" },
-                        {
-                          field: "totalViews" as SortField,
-                          label: "Total Views",
-                        },
+                        { field: "totalViews" as SortField, label: "Total Views" },
                         { field: "avgViews" as SortField, label: "Avg Views" },
-                        {
-                          field: "totalEarnings" as SortField,
-                          label: "Earnings",
-                        },
-                        {
-                          field: "pendingPayment" as SortField,
-                          label: "Payment Status",
-                        },
+                        { field: "totalEarnings" as SortField, label: "Earnings" },
+                        { field: "pendingPayment" as SortField, label: "Payment Status" },
                       ] as const
                     ).map((col) => (
                       <th
                         key={col.field}
-                        className="px-6 py-3 cursor-pointer hover:text-themed transition-colors select-none"
+                        className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide cursor-pointer hover:text-themed transition-colors select-none"
                         onClick={() => handleSort(col.field)}
                       >
                         <div className="flex items-center gap-1.5">
@@ -399,30 +353,30 @@ export default function BrandDashboardPage() {
                     ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-themed">
+                <tbody>
                   {sortedCreators.map((creator) => (
                     <tr
                       key={creator.creatorId}
-                      className="hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors"
+                      className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
                     >
-                      <td className="px-6 py-4">
+                      <td className="px-4 py-3 text-sm">
                         <span className="font-medium text-themed">
                           {creator.creatorName}
                         </span>
                       </td>
-                      <td className="px-6 py-4 text-themed-muted">
+                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
                         {creator.videosPosted}
                       </td>
-                      <td className="px-6 py-4 text-themed-muted">
+                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
                         {creator.totalViews.toLocaleString()}
                       </td>
-                      <td className="px-6 py-4 text-themed-muted">
+                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
                         {creator.avgViews.toLocaleString()}
                       </td>
-                      <td className="px-6 py-4 font-medium text-themed">
+                      <td className="px-4 py-3 text-sm font-medium text-themed tabular-nums">
                         {formatCurrency(creator.totalEarnings)}
                       </td>
-                      <td className="px-6 py-4">
+                      <td className="px-4 py-3">
                         {creator.pendingPayment > 0 ? (
                           <Badge variant="warning">
                             {formatCurrency(creator.pendingPayment)} pending
@@ -444,48 +398,50 @@ export default function BrandDashboardPage() {
 
       {/* Recent Activity */}
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
+        initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.4 }}
+        transition={{ duration: 0.35, ease: "easeOut", delay: 0.15 }}
       >
         <GlassCard>
           <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <Activity className="text-blue-600 dark:text-blue-500 h-5 w-5" />
-            <h2 className="text-lg font-semibold text-themed">
+            <Activity className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <h2 className="text-base font-semibold text-themed">
               Recent Creator Activity
             </h2>
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-2">
             {data.recentActivity.length === 0 ? (
-              <p className="text-themed-muted text-center py-6">
-                No recent activity. Creator posts will appear here once
-                published.
-              </p>
+              <div className="flex flex-col items-center justify-center py-10 text-center">
+                <Activity className="h-10 w-10 text-themed-dim mb-3" />
+                <p className="text-sm text-themed-muted">
+                  No recent activity. Creator posts will appear here once published.
+                </p>
+              </div>
             ) : (
               data.recentActivity.map((item) => (
                 <div
                   key={item.postId}
-                  className="flex items-center justify-between rounded-xl p-4 bg-black/5 dark:bg-white/5 border border-themed hover:bg-black/[0.07] dark:hover:bg-white/[0.07] transition-colors"
+                  className="flex items-center justify-between rounded-lg p-4 surface-secondary hover:bg-[var(--surface-hover)] transition-colors"
                 >
                   <div className="flex items-start gap-4 flex-1 min-w-0">
-                    <div className="rounded-xl p-2.5 bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 dark:text-emerald-400">
+                    <div className="rounded-lg p-2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
                       <Video className="h-4 w-4" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="font-medium text-themed truncate">
+                      <p className="text-sm font-medium text-themed truncate">
                         {item.creatorName}
                       </p>
-                      <div className="mt-1 flex items-center gap-3 text-sm text-themed-dim flex-wrap">
+                      <div className="mt-1 flex items-center gap-2 text-xs text-themed-dim flex-wrap">
                         <span>{item.campaignName}</span>
-                        <span>-</span>
+                        <span>·</span>
                         <span>{dayjs(item.publishedAt).fromNow()}</span>
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 text-themed-muted">
+                  <div className="flex items-center gap-1.5 text-themed-muted">
                     <Eye className="h-4 w-4" />
-                    <span className="text-sm font-medium">
+                    <span className="text-sm font-medium tabular-nums">
                       {item.views.toLocaleString()}
                     </span>
                   </div>
@@ -495,6 +451,212 @@ export default function BrandDashboardPage() {
           </div>
         </GlassCard>
       </motion.div>
+    </div>
+  );
+}
+
+// ─── Charts ─────────────────────────────────────────────────────────────────
+
+function fmtDateShort(iso: string): string {
+  return dayjs(iso).format("MMM D");
+}
+
+function fmtCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+const chartTooltipStyle = {
+  background: "var(--surface)",
+  border: "1px solid var(--glass-border)",
+  borderRadius: 8,
+  fontSize: 12,
+  color: "var(--glass-text)",
+} as const;
+
+interface ChartCardProps {
+  title: string;
+  subtitle?: string;
+  icon: React.ComponentType<{ className?: string }>;
+  iconColor: string;
+  delay?: number;
+  children: React.ReactNode;
+}
+
+function ChartCard({ title, subtitle, icon: Icon, iconColor, delay = 0, children }: ChartCardProps) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.35, ease: "easeOut", delay }}
+    >
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
+          <Icon className={`h-5 w-5 ${iconColor}`} />
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-themed">{title}</h2>
+            {subtitle && (
+              <p className="text-xs text-themed-dim mt-0.5">{subtitle}</p>
+            )}
+          </div>
+        </div>
+        <div className="h-[220px]">{children}</div>
+      </GlassCard>
+    </motion.div>
+  );
+}
+
+function DashboardCharts({ series }: { series: TimeSeriesPoint[] }) {
+  // Pre-format x-axis labels once
+  const data = series.map((p) => ({
+    ...p,
+    dateLabel: fmtDateShort(p.date),
+  }));
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <ChartCard
+        title="Views over time"
+        subtitle="Platform views, last 90 days"
+        icon={Eye}
+        iconColor="text-cyan-500 dark:text-cyan-400"
+        delay={0.1}
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+            <defs>
+              <linearGradient id="viewsFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#06B6D4" stopOpacity={0.4} />
+                <stop offset="95%" stopColor="#06B6D4" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid stroke="var(--glass-border)" strokeDasharray="3 3" vertical={false} />
+            <XAxis
+              dataKey="dateLabel"
+              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              interval={Math.max(1, Math.floor(data.length / 6))}
+            />
+            <YAxis
+              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              tickFormatter={fmtCompact}
+              width={44}
+            />
+            <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => [Number(v ?? 0).toLocaleString(), "Views"]} />
+            <Area type="monotone" dataKey="views" stroke="#06B6D4" strokeWidth={2} fill="url(#viewsFill)" />
+          </AreaChart>
+        </ResponsiveContainer>
+      </ChartCard>
+
+      <ChartCard
+        title="Videos posted"
+        subtitle="New videos per day, last 90 days"
+        icon={Video}
+        iconColor="text-violet-500 dark:text-violet-400"
+        delay={0.15}
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+            <CartesianGrid stroke="var(--glass-border)" strokeDasharray="3 3" vertical={false} />
+            <XAxis
+              dataKey="dateLabel"
+              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              interval={Math.max(1, Math.floor(data.length / 6))}
+            />
+            <YAxis
+              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              allowDecimals={false}
+              width={30}
+            />
+            <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => [Number(v ?? 0), "Videos"]} />
+            <Bar dataKey="videos" fill="#8B5CF6" radius={[4, 4, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </ChartCard>
+
+      <ChartCard
+        title="Engagement"
+        subtitle="Post comments, last 90 days"
+        icon={MessageSquare}
+        iconColor="text-blue-500 dark:text-blue-400"
+        delay={0.2}
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+            <defs>
+              <linearGradient id="engagementFill" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.4} />
+                <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid stroke="var(--glass-border)" strokeDasharray="3 3" vertical={false} />
+            <XAxis
+              dataKey="dateLabel"
+              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              interval={Math.max(1, Math.floor(data.length / 6))}
+            />
+            <YAxis
+              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              allowDecimals={false}
+              width={30}
+            />
+            <Tooltip contentStyle={chartTooltipStyle} formatter={(v) => [Number(v ?? 0), "Engagements"]} />
+            <Area type="monotone" dataKey="engagements" stroke="#3B82F6" strokeWidth={2} fill="url(#engagementFill)" />
+          </AreaChart>
+        </ResponsiveContainer>
+      </ChartCard>
+
+      <ChartCard
+        title="Payments sent"
+        subtitle="Amount paid per day, last 90 days"
+        icon={TrendingUp}
+        iconColor="text-emerald-500 dark:text-emerald-400"
+        delay={0.25}
+      >
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
+            <CartesianGrid stroke="var(--glass-border)" strokeDasharray="3 3" vertical={false} />
+            <XAxis
+              dataKey="dateLabel"
+              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              interval={Math.max(1, Math.floor(data.length / 6))}
+            />
+            <YAxis
+              tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
+              axisLine={false}
+              tickLine={false}
+              tickFormatter={(v: number) => `$${fmtCompact(v)}`}
+              width={50}
+            />
+            <Tooltip
+              contentStyle={chartTooltipStyle}
+              formatter={(_v, _name, ctx) => {
+                const p = (ctx as { payload?: TimeSeriesPoint })?.payload;
+                if (!p) return [formatCurrency(Number(_v ?? 0)), "Paid"];
+                return [
+                  `${formatCurrency(p.paymentAmount)} · ${p.paymentCount} payment${p.paymentCount === 1 ? "" : "s"}`,
+                  "Paid",
+                ];
+              }}
+            />
+            <Bar dataKey="paymentAmount" fill="#10B981" radius={[4, 4, 0, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+      </ChartCard>
     </div>
   );
 }

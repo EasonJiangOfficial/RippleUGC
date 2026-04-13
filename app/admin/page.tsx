@@ -11,6 +11,7 @@ import {
   Bug,
   DollarSign,
   MessageSquare,
+  Building2,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -25,6 +26,7 @@ import AdminSettingsTab from "./components/AdminSettingsTab";
 import AdminDebugTab from "./components/AdminDebugTab";
 import AdminCostsTab from "./components/AdminCostsTab";
 import AdminFeedbackTab from "./components/AdminFeedbackTab";
+import AdminBrandBillingTab from "./components/AdminBrandBillingTab";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -39,7 +41,7 @@ export default function AdminPage() {
   const [settingsForm, setSettingsForm] = useState<SiteSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [activeTab, setActiveTab] = useState<"stats" | "settings" | "manage" | "debug" | "costs" | "feedback">("stats");
+  const [activeTab, setActiveTab] = useState<"stats" | "settings" | "manage" | "debug" | "costs" | "feedback" | "brand-billing">("stats");
 
   // Usage tracker
   const [usageData, setUsageData] = useState<UsageData | null>(null);
@@ -654,6 +656,17 @@ export default function AdminPage() {
               <DollarSign className="w-4 h-4 inline mr-1.5" />
               Costs
             </button>
+            <button
+              onClick={() => setActiveTab("brand-billing")}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                activeTab === "brand-billing"
+                  ? "bg-blue-600/20 text-blue-400"
+                  : "text-themed-muted hover:text-themed"
+              }`}
+            >
+              <Building2 className="w-4 h-4 inline mr-1.5" />
+              Brand Billing
+            </button>
           </div>
         </div>
 
@@ -719,6 +732,8 @@ export default function AdminPage() {
             <AdminFeedbackTab />
           ) : activeTab === "costs" ? (
             <AdminCostsTab />
+          ) : activeTab === "brand-billing" ? (
+            <AdminBrandBillingTab />
           ) : null}
         </AnimatePresence>
       </div>

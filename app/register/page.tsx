@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -15,6 +15,21 @@ export default function RegisterPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+
+  // Capture ?inviteToken=... so we can auto-accept after onboarding completes
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const inviteToken = new URLSearchParams(window.location.search).get(
+        "inviteToken",
+      );
+      if (inviteToken) {
+        window.localStorage.setItem("pendingBrandInviteToken", inviteToken);
+      }
+    } catch {
+      // noop
+    }
+  }, []);
   // BRAND FEATURE — hardcoded to CREATOR for now
   const role = "CREATOR";
   const [error, setError] = useState("");

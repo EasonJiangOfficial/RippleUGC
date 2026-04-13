@@ -1935,6 +1935,33 @@ export default function OnboardingPage() {
       driverRef.current = null;
     }
     await completeTutorialWithCleanup();
+
+    // If the user arrived via a brand invite link, auto-accept and route to /campaigns
+    let pendingInviteToken: string | null = null;
+    try {
+      pendingInviteToken = window.localStorage.getItem(
+        "pendingBrandInviteToken",
+      );
+    } catch {
+      pendingInviteToken = null;
+    }
+    if (pendingInviteToken) {
+      try {
+        window.localStorage.removeItem("pendingBrandInviteToken");
+      } catch {
+        /* noop */
+      }
+      try {
+        await fetch(`/api/invites/${pendingInviteToken}/accept`, {
+          method: "POST",
+        });
+      } catch {
+        /* best effort — still route to /campaigns */
+      }
+      router.push("/campaigns");
+      return;
+    }
+
     router.push("/dashboard");
   }, [router]);
 
@@ -1945,6 +1972,33 @@ export default function OnboardingPage() {
       driverRef.current = null;
     }
     await completeTutorialWithCleanup();
+
+    // If the user arrived via a brand invite link, auto-accept and route to /campaigns
+    let pendingInviteToken: string | null = null;
+    try {
+      pendingInviteToken = window.localStorage.getItem(
+        "pendingBrandInviteToken",
+      );
+    } catch {
+      pendingInviteToken = null;
+    }
+    if (pendingInviteToken) {
+      try {
+        window.localStorage.removeItem("pendingBrandInviteToken");
+      } catch {
+        /* noop */
+      }
+      try {
+        await fetch(`/api/invites/${pendingInviteToken}/accept`, {
+          method: "POST",
+        });
+      } catch {
+        /* best effort — still route to /campaigns */
+      }
+      router.push("/campaigns");
+      return;
+    }
+
     router.push("/dashboard");
   }, [router]);
 

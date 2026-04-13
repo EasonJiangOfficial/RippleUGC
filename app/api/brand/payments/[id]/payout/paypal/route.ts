@@ -1,0 +1,224 @@
+/**
+ * POST /api/brand/payments/[id]/payout/paypal
+ *
+ * Triggers a real PayPal Payouts API call for an existing Payment row.
+ * Preconditions:
+ *   - Caller must be an authenticated brand user (OWNER or MANAGER)
+ *   - Payment must belong to the caller's brand
+ *   - Payment status must be PENDING or APPROVED
+ *   - Payment provider, if set, must equal "PAYPAL"
+ *   - The creator must have CreatorPayoutInfo for this brand with method=PAYPAL
+ *
+ * On success: updates Payment to SENT with providerPayoutId, upserts
+ * PaymentTransaction with redacted request/response payloads, notifies
+ * the creator, and returns `{ ok: true, payoutBatchId }`.
+ *
+ * On failure: updates Payment to FAILED with failureReason, notifies
+ * the brand, and returns 500 with the error message.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireBrandSession } from "@/lib/brand-auth";
+import { prisma } from "@/lib/prisma";
+import { decrypt } from "@/lib/encrypt";
+import { createNotification } from "@/lib/notification-service";
+import { sendPayPalPayout } from "@/lib/payout/paypal-payouts";
+
+interface CreatorPayoutDetails {
+  paypalEmail?: string;
+  wiseEmail?: string;
+  wisePaymentLink?: string;
+}
+
+export async function POST(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { brandId, error } = await requireBrandSession();
+  if (error) return error;
+
+  const { id: paymentId } = await params;
+
+  const payment = await prisma.payment.findUnique({
+    where: { id: paymentId },
+    include: {
+      brand: { select: { id: true, name: true, email: true } },
+      creator: { select: { id: true, name: true, email: true } },
+      campaign: { select: { id: true, name: true } },
+    },
+  });
+
+  if (!payment || payment.brandId !== brandId) {
+    return NextResponse.json({ error: "Payment not found" }, { status: 404 });
+  }
+
+  if (payment.status !== "PENDING" && payment.status !== "APPROVED") {
+    return NextResponse.json(
+      { error: `Payment cannot be paid out from status ${payment.status}` },
+      { status: 400 },
+    );
+  }
+
+  if (payment.provider && payment.provider !== "PAYPAL") {
+    return NextResponse.json(
+      {
+        error: `Payment is already assigned to provider ${payment.provider}`,
+      },
+      { status: 400 },
+    );
+  }
+
+  const payoutInfo = await prisma.creatorPayoutInfo.findUnique({
+    where: {
+      creatorId_brandId: { creatorId: payment.creatorId, brandId: brandId! },
+    },
+  });
+
+  if (!payoutInfo || payoutInfo.method !== "PAYPAL") {
+    return NextResponse.json(
+      { error: "Creator hasn't provided PayPal info for this brand" },
+      { status: 400 },
+    );
+  }
+
+  let paypalEmail: string | undefined;
+  try {
+    const raw = decrypt(payoutInfo.details);
+    const parsed = JSON.parse(raw) as CreatorPayoutDetails;
+    paypalEmail = parsed.paypalEmail?.trim();
+  } catch {
+    return NextResponse.json(
+      { error: "Creator PayPal info could not be decrypted" },
+      { status: 500 },
+    );
+  }
+
+  if (!paypalEmail) {
+    return NextResponse.json(
+      { error: "Creator hasn't provided PayPal info for this brand" },
+      { status: 400 },
+    );
+  }
+
+  // ── Atomic claim: flip status to PROCESSING only if still PENDING/APPROVED ──
+  // Prevents duplicate provider calls under concurrent "Pay Now" clicks.
+  // The first claim wins; subsequent concurrent requests see count=0 and bail.
+  const claim = await prisma.payment.updateMany({
+    where: {
+      id: payment.id,
+      brandId: brandId!,
+      status: { in: ["PENDING", "APPROVED"] },
+      OR: [{ provider: null }, { provider: "PAYPAL" }],
+    },
+    data: { status: "SENT", provider: "PAYPAL", sentAt: new Date() },
+  });
+
+  if (claim.count === 0) {
+    return NextResponse.json(
+      { error: "Payment is already being processed or has changed state" },
+      { status: 409 },
+    );
+  }
+
+  const brandDisplayName = payment.brand.name ?? "RippleUGC";
+  const campaignName = payment.campaign.name ?? "your campaign";
+
+  const result = await sendPayPalPayout(brandId!, {
+    paymentId: payment.id,
+    recipientEmail: paypalEmail,
+    amount: payment.amount,
+    currency: "USD",
+    note: `Payout for ${campaignName}`,
+    emailSubject: "You got paid!",
+    emailMessage: `${brandDisplayName} sent you a payout via RippleUGC.`,
+  });
+
+  if (!result.ok) {
+    const failureReason = (result.error ?? "PayPal payout failed").slice(0, 500);
+
+    await prisma.payment.update({
+      where: { id: payment.id },
+      data: {
+        status: "FAILED",
+        failureReason,
+        provider: "PAYPAL",
+      },
+    });
+
+    await prisma.paymentTransaction.upsert({
+      where: { paymentId: payment.id },
+      update: {
+        provider: "PAYPAL",
+        requestPayload: (result.requestPayload ?? {}) as unknown as never,
+        responsePayload: (result.responsePayload ?? {
+          error: failureReason,
+        }) as unknown as never,
+        providerStatus: "FAILED",
+      },
+      create: {
+        paymentId: payment.id,
+        provider: "PAYPAL",
+        providerStatus: "FAILED",
+        requestPayload: (result.requestPayload ?? {}) as unknown as never,
+        responsePayload: (result.responsePayload ?? {
+          error: failureReason,
+        }) as unknown as never,
+      },
+    });
+
+    const creatorDisplayName = payment.creator.name ?? "the creator";
+    await createNotification({
+      userId: brandId!,
+      type: "PAYOUT_FAILED",
+      title: "Payout failed",
+      body: `Payout to ${creatorDisplayName} failed: ${failureReason}`,
+      linkUrl: "/brand/payments",
+    });
+
+    return NextResponse.json({ error: failureReason }, { status: 500 });
+  }
+
+  const now = new Date();
+
+  // Status already flipped to SENT atomically above — just attach the
+  // providerPayoutId now that PayPal returned success.
+  await prisma.payment.update({
+    where: { id: payment.id },
+    data: {
+      approvedAt: payment.approvedAt ?? now,
+      providerPayoutId: result.payoutBatchId,
+      failureReason: null,
+    },
+  });
+
+  await prisma.paymentTransaction.upsert({
+    where: { paymentId: payment.id },
+    update: {
+      provider: "PAYPAL",
+      providerPayoutId: result.payoutBatchId,
+      providerStatus: "PENDING",
+      requestPayload: (result.requestPayload ?? {}) as unknown as never,
+      responsePayload: (result.responsePayload ?? {}) as unknown as never,
+    },
+    create: {
+      paymentId: payment.id,
+      provider: "PAYPAL",
+      providerPayoutId: result.payoutBatchId,
+      providerStatus: "PENDING",
+      requestPayload: (result.requestPayload ?? {}) as unknown as never,
+      responsePayload: (result.responsePayload ?? {}) as unknown as never,
+    },
+  });
+
+  await createNotification({
+    userId: payment.creatorId,
+    type: "PAYOUT_SENT",
+    title: "Payout on the way",
+    body: `Your payout of $${payment.amount.toFixed(2)} from ${brandDisplayName} is on the way!`,
+    linkUrl: "/creator/earnings",
+  });
+
+  return NextResponse.json({
+    ok: true,
+    payoutBatchId: result.payoutBatchId,
+  });
+}

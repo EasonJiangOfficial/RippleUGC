@@ -43,6 +43,25 @@ function getIp(req: NextRequest): string {
 }
 
 export async function middleware(req: NextRequest) {
+  // ── Subdomain detection (feature-flagged) ──────────────────────────────────
+  if (process.env.ENABLE_SUBDOMAINS === "true") {
+    const host = req.headers.get("host") ?? "";
+    const hostname = host.split(":")[0];
+
+    if (
+      hostname.endsWith(".rippleugc.com") &&
+      hostname !== "rippleugc.com" &&
+      hostname !== "www.rippleugc.com"
+    ) {
+      const { pathname: currentPath } = req.nextUrl;
+      if (!currentPath.startsWith("/brand")) {
+        const url = req.nextUrl.clone();
+        url.pathname = `/brand${currentPath}`;
+        return NextResponse.rewrite(url);
+      }
+    }
+  }
+
   const { pathname } = req.nextUrl;
 
   // ── CSP header ──────────────────────────────────────────────────────────────
@@ -68,6 +87,26 @@ export async function middleware(req: NextRequest) {
         { error: `Too many login attempts. Try again in ${retryAfterSec} seconds.` },
         { status: 429, headers: { "Retry-After": String(retryAfterSec) } },
       );
+    }
+  }
+
+  // ── Brand route protection ─────────────────────────────────────────────────
+  const isBrandPage = pathname === "/brand" || pathname.startsWith("/brand/");
+  const isBrandApi = pathname.startsWith("/api/brand");
+
+  if (isBrandPage || isBrandApi) {
+    const token = await getToken({
+      req,
+      secret: process.env.NEXTAUTH_SECRET,
+    });
+
+    if (!token) {
+      if (isBrandPage) {
+        const loginUrl = new URL("/login", req.url);
+        loginUrl.searchParams.set("callbackUrl", req.url);
+        return NextResponse.redirect(loginUrl);
+      }
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
   }
 

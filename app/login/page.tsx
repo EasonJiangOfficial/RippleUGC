@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { signIn } from "next-auth/react";
+import { signIn, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -42,11 +42,27 @@ export default function LoginPage() {
 
       if (res?.error) {
         setError("Invalid email or password");
-      } else {
-        router.push("/dashboard");
-        router.refresh();
+        setIsLoading(false);
+        return;
       }
-    } catch (err) {
+
+      // Brand accounts must use the brand login
+      const sessionRes = await fetch("/api/auth/session");
+      const session = await sessionRes.json();
+      const role = session?.user?.role;
+
+      if (role === "BRAND") {
+        await signOut({ redirect: false });
+        setError(
+          "This is the creator login. Sign in at /login/brand with your brand account."
+        );
+        setIsLoading(false);
+        return;
+      }
+
+      router.push("/dashboard");
+      router.refresh();
+    } catch {
       setError("An unexpected error occurred");
     } finally {
       setIsLoading(false);

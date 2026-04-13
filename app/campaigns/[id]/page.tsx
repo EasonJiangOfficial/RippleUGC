@@ -14,6 +14,8 @@ import { MessagingIntegrations } from "@/components/campaigns/MessagingIntegrati
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
 import { DocumentList } from "@/components/brand/DocumentList";
+import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
+import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
 
 import { useToast } from "@/lib/toast-context";
 import { openOAuthPopup } from "@/lib/oauth-popup";
@@ -102,6 +104,7 @@ interface Campaign {
   color: string | null;
   description: string | null;
   brandId: string | null;
+  brand?: { id: string; brandName: string | null; name: string | null } | null;
   createdAt: string;
   paymentPerVideo: number | null;
   basePayMinViews: number;
@@ -1043,7 +1046,11 @@ export default function CampaignDetailPage() {
             </div>
             <h2 className="text-base font-semibold text-themed">Revenue Tracking</h2>
           </div>
-          {!editingRevenue ? (
+          {campaign.brandId ? (
+            <span className="text-[10px] uppercase tracking-wider px-2 py-1 rounded-md border border-themed text-themed-dim">
+              Set by {campaign.brand?.brandName ?? campaign.brand?.name ?? "brand"}
+            </span>
+          ) : !editingRevenue ? (
             <button onClick={() => setEditingRevenue(true)} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-3 py-1.5">
               <Pencil className="w-3.5 h-3.5" />
               Edit
@@ -1459,6 +1466,21 @@ export default function CampaignDetailPage() {
           <p className="text-xs text-themed-dim mt-3">{posts.filter((p) => p.targets.some((t) => t.connectedAccount.platform.toLowerCase() === "tiktok")).length} posts via TikTok</p>
         </GlassCard>
       </div>
+
+      {/* Program leaderboard (brand campaigns only) */}
+      {campaign.brandId && <CampaignLeaderboard campaignId={campaign.id} />}
+
+      {/* Per-brand payout info (only for brand campaigns) — shown right above Posted Videos */}
+      {campaign.brandId && (
+        <PayoutInfoCard
+          brandId={campaign.brandId}
+          brandName={
+            campaign.brand?.brandName ??
+            campaign.brand?.name ??
+            "Brand"
+          }
+        />
+      )}
 
       {/* Posted Videos */}
       <div>

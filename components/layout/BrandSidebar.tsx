@@ -6,7 +6,6 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import {
   LayoutDashboard,
-  Folders,
   DollarSign,
   Settings,
   LogOut,
@@ -15,6 +14,10 @@ import {
   Moon,
   CreditCard,
   Building2,
+  CheckSquare,
+  BarChart3,
+  Users,
+  UserCog,
 } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -22,8 +25,11 @@ import { useTheme } from "@/lib/theme-context";
 
 const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
-  { name: "Campaigns", href: "/brand/campaigns", icon: Folders },
-  { name: "Payments", href: "/brand/payments", icon: DollarSign },
+  { name: "Creators", href: "/brand/creators", icon: Users },
+  { name: "Content Approval", href: "/brand/approval", icon: CheckSquare },
+  { name: "Analytics", href: "/brand/analytics", icon: BarChart3 },
+  { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
+  { name: "Team", href: "/brand/team", icon: UserCog },
   { name: "Settings", href: "/brand/settings", icon: Settings },
 ];
 

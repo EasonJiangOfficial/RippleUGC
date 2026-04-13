@@ -71,7 +71,12 @@ interface Campaign {
   description: string | null;
   createdAt: string;
   brandId: string | null;
-  brand: { id: string; brandName: string | null; brandLogo: string | null } | null;
+  brand: {
+    id: string;
+    brandName: string | null;
+    brandLogo: string | null;
+    brandColors: { primary?: string; secondary?: string } | null;
+  } | null;
   connectedAccounts: ConnectedAccount[];
   _count: {
     scheduledPosts: number;
@@ -175,7 +180,15 @@ function CampaignCard({
       </AnimatePresence>
 
       <GlassCard
-        className="h-full flex flex-col p-6 hover:border-black/20 hover:dark:border-white/20 transition-colors cursor-pointer"
+        className="h-full flex flex-col p-6 transition-colors cursor-pointer"
+        style={
+          campaign.brand?.brandColors?.primary
+            ? {
+                borderColor: campaign.brand.brandColors.primary,
+                borderWidth: 2,
+              }
+            : undefined
+        }
         tabIndex={0}
         role="button"
         onKeyDown={(e: React.KeyboardEvent) => {
@@ -193,17 +206,7 @@ function CampaignCard({
 
         <div className="flex items-start justify-between mb-4">
           <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-lg font-bold text-themed">{campaign.name}</h3>
-              {campaign.brand && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/15 text-blue-500 dark:text-blue-300 border border-blue-500/20">
-                  {campaign.brand.brandLogo && (
-                    <img src={campaign.brand.brandLogo} alt={`${campaign.brand.brandName ?? "Brand"} logo`} className="w-3 h-3 rounded-full" />
-                  )}
-                  {campaign.brand.brandName ?? "Brand"}
-                </span>
-              )}
-            </div>
+            <h3 className="text-lg font-bold text-themed">{campaign.name}</h3>
             {campaign.description && (
               <p className="text-sm text-themed-dim mt-1 line-clamp-2">{campaign.description}</p>
             )}

@@ -34,11 +34,11 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 function getCategoryColor(cat: string): string {
   switch (cat) {
-    case "BRAND_GUIDELINES": return "bg-purple-500/20 text-purple-300";
-    case "VIDEO_GUIDELINES": return "bg-blue-500/20 text-blue-300";
-    case "WARMUP": return "bg-amber-500/20 text-amber-300";
-    case "CONTACT": return "bg-green-500/20 text-green-300";
-    default: return "bg-gray-500/20 text-gray-300";
+    case "BRAND_GUIDELINES": return "bg-purple-500/20 text-purple-600 dark:text-purple-300";
+    case "VIDEO_GUIDELINES": return "bg-blue-500/20 text-blue-600 dark:text-blue-300";
+    case "WARMUP": return "bg-amber-500/20 text-amber-600 dark:text-amber-300";
+    case "CONTACT": return "bg-green-500/20 text-green-600 dark:text-green-300";
+    default: return "surface-secondary text-themed-muted";
   }
 }
 

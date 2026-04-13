@@ -73,7 +73,6 @@ model User {
   videos            Video[]
   scheduledPosts    ScheduledPost[]
   campaigns         Campaign[]
-  paymentMethods    PaymentMethod[]
   brandPayments     Payment[]       @relation("BrandPayments")
   creatorPayments   Payment[]       @relation("CreatorPayments")
   brandCampaigns    Campaign[]      @relation("BrandCampaigns")
@@ -93,6 +92,9 @@ model User {
   notifications         Notification[]        @relation("UserNotifications")
   brandTeam             BrandTeamMember[]     @relation("BrandTeam")
   teamMemberships       BrandTeamMember[]     @relation("TeamMemberships")
+  paymentIntegrations   PaymentIntegration[]  @relation("BrandIntegrations")
+  creatorPayoutInfos    CreatorPayoutInfo[]   @relation("CreatorPayoutInfos")
+  brandPayoutInfos      CreatorPayoutInfo[]   @relation("BrandPayoutInfos")
 
 }
 
@@ -513,39 +515,30 @@ model InspirationVideo {
   @@unique([sourceId, platformVideoId])
 }
 
-// ─── Brand Payment Methods ──────────────────────────────────────────────────
-
-model PaymentMethod {
-  id        String   @id @default(cuid())
-  brandId   String
-  type      String   // PAYPAL | WISE | GUSTO | WIRE
-  config    String   @db.Text // encrypted JSON: { email, apiKey, accountId, etc. }
-  isDefault Boolean  @default(false)
-  createdAt DateTime @default(now())
-
-  brand User @relation(fields: [brandId], references: [id], onDelete: Cascade)
-}
-
 // ─── Payments (Brand → Creator) ─────────────────────────────────────────────
 
 model Payment {
-  id          String    @id @default(cuid())
-  brandId     String
-  creatorId   String
-  campaignId  String
-  amount      Float
-  currency    String    @default("USD")
-  method      String    // PAYPAL | WISE | GUSTO | WIRE
-  status      String    @default("PENDING") // PENDING | APPROVED | SENT | CONFIRMED | FAILED
-  referenceId String?   // external payment ID from PayPal/Wise/etc.
-  approvedAt  DateTime?
-  sentAt      DateTime?
-  confirmedAt DateTime?
-  createdAt   DateTime  @default(now())
+  id               String    @id @default(cuid())
+  brandId          String
+  creatorId        String
+  campaignId       String
+  amount           Float
+  currency         String    @default("USD")
+  method           String    // PAYPAL | WISE | GUSTO | WIRE
+  provider         String?   // PAYPAL | WISE | MANUAL — chosen at payout-trigger time
+  providerPayoutId String?   // PayPal sender_batch_id or Wise transferId
+  status           String    @default("PENDING") // PENDING | APPROVED | SENT | CONFIRMED | FAILED
+  referenceId      String?   // external payment ID from PayPal/Wise/etc.
+  failureReason    String?   @db.Text
+  approvedAt       DateTime?
+  sentAt           DateTime?
+  confirmedAt      DateTime?
+  createdAt        DateTime  @default(now())
 
-  brand    User     @relation("BrandPayments", fields: [brandId], references: [id])
-  creator  User     @relation("CreatorPayments", fields: [creatorId], references: [id])
-  campaign Campaign @relation(fields: [campaignId], references: [id])
+  brand        User                 @relation("BrandPayments", fields: [brandId], references: [id])
+  creator      User                 @relation("CreatorPayments", fields: [creatorId], references: [id])
+  campaign     Campaign             @relation(fields: [campaignId], references: [id])
+  transaction  PaymentTransaction?
 }
 
 // ─── Unified Videos (cross-platform video deduplication) ────────────────────
@@ -911,4 +904,94 @@ model Notification {
 
   @@index([userId, read])
   @@index([userId, createdAt])
+}
+
+// ─── Brand Payment Integrations (PayPal / Wise credentials) ──────────────────
+
+// Credential retention note:
+// When a brand disconnects, we flip `status` to DISCONNECTED but INTENTIONALLY
+// retain the encrypted credentials (paypalClientId / paypalClientSecret /
+// wiseApiToken). Reason: PayPal can deliver delayed webhooks for in-flight
+// payouts (UNCLAIMED → CLAIMED, REFUNDED, etc.) days after the disconnect,
+// and signature verification against PayPal's
+// /v1/notifications/verify-webhook-signature endpoint needs a valid access
+// token minted from those credentials. Without retention, legitimate delayed
+// webhooks get rejected and payments stay stuck on SENT forever.
+// A separate admin purge job should clear these after ~90 days of
+// continuous DISCONNECTED status to minimise credential exposure.
+model PaymentIntegration {
+  id                 String    @id @default(cuid())
+  brandId            String
+  provider           String    // PAYPAL | WISE
+  status             String    @default("PENDING") // PENDING | CONNECTED | DISCONNECTED | ERROR
+
+  // PayPal — client credentials (encrypted with AES-256-GCM)
+  // Retained in DISCONNECTED state for delayed webhook verification — see note above.
+  paypalClientId     String?   @db.Text
+  paypalClientSecret String?   @db.Text
+  paypalLive         Boolean   @default(false)
+
+  // PayPal Partner (Platform Onboarding) flow — brand authorises us via OAuth
+  // and we act on their behalf via PayPal-Auth-Assertion. When paypalFlow is
+  // "OAUTH" we ignore paypalClientId/Secret above and use the platform-level
+  // creds from env vars + paypalMerchantId for each API call.
+  paypalFlow                 String  @default("MANUAL") // "MANUAL" | "OAUTH"
+  paypalMerchantId           String?  // merchantIdInPayPal from Partner flow
+  paypalPermissionsGranted   Boolean @default(false)
+  paypalOnboardingComplete   Boolean @default(false)
+
+  // Wise — API token (encrypted)
+  // Retained in DISCONNECTED state (see note above).
+  wiseApiToken       String?   @db.Text
+  wiseProfileId     Int?
+  wiseLive           Boolean   @default(false)
+
+  connectedAt        DateTime?
+  lastTestedAt       DateTime?
+  lastError          String?   @db.Text
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  brand User @relation("BrandIntegrations", fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@unique([brandId, provider])
+  @@index([brandId])
+}
+
+// ─── Creator Payout Info (per-brand payment preferences) ─────────────────────
+
+model CreatorPayoutInfo {
+  id        String   @id @default(cuid())
+  creatorId String
+  brandId   String
+  method    String   // PAYPAL | WISE
+  details   String   @db.Text  // encrypted JSON: { paypalEmail?, wiseEmail?, wisePaymentLink? }
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  creator User @relation("CreatorPayoutInfos", fields: [creatorId], references: [id], onDelete: Cascade)
+  brand   User @relation("BrandPayoutInfos", fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@unique([creatorId, brandId])
+  @@index([creatorId])
+  @@index([brandId])
+}
+
+// ─── Payment Transactions (audit log of provider API calls + webhooks) ───────
+
+model PaymentTransaction {
+  id               String   @id @default(cuid())
+  paymentId        String   @unique
+  provider         String   // PAYPAL | WISE
+  providerPayoutId String?
+  providerStatus   String?
+  requestPayload   Json?
+  responsePayload  Json?
+  webhookEvents    Json     @default("[]")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([provider, providerPayoutId])
 }

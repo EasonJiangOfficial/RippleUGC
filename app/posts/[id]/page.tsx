@@ -11,6 +11,7 @@ import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { useToast } from "@/lib/toast-context";
 import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
+import { PostCommentThread } from "@/components/posts/PostCommentThread";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import {
@@ -88,6 +89,7 @@ interface PostData {
   readonly hashtags: string | null;
   readonly firstComment: string | null;
   readonly status: string;
+  readonly rejectionReason: string | null;
   readonly scheduledAt: string;
   readonly createdAt: string;
   readonly video: {
@@ -974,6 +976,20 @@ export default function PostDetailPage() {
           </div>
         </GlassCard>
       )}
+
+      {/* ─── Rejection reason ─────────────────────────────────────────────── */}
+      {post.status === "REJECTED" && post.rejectionReason && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4">
+          <div className="flex items-center gap-2 mb-1.5">
+            <XCircle className="w-4 h-4 text-red-400" />
+            <h3 className="text-sm font-semibold text-red-400">Rejection Reason</h3>
+          </div>
+          <p className="text-sm text-red-300 leading-relaxed">{post.rejectionReason}</p>
+        </div>
+      )}
+
+      {/* ─── Comment thread ───────────────────────────────────────────────── */}
+      <PostCommentThread scheduledPostId={post.id} />
 
       {/* ─── Activity log ──────────────────────────────────────────────────── */}
       {post.logs.length > 0 && (

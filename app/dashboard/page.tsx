@@ -38,6 +38,7 @@ import {
   Video,
 } from "lucide-react";
 import { PostCard } from "@/components/posts/PostCard";
+import { NotificationInbox } from "@/components/notifications/NotificationInbox";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
@@ -203,6 +204,7 @@ export default function DashboardPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
+          <NotificationInbox />
           <div className="relative">
             <Button
               variant="ghost"

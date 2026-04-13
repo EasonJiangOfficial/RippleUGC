@@ -89,10 +89,25 @@ const worker = new Worker<PublishJobData>(
       return;
     }
 
-    // Stale job check: if this job's ID doesn't match the post's current publishJobId,
-    // a reschedule happened and a newer job will handle this post.
-    if (post.publishJobId && job.id && post.publishJobId !== job.id) {
-      console.log(`[worker] Stale job ${job.id} for post ${scheduledPostId} — newer job ${post.publishJobId} exists, aborting`);
+    // Stale job check:
+    // Every code path that enqueues a publish-post job MUST set
+    // `post.publishJobId = job.id` in the same flow (see: app/api/posts/route.ts,
+    // app/api/posts/[id]/route.ts PATCH, app/api/videos/from-drive-batch/route.ts,
+    // lib/messaging/index.ts handleApprovalDecision, and the drive-watch block
+    // further down in this file). If we're processing a job but the post has
+    // a null publishJobId, something is wrong (legacy row pre-migration,
+    // partial write, or a direct queue insert) — refuse to publish. The
+    // conservative default prevents double-posts.
+    if (!post.publishJobId) {
+      console.error(
+        `[worker] Post ${scheduledPostId} has null publishJobId — refusing to publish (legacy row or partial write)`,
+      );
+      return;
+    }
+    if (job.id && post.publishJobId !== job.id) {
+      console.log(
+        `[worker] Stale job ${job.id} for post ${scheduledPostId} — newer job ${post.publishJobId} exists, aborting`,
+      );
       return;
     }
 
@@ -175,7 +190,14 @@ const worker = new Worker<PublishJobData>(
         await log("INFO", "Post was deleted during warmup — aborting");
         return;
       }
-      if (freshPost.publishJobId && job.id && freshPost.publishJobId !== job.id) {
+      if (!freshPost.publishJobId) {
+        await log(
+          "ERROR",
+          "Post lost its publishJobId during warmup — refusing to publish (possible race or data corruption)",
+        );
+        return;
+      }
+      if (job.id && freshPost.publishJobId !== job.id) {
         await log("INFO", "Post was rescheduled during warmup — aborting (newer job will handle it)");
         return;
       }

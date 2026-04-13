@@ -45,6 +45,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
     include: {
+      brand: {
+        select: { id: true, brandName: true, name: true },
+      },
       connectedAccounts: {
         select: {
           id: true,
@@ -138,10 +141,19 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
+  // Brand campaigns: pay values are owned by the brand. Creators can't edit them.
+  const updateData: typeof parsed.data = { ...parsed.data };
+  if (campaign.brandId) {
+    delete updateData.paymentPerVideo;
+    delete updateData.basePayMinViews;
+    delete updateData.viewBonuses;
+    delete (updateData as { viewBonusMode?: unknown }).viewBonusMode;
+  }
+
   try {
     const updated = await prisma.campaign.update({
       where: { id },
-      data: parsed.data,
+      data: updateData,
       include: { connectedAccounts: true },
     });
     return NextResponse.json(updated);

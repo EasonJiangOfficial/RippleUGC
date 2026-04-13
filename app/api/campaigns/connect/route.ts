@@ -6,6 +6,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
 
 const schema = z.object({
   inviteCode: z.string().min(1),
@@ -58,6 +59,15 @@ export async function POST(req: NextRequest) {
         viewBonuses: campaign.viewBonuses ?? Prisma.JsonNull,
       },
     });
+
+    // Fire-and-forget: add brand creators as inspiration + create membership
+    void autoAddBrandCreatorsAsInspirationSources(existing.id, userId!);
+    void prisma.brandMembership.upsert({
+      where: { brandId_creatorId: { brandId: campaign.brandId, creatorId: userId! } },
+      create: { brandId: campaign.brandId, creatorId: userId! },
+      update: {},
+    });
+
     return NextResponse.json({
       message: `Campaign "${campaign.name}" linked to ${campaign.brand?.brandName ?? "brand"}`,
       campaign: updated,
@@ -75,6 +85,14 @@ export async function POST(req: NextRequest) {
       paymentPerVideo: campaign.paymentPerVideo,
       viewBonuses: campaign.viewBonuses ?? Prisma.JsonNull,
     },
+  });
+
+  // Fire-and-forget: add brand creators as inspiration + create membership
+  void autoAddBrandCreatorsAsInspirationSources(newCampaign.id, userId!);
+  void prisma.brandMembership.upsert({
+    where: { brandId_creatorId: { brandId: campaign.brandId, creatorId: userId! } },
+    create: { brandId: campaign.brandId, creatorId: userId! },
+    update: {},
   });
 
   return NextResponse.json({

@@ -1,0 +1,192 @@
+/**
+ * GET   /api/brand/campaign — fetch the brand's single UGC-program campaign + stats
+ * PATCH /api/brand/campaign — update settings on the brand's single campaign
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
+
+const viewBonusSchema = z.object({
+  views: z.number().min(0),
+  bonus: z.number().min(0),
+});
+
+const patchSchema = z.object({
+  name: z.string().min(1).max(120).optional(),
+  description: z.string().max(2000).nullable().optional(),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color")
+    .optional(),
+  paymentPerVideo: z.number().min(0).nullable().optional(),
+  basePayMinViews: z.number().int().min(0).optional(),
+  viewBonuses: z.array(viewBonusSchema).optional(),
+  viewBonusMode: z.enum(["REPLACE", "ADD"]).optional(),
+  requireApproval: z.boolean().optional(),
+  approvalMode: z.enum(["NONE", "ON_SITE", "DISCORD", "SLACK"]).optional(),
+  payCycleFrequency: z
+    .enum(["NONE", "WEEKLY", "BIWEEKLY", "MONTHLY"])
+    .nullable()
+    .optional(),
+  defaultHashtags: z.string().max(1000).nullable().optional(),
+  dailyVideos: z.number().int().min(0).max(50).optional(),
+});
+
+async function ensureBrand(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { role: true },
+  });
+  if (!user || user.role !== "BRAND") {
+    return NextResponse.json(
+      { error: "Access denied. Brand account required." },
+      { status: 403 },
+    );
+  }
+  return null;
+}
+
+async function buildCampaignResponse(campaignId: string, brandId: string) {
+  const [
+    campaign,
+    creatorCount,
+    publishedPostCount,
+    viewAgg,
+    paidAgg,
+  ] = await Promise.all([
+    prisma.campaign.findUnique({ where: { id: campaignId } }),
+    prisma.brandMembership.count({ where: { brandId } }),
+    prisma.scheduledPost.count({
+      where: { campaignId, status: "PUBLISHED" },
+    }),
+    prisma.postTarget.aggregate({
+      where: {
+        scheduledPost: { campaignId, status: "PUBLISHED" },
+      },
+      _sum: { viewCount: true },
+    }),
+    prisma.payment.aggregate({
+      where: {
+        campaignId,
+        status: { in: ["SENT", "CONFIRMED"] },
+      },
+      _sum: { amount: true },
+    }),
+  ]);
+
+  if (!campaign) return null;
+
+  return {
+    ...campaign,
+    creatorCount,
+    publishedPostCount,
+    totalViews: viewAgg._sum.viewCount ?? 0,
+    totalPaid: paidAgg._sum.amount ?? 0,
+  };
+}
+
+export async function GET(_req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const forbidden = await ensureBrand(userId!);
+  if (forbidden) return forbidden;
+
+  const campaign = await getOrCreateBrandCampaign(userId!);
+  const payload = await buildCampaignResponse(campaign.id, userId!);
+
+  return NextResponse.json(payload);
+}
+
+export async function PATCH(req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const forbidden = await ensureBrand(userId!);
+  if (forbidden) return forbidden;
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  const parsed = patchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 },
+    );
+  }
+
+  const campaign = await getOrCreateBrandCampaign(userId!);
+
+  const data = parsed.data;
+
+  // Build prisma update data object explicitly (avoid undefined drops, preserve null for nullable fields)
+  const updateData: Record<string, unknown> = {};
+  if (data.name !== undefined) updateData.name = data.name.trim();
+  if (data.description !== undefined) updateData.description = data.description;
+  if (data.color !== undefined) updateData.color = data.color;
+  if (data.paymentPerVideo !== undefined)
+    updateData.paymentPerVideo = data.paymentPerVideo;
+  if (data.basePayMinViews !== undefined)
+    updateData.basePayMinViews = data.basePayMinViews;
+  if (data.viewBonuses !== undefined)
+    updateData.viewBonuses = [...data.viewBonuses].sort(
+      (a, b) => a.views - b.views,
+    );
+  if (data.viewBonusMode !== undefined)
+    updateData.viewBonusMode = data.viewBonusMode;
+  if (data.requireApproval !== undefined)
+    updateData.requireApproval = data.requireApproval;
+  if (data.approvalMode !== undefined) updateData.approvalMode = data.approvalMode;
+  if (data.payCycleFrequency !== undefined) {
+    updateData.payCycleFrequency =
+      data.payCycleFrequency === "NONE" ? null : data.payCycleFrequency;
+  }
+  if (data.defaultHashtags !== undefined) {
+    // Enforce a max of 5 tags server-side regardless of client payload.
+    if (data.defaultHashtags === null) {
+      updateData.defaultHashtags = null;
+    } else {
+      const tags = data.defaultHashtags
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0)
+        .slice(0, 5)
+        .map((t) => (t.startsWith("#") ? t : `#${t}`));
+      updateData.defaultHashtags = tags.length > 0 ? tags.join(" ") : null;
+    }
+  }
+  if (data.dailyVideos !== undefined) updateData.dailyVideos = data.dailyVideos;
+
+  // Uniqueness check for name
+  if (updateData.name && updateData.name !== campaign.name) {
+    const duplicate = await prisma.campaign.findFirst({
+      where: {
+        userId: campaign.userId,
+        name: updateData.name as string,
+        NOT: { id: campaign.id },
+      },
+      select: { id: true },
+    });
+    if (duplicate) {
+      return NextResponse.json(
+        { error: "A campaign with that name already exists" },
+        { status: 409 },
+      );
+    }
+  }
+
+  await prisma.campaign.update({
+    where: { id: campaign.id },
+    data: updateData,
+  });
+
+  const payload = await buildCampaignResponse(campaign.id, userId!);
+  return NextResponse.json(payload);
+}

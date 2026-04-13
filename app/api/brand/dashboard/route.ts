@@ -32,6 +32,19 @@ interface CreatorPerformance {
   paidAmount: number;
 }
 
+interface TimeSeriesPoint {
+  date: string; // YYYY-MM-DD
+  views: number;
+  videos: number;
+  engagements: number;
+  paymentCount: number;
+  paymentAmount: number;
+}
+
+function toDateKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
 export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
@@ -71,9 +84,13 @@ export async function GET(_req: NextRequest) {
     });
   }
 
+  const ninetyDaysAgo = new Date();
+  ninetyDaysAgo.setUTCHours(0, 0, 0, 0);
+  ninetyDaysAgo.setUTCDate(ninetyDaysAgo.getUTCDate() - 89);
+
   // Run all aggregation queries in parallel
   const [
-    distinctCreators,
+    brandMembers,
     publishedPostCount,
     viewAggregation,
     spentPayments,
@@ -81,12 +98,20 @@ export async function GET(_req: NextRequest) {
     recentPublishedPosts,
     creatorPostStats,
     allPayments,
+    // Time-series sources (last 90 days)
+    publishedPostsForSeries,
+    publishedTargetsForSeries,
+    paymentsForSeries,
+    engagementsForSeries,
   ] = await Promise.all([
-    // 1. Total distinct creators across brand campaigns
-    prisma.scheduledPost.findMany({
-      where: { campaignId: { in: campaignIds } },
-      select: { userId: true },
-      distinct: ["userId"],
+    // 1. Every creator who has joined this brand's program (even if they
+    //    haven't posted yet) — source of truth for the Creator Performance table
+    prisma.brandMembership.findMany({
+      where: { brandId: userId! },
+      select: {
+        creatorId: true,
+        creator: { select: { id: true, name: true, email: true } },
+      },
     }),
 
     // 2. Total videos posted (PUBLISHED status)
@@ -172,6 +197,49 @@ export async function GET(_req: NextRequest) {
         status: true,
       },
     }),
+
+    // 9. Published posts (last 90d) — one row per video posted, keyed by updatedAt
+    prisma.scheduledPost.findMany({
+      where: {
+        campaignId: { in: campaignIds },
+        status: "PUBLISHED",
+        updatedAt: { gte: ninetyDaysAgo },
+      },
+      select: { updatedAt: true },
+    }),
+
+    // 10. Published targets (last 90d) with view counts — for views-over-time
+    prisma.postTarget.findMany({
+      where: {
+        scheduledPost: {
+          campaignId: { in: campaignIds },
+          status: "PUBLISHED",
+        },
+        status: "PUBLISHED",
+        publishedAt: { gte: ninetyDaysAgo, not: null },
+      },
+      select: { publishedAt: true, viewCount: true },
+    }),
+
+    // 11. Payments (last 90d) — count + amount-over-time, SENT/CONFIRMED only
+    prisma.payment.findMany({
+      where: {
+        brandId: userId!,
+        campaignId: { in: campaignIds },
+        status: { in: ["SENT", "CONFIRMED"] },
+        sentAt: { gte: ninetyDaysAgo, not: null },
+      },
+      select: { sentAt: true, amount: true },
+    }),
+
+    // 12. Engagements (last 90d) — post comments are our proxy for brand/creator engagement
+    prisma.postComment.findMany({
+      where: {
+        createdAt: { gte: ninetyDaysAgo },
+        scheduledPost: { campaignId: { in: campaignIds } },
+      },
+      select: { createdAt: true },
+    }),
   ]);
 
   // Build recent activity list
@@ -189,11 +257,20 @@ export async function GET(_req: NextRequest) {
     };
   });
 
-  // Build creator performance table
+  // Build creator performance table — seed from BrandMembership so freshly
+  // joined creators appear even before they've posted anything.
   const creatorMap = new Map<
     string,
     { name: string; videosPosted: number; totalViews: number }
   >();
+
+  for (const m of brandMembers) {
+    creatorMap.set(m.creatorId, {
+      name: m.creator.name ?? m.creator.email ?? "Unknown Creator",
+      videosPosted: 0,
+      totalViews: 0,
+    });
+  }
 
   for (const post of creatorPostStats) {
     const existing = creatorMap.get(post.userId) ?? {
@@ -263,9 +340,63 @@ export async function GET(_req: NextRequest) {
   // Sort by total views descending
   creatorPerformance.sort((a, b) => b.totalViews - a.totalViews);
 
+  // ── Build time-series (last 90 days) ─────────────────────────────────────
+  // Seed every day in the window with zeros so the chart renders a continuous
+  // x-axis even when some days have no activity.
+  const seriesMap = new Map<string, TimeSeriesPoint>();
+  const now = new Date();
+  const cursor = new Date(ninetyDaysAgo);
+  while (cursor <= now) {
+    const key = toDateKey(cursor);
+    seriesMap.set(key, {
+      date: key,
+      views: 0,
+      videos: 0,
+      engagements: 0,
+      paymentCount: 0,
+      paymentAmount: 0,
+    });
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+
+  // Bucket video publishes (one scheduledPost = one video)
+  for (const p of publishedPostsForSeries) {
+    const key = toDateKey(p.updatedAt);
+    const point = seriesMap.get(key);
+    if (point) point.videos += 1;
+  }
+
+  // Bucket views from platform targets
+  for (const t of publishedTargetsForSeries) {
+    if (!t.publishedAt) continue;
+    const key = toDateKey(t.publishedAt);
+    const point = seriesMap.get(key);
+    if (point) point.views += t.viewCount ?? 0;
+  }
+
+  // Bucket payments
+  for (const p of paymentsForSeries) {
+    if (!p.sentAt) continue;
+    const key = toDateKey(p.sentAt);
+    const point = seriesMap.get(key);
+    if (point) {
+      point.paymentCount += 1;
+      point.paymentAmount += p.amount;
+    }
+  }
+
+  // Bucket engagements (post comments as a proxy)
+  for (const e of engagementsForSeries) {
+    const key = toDateKey(e.createdAt);
+    const point = seriesMap.get(key);
+    if (point) point.engagements += 1;
+  }
+
+  const timeSeries: TimeSeriesPoint[] = Array.from(seriesMap.values());
+
   return NextResponse.json({
     brandName: user.brandName ?? user.name ?? "Brand",
-    totalCreators: distinctCreators.length,
+    totalCreators: brandMembers.length,
     totalVideosPosted: publishedPostCount,
     totalViews: viewAggregation._sum.viewCount ?? 0,
     totalSpent: spentPayments._sum.amount ?? 0,
@@ -273,5 +404,6 @@ export async function GET(_req: NextRequest) {
     campaignCount: brandCampaigns.length,
     creatorPerformance,
     recentActivity,
+    timeSeries,
   });
 }

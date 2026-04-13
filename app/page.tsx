@@ -29,6 +29,7 @@ import {
   CheckCircle2,
   Eye,
   AlertCircle,
+  Building2,
 } from "lucide-react";
 import { useInView } from "framer-motion";
 
@@ -2593,7 +2594,7 @@ export default function LandingPage() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl mx-auto">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto">
           {/* Free Plan card (after trial expires) */}
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
@@ -2763,35 +2764,61 @@ export default function LandingPage() {
             <p className="text-center text-xs text-gray-500">No credit card required. Cancel anytime.</p>
           </motion.div>
 
-          {/* ── Brand pricing card — COMMENTED OUT ──────────────────
-          <div className="relative border border-blue-200 rounded-2xl p-8 flex flex-col gap-5" style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}>
-            <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-xs font-bold px-4 py-1.5 rounded-full whitespace-nowrap" style={{ backgroundColor: "#2563eb" }}>
+          {/* Brand pricing card */}
+          <motion.div
+            initial={mounted && !isMobile ? "hidden" : false}
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.2 }}
+            variants={fadeUp}
+            className="relative border border-indigo-200 rounded-2xl p-8 flex flex-col gap-5"
+            style={{ background: "linear-gradient(to bottom, #eef2ff, #ffffff)" }}
+          >
+            <div
+              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-xs font-bold px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5"
+              style={{ backgroundColor: "#4f46e5" }}
+            >
+              <Building2 className="w-3 h-3" />
               FOR BRANDS
             </div>
             <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-blue-600 mb-2">Brand</p>
+              <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600 mb-2">
+                Brand
+              </p>
               <div className="flex items-end gap-1">
-                <span className="text-4xl font-extrabold text-gray-900">Contact Sales</span>
+                <span className="text-3xl font-extrabold text-gray-900">Custom Pricing</span>
               </div>
-              <p className="text-sm text-gray-500 mt-1">Custom pricing for your team</p>
+              <p className="text-sm text-gray-500 mt-1">Per-seat pricing for your team</p>
             </div>
+
             <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
-              {["Everything in Creator Pro", "Creator management dashboard", "Campaign analytics & reporting", "Automated creator payments", "Video inspiration scraper", "Invite unlimited creators", "Custom payment structures", "Dedicated support"].map((item) => (
+              {[
+                "Campaign Management",
+                "Creator Payments",
+                "Content Approval",
+                "Analytics Dashboard",
+                "Pay Cycles",
+                "Team Management",
+                "Leaderboards",
+                "Content Briefs",
+              ].map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-blue-500 shrink-0" />
+                  <Check className="w-4 h-4 text-indigo-500 shrink-0" />
                   {item}
                 </li>
               ))}
             </ul>
-            <button
-              onClick={() => setShowContact(true)}
-              className="text-center py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity cursor-pointer"
-              style={{ backgroundColor: "#2563eb" }}
+
+            <a
+              href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "#pricing"}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-center py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
+              style={{ backgroundColor: "#4f46e5" }}
             >
-              Talk to Sales
-            </button>
-          </div>
-          ── END BRAND PRICING ──────────────────────────────────── */}
+              Contact Sales
+            </a>
+            <p className="text-center text-xs text-gray-500">Book a call with our team</p>
+          </motion.div>
         </div>
       </section>
 

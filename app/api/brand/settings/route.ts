@@ -11,6 +11,7 @@ const brandFields = {
   brandLogo: true,
   brandWebsite: true,
   brandColors: true,
+  brandSlug: true,
 } as const;
 
 const patchSchema = z.object({
@@ -28,6 +29,15 @@ const patchSchema = z.object({
     })
     .optional(),
   name: z.string().min(1).max(100).optional(),
+  brandSlug: z
+    .string()
+    .min(3, "Slug must be at least 3 characters")
+    .max(30, "Slug must be at most 30 characters")
+    .regex(
+      /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
+      "Slug must be lowercase alphanumeric with hyphens only",
+    )
+    .optional(),
 });
 
 /**
@@ -97,11 +107,25 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const { brandColors, ...rest } = parsed.data;
+  const { brandColors, brandSlug, ...rest } = parsed.data;
 
   const data: Record<string, unknown> = { ...rest };
   if (brandColors !== undefined) {
     data.brandColors = brandColors;
+  }
+
+  if (brandSlug !== undefined) {
+    const slugTaken = await prisma.user.findFirst({
+      where: { brandSlug, id: { not: userId! } },
+      select: { id: true },
+    });
+    if (slugTaken) {
+      return NextResponse.json(
+        { error: "This slug is already taken" },
+        { status: 409 },
+      );
+    }
+    data.brandSlug = brandSlug;
   }
 
   if (Object.keys(data).length === 0) {

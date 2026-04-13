@@ -55,6 +55,7 @@ export async function GET() {
       email: true,
       image: true,
       plan: true,
+      role: true,
       onboardingCompleted: true,
       createdAt: true,
       _count: {

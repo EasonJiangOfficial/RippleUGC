@@ -1,0 +1,166 @@
+/**
+ * POST /api/invites/[token]/accept — creator accepts a brand invite
+ * Creates a BrandMembership + replicates the brand's campaign into the creator's
+ * campaign list (matches the existing /api/campaigns/connect flow).
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
+import { createNotification } from "@/lib/notification-service";
+
+export async function POST(
+  _req: NextRequest,
+  ctx: { params: Promise<{ token: string }> },
+) {
+  const { userId, session, error } = await requireSession();
+  if (error) return error;
+
+  const { token } = await ctx.params;
+
+  const invite = await prisma.brandInvite.findUnique({
+    where: { token },
+    include: {
+      campaign: true,
+      brand: {
+        select: { id: true, brandName: true, name: true },
+      },
+    },
+  });
+
+  if (!invite) {
+    return NextResponse.json({ error: "Invite not found" }, { status: 404 });
+  }
+
+  if (invite.status !== "PENDING") {
+    return NextResponse.json(
+      { error: `Invite is ${invite.status.toLowerCase()}` },
+      { status: 410 },
+    );
+  }
+
+  if (invite.expiresAt < new Date()) {
+    // Mark it expired for bookkeeping
+    await prisma.brandInvite.update({
+      where: { id: invite.id },
+      data: { status: "EXPIRED" },
+    });
+    return NextResponse.json({ error: "Invite has expired" }, { status: 410 });
+  }
+
+  // Verify the logged-in user isn't a brand
+  const user = session?.user as { id?: string; role?: string; email?: string };
+  if (user?.role === "BRAND") {
+    return NextResponse.json(
+      { error: "Brand accounts can't accept creator invites" },
+      { status: 403 },
+    );
+  }
+
+  // Email must match (case-insensitive) so one creator can't claim another's invite
+  const userEmail = (user?.email ?? "").toLowerCase();
+  const inviteEmail = invite.email.toLowerCase();
+  if (userEmail && userEmail !== inviteEmail) {
+    return NextResponse.json(
+      {
+        error:
+          "This invite was sent to a different email. Log in with the invited email to accept.",
+      },
+      { status: 403 },
+    );
+  }
+
+  const brandId = invite.brandId;
+  const creatorId = userId!;
+
+  const campaign = invite.campaign;
+  if (!campaign) {
+    return NextResponse.json(
+      { error: "Campaign not found for this invite" },
+      { status: 404 },
+    );
+  }
+
+  // Replicate the brand's campaign into the creator's list (matches /api/campaigns/connect)
+  const existingCreatorCampaign = await prisma.campaign.findUnique({
+    where: { userId_name: { userId: creatorId, name: campaign.name } },
+  });
+
+  let creatorCampaignId: string;
+  if (existingCreatorCampaign) {
+    await prisma.campaign.update({
+      where: { id: existingCreatorCampaign.id },
+      data: {
+        brandId,
+        paymentPerVideo: campaign.paymentPerVideo,
+        viewBonuses: campaign.viewBonuses ?? Prisma.JsonNull,
+        defaultHashtags: campaign.defaultHashtags,
+        dailyVideos: campaign.dailyVideos,
+      },
+    });
+    creatorCampaignId = existingCreatorCampaign.id;
+    void autoAddBrandCreatorsAsInspirationSources(
+      existingCreatorCampaign.id,
+      creatorId,
+    );
+  } else {
+    const newCampaign = await prisma.campaign.create({
+      data: {
+        userId: creatorId,
+        name: campaign.name,
+        description: campaign.description,
+        color: campaign.color,
+        brandId,
+        paymentPerVideo: campaign.paymentPerVideo,
+        viewBonuses: campaign.viewBonuses ?? Prisma.JsonNull,
+        defaultHashtags: campaign.defaultHashtags,
+        dailyVideos: campaign.dailyVideos,
+      },
+    });
+    creatorCampaignId = newCampaign.id;
+    void autoAddBrandCreatorsAsInspirationSources(newCampaign.id, creatorId);
+  }
+
+  await prisma.brandMembership.upsert({
+    where: { brandId_creatorId: { brandId, creatorId } },
+    create: { brandId, creatorId },
+    update: {},
+  });
+
+  // Mark invite accepted
+  await prisma.brandInvite.update({
+    where: { id: invite.id },
+    data: {
+      status: "ACCEPTED",
+      acceptedAt: new Date(),
+      acceptedBy: creatorId,
+    },
+  });
+
+  // Notify the brand owner
+  const creator = await prisma.user.findUnique({
+    where: { id: creatorId },
+    select: { name: true, email: true },
+  });
+  const creatorLabel = creator?.name ?? creator?.email ?? "A creator";
+  const brandLabel =
+    invite.brand?.brandName ?? invite.brand?.name ?? "your brand";
+
+  await createNotification({
+    userId: brandId,
+    type: "BRAND_INVITE_ACCEPTED",
+    title: `${creatorLabel} joined ${brandLabel}`,
+    body: `${creatorLabel} accepted your UGC program invite.`,
+    linkUrl: "/brand/dashboard",
+  });
+
+  return NextResponse.json({
+    success: true,
+    redirectTo: `/campaigns/${creatorCampaignId}`,
+    campaign: {
+      id: creatorCampaignId,
+      name: campaign.name,
+    },
+  });
+}

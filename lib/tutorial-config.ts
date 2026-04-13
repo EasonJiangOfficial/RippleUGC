@@ -447,6 +447,21 @@ const settingsPhase: TutorialStep[] = [
   },
 ];
 
+// ─── Phase 10: Engagement ──────────────────────────────────────────────────
+
+const engagementPhase: TutorialStep[] = [
+  {
+    phase: "engagement",
+    popover: {
+      title: "Engagement Bot ⚡",
+      description:
+        "Your account warmup and engagement bot runs in the background — simulating real scrolling, likes, and saves to keep your accounts healthy before and after each post.",
+      side: "over",
+      align: "center",
+    },
+  },
+];
+
 // ─── Grouped by phase ──────────────────────────────────────────────────────
 
 export const tutorialStepsByPhase: Record<TutorialPhase, TutorialStep[]> = {
@@ -458,7 +473,7 @@ export const tutorialStepsByPhase: Record<TutorialPhase, TutorialStep[]> = {
   finances: financesPhase,
   accounts: accountsPhase,
   settings: settingsPhase,
-  engagement: [],
+  engagement: engagementPhase,
 };
 
 /** Flat list of all steps across all phases (in order). */
@@ -467,8 +482,9 @@ export const allTutorialSteps: TutorialStep[] = [
   ...campaignsPhase,
   ...campaignDetailPhase,
   ...createPostPhase,
-  ...calendarPhase,
   ...financesPhase,
+  ...engagementPhase,
+  ...calendarPhase,
   ...accountsPhase,
   ...settingsPhase,
 ];

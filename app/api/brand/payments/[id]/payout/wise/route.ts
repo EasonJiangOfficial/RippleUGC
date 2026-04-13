@@ -1,0 +1,237 @@
+/**
+ * POST /api/brand/payments/[id]/payout/wise
+ *
+ * Triggers a Wise Business transfer for a pending/approved Payment.
+ *
+ * Flow:
+ *   1. Auth: brand session (owner or team member)
+ *   2. Load Payment — must belong to this brand, status PENDING or APPROVED
+ *   3. Load creator's CreatorPayoutInfo for this brand — method must be WISE
+ *   4. Decrypt payout details (wiseEmail required, wisePaymentLink optional)
+ *   5. Delegate to sendWisePayout() — 4-step Wise flow
+ *   6. On success: Payment.status = SENT, sentAt, provider = WISE,
+ *      providerPayoutId = transferId. Notify creator.
+ *   7. On failure: Payment.status = FAILED, failureReason. Notify brand.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireBrandSession } from "@/lib/brand-auth";
+import { prisma } from "@/lib/prisma";
+import { decrypt } from "@/lib/encrypt";
+import { createNotification } from "@/lib/notification-service";
+import { sendWisePayout } from "@/lib/payout/wise-payouts";
+
+interface WisePayoutDetails {
+  wiseEmail?: string;
+  wisePaymentLink?: string;
+  paypalEmail?: string;
+}
+
+function parsePayoutDetails(json: string): WisePayoutDetails | null {
+  try {
+    const parsed = JSON.parse(json);
+    if (parsed && typeof parsed === "object") return parsed as WisePayoutDetails;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function POST(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+): Promise<NextResponse> {
+  const { brandId, error } = await requireBrandSession();
+  if (error) return error;
+
+  const { id: paymentId } = await params;
+
+  // ── Load Payment ────────────────────────────────────────────────────────
+  const payment = await prisma.payment.findFirst({
+    where: { id: paymentId, brandId: brandId! },
+    include: {
+      creator: { select: { id: true, name: true, email: true } },
+    },
+  });
+
+  if (!payment) {
+    return NextResponse.json({ error: "Payment not found" }, { status: 404 });
+  }
+
+  if (payment.status !== "PENDING" && payment.status !== "APPROVED") {
+    return NextResponse.json(
+      { error: `Payment is in status ${payment.status} and cannot be paid out` },
+      { status: 409 },
+    );
+  }
+
+  // ── Load CreatorPayoutInfo ──────────────────────────────────────────────
+  const payoutInfo = await prisma.creatorPayoutInfo.findUnique({
+    where: {
+      creatorId_brandId: {
+        creatorId: payment.creatorId,
+        brandId: brandId!,
+      },
+    },
+  });
+
+  if (!payoutInfo) {
+    return NextResponse.json(
+      { error: "Creator has not provided payout details for this brand" },
+      { status: 400 },
+    );
+  }
+
+  if (payoutInfo.method !== "WISE") {
+    return NextResponse.json(
+      { error: `Creator's preferred payout method is ${payoutInfo.method}, not WISE` },
+      { status: 400 },
+    );
+  }
+
+  let details: WisePayoutDetails | null;
+  try {
+    const plain = decrypt(payoutInfo.details);
+    details = parsePayoutDetails(plain);
+  } catch {
+    return NextResponse.json(
+      { error: "Unable to read creator payout details — ask the creator to re-enter them" },
+      { status: 500 },
+    );
+  }
+
+  const wiseEmail = details?.wiseEmail?.trim();
+  if (!wiseEmail) {
+    return NextResponse.json(
+      { error: "Creator has not provided a Wise email" },
+      { status: 400 },
+    );
+  }
+
+  const recipientName = payment.creator.name?.trim() || payment.creator.email || "Creator";
+
+  // ── Atomic claim: flip status to SENT only if still PENDING/APPROVED ────
+  // Prevents duplicate Wise transfer attempts under concurrent "Pay Now" clicks.
+  const claim = await prisma.payment.updateMany({
+    where: {
+      id: payment.id,
+      brandId: brandId!,
+      status: { in: ["PENDING", "APPROVED"] },
+      OR: [{ provider: null }, { provider: "WISE" }],
+    },
+    data: { status: "SENT", provider: "WISE", sentAt: new Date() },
+  });
+
+  if (claim.count === 0) {
+    return NextResponse.json(
+      { error: "Payment is already being processed or has changed state" },
+      { status: 409 },
+    );
+  }
+
+  // ── Execute Wise payout ─────────────────────────────────────────────────
+  const result = await sendWisePayout(brandId!, {
+    paymentId: payment.id,
+    recipientEmail: wiseEmail,
+    recipientWiseLink: details?.wisePaymentLink,
+    recipientName,
+    amount: payment.amount,
+    currency: "USD",
+  });
+
+  const now = new Date();
+
+  if (!result.ok) {
+    const failureReason = result.error ?? "Unknown Wise error";
+
+    await prisma.$transaction(async (db) => {
+      await db.payment.update({
+        where: { id: payment.id },
+        data: {
+          status: "FAILED",
+          provider: "WISE",
+          failureReason,
+        },
+      });
+      await db.paymentTransaction.upsert({
+        where: { paymentId: payment.id },
+        create: {
+          paymentId: payment.id,
+          provider: "WISE",
+          providerPayoutId: result.transferId ? String(result.transferId) : null,
+          providerStatus: "FAILED",
+          responsePayload: { error: failureReason } as unknown as object,
+        },
+        update: {
+          providerPayoutId: result.transferId ? String(result.transferId) : null,
+          providerStatus: "FAILED",
+          responsePayload: { error: failureReason } as unknown as object,
+        },
+      });
+    });
+
+    await createNotification({
+      userId: brandId!,
+      type: "PAYMENT_FAILED",
+      title: "Wise payout failed",
+      body: `Payment to creator could not be sent: ${failureReason}`,
+      linkUrl: `/brand/payments/${payment.id}`,
+    });
+
+    return NextResponse.json(
+      { error: failureReason, paymentId: payment.id },
+      { status: 502 },
+    );
+  }
+
+  const transferIdStr = result.transferId != null ? String(result.transferId) : null;
+
+  await prisma.$transaction(async (db) => {
+    // Status already flipped to SENT atomically in the claim above — just
+    // attach the providerPayoutId now that Wise returned success.
+    await db.payment.update({
+      where: { id: payment.id },
+      data: {
+        providerPayoutId: transferIdStr,
+        failureReason: null,
+      },
+    });
+    await db.paymentTransaction.upsert({
+      where: { paymentId: payment.id },
+      create: {
+        paymentId: payment.id,
+        provider: "WISE",
+        providerPayoutId: transferIdStr,
+        providerStatus: "SENT",
+        responsePayload: {
+          transferId: result.transferId,
+          quoteId: result.quoteId,
+          recipientId: result.recipientId,
+        } as unknown as object,
+      },
+      update: {
+        providerPayoutId: transferIdStr,
+        providerStatus: "SENT",
+        responsePayload: {
+          transferId: result.transferId,
+          quoteId: result.quoteId,
+          recipientId: result.recipientId,
+        } as unknown as object,
+      },
+    });
+  });
+
+  await createNotification({
+    userId: payment.creatorId,
+    type: "PAYMENT_SENT",
+    title: "Your payout is on the way!",
+    body: `$${payment.amount.toFixed(2)} ${payment.currency} has been sent to your Wise account.`,
+    linkUrl: `/creator/payments`,
+  });
+
+  return NextResponse.json({
+    ok: true,
+    paymentId: payment.id,
+    status: "SENT",
+    transferId: result.transferId,
+  });
+}

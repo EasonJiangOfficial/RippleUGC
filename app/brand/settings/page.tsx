@@ -7,98 +7,41 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
-import { motion, AnimatePresence } from "framer-motion";
 import {
   Building2,
   Globe,
-  Image,
+  Image as ImageIcon,
+  Upload,
   Palette,
-  CreditCard,
   Shield,
   Trash2,
-  Plus,
-  ChevronDown,
-  ChevronUp,
-  Star,
-  X,
   Save,
   User,
-  Check,
+  Hash,
 } from "lucide-react";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 interface BrandSettings {
   brandName: string;
-  contactName: string;
-  websiteUrl: string;
-  logoUrl: string;
+  name: string;
+  brandWebsite: string;
+  brandLogo: string;
   brandColors: {
     primary: string;
     secondary: string;
   };
+  programDescription: string;
+  programHashtags: string;
+  programDailyVideos: number;
 }
 
-type PaymentMethodType = "PAYPAL" | "WISE" | "GUSTO" | "WIRE";
-
-interface PaymentMethod {
-  id: string;
-  type: PaymentMethodType;
-  isDefault: boolean;
-  config: Record<string, string>;
-  createdAt: string;
-}
-
-interface PaymentMethodForm {
-  type: PaymentMethodType;
-  config: Record<string, string>;
-  isDefault: boolean;
-}
-
-// ─── Payment Config Definitions ─────────────────────────────────────────────
-
-const PAYMENT_CONFIG_FIELDS: Record<
-  PaymentMethodType,
-  { key: string; label: string; placeholder: string; type?: string }[]
-> = {
-  PAYPAL: [
-    { key: "email", label: "PayPal Email", placeholder: "payments@example.com" },
-  ],
-  WISE: [
-    { key: "email", label: "Wise Email", placeholder: "payments@example.com" },
-    { key: "apiKey", label: "API Key", placeholder: "wise-api-key...", type: "password" },
-  ],
-  GUSTO: [
-    { key: "apiKey", label: "API Key", placeholder: "gusto-api-key...", type: "password" },
-    { key: "companyId", label: "Company ID", placeholder: "company-123" },
-  ],
-  WIRE: [
-    { key: "bankName", label: "Bank Name", placeholder: "Chase Bank" },
-    { key: "accountNumber", label: "Account Number", placeholder: "****1234", type: "password" },
-    { key: "routingNumber", label: "Routing Number", placeholder: "021000021" },
-  ],
-};
-
-const PAYMENT_TYPE_LABELS: Record<PaymentMethodType, string> = {
-  PAYPAL: "PayPal",
-  WISE: "Wise",
-  GUSTO: "Gusto",
-  WIRE: "Wire Transfer",
-};
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-function buildEmptyPaymentForm(): PaymentMethodForm {
-  return { type: "PAYPAL", config: { email: "" }, isDefault: false };
-}
-
-function buildConfigForType(type: PaymentMethodType): Record<string, string> {
-  const fields = PAYMENT_CONFIG_FIELDS[type];
-  const config: Record<string, string> = {};
-  for (const field of fields) {
-    config[field.key] = "";
-  }
-  return config;
+interface BrandCampaignResponse {
+  name?: string | null;
+  description?: string | null;
+  color?: string | null;
+  defaultHashtags?: string | null;
+  dailyVideos?: number | null;
 }
 
 // ─── Main Component ─────────────────────────────────────────────────────────
@@ -111,25 +54,26 @@ export default function BrandSettingsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isSavingColors, setIsSavingColors] = useState(false);
-  const [isAddingPayment, setIsAddingPayment] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Brand profile
   const [settings, setSettings] = useState<BrandSettings>({
     brandName: "",
-    contactName: "",
-    websiteUrl: "",
-    logoUrl: "",
+    name: "",
+    brandWebsite: "",
+    brandLogo: "",
     brandColors: { primary: "#3B82F6", secondary: "#06B6D4" },
+    programDescription: "",
+    programHashtags: "",
+    programDailyVideos: 1,
   });
 
   // Color editing (separate from profile to allow independent save)
   const [colors, setColors] = useState({ primary: "#3B82F6", secondary: "#06B6D4" });
 
-  // Payment methods
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
-  const [showAddPayment, setShowAddPayment] = useState(false);
-  const [paymentForm, setPaymentForm] = useState<PaymentMethodForm>(buildEmptyPaymentForm());
+  // Brand logo upload
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [logoPreview, setLogoPreview] = useState<string | null>(null);
 
   // Danger zone
   const [deleteConfirm, setDeleteConfirm] = useState("");
@@ -138,32 +82,41 @@ export default function BrandSettingsPage() {
 
   const fetchSettings = useCallback(async () => {
     try {
-      const res = await fetch("/api/brand/settings");
-      if (!res.ok) throw new Error("Failed to fetch settings");
-      const data: BrandSettings = await res.json();
-      setSettings(data);
-      setColors(data.brandColors ?? { primary: "#3B82F6", secondary: "#06B6D4" });
+      const [settingsRes, campaignRes] = await Promise.all([
+        fetch("/api/brand/settings"),
+        fetch("/api/brand/campaign"),
+      ]);
+      if (!settingsRes.ok) throw new Error("Failed to fetch settings");
+      const raw = (await settingsRes.json()) as Partial<BrandSettings>;
+      const campaign: BrandCampaignResponse = campaignRes.ok
+        ? await campaignRes.json()
+        : {};
+      const normalized: BrandSettings = {
+        brandName: raw.brandName ?? "",
+        name: raw.name ?? "",
+        brandWebsite: raw.brandWebsite ?? "",
+        brandLogo: raw.brandLogo ?? "",
+        brandColors: raw.brandColors ?? { primary: "#3B82F6", secondary: "#06B6D4" },
+        programDescription: campaign.description ?? "",
+        programHashtags: campaign.defaultHashtags ?? "",
+        programDailyVideos:
+          typeof campaign.dailyVideos === "number" ? campaign.dailyVideos : 1,
+      };
+      setSettings(normalized);
+      setColors(normalized.brandColors);
+      if (normalized.brandLogo) {
+        setLogoPreview(`/api/brand/logo?v=${Date.now()}`);
+      } else {
+        setLogoPreview(null);
+      }
     } catch {
       toast.error("Failed to load brand settings");
     }
-  }, []);
-
-  const fetchPaymentMethods = useCallback(async () => {
-    try {
-      const res = await fetch("/api/brand/payment-methods");
-      if (!res.ok) throw new Error("Failed to fetch payment methods");
-      const data: PaymentMethod[] = await res.json();
-      setPaymentMethods(data);
-    } catch {
-      toast.error("Failed to load payment methods");
-    }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
-    Promise.all([fetchSettings(), fetchPaymentMethods()]).finally(() =>
-      setIsLoading(false)
-    );
-  }, [fetchSettings, fetchPaymentMethods]);
+    fetchSettings().finally(() => setIsLoading(false));
+  }, [fetchSettings]);
 
   // ── Profile Handlers ──────────────────────────────────────────────────
 
@@ -174,28 +127,140 @@ export default function BrandSettingsPage() {
     }
     setIsSavingProfile(true);
     try {
-      const res = await fetch("/api/brand/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          brandName: settings.brandName.trim(),
-          contactName: settings.contactName.trim(),
-          websiteUrl: settings.websiteUrl.trim(),
-          logoUrl: settings.logoUrl.trim(),
+      const payload: Record<string, string> = {
+        brandName: settings.brandName.trim(),
+      };
+      const contactName = settings.name.trim();
+      if (contactName) payload.name = contactName;
+      const website = settings.brandWebsite.trim();
+      if (website) payload.brandWebsite = website;
+
+      // Keep at most 5 tags, each with a leading "#", joined by spaces.
+      const cappedHashtags =
+        settings.programHashtags
+          .split(/\s+/)
+          .map((t) => t.trim())
+          .filter((t) => t.length > 0)
+          .slice(0, 5)
+          .map((t) => (t.startsWith("#") ? t : `#${t}`))
+          .join(" ") || null;
+
+      // Unify campaign name/color with brand identity so creators see consistent
+      // naming and colors (campaign.name = brandName, campaign.color = brandColors.primary).
+      const campaignPayload = {
+        name: settings.brandName.trim(),
+        color: settings.brandColors.primary,
+        description: settings.programDescription,
+        defaultHashtags: cappedHashtags,
+        dailyVideos: Math.max(
+          0,
+          Math.min(50, Math.floor(settings.programDailyVideos || 0)),
+        ),
+      };
+
+      const [settingsRes, campaignRes] = await Promise.all([
+        fetch("/api/brand/settings", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
         }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({ error: "Request failed" }));
-        throw new Error(data.error ?? "Failed to save");
+        fetch("/api/brand/campaign", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(campaignPayload),
+        }),
+      ]);
+
+      if (!settingsRes.ok) {
+        const data = await settingsRes
+          .json()
+          .catch(() => ({ error: "Request failed" }));
+        throw new Error(
+          typeof data.error === "string" ? data.error : "Failed to save",
+        );
       }
-      const updated: BrandSettings = await res.json();
-      setSettings(updated);
-      toast.success("Brand profile saved");
+      if (!campaignRes.ok) {
+        const data = await campaignRes
+          .json()
+          .catch(() => ({ error: "Request failed" }));
+        throw new Error(
+          typeof data.error === "string"
+            ? data.error
+            : "Failed to save program details",
+        );
+      }
+
+      const raw = (await settingsRes.json()) as Partial<BrandSettings>;
+      const campaign = (await campaignRes.json()) as BrandCampaignResponse;
+      setSettings((prev) => ({
+        ...prev,
+        brandName: raw.brandName ?? prev.brandName,
+        name: raw.name ?? prev.name,
+        brandWebsite: raw.brandWebsite ?? prev.brandWebsite,
+        brandLogo: raw.brandLogo ?? prev.brandLogo,
+        brandColors: raw.brandColors ?? prev.brandColors,
+        programDescription: campaign.description ?? prev.programDescription,
+        programHashtags: campaign.defaultHashtags ?? "",
+        programDailyVideos:
+          typeof campaign.dailyVideos === "number"
+            ? campaign.dailyVideos
+            : prev.programDailyVideos,
+      }));
+      toast.success("Program details saved");
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Failed to save profile";
       toast.error(message);
     } finally {
       setIsSavingProfile(false);
+    }
+  };
+
+  // ── Logo Upload Handlers ──────────────────────────────────────────────
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsUploadingLogo(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/brand/logo", {
+        method: "POST",
+        body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(
+          typeof err.error === "string" ? err.error : "Upload failed",
+        );
+      }
+      const { imageUrl } = (await res.json()) as { imageUrl: string };
+      setLogoPreview(imageUrl);
+      // Mark settings.brandLogo as present (actual storage path is managed server-side)
+      setSettings((prev) => ({ ...prev, brandLogo: imageUrl }));
+      // Notify sidebar + other listeners so they re-fetch the logo
+      window.dispatchEvent(new CustomEvent("brand-logo-updated"));
+      toast.success("Logo uploaded");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Upload failed";
+      toast.error(message);
+    } finally {
+      setIsUploadingLogo(false);
+      e.target.value = ""; // allow re-selecting the same file
+    }
+  };
+
+  const handleLogoDelete = async () => {
+    try {
+      const res = await fetch("/api/brand/logo", { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to remove logo");
+      setLogoPreview(null);
+      setSettings((prev) => ({ ...prev, brandLogo: "" }));
+      window.dispatchEvent(new CustomEvent("brand-logo-updated"));
+      toast.success("Logo removed");
+    } catch {
+      toast.error("Could not remove logo");
     }
   };
 
@@ -213,96 +278,18 @@ export default function BrandSettingsPage() {
         const data = await res.json().catch(() => ({ error: "Request failed" }));
         throw new Error(data.error ?? "Failed to save");
       }
-      const updated: BrandSettings = await res.json();
-      setSettings(updated);
-      setColors(updated.brandColors);
+      const raw = (await res.json()) as Partial<BrandSettings>;
+      const nextColors = raw.brandColors ?? colors;
+      setSettings((prev) => ({ ...prev, brandColors: nextColors }));
+      setColors(nextColors);
+      // Notify theme injector to re-fetch colors immediately
+      window.dispatchEvent(new CustomEvent("brand-colors-updated"));
       toast.success("Brand colors saved");
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Failed to save colors";
       toast.error(message);
     } finally {
       setIsSavingColors(false);
-    }
-  };
-
-  // ── Payment Handlers ──────────────────────────────────────────────────
-
-  const handlePaymentTypeChange = (type: PaymentMethodType) => {
-    setPaymentForm({ ...paymentForm, type, config: buildConfigForType(type) });
-  };
-
-  const handlePaymentConfigChange = (key: string, value: string) => {
-    setPaymentForm({
-      ...paymentForm,
-      config: { ...paymentForm.config, [key]: value },
-    });
-  };
-
-  const handleAddPaymentMethod = async () => {
-    const fields = PAYMENT_CONFIG_FIELDS[paymentForm.type];
-    const missingField = fields.find((f) => !paymentForm.config[f.key]?.trim());
-    if (missingField) {
-      toast.error(`${missingField.label} is required`);
-      return;
-    }
-
-    setIsAddingPayment(true);
-    try {
-      const res = await fetch("/api/brand/payment-methods", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(paymentForm),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({ error: "Request failed" }));
-        throw new Error(data.error ?? "Failed to add payment method");
-      }
-      const created: PaymentMethod = await res.json();
-      // If the new method is default, un-default others locally
-      if (created.isDefault) {
-        setPaymentMethods((prev) =>
-          prev.map((m) => ({ ...m, isDefault: false })).concat(created)
-        );
-      } else {
-        setPaymentMethods((prev) => [...prev, created]);
-      }
-      setPaymentForm(buildEmptyPaymentForm());
-      setShowAddPayment(false);
-      toast.success("Payment method added");
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to add payment method";
-      toast.error(message);
-    } finally {
-      setIsAddingPayment(false);
-    }
-  };
-
-  const handleSetDefault = async (id: string) => {
-    try {
-      const res = await fetch(`/api/brand/payment-methods/${id}/default`, {
-        method: "PATCH",
-      });
-      if (!res.ok) throw new Error("Failed to set default");
-      setPaymentMethods((prev) =>
-        prev.map((m) => ({ ...m, isDefault: m.id === id }))
-      );
-      toast.success("Default payment method updated");
-    } catch {
-      toast.error("Failed to set default payment method");
-    }
-  };
-
-  const handleRemovePaymentMethod = async (id: string) => {
-    if (!confirm("Remove this payment method?")) return;
-    try {
-      const res = await fetch(`/api/brand/payment-methods/${id}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) throw new Error("Failed to remove");
-      setPaymentMethods((prev) => prev.filter((m) => m.id !== id));
-      toast.success("Payment method removed");
-    } catch {
-      toast.error("Failed to remove payment method");
     }
   };
 
@@ -344,24 +331,22 @@ export default function BrandSettingsPage() {
   // ── Render ────────────────────────────────────────────────────────────
 
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-3xl">
+    <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-3xl font-bold text-black dark:text-white">
-          Brand Settings
+        <h1 className="text-2xl font-bold tracking-tight text-themed">
+          Brand <span className="font-display italic text-blue-600 dark:text-blue-400">settings</span>
         </h1>
-        <p className="mt-2 text-themed-muted">
-          Manage your brand profile, colors, and payment methods.
+        <p className="mt-1 text-sm text-themed-muted">
+          Manage your brand profile and colors.
         </p>
       </div>
 
-      {/* ── Brand Profile ──────────────────────────────────────────── */}
+      {/* ── Program Details ────────────────────────────────────────── */}
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-blue-500/10 border border-themed text-blue-500 dark:text-blue-400">
-            <Building2 className="h-5 w-5" />
-          </div>
-          <h2 className="text-lg font-semibold text-themed">Brand Profile</h2>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <Building2 className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+          <h2 className="text-base font-semibold text-themed">Program Details</h2>
         </div>
 
         <div className="space-y-4">
@@ -387,9 +372,9 @@ export default function BrandSettingsPage() {
             </label>
             <Input
               icon={User}
-              value={settings.contactName}
+              value={settings.name}
               onChange={(e) =>
-                setSettings({ ...settings, contactName: e.target.value })
+                setSettings({ ...settings, name: e.target.value })
               }
               placeholder="Jane Doe"
             />
@@ -402,47 +387,134 @@ export default function BrandSettingsPage() {
             </label>
             <Input
               icon={Globe}
-              value={settings.websiteUrl}
+              value={settings.brandWebsite}
               onChange={(e) =>
-                setSettings({ ...settings, websiteUrl: e.target.value })
+                setSettings({ ...settings, brandWebsite: e.target.value })
               }
               placeholder="https://example.com"
             />
           </div>
 
-          {/* Logo URL + Preview */}
+          {/* Logo Upload */}
+          <div>
+            <label className="block text-sm text-themed-muted mb-1.5">
+              Brand Logo
+            </label>
+            <div className="flex items-center gap-4">
+              {/* Current logo preview (clickable to upload) */}
+              <label className="relative cursor-pointer group">
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleLogoUpload}
+                  disabled={isUploadingLogo}
+                  className="hidden"
+                />
+                <div className="h-20 w-20 rounded-xl overflow-hidden surface-card border border-themed flex items-center justify-center">
+                  {logoPreview ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={logoPreview}
+                      alt="Brand logo"
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <ImageIcon className="h-8 w-8 text-themed-dim" />
+                  )}
+                </div>
+                <div className="absolute inset-0 rounded-xl bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                  <Upload className="h-5 w-5 text-white" />
+                </div>
+              </label>
+              <div className="flex-1">
+                <p className="text-sm text-themed-muted">
+                  JPEG, PNG, or WebP. Transparent PNG recommended.
+                </p>
+                <p className="text-xs text-themed-dim mt-1">
+                  Works with any shape — icon marks, wordmarks, or combination
+                  logos. The sidebar scales your logo to fit 32px height with
+                  unlimited width, so horizontal wordmarks display correctly.
+                </p>
+                <p className="text-xs text-themed-dim mt-1">
+                  Recommended: at least 256px on the longest side. Max 10 MB.
+                </p>
+                {settings.brandLogo && (
+                  <button
+                    type="button"
+                    onClick={handleLogoDelete}
+                    className="mt-2 text-xs text-red-500 hover:text-red-400"
+                  >
+                    Remove logo
+                  </button>
+                )}
+              </div>
+              {isUploadingLogo && <Spinner size="sm" />}
+            </div>
+          </div>
+
+          {/* Description */}
           <div>
             <label className="text-sm text-themed-muted mb-1.5 block">
-              Logo URL
+              Description
             </label>
-            <div className="flex gap-4 items-start">
-              <div className="flex-1">
-                <Input
-                  icon={Image}
-                  value={settings.logoUrl}
-                  onChange={(e) =>
-                    setSettings({ ...settings, logoUrl: e.target.value })
-                  }
-                  placeholder="https://example.com/logo.png"
-                />
-              </div>
-              {settings.logoUrl && (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.8 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  className="shrink-0 h-12 w-12 rounded-xl border border-themed overflow-hidden bg-white/5"
+            <textarea
+              rows={3}
+              value={settings.programDescription}
+              onChange={(e) =>
+                setSettings({ ...settings, programDescription: e.target.value })
+              }
+              className="glass-input w-full resize-none rounded-xl px-4 py-3 text-sm"
+              placeholder="Describe your program, goals, creator expectations..."
+            />
+          </div>
+
+          {/* Default Hashtags */}
+          <div>
+            <label className="text-sm text-themed-muted mb-1.5 block">
+              Default Hashtags
+            </label>
+            <Input
+              icon={Hash}
+              value={settings.programHashtags}
+              onChange={(e) =>
+                setSettings({ ...settings, programHashtags: e.target.value })
+              }
+              placeholder="#brand #ugc #fyp"
+            />
+            {(() => {
+              const tagCount = settings.programHashtags
+                .split(/\s+/)
+                .filter((t) => t.trim().length > 0).length;
+              const overLimit = tagCount > 5;
+              return (
+                <p
+                  className={`mt-1 text-xs ${
+                    overLimit ? "text-red-500" : "text-themed-dim"
+                  }`}
                 >
-                  <img
-                    src={settings.logoUrl}
-                    alt="Logo preview"
-                    className="h-full w-full object-contain"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).style.display = "none";
-                    }}
-                  />
-                </motion.div>
-              )}
-            </div>
+                  {tagCount}/5 hashtags · used on every creator post in this program
+                </p>
+              );
+            })()}
+          </div>
+
+          {/* Daily Video Target */}
+          <div>
+            <label className="text-sm text-themed-muted mb-1.5 block">
+              Daily Video Target
+            </label>
+            <Input
+              type="number"
+              min={0}
+              max={50}
+              value={settings.programDailyVideos}
+              onChange={(e) =>
+                setSettings({
+                  ...settings,
+                  programDailyVideos: parseInt(e.target.value, 10) || 0,
+                })
+              }
+            />
           </div>
 
           <div className="pt-2">
@@ -454,7 +526,7 @@ export default function BrandSettingsPage() {
               disabled={!settings.brandName.trim()}
             >
               <Save className="h-4 w-4 mr-1.5" />
-              Save Profile
+              Save Program Details
             </Button>
           </div>
         </div>
@@ -462,11 +534,9 @@ export default function BrandSettingsPage() {
 
       {/* ── Brand Colors ───────────────────────────────────────────── */}
       <GlassCard>
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-cyan-500/10 border border-themed text-cyan-500 dark:text-cyan-400">
-            <Palette className="h-5 w-5" />
-          </div>
-          <h2 className="text-lg font-semibold text-themed">Brand Colors</h2>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <Palette className="h-5 w-5 text-cyan-500 dark:text-cyan-400" />
+          <h2 className="text-base font-semibold text-themed">Brand Colors</h2>
         </div>
 
         <div className="space-y-5">
@@ -531,7 +601,7 @@ export default function BrandSettingsPage() {
             <label className="text-sm text-themed-muted mb-2 block">
               Preview
             </label>
-            <div className="flex items-center gap-4 p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-themed">
+            <div className="flex items-center gap-4 p-4 rounded-lg surface-card">
               <div
                 className="h-10 w-10 rounded-lg shadow-md border border-white/20"
                 style={{ backgroundColor: colors.primary }}
@@ -563,198 +633,11 @@ export default function BrandSettingsPage() {
         </div>
       </GlassCard>
 
-      {/* ── Payment Methods ────────────────────────────────────────── */}
-      <GlassCard>
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-themed text-emerald-500 dark:text-emerald-400">
-            <CreditCard className="h-5 w-5" />
-          </div>
-          <h2 className="text-lg font-semibold text-themed">Payment Methods</h2>
-        </div>
-
-        {/* Existing Methods */}
-        {paymentMethods.length === 0 ? (
-          <p className="text-sm text-themed-dim mb-4">
-            No payment methods configured yet.
-          </p>
-        ) : (
-          <div className="space-y-3 mb-4">
-            {paymentMethods.map((method) => (
-              <motion.div
-                key={method.id}
-                layout
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="flex items-center justify-between p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-themed"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-500 dark:text-emerald-400">
-                    <CreditCard className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-themed">
-                        {PAYMENT_TYPE_LABELS[method.type]}
-                      </span>
-                      {method.isDefault && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500 dark:text-blue-400 border border-blue-500/20">
-                          <Star className="h-2.5 w-2.5" />
-                          Default
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-themed-dim mt-0.5">
-                      {Object.values(method.config)
-                        .filter(Boolean)
-                        .map((v) =>
-                          v.length > 20 ? `${v.slice(0, 8)}...${v.slice(-4)}` : v
-                        )
-                        .join(" / ")}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  {!method.isDefault && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 px-3 text-xs"
-                      onClick={() => handleSetDefault(method.id)}
-                    >
-                      <Check className="h-3 w-3 mr-1" />
-                      Set Default
-                    </Button>
-                  )}
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    className="h-8 px-3 text-xs"
-                    onClick={() => handleRemovePaymentMethod(method.id)}
-                  >
-                    <X className="h-3 w-3 mr-1" />
-                    Remove
-                  </Button>
-                </div>
-              </motion.div>
-            ))}
-          </div>
-        )}
-
-        {/* Add Payment Method Toggle */}
-        <button
-          onClick={() => setShowAddPayment(!showAddPayment)}
-          className="flex items-center gap-2 text-sm font-medium text-blue-500 dark:text-blue-400 hover:text-blue-600 dark:hover:text-blue-300 transition-colors"
-        >
-          {showAddPayment ? (
-            <ChevronUp className="h-4 w-4" />
-          ) : (
-            <Plus className="h-4 w-4" />
-          )}
-          {showAddPayment ? "Cancel" : "Add Payment Method"}
-        </button>
-
-        {/* Add Payment Method Form */}
-        <AnimatePresence>
-          {showAddPayment && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.2 }}
-              className="overflow-hidden"
-            >
-              <div className="mt-4 p-4 rounded-xl bg-black/5 dark:bg-white/5 border border-themed space-y-4">
-                {/* Type Selector */}
-                <div>
-                  <label className="text-sm text-themed-muted mb-1.5 block">
-                    Payment Type
-                  </label>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {(
-                      Object.keys(PAYMENT_TYPE_LABELS) as PaymentMethodType[]
-                    ).map((type) => (
-                      <button
-                        key={type}
-                        onClick={() => handlePaymentTypeChange(type)}
-                        className={`px-3 py-2.5 text-sm font-medium rounded-xl border transition-all ${
-                          paymentForm.type === type
-                            ? "bg-blue-500/10 border-blue-500/40 text-blue-500 dark:text-blue-400"
-                            : "border-themed text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
-                        }`}
-                      >
-                        {PAYMENT_TYPE_LABELS[type]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Dynamic Config Fields */}
-                {PAYMENT_CONFIG_FIELDS[paymentForm.type].map((field) => (
-                  <div key={field.key}>
-                    <label className="text-sm text-themed-muted mb-1.5 block">
-                      {field.label}
-                    </label>
-                    <Input
-                      type={field.type ?? "text"}
-                      value={paymentForm.config[field.key] ?? ""}
-                      onChange={(e) =>
-                        handlePaymentConfigChange(field.key, e.target.value)
-                      }
-                      placeholder={field.placeholder}
-                    />
-                  </div>
-                ))}
-
-                {/* Set as Default */}
-                <label className="flex items-center gap-3 cursor-pointer select-none">
-                  <div className="relative">
-                    <input
-                      type="checkbox"
-                      checked={paymentForm.isDefault}
-                      onChange={(e) =>
-                        setPaymentForm({
-                          ...paymentForm,
-                          isDefault: e.target.checked,
-                        })
-                      }
-                      className="sr-only peer"
-                    />
-                    <div className="h-5 w-5 rounded-md border border-themed bg-black/5 dark:bg-white/5 peer-checked:bg-blue-500 peer-checked:border-blue-500 transition-colors flex items-center justify-center">
-                      {paymentForm.isDefault && (
-                        <Check className="h-3 w-3 text-white" />
-                      )}
-                    </div>
-                  </div>
-                  <span className="text-sm text-themed-muted">
-                    Set as default payment method
-                  </span>
-                </label>
-
-                {/* Submit */}
-                <div className="pt-1">
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={handleAddPaymentMethod}
-                    isLoading={isAddingPayment}
-                  >
-                    <Plus className="h-4 w-4 mr-1.5" />
-                    Add Payment Method
-                  </Button>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </GlassCard>
-
       {/* ── Danger Zone ────────────────────────────────────────────── */}
       <GlassCard className="border-red-500/20">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 dark:text-red-400">
-            <Shield className="h-5 w-5" />
-          </div>
-          <h2 className="text-lg font-semibold text-red-500 dark:text-red-300/90">
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <Shield className="h-5 w-5 text-red-500 dark:text-red-400" />
+          <h2 className="text-base font-semibold text-red-500 dark:text-red-300/90">
             Danger Zone
           </h2>
         </div>

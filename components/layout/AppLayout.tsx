@@ -21,11 +21,12 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
 
-  const isAuthPage = pathname === "/login" || pathname === "/register" || pathname === "/forgot-password";
+  const isAuthPage = pathname.startsWith("/login") || pathname.startsWith("/register") || pathname === "/forgot-password";
   const isPreviewPage = pathname.startsWith("/preview");
   const isLegalPage = pathname === "/privacy" || pathname === "/terms";
-  const isPublicPage = pathname === "/" || pathname === "/admin" || isAuthPage || isPreviewPage || isLegalPage;
-  const isOnboarding = pathname === "/onboarding";
+  const isInvitePage = pathname.startsWith("/invites");
+  const isPublicPage = pathname === "/" || pathname === "/admin" || isAuthPage || isPreviewPage || isLegalPage || isInvitePage;
+  const isOnboarding = pathname === "/onboarding" || pathname === "/onboarding/brand";
 
   useEffect(() => {
     if (status === "unauthenticated" && !isPublicPage) {
@@ -39,8 +40,9 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
         .then((r) => r.ok ? r.json() : null)
         .then((profile) => {
           if (!profile || profile.onboardingCompleted) return;
-          // User has NOT completed onboarding — redirect to demo tutorial
-          router.push("/onboarding");
+          // User has NOT completed onboarding — brands get the brand tour, creators get the creator tour
+          const onboardingPath = profile.role === "BRAND" ? "/onboarding/brand" : "/onboarding";
+          router.push(onboardingPath);
         })
         .catch(() => {});
     }
