@@ -1,13 +1,16 @@
 /**
- * GET /api/brand/creators/[id]
- * Returns detailed performance metrics for a single creator in the brand's
- * UGC program, shaped for the creator-detail charts page.
+ * GET    /api/brand/creators/[id] — per-creator metrics for the brand UI
+ * DELETE /api/brand/creators/[id] — remove a creator from the brand program
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { resolveDisplayImage } from "@/lib/resolve-image";
+import {
+  clearBrandInspirationForCreator,
+  removeCreatorFromBrandInspiration,
+} from "@/lib/brand-inspiration";
 
 interface ViewsOverTimeEntry {
   date: string; // YYYY-MM-DD
@@ -288,4 +291,76 @@ export async function GET(
     postFrequency,
     topVideos,
   });
+}
+
+/**
+ * DELETE /api/brand/creators/[id]
+ * Brand removes a creator from its UGC program:
+ *  - Deletes the BrandMembership row
+ *  - Strips this creator's accounts from siblings' inspiration
+ *  - Strips siblings' accounts from this creator's inspiration
+ *  - Cleans up CreatorPayoutInfo for this brand-creator pair
+ *
+ * Inspiration + payout cleanup are best-effort — membership deletion is the
+ * authoritative change and never blocks on secondary cleanup failures.
+ */
+export async function DELETE(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: { role: true },
+  });
+  if (!user || user.role !== "BRAND") {
+    return NextResponse.json(
+      { error: "Access denied. Brand account required." },
+      { status: 403 },
+    );
+  }
+
+  const { id: creatorId } = await params;
+  const brandId = userId!;
+
+  const membership = await prisma.brandMembership.findUnique({
+    where: { brandId_creatorId: { brandId, creatorId } },
+  });
+  if (!membership) {
+    return NextResponse.json({ error: "Not a member" }, { status: 404 });
+  }
+
+  // Remove membership — this is the authoritative change.
+  await prisma.brandMembership.delete({
+    where: { brandId_creatorId: { brandId, creatorId } },
+  });
+
+  // Also unlink the creator's brand-linked campaigns from this brand so they
+  // no longer appear in brand dashboards / leaderboards.
+  await prisma.campaign.updateMany({
+    where: { brandId, userId: creatorId },
+    data: { brandId: null },
+  });
+
+  // Secondary cleanup — fire-and-forget, never block the response.
+  (async () => {
+    try {
+      await Promise.all([
+        removeCreatorFromBrandInspiration(brandId, creatorId),
+        clearBrandInspirationForCreator(brandId, creatorId),
+        prisma.creatorPayoutInfo.deleteMany({
+          where: { brandId, creatorId },
+        }),
+      ]);
+    } catch (err) {
+      console.error(
+        "[brand/creators/delete] Secondary cleanup failed:",
+        err,
+      );
+    }
+  })();
+
+  return NextResponse.json({ success: true });
 }

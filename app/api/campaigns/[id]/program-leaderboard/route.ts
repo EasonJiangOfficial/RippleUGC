@@ -276,7 +276,7 @@ export async function GET(
       };
     })
     .sort((a, b) => b.views - a.views)
-    .slice(0, 50);
+    .slice(0, 25);
 
   const [resolvedVideoImages, resolvedThumbnails] = await Promise.all([
     Promise.all(rawVideos.map((v) => resolveDisplayImage(v.creatorImageRaw))),

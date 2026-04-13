@@ -10,7 +10,12 @@ PerformanceGraph → app/posts/create/page.tsx
 VideoUploadSection → app/posts/create/page.tsx
 InspirationSection → app/campaigns/[id]/page.tsx, PlannerSlideout (internal)
 InspirationCard → InspirationSection (internal)
-MessagingIntegrations → app/campaigns/[id]/page.tsx
+MessagingIntegrations → app/campaigns/[id]/page.tsx, app/brand/approval/page.tsx
+  - `brandId`/`viewerIsBrand` props drive read-only vs. full editor. Creators
+    viewing a brand campaign see the brand's channel as read-only. Brand
+    owners on /brand/approval get the full editor targeting the brand's
+    master campaign (which every creator copy routes to via
+    lib/messaging/resolveMessagingSourceCampaignId).
 BatchLinkCookiesModal → app/accounts/page.tsx
 Confetti → app/dashboard/page.tsx
 VideoLinks → app/campaigns/[id]/page.tsx, app/finances/page.tsx, PostCard (internal)

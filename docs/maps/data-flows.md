@@ -33,6 +33,17 @@ UserAvatar → settings page → /api/user/avatar → S3
 /api/help/feedback → HelpWidget feedback form → Feedback table
 /api/transcribe → campaign inspiration (Groq Whisper)
 /api/finances → finances
+/api/campaigns/[id]/messaging → MessagingIntegrations (GET resolves to brand master for brand campaigns; creator PATCH/DELETE on brand campaign → 403)
+/api/brand/messaging → MessagingIntegrations on /brand/approval (OWNER GET/PATCH, MANAGER GET only, DELETE /[platform] OWNER)
+
+## Auto Feedback routing
+
+ScheduledPost notification (Discord/Slack) → lib/messaging/notifyNewPost →
+  lib/messaging/resolveMessagingSourceCampaignId → prisma.campaignMessaging
+  (brand campaigns: BRAND's master-campaign rows; personal campaigns: the
+  creator's own rows). The creator copy of a brand campaign never holds
+  messaging — every creator on a brand program routes to the same brand
+  channel.
 
 ## Scraping Data Flow
 

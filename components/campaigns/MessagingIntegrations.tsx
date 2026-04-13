@@ -39,7 +39,27 @@ interface Channel {
   name: string;
 }
 
-export function MessagingIntegrations({ campaignId, campaignName }: { campaignId: string; campaignName: string }) {
+interface MessagingIntegrationsProps {
+  campaignId: string;
+  campaignName: string;
+  /** When set, this campaign is owned by a brand. */
+  brandId?: string | null;
+  /** Brand name used in read-only copy ("Acme routes feedback…"). */
+  brandName?: string | null;
+  /** Is the current viewer the brand (owner/team)? If yes, show full editor;
+   *  if no (creator viewing a brand campaign), show read-only. */
+  viewerIsBrand?: boolean;
+}
+
+export function MessagingIntegrations({
+  campaignId,
+  campaignName,
+  brandId = null,
+  brandName = null,
+  viewerIsBrand = false,
+}: MessagingIntegrationsProps) {
+  const isBrandCampaign = !!brandId;
+  const readOnly = isBrandCampaign && !viewerIsBrand;
   const [integrations, setIntegrations] = useState<Integration[]>([]);
   const [loading, setLoading] = useState(true);
   const [channels, setChannels] = useState<Record<string, Channel[]>>({});
@@ -194,6 +214,89 @@ export function MessagingIntegrations({ campaignId, campaignName }: { campaignId
 
   const discordConnected = integrations.some((i) => i.platform === "DISCORD");
   const slackConnected = integrations.some((i) => i.platform === "SLACK");
+
+  // Suppress lint warnings when the vars are only used in editor branch.
+  void discordConnected;
+  void slackConnected;
+
+  // ─── Read-only view for creators on a brand campaign ──────────────────────
+  if (readOnly) {
+    const discord = integrations.find((i) => i.platform === "DISCORD");
+    const slack = integrations.find((i) => i.platform === "SLACK");
+    const hasAny = !!discord || !!slack;
+    const brandLabel = brandName ?? "This brand";
+
+    return (
+      <GlassCard className="p-5">
+        <div className="flex items-center gap-3 mb-3">
+          <div className="p-2 rounded-xl border border-black/10 dark:border-white/10">
+            <MessageSquare className="w-5 h-5 text-black dark:text-white" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="font-semibold text-black dark:text-white">Auto Feedback</h3>
+            <p className="text-xs text-black/50 dark:text-white/50">
+              Controlled by the brand
+            </p>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="py-6 text-center">
+            <Loader2 className="w-5 h-5 animate-spin mx-auto text-black/30 dark:text-white/30" />
+          </div>
+        ) : hasAny ? (
+          <div className="space-y-2">
+            {discord && (
+              <div className="rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] p-3 flex items-center gap-3">
+                <span className="text-sm font-medium text-black dark:text-white">
+                  Discord
+                </span>
+                <span className="text-xs text-black/50 dark:text-white/50">
+                  {discord.guildName ?? "Connected"}
+                </span>
+                {discord.channelName && (
+                  <span className="flex items-center gap-0.5 text-xs text-black/60 dark:text-white/60 bg-black/5 dark:bg-white/10 px-2 py-0.5 rounded-md">
+                    <Hash className="w-3 h-3" />
+                    {discord.channelName}
+                  </span>
+                )}
+              </div>
+            )}
+            {slack && (
+              <div className="rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02] p-3 flex items-center gap-3">
+                <span className="text-sm font-medium text-black dark:text-white">
+                  Slack
+                </span>
+                <span className="text-xs text-black/50 dark:text-white/50">
+                  {slack.slackTeamName ?? "Connected"}
+                </span>
+                {slack.slackChannelName && (
+                  <span className="flex items-center gap-0.5 text-xs text-black/60 dark:text-white/60 bg-black/5 dark:bg-white/10 px-2 py-0.5 rounded-md">
+                    <Hash className="w-3 h-3" />
+                    {slack.slackChannelName}
+                  </span>
+                )}
+              </div>
+            )}
+            <p className="text-xs text-black/50 dark:text-white/50 mt-2">
+              {brandLabel} routes feedback to their own workspace for this
+              program. {campaignName} posts you submit will be sent there for
+              approval.
+            </p>
+          </div>
+        ) : (
+          <div className="py-5 text-center border border-dashed border-black/15 dark:border-white/15 rounded-xl">
+            <p className="text-sm text-black/50 dark:text-white/50">
+              Feedback posts on-site
+            </p>
+            <p className="text-xs text-black/40 dark:text-white/40 mt-1">
+              {brandLabel} hasn't connected Discord or Slack for this program yet.
+            </p>
+          </div>
+        )}
+      </GlassCard>
+    );
+  }
 
   return (
     <GlassCard className="p-5">

@@ -128,15 +128,29 @@ export async function POST(
     update: {},
   });
 
-  // Mark invite accepted
-  await prisma.brandInvite.update({
-    where: { id: invite.id },
+  // Atomic claim: only flip PENDING → ACCEPTED. Concurrent accept attempts
+  // (rare double-click + retry race) all see PENDING in their findUnique
+  // above, so without this guard each would re-mark + re-notify. updateMany
+  // returns count=1 for the winner and count=0 for losers.
+  const claim = await prisma.brandInvite.updateMany({
+    where: { id: invite.id, status: "PENDING" },
     data: {
       status: "ACCEPTED",
       acceptedAt: new Date(),
       acceptedBy: creatorId,
     },
   });
+
+  if (claim.count === 0) {
+    // Another concurrent request already accepted this invite. The
+    // BrandMembership upsert above is idempotent so the user is correctly
+    // a member; they just don't get a duplicate brand-side notification.
+    return NextResponse.json({
+      success: true,
+      redirectTo: `/campaigns/${creatorCampaignId}`,
+      campaign: { id: creatorCampaignId },
+    });
+  }
 
   // Notify the brand owner
   const creator = await prisma.user.findUnique({

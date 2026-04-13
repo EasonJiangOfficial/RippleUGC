@@ -141,13 +141,23 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Brand campaigns: pay values are owned by the brand. Creators can't edit them.
+  // Brand campaigns: ALL fields below are owned by the brand and propagated
+  // from /api/brand/campaign. Creators editing them would either be a no-op
+  // (clobbered on next brand PATCH) or a real ownership conflict, so we
+  // strip them here. Creators retain control of: name (their local label).
+  // Keep this list in sync with BRAND_CONTROLLED_KEYS in /api/brand/campaign/route.ts
   const updateData: typeof parsed.data = { ...parsed.data };
   if (campaign.brandId) {
     delete updateData.paymentPerVideo;
     delete updateData.basePayMinViews;
     delete updateData.viewBonuses;
     delete (updateData as { viewBonusMode?: unknown }).viewBonusMode;
+    delete updateData.description;
+    delete updateData.defaultHashtags;
+    delete updateData.dailyVideos;
+    delete updateData.color;
+    // requireApproval, approvalMode, payCycleFrequency aren't in patchSchema today
+    // but if they're added, they belong in this strip list too.
   }
 
   try {

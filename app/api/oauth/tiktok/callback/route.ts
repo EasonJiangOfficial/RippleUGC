@@ -14,6 +14,7 @@ import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 
 const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
@@ -137,6 +138,24 @@ export async function GET(req: NextRequest) {
         })
         .catch((err) =>
           console.error("[tiktok/callback] Initial sync or match trigger failed:", err)
+        );
+
+      // Propagate the newly-connected account to every brand this creator
+      // belongs to (fire-and-forget; never block OAuth success).
+      prisma.brandMembership
+        .findMany({
+          where: { creatorId: userId! },
+          select: { brandId: true },
+        })
+        .then((memberships) =>
+          Promise.all(
+            memberships.map((m) =>
+              syncBrandInspirationForCreator(m.brandId, userId!),
+            ),
+          ),
+        )
+        .catch((err) =>
+          console.error("[tiktok/callback] Brand inspiration sync failed:", err),
         );
     }
 

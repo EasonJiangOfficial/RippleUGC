@@ -10,7 +10,7 @@ import { postQueue, warmupQueue } from "@/lib/queue";
 import type { PublishJobData, WarmupJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
 import { getSiteSettings } from "@/lib/site-settings";
-import { notifyNewPost } from "@/lib/messaging";
+import { notifyNewPost, resolveMessagingSourceCampaignId } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
 import { createNotification } from "@/lib/notification-service";
@@ -100,12 +100,19 @@ export async function POST(req: NextRequest) {
   if (campaignId) {
     const campaign = await prisma.campaign.findFirst({
       where: { id: campaignId, userId: userId! },
-      include: { messagingIntegrations: true },
     });
     if (!campaign) {
       return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
     }
-    hasMessagingConnected = campaign.messagingIntegrations.length > 0;
+    // Resolve the source-of-truth messaging campaign — brand's master for
+    // brand campaigns, this campaign for personal ones — and check if any
+    // integrations are connected there.
+    const sourceId =
+      (await resolveMessagingSourceCampaignId(campaign.id)) ?? campaign.id;
+    const integrationCount = await prisma.campaignMessaging.count({
+      where: { campaignId: sourceId },
+    });
+    hasMessagingConnected = integrationCount > 0;
     brandRequiresApproval = campaign.requireApproval === true && campaign.brandId !== null;
     campaignBrandId = campaign.brandId;
     campaignName = campaign.name;

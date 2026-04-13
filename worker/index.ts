@@ -30,6 +30,7 @@ import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
 import { runInstagramEngagement } from "@/lib/engagement/instagram-bot";
 import { runTikTokEngagement } from "@/lib/engagement/tiktok-bot";
+import { reconcileAllBrandInspirations } from "@/lib/brand-inspiration";
 import cron from "node-cron";
 import { writeHeartbeat, writeWorkerStarted } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
@@ -535,6 +536,32 @@ cron.schedule("0 2 * * *", async () => {
   } catch (e) {
     console.error("[cron] Token refresh error:", e);
     await heartbeat("token-refresh", "error", e instanceof Error ? e.message : "Unknown error", Date.now() - start);
+  }
+});
+
+// ─── Brand inspiration reconciler — runs daily at 04:00 ─────────────────
+// Catches drift from missed lifecycle events (disconnects, brand-member
+// removals, mid-flight OAuth failures) and restores consistency.
+
+cron.schedule("0 4 * * *", async () => {
+  console.log("[cron] Reconciling brand inspiration sources...");
+  const start = Date.now();
+  try {
+    const result = await reconcileAllBrandInspirations();
+    await heartbeat(
+      "inspiration-reconciler",
+      "ok",
+      `Scanned ${result.brandsScanned} brands; +${result.sourcesAdded} -${result.sourcesRemoved}`,
+      Date.now() - start,
+    );
+  } catch (e) {
+    console.error("[cron] Inspiration reconciler error:", e);
+    await heartbeat(
+      "inspiration-reconciler",
+      "error",
+      e instanceof Error ? e.message : "unknown",
+      Date.now() - start,
+    );
   }
 });
 

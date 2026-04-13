@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
+import { removeCreatorFromBrandInspiration } from "@/lib/brand-inspiration";
 
 const patchSchema = z.object({
   campaignId: z.string().optional(),
@@ -112,6 +113,32 @@ export async function DELETE(
     },
     data: { status: "CANCELLED" },
   });
+
+  // Strip this account from inspiration sources of every brand the creator
+  // is a member of. Scoped to platform+username so other accounts under the
+  // same creator are preserved. Fire-and-forget: never block disconnect on
+  // inspiration cleanup failures.
+  (async () => {
+    try {
+      const memberships = await prisma.brandMembership.findMany({
+        where: { creatorId: userId! },
+        select: { brandId: true },
+      });
+      await Promise.all(
+        memberships.map((m) =>
+          removeCreatorFromBrandInspiration(m.brandId, userId!, {
+            platform: account.platform,
+            username: account.username,
+          }),
+        ),
+      );
+    } catch (err) {
+      console.error(
+        "[accounts/disconnect] Brand inspiration cleanup failed:",
+        err,
+      );
+    }
+  })();
 
   return NextResponse.json({ success: true });
 }

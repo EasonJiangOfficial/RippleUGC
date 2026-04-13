@@ -53,6 +53,9 @@ interface Campaign {
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
   messagingIntegrations?: MessagingIntegrationInfo[];
+  brandId?: string | null;
+  requireApproval?: boolean;
+  brand?: { id: string; brandName: string | null; name?: string | null } | null;
 }
 
 interface DriveWatchConfig {
@@ -618,6 +621,9 @@ export default function CreatePostPage() {
                 platform: m.platform,
                 approvalRequired: m.approvalRequired,
               })),
+              brandId: c.brandId ?? null,
+              brandName: c.brand?.brandName ?? c.brand?.name ?? null,
+              requireApproval: c.requireApproval ?? false,
             }))}
             prefillDate={slideoutDate}
             existingPostId={slideoutPostId}

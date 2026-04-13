@@ -9,6 +9,35 @@ import { publishPostEvent } from "@/lib/redis-pubsub";
 import * as discord from "./discord";
 import * as slack from "./slack";
 
+/**
+ * Resolve the ID of the campaign that holds messaging configuration for this
+ * post's campaign.
+ *
+ * For brand campaigns (`brandId != null`), the BRAND's master campaign
+ * (where `userId == brandId`) is the single source of truth — every creator
+ * copy routes feedback to the brand's channels. For personal (non-brand)
+ * campaigns, the creator's own campaign holds the config.
+ *
+ * If a brand campaign has no master row for any reason, we fall back to the
+ * campaign itself so that legacy/test setups still work.
+ */
+export async function resolveMessagingSourceCampaignId(
+  campaignId: string,
+): Promise<string | null> {
+  const campaign = await prisma.campaign.findUnique({
+    where: { id: campaignId },
+    select: { id: true, brandId: true },
+  });
+  if (!campaign) return null;
+  if (!campaign.brandId) return campaign.id;
+
+  const master = await prisma.campaign.findFirst({
+    where: { brandId: campaign.brandId, userId: campaign.brandId },
+    select: { id: true },
+  });
+  return master?.id ?? campaign.id;
+}
+
 interface PostForNotification {
   id: string;
   description: string;
@@ -37,8 +66,13 @@ export async function notifyNewPost(post: PostForNotification): Promise<NotifyRe
     return result;
   }
 
+  // For brand campaigns, the brand's master campaign holds the messaging
+  // config that every creator copy routes through.
+  const sourceCampaignId =
+    (await resolveMessagingSourceCampaignId(post.campaign.id)) ?? post.campaign.id;
+
   const integrations = await prisma.campaignMessaging.findMany({
-    where: { campaignId: post.campaign.id },
+    where: { campaignId: sourceCampaignId },
   });
 
   if (integrations.length === 0) {
@@ -289,15 +323,26 @@ async function updateAllApprovalMessages(
 
   const post = await prisma.scheduledPost.findUnique({
     where: { id: postId },
-    include: {
-      campaign: { include: { messagingIntegrations: true } },
-    },
+    select: { campaignId: true },
   });
+
+  // Resolve messaging config from the brand's master campaign if this is a
+  // brand campaign — same source of truth as notifyNewPost.
+  let integrations: Awaited<
+    ReturnType<typeof prisma.campaignMessaging.findMany>
+  > = [];
+  if (post?.campaignId) {
+    const sourceId =
+      (await resolveMessagingSourceCampaignId(post.campaignId)) ?? post.campaignId;
+    integrations = await prisma.campaignMessaging.findMany({
+      where: { campaignId: sourceId },
+    });
+  }
 
   for (const record of records) {
     try {
       if (record.platform === "DISCORD") {
-        const integration = post?.campaign?.messagingIntegrations.find(
+        const integration = integrations.find(
           (i) => i.platform === "DISCORD" && i.botAccessToken
         );
         if (integration?.botAccessToken) {
@@ -313,7 +358,7 @@ async function updateAllApprovalMessages(
       }
 
       if (record.platform === "SLACK") {
-        const integration = post?.campaign?.messagingIntegrations.find(
+        const integration = integrations.find(
           (i) => i.platform === "SLACK" && i.slackBotToken
         );
         if (integration?.slackBotToken) {

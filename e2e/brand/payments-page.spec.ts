@@ -68,4 +68,49 @@ test.describe("Brand payments page", () => {
       .or(page.getByText(/review/i));
     await expect(modalOpen.first()).toBeVisible({ timeout: 5_000 });
   });
+
+  test("shows Payment Integrations + Pay Cycle + Payment Structure cards", async ({
+    page,
+  }) => {
+    // Payment Integrations sits at the top of /brand/payments
+    await expect(
+      page.getByRole("heading", { name: "Payment Integrations" }),
+    ).toBeVisible({ timeout: 15_000 });
+
+    // Payment Settings block: Pay Cycle heading
+    await expect(
+      page.getByRole("heading", { name: "Pay Cycle", exact: true }),
+    ).toBeVisible({ timeout: 10_000 });
+
+    // Payment Structure heading
+    await expect(
+      page.getByRole("heading", { name: "Payment Structure" }),
+    ).toBeVisible();
+  });
+
+  test("switching between Pay Cycles and Payments tabs changes content", async ({
+    page,
+  }) => {
+    const payCyclesTab = page.getByRole("button", {
+      name: "Pay Cycles",
+      exact: true,
+    });
+    const paymentsTab = page.getByRole("button", {
+      name: "Payments",
+      exact: true,
+    });
+
+    await expect(payCyclesTab).toBeVisible({ timeout: 15_000 });
+
+    // Click the Payments tab
+    await paymentsTab.click();
+    await page.waitForLoadState("networkidle");
+
+    // Click the Pay Cycles tab — something should re-render. We assert the
+    // "New Pay Cycle" control reappears which is scoped to that tab.
+    await payCyclesTab.click();
+    await expect(
+      page.getByRole("button", { name: /New Pay Cycle/i }).first(),
+    ).toBeVisible({ timeout: 10_000 });
+  });
 });

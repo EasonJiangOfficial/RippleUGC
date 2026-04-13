@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { MessagingIntegrations } from "@/components/campaigns/MessagingIntegrations";
 import { useToast } from "@/lib/toast-context";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -60,6 +61,14 @@ export default function BrandApprovalPage() {
   const [approvalMode, setApprovalMode] = useState<string>("ON_SITE");
   const [savingSettings, setSavingSettings] = useState(false);
 
+  // Brand's master campaign — used to embed MessagingIntegrations below.
+  const [brandCampaign, setBrandCampaign] = useState<{
+    id: string;
+    name: string;
+    brandId: string;
+    brandName: string | null;
+  } | null>(null);
+
   useEffect(() => {
     fetch("/api/brand/campaign")
       .then((r) => (r.ok ? r.json() : null))
@@ -67,6 +76,14 @@ export default function BrandApprovalPage() {
         if (data) {
           setRequireApproval(!!data.requireApproval);
           setApprovalMode(data.approvalMode ?? "ON_SITE");
+          if (data.id && data.name && data.brandId) {
+            setBrandCampaign({
+              id: data.id,
+              name: data.name,
+              brandId: data.brandId,
+              brandName: data.brandName ?? data.name ?? null,
+            });
+          }
         }
       })
       .catch(() => {});
@@ -255,6 +272,18 @@ export default function BrandApprovalPage() {
           </div>
         </div>
       </GlassCard>
+
+      {/* Messaging integrations — brand controls the Discord/Slack channels
+          that every creator copy of this brand's campaigns routes to. */}
+      {brandCampaign && (
+        <MessagingIntegrations
+          campaignId={brandCampaign.id}
+          campaignName={brandCampaign.name}
+          brandId={brandCampaign.brandId}
+          brandName={brandCampaign.brandName}
+          viewerIsBrand={true}
+        />
+      )}
 
       {/* Filters */}
       {posts.length > 0 && (

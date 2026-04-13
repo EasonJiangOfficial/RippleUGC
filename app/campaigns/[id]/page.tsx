@@ -1287,7 +1287,13 @@ export default function CampaignDetailPage() {
           </div>
         )}
         <div className={!isPro ? "pointer-events-none grayscale opacity-60" : ""}>
-          <MessagingIntegrations campaignId={campaign.id} campaignName={campaign.name} />
+          <MessagingIntegrations
+            campaignId={campaign.id}
+            campaignName={campaign.name}
+            brandId={campaign.brandId}
+            brandName={campaign.brand?.brandName ?? campaign.brand?.name ?? null}
+            viewerIsBrand={false}
+          />
         </div>
       </div>
 

@@ -17,6 +17,7 @@ export type ServiceName =
   | "engagement-bot"
   | "google-drive-watcher"
   | "inspiration-scraper"
+  | "inspiration-reconciler"
   | "auto-refresh-views"
   | "token-refresh";
 
@@ -40,6 +41,7 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "engagement-bot":        6 * 60 * 60 * 1000,
   "google-drive-watcher":  10 * 60 * 1000,       // 10 min (polls every 2 min)
   "inspiration-scraper":   25 * 60 * 60 * 1000,  // 25 hours (runs daily)
+  "inspiration-reconciler": 25 * 60 * 60 * 1000, // 25 hours (runs daily)
   "auto-refresh-views":    25 * 60 * 60 * 1000,  // 25 hours (runs daily)
   "token-refresh":         25 * 60 * 60 * 1000,  // 25 hours (runs daily)
 };

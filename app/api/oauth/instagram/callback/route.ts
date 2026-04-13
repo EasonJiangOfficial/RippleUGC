@@ -15,6 +15,7 @@ import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 
 const IG_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
 const IG_GRAPH = "https://graph.instagram.com";
@@ -144,6 +145,24 @@ export async function GET(req: NextRequest) {
         })
         .catch((err) =>
           console.error("[instagram/callback] Initial sync or match trigger failed:", err)
+        );
+
+      // Propagate the newly-connected account to every brand this creator
+      // belongs to (fire-and-forget; never block OAuth success).
+      prisma.brandMembership
+        .findMany({
+          where: { creatorId: userId! },
+          select: { brandId: true },
+        })
+        .then((memberships) =>
+          Promise.all(
+            memberships.map((m) =>
+              syncBrandInspirationForCreator(m.brandId, userId!),
+            ),
+          ),
+        )
+        .catch((err) =>
+          console.error("[instagram/callback] Brand inspiration sync failed:", err),
         );
     }
 

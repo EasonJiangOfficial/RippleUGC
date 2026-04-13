@@ -58,6 +58,12 @@ interface CampaignOption {
   defaultHashtags?: string;
   connectedAccounts: CampaignAccountInfo[];
   messagingIntegrations?: MessagingIntegrationInfo[];
+  /** Set when this campaign belongs to a brand program. */
+  brandId?: string | null;
+  /** Human-friendly brand label used for badges like "Required by Acme". */
+  brandName?: string | null;
+  /** Brand-controlled. When `brandId` is set, the creator can't change it. */
+  requireApproval?: boolean;
 }
 
 interface PlannerSlideoutProps {
@@ -235,6 +241,20 @@ export function PlannerSlideout({
 
   const [feedbackEnabled, setFeedbackEnabled] = useState(true);
   const hasMessagingConnected = (campaignMessagingIntegrations?.length ?? 0) > 0;
+
+  // Brand-campaign lock: when the active campaign belongs to a brand program
+  // and the brand has `requireApproval` set, the creator CANNOT disable
+  // feedback. The toggle becomes a locked, always-on badge. When the brand
+  // disables it, the toggle is also locked off — creators can't flip it on
+  // for a brand campaign because the brand hasn't authorized routing.
+  const activeCampaignBrandId = activeCampaign?.brandId ?? null;
+  const brandRequireApproval = activeCampaign?.requireApproval === true;
+  const isBrandCampaign = !!activeCampaignBrandId;
+  const brandNameLabel = activeCampaign?.brandName ?? "the brand";
+  const feedbackLocked = isBrandCampaign;
+  const effectiveFeedbackEnabled = isBrandCampaign
+    ? brandRequireApproval
+    : feedbackEnabled;
 
   // ─── Record Warmup state ───────────────────────────────────────────────────
 
@@ -787,7 +807,7 @@ export function PlannerSlideout({
           scheduledAt: scheduleDate.toISOString(),
           accountIds: Array.from(selectedAccounts),
           campaignId,
-          feedback: isPro && feedbackEnabled,
+          feedback: isPro && effectiveFeedbackEnabled,
           recordWarmup: isPro && recordWarmup,
         }),
       });
@@ -1711,33 +1731,56 @@ export function PlannerSlideout({
                 <MessageSquare className="w-4 h-4 text-blue-500" />
               </div>
               <div>
-                <p className="text-sm font-medium text-themed">Feedback {!isPro && <span className="text-[10px] text-themed-dim ml-1">(Pro)</span>}</p>
+                <p className="text-sm font-medium text-themed">
+                  Feedback{" "}
+                  {!isPro && (
+                    <span className="text-[10px] text-themed-dim ml-1">(Pro)</span>
+                  )}
+                  {feedbackLocked && (
+                    <span className="text-[10px] text-themed-dim ml-1">
+                      {brandRequireApproval
+                        ? `(Required by ${brandNameLabel})`
+                        : `(Optional — ${brandNameLabel} hasn't required approval)`}
+                    </span>
+                  )}
+                </p>
                 <p className="text-xs text-themed-dim">
                   Get approval via Discord/Slack
                 </p>
               </div>
             </div>
-            <label className={`relative inline-flex items-center ${!isPro ? "cursor-not-allowed" : "cursor-pointer"}`}>
+            <label
+              className={`relative inline-flex items-center ${
+                !isPro || feedbackLocked ? "cursor-not-allowed" : "cursor-pointer"
+              }`}
+            >
               <input
                 type="checkbox"
-                checked={feedbackEnabled && isPro}
+                checked={effectiveFeedbackEnabled && isPro}
                 onChange={() => {
-                  if (!isPro) return;
+                  if (!isPro || feedbackLocked) return;
                   setFeedbackEnabled(!feedbackEnabled);
                 }}
-                disabled={!isPro}
+                disabled={!isPro || feedbackLocked}
                 className="sr-only peer"
               />
               <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
             </label>
           </div>
-          {feedbackEnabled && !hasMessagingConnected && (
+          {effectiveFeedbackEnabled && !hasMessagingConnected && !isBrandCampaign && (
             <p className="mt-3 text-xs text-amber-400">
               Connect a Discord or Slack channel in{" "}
               <a href={`/campaigns/${campaignId}`} className="underline hover:text-amber-300">
                 campaign settings
               </a>{" "}
               to use feedback.
+            </p>
+          )}
+          {isBrandCampaign && (
+            <p className="mt-3 text-xs text-themed-dim">
+              {brandRequireApproval
+                ? `This brand program requires approval. Your post will be sent to ${brandNameLabel} for review before publishing.`
+                : `${brandNameLabel} hasn't required approval for this program — posts publish directly at the scheduled time.`}
             </p>
           )}
         </div>
@@ -1806,9 +1849,18 @@ export function PlannerSlideout({
           size="lg"
           className="w-full"
           isLoading={isUploading || isSubmitting}
-          disabled={!hasVideo || !campaignId || selectedAccounts.size === 0 || !scheduledAt || (feedbackEnabled && isPro && !hasMessagingConnected)}
+          disabled={
+            !hasVideo ||
+            !campaignId ||
+            selectedAccounts.size === 0 ||
+            !scheduledAt ||
+            // Only block on missing messaging for personal campaigns.
+            // Brand campaigns with requireApproval fall back to on-site when
+            // the brand hasn't connected Discord/Slack.
+            (effectiveFeedbackEnabled && isPro && !hasMessagingConnected && !isBrandCampaign)
+          }
         >
-          {feedbackEnabled && isPro ? "Submit for Approval" : "Schedule Post"}
+          {effectiveFeedbackEnabled && isPro ? "Submit for Approval" : "Schedule Post"}
         </Button>
 
         {/* Inspiration section — Pro only */}
