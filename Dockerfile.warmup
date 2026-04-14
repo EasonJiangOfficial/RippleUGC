@@ -45,7 +45,11 @@ COPY package.json package-lock.json ./
 COPY prisma ./prisma/
 RUN npm ci --omit=dev && npx prisma generate
 
-# Install Playwright Chromium browser (fallback when WARMUP_USE_REAL_CHROME is off)
+# Install Patchright's patched Chromium — required by patchright.chromium.launch().
+# Patchright ships its own binary path (chromium_headless_shell-NNNN/...), distinct
+# from stock Playwright. Also install stock Playwright Chromium as a fallback when
+# patchright import fails (worker falls back to playwright in that case).
+RUN npx patchright install chromium
 RUN npx playwright install chromium
 
 # Copy source code
