@@ -2837,13 +2837,13 @@ export default function LandingPage() {
           className="w-[90vw] max-w-[900px] mx-auto text-center"
         >
           <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 mb-4">
-            <div className="flex items-baseline justify-center gap-[0.25em] whitespace-nowrap">
+            <div className="flex flex-wrap items-baseline justify-center gap-x-[0.25em] md:whitespace-nowrap">
               <span>Ready to stop posting</span>
               <span className="font-display italic text-shimmer text-[1.12em]">manually</span>
               <span>?</span>
             </div>
           </motion.h2>
-          <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 mx-auto mb-10 whitespace-nowrap">
+          <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 mx-auto mb-10 md:whitespace-nowrap">
             Join creators automating their UGC content pipeline with&nbsp;RippleUGC.
           </motion.p>
           <motion.div variants={fadeUp}>
