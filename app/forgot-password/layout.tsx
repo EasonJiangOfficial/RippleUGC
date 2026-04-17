@@ -7,6 +7,10 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "https://rippleugc.com/forgot-password",
   },
+  robots: {
+    index: false,
+    follow: true,
+  },
 };
 
 export default function ForgotPasswordLayout({

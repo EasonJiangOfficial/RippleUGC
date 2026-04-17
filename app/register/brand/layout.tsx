@@ -7,6 +7,10 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "https://rippleugc.com/register/brand",
   },
+  robots: {
+    index: false,
+    follow: true,
+  },
 };
 
 export default function BrandRegisterLayout({

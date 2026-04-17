@@ -7,6 +7,10 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "https://rippleugc.com/login",
   },
+  robots: {
+    index: false,
+    follow: true,
+  },
   openGraph: {
     title: "Sign In — RippleUGC",
     description:
