@@ -25,7 +25,8 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const isPreviewPage = pathname.startsWith("/preview");
   const isLegalPage = pathname === "/privacy" || pathname === "/terms";
   const isInvitePage = pathname.startsWith("/invites");
-  const isPublicPage = pathname === "/" || pathname === "/admin" || isAuthPage || isPreviewPage || isLegalPage || isInvitePage;
+  const isPricingPage = pathname === "/pricing";
+  const isPublicPage = pathname === "/" || pathname === "/admin" || isAuthPage || isPreviewPage || isLegalPage || isInvitePage || isPricingPage;
   const isOnboarding = pathname === "/onboarding" || pathname === "/onboarding/brand";
 
   useEffect(() => {
