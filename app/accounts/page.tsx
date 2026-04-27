@@ -8,7 +8,9 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Badge } from "@/components/ui/Badge";
 import { motion } from "framer-motion";
 import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2 } from "lucide-react";
+import { YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
+import { FacebookPagePickerModal } from "@/components/oauth/FacebookPagePickerModal";
 // import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal"; // re-enable when proxies ship
 import dayjs from "dayjs";
 import { useToast } from "@/lib/toast-context";
@@ -17,6 +19,20 @@ import relativeTime from "dayjs/plugin/relativeTime";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 
 dayjs.extend(relativeTime);
+
+function formatCompactNumber(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 1_000_000_000) {
+    return `${(value / 1_000_000_000).toFixed(value % 1_000_000_000 === 0 ? 0 : 1)}B`;
+  }
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(value % 1_000_000 === 0 ? 0 : 1)}M`;
+  }
+  if (value >= 1_000) {
+    return `${(value / 1_000).toFixed(value % 1_000 === 0 ? 0 : 1)}K`;
+  }
+  return String(value);
+}
 
 interface Campaign {
   id: string;
@@ -40,6 +56,15 @@ interface ConnectedAccount {
   hasProxy: boolean;
   campaignId: string | null;
   campaign: Campaign | null;
+  displayName: string | null;
+  profilePictureUrl: string | null;
+  followersCount: number | null;
+  followsCount: number | null;
+  mediaCount: number | null;
+  biography: string | null;
+  website: string | null;
+  profileSyncedAt: string | null;
+  fbPageName: string | null;
 }
 
 export default function AccountsPage() {
@@ -49,6 +74,7 @@ export default function AccountsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
   const [showBatchLink, setShowBatchLink] = useState(false);
+  const [showPagePicker, setShowPagePicker] = useState(false);
   // const [proxyAccount, setProxyAccount] = useState<ConnectedAccount | null>(null); // re-enable with proxy UI
   const [isPro, setIsPro] = useState(false);
 
@@ -74,11 +100,28 @@ export default function AccountsPage() {
       toast.error("Instagram authorization was denied.");
     } else if (error === "instagram_failed") {
       toast.error(`Instagram connection failed: ${detail ? decodeURIComponent(detail) : "Unknown error"}`);
+    } else if (error === "youtube_denied") {
+      toast.error("YouTube authorization was denied.");
+    } else if (error === "youtube_failed") {
+      toast.error(`YouTube connection failed: ${detail ? decodeURIComponent(detail) : "Unknown error"}`);
+    } else if (error === "youtube_coming_soon") {
+      toast.error("YouTube posting is coming soon — not yet available.");
+    } else if (error === "no_ig_business_linked") {
+      toast.error(
+        "No Instagram Business account is linked to your Facebook Pages. Link them first in Instagram settings.",
+      );
     } else if (success === "instagram") {
       toast.success("Instagram connected successfully!");
+    } else if (success === "youtube") {
+      toast.success("YouTube connected successfully!");
     }
 
-    // Clean up URL params
+    // Detect Facebook page picker request
+    if (searchParams.get("fb_picker") === "1") {
+      setShowPagePicker(true);
+    }
+
+    // Clean up URL params (preserve fb_picker so the modal can stay open until user dismisses it)
     if (error || success) {
       window.history.replaceState({}, "", "/accounts");
     }
@@ -90,7 +133,13 @@ export default function AccountsPage() {
       if (e.origin !== window.location.origin) return;
       if (e.data?.type === "oauth_complete" && e.data?.success) {
         fetchAccounts();
-        toast.success(`${e.data.platform === "instagram" ? "Instagram" : "TikTok"} account connected!`);
+        const platformLabel: Record<string, string> = {
+          instagram: "Instagram",
+          tiktok: "TikTok",
+          youtube: "YouTube",
+        };
+        const label = platformLabel[e.data.platform as string] ?? "Account";
+        toast.success(`${label} account connected!`);
       }
     };
     window.addEventListener("message", handler);
@@ -230,7 +279,7 @@ export default function AccountsPage() {
           <button
             data-tutorial="connect-instagram"
             className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-white shadow-md shadow-pink-500/25 hover:shadow-lg hover:shadow-pink-500/30 transition-all duration-200"
-            onClick={() => (openOAuthPopup("/api/oauth/instagram"))}
+            onClick={() => (openOAuthPopup("/api/oauth/facebook"))}
           >
             <Instagram className="mr-2 h-4 w-4" />
             Connect Instagram
@@ -244,6 +293,23 @@ export default function AccountsPage() {
                <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z"/>
             </svg>
             Connect TikTok
+          </button>
+          <button
+            data-tutorial="connect-youtube"
+            className="relative inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[#FF0000]/40 text-white/80 cursor-not-allowed opacity-60"
+            disabled
+            aria-disabled="true"
+            title="YouTube posting is coming soon"
+            onClick={(e) => {
+              e.preventDefault();
+              toast.info("YouTube posting is coming soon — not yet available.");
+            }}
+          >
+            <YouTubeIcon className="mr-2 h-4 w-4" />
+            Connect YouTube
+            <span className="ml-2 px-1.5 py-0.5 rounded-md bg-white/20 text-[10px] font-semibold uppercase tracking-wide">
+              Coming soon
+            </span>
           </button>
         </div>
       </div>
@@ -264,15 +330,28 @@ export default function AccountsPage() {
             >
               <GlassCard className="h-full flex flex-col pt-8">
                 <div className="flex justify-between items-start mb-4">
-                  <div className={`p-3 rounded-xl surface-secondary border border-themed ${account.platform.toUpperCase() === "INSTAGRAM" ? "text-blue-400" : "text-themed"}`}>
-                    {account.platform.toUpperCase() === "INSTAGRAM" ? (
-                      <Instagram className="h-6 w-6" />
-                    ) : (
-                      <svg className="h-6 w-6 fill-current" viewBox="0 0 448 512" xmlns="http://www.w3.org/2000/svg">
-                         <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z"/>
-                      </svg>
-                    )}
-                  </div>
+                  {(() => {
+                    const platform = account.platform.toUpperCase();
+                    const tone =
+                      platform === "INSTAGRAM"
+                        ? "text-blue-400"
+                        : platform === "YOUTUBE"
+                          ? "text-red-500"
+                          : "text-themed";
+                    return (
+                      <div className={`p-3 rounded-xl surface-secondary border border-themed ${tone}`}>
+                        {platform === "INSTAGRAM" ? (
+                          <Instagram className="h-6 w-6" />
+                        ) : platform === "YOUTUBE" ? (
+                          <YouTubeIcon className="h-6 w-6" />
+                        ) : (
+                          <svg className="h-6 w-6 fill-current" viewBox="0 0 448 512" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+                          </svg>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div className="flex flex-col items-end gap-1">
                     {account.tokenExpired && account.platform.toUpperCase() !== "TIKTOK" && (
@@ -293,8 +372,81 @@ export default function AccountsPage() {
                 </div>
 
                 <div className="flex-1">
-                  <h3 className="text-xl font-bold text-themed">@{account.username || account.platformUserId}</h3>
-                  <p className="text-sm text-themed-muted mt-1">{account.platform.charAt(0) + account.platform.slice(1).toLowerCase()}</p>
+                  {account.platform.toUpperCase() === "INSTAGRAM" ? (
+                    <>
+                      <div className="flex items-center gap-3 mb-3">
+                        {account.profilePictureUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={account.profilePictureUrl}
+                            alt={account.displayName ?? account.username}
+                            className="w-12 h-12 rounded-full object-cover border border-themed"
+                          />
+                        ) : (
+                          <div className="w-12 h-12 rounded-full surface-secondary border border-themed flex items-center justify-center">
+                            <Instagram className="w-6 h-6 text-themed-dim" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          {account.displayName && (
+                            <h3 className="text-base font-semibold text-themed truncate">
+                              {account.displayName}
+                            </h3>
+                          )}
+                          <p className="text-sm text-themed-muted truncate">
+                            @{account.username || account.platformUserId}
+                          </p>
+                        </div>
+                      </div>
+
+                      {(account.followersCount !== null ||
+                        account.followsCount !== null ||
+                        account.mediaCount !== null) && (
+                        <div className="grid grid-cols-3 gap-2 mb-3 text-center">
+                          <div className="p-2 rounded-lg surface-secondary border border-themed">
+                            <div className="text-sm font-bold text-themed">
+                              {formatCompactNumber(account.followersCount ?? 0)}
+                            </div>
+                            <div className="text-[10px] text-themed-dim uppercase tracking-wider">
+                              Followers
+                            </div>
+                          </div>
+                          <div className="p-2 rounded-lg surface-secondary border border-themed">
+                            <div className="text-sm font-bold text-themed">
+                              {formatCompactNumber(account.followsCount ?? 0)}
+                            </div>
+                            <div className="text-[10px] text-themed-dim uppercase tracking-wider">
+                              Following
+                            </div>
+                          </div>
+                          <div className="p-2 rounded-lg surface-secondary border border-themed">
+                            <div className="text-sm font-bold text-themed">
+                              {formatCompactNumber(account.mediaCount ?? 0)}
+                            </div>
+                            <div className="text-[10px] text-themed-dim uppercase tracking-wider">
+                              Posts
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {account.fbPageName && (
+                        <p className="text-xs text-themed-dim mb-2">
+                          Linked to FB Page: {account.fbPageName}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <h3 className="text-xl font-bold text-themed">
+                        @{account.username || account.platformUserId}
+                      </h3>
+                      <p className="text-sm text-themed-muted mt-1">
+                        {account.platform.charAt(0) +
+                          account.platform.slice(1).toLowerCase()}
+                      </p>
+                    </>
+                  )}
                 </div>
 
                 {/* Campaign selector */}
@@ -427,6 +579,20 @@ export default function AccountsPage() {
           onSuccess={() => fetchAccounts()}
         />
       )}
+
+      <FacebookPagePickerModal
+        isOpen={showPagePicker}
+        onClose={() => {
+          setShowPagePicker(false);
+          window.history.replaceState({}, "", "/accounts");
+        }}
+        onSuccess={() => {
+          setShowPagePicker(false);
+          fetchAccounts();
+          window.history.replaceState({}, "", "/accounts");
+        }}
+        campaignId={searchParams.get("campaignId")}
+      />
 
       {/* ProxyConfigModal — hidden for now; managed proxy pool is deferred.
       <ProxyConfigModal

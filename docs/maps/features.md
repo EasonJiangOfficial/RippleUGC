@@ -17,6 +17,7 @@ MessagingIntegrations → app/campaigns/[id]/page.tsx, app/brand/approval/page.t
     master campaign (which every creator copy routes to via
     lib/messaging/resolveMessagingSourceCampaignId).
 BatchLinkCookiesModal → app/accounts/page.tsx
+FacebookPagePickerModal → app/accounts/page.tsx (shown after FB OAuth callback when user has 2+ Pages with linked IG Business accounts)
 Confetti → app/dashboard/page.tsx
 VideoLinks → app/campaigns/[id]/page.tsx, app/finances/page.tsx, PostCard (internal)
 DateTimePicker → app/campaigns/[id]/page.tsx, app/posts/[id]/page.tsx, app/finances/page.tsx, BatchDriveModal (internal)

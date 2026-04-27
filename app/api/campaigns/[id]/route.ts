@@ -32,6 +32,7 @@ const patchSchema = z.object({
     (val) => val === null || val === undefined || (val.match(/#\S+/g) ?? []).length <= 5,
     { message: "Maximum 5 hashtags allowed" }
   ),
+  notes: z.string().max(10_000).nullable().optional(),
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -186,6 +187,19 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   });
   if (!campaign) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Brand campaigns can only be removed by the brand owner from their
+  // dashboard (which removes the BrandMembership and cleans up the creator's
+  // copy). Creators are never allowed to delete their copy directly.
+  if (campaign.brandId) {
+    return NextResponse.json(
+      {
+        error:
+          "Brand campaigns can only be removed by the brand. Ask the brand to remove you from their creators list.",
+      },
+      { status: 403 },
+    );
   }
 
   // Guard: prevent deletion if posts are actively being published

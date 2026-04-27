@@ -1,5 +1,15 @@
 import { NextResponse } from "next/server";
 
+/** HTML-attribute-encode a string — safe for use inside `href="..."`. */
+function htmlAttrEncode(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
 /**
  * If the OAuth callback was opened in a popup, render an HTML page that
  * notifies the opener via postMessage and closes itself.
@@ -16,6 +26,10 @@ export function popupCloseOrRedirect(
   // Also write to localStorage so the parent can detect completion even if
   // window.opener is broken (common after cross-origin OAuth redirects).
   const storagePayload = JSON.stringify({ type: "oauth_complete", platform, success, ts: Date.now() });
+  // The noscript anchor must HTML-attribute-encode the URL — encodeURI does
+  // NOT escape `"`, so a crafted state/campaignId could break out of the
+  // href attribute and inject HTML.
+  const safeNoscriptHref = htmlAttrEncode(encodeURI(fallbackUrl));
   const html = `<!DOCTYPE html><html><body><script>
     try {
       localStorage.setItem("oauth_signal", ${JSON.stringify(storagePayload)});
@@ -30,7 +44,7 @@ export function popupCloseOrRedirect(
     } catch(e) {
       window.location.href = ${safeFallback};
     }
-  </script><noscript><a href="${encodeURI(fallbackUrl)}">Click here to continue</a></noscript></body></html>`;
+  </script><noscript><a href="${safeNoscriptHref}">Click here to continue</a></noscript></body></html>`;
 
   return new NextResponse(html, {
     headers: { "Content-Type": "text/html" },

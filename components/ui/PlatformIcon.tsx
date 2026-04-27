@@ -33,3 +33,23 @@ export function InstagramIcon({ className }: PlatformIconProps) {
     </svg>
   );
 }
+
+export function YouTubeIcon({ className }: PlatformIconProps) {
+  // Official YouTube glyph: red rounded rectangle (#FF0000) with white play triangle.
+  // Uses fixed brand colors (not currentColor) so the badge always renders correctly
+  // on any background, matching IG/TikTok rendering size via the `className` prop.
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        fill="#FF0000"
+        d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.016 3.016 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.016 3.016 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814z"
+      />
+      <path fill="#FFFFFF" d="M9.546 15.568V8.432L15.818 12l-6.272 3.568z" />
+    </svg>
+  );
+}

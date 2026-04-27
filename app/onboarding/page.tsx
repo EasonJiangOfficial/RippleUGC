@@ -192,7 +192,8 @@ const demoCampaignViewsData = Array.from({ length: 30 }, (_, i) => ({
 
 const demoActivityData = Array.from({ length: 30 }, (_, i) => ({
   date: `Mar ${i + 1}`,
-  posts: Math.floor(Math.random() * 4) + (i > 7 ? 1 : 0),
+  instagram: Math.floor(Math.random() * 3) + (i > 7 ? 1 : 0),
+  tiktok: Math.floor(Math.random() * 2) + (i > 10 ? 1 : 0),
 }));
 
 const demoEarningsData = Array.from({ length: 12 }, (_, i) => ({
@@ -1126,19 +1127,24 @@ function CampaignDetailView() {
         </div>
         <div className="h-52">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={demoActivityData}>
+            <AreaChart data={demoActivityData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
               <defs>
-                <linearGradient id="demoActivityGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#6366f1" stopOpacity={0.6} />
-                  <stop offset="95%" stopColor="#6366f1" stopOpacity={0.1} />
+                <linearGradient id="demoIgGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#E1306C" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#E1306C" stopOpacity={0} />
+                </linearGradient>
+                <linearGradient id="demoTtGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#6366f1" stopOpacity={0.3} />
+                  <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-border)" />
-              <XAxis dataKey="date" tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} interval={6} />
-              <YAxis tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} />
+              <XAxis dataKey="date" tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} interval={4} />
+              <YAxis allowDecimals={false} tick={{ fill: "var(--glass-text-muted)", fontSize: 11 }} axisLine={false} tickLine={false} />
               <Tooltip contentStyle={chartTooltipStyle} />
-              <Bar dataKey="posts" fill="url(#demoActivityGrad)" radius={[4, 4, 0, 0]} />
-            </BarChart>
+              <Area type="monotone" dataKey="instagram" stroke="#E1306C" strokeWidth={2} fill="url(#demoIgGrad)" dot={false} />
+              <Area type="monotone" dataKey="tiktok" stroke="#6366f1" strokeWidth={2} fill="url(#demoTtGrad)" dot={false} />
+            </AreaChart>
           </ResponsiveContainer>
         </div>
       </GlassCard>

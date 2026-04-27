@@ -155,6 +155,10 @@ model Campaign {
   // Hashtags
   defaultHashtags  String? @db.Text // space-separated default hashtags for posts in this campaign
 
+  // Creator-personal notes (free-form). On brand campaigns the creator still owns
+  // their own notes — never propagated from the brand and never stripped on PATCH.
+  notes            String? @db.Text
+
   // Revenue tracking
   paymentPerVideo  Float?  // base payment per video posted
   basePayMinViews  Int     @default(0) // minimum views required to earn base pay (0 = no minimum)
@@ -191,6 +195,7 @@ model Campaign {
 enum Platform {
   INSTAGRAM
   TIKTOK
+  YOUTUBE
 }
 
 model ConnectedAccount {
@@ -203,6 +208,21 @@ model ConnectedAccount {
   accessToken    String    @db.Text
   refreshToken   String?   @db.Text
   tokenExpiresAt DateTime?
+
+  // Instagram Business profile data (refreshed periodically)
+  displayName        String?
+  profilePictureUrl  String?  @db.Text
+  followersCount     Int?
+  followsCount       Int?
+  mediaCount         Int?
+  biography          String?  @db.Text
+  website            String?  @db.Text
+  profileSyncedAt    DateTime?
+
+  // Facebook Page link (only for FB Login OAuth flow)
+  fbPageId           String?
+  fbPageName         String?
+  pageAccessToken    String?  @db.Text  // AES-256-GCM encrypted Page access token (separate from IG user token)
 
   // Browser cookies for engagement bot (encrypted JSON)
   browserCookies   String?   @db.Text  // AES-256-GCM encrypted JSON array of cookies
@@ -226,6 +246,7 @@ model ConnectedAccount {
   engagementSessions  EngagementSession[]
 
   @@unique([userId, platform, platformUserId])
+  @@index([userId, disconnectedAt])
 }
 
 // ─── Videos ───────────────────────────────────────────────────────────────────
@@ -413,8 +434,8 @@ model SiteSettings {
 model PlatformPost {
   id                 String   @id @default(cuid())
   connectedAccountId String
-  platformPostId     String   // IG media ID or TikTok video ID
-  platform           Platform // INSTAGRAM | TIKTOK
+  platformPostId     String   // IG media ID, TikTok video ID, or YouTube video ID
+  platform           Platform // INSTAGRAM | TIKTOK | YOUTUBE
   caption            String?  @db.Text
   mediaUrl           String?  // thumbnail or video URL
   mediaType          String?  // IMAGE | VIDEO | REEL | CAROUSEL
@@ -432,13 +453,14 @@ model PlatformPost {
   unifiedVideoLink UnifiedVideoLink?
 
   @@unique([connectedAccountId, platformPostId])
+  @@index([connectedAccountId, platform, postedAt(sort: Desc)])
 }
 
 // ─── Public Creators (shared across all users) ──────────────────────────────
 
 model PublicCreator {
   id            String    @id @default(cuid())
-  platform      Platform  // INSTAGRAM | TIKTOK
+  platform      Platform  // INSTAGRAM | TIKTOK | YOUTUBE
   username      String    // public account username
   displayName   String?
   profilePicUrl String?   @db.Text

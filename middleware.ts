@@ -115,17 +115,24 @@ export async function middleware(req: NextRequest) {
   const CREATOR_ROUTE_PREFIXES = [
     "/dashboard",
     "/accounts",
+    "/analytics",
     "/calendar",
     "/campaigns",
     "/engagement",
     "/finances",
-    "/onboarding",
     "/posts",
     "/settings",
   ];
-  const isCreatorPage = CREATOR_ROUTE_PREFIXES.some(
-    (p) => pathname === p || pathname.startsWith(`${p}/`),
-  );
+  // /onboarding is shared: creator flow at /onboarding, brand flow at /onboarding/brand.
+  // Redirect brand users away from /onboarding (creator tour) but not /onboarding/brand.
+  const isCreatorOnboarding =
+    pathname === "/onboarding" ||
+    (pathname.startsWith("/onboarding/") && !pathname.startsWith("/onboarding/brand"));
+  const isCreatorPage =
+    isCreatorOnboarding ||
+    CREATOR_ROUTE_PREFIXES.some(
+      (p) => pathname === p || pathname.startsWith(`${p}/`),
+    );
 
   if (isCreatorPage) {
     const token = await getToken({

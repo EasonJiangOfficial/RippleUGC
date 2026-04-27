@@ -22,9 +22,14 @@ export function uniqueEmail(): string {
 
 export async function login(page: Page, email: string, password: string): Promise<void> {
   await page.goto('/login');
-  await page.getByPlaceholder('Email address').fill(email);
-  await page.getByPlaceholder('Password').fill(password);
-  await page.getByRole('button', { name: 'Sign In' }).click();
+  // Login page uses placeholder="you@domain.com" for the email field
+  // and "Enter dashboard →" for the submit button (updated from "Sign In")
+  const emailInput = page.getByPlaceholder('you@domain.com').or(page.getByPlaceholder('Email address'));
+  await emailInput.fill(email);
+  const passwordInput = page.getByPlaceholder('••••••••').or(page.getByPlaceholder('Password'));
+  await passwordInput.fill(password);
+  const submitBtn = page.getByRole('button', { name: /Enter dashboard|Sign In/i });
+  await submitBtn.click();
 }
 
 // ─── Register helper ────────────────────────────────────────────────────────

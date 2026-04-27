@@ -18,24 +18,22 @@ test.describe('Connected Accounts', () => {
     await expect(page.getByRole('button', { name: /Connect TikTok/ })).toBeVisible();
   });
 
-  test('clicking Connect Instagram redirects to Instagram OAuth URL', async ({ page }) => {
+  test('clicking Connect Instagram redirects to Facebook OAuth URL', async ({ page }) => {
     await navigateTo(page, '/accounts');
 
     // Listen for navigation to the OAuth endpoint
     const [response] = await Promise.all([
       page.waitForEvent('response', (r) =>
-        r.url().includes('/api/oauth/instagram'),
+        r.url().includes('/api/oauth/facebook'),
       ),
       page.getByRole('button', { name: /Connect Instagram/ }).click(),
     ]);
 
-    // The API should redirect to Instagram/Facebook OAuth
-    // We check the final URL contains facebook.com or instagram.com
+    // The API should redirect to Facebook OAuth dialog
     const url = page.url();
     expect(
       url.includes('facebook.com') ||
-        url.includes('instagram.com') ||
-        url.includes('/api/oauth/instagram'),
+        url.includes('/api/oauth/facebook'),
     ).toBeTruthy();
   });
 

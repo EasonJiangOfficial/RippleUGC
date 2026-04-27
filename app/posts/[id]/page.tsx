@@ -29,6 +29,7 @@ import {
   XCircle,
   AlertTriangle,
   Instagram,
+  Youtube,
   FileText,
   RefreshCw,
   Trash2,
@@ -127,8 +128,12 @@ const TikTokIcon = ({ className }: { className?: string }) => (
 );
 
 function PlatformIcon({ platform, className }: { platform: string; className?: string }) {
-  if (platform === "INSTAGRAM" || platform === "instagram") {
+  const p = platform.toLowerCase();
+  if (p === "instagram") {
     return <Instagram className={className} />;
+  }
+  if (p === "youtube") {
+    return <Youtube className={className} />;
   }
   return <TikTokIcon className={className} />;
 }
@@ -883,26 +888,55 @@ export default function PostDetailPage() {
               >
                 {/* Platform icon + username */}
                 <div className="flex items-center gap-2.5 min-w-[160px]">
-                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${
-                    target.connectedAccount.platform === "INSTAGRAM"
-                      ? "bg-blue-500/10 border border-blue-500/20"
-                      : "bg-white/10 border border-white/20"
-                  }`}>
-                    <PlatformIcon
-                      platform={target.connectedAccount.platform}
-                      className={`w-4 h-4 ${
-                        target.connectedAccount.platform === "INSTAGRAM" ? "text-blue-400" : "text-themed-muted"
-                      }`}
-                    />
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-themed">
-                      @{target.connectedAccount.username}
-                    </p>
-                    <p className="text-[10px] text-themed-dim capitalize">
-                      {target.connectedAccount.platform.toLowerCase()}
-                    </p>
-                  </div>
+                  {(() => {
+                    const platform = target.connectedAccount.platform.toUpperCase();
+                    const containerClass =
+                      platform === "INSTAGRAM"
+                        ? "bg-blue-500/10 border border-blue-500/20"
+                        : platform === "YOUTUBE"
+                          ? "bg-red-500/10 border border-red-500/20"
+                          : "bg-white/10 border border-white/20";
+                    const iconClass =
+                      platform === "INSTAGRAM"
+                        ? "text-blue-400"
+                        : platform === "YOUTUBE"
+                          ? "text-red-500"
+                          : "text-themed-muted";
+                    const postUrl =
+                      target.status === "PUBLISHED" && target.platformPostId && platform === "YOUTUBE"
+                        ? `https://youtu.be/${target.platformPostId}`
+                        : null;
+                    return (
+                      <>
+                        <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${containerClass}`}>
+                          <PlatformIcon
+                            platform={target.connectedAccount.platform}
+                            className={`w-4 h-4 ${iconClass}`}
+                          />
+                        </div>
+                        <div>
+                          {postUrl ? (
+                            <a
+                              href={postUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-sm font-medium text-themed hover:text-blue-500 transition-colors inline-flex items-center gap-1"
+                            >
+                              @{target.connectedAccount.username}
+                              <Link2 className="w-3 h-3 opacity-70" />
+                            </a>
+                          ) : (
+                            <p className="text-sm font-medium text-themed">
+                              @{target.connectedAccount.username}
+                            </p>
+                          )}
+                          <p className="text-[10px] text-themed-dim capitalize">
+                            {target.connectedAccount.platform.toLowerCase()}
+                          </p>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 {/* Status — hide for PENDING_APPROVAL since the post-level badge already shows it */}

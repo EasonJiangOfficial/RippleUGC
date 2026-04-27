@@ -41,7 +41,7 @@ import {
   Server,
   Zap,
 } from "lucide-react";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import {
   StatCard,
   chartTooltipStyle,
@@ -378,7 +378,9 @@ export default function AdminStatsTab({
                         <Bar dataKey="posts" fill="#6366f1" radius={[6, 6, 0, 0]} name="Posts" />
                       </BarChart>
                     </ResponsiveContainer>
-                    <div className="grid grid-cols-2 gap-4 mt-4 pt-4 border-t border-themed">
+                    <div className={`grid gap-4 mt-4 pt-4 border-t border-themed ${
+                      (usageData.apiCalls.youtube ?? 0) > 0 ? "grid-cols-3" : "grid-cols-2"
+                    }`}>
                       <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
                         <div className="flex items-center justify-center gap-2 mb-1">
                           <Instagram className="h-4 w-4 text-blue-500" />
@@ -393,6 +395,15 @@ export default function AdminStatsTab({
                         </div>
                         <p className="text-xl font-bold text-themed">{usageData.apiCalls.tiktok}</p>
                       </div>
+                      {(usageData.apiCalls.youtube ?? 0) > 0 && (
+                        <div className="rounded-xl surface-secondary border border-themed p-3 text-center">
+                          <div className="flex items-center justify-center gap-2 mb-1">
+                            <YouTubeIcon className="h-4 w-4 text-red-500" />
+                            <span className="text-xs text-themed-muted">YouTube</span>
+                          </div>
+                          <p className="text-xl font-bold text-themed">{usageData.apiCalls.youtube ?? 0}</p>
+                        </div>
+                      )}
                     </div>
                   </>
                 ) : (

@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Instagram,
+  Youtube,
   CalendarDays,
   Plus,
   Video,
@@ -46,6 +47,25 @@ const TikTokIcon = ({ className }: { className?: string }) => (
     <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
   </svg>
 );
+
+function PlatformGlyph({
+  platform,
+  className,
+  colored = false,
+}: {
+  readonly platform: string;
+  readonly className?: string;
+  readonly colored?: boolean;
+}) {
+  const p = platform.toLowerCase();
+  if (p === "instagram") {
+    return <Instagram className={`${className ?? ""}${colored ? " text-blue-400" : ""}`} />;
+  }
+  if (p === "youtube") {
+    return <Youtube className={`${className ?? ""}${colored ? " text-red-500" : ""}`} />;
+  }
+  return <TikTokIcon className={className} />;
+}
 
 // ─── Status color helpers ───────────────────────────────────────────────────
 
@@ -135,11 +155,7 @@ function PostCard({
           <div className="flex gap-1">
             {post.targets.map((t) => (
               <span key={t.id}>
-                {t.connectedAccount.platform === "INSTAGRAM" || t.connectedAccount.platform === "instagram" ? (
-                  <Instagram className="w-2.5 h-2.5" />
-                ) : (
-                  <TikTokIcon className="w-2.5 h-2.5" />
-                )}
+                <PlatformGlyph platform={t.connectedAccount.platform} className="w-2.5 h-2.5" />
               </span>
             ))}
           </div>
@@ -615,12 +631,11 @@ export default function CalendarPage() {
                                         key={t.id}
                                         className="flex items-center gap-1 text-xs text-themed-muted"
                                       >
-                                        {t.connectedAccount.platform === "INSTAGRAM" ||
-                                        t.connectedAccount.platform === "instagram" ? (
-                                          <Instagram className="w-3 h-3 text-blue-400" />
-                                        ) : (
-                                          <TikTokIcon className="w-3 h-3" />
-                                        )}
+                                        <PlatformGlyph
+                                          platform={t.connectedAccount.platform}
+                                          className="w-3 h-3"
+                                          colored
+                                        />
                                         <span className="hidden sm:inline">
                                           @{t.connectedAccount.username}
                                         </span>
@@ -827,12 +842,10 @@ export default function CalendarPage() {
                                         key={t.id}
                                         className="flex items-center gap-1 text-[10px] opacity-70"
                                       >
-                                        {t.connectedAccount.platform === "INSTAGRAM" ||
-                                        t.connectedAccount.platform === "instagram" ? (
-                                          <Instagram className="w-3 h-3" />
-                                        ) : (
-                                          <TikTokIcon className="w-3 h-3" />
-                                        )}
+                                        <PlatformGlyph
+                                          platform={t.connectedAccount.platform}
+                                          className="w-3 h-3"
+                                        />
                                         @{t.connectedAccount.username}
                                       </div>
                                     ))}

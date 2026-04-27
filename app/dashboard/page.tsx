@@ -8,7 +8,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { Confetti } from "@/components/ui/Confetti";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { motion, useMotionValue, useSpring } from "framer-motion";
 import {
@@ -57,6 +57,7 @@ interface DashboardData {
   totalEarnings: number;
   instagramViews: number;
   tiktokViews: number;
+  youtubeViews: number;
   refreshCount: number;
   maxRefreshes: number;
   canRefresh: boolean;
@@ -537,6 +538,28 @@ export default function DashboardPage() {
                     style={{ backgroundColor: "var(--color-tiktok-accent)" }}
                   />
                 </div>
+                {data.youtubeViews > 0 && (
+                  <>
+                    <div className="flex items-center justify-between mt-2">
+                      <div className="flex items-center gap-2">
+                        <YouTubeIcon className="h-4 w-4 text-red-500" />
+                        <span className="text-sm text-themed">YouTube</span>
+                      </div>
+                      <span className="text-sm font-semibold text-themed tabular-nums">
+                        {data.youtubeViews.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-[var(--surface-secondary)] overflow-hidden">
+                      <motion.div
+                        className="h-full rounded-full origin-left"
+                        initial={{ scaleX: 0 }}
+                        animate={{ scaleX: Math.max(0.02, data.youtubeViews / Math.max(data.totalViews, 1)) }}
+                        transition={{ type: "spring", stiffness: 120, damping: 20, delay: 0.3 }}
+                        style={{ backgroundColor: "#ef4444" }}
+                      />
+                    </div>
+                  </>
+                )}
               </div>
             ) : (
               <div className="flex flex-col items-center justify-center py-6 gap-2">

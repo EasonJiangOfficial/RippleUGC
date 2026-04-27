@@ -261,14 +261,26 @@ export default function AdminManageTab({
                   </div>
                   <span className="text-xs text-themed-dim">{b.email}</span>
                 </div>
-                <button
-                  onClick={() => onDeleteBrand(b.id)}
-                  disabled={deletingId === b.id}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-red-400/70 hover:text-red-400 hover:bg-red-500/10 text-xs font-medium transition-colors disabled:opacity-50"
-                >
-                  {deletingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                  Delete
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => onToggleOnboarding(b.id, b.onboardingCompleted)}
+                    disabled={togglingOnboardingId === b.id}
+                    className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
+                      b.onboardingCompleted ? "bg-green-500/20 text-green-400" : "bg-orange-500/20 text-orange-400"
+                    }`}
+                    title={`Onboarding ${b.onboardingCompleted ? "completed" : "not completed"} — click to ${b.onboardingCompleted ? "reset" : "mark complete"}`}
+                  >
+                    {togglingOnboardingId === b.id ? "..." : b.onboardingCompleted ? "Onboarded" : "Onboarding"}
+                  </button>
+                  <button
+                    onClick={() => onDeleteBrand(b.id)}
+                    disabled={deletingId === b.id}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-red-400/70 hover:text-red-400 hover:bg-red-500/10 text-xs font-medium transition-colors disabled:opacity-50"
+                  >
+                    {deletingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    Delete
+                  </button>
+                </div>
               </div>
             ))}
           </div>

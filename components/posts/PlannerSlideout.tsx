@@ -13,6 +13,7 @@ import {
   X,
   Video as VideoIcon,
   Instagram,
+  Youtube,
   CheckCircle2,
   XCircle,
   AlertTriangle,
@@ -31,6 +32,7 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
@@ -138,6 +140,17 @@ const TikTokIcon = ({ className }: { className?: string }) => (
     <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
   </svg>
 );
+
+function PlatformGlyph({ platform, className }: { platform: string; className?: string }) {
+  const p = platform.toLowerCase();
+  if (p === "instagram") {
+    return <Instagram className={`${className ?? ""} text-blue-400`} />;
+  }
+  if (p === "youtube") {
+    return <Youtube className={`${className ?? ""} text-red-500`} />;
+  }
+  return <TikTokIcon className={`${className ?? ""} fill-white`} />;
+}
 
 function toLocalDatetimeString(d: Date): string {
   const offset = d.getTimezoneOffset();
@@ -335,6 +348,7 @@ export function PlannerSlideout({
   // ─── Filter valid accounts ──────────────────────────────────────────────────
 
   const validAccounts = campaignAccounts.filter((a) => {
+    if (!YOUTUBE_ENABLED && a.platform === "YOUTUBE") return false;
     if (!a.tokenExpiresAt) return true;
     return new Date(a.tokenExpiresAt) > new Date();
   });
@@ -1242,11 +1256,7 @@ export function PlannerSlideout({
                       className="accent-blue-500"
                     />
                     <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
-                      {a.platform.toLowerCase() === "instagram" ? (
-                        <Instagram className="w-3.5 h-3.5 text-blue-400" />
-                      ) : (
-                        <TikTokIcon className="w-3.5 h-3.5 fill-white" />
-                      )}
+                      <PlatformGlyph platform={a.platform} className="w-3.5 h-3.5" />
                     </div>
                     <span className="text-sm font-medium text-themed truncate">@{a.username}</span>
                   </label>
@@ -1275,11 +1285,7 @@ export function PlannerSlideout({
                     className="flex items-center gap-3 p-3 rounded-xl surface-secondary border border-themed"
                   >
                     <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
-                      {t.connectedAccount.platform.toLowerCase() === "instagram" ? (
-                        <Instagram className="w-3.5 h-3.5 text-blue-400" />
-                      ) : (
-                        <TikTokIcon className="w-3.5 h-3.5 fill-white" />
-                      )}
+                      <PlatformGlyph platform={t.connectedAccount.platform} className="w-3.5 h-3.5" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-themed truncate">
@@ -1449,7 +1455,7 @@ export function PlannerSlideout({
             Caption
           </label>
           <p className="text-[11px] text-themed-dim mb-2">
-            This will be posted as the caption on Instagram &amp; TikTok
+            This will be posted as the caption on Instagram, TikTok &amp; YouTube
           </p>
           <textarea
             className="w-full h-24 glass-input resize-none p-4 text-sm"
@@ -1727,11 +1733,7 @@ export function PlannerSlideout({
                     onChange={() => toggleAccount(acc.id)}
                   />
                   <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
-                    {acc.platform.toLowerCase() === "instagram" ? (
-                      <Instagram className="w-3.5 h-3.5 text-blue-400" />
-                    ) : (
-                      <TikTokIcon className="w-3.5 h-3.5 fill-white" />
-                    )}
+                    <PlatformGlyph platform={acc.platform} className="w-3.5 h-3.5" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-themed truncate">
@@ -1747,6 +1749,16 @@ export function PlannerSlideout({
                 </label>
               ))}
             </div>
+          )}
+
+          {/* YouTube Shorts hint */}
+          {validAccounts.some(
+            (a) => selectedAccounts.has(a.id) && a.platform.toLowerCase() === "youtube",
+          ) && (
+            <p className="mt-2 text-[11px] text-red-500/90 flex items-center gap-1.5">
+              <Youtube className="w-3 h-3" />
+              YouTube Shorts only — video must be 60 seconds or less and vertical (9:16).
+            </p>
           )}
         </div>
 

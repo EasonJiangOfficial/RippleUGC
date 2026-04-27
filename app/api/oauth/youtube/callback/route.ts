@@ -1,0 +1,246 @@
+/**
+ * GET /api/oauth/youtube/callback
+ * Google OAuth callback for YouTube Data API.
+ * Exchanges code for access + refresh tokens, fetches the channel,
+ * and saves a ConnectedAccount with platform=YOUTUBE.
+ */
+import { NextRequest } from "next/server";
+import axios, { isAxiosError } from "axios";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import dayjs from "dayjs";
+import { encrypt } from "@/lib/encrypt";
+import { syncYouTubePosts } from "@/lib/sync/youtube-sync";
+import { matchQueue } from "@/lib/queue";
+import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
+import { requireDefined } from "@/lib/guards";
+import { verifyOAuthNonce } from "@/lib/oauth-state";
+import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
+import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
+
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const YOUTUBE_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels";
+
+interface YouTubeChannel {
+  id: string;
+  snippet?: {
+    title?: string;
+    customUrl?: string;
+  };
+}
+
+export async function GET(req: NextRequest) {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  if (!YOUTUBE_ENABLED) {
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=youtube_coming_soon`,
+      "youtube",
+      false,
+    );
+  }
+
+  const { searchParams } = new URL(req.url);
+  const code = searchParams.get("code");
+  const state = searchParams.get("state");
+  const errorParam = searchParams.get("error");
+
+  // Verify OAuth state nonce to prevent CSRF
+  const nonceValid = await verifyOAuthNonce(userId!, state);
+  if (!nonceValid) {
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=invalid_state`,
+      "youtube",
+      false,
+    );
+  }
+
+  // Extract campaignId from the state param (format: "nonce:campaignId" or just "nonce")
+  const rawCampaignId = state?.includes(":") ? state!.split(":").slice(1).join(":") : null;
+
+  // Verify the authenticated user actually owns the requested campaign — prevents
+  // an attacker from binding their freshly-connected YT channel to a victim's campaign.
+  let campaignId: string | null = null;
+  if (rawCampaignId) {
+    const owned = await prisma.campaign.findFirst({
+      where: { id: rawCampaignId, userId: userId! },
+      select: { id: true },
+    });
+    if (!owned) {
+      console.warn("[youtube/callback] Rejected campaignId not owned by user:", { userId, rawCampaignId });
+      return popupCloseOrRedirect(
+        `${process.env.NEXTAUTH_URL}/accounts?error=invalid_campaign`,
+        "youtube",
+        false,
+      );
+    }
+    campaignId = owned.id;
+  }
+
+  if (errorParam || !code) {
+    console.error("[youtube/callback] Denied or no code. errorParam:", errorParam);
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=youtube_denied`,
+      "youtube",
+      false,
+    );
+  }
+
+  requireDefined(code, "OAuth authorization code");
+  requireDefined(userId, "authenticated session");
+
+  try {
+    // Step 1: Exchange code for access + refresh tokens
+    const tokenForm = new URLSearchParams({
+      client_id: process.env.GOOGLE_CLIENT_ID!,
+      client_secret: process.env.GOOGLE_CLIENT_SECRET!,
+      code,
+      grant_type: "authorization_code",
+      redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/youtube/callback`,
+    });
+
+    const tokenRes = await axios.post(GOOGLE_TOKEN_URL, tokenForm.toString(), {
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
+
+    const accessToken: string = tokenRes.data.access_token;
+    const refreshToken: string | undefined = tokenRes.data.refresh_token;
+    const expiresIn: number = tokenRes.data.expires_in;
+
+    if (!refreshToken) {
+      // We always pass prompt=consent so this should be impossible — log loudly.
+      console.warn("[youtube/callback] No refresh_token returned — token cannot be auto-refreshed");
+    }
+
+    // Step 2: Fetch the user's YouTube channels
+    const channelsRes = await axios.get(YOUTUBE_CHANNELS_URL, {
+      params: { part: "id,snippet", mine: "true" },
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+
+    const channels: YouTubeChannel[] = channelsRes.data?.items ?? [];
+    if (channels.length === 0) {
+      console.error("[youtube/callback] No YouTube channels found for this Google account");
+      return popupCloseOrRedirect(
+        `${process.env.NEXTAUTH_URL}/accounts?error=youtube_no_channel`,
+        "youtube",
+        false,
+      );
+    }
+
+    if (channels.length > 1) {
+      console.warn(
+        `[youtube/callback] Multiple channels found (${channels.length}) — auto-picking first: ${channels[0].id}`,
+      );
+    }
+
+    const channel = channels[0];
+    const channelId = channel.id;
+    const username = channel.snippet?.title ?? "YouTube Channel";
+
+    const encryptedAccessToken = encrypt(accessToken);
+    const encryptedRefreshToken = refreshToken ? encrypt(refreshToken) : null;
+
+    await prisma.connectedAccount.upsert({
+      where: {
+        userId_platform_platformUserId: {
+          userId: userId!,
+          platform: "YOUTUBE",
+          platformUserId: channelId,
+        },
+      },
+      create: {
+        userId: userId!,
+        platform: "YOUTUBE",
+        platformUserId: channelId,
+        username,
+        accessToken: encryptedAccessToken,
+        refreshToken: encryptedRefreshToken,
+        tokenExpiresAt: dayjs().add(expiresIn, "second").toDate(),
+        ...(campaignId ? { campaignId } : {}),
+      },
+      update: {
+        username,
+        accessToken: encryptedAccessToken,
+        // Only overwrite refresh token if we got a new one (Google may omit on subsequent connects)
+        ...(encryptedRefreshToken ? { refreshToken: encryptedRefreshToken } : {}),
+        tokenExpiresAt: dayjs().add(expiresIn, "second").toDate(),
+        disconnectedAt: null,
+        campaignId: campaignId ?? undefined,
+      },
+    });
+
+    // Fire-and-forget initial sync of all YouTube videos
+    const savedAccount = await prisma.connectedAccount.findFirst({
+      where: { userId: userId!, platform: "YOUTUBE", platformUserId: channelId },
+    });
+    if (savedAccount) {
+      syncYouTubePosts(savedAccount.id, channelId, accessToken)
+        .then(() => migrateLinksAfterReconnect(userId!, savedAccount.id))
+        .then(() => {
+          return matchQueue.add(
+            "match-after-oauth",
+            { userId: userId! },
+            { jobId: `match-oauth-${userId}-${Date.now()}` },
+          );
+        })
+        .catch((err) =>
+          console.error("[youtube/callback] Initial sync or match trigger failed:", err),
+        );
+
+      // Propagate the newly-connected account to every brand this creator
+      // belongs to (fire-and-forget; never block OAuth success).
+      prisma.brandMembership
+        .findMany({
+          where: { creatorId: userId! },
+          select: { brandId: true },
+        })
+        .then((memberships) =>
+          Promise.all(
+            memberships.map((m) =>
+              syncBrandInspirationForCreator(m.brandId, userId!),
+            ),
+          ),
+        )
+        .catch((err) =>
+          console.error("[youtube/callback] Brand inspiration sync failed:", err),
+        );
+    }
+
+    const redirect = campaignId
+      ? `/campaigns/${campaignId}?success=youtube`
+      : `/accounts?success=youtube`;
+    return popupCloseOrRedirect(`${process.env.NEXTAUTH_URL}${redirect}`, "youtube", true);
+  } catch (err: unknown) {
+    const axErr = isAxiosError(err) ? err : null;
+    const detail =
+      axErr?.response?.data?.error_description ??
+      axErr?.response?.data?.error?.message ??
+      axErr?.response?.data?.error ??
+      (err instanceof Error ? err.message : "Unknown error");
+    const status = axErr?.response?.status ?? "unknown";
+    const step = axErr?.config?.url?.includes("oauth2.googleapis.com/token")
+      ? "token_exchange"
+      : axErr?.config?.url?.includes("youtube/v3/channels")
+        ? "fetch_channel"
+        : "unknown_step";
+    const safeParams = { ...axErr?.config?.params };
+    delete safeParams.client_secret;
+    delete safeParams.access_token;
+    console.error(
+      `[youtube/callback] OAuth error — step: ${step}, HTTP ${status}, detail: ${detail}`,
+    );
+    console.error(`[youtube/callback] Request URL:`, axErr?.config?.url);
+    console.error(
+      `[youtube/callback] Request params (sanitized):`,
+      JSON.stringify(safeParams),
+    );
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=youtube_failed`,
+      "youtube",
+      false,
+    );
+  }
+}

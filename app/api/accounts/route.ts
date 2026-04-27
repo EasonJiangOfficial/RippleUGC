@@ -34,6 +34,17 @@ export async function GET(req: NextRequest) {
       createdAt: true,
       campaignId: true,
       campaign: { select: { id: true, name: true, color: true } },
+      // Instagram Business profile data (refreshed periodically)
+      displayName: true,
+      profilePictureUrl: true,
+      followersCount: true,
+      followsCount: true,
+      mediaCount: true,
+      biography: true,
+      website: true,
+      profileSyncedAt: true,
+      // Facebook Page link metadata
+      fbPageName: true,
     },
     orderBy: { createdAt: "desc" },
   });
@@ -42,7 +53,7 @@ export async function GET(req: NextRequest) {
     accounts.map((a) => {
       // Strip the encrypted proxyUrl before sending to client — only expose
       // a boolean so UI can show "configured / not configured".
-      const { proxyUrl, ...rest } = a;
+      const { proxyUrl, profileSyncedAt, ...rest } = a;
       return {
         ...rest,
         tokenExpired: a.tokenExpiresAt
@@ -59,6 +70,7 @@ export async function GET(req: NextRequest) {
           ? dayjs(a.cookieExpiresAt).diff(dayjs(), "day")
           : null,
         hasProxy: !!proxyUrl,
+        profileSyncedAt: profileSyncedAt ? profileSyncedAt.toISOString() : null,
       };
     })
   );

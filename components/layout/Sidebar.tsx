@@ -22,9 +22,9 @@ import {
   Sparkles,
   AlertTriangle,
   CheckSquare,
-  BarChart3,
   Users,
   UserCog,
+  TrendingUp,
 } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
@@ -35,6 +35,7 @@ const creatorNavigation = [
   { name: "Campaigns", href: "/campaigns", icon: Folders },
   { name: "Post Planner", href: "/posts/create", icon: ListVideo },
   { name: "Calendar", href: "/calendar", icon: CalendarDays },
+  { name: "Analytics", href: "/analytics", icon: TrendingUp },
   { name: "Accounts", href: "/accounts", icon: Share2 },
   { name: "Finances", href: "/finances", icon: DollarSign },
   { name: "Engagement", href: "/engagement", icon: Zap },
@@ -44,7 +45,6 @@ const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
   { name: "Creators", href: "/brand/creators", icon: Users },
   { name: "Content Approval", href: "/brand/approval", icon: CheckSquare },
-  { name: "Analytics", href: "/brand/analytics", icon: BarChart3 },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
   { name: "Team", href: "/brand/team", icon: UserCog },
   { name: "Settings", href: "/brand/settings", icon: Settings },

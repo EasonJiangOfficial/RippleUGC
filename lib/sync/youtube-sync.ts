@@ -1,0 +1,258 @@
+/**
+ * Sync all YouTube videos for a connected channel.
+ *
+ * - Initial sync: fetches all videos via /youtube/v3/search (channel uploads, ordered by date)
+ *   then enriches with snippet + statistics via /youtube/v3/videos
+ * - Refresh: updates view counts for non-frozen posts
+ *
+ * Docs:
+ *  - https://developers.google.com/youtube/v3/docs/search/list
+ *  - https://developers.google.com/youtube/v3/docs/videos/list
+ */
+import axios from "axios";
+import { prisma } from "@/lib/prisma";
+import dayjs from "dayjs";
+
+const YT_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
+const YT_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos";
+const DEFAULT_VIEW_FREEZE_DAYS = 30;
+const MAX_RESULTS_PER_PAGE = 50;
+const VIDEOS_BATCH_SIZE = 50; // YouTube allows up to 50 ids per videos.list call
+
+interface YouTubeSnippet {
+  title?: string;
+  description?: string;
+  publishedAt?: string;
+  thumbnails?: {
+    default?: { url?: string };
+    medium?: { url?: string };
+    high?: { url?: string };
+  };
+}
+
+interface YouTubeStatistics {
+  viewCount?: string;
+  likeCount?: string;
+  commentCount?: string;
+}
+
+interface YouTubeVideoItem {
+  id: string;
+  snippet?: YouTubeSnippet;
+  statistics?: YouTubeStatistics;
+}
+
+interface SearchItem {
+  id?: { videoId?: string };
+}
+
+/**
+ * Fetch all video IDs for a channel via search.list (paginated).
+ */
+async function fetchAllVideoIds(channelId: string, accessToken: string): Promise<string[]> {
+  const ids: string[] = [];
+  let pageToken: string | undefined;
+
+  do {
+    const params: Record<string, string> = {
+      part: "id",
+      channelId,
+      type: "video",
+      order: "date",
+      maxResults: String(MAX_RESULTS_PER_PAGE),
+    };
+    if (pageToken) params.pageToken = pageToken;
+
+    const res = await axios.get<{
+      items?: SearchItem[];
+      nextPageToken?: string;
+    }>(YT_SEARCH_URL, {
+      params,
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: 15_000,
+    });
+
+    const items = res.data?.items ?? [];
+    for (const item of items) {
+      const vid = item.id?.videoId;
+      if (vid) ids.push(vid);
+    }
+    pageToken = res.data?.nextPageToken;
+  } while (pageToken);
+
+  return ids;
+}
+
+/**
+ * Fetch snippet + statistics for a list of video IDs (batched 50 at a time).
+ */
+async function fetchVideoDetails(
+  videoIds: string[],
+  accessToken: string,
+): Promise<YouTubeVideoItem[]> {
+  const out: YouTubeVideoItem[] = [];
+  for (let i = 0; i < videoIds.length; i += VIDEOS_BATCH_SIZE) {
+    const batch = videoIds.slice(i, i + VIDEOS_BATCH_SIZE);
+    const res = await axios.get<{ items?: YouTubeVideoItem[] }>(YT_VIDEOS_URL, {
+      params: { part: "snippet,statistics", id: batch.join(",") },
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: 15_000,
+    });
+    out.push(...(res.data?.items ?? []));
+  }
+  return out;
+}
+
+function parseStatNumber(value: string | undefined): number {
+  if (typeof value !== "string") return 0;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function pickThumbnailUrl(snippet: YouTubeSnippet | undefined): string | null {
+  return (
+    snippet?.thumbnails?.high?.url ??
+    snippet?.thumbnails?.medium?.url ??
+    snippet?.thumbnails?.default?.url ??
+    null
+  );
+}
+
+/**
+ * Full sync: fetch all videos, upsert into PlatformPost.
+ */
+export async function syncYouTubePosts(
+  connectedAccountId: string,
+  channelId: string,
+  accessToken: string,
+  viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS,
+): Promise<{ synced: number; errors: number }> {
+  console.log(`[YT Sync] Starting for account ${connectedAccountId}, channel ${channelId}`);
+
+  const videoIds = await fetchAllVideoIds(channelId, accessToken);
+  console.log(`[YT Sync] Found ${videoIds.length} video ids on channel`);
+
+  if (videoIds.length === 0) {
+    return { synced: 0, errors: 0 };
+  }
+
+  const videos = await fetchVideoDetails(videoIds, accessToken);
+  console.log(`[YT Sync] Fetched ${videos.length} video details from YouTube`);
+
+  let synced = 0;
+  let errors = 0;
+
+  for (const video of videos) {
+    try {
+      const publishedAt = video.snippet?.publishedAt
+        ? new Date(video.snippet.publishedAt)
+        : new Date();
+      const isFrozen = dayjs().diff(dayjs(publishedAt), "day") > viewFreezeDays;
+
+      const viewCount = parseStatNumber(video.statistics?.viewCount);
+      const likeCount = parseStatNumber(video.statistics?.likeCount);
+      const commentCount = parseStatNumber(video.statistics?.commentCount);
+
+      await prisma.platformPost.upsert({
+        where: {
+          connectedAccountId_platformPostId: {
+            connectedAccountId,
+            platformPostId: video.id,
+          },
+        },
+        create: {
+          connectedAccountId,
+          platformPostId: video.id,
+          platform: "YOUTUBE",
+          caption: video.snippet?.title ?? video.snippet?.description ?? null,
+          mediaUrl: pickThumbnailUrl(video.snippet),
+          mediaType: "VIDEO",
+          viewCount,
+          likeCount,
+          commentCount,
+          postedAt: publishedAt,
+          viewsFrozen: isFrozen,
+        },
+        update: {
+          caption: video.snippet?.title ?? video.snippet?.description ?? null,
+          mediaUrl: pickThumbnailUrl(video.snippet),
+          likeCount,
+          commentCount,
+          ...(isFrozen ? { viewsFrozen: true } : { viewCount }),
+        },
+      });
+      synced++;
+    } catch (err) {
+      console.error(`[YT Sync] Error syncing video ${video.id}:`, err);
+      errors++;
+    }
+  }
+
+  console.log(`[YT Sync] Complete: ${synced} synced, ${errors} errors`);
+  return { synced, errors };
+}
+
+/**
+ * Refresh view counts only for non-frozen YouTube posts.
+ */
+export async function refreshYouTubeViews(
+  connectedAccountId: string,
+  accessToken: string,
+  viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS,
+): Promise<number> {
+  const posts = await prisma.platformPost.findMany({
+    where: {
+      connectedAccountId,
+      platform: "YOUTUBE",
+      viewsFrozen: false,
+    },
+    select: { id: true, platformPostId: true, postedAt: true },
+  });
+
+  console.log(`[YT Refresh] Refreshing views for ${posts.length} posts`);
+
+  // Freeze posts that just crossed the freeze threshold
+  const toFreeze = posts.filter(
+    (p) => dayjs().diff(dayjs(p.postedAt), "day") > viewFreezeDays,
+  );
+  if (toFreeze.length > 0) {
+    await prisma.platformPost.updateMany({
+      where: { id: { in: toFreeze.map((p) => p.id) } },
+      data: { viewsFrozen: true },
+    });
+  }
+
+  const activePosts = posts.filter(
+    (p) => dayjs().diff(dayjs(p.postedAt), "day") <= viewFreezeDays,
+  );
+  if (activePosts.length === 0) return 0;
+
+  const activeIds = activePosts.map((p) => p.platformPostId);
+  const videos = await fetchVideoDetails(activeIds, accessToken);
+
+  const statsById = new Map<string, { viewCount: number; likeCount: number; commentCount: number }>();
+  for (const v of videos) {
+    statsById.set(v.id, {
+      viewCount: parseStatNumber(v.statistics?.viewCount),
+      likeCount: parseStatNumber(v.statistics?.likeCount),
+      commentCount: parseStatNumber(v.statistics?.commentCount),
+    });
+  }
+
+  let updated = 0;
+  for (const post of activePosts) {
+    const stats = statsById.get(post.platformPostId);
+    if (!stats) continue;
+    await prisma.platformPost.update({
+      where: { id: post.id },
+      data: {
+        viewCount: stats.viewCount,
+        likeCount: stats.likeCount,
+        commentCount: stats.commentCount,
+      },
+    });
+    updated++;
+  }
+
+  return updated;
+}

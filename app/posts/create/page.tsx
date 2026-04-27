@@ -11,6 +11,7 @@ import {
   Clock,
   X,
   Instagram,
+  Youtube,
   ChevronDown,
   Sparkles,
   FolderOpen,
@@ -29,6 +30,7 @@ import { PerformanceGraph } from "@/components/posts/PerformanceGraph";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -949,7 +951,9 @@ export default function CreatePostPage() {
                         </div>
                       ) : (
                         <div className="space-y-2">
-                          {driveCampaignAccounts.map((acc) => (
+                          {driveCampaignAccounts
+                            .filter((acc) => YOUTUBE_ENABLED || acc.platform !== "YOUTUBE")
+                            .map((acc) => (
                             <label
                               key={acc.id}
                               className={`flex items-center gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
@@ -967,6 +971,8 @@ export default function CreatePostPage() {
                               <div className="w-7 h-7 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
                                 {acc.platform.toLowerCase() === "instagram" ? (
                                   <Instagram className="w-3.5 h-3.5 text-blue-400" />
+                                ) : acc.platform.toLowerCase() === "youtube" ? (
+                                  <Youtube className="w-3.5 h-3.5 text-red-500" />
                                 ) : (
                                   <TikTokIcon className="w-3.5 h-3.5 fill-white" />
                                 )}
@@ -1167,7 +1173,7 @@ export default function CreatePostPage() {
                   <span className="flex-shrink-0 w-6 h-6 rounded-full bg-blue-600/20 text-blue-400 text-xs font-bold flex items-center justify-center">5</span>
                   <div>
                     <span className="font-medium text-themed">Select accounts</span>
-                    {" -- pick which Instagram/TikTok accounts to post to"}
+                    {" -- pick which Instagram/TikTok/YouTube accounts to post to"}
                   </div>
                 </li>
                 <li className="flex gap-3">

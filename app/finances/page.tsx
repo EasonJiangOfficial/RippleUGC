@@ -28,6 +28,7 @@ import {
   ArrowUpDown,
   Instagram,
   RefreshCw,
+  Youtube,
 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 import dayjs from "dayjs";
@@ -120,6 +121,9 @@ function buildPlatformUrl(platform: string, username: string, platformPostId: st
   }
   if (platform === "TIKTOK") {
     return `https://www.tiktok.com/@${username}/video/${platformPostId}`;
+  }
+  if (platform === "YOUTUBE") {
+    return `https://youtu.be/${platformPostId}`;
   }
   return null;
 }
@@ -695,6 +699,8 @@ export default function FinancesPage() {
                             >
                               {t.platform === "INSTAGRAM" ? (
                                 <Instagram className="w-3 h-3" />
+                              ) : t.platform === "YOUTUBE" ? (
+                                <Youtube className="w-3 h-3 text-red-500" />
                               ) : (
                                 <TikTokIcon className="w-3 h-3" />
                               )}

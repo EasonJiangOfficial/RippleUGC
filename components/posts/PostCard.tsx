@@ -9,6 +9,7 @@ import {
   Eye,
   TrendingUp,
   CheckCircle2,
+  Youtube,
 } from "lucide-react";
 
 const TikTokIcon = ({ className }: { className?: string }) => (
@@ -124,6 +125,7 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
   const router = useRouter();
   const igTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "instagram");
   const ttTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "tiktok");
+  const ytTarget = targets.find((t) => t.connectedAccount.platform.toLowerCase() === "youtube");
   const totalViews = targets.reduce((s, t) => s + (t.viewCount ?? 0), 0);
 
   return (
@@ -199,6 +201,29 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
               {ttTarget.viewCount != null && (
                 <span className="text-themed-dim ml-1 flex items-center gap-0.5">
                   <Eye className="w-3 h-3" />{fmtViews(ttTarget.viewCount)}
+                </span>
+              )}
+            </div>
+          )}
+          {ytTarget && (
+            <div className="flex items-center gap-1 text-xs text-themed-muted">
+              <Youtube className="w-3.5 h-3.5 text-red-500" />
+              {status === "PUBLISHED" && ytTarget.platformPostId ? (
+                <a
+                  href={`https://youtu.be/${ytTarget.platformPostId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="hover:underline"
+                >
+                  @{ytTarget.connectedAccount.username}
+                </a>
+              ) : (
+                <span>@{ytTarget.connectedAccount.username}</span>
+              )}
+              {ytTarget.viewCount != null && (
+                <span className="text-themed-dim ml-1 flex items-center gap-0.5">
+                  <Eye className="w-3 h-3" />{fmtViews(ytTarget.viewCount)}
                 </span>
               )}
             </div>

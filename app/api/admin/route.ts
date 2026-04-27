@@ -129,6 +129,7 @@ export async function GET(_req: NextRequest) {
         email: true,
         brandName: true,
         createdAt: true,
+        onboardingCompleted: true,
         _count: {
           select: {
             brandCampaigns: true,
@@ -216,6 +217,7 @@ export async function GET(_req: NextRequest) {
         email: b.email,
         brandName: b.brandName,
         createdAt: b.createdAt,
+        onboardingCompleted: b.onboardingCompleted,
         campaignCount: b._count.brandCampaigns,
         campaigns: b.brandCampaigns.map((c) => ({
           id: c.id,

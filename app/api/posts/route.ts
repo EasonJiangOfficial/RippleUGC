@@ -14,6 +14,7 @@ import { notifyNewPost, resolveMessagingSourceCampaignId } from "@/lib/messaging
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
 import { createNotification } from "@/lib/notification-service";
+import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
 import dayjs from "dayjs";
 
 const createSchema = z.object({
@@ -89,6 +90,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: `${missingIds.length} account(s) not found — they may have been disconnected. Please re-select your accounts.` },
       { status: 404 }
+    );
+  }
+
+  if (!YOUTUBE_ENABLED && accounts.some((a) => a.platform === "YOUTUBE")) {
+    return NextResponse.json(
+      { error: "YouTube posting is coming soon. Please remove YouTube accounts from this post." },
+      { status: 400 }
     );
   }
 
@@ -199,8 +207,14 @@ export async function POST(req: NextRequest) {
         { delay: delayMs, jobId }
       );
 
-      // Schedule warmup sessions for accounts with autoWarmup enabled and cookies linked
-      const warmupAccounts = accounts.filter((a) => a.autoWarmup && !!a.browserCookies);
+      // Schedule warmup sessions for accounts with autoWarmup enabled and cookies linked.
+      // YouTube uses an API-only flow with no browser bot, so it never warms up.
+      const warmupAccounts = accounts.filter(
+        (a) =>
+          a.autoWarmup &&
+          !!a.browserCookies &&
+          (a.platform === "INSTAGRAM" || a.platform === "TIKTOK"),
+      );
 
       if (warmupAccounts.length > 0) {
         const siteSettings = await getSiteSettings();
@@ -212,7 +226,7 @@ export async function POST(req: NextRequest) {
             "warmup-session",
             {
               connectedAccountId: account.id,
-              platform: account.platform,
+              platform: account.platform as "INSTAGRAM" | "TIKTOK",
               username: account.username,
               scheduledPostId: post.id,
               sessionType: "pre-post",
@@ -225,7 +239,7 @@ export async function POST(req: NextRequest) {
             "warmup-session",
             {
               connectedAccountId: account.id,
-              platform: account.platform,
+              platform: account.platform as "INSTAGRAM" | "TIKTOK",
               username: account.username,
               scheduledPostId: post.id,
               sessionType: "post-post",

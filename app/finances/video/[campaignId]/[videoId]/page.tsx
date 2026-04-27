@@ -18,6 +18,7 @@ import {
   Video as VideoIcon,
   DollarSign,
   TrendingUp,
+  Youtube,
 } from "lucide-react";
 
 dayjs.extend(relativeTime);
@@ -30,6 +31,7 @@ const TikTokIcon = ({ className }: { className?: string }) => (
 
 function PlatformIcon({ platform, className }: { platform: string; className?: string }) {
   if (platform === "INSTAGRAM") return <Instagram className={className} />;
+  if (platform === "YOUTUBE") return <Youtube className={className} />;
   return <TikTokIcon className={className} />;
 }
 
@@ -45,6 +47,7 @@ function fmtMoney(n: number): string {
 
 function buildPlatformUrl(platform: string, username: string, platformPostId: string): string {
   if (platform === "INSTAGRAM") return `https://www.instagram.com/reel/${platformPostId}/`;
+  if (platform === "YOUTUBE") return `https://youtu.be/${platformPostId}`;
   return `https://www.tiktok.com/@${username}/video/${platformPostId}`;
 }
 
@@ -273,12 +276,18 @@ export default function VideoDetailPage() {
                   <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${
                     post.platform === "INSTAGRAM"
                       ? "bg-blue-500/10 border border-blue-500/20"
+                      : post.platform === "YOUTUBE"
+                      ? "bg-red-500/10 border border-red-500/20"
                       : "bg-white/10 border border-white/20"
                   }`}>
                     <PlatformIcon
                       platform={post.platform}
                       className={`w-4 h-4 ${
-                        post.platform === "INSTAGRAM" ? "text-blue-400" : "text-themed-muted"
+                        post.platform === "INSTAGRAM"
+                          ? "text-blue-400"
+                          : post.platform === "YOUTUBE"
+                          ? "text-red-500"
+                          : "text-themed-muted"
                       }`}
                     />
                   </div>

@@ -14,6 +14,7 @@ import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/storage";
 import { publishToInstagram } from "@/lib/posting/instagram";
 import { publishToTikTok } from "@/lib/posting/tiktok";
+import { publishToYouTube } from "@/lib/posting/youtube";
 import { decrypt, encrypt } from "@/lib/encrypt";
 import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
 import { sendFailureEmail, sendTokenExpiryEmail, sendTrialExpiryEmail } from "@/lib/notifications";
@@ -28,6 +29,7 @@ import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
+import { syncYouTubePosts } from "@/lib/sync/youtube-sync";
 import { runInstagramEngagement } from "@/lib/engagement/instagram-bot";
 import { runTikTokEngagement } from "@/lib/engagement/tiktok-bot";
 import { reconcileAllBrandInspirations } from "@/lib/brand-inspiration";
@@ -139,10 +141,16 @@ const worker = new Worker<PublishJobData>(
 
     await log("INFO", `Publishing started — ${post.targets.length} target(s)`);
 
-    // Pre-post warmup: queue 5-min warmup for accounts with autoWarmup enabled
+    // Pre-post warmup: queue 5-min warmup for accounts with autoWarmup enabled.
+    // YouTube uses an API-only flow with no browser bot, so it never warms up.
     const warmupAccounts = post.targets
       .map((t) => t.connectedAccount)
-      .filter((a) => a.autoWarmup && a.browserCookies);
+      .filter(
+        (a) =>
+          a.autoWarmup &&
+          a.browserCookies &&
+          (a.platform === "INSTAGRAM" || a.platform === "TIKTOK"),
+      );
 
     if (warmupAccounts.length > 0) {
       await log("INFO", `Pre-post warmup for ${warmupAccounts.length} account(s)...`);
@@ -307,6 +315,16 @@ const worker = new Worker<PublishJobData>(
             account.platformUserId,
             decryptedToken,
             videoUrl,
+            finalCaption
+          );
+          platformPostId = result.platformPostId;
+        } else if (account.platform === "YOUTUBE") {
+          // YouTube Shorts: derive title from caption first line (max 100 chars).
+          const ytTitle = finalCaption.split("\n")[0]?.trim() || "Untitled";
+          const result = await publishToYouTube(
+            decryptedToken,
+            videoUrl,
+            ytTitle,
             finalCaption
           );
           platformPostId = result.platformPostId;
@@ -1301,6 +1319,15 @@ cron.schedule("0 * * * *", async () => {
             } else if (account.platform === "TIKTOK") {
               const result = await syncTikTokPosts(
                 account.id,
+                token,
+                settings.viewFreezeDays
+              );
+              totalSynced += result.synced;
+              if (result.errors > 0) totalErrors += result.errors;
+            } else if (account.platform === "YOUTUBE") {
+              const result = await syncYouTubePosts(
+                account.id,
+                account.platformUserId,
                 token,
                 settings.viewFreezeDays
               );
