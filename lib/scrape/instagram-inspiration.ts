@@ -53,11 +53,15 @@ const USER_AGENTS = [
 
 /**
  * Two-stage IG free web scraper:
- *   1. /api/v1/users/web_profile_info — gets user_id and the first ~12 posts
- *   2. /api/v1/feed/user/{user_id} — paginates up to ~50 posts using max_id
+ *   1. /api/v1/users/web_profile_info — gets user_id, first ~12 posts, +
+ *      the GraphQL pagination cursor (`end_cursor`).
+ *   2. /graphql/query — paginates from that cursor up to `limit` posts.
+ *      The GraphQL endpoint is the same one IG's own profile page uses
+ *      for "load more" — public, unauthenticated, but query_hash drifts
+ *      every few months and has to be updated when it does.
  *
- * Stage 1 is unavoidable (we need the user_id). Stage 2 is best-effort —
- * if it fails we fall back to whatever stage 1 returned (the old behavior).
+ * Stage 1 is unavoidable (we need user_id and the first cursor). Stage 2
+ * is best-effort — if it fails we fall back to stage 1's posts.
  */
 export async function scrapeInstagramViaWebApi(
   targetUsername: string,
@@ -70,6 +74,8 @@ export async function scrapeInstagramViaWebApi(
   let lastErr: Error | null = null;
   let userId: string | null = null;
   let stage1Videos: InspirationVideoData[] = [];
+  let endCursor: string | null = null;
+  let hasNextPage = false;
 
   // Stage 1: profile info + first page of posts
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -97,7 +103,10 @@ export async function scrapeInstagramViaWebApi(
       if (!user) throw new Error(`User @${cleanUsername} not found or profile is private`);
 
       userId = String(user.id ?? user.pk ?? "");
-      stage1Videos = parseWebApiResponse(user, cleanUsername);
+      const parsed = parseWebApiResponse(user, cleanUsername);
+      stage1Videos = parsed.videos;
+      endCursor = parsed.endCursor;
+      hasNextPage = parsed.hasNextPage;
       lastErr = null;
       break;
     } catch (err: unknown) {
@@ -109,11 +118,15 @@ export async function scrapeInstagramViaWebApi(
 
   if (lastErr) throw lastErr;
 
-  // Stage 2: paginate via the mobile feed endpoint up to `limit` videos
-  if (userId && stage1Videos.length < limit) {
+  // Stage 2: paginate via GraphQL endpoint from where stage 1 left off.
+  if (userId && hasNextPage && endCursor && stage1Videos.length < limit) {
     try {
-      const more = await fetchUserFeedPaginated(userId, cleanUsername, limit - stage1Videos.length);
-      // Dedupe by platformVideoId (stage 1 + stage 2 may overlap on the most recent posts)
+      const more = await fetchUserFeedViaGraphql(
+        userId,
+        cleanUsername,
+        endCursor,
+        limit - stage1Videos.length,
+      );
       const seen = new Set(stage1Videos.map((v) => v.platformVideoId));
       for (const v of more) {
         if (!seen.has(v.platformVideoId)) {
@@ -125,7 +138,6 @@ export async function scrapeInstagramViaWebApi(
         `[IG Inspiration] @${cleanUsername}: ${stage1Videos.length} total videos (stage 1 + stage 2 pagination)`,
       );
     } catch (err) {
-      // Stage 2 is best-effort — log and return whatever stage 1 gave us
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[IG Inspiration] Stage 2 pagination failed for @${cleanUsername}: ${msg} (returning ${stage1Videos.length} from stage 1)`);
     }
@@ -135,74 +147,102 @@ export async function scrapeInstagramViaWebApi(
 }
 
 /**
- * Stage 2: walk /api/v1/feed/user/{user_id} with max_id pagination.
- * Returns videos beyond the first page. Stops at `wantedCount` or when
- * the feed runs out / errors.
+ * IG's profile-page "load more" GraphQL query for user timeline media.
+ * IG rotates these hashes every few months; if Stage 2 starts returning
+ * 400/404 across the board, refresh by visiting a public IG profile in
+ * a logged-out browser, opening DevTools → Network, and clicking "More"
+ * — the request to /graphql/query/ will reveal the current query_hash.
+ *
+ * Allow override via env so we don't have to redeploy when IG rotates.
  */
-async function fetchUserFeedPaginated(
+const PROFILE_TIMELINE_QUERY_HASH =
+  process.env.IG_PROFILE_TIMELINE_QUERY_HASH ?? "8c2a529969ee035a5063f2fc8602a0fd";
+
+/**
+ * Stage 2: paginate user timeline via the public GraphQL endpoint that
+ * IG's own profile page uses for "load more". Same parser shape as
+ * stage 1 since both use edge_owner_to_timeline_media.
+ */
+async function fetchUserFeedViaGraphql(
   userId: string,
   username: string,
+  startCursor: string,
   wantedCount: number,
 ): Promise<InspirationVideoData[]> {
-  const PAGE_SIZE = 12; // IG returns ~12 per page on this endpoint
-  const MAX_PAGES = 5; // 5 × 12 = 60 max requests, gives us up to 50 with deduping
+  const MAX_PAGES = 5;
+  const PAGE_SIZE = 12;
   const out: InspirationVideoData[] = [];
-  let maxId: string | null = null;
+  let cursor: string | null = startCursor;
 
-  for (let page = 0; page < MAX_PAGES && out.length < wantedCount; page++) {
+  for (let page = 0; page < MAX_PAGES && out.length < wantedCount && cursor; page++) {
     const ua = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
-    const url = new URL(`https://www.instagram.com/api/v1/feed/user/${userId}/`);
-    url.searchParams.set("count", String(PAGE_SIZE));
-    if (maxId) url.searchParams.set("max_id", maxId);
+    const variables = {
+      id: userId,
+      first: PAGE_SIZE,
+      after: cursor,
+    };
+    const url =
+      `https://www.instagram.com/graphql/query/` +
+      `?query_hash=${PROFILE_TIMELINE_QUERY_HASH}` +
+      `&variables=${encodeURIComponent(JSON.stringify(variables))}`;
 
-    const res = await axios.get(url.toString(), {
+    const res = await axios.get(url, {
       headers: {
         "User-Agent": ua,
         "X-IG-App-ID": process.env.IG_WEB_APP_ID ?? "936619743392459",
+        "X-Requested-With": "XMLHttpRequest",
         Accept: "*/*",
+        Referer: `https://www.instagram.com/${username}/`,
       },
       timeout: 15_000,
       ...getProxyConfig(),
     });
 
-    const items: unknown = res.data?.items;
-    if (!Array.isArray(items) || items.length === 0) break;
+    const media = res.data?.data?.user?.edge_owner_to_timeline_media;
+    const edges: unknown = media?.edges;
+    if (!Array.isArray(edges) || edges.length === 0) break;
 
-    for (const item of items) {
-      if (typeof item !== "object" || item === null) continue;
-      const v = item as Record<string, unknown>;
-      const isVideo = v.media_type === 2 || v.video_versions !== undefined;
-      if (!isVideo) continue;
+    for (const edge of edges) {
+      if (typeof edge !== "object" || edge === null) continue;
+      const node = (edge as { node?: unknown }).node;
+      if (typeof node !== "object" || node === null) continue;
+      const n = node as Record<string, unknown>;
+      if (n.is_video !== true) continue;
 
-      const code = typeof v.code === "string" ? v.code : "";
-      const id = String(v.id ?? v.pk ?? "");
+      const id = String(n.id ?? "");
       if (!id) continue;
+      const shortcode = typeof n.shortcode === "string" ? n.shortcode : id;
 
-      const caption = ((v.caption as Record<string, unknown> | null)?.text as string | undefined) ?? null;
-      const imageVersions = v.image_versions2 as Record<string, unknown> | undefined;
-      const candidates = (imageVersions?.candidates as Array<Record<string, unknown>> | undefined) ?? [];
-      const thumbnailUrl = (candidates[0]?.url as string | undefined) ?? null;
-      const videoVersions = v.video_versions as Array<Record<string, unknown>> | undefined;
-      const mediaUrl = (videoVersions?.[0]?.url as string | undefined) ?? null;
-      const takenAt = typeof v.taken_at === "number" ? v.taken_at : 0;
+      const captionEdges = (n.edge_media_to_caption as Record<string, unknown> | undefined)
+        ?.edges as Array<Record<string, unknown>> | undefined;
+      const captionNode = captionEdges?.[0]?.node as Record<string, unknown> | undefined;
+      const caption = typeof captionNode?.text === "string" ? captionNode.text : null;
 
       out.push({
         platformVideoId: id,
         caption,
-        thumbnailUrl,
-        mediaUrl,
-        postUrl: code ? `https://www.instagram.com/reel/${code}/` : `https://www.instagram.com/p/${id}/`,
-        viewCount: Number(v.play_count ?? v.video_view_count ?? v.view_count ?? 0),
-        likeCount: Number(v.like_count ?? 0),
-        commentCount: Number(v.comment_count ?? 0),
-        postedAt: new Date(takenAt * 1000),
+        thumbnailUrl: (n.thumbnail_src as string | undefined) ?? (n.display_url as string | undefined) ?? null,
+        mediaUrl: (n.video_url as string | undefined) ?? null,
+        postUrl: `https://www.instagram.com/reel/${shortcode}/`,
+        viewCount: Number(n.video_view_count ?? 0),
+        likeCount: Number(
+          (n.edge_liked_by as Record<string, unknown> | undefined)?.count ??
+            (n.edge_media_preview_like as Record<string, unknown> | undefined)?.count ??
+            0,
+        ),
+        commentCount: Number(
+          (n.edge_media_to_comment as Record<string, unknown> | undefined)?.count ?? 0,
+        ),
+        postedAt: new Date((Number(n.taken_at_timestamp) ?? 0) * 1000),
       });
       if (out.length >= wantedCount) break;
     }
 
-    const nextMaxId = res.data?.next_max_id;
-    if (!nextMaxId || res.data?.more_available === false) break;
-    maxId = String(nextMaxId);
+    const pageInfo = (media as Record<string, unknown> | undefined)?.page_info as
+      | Record<string, unknown>
+      | undefined;
+    if (!pageInfo || pageInfo.has_next_page !== true) break;
+    cursor = typeof pageInfo.end_cursor === "string" ? pageInfo.end_cursor : null;
 
     // Polite stagger between pages
     await new Promise((r) => setTimeout(r, 800 + Math.random() * 800));
@@ -212,12 +252,18 @@ async function fetchUserFeedPaginated(
   return out;
 }
 
-function parseWebApiResponse(user: any, cleanUsername: string): InspirationVideoData[] {
+interface ParsedStage1 {
+  videos: InspirationVideoData[];
+  endCursor: string | null;
+  hasNextPage: boolean;
+}
 
-  const edges = user.edge_owner_to_timeline_media?.edges ?? [];
+function parseWebApiResponse(user: any, cleanUsername: string): ParsedStage1 {
+  const media = user.edge_owner_to_timeline_media;
+  const edges = media?.edges ?? [];
   if (edges.length === 0) {
     console.warn(`[IG Inspiration] Web API returned 0 posts for @${cleanUsername}`);
-    return [];
+    return { videos: [], endCursor: null, hasNextPage: false };
   }
 
   console.log(`[IG Inspiration] Web API returned ${edges.length} posts for @${cleanUsername}`);
@@ -240,8 +286,12 @@ function parseWebApiResponse(user: any, cleanUsername: string): InspirationVideo
     });
   }
 
+  const pageInfo = media?.page_info;
+  const endCursor = typeof pageInfo?.end_cursor === "string" ? pageInfo.end_cursor : null;
+  const hasNextPage = pageInfo?.has_next_page === true;
+
   console.log(`[IG Inspiration] ${videos.length} videos (of ${edges.length} posts) for @${cleanUsername}`);
-  return videos;
+  return { videos, endCursor, hasNextPage };
 }
 
 /**

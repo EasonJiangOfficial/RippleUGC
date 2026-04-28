@@ -480,6 +480,10 @@ model PublicCreator {
   followerCount Int?
   lastScrapedAt DateTime?
   scrapeError   String?   @db.Text // last scrape error message, null if OK
+  // Set to true after a Graph API business_discovery call fails with the
+  // "nonexisting field" error — meaning the IG account is Personal, not
+  // Business/Creator. Skipping Graph API on these saves a request per refresh.
+  graphApiUnavailable Boolean @default(false)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
