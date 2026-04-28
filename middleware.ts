@@ -115,8 +115,6 @@ export async function middleware(req: NextRequest) {
   const CREATOR_ROUTE_PREFIXES = [
     "/dashboard",
     "/accounts",
-    "/analytics",
-    "/calendar",
     "/campaigns",
     "/engagement",
     "/finances",

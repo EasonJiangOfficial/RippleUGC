@@ -13,7 +13,6 @@ import {
   Instagram,
   Youtube,
   ChevronDown,
-  Sparkles,
   FolderOpen,
   Info,
   HardDrive,
@@ -22,11 +21,14 @@ import {
   Save,
   Unlink,
   FlaskConical,
+  ListVideo,
+  CalendarDays,
 } from "lucide-react";
 import { PostPlanner } from "@/components/posts/PostPlanner";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { BatchDriveModal } from "@/components/posts/BatchDriveModal";
 import { PerformanceGraph } from "@/components/posts/PerformanceGraph";
+import { PostCalendar } from "@/components/posts/PostCalendar";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
@@ -154,8 +156,13 @@ function FolderSearchPicker({
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
+type PlannerTab = "plan" | "calendar";
+
 export default function CreatePostPage() {
   const toast = useToast();
+
+  // ─── Tab state ─────────────────────────────────────────────────────────────
+  const [activeTab, setActiveTab] = useState<PlannerTab>("plan");
 
   // ─── Plan status state ─────────────────────────────────────────────────────
   const [uploadLimit, setUploadLimit] = useState<{ today: number; limit: number } | null>(null);
@@ -563,6 +570,38 @@ export default function CreatePostPage() {
         )}
       </div>
 
+      {/* ─── Tab Switcher (sticky) ────────────────────────────────────── */}
+      <div className="sticky top-0 z-10 -mx-2 px-2 py-2 backdrop-blur-md bg-[var(--background)]/70 border-b border-themed">
+        <div className="flex items-center gap-1 surface-secondary border border-themed rounded-xl p-1 w-fit">
+          {([
+            { key: "plan" as const, label: "Plan", icon: ListVideo },
+            { key: "calendar" as const, label: "Calendar", icon: CalendarDays },
+          ]).map(({ key, label, icon: Icon }) => {
+            const isActive = activeTab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setActiveTab(key)}
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                  isActive
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-themed-muted hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                }`}
+                aria-pressed={isActive}
+              >
+                <Icon className="w-4 h-4" />
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {activeTab === "calendar" ? (
+        <PostCalendar />
+      ) : (
+        <>
       {/* ─── Performance Graph ─────────────────────────────────────────── */}
       <PerformanceGraph />
 
@@ -1211,6 +1250,8 @@ export default function CreatePostPage() {
           </motion.div>
         )}
       </AnimatePresence>
+        </>
+      )}
     </div>
   );
 }

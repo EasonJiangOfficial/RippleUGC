@@ -36,6 +36,8 @@ import {
   Share2,
   Instagram,
   Video,
+  Users,
+  MousePointerClick,
 } from "lucide-react";
 import { PostCard } from "@/components/posts/PostCard";
 import { NotificationInbox } from "@/components/notifications/NotificationInbox";
@@ -88,6 +90,208 @@ function getGreeting(): string {
   if (hour < 12) return "Good morning";
   if (hour < 17) return "Good afternoon";
   return "Good evening";
+}
+
+// ─── Instagram (last 30 days) widget ───────────────────────────────────────
+
+interface DashboardAccountInsightDataPoint {
+  readonly date: string;
+  readonly value: number;
+}
+
+interface DashboardAccountInsights {
+  readonly reach: DashboardAccountInsightDataPoint[];
+  readonly views: DashboardAccountInsightDataPoint[];
+  readonly accountsEngaged: DashboardAccountInsightDataPoint[];
+  readonly totalInteractions: DashboardAccountInsightDataPoint[];
+  readonly netFollowerChange: number | null;
+  readonly profileLinksTaps: number | null;
+}
+
+interface DashboardAccountSummary {
+  readonly username: string;
+  readonly profilePictureUrl: string | null;
+}
+
+interface InstagramInsightsResponse {
+  readonly accountInsights: DashboardAccountInsights | null;
+  readonly account: DashboardAccountSummary | null;
+}
+
+function sumSeries(series: readonly DashboardAccountInsightDataPoint[]): number {
+  return series.reduce((sum, p) => sum + p.value, 0);
+}
+
+function fmtCompact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString();
+}
+
+function InstagramInsightsWidget() {
+  const [data, setData] = useState<InstagramInsightsResponse | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoading(true);
+    setErrorMessage(null);
+
+    fetch("/api/dashboard/instagram-insights")
+      .then(async (res) => {
+        const json = (await res.json().catch(() => null)) as
+          | (InstagramInsightsResponse & { error?: string })
+          | null;
+        if (cancelled) return;
+        if (!res.ok) {
+          setErrorMessage(json?.error ?? "Could not load Instagram insights.");
+          setData(null);
+          return;
+        }
+        setData(json ?? null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setErrorMessage("Could not load Instagram insights.");
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (isLoading) {
+    return (
+      <GlassCard className="p-5">
+        <div className="flex items-center gap-2 mb-4">
+          <Instagram className="h-4 w-4 text-blue-400" />
+          <h2 className="text-sm font-semibold text-themed">
+            Instagram (last 30 days)
+          </h2>
+        </div>
+        <div className="flex items-center justify-center py-8">
+          <Spinner size="md" />
+        </div>
+      </GlassCard>
+    );
+  }
+
+  // No IG account connected → connect prompt
+  if (!data || data.account === null) {
+    return (
+      <GlassCard className="p-5">
+        <div className="flex items-center gap-2 mb-3">
+          <Instagram className="h-4 w-4 text-blue-400" />
+          <h2 className="text-sm font-semibold text-themed">
+            Instagram (last 30 days)
+          </h2>
+        </div>
+        <div className="flex flex-col items-center justify-center py-4 gap-2">
+          <p className="text-xs text-themed-dim text-center">
+            Connect an Instagram Business account to see reach, engagement, and follower stats here.
+          </p>
+          <Link href="/accounts">
+            <Button variant="primary" size="sm">
+              Connect Instagram
+            </Button>
+          </Link>
+        </div>
+      </GlassCard>
+    );
+  }
+
+  if (errorMessage || data.accountInsights === null) {
+    return (
+      <GlassCard className="p-5">
+        <div className="flex items-center gap-2 mb-3">
+          <Instagram className="h-4 w-4 text-blue-400" />
+          <h2 className="text-sm font-semibold text-themed">
+            Instagram (last 30 days)
+          </h2>
+          <span className="text-xs text-themed-dim ml-auto">@{data.account.username}</span>
+        </div>
+        <div className="py-4 text-center">
+          <AlertOctagon className="h-5 w-5 text-amber-400 mx-auto mb-2" />
+          <p className="text-xs text-themed-muted">
+            {errorMessage ?? "Insights are temporarily unavailable. Try again in a few minutes."}
+          </p>
+        </div>
+      </GlassCard>
+    );
+  }
+
+  const insights = data.accountInsights;
+  const reachTotal = sumSeries(insights.reach);
+  const interactionsTotal = sumSeries(insights.totalInteractions);
+  const profileTaps = insights.profileLinksTaps ?? 0;
+  const netFollowers = insights.netFollowerChange ?? 0;
+
+  return (
+    <GlassCard className="p-5">
+      <div className="flex items-center gap-2 mb-4">
+        <Instagram className="h-4 w-4 text-blue-400" />
+        <h2 className="text-sm font-semibold text-themed">
+          Instagram (last 30 days)
+        </h2>
+        <span className="text-xs text-themed-dim ml-auto">@{data.account.username}</span>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="surface-secondary border border-themed rounded-xl p-3">
+          <div className="flex items-center gap-1.5 text-themed-dim mb-1">
+            <Eye className="w-3.5 h-3.5" />
+            <span className="text-[10px] font-medium uppercase tracking-wider">Reach</span>
+          </div>
+          <p className="text-lg font-semibold text-themed tabular-nums">
+            {fmtCompact(reachTotal)}
+          </p>
+        </div>
+
+        <div className="surface-secondary border border-themed rounded-xl p-3">
+          <div className="flex items-center gap-1.5 text-themed-dim mb-1">
+            <Heart className="w-3.5 h-3.5" />
+            <span className="text-[10px] font-medium uppercase tracking-wider">Engagement</span>
+          </div>
+          <p className="text-lg font-semibold text-themed tabular-nums">
+            {fmtCompact(interactionsTotal)}
+          </p>
+        </div>
+
+        <div className="surface-secondary border border-themed rounded-xl p-3">
+          <div className="flex items-center gap-1.5 text-themed-dim mb-1">
+            <MousePointerClick className="w-3.5 h-3.5" />
+            <span className="text-[10px] font-medium uppercase tracking-wider">Profile Taps</span>
+          </div>
+          <p className="text-lg font-semibold text-themed tabular-nums">
+            {fmtCompact(profileTaps)}
+          </p>
+        </div>
+
+        <div className="surface-secondary border border-themed rounded-xl p-3">
+          <div className="flex items-center gap-1.5 text-themed-dim mb-1">
+            <Users className="w-3.5 h-3.5" />
+            <span className="text-[10px] font-medium uppercase tracking-wider">Net Followers</span>
+          </div>
+          <p
+            className={`text-lg font-semibold tabular-nums ${
+              netFollowers > 0
+                ? "text-emerald-500"
+                : netFollowers < 0
+                  ? "text-red-500"
+                  : "text-themed"
+            }`}
+          >
+            {netFollowers > 0 ? "+" : ""}
+            {fmtCompact(netFollowers)}
+          </p>
+        </div>
+      </div>
+    </GlassCard>
+  );
 }
 
 export default function DashboardPage() {
@@ -320,6 +524,9 @@ export default function DashboardPage() {
           })}
         </div>
       </div>
+
+      {/* ── Instagram (last 30 days) widget ── */}
+      <InstagramInsightsWidget />
 
       {/* ── Charts Row ── */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">

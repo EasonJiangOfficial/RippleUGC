@@ -78,28 +78,27 @@ Demonstrates `instagram_business_content_publish`.
 5. Set the schedule time to **2 minutes from now** (close enough for a live demo)
 6. Click **"Schedule Post"**
 7. Toast: _"Post scheduled."_
-8. Navigate to **"Calendar"** in the sidebar → show the scheduled post on the calendar
+8. Click the **"Calendar"** tab on the Post Planner page → show the scheduled post on the calendar
 9. **WAIT** for the scheduled time to pass and the post to publish (~2 min — you can speed this up in editing)
-10. Refresh the calendar → status changes to **"Published"**
+10. Refresh the calendar tab → status changes to **"Published"**
 11. **Open Instagram on your phone or another tab** → navigate to @writingwitheason → show the post is actually live on Instagram
 
 **Caption / narration:** _"The user uploads a video, writes a caption, schedules it. RippleUGC uses the instagram_business_content_publish permission to publish the Reel to their Instagram Business account at the scheduled time. Here it is live on Instagram."_
 
 > ⚠️ Do NOT skip showing the post live on Instagram. Meta wants to confirm the publish actually worked — not just that you clicked the button.
 
-### Scene 5 — View per-post analytics (~60 sec)
+### Scene 5 — View per-post + account-level insights (~60 sec)
 
 Demonstrates `instagram_business_manage_insights`.
 
-1. Click **"Analytics"** in the sidebar → arrive at `/analytics`
-2. Account selector auto-picks the connected account
-3. **4 stat cards visible:** Reach, Views, Engagement, Net Followers (last 30 days). Pause 2-3 sec.
-4. **Click the "30 days"** pill, then click **"7 days"** → cards re-fetch with the new range
-5. Scroll down to the **"Recent Posts"** table:
-   - Each row shows: thumbnail, caption, type badge (REEL/POST), posted time, reach, views, likes, comments, saves, shares, engagement rate
-6. Pause 3 seconds on the table so reviewers see the per-post metrics
+1. From the calendar / Post Planner, click into a published post → arrive at `/posts/[id]`
+2. Scroll past the post details and Platform Performance section to the **"Instagram Insights"** card
+3. **8 stat tiles visible** for that post: Reach, Views, Likes, Comments, Saves, Shares, Engagement rate, and (for Reels) Avg Watch time. Pause 2-3 sec so reviewers can read the per-post metrics
+4. Navigate back to **Dashboard** in the sidebar
+5. Scroll to the **"Instagram (last 30 days)"** widget right below the stat strip
+6. **4 stat cards visible:** Reach, Engagement, Profile Taps, Net Followers — all aggregated over the last 30 days for the connected account. Pause 2-3 sec
 
-**Caption / narration:** _"The Analytics page uses instagram_business_manage_insights to fetch reach, views, engagement, and follower change for the account, plus per-post metrics for each Reel and feed post — reach, views, likes, comments, saves, shares, and engagement rate."_
+**Caption / narration:** _"The post detail page uses instagram_business_manage_insights to fetch per-post metrics — reach, views, likes, comments, saves, shares, engagement rate, and average watch time for Reels. The dashboard widget uses the same permission to surface account-level reach, engagement, profile link taps, and net follower change over the last 30 days."_
 
 ### Scene 6 — Wrap-up (~10 sec)
 
@@ -136,7 +135,7 @@ Demonstrates `instagram_business_manage_insights`.
    > 3. _If they manage multiple Facebook Pages, they pick which Page (with a linked Instagram Business account) to connect — demonstrating `pages_show_list` and `business_management`._
    > 4. _Profile data (avatar, display name, follower count, media count) is fetched using `instagram_business_basic` and rendered on the Accounts page._
    > 5. _The user uploads a video, schedules a post, and the post is published to Instagram via `instagram_business_content_publish` (shown live on Instagram at the end of that scene)._
-   > 6. _The user navigates to the Analytics page where reach, views, engagement, follower change, and per-post insights (reach/views/likes/comments/saves/shares/engagement rate) are pulled via `instagram_business_manage_insights`._
+   > 6. _The user opens a published post (`/posts/[id]`) and scrolls down to the Instagram Insights section, then visits the Dashboard's "Instagram (last 30 days)" widget — both surfaces pull reach, views, engagement, follower change, and per-post insights (reach/views/likes/comments/saves/shares/engagement rate) via `instagram_business_manage_insights`._
    >
    > _All permissions are demonstrated end-to-end without cuts within each scene._
 3. Submit all 5 permission requests together (Meta will review the same video for each).
@@ -155,4 +154,4 @@ This script addresses all four. The codebase changes that made these demonstrabl
 - Switched from Instagram Login API to Facebook Login for Business
 - Added Page picker modal in `components/oauth/FacebookPagePickerModal.tsx`
 - Profile data now loaded + displayed on `/accounts` (avatar, name, followers, etc.)
-- New `/analytics` page with per-post and account-level insights
+- Per-post Instagram insights surfaced on the post detail page (`/posts/[id]`) and an account-level "Instagram (last 30 days)" widget on the dashboard

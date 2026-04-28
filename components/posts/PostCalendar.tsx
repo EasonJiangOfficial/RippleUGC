@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -16,7 +16,6 @@ import {
   CalendarDays,
   Plus,
   Video,
-  Eye,
   GripVertical,
   Calendar as CalendarIcon,
   LayoutGrid,
@@ -26,7 +25,7 @@ import dayjs from "dayjs";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-interface Post {
+interface CalendarPost {
   readonly id: string;
   readonly description: string | null;
   readonly status: string;
@@ -113,15 +112,15 @@ function getHours(): number[] {
   return Array.from({ length: 24 }, (_, i) => i);
 }
 
-// ─── Post Card (used in week/day views) ─────────────────────────────────────
+// ─── Compact post card (used in week/day views) ─────────────────────────────
 
-function PostCard({
+function CalendarPostCard({
   post,
   onDragStart,
   compact = false,
 }: {
-  readonly post: Post;
-  readonly onDragStart?: (e: React.DragEvent, post: Post) => void;
+  readonly post: CalendarPost;
+  readonly onDragStart?: (e: React.DragEvent, post: CalendarPost) => void;
   readonly compact?: boolean;
 }) {
   const statusColor = STATUS_COLORS[post.status] ?? STATUS_COLORS.SCHEDULED;
@@ -167,16 +166,16 @@ function PostCard({
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 
-export default function CalendarPage() {
+export function PostCalendar() {
   const router = useRouter();
   const toast = useToast();
   const today = dayjs();
   const [currentDate, setCurrentDate] = useState(today);
-  const [posts, setPosts] = useState<Post[]>([]);
+  const [posts, setPosts] = useState<CalendarPost[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>("month");
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
-  const [draggedPost, setDraggedPost] = useState<Post | null>(null);
+  const [draggedPost, setDraggedPost] = useState<CalendarPost | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
   const fetchPosts = useCallback(async () => {
@@ -231,7 +230,7 @@ export default function CalendarPage() {
 
   // ─── Drag handlers ─────────────────────────────────────────────────────
 
-  const handleDragStart = (_e: React.DragEvent, post: Post) => {
+  const handleDragStart = (_e: React.DragEvent, post: CalendarPost) => {
     setDraggedPost(post);
   };
 
@@ -313,10 +312,10 @@ export default function CalendarPage() {
 
   // ─── Post grouping helpers ─────────────────────────────────────────────
 
-  const getPostsForDate = (date: dayjs.Dayjs): Post[] =>
+  const getPostsForDate = (date: dayjs.Dayjs): CalendarPost[] =>
     posts.filter((p) => dayjs(p.scheduledAt).isSame(date, "day"));
 
-  const getPostsForHour = (date: dayjs.Dayjs, hour: number): Post[] =>
+  const getPostsForHour = (date: dayjs.Dayjs, hour: number): CalendarPost[] =>
     posts.filter(
       (p) => dayjs(p.scheduledAt).isSame(date, "day") && dayjs(p.scheduledAt).hour() === hour
     );
@@ -328,7 +327,7 @@ export default function CalendarPage() {
   const daysInMonth = getDaysInMonth(year, month);
   const firstDay = getFirstDayOfMonth(year, month);
 
-  const postsByDay: Record<number, Post[]> = {};
+  const postsByDay: Record<number, CalendarPost[]> = {};
   for (const post of posts) {
     const d = dayjs(post.scheduledAt);
     if (d.year() === year && d.month() === month) {
@@ -379,10 +378,7 @@ export default function CalendarPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-themed">
-            Calendar
-          </h1>
-          <p className="mt-1 text-themed-muted text-sm">
+          <p className="text-sm text-themed-muted">
             {posts.filter((p) => p.status === "SCHEDULED").length} upcoming ·{" "}
             {posts.filter((p) => p.status === "PUBLISHED").length} published
           </p>
@@ -490,17 +486,30 @@ export default function CalendarPage() {
                   today.year() === year && today.month() === month && today.date() === day;
                 const hasPosts = !!postsByDay[day];
                 const isSelected = selectedDay === day;
-                const dayPosts = postsByDay[day] ?? [];
+                const dayPosts = (postsByDay[day] ?? []).slice().sort(
+                  (a, b) =>
+                    dayjs(a.scheduledAt).valueOf() - dayjs(b.scheduledAt).valueOf(),
+                );
                 const cellDate = dayjs(new Date(year, month, day));
+                const VISIBLE_BLOCKS = 3;
+                const overflow = Math.max(0, dayPosts.length - VISIBLE_BLOCKS);
 
                 return (
-                  <button
+                  <div
                     key={day}
                     onClick={() => setSelectedDay(isSelected ? null : day)}
                     onDoubleClick={() => handleCreateOnDate(cellDate)}
                     onDragOver={handleDragOver}
                     onDrop={() => handleDropOnDate(cellDate)}
-                    className={`aspect-square rounded-xl flex flex-col items-center justify-start pt-2 gap-1 transition-all relative border ${
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e: React.KeyboardEvent) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedDay(isSelected ? null : day);
+                      }
+                    }}
+                    className={`min-h-[112px] rounded-xl flex flex-col items-stretch pt-1.5 px-1 pb-1 gap-1 transition-all relative border cursor-pointer ${
                       isSelected
                         ? "bg-blue-600/30 border-blue-600/50"
                         : isToday
@@ -509,31 +518,56 @@ export default function CalendarPage() {
                     }`}
                   >
                     <span
-                      className={`text-sm font-medium leading-none ${
+                      className={`text-xs font-medium leading-none px-1 ${
                         isToday ? "text-themed" : "text-themed-muted"
                       }`}
                     >
                       {day}
                     </span>
                     {hasPosts && (
-                      <div className="flex gap-0.5 flex-wrap justify-center px-1">
-                        {dayPosts.slice(0, 4).map((p) => (
-                          <div
-                            key={p.id}
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              STATUS_DOT_COLORS[p.status] ?? "bg-blue-500"
-                            }`}
-                            title={`${p.status} — ${p.description ?? "No description"}`}
-                          />
-                        ))}
-                        {dayPosts.length > 4 && (
-                          <span className="text-[9px] text-themed-dim">
-                            +{dayPosts.length - 4}
-                          </span>
+                      <div className="flex flex-col gap-0.5 mt-0.5">
+                        {dayPosts.slice(0, VISIBLE_BLOCKS).map((p) => {
+                          const colorClass =
+                            STATUS_COLORS[p.status] ?? STATUS_COLORS.SCHEDULED;
+                          const time = dayjs(p.scheduledAt).format("h:mma");
+                          const label = p.description?.trim() || "Untitled";
+                          return (
+                            <div
+                              key={p.id}
+                              draggable={p.status === "SCHEDULED"}
+                              onDragStart={(e: React.DragEvent) => {
+                                handleDragStart(e, p);
+                              }}
+                              onClick={(e: React.MouseEvent) => {
+                                e.stopPropagation();
+                                router.push(`/posts/${p.id}`);
+                              }}
+                              title={`${p.status} · ${time} — ${label}`}
+                              className={`group w-full rounded-md border px-1.5 py-0.5 text-[10px] leading-tight truncate text-left transition-all ${colorClass} ${
+                                p.status === "SCHEDULED"
+                                  ? "cursor-grab active:cursor-grabbing hover:scale-[1.02]"
+                                  : "cursor-pointer hover:opacity-80"
+                              }`}
+                            >
+                              <span className="font-semibold">{time}</span>
+                              <span className="opacity-80"> · {label}</span>
+                            </div>
+                          );
+                        })}
+                        {overflow > 0 && (
+                          <button
+                            onClick={(e: React.MouseEvent) => {
+                              e.stopPropagation();
+                              setSelectedDay(day);
+                            }}
+                            className="text-[10px] text-themed-dim hover:text-themed-muted px-1 py-0.5 text-left transition-colors"
+                          >
+                            +{overflow} more
+                          </button>
                         )}
                       </div>
                     )}
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -709,7 +743,7 @@ export default function CalendarPage() {
                         onDoubleClick={() => handleCreateOnHour(d, hour)}
                       >
                         {hourPosts.map((post) => (
-                          <PostCard
+                          <CalendarPostCard
                             key={post.id}
                             post={post}
                             onDragStart={handleDragStart}

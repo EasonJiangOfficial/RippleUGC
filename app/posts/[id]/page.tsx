@@ -36,6 +36,10 @@ import {
   Pencil,
   Save,
   X,
+  TrendingUp,
+  Bookmark,
+  Share2,
+  Timer,
 } from "lucide-react";
 
 dayjs.extend(relativeTime);
@@ -81,6 +85,17 @@ interface EngagementSession {
     readonly username: string;
     readonly platform: string;
   };
+}
+
+interface MediaInsights {
+  readonly reach: number | null;
+  readonly views: number | null;
+  readonly likes: number | null;
+  readonly comments: number | null;
+  readonly saved: number | null;
+  readonly shares: number | null;
+  readonly totalInteractions: number | null;
+  readonly avgWatchTimeMs: number | null;
 }
 
 interface PostData {
@@ -174,6 +189,137 @@ function getLogIcon(level: string) {
     case "WARN": return <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />;
     default: return <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />;
   }
+}
+
+// ─── Instagram Insights Section ─────────────────────────────────────────────
+
+interface InstagramInsightsSectionProps {
+  readonly postId: string;
+  readonly hasReel: boolean;
+}
+
+function InstagramInsightsSection({ postId, hasReel }: InstagramInsightsSectionProps) {
+  const [insights, setInsights] = useState<MediaInsights | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoading(true);
+    setErrorMessage(null);
+
+    fetch(`/api/posts/${postId}/insights`)
+      .then(async (res) => {
+        const data = (await res.json().catch(() => null)) as
+          | { insights: MediaInsights | null; error?: string }
+          | null;
+        if (cancelled) return;
+        if (!res.ok) {
+          setErrorMessage(data?.error ?? "Could not load Instagram insights.");
+          setInsights(null);
+          return;
+        }
+        setInsights(data?.insights ?? null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setErrorMessage("Could not load Instagram insights.");
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [postId]);
+
+  const engagementRate = (() => {
+    if (!insights) return null;
+    const interactions = insights.totalInteractions;
+    const reach = insights.reach;
+    if (interactions === null || reach === null || reach === 0) return null;
+    return (interactions / reach) * 100;
+  })();
+
+  const fmt = (n: number | null): string => {
+    if (n === null) return "—";
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+    return n.toLocaleString();
+  };
+
+  return (
+    <GlassCard className="!p-5">
+      <div className="flex items-center gap-2 mb-4">
+        <Instagram className="w-4 h-4 text-blue-400" />
+        <h3 className="text-sm font-semibold text-themed">Instagram Insights</h3>
+      </div>
+
+      {isLoading ? (
+        <div className="flex items-center justify-center py-8">
+          <Spinner size="md" />
+        </div>
+      ) : errorMessage ? (
+        <div className="py-6 text-center">
+          <AlertTriangle className="w-5 h-5 text-amber-400 mx-auto mb-2" />
+          <p className="text-sm text-themed-muted">{errorMessage}</p>
+        </div>
+      ) : insights === null ? (
+        <div className="py-6 text-center">
+          <Clock className="w-5 h-5 text-themed-dim mx-auto mb-2" />
+          <p className="text-sm text-themed-muted">
+            Insights are populating — check back in a few minutes after publishing.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <InsightStat icon={<Eye className="w-4 h-4" />} label="Reach" value={fmt(insights.reach)} />
+          <InsightStat icon={<TrendingUp className="w-4 h-4" />} label="Views" value={fmt(insights.views)} />
+          <InsightStat icon={<Heart className="w-4 h-4" />} label="Likes" value={fmt(insights.likes)} />
+          <InsightStat icon={<MessageCircle className="w-4 h-4" />} label="Comments" value={fmt(insights.comments)} />
+          <InsightStat icon={<Bookmark className="w-4 h-4" />} label="Saves" value={fmt(insights.saved)} />
+          <InsightStat icon={<Share2 className="w-4 h-4" />} label="Shares" value={fmt(insights.shares)} />
+          <InsightStat
+            icon={<TrendingUp className="w-4 h-4" />}
+            label="Engagement"
+            value={engagementRate !== null ? `${engagementRate.toFixed(1)}%` : "—"}
+          />
+          {hasReel && (
+            <InsightStat
+              icon={<Timer className="w-4 h-4" />}
+              label="Avg Watch"
+              value={
+                insights.avgWatchTimeMs !== null
+                  ? `${(insights.avgWatchTimeMs / 1000).toFixed(1)}s`
+                  : "—"
+              }
+            />
+          )}
+        </div>
+      )}
+    </GlassCard>
+  );
+}
+
+function InsightStat({
+  icon,
+  label,
+  value,
+}: {
+  readonly icon: React.ReactNode;
+  readonly label: string;
+  readonly value: string;
+}) {
+  return (
+    <div className="surface-secondary border border-themed rounded-xl p-3">
+      <div className="flex items-center gap-1.5 text-themed-dim mb-1">
+        {icon}
+        <span className="text-[10px] font-medium uppercase tracking-wider">{label}</span>
+      </div>
+      <p className="text-lg font-semibold text-themed tabular-nums">{value}</p>
+    </div>
+  );
 }
 
 // ─── Main Component ─────────────────────────────────────────────────────────
@@ -980,6 +1126,22 @@ export default function PostDetailPage() {
           })}
         </div>
       </GlassCard>
+
+      {/* ─── Instagram Insights ──────────────────────────────────────────── */}
+      {post.status === "PUBLISHED" &&
+        post.targets.some(
+          (t) => t.connectedAccount.platform.toUpperCase() === "INSTAGRAM",
+        ) && (
+          <InstagramInsightsSection
+            postId={post.id}
+            hasReel={
+              !!post.video ||
+              post.targets.some(
+                (t) => t.connectedAccount.platform.toUpperCase() === "INSTAGRAM",
+              )
+            }
+          />
+        )}
 
       {/* ─── Warmup Recordings ─────────────────────────────────────────────── */}
       {post.engagementSessions && post.engagementSessions.length > 0 && (

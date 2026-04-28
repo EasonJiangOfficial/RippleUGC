@@ -11,7 +11,6 @@ import {
   ListVideo,
   LogOut,
   Folders,
-  CalendarDays,
   Settings,
   CreditCard,
   DollarSign,
@@ -24,7 +23,6 @@ import {
   CheckSquare,
   Users,
   UserCog,
-  TrendingUp,
 } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
@@ -34,8 +32,6 @@ const creatorNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "Campaigns", href: "/campaigns", icon: Folders },
   { name: "Post Planner", href: "/posts/create", icon: ListVideo },
-  { name: "Calendar", href: "/calendar", icon: CalendarDays },
-  { name: "Analytics", href: "/analytics", icon: TrendingUp },
   { name: "Accounts", href: "/accounts", icon: Share2 },
   { name: "Finances", href: "/finances", icon: DollarSign },
   { name: "Engagement", href: "/engagement", icon: Zap },
