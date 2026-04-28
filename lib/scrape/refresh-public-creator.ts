@@ -10,7 +10,12 @@
  */
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
-import { scrapeInstagramInspiration, scrapeInstagramViaRapidApi, scrapeInstagramViaWebApi, scrapeInstagramViaApify } from "./instagram-inspiration";
+import {
+  scrapeInstagramInspiration,
+  scrapeInstagramViaApify,
+  scrapeInstagramViaRapidApi,
+  scrapeInstagramViaWebApi,
+} from "./instagram-inspiration";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
 
 interface RefreshResult {
@@ -30,7 +35,7 @@ interface RefreshResult {
 export async function refreshPublicCreator(
   creatorId: string,
   /** Optional: provide an IG access token + user ID. If not provided, will find one from any user. */
-  igAuth?: { accessToken: string; platformUserId: string }
+  igAuth?: { accessToken: string; platformUserId: string },
 ): Promise<RefreshResult> {
   const creator = await prisma.publicCreator.findUnique({
     where: { id: creatorId },
@@ -43,36 +48,36 @@ export async function refreshPublicCreator(
     let scrapedVideos;
 
     if (creator.platform === "INSTAGRAM") {
-      // Priority: 1) Apify  2) Free web API  3) RapidAPI  4) Graph API
+      // Priority: 1) Free web API (preferred — no cost/quota)
+      //           2) Apify  3) RapidAPI  4) Graph API (paid backups; only used
+      //           when the free web API fails so we don't burn quota)
       const errors: string[] = [];
 
-      // 1) Apify (most reliable — handles proxies and anti-bot internally)
-      if (process.env.APIFY_TOKEN) {
+      // 1) Free web API (with retry on 429)
+      try {
+        scrapedVideos = await scrapeInstagramViaWebApi(creator.username);
+      } catch (webErr: unknown) {
+        const webMsg = webErr instanceof Error ? webErr.message : String(webErr);
+        errors.push(`Web API: ${webMsg}`);
+        console.warn(
+          `[PublicCreator Refresh] Web API failed for @${creator.username}: ${webMsg}, trying Apify`,
+        );
+      }
+
+      // 2) Apify (paid backup — handles proxies and anti-bot internally)
+      if (!scrapedVideos && process.env.APIFY_TOKEN) {
         try {
           scrapedVideos = await scrapeInstagramViaApify(creator.username);
         } catch (apifyErr: unknown) {
           const apifyMsg = apifyErr instanceof Error ? apifyErr.message : String(apifyErr);
           errors.push(`Apify: ${apifyMsg}`);
           console.warn(
-            `[PublicCreator Refresh] Apify failed for @${creator.username}: ${apifyMsg}, trying web API`
+            `[PublicCreator Refresh] Apify failed for @${creator.username}: ${apifyMsg}, trying RapidAPI`,
           );
         }
       }
 
-      // 2) Free web API (with retry on 429)
-      if (!scrapedVideos) {
-        try {
-          scrapedVideos = await scrapeInstagramViaWebApi(creator.username);
-        } catch (webErr: unknown) {
-          const webMsg = webErr instanceof Error ? webErr.message : String(webErr);
-          errors.push(`Web API: ${webMsg}`);
-          console.warn(
-            `[PublicCreator Refresh] Web API failed for @${creator.username}: ${webMsg}, trying RapidAPI`
-          );
-        }
-      }
-
-      // 3) RapidAPI (paid fallback)
+      // 3) RapidAPI (paid backup)
       if (!scrapedVideos) {
         try {
           scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
@@ -80,12 +85,12 @@ export async function refreshPublicCreator(
           const rapidMsg = rapidErr instanceof Error ? rapidErr.message : String(rapidErr);
           errors.push(`RapidAPI: ${rapidMsg}`);
           console.warn(
-            `[PublicCreator Refresh] RapidAPI also failed for @${creator.username}: ${rapidMsg}, trying Graph API`
+            `[PublicCreator Refresh] RapidAPI failed for @${creator.username}: ${rapidMsg}, trying Graph API`,
           );
         }
       }
 
-      // 4) Graph API (only works for business/creator target accounts)
+      // 4) Graph API (last resort — only works for business/creator targets)
       if (!scrapedVideos) {
         const auth = igAuth ?? (await findIgAuth());
         if (auth) {
@@ -93,7 +98,7 @@ export async function refreshPublicCreator(
             scrapedVideos = await scrapeInstagramInspiration(
               creator.username,
               auth.accessToken,
-              auth.platformUserId
+              auth.platformUserId,
             );
           } catch (graphErr: unknown) {
             errors.push(`Graph API: ${graphErr instanceof Error ? graphErr.message : String(graphErr)}`);
@@ -105,7 +110,7 @@ export async function refreshPublicCreator(
 
       if (!scrapedVideos) {
         throw new Error(
-          `Could not scrape @${creator.username}. All methods failed: ${errors.join(" | ")}`
+          `Could not scrape @${creator.username}. All methods failed: ${errors.join(" | ")}`,
         );
       }
     } else {
@@ -206,14 +211,16 @@ export async function refreshAllPublicCreators(
 
   console.log(`[PublicCreator Bulk Refresh] Refreshing ${creators.length} creators`);
 
-  // Get a single IG auth to reuse for all Instagram creators
+  // Pre-fetch one IG auth to share across all creators (only used as the
+  // last-resort Graph API backup if the free web API + Apify + RapidAPI all
+  // fail for a given creator).
   const igAuth = await findIgAuth();
 
   const results: RefreshResult[] = [];
   for (let i = 0; i < creators.length; i++) {
     const result = await refreshPublicCreator(creators[i].id, igAuth ?? undefined);
     results.push(result);
-    // Stagger requests to avoid RapidAPI rate limits (2s between creators)
+    // Stagger requests to avoid hitting platform per-IP rate limits.
     if (i < creators.length - 1) {
       await new Promise((r) => setTimeout(r, 2000));
     }
@@ -222,22 +229,20 @@ export async function refreshAllPublicCreators(
   const succeeded = results.filter((r) => !r.error).length;
   const failed = results.filter((r) => r.error).length;
   console.log(
-    `[PublicCreator Bulk Refresh] Done: ${succeeded} succeeded, ${failed} failed`
+    `[PublicCreator Bulk Refresh] Done: ${succeeded} succeeded, ${failed} failed`,
   );
 
   return results;
 }
 
 /**
- * Find any connected Instagram account to use for Graph API requests.
- * Picks the one with the most recent token refresh.
- * Only returns accounts with non-expired tokens.
+ * Find any connected Instagram account to use for the Graph API backup path.
+ * Picks an account with a non-expired token; tries each in updatedAt order.
  */
 async function findIgAuth(): Promise<{
   accessToken: string;
   platformUserId: string;
 } | null> {
-  // Find accounts with tokens that haven't expired yet
   const accounts = await prisma.connectedAccount.findMany({
     where: {
       platform: "INSTAGRAM",
@@ -252,20 +257,18 @@ async function findIgAuth(): Promise<{
   });
 
   if (accounts.length === 0) {
-    // Check if there are expired accounts to give a better error message
     const expiredCount = await prisma.connectedAccount.count({
       where: { platform: "INSTAGRAM" },
     });
     if (expiredCount > 0) {
       console.warn(
         `[findIgAuth] Found ${expiredCount} IG account(s) but all tokens are expired. ` +
-        "Users need to reconnect their Instagram accounts."
+          "Users need to reconnect their Instagram accounts.",
       );
     }
     return null;
   }
 
-  // Try each account — skip any with decrypt failures (key mismatch, corrupted token)
   for (const account of accounts) {
     try {
       const accessToken = decrypt(account.accessToken);
@@ -273,11 +276,13 @@ async function findIgAuth(): Promise<{
       return { accessToken, platformUserId: account.platformUserId };
     } catch (err: unknown) {
       console.warn(
-        `[findIgAuth] Failed to decrypt token for @${account.username}: ${err instanceof Error ? err.message : String(err)}`
+        `[findIgAuth] Failed to decrypt token for @${account.username}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
       );
     }
   }
 
-  console.warn("[findIgAuth] All IG account tokens failed to decrypt, falling back to RapidAPI");
+  console.warn("[findIgAuth] All IG account tokens failed to decrypt — Graph API backup unavailable");
   return null;
 }

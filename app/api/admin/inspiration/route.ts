@@ -8,11 +8,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import {
-  refreshAllPublicCreators,
   refreshSinglePublicCreator,
 } from "@/lib/scrape/refresh-public-creator";
 import { getSiteSettings } from "@/lib/site-settings";
 import { requireAdmin } from "@/lib/admin-auth";
+import { scrapeQueue } from "@/lib/queue";
 
 // ─── GET — Stats ────────────────────────────────────────────────────────────
 
@@ -285,15 +285,43 @@ export async function POST(_req: NextRequest) {
   const settings = await getSiteSettings();
   const maxCreators = settings.inspirationMaxScrapePerRun;
 
-  console.log(`[Admin] Triggering bulk refresh of up to ${maxCreators} creators`);
-  const results = await refreshAllPublicCreators(maxCreators);
+  // Pick the oldest-scraped creators first so each bulk run cycles through.
+  const creators = await prisma.publicCreator.findMany({
+    orderBy: { lastScrapedAt: "asc" },
+    take: maxCreators,
+    select: { id: true, username: true },
+  });
 
-  const succeeded = results.filter((r) => !r.error).length;
-  const failed = results.filter((r) => r.error).length;
-  const totalVideos = results.reduce((sum, r) => sum + r.videosFound, 0);
+  if (creators.length === 0) {
+    return NextResponse.json({
+      message: "No creators to refresh",
+      queued: 0,
+    });
+  }
+
+  // Enqueue jobs into the BullMQ scrape queue. Each creator becomes one
+  // `scrape-creator` job. The Railway scrape worker (concurrency: 3 in
+  // worker/scrape.ts) processes them in the background — this endpoint
+  // returns immediately so the request never hits the Vercel function
+  // timeout.
+  const ts = Date.now();
+  await Promise.all(
+    creators.map((creator) =>
+      scrapeQueue.add(
+        `admin-bulk-${creator.id}`,
+        { creatorId: creator.id },
+        { jobId: `admin-bulk-${creator.id}-${ts}` },
+      ),
+    ),
+  );
+
+  console.log(
+    `[Admin] Queued ${creators.length} creator scrape jobs (max ${maxCreators})`,
+  );
 
   return NextResponse.json({
-    message: `Refreshed ${results.length} creators: ${succeeded} succeeded, ${failed} failed, ${totalVideos} total videos`,
-    results,
+    message: `Queued ${creators.length} creator(s) for refresh — they'll process in the background. Check back in a couple of minutes.`,
+    queued: creators.length,
+    creators: creators.map((c) => ({ id: c.id, username: c.username })),
   });
 }
