@@ -1,2 +1,7 @@
+# curl + ca-certificates: scrape worker downloads yt-dlp on startup
+#   (worker/scrape.ts:25). Without curl the install fails silently and
+#   TikTok scrapes fall back to RapidAPI for everything.
+# python3: yt-dlp is a Python script and won't run without it.
+# ffmpeg: video transcoding for the publish + warmup workers.
 [phases.setup]
-aptPkgs = ["ffmpeg"]
+aptPkgs = ["ffmpeg", "curl", "ca-certificates", "python3"]
