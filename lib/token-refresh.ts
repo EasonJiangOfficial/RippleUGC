@@ -46,17 +46,13 @@ export async function refreshTikTokToken(
   });
 }
 
-// ─── Instagram (Facebook Login for Business) ─────────────────────────────────
+// ─── Instagram (Instagram Login API) ─────────────────────────────────────────
 
 /**
- * Re-exchanges a long-lived FB User access token for a fresh long-lived token.
- * Required for the Facebook Login for Business flow — `ig_refresh_token` only
- * works for the legacy Instagram Login path which we no longer use.
+ * Refreshes a long-lived IG access token for another 60 days.
  *
- * Meta only allows this exchange while the existing token still has some life
- * remaining; the cron sweeps in `refreshExpiringTokens` 7 days before expiry.
- *
- * See docs/META_API_REFERENCE_2026.md section 2.
+ * Meta only allows refresh while the existing token still has some life
+ * remaining; the cron in `refreshExpiringTokens` sweeps 7 days before expiry.
  */
 export async function refreshInstagramToken(
   account: ConnectedAccount
@@ -64,27 +60,22 @@ export async function refreshInstagramToken(
   const decryptedToken = decrypt(account.accessToken);
 
   const res = await axios.get(
-    "https://graph.facebook.com/v25.0/oauth/access_token",
+    "https://graph.instagram.com/refresh_access_token",
     {
       params: {
-        grant_type: "fb_exchange_token",
-        client_id: process.env.INSTAGRAM_APP_ID!,
-        client_secret: process.env.INSTAGRAM_APP_SECRET!,
-        fb_exchange_token: decryptedToken,
+        grant_type: "ig_refresh_token",
+        access_token: decryptedToken,
       },
     }
   );
 
   const { access_token, expires_in } = res.data;
-  // Validate response shape — if Meta returned an error body, access_token is
-  // undefined; encrypting undefined would corrupt the row for every IG account.
   if (typeof access_token !== "string" || access_token.length === 0) {
     throw new Error(
       `[token-refresh] Empty access_token in IG refresh response: ${JSON.stringify(res.data)}`,
     );
   }
 
-  // Long-lived FB User tokens are 60 days = 5184000s; default if missing
   const ttl: number =
     typeof expires_in === "number" && Number.isFinite(expires_in)
       ? expires_in
@@ -169,9 +160,10 @@ export async function refreshExpiringTokens(): Promise<void> {
       await refreshAccountToken(account);
       console.log(`[token-refresh] Refreshed ${account.platform} @${account.username}`);
     } catch (err) {
-      // Sanitize: AxiosError serializes its `config.params` which contains the
-      // live access token as `fb_exchange_token`. Logging the raw `err` object
-      // would leak the token to Railway logs. Log the message string only.
+      // Sanitize: AxiosError serializes its `config.params` which contains
+      // the live access token (TikTok refresh_token, IG access_token, etc).
+      // Logging the raw `err` object would leak it to Railway logs. Log
+      // err.message only.
       const safeMessage = err instanceof Error ? err.message : String(err);
       console.error(
         `[token-refresh] Failed for ${account.platform} @${account.username}: ${safeMessage}`,

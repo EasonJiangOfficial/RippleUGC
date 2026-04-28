@@ -1,40 +1,40 @@
 /**
  * GET /api/oauth/facebook/callback
  *
- * Facebook Login for Business — Graph API path. Replaces the legacy
- * Instagram Login API callback.
+ * Instagram API with Instagram Login — OAuth callback.
  *
  * Flow:
  *   1. Verify session + nonce (CSRF).
- *   2. Exchange `code` for short-lived user token.
- *   3. Exchange short-lived → long-lived (60 day) user token.
- *   4. List the user's Pages with `instagram_business_account`.
- *   5. Filter to Pages that actually have a linked IG Business Account.
- *      - 0 valid pages → redirect with `no_ig_business_linked` error.
- *      - 1 valid page → auto-finalize via `connectFacebookPage`.
- *      - 2+ valid pages → stash state in Redis, redirect to `/accounts?fb_picker=1`.
+ *   2. Exchange `code` for short-lived IG access token (returns user_id too).
+ *   3. Exchange short-lived → long-lived (60 day) IG token.
+ *   4. Fetch IG username via graph.instagram.com.
+ *   5. Upsert ConnectedAccount + fire-and-forget profile/post sync.
  *
- * See docs/META_API_REFERENCE_2026.md sections 2 and 3.
+ * No FB Page picker — Instagram returns the IG User ID directly.
  */
 import { NextRequest, NextResponse } from "next/server";
 import axios, { isAxiosError } from "axios";
+import dayjs from "dayjs";
+import { prisma } from "@/lib/prisma";
+import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
-import {
-  verifyOAuthNonce,
-  storeFbOauthPending,
-  type FbOauthPendingPage,
-} from "@/lib/oauth-state";
+import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
-import { connectFacebookPage } from "@/lib/instagram/connect-fb-page";
+import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
+import { syncProfileForAccount } from "@/lib/instagram/profile";
+import { matchQueue } from "@/lib/queue";
+import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
+import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 
-const GRAPH = "https://graph.facebook.com/v25.0";
-const FB_TOKEN_URL = `${GRAPH}/oauth/access_token`;
-const FB_ME_ACCOUNTS_URL = `${GRAPH}/me/accounts`;
+const IG_SHORT_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
+const IG_LONG_TOKEN_URL = "https://graph.instagram.com/access_token";
+const IG_GRAPH = "https://graph.instagram.com";
 const REQUEST_TIMEOUT_MS = 15_000;
 
 interface ShortTokenResponse {
   access_token?: unknown;
-  token_type?: unknown;
+  user_id?: unknown;
+  permissions?: unknown;
 }
 
 interface LongTokenResponse {
@@ -43,13 +43,9 @@ interface LongTokenResponse {
   expires_in?: unknown;
 }
 
-interface MeAccountsResponse {
-  data?: Array<{
-    id?: unknown;
-    name?: unknown;
-    access_token?: unknown;
-    instagram_business_account?: { id?: unknown } | null;
-  }>;
+interface UsernameResponse {
+  username?: unknown;
+  id?: unknown;
 }
 
 function asString(value: unknown): string | null {
@@ -57,7 +53,9 @@ function asString(value: unknown): string | null {
 }
 
 function asNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
+  return null;
 }
 
 function redirectFail(reason: string): NextResponse {
@@ -79,24 +77,14 @@ function redirectSuccess(campaignId: string | null): NextResponse {
   );
 }
 
-function redirectPicker(campaignId: string | null): NextResponse {
-  const params = new URLSearchParams({ fb_picker: "1" });
-  if (campaignId) params.set("campaignId", campaignId);
-  return popupCloseOrRedirect(
-    `${process.env.NEXTAUTH_URL}/accounts?${params.toString()}`,
-    "instagram",
-    true,
-  );
-}
-
-function logSafeError(
-  step: string,
-  err: unknown,
-): void {
+function logSafeError(step: string, err: unknown): void {
   if (isAxiosError(err)) {
     const detail =
       (err.response?.data as { error?: { message?: string } } | undefined)
-        ?.error?.message ?? err.message;
+        ?.error?.message ??
+      (err.response?.data as { error_message?: string } | undefined)
+        ?.error_message ??
+      err.message;
     const status = err.response?.status ?? "unknown";
     const safeParams = { ...(err.config?.params ?? {}) } as Record<
       string,
@@ -104,94 +92,84 @@ function logSafeError(
     >;
     delete safeParams.client_secret;
     delete safeParams.access_token;
-    delete safeParams.fb_exchange_token;
     delete safeParams.code;
     console.error(
-      `[facebook/callback] step=${step} HTTP ${status} detail=${detail}`,
+      `[ig-oauth/callback] step=${step} HTTP ${status} detail=${detail}`,
     );
     console.error(
-      `[facebook/callback] request URL: ${err.config?.url ?? ""}`,
+      `[ig-oauth/callback] request URL: ${err.config?.url ?? ""}`,
     );
     console.error(
-      `[facebook/callback] request params (sanitized):`,
+      `[ig-oauth/callback] request params (sanitized):`,
       JSON.stringify(safeParams),
     );
     return;
   }
   console.error(
-    `[facebook/callback] step=${step}`,
+    `[ig-oauth/callback] step=${step}`,
     err instanceof Error ? err.message : String(err),
   );
 }
 
-async function exchangeCodeForShortToken(code: string): Promise<string> {
+async function exchangeCodeForShortToken(
+  code: string,
+): Promise<{ shortToken: string; igUserId: string }> {
   const form = new URLSearchParams({
     client_id: process.env.INSTAGRAM_APP_ID!,
     client_secret: process.env.INSTAGRAM_APP_SECRET!,
+    grant_type: "authorization_code",
     redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/facebook/callback`,
     code,
   });
   const res = await axios.post<ShortTokenResponse>(
-    FB_TOKEN_URL,
+    IG_SHORT_TOKEN_URL,
     form.toString(),
     {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       timeout: REQUEST_TIMEOUT_MS,
     },
   );
-  const token = asString(res.data.access_token);
-  if (!token) throw new Error("Empty short-lived access token in response");
-  return token;
+  const shortToken = asString(res.data.access_token);
+  // user_id may come back as number or numeric string depending on Meta version.
+  const userIdNum = asNumber(res.data.user_id);
+  const igUserId = userIdNum !== null ? String(userIdNum) : null;
+  if (!shortToken) throw new Error("Empty short-lived access_token in response");
+  if (!igUserId) throw new Error("Missing user_id in short-token response");
+  return { shortToken, igUserId };
 }
 
 async function exchangeShortForLongToken(
   shortToken: string,
 ): Promise<{ token: string; expiresIn: number }> {
-  const res = await axios.get<LongTokenResponse>(FB_TOKEN_URL, {
+  const res = await axios.get<LongTokenResponse>(IG_LONG_TOKEN_URL, {
     params: {
-      grant_type: "fb_exchange_token",
-      client_id: process.env.INSTAGRAM_APP_ID!,
+      grant_type: "ig_exchange_token",
       client_secret: process.env.INSTAGRAM_APP_SECRET!,
-      fb_exchange_token: shortToken,
+      access_token: shortToken,
     },
     timeout: REQUEST_TIMEOUT_MS,
   });
   const token = asString(res.data.access_token);
-  if (!token) throw new Error("Empty long-lived access token in response");
-  // Long-lived FB User tokens are 60 days = 5184000s; default to that if missing
+  if (!token) throw new Error("Empty long-lived access_token in response");
+  // Long-lived IG tokens are 60 days = 5_184_000s; default if missing.
   const expiresIn = asNumber(res.data.expires_in) ?? 60 * 24 * 60 * 60;
   return { token, expiresIn };
 }
 
-async function fetchPagesWithIg(
+async function fetchIgUsername(
+  igUserId: string,
   longToken: string,
-): Promise<FbOauthPendingPage[]> {
-  const res = await axios.get<MeAccountsResponse>(FB_ME_ACCOUNTS_URL, {
-    params: {
-      fields: "id,name,access_token,instagram_business_account",
-      access_token: longToken,
+): Promise<string> {
+  const res = await axios.get<UsernameResponse>(
+    `${IG_GRAPH}/${encodeURIComponent(igUserId)}`,
+    {
+      params: { fields: "username", access_token: longToken },
+      timeout: REQUEST_TIMEOUT_MS,
     },
-    timeout: REQUEST_TIMEOUT_MS,
-  });
-
-  const data = Array.isArray(res.data.data) ? res.data.data : [];
-  const valid: FbOauthPendingPage[] = [];
-
-  for (const page of data) {
-    const pageId = asString(page.id);
-    const pageName = asString(page.name) ?? "Untitled Page";
-    const pageAccessToken = asString(page.access_token);
-    const igId = asString(page.instagram_business_account?.id);
-    if (!pageId || !pageAccessToken || !igId) continue;
-    valid.push({
-      pageId,
-      pageName,
-      pageAccessToken,
-      igBusinessAccountId: igId,
-    });
-  }
-
-  return valid;
+  );
+  const username = asString(res.data.username);
+  if (!username) throw new Error("graph.instagram.com did not return username");
+  return username;
 }
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
@@ -203,70 +181,111 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const state = searchParams.get("state");
   const errorParam = searchParams.get("error");
 
-  // CSRF: verify nonce before doing anything
   const nonceValid = await verifyOAuthNonce(userId!, state);
   if (!nonceValid) {
     return redirectFail("invalid_state");
   }
 
-  // Extract optional campaignId from "nonce:campaignId" state form
   const campaignId = state?.includes(":")
     ? state.split(":").slice(1).join(":") || null
     : null;
 
   if (errorParam || !code) {
     console.error(
-      "[facebook/callback] denied or no code; errorParam:",
+      "[ig-oauth/callback] denied or no code; errorParam:",
       errorParam,
     );
     return redirectFail("instagram_denied");
   }
 
   try {
-    const shortToken = await exchangeCodeForShortToken(code);
-    const { token: longToken, expiresIn: longTokenExpiresIn } =
+    const { shortToken, igUserId } = await exchangeCodeForShortToken(code);
+    const { token: longToken, expiresIn } =
       await exchangeShortForLongToken(shortToken);
-    const pages = await fetchPagesWithIg(longToken);
+    const username = await fetchIgUsername(igUserId, longToken);
 
-    if (pages.length === 0) {
-      return redirectFail("no_ig_business_linked");
-    }
+    const encryptedToken = encrypt(longToken);
+    const tokenExpiresAt = dayjs().add(expiresIn, "second").toDate();
 
-    if (pages.length === 1) {
-      const page = pages[0];
-      await connectFacebookPage({
+    const account = await prisma.connectedAccount.upsert({
+      where: {
+        userId_platform_platformUserId: {
+          userId: userId!,
+          platform: "INSTAGRAM",
+          platformUserId: igUserId,
+        },
+      },
+      create: {
         userId: userId!,
-        igBusinessAccountId: page.igBusinessAccountId,
-        pageId: page.pageId,
-        pageName: page.pageName,
-        pageAccessToken: page.pageAccessToken,
-        userAccessToken: longToken,
-        userTokenExpiresIn: longTokenExpiresIn,
-        campaignId,
-      });
-      return redirectSuccess(campaignId);
-    }
-
-    // 2+ pages: stash and let the user pick
-    await storeFbOauthPending(userId!, {
-      userToken: longToken,
-      userTokenExpiresIn: longTokenExpiresIn,
-      campaignId,
-      pages,
+        platform: "INSTAGRAM",
+        platformUserId: igUserId,
+        username,
+        accessToken: encryptedToken,
+        tokenExpiresAt,
+        ...(campaignId ? { campaignId } : {}),
+      },
+      update: {
+        username,
+        accessToken: encryptedToken,
+        tokenExpiresAt,
+        disconnectedAt: null,
+        ...(campaignId ? { campaignId } : {}),
+      },
     });
-    return redirectPicker(campaignId);
+
+    // Fire-and-forget: profile sync
+    syncProfileForAccount(account.id).catch((err) =>
+      console.error(
+        "[ig-oauth/callback] syncProfileForAccount failed:",
+        err instanceof Error ? err.message : String(err),
+      ),
+    );
+
+    // Fire-and-forget: initial post sync + matching
+    syncInstagramPosts(account.id, igUserId, longToken)
+      .then(() => migrateLinksAfterReconnect(userId!, account.id))
+      .then(() =>
+        matchQueue.add(
+          "match-after-oauth",
+          { userId: userId! },
+          { jobId: `match-oauth-${userId}-${Date.now()}` },
+        ),
+      )
+      .catch((err) =>
+        console.error(
+          "[ig-oauth/callback] Initial post sync or match failed:",
+          err instanceof Error ? err.message : String(err),
+        ),
+      );
+
+    // Fire-and-forget: propagate to brand memberships
+    prisma.brandMembership
+      .findMany({
+        where: { creatorId: userId! },
+        select: { brandId: true },
+      })
+      .then((memberships) =>
+        Promise.all(
+          memberships.map((m) =>
+            syncBrandInspirationForCreator(m.brandId, userId!),
+          ),
+        ),
+      )
+      .catch((err) =>
+        console.error(
+          "[ig-oauth/callback] Brand inspiration sync failed:",
+          err instanceof Error ? err.message : String(err),
+        ),
+      );
+
+    return redirectSuccess(campaignId);
   } catch (err: unknown) {
     let step = "unknown_step";
     if (isAxiosError(err)) {
       const url = err.config?.url ?? "";
-      if (url === FB_TOKEN_URL) {
-        step =
-          err.config?.method?.toLowerCase() === "post"
-            ? "short_token_exchange"
-            : "long_token_exchange";
-      } else if (url === FB_ME_ACCOUNTS_URL) {
-        step = "list_pages";
-      }
+      if (url === IG_SHORT_TOKEN_URL) step = "short_token_exchange";
+      else if (url === IG_LONG_TOKEN_URL) step = "long_token_exchange";
+      else if (url.startsWith(IG_GRAPH)) step = "fetch_username";
     }
     logSafeError(step, err);
     return redirectFail("instagram_failed");

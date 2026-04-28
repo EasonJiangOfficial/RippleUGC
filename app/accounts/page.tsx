@@ -10,7 +10,6 @@ import { motion } from "framer-motion";
 import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2 } from "lucide-react";
 import { YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
-import { FacebookPagePickerModal } from "@/components/oauth/FacebookPagePickerModal";
 // import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal"; // re-enable when proxies ship
 import dayjs from "dayjs";
 import { useToast } from "@/lib/toast-context";
@@ -74,7 +73,6 @@ export default function AccountsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
   const [showBatchLink, setShowBatchLink] = useState(false);
-  const [showPagePicker, setShowPagePicker] = useState(false);
   // const [proxyAccount, setProxyAccount] = useState<ConnectedAccount | null>(null); // re-enable with proxy UI
   const [isPro, setIsPro] = useState(false);
 
@@ -106,22 +104,12 @@ export default function AccountsPage() {
       toast.error(`YouTube connection failed: ${detail ? decodeURIComponent(detail) : "Unknown error"}`);
     } else if (error === "youtube_coming_soon") {
       toast.error("YouTube posting is coming soon — not yet available.");
-    } else if (error === "no_ig_business_linked") {
-      toast.error(
-        "No Instagram Business account is linked to your Facebook Pages. Link them first in Instagram settings.",
-      );
     } else if (success === "instagram") {
       toast.success("Instagram connected successfully!");
     } else if (success === "youtube") {
       toast.success("YouTube connected successfully!");
     }
 
-    // Detect Facebook page picker request
-    if (searchParams.get("fb_picker") === "1") {
-      setShowPagePicker(true);
-    }
-
-    // Clean up URL params (preserve fb_picker so the modal can stay open until user dismisses it)
     if (error || success) {
       window.history.replaceState({}, "", "/accounts");
     }
@@ -579,20 +567,6 @@ export default function AccountsPage() {
           onSuccess={() => fetchAccounts()}
         />
       )}
-
-      <FacebookPagePickerModal
-        isOpen={showPagePicker}
-        onClose={() => {
-          setShowPagePicker(false);
-          window.history.replaceState({}, "", "/accounts");
-        }}
-        onSuccess={() => {
-          setShowPagePicker(false);
-          fetchAccounts();
-          window.history.replaceState({}, "", "/accounts");
-        }}
-        campaignId={searchParams.get("campaignId")}
-      />
 
       {/* ProxyConfigModal — hidden for now; managed proxy pool is deferred.
       <ProxyConfigModal

@@ -1,183 +1,143 @@
 # Meta / Instagram Graph API Reference — 2026
 
-> **API version to target:** `v25.0` (latest stable). Replace `<API_VERSION>` with `v25.0` throughout.
-> **Sources:** developers.facebook.com Instagram Platform docs + Facebook Graph API docs, verified April 2026.
+> **Login route used by RippleUGC:** **Instagram API with Instagram Login** (host: `graph.instagram.com`). The Facebook Login for Business path is NOT used — users log in with Instagram credentials directly, no FB Page required.
+> **API version to target:** v25.0 for FB-side endpoints; `graph.instagram.com` is unversioned.
+> **Sources:** developers.facebook.com Instagram Platform docs, verified April 2026.
 
 ---
 
 ## 0. Critical Notes Up Front
 
 - **Old scopes fully dead:** `instagram_basic`, `instagram_content_publish`, `instagram_manage_insights` were deprecated January 27, 2025. Use the `instagram_business_*` equivalents.
-- **`impressions` is deprecated:** Removed from v22.0+; dead for ALL versions after April 21, 2025. Use `views` (replacing plays/impressions for Reels) and `reach`.
-- **`profile_views`, `website_clicks`, `email_contacts`** deprecated v21.0+, dead January 8, 2025. Use `profile_links_taps` (with `contact_button_type` breakdown) instead.
-- **Page access token vs IG user token:** For `/{ig-user-id}/insights` you need the **Instagram User access token** (or Facebook User access token for Facebook Login). The Page access token is needed only for Page-level operations, not IG insights.
-- **Two login paths exist.** RippleUGC uses **"Facebook Login for Business"** (Graph API path via `graph.facebook.com`). The "Instagram Login" path uses `graph.instagram.com` and `api.instagram.com`. The docs below cover the Facebook Login path.
+- **`impressions` is deprecated:** Removed v22.0+; dead for ALL versions after April 21, 2025. Use `views`.
+- **`profile_views`, `website_clicks`, `email_contacts`** dead January 8, 2025. Use `profile_links_taps` (with `contact_button_type` breakdown).
+- **No FB Page required.** The IG Login route returns the IG User ID directly in the token exchange response. No `me/accounts` lookup, no Page picker, no Page access token.
+- **Two login paths exist.** RippleUGC uses **Instagram API with Instagram Login** (`graph.instagram.com`). The other option — Facebook Login for Business via `graph.facebook.com` — is NOT used. The endpoints below assume the Instagram Login path.
 
 ---
 
 ## 1. OAuth Dialog URL (Initiate Flow)
 
-**Recommended approach in 2026:** Use the raw `scope` parameter with the `extras` channel flag for IG onboarding.
-
 ### Endpoint
 
 ```
-GET https://www.facebook.com/v25.0/dialog/oauth
+GET https://www.instagram.com/oauth/authorize
 ```
 
 ### Required Parameters
 
-| Parameter     | Value                                                        |
-|---------------|--------------------------------------------------------------|
-| `client_id`   | Your Meta App ID                                             |
-| `display`     | `page`                                                       |
-| `extras`      | `{"setup":{"channel":"IG_API_ONBOARDING"}}`                  |
-| `redirect_uri`| Your registered callback URL                                 |
-| `response_type` | `code` (recommended)                                       |
-| `scope`       | Comma-separated permission list (see below)                  |
+| Parameter       | Value                                                  |
+|-----------------|--------------------------------------------------------|
+| `client_id`     | Your Meta App ID (numeric)                             |
+| `redirect_uri`  | Your registered callback URL                           |
+| `response_type` | `code`                                                 |
+| `scope`         | Comma-separated permission list (see below)            |
+| `state`         | CSRF nonce (we use `nonce[:campaignId]`)               |
 
 ### Scope String for RippleUGC
 
 ```
-instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights,pages_show_list,business_management,public_profile,pages_read_engagement
+instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights
 ```
+
+3 scopes total. NO page-level scopes needed — they only apply to the Facebook Login route.
 
 ### Full Example URL
 
 ```
-https://www.facebook.com/v25.0/dialog/oauth
+https://www.instagram.com/oauth/authorize
   ?client_id=YOUR_APP_ID
-  &display=page
-  &extras={"setup":{"channel":"IG_API_ONBOARDING"}}
   &redirect_uri=https://yourapp.com/api/oauth/facebook/callback
   &response_type=code
-  &scope=instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights,pages_show_list,business_management,public_profile,pages_read_engagement
+  &scope=instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights
+  &state=NONCE
 ```
+
+> Route path is `/api/oauth/facebook/callback` for legacy reasons even though the provider is Instagram. Don't be confused by the path name.
 
 ### Callback
 
-On success, Meta redirects to `redirect_uri?code=AQBx...`. The code is valid for **1 hour**, single-use.
+On success, Meta redirects to `redirect_uri?code=AQB...&state=NONCE`. Code is valid for **1 hour**, single-use.
 
 ---
 
 ## 2. Token Exchange
 
-### Step 1 — Code → Short-lived User Token
+### Step 1 — Code → Short-lived Token (with IG User ID)
 
 ```
-POST https://graph.facebook.com/v25.0/oauth/access_token
+POST https://api.instagram.com/oauth/access_token
 Content-Type: application/x-www-form-urlencoded
 
 client_id=YOUR_APP_ID
 &client_secret=YOUR_APP_SECRET
+&grant_type=authorization_code
 &redirect_uri=https://yourapp.com/api/oauth/facebook/callback
-&code=AQBx...
+&code=AQB...
 ```
 
-**Short-lived token response:**
+**Response:**
 ```json
-{ "access_token": "EAACEdEose0...", "token_type": "bearer" }
+{
+  "access_token": "IGQVJxxxxxxx",
+  "user_id": 17841405822304914,
+  "permissions": "instagram_business_basic,instagram_business_content_publish,..."
+}
 ```
-Expires in ~1 hour. Exchange immediately.
+
+`user_id` may come back as a number or numeric string depending on Meta version — coerce to string. **This `user_id` IS the IG User ID** — no `me/accounts` lookup needed.
 
 ### Step 2 — Short-lived → Long-lived (60 days)
 
 ```
-GET https://graph.facebook.com/v25.0/oauth/access_token
-  ?grant_type=fb_exchange_token
-  &client_id=YOUR_APP_ID
+GET https://graph.instagram.com/access_token
+  ?grant_type=ig_exchange_token
   &client_secret=YOUR_APP_SECRET
-  &fb_exchange_token=SHORT_LIVED_TOKEN
+  &access_token=SHORT_LIVED_TOKEN
 ```
 
-**Long-lived response:**
+**Response:**
 ```json
-{ "access_token": "lZAfb...", "token_type": "bearer", "expires_in": 5184000 }
+{ "access_token": "IGQVJ...", "token_type": "bearer", "expires_in": 5184000 }
 ```
-`expires_in: 5184000` = **60 days**. Store with `expires_at = now + 5184000s`.
+
+`expires_in: 5184000` = 60 days. Store with `expires_at = now + 5184000s`.
 
 ---
 
-## 3. List Pages a User Manages
+## 3. Get Instagram Business Profile Fields
+
+**Base URL:** `https://graph.instagram.com/<IG_USER_ID>`
 
 ```
-GET https://graph.facebook.com/v25.0/me/accounts
-  ?fields=id,name,access_token,instagram_business_account
-  &access_token=USER_ACCESS_TOKEN
-```
-
-### Response Shape
-
-```json
-{
-  "data": [
-    {
-      "id": "134895793791914",
-      "name": "My Brand Page",
-      "access_token": "EAACw...",
-      "instagram_business_account": { "id": "17841405309211844" }
-    }
-  ],
-  "paging": { "cursors": { "before": "...", "after": "..." } }
-}
-```
-
-- `id` = Facebook Page ID
-- `access_token` = Page access token (long-lived if user token is long-lived)
-- `instagram_business_account.id` = IG User ID — use this for all IG API calls
-- If `instagram_business_account` is absent, the Page has no linked Instagram Business account — filter these out in the picker
-
----
-
-## 4. Get Instagram Business Profile Fields
-
-**Base URL:** `https://graph.facebook.com/v25.0/<IG_USER_ID>`
-
-```
-GET https://graph.facebook.com/v25.0/17841405309211844
+GET https://graph.instagram.com/17841405822304914
   ?fields=id,name,username,biography,profile_picture_url,followers_count,follows_count,media_count,website
-  &access_token=USER_ACCESS_TOKEN
+  &access_token=LONG_LIVED_TOKEN
 ```
 
 ### Valid Fields in 2026
 
-| Field                  | Status  | Notes                                              |
-|------------------------|---------|----------------------------------------------------|
-| `id`                   | Active  | App-scoped IG User ID                             |
-| `name`                 | Active  | Display name                                      |
-| `username`             | Active  | Public                                            |
-| `biography`            | Active  | Public                                            |
-| `profile_picture_url`  | Active  | Public                                            |
-| `followers_count`      | Active  | Public                                            |
-| `follows_count`        | Active  | Requires token                                    |
-| `media_count`          | Active  | Public                                            |
-| `website`              | Active  | Public                                            |
-| `account_type`         | **NOT in graph.facebook.com IG User object** — only via `graph.instagram.com/me` (Instagram Login path) |
-
-### Example Response
-
-```json
-{
-  "id": "17841405309211844",
-  "name": "RippleUGC Test Brand",
-  "username": "rippleugc",
-  "biography": "Creator platform",
-  "profile_picture_url": "https://example.com/pic.jpg",
-  "followers_count": 4821,
-  "follows_count": 310,
-  "media_count": 87,
-  "website": "https://rippleugc.com"
-}
-```
+| Field                  | Status  |
+|------------------------|---------|
+| `id`                   | Active  |
+| `name`                 | Active (display name) |
+| `username`             | Active  |
+| `biography`            | Active  |
+| `profile_picture_url`  | Active  |
+| `followers_count`      | Active  |
+| `follows_count`        | Active  |
+| `media_count`          | Active  |
+| `website`              | Active  |
+| `account_type`         | Active (PERSONAL / BUSINESS / CREATOR) |
 
 ---
 
-## 5. Per-Post Media Insights
+## 4. Per-Post Media Insights
 
 ```
-GET https://graph.facebook.com/v25.0/<MEDIA_ID>/insights
+GET https://graph.instagram.com/<MEDIA_ID>/insights
   ?metric=<METRICS>
-  &access_token=USER_ACCESS_TOKEN
+  &access_token=LONG_LIVED_TOKEN
 ```
 
 ### Metric Availability by Media Type (v25.0, 2026)
@@ -185,20 +145,16 @@ GET https://graph.facebook.com/v25.0/<MEDIA_ID>/insights
 | Metric                          | FEED | REELS | STORY | Status         |
 |---------------------------------|------|-------|-------|----------------|
 | `reach`                         | Yes  | Yes   | Yes   | Active         |
-| `impressions`                   | —    | —     | —     | **DEPRECATED** v22.0+, dead Apr 21 2025 |
+| `impressions`                   | —    | —     | —     | **DEPRECATED** dead Apr 21 2025 |
 | `likes`                         | Yes  | Yes   | —     | Active         |
 | `comments`                      | Yes  | Yes   | —     | Active         |
 | `saved`                         | Yes  | Yes   | —     | Active         |
 | `shares`                        | Yes  | Yes   | Yes   | Active         |
 | `total_interactions`            | Yes  | Yes   | Yes   | Active         |
 | `views`                         | Yes  | Yes   | Yes   | Active (replaces plays/impressions) |
-| `plays`                         | —    | —     | —     | **DEPRECATED** v22.0+, dead Apr 21 2025 |
+| `plays`                         | —    | —     | —     | **DEPRECATED** dead Apr 21 2025 |
 | `ig_reels_avg_watch_time`       | —    | Yes   | —     | Active         |
 | `ig_reels_video_view_total_time`| —    | Yes   | —     | Active         |
-| `profile_visits`                | Yes  | —     | Yes   | Active         |
-| `profile_activity`              | Yes  | —     | Yes   | Active (breakdown: `action_type`) |
-| `follows`                       | Yes  | —     | Yes   | Active         |
-| `replies`                       | —    | —     | Yes   | Active         |
 
 ### Recommended Reel Metrics
 
@@ -209,24 +165,22 @@ metric=reach,views,likes,comments,saved,shares,total_interactions,ig_reels_avg_w
 ### Recommended Feed Post Metrics
 
 ```
-metric=reach,views,likes,comments,saved,shares,total_interactions,profile_visits
+metric=reach,views,likes,comments,saved,shares,total_interactions
 ```
 
 ---
 
-## 6. Account-Level Insights
+## 5. Account-Level Insights
 
 ```
-GET https://graph.facebook.com/v25.0/<IG_USER_ID>/insights
+GET https://graph.instagram.com/<IG_USER_ID>/insights
   ?metric=<METRICS>
   &period=day
   &metric_type=total_value
   &since=<UNIX_TS>
   &until=<UNIX_TS>
-  &access_token=USER_ACCESS_TOKEN
+  &access_token=LONG_LIVED_TOKEN
 ```
-
-> Token type: **Instagram User access token**. Page access token is NOT correct here.
 
 ### Available Metrics in 2026
 
@@ -235,13 +189,9 @@ GET https://graph.facebook.com/v25.0/<IG_USER_ID>/insights
 | `reach`                         | day       | total_value   | Active  |
 | `accounts_engaged`              | day       | total_value   | Active  |
 | `total_interactions`            | day       | total_value   | Active  |
-| `likes`                         | day       | total_value   | Active  |
-| `comments`                      | day       | total_value   | Active  |
-| `shares`                        | day       | total_value   | Active  |
-| `saves`                         | day       | total_value   | Active  |
 | `views`                         | day       | total_value   | Active  |
 | `follows_and_unfollows`         | day       | total_value   | Active (breakdown: `follow_type`) |
-| `profile_links_taps`            | day       | total_value   | Active (breakdown: `contact_button_type`) — REPLACES `profile_views`/`website_clicks` |
+| `profile_links_taps`            | day       | total_value   | Active (breakdown: `contact_button_type`) |
 | `follower_demographics`         | lifetime  | total_value   | Active (use `timeframe`, not since/until) |
 | `engaged_audience_demographics` | lifetime  | total_value   | Active |
 | `impressions`                   | —         | —             | **DEPRECATED** dead Apr 21 2025 |
@@ -252,33 +202,32 @@ GET https://graph.facebook.com/v25.0/<IG_USER_ID>/insights
 
 Without it some metrics fall back to legacy `values[]` arrays. Always specify.
 
-### Example Request
+---
+
+## 6. Content Publishing (Reels)
+
+Three-step flow, all on `graph.instagram.com`:
 
 ```
-GET https://graph.facebook.com/v25.0/17841405309211844/insights
-  ?metric=reach,accounts_engaged,total_interactions,views,follows_and_unfollows,profile_links_taps
-  &period=day
-  &metric_type=total_value
-  &since=1745280000
-  &until=1745884800
-  &access_token=TOKEN
+POST https://graph.instagram.com/<IG_USER_ID>/media
+{ "media_type": "REELS", "video_url": "...", "caption": "..." }
+Authorization: Bearer LONG_LIVED_TOKEN
+→ { "id": "<container_id>" }
 ```
 
-### Example Response
-
-```json
-{
-  "data": [
-    {
-      "name": "reach",
-      "period": "day",
-      "title": "Accounts reached",
-      "total_value": { "value": 224, "breakdowns": [] },
-      "id": "17841405309211844/insights/reach/day"
-    }
-  ]
-}
 ```
+GET https://graph.instagram.com/<container_id>?fields=status_code&access_token=LONG_LIVED_TOKEN
+→ { "status_code": "FINISHED" | "IN_PROGRESS" | "ERROR" | "EXPIRED" }
+```
+
+```
+POST https://graph.instagram.com/<IG_USER_ID>/media_publish
+{ "creation_id": "<container_id>" }
+Authorization: Bearer LONG_LIVED_TOKEN
+→ { "id": "<published_media_id>" }
+```
+
+Poll status every 5 seconds until `FINISHED` or `ERROR`. 25 publishes per 24 hours per IG account (hard limit).
 
 ---
 
@@ -290,7 +239,7 @@ GET https://graph.instagram.com/refresh_access_token
   &access_token=LONG_LIVED_TOKEN
 ```
 
-Returns a new 60-day token. Only works while current token is still valid. Refresh before expiry.
+Returns a new 60-day token. Only works while current token is still valid (we sweep 7 days before expiry). No `client_id` / `client_secret` needed for refresh — just the existing token.
 
 ---
 
@@ -316,12 +265,16 @@ Back off when `call_count` > 80.
 
 | Question | Answer |
 |----------|--------|
-| Which host for IG profile/insights? | `graph.facebook.com` (Facebook Login path) |
-| Token type for IG insights? | Instagram User access token |
-| Page token used for? | Publishing via Page-backed IG, Page read ops |
+| Which host for IG profile/insights? | `graph.instagram.com` |
+| Which host for OAuth dialog? | `instagram.com/oauth/authorize` |
+| Which host for short-lived token? | `api.instagram.com/oauth/access_token` |
+| Which host for long-lived + refresh? | `graph.instagram.com` |
+| Token type? | IG long-lived access token (60 day) |
+| FB Page required? | **No** |
+| Page access token used for? | Not used in IG Login route |
 | Long-lived token lifetime? | 60 days (5184000s) |
+| Refresh grant_type? | `ig_refresh_token` |
 | `impressions` still usable? | No — dead after April 21, 2025 |
 | Replacement for `impressions`? | `views` |
 | `profile_views` / `website_clicks`? | Dead January 8, 2025 — use `profile_links_taps` |
-| `account_type` field on FB Login path? | Not available |
-| API version to target? | v25.0 |
+| API version? | v25.0 (FB-side); graph.instagram.com is unversioned |

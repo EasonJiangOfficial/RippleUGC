@@ -1,9 +1,9 @@
 # Key Data Flows
 
 ConnectedAccount (cookies/autoWarmup/profile) → accounts page, campaigns/[id] page, /api/accounts, /api/campaigns/[id], /api/accounts/[id]/cookies, /api/accounts/[id]/auto-warmup
-Instagram OAuth (Facebook Login for Business) → /api/oauth/facebook → FB dialog → /api/oauth/facebook/callback → 0/1/multi page branching → /api/oauth/facebook/pages (GET pending) → /api/oauth/facebook/select-page (POST) → ConnectedAccount upsert + lib/instagram/profile.ts syncProfileForAccount + lib/sync/instagram-sync.ts
-Instagram Per-Post Insights → /posts/[id] page → /api/posts/[id]/insights → lib/instagram/insights.ts (fetchMediaInsights) → graph.facebook.com/v25.0
-Instagram Account Insights (last 30 days) → /dashboard widget → /api/dashboard/instagram-insights → lib/instagram/insights.ts (fetchAccountInsights) → graph.facebook.com/v25.0
+Instagram OAuth (Instagram API with Instagram Login) → /api/oauth/facebook → instagram.com/oauth/authorize → /api/oauth/facebook/callback → token exchange (api.instagram.com → graph.instagram.com) → ConnectedAccount upsert + lib/instagram/profile.ts syncProfileForAccount + lib/sync/instagram-sync.ts
+Instagram Per-Post Insights → /posts/[id] page → /api/posts/[id]/insights → lib/instagram/insights.ts (fetchMediaInsights) → graph.instagram.com
+Instagram Account Insights (last 30 days) → /dashboard widget → /api/dashboard/instagram-insights → lib/instagram/insights.ts (fetchAccountInsights) → graph.instagram.com
 ScheduledPost (create) → PlannerSlideout → /api/posts (POST) → warmupQueue (pre-post) + postQueue → warmupQueue (post-post)
 EngagementSession (recordings) → engagement page → /api/engagement/sessions
 WarmupJobData → /api/engagement/warmup (manual) OR worker/index.ts (pre/post) → warmupQueue → worker/warmup.ts
@@ -18,10 +18,8 @@ UserAvatar → settings page → /api/user/avatar → S3
 /api/accounts → accounts, settings
 /api/posts/[id]/insights → posts/[id] (Instagram Insights section)
 /api/dashboard/instagram-insights → dashboard (Instagram (last 30 days) widget)
-/api/oauth/facebook → accounts (Connect Instagram button)
+/api/oauth/facebook → accounts (Connect Instagram button — IG Login flow despite legacy path name)
 /api/oauth/facebook/callback → accounts (popup return)
-/api/oauth/facebook/pages → accounts (Page picker fetch)
-/api/oauth/facebook/select-page → FacebookPagePickerModal
 /api/accounts/[id]/cookies → BatchLinkCookiesModal
 /api/accounts/[id]/auto-warmup → accounts, campaigns/[id]
 /api/accounts/[id]/proxy → accounts (ProxyConfigModal, PATCH encrypted save / DELETE clear)

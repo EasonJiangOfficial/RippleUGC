@@ -1,10 +1,8 @@
 /**
  * Instagram insights fetcher (per-media + account-level).
  *
- * Uses the Facebook Login path (graph.facebook.com/v25.0). Requires the
- * decrypted Instagram User access token — NOT a Page access token.
- *
- * See docs/META_API_REFERENCE_2026.md sections 5 + 6 for endpoint contracts.
+ * Uses the Instagram Login path (graph.instagram.com). Requires the decrypted
+ * IG long-lived access token.
  *
  * Notes on deprecations (verified April 2026):
  *  - `impressions` and `plays` removed v22.0+ — use `views`
@@ -12,7 +10,7 @@
  */
 import axios, { AxiosError } from "axios";
 
-const GRAPH = "https://graph.facebook.com/v25.0";
+const GRAPH = "https://graph.instagram.com";
 const REQUEST_TIMEOUT_MS = 10_000;
 
 const REEL_METRICS = [

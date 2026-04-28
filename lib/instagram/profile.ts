@@ -1,16 +1,14 @@
 /**
  * Instagram Business profile fetcher.
  *
- * Uses the Facebook Login path (graph.facebook.com/v25.0). Requires the
- * decrypted Instagram User access token obtained via Facebook Login OAuth.
- *
- * See docs/META_API_REFERENCE_2026.md section 4 for endpoint contract.
+ * Uses the Instagram Login path (graph.instagram.com). Requires the decrypted
+ * IG long-lived access token obtained via Instagram Login OAuth.
  */
 import axios, { AxiosError } from "axios";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 
-const GRAPH = "https://graph.facebook.com/v25.0";
+const GRAPH = "https://graph.instagram.com";
 const REQUEST_TIMEOUT_MS = 10_000;
 
 const PROFILE_FIELDS = [
@@ -75,9 +73,9 @@ function logAxiosError(prefix: string, err: unknown): void {
 }
 
 /**
- * Fetch IG Business profile fields from graph.facebook.com.
+ * Fetch IG Business profile fields from graph.instagram.com.
  *
- * Pass the DECRYPTED Instagram User access token (the user token from FB Login OAuth).
+ * Pass the DECRYPTED IG long-lived access token (from IG Login OAuth).
  * Returns null if the request fails — never throws.
  */
 export async function fetchInstagramBusinessProfile(
