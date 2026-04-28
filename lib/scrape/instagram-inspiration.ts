@@ -147,21 +147,39 @@ export async function scrapeInstagramViaWebApi(
 }
 
 /**
- * IG's profile-page "load more" GraphQL query for user timeline media.
- * IG rotates these hashes every few months; if Stage 2 starts returning
- * 400/404 across the board, refresh by visiting a public IG profile in
- * a logged-out browser, opening DevTools → Network, and clicking "More"
- * — the request to /graphql/query/ will reveal the current query_hash.
+ * Candidate GraphQL query_hash values for the profile timeline endpoint.
+ * IG rotates these every few months. We try in order — the first to
+ * succeed (HTTP 200 with non-empty data) wins and is cached for the
+ * remaining pages of this scrape.
  *
- * Allow override via env so we don't have to redeploy when IG rotates.
+ * To find a fresh hash: open a public IG profile in a logged-out
+ * browser → DevTools Network → click "More" on the grid → the
+ * /graphql/query/ request URL contains the current query_hash.
+ *
+ * The env var IG_PROFILE_TIMELINE_QUERY_HASH (singular) takes priority
+ * if set — that's the no-redeploy escape hatch.
  */
-const PROFILE_TIMELINE_QUERY_HASH =
-  process.env.IG_PROFILE_TIMELINE_QUERY_HASH ?? "8c2a529969ee035a5063f2fc8602a0fd";
+const PROFILE_TIMELINE_QUERY_HASHES: ReadonlyArray<string> = (() => {
+  const override = process.env.IG_PROFILE_TIMELINE_QUERY_HASH?.trim();
+  if (override) return [override];
+  // Known historical hashes — try newest-first.
+  return [
+    "69cba40317214236af40e7efa697781d",
+    "e769aa130647d2354c40ea6a439bfc08",
+    "f045d723b6f7f8cc299d62b57abd500a",
+    "bfa387b2992c3a52dcbe447467b4b771",
+    "42323d64886122307be10013ad2dcc44",
+    "8c2a529969ee035a5063f2fc8602a0fd",
+  ];
+})();
 
 /**
  * Stage 2: paginate user timeline via the public GraphQL endpoint that
  * IG's own profile page uses for "load more". Same parser shape as
  * stage 1 since both use edge_owner_to_timeline_media.
+ *
+ * Tries each known query_hash until one succeeds. If they all 400/404,
+ * stops and returns whatever was collected so far.
  */
 async function fetchUserFeedViaGraphql(
   userId: string,
@@ -173,6 +191,7 @@ async function fetchUserFeedViaGraphql(
   const PAGE_SIZE = 12;
   const out: InspirationVideoData[] = [];
   let cursor: string | null = startCursor;
+  let workingHash: string | null = null;
 
   for (let page = 0; page < MAX_PAGES && out.length < wantedCount && cursor; page++) {
     const ua = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
@@ -181,24 +200,60 @@ async function fetchUserFeedViaGraphql(
       first: PAGE_SIZE,
       after: cursor,
     };
-    const url =
-      `https://www.instagram.com/graphql/query/` +
-      `?query_hash=${PROFILE_TIMELINE_QUERY_HASH}` +
-      `&variables=${encodeURIComponent(JSON.stringify(variables))}`;
 
-    const res = await axios.get(url, {
-      headers: {
-        "User-Agent": ua,
-        "X-IG-App-ID": process.env.IG_WEB_APP_ID ?? "936619743392459",
-        "X-Requested-With": "XMLHttpRequest",
-        Accept: "*/*",
-        Referer: `https://www.instagram.com/${username}/`,
-      },
-      timeout: 15_000,
-      ...getProxyConfig(),
-    });
+    // First page: try each candidate hash until one returns 200. After
+    // that, reuse the working hash for subsequent pages of this scrape.
+    const hashesToTry: ReadonlyArray<string> = workingHash
+      ? [workingHash]
+      : PROFILE_TIMELINE_QUERY_HASHES;
 
-    const media = res.data?.data?.user?.edge_owner_to_timeline_media;
+    interface GraphQlResponseData {
+      data?: { user?: unknown };
+    }
+    let res: { data: GraphQlResponseData } | null = null;
+    let lastErr: unknown = null;
+    for (const hash of hashesToTry) {
+      const url =
+        `https://www.instagram.com/graphql/query/` +
+        `?query_hash=${hash}` +
+        `&variables=${encodeURIComponent(JSON.stringify(variables))}`;
+      try {
+        const r = await axios.get<GraphQlResponseData>(url, {
+          headers: {
+            "User-Agent": ua,
+            "X-IG-App-ID": process.env.IG_WEB_APP_ID ?? "936619743392459",
+            "X-Requested-With": "XMLHttpRequest",
+            Accept: "*/*",
+            Referer: `https://www.instagram.com/${username}/`,
+          },
+          timeout: 15_000,
+          ...getProxyConfig(),
+        });
+        // Quick sanity check: response must contain the expected user.
+        if (r.data?.data?.user) {
+          workingHash = hash;
+          res = { data: r.data };
+          if (hashesToTry.length > 1) {
+            console.log(
+              `[IG Inspiration] Stage 2: GraphQL hash ${hash} working for @${username}`,
+            );
+          }
+          break;
+        }
+        // Malformed-but-200: try the next candidate.
+      } catch (err: unknown) {
+        lastErr = err;
+        continue;
+      }
+    }
+
+    if (!res) {
+      const msg = lastErr instanceof Error ? lastErr.message : String(lastErr ?? "no candidate hash worked");
+      throw new Error(msg);
+    }
+
+    const user = res.data?.data?.user as Record<string, unknown> | undefined;
+    const media = user?.edge_owner_to_timeline_media as Record<string, unknown> | undefined;
     const edges: unknown = media?.edges;
     if (!Array.isArray(edges) || edges.length === 0) break;
 
