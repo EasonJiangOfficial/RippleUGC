@@ -374,7 +374,14 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     const onOAuthComplete = (platform: string) => {
       oauthPendingRef.current = false;
+      // Fetch immediately, then again after a short delay. The TikTok callback
+      // returns very quickly after the DB upsert, but Postgres replica lag /
+      // CDN caches / pgbouncer pinning can occasionally make the first
+      // fetch return stale data without the new account.
       fetchCampaign();
+      setTimeout(() => {
+        fetchCampaign();
+      }, 1500);
       toast.success(`${platform === "instagram" ? "Instagram" : "TikTok"} account connected!`);
     };
 
@@ -421,10 +428,10 @@ export default function CampaignDetailPage() {
   const fetchCampaign = async () => {
     try {
       const [campaignRes, refreshRes, videosRes, graphRes] = await Promise.all([
-        fetch(`/api/campaigns/${id}`),
-        fetch(`/api/campaigns/${id}/refresh-views`),
-        fetch(`/api/campaigns/${id}/videos`),
-        fetch(`/api/posts/graph-data?campaignId=${id}`),
+        fetch(`/api/campaigns/${id}`, { cache: "no-store" }),
+        fetch(`/api/campaigns/${id}/refresh-views`, { cache: "no-store" }),
+        fetch(`/api/campaigns/${id}/videos`, { cache: "no-store" }),
+        fetch(`/api/posts/graph-data?campaignId=${id}`, { cache: "no-store" }),
       ]);
       if (campaignRes.ok) {
         const data = await campaignRes.json();

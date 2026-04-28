@@ -34,6 +34,28 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const { userId, error } = await requireSession();
   if (error) return error;
 
+  // Validate env up front so a missing INSTAGRAM_APP_ID surfaces as a clean
+  // 500 here instead of bouncing the user through Facebook's "Invalid App ID"
+  // popup. App IDs are 15-16 digit numbers — anything else is also wrong.
+  const appId = process.env.INSTAGRAM_APP_ID?.trim();
+  const nextAuthUrl = process.env.NEXTAUTH_URL?.trim();
+  if (!appId || !/^\d{10,20}$/.test(appId)) {
+    console.error(
+      "[oauth/facebook] INSTAGRAM_APP_ID is missing or malformed (must be a numeric Meta App ID)",
+    );
+    return NextResponse.json(
+      { error: "Server misconfigured: INSTAGRAM_APP_ID is missing or invalid" },
+      { status: 500 },
+    );
+  }
+  if (!nextAuthUrl) {
+    console.error("[oauth/facebook] NEXTAUTH_URL is missing");
+    return NextResponse.json(
+      { error: "Server misconfigured: NEXTAUTH_URL is missing" },
+      { status: 500 },
+    );
+  }
+
   const { searchParams } = new URL(req.url);
   const campaignId = searchParams.get("campaignId") ?? "";
 
@@ -42,9 +64,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   await storeOAuthNonce(userId!, nonce);
   const state = campaignId ? `${nonce}:${campaignId}` : nonce;
 
-  const redirectUri = `${process.env.NEXTAUTH_URL}/api/oauth/facebook/callback`;
+  const redirectUri = `${nextAuthUrl}/api/oauth/facebook/callback`;
   const params = new URLSearchParams({
-    client_id: process.env.INSTAGRAM_APP_ID!,
+    client_id: appId,
     display: "page",
     extras: EXTRAS_PAYLOAD,
     redirect_uri: redirectUri,
