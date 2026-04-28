@@ -43,11 +43,14 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
 
   if (!payCycle) throw new Error("Pay cycle not found");
 
+  // Campaign is used as a FALLBACK only — for legacy ScheduledPosts whose
+  // PostTargets have no linked PlatformPost (and thus no snapshot). Each
+  // post / target normally carries its own snapshot from sync time.
   const { campaign } = payCycle;
-  const paymentPerVideo = campaign.paymentPerVideo ?? 0;
-  const basePayMinViews = campaign.basePayMinViews;
-  const viewBonuses = (campaign.viewBonuses as ViewBonus[] | null) ?? [];
-  const viewBonusMode = campaign.viewBonusMode;
+  const fallbackPaymentPerVideo = campaign.paymentPerVideo ?? 0;
+  const fallbackBasePayMinViews = campaign.basePayMinViews;
+  const fallbackViewBonuses = (campaign.viewBonuses as ViewBonus[] | null) ?? [];
+  const fallbackViewBonusMode = campaign.viewBonusMode;
 
   const posts = await prisma.scheduledPost.findMany({
     where: {
@@ -67,65 +70,186 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     },
     include: {
       targets: {
-        select: { viewCount: true },
+        select: {
+          viewCount: true,
+          platformPostId: true,
+          connectedAccountId: true,
+        },
       },
     },
   });
 
-  const creatorMap = new Map<
-    string,
-    { videoCount: number; qualifiedVideoCount: number; totalViews: number }
-  >();
+  // Pull all linked PlatformPost rows (with their snapshots) in ONE query so
+  // we can read the per-post pay rate without an N+1.
+  const platformPostKeys = posts
+    .flatMap((p) => p.targets)
+    .filter((t) => t.platformPostId !== null)
+    .map((t) => ({
+      connectedAccountId: t.connectedAccountId,
+      platformPostId: t.platformPostId as string,
+    }));
 
-  for (const post of posts) {
-    const postViews = post.targets.reduce(
-      (sum, t) => sum + (t.viewCount ?? 0),
-      0
-    );
+  const platformPostRows = platformPostKeys.length === 0
+    ? []
+    : await prisma.platformPost.findMany({
+        where: {
+          OR: platformPostKeys.map((k) => ({
+            connectedAccountId: k.connectedAccountId,
+            platformPostId: k.platformPostId,
+          })),
+        },
+        select: {
+          connectedAccountId: true,
+          platformPostId: true,
+          paymentPerVideoSnapshot: true,
+          basePayMinViewsSnapshot: true,
+          viewBonusesSnapshot: true,
+          viewBonusModeSnapshot: true,
+          manualEarningsOverride: true,
+        },
+      });
 
-    const existing = creatorMap.get(post.userId) ?? {
-      videoCount: 0,
-      qualifiedVideoCount: 0,
-      totalViews: 0,
+  const platformPostMap = new Map<string, (typeof platformPostRows)[number]>();
+  for (const row of platformPostRows) {
+    platformPostMap.set(`${row.connectedAccountId}:${row.platformPostId}`, row);
+  }
+
+  /**
+   * Pick the rate to apply for ONE post. We use the snapshot from any of
+   * the post's PlatformPost rows (first one with a non-null snapshot wins),
+   * and fall back to the campaign's current rate only when no snapshot
+   * exists (legacy posts pre-Apr 2026).
+   *
+   * Each post gets its own rate — when a brand changes their pay rate
+   * mid-cycle, posts before the change keep the old rate and posts after
+   * the change get the new rate.
+   */
+  function resolvePostRate(post: typeof posts[number]): {
+    paymentPerVideo: number;
+    basePayMinViews: number;
+    viewBonuses: ViewBonus[];
+    viewBonusMode: string;
+  } {
+    for (const target of post.targets) {
+      if (target.platformPostId === null) continue;
+      const row = platformPostMap.get(`${target.connectedAccountId}:${target.platformPostId}`);
+      if (!row) continue;
+      const bonuses = (row.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
+      const hasSnapshot = row.paymentPerVideoSnapshot !== null
+        || (bonuses !== null && bonuses.length > 0);
+      if (hasSnapshot) {
+        return {
+          paymentPerVideo: row.paymentPerVideoSnapshot ?? 0,
+          basePayMinViews: row.basePayMinViewsSnapshot,
+          viewBonuses: bonuses ?? [],
+          viewBonusMode: row.viewBonusModeSnapshot,
+        };
+      }
+    }
+    return {
+      paymentPerVideo: fallbackPaymentPerVideo,
+      basePayMinViews: fallbackBasePayMinViews,
+      viewBonuses: fallbackViewBonuses,
+      viewBonusMode: fallbackViewBonusMode,
     };
+  }
 
-    const qualifies = postViews >= basePayMinViews;
+  /**
+   * Compute the manual-override total for a single post (or null if the
+   * post has no override). When a post has any override set on any of its
+   * platform-post rows, we use that value as the total pay for the post —
+   * bypassing base + bonus calc.
+   */
+  function pickPostOverride(post: typeof posts[number]): number | null {
+    for (const target of post.targets) {
+      if (target.platformPostId === null) continue;
+      const row = platformPostMap.get(`${target.connectedAccountId}:${target.platformPostId}`);
+      if (row && row.manualEarningsOverride !== null && row.manualEarningsOverride !== undefined) {
+        return row.manualEarningsOverride;
+      }
+    }
+    return null;
+  }
 
-    creatorMap.set(post.userId, {
-      videoCount: existing.videoCount + 1,
-      qualifiedVideoCount: existing.qualifiedVideoCount + (qualifies ? 1 : 0),
-      totalViews: existing.totalViews + postViews,
-    });
+  // Group posts by creator so we can pick a rate per creator and aggregate
+  // views — preserving the original tier-on-aggregate-views behaviour.
+  const postsByCreator = new Map<string, typeof posts>();
+  for (const post of posts) {
+    const existing = postsByCreator.get(post.userId) ?? [];
+    existing.push(post);
+    postsByCreator.set(post.userId, existing);
   }
 
   let totalAmount = 0;
 
-  for (const [creatorId, stats] of creatorMap) {
-    const basePay = paymentPerVideo * stats.qualifiedVideoCount;
+  for (const [creatorId, creatorPosts] of postsByCreator) {
+    let videoCount = 0;
+    let qualifiedVideoCount = 0;
+    let totalViews = 0;
+    let overrideSum = 0;
+    let basePaySum = 0; // accumulated per-post base pay (each post at its own snapshot rate)
+    // Track the highest-rate viewBonuses seen for the cycle's bonus tier — bonus
+    // is computed once per creator on aggregated views, but the tier table
+    // comes from the most recent post's snapshot to reflect the latest deal.
+    let bonusTiers: ViewBonus[] = [];
+    let bonusMode = "REPLACE";
 
-    let bonusPay = 0;
-    const sortedBonuses = [...viewBonuses].sort((a, b) => b.views - a.views);
+    for (const post of creatorPosts) {
+      const postViews = post.targets.reduce(
+        (sum, t) => sum + (t.viewCount ?? 0),
+        0,
+      );
+      videoCount += 1;
+      totalViews += postViews;
+
+      const override = pickPostOverride(post);
+      if (override !== null) {
+        overrideSum += override;
+        continue;
+      }
+
+      // Per-post rate: locks each video to whatever rate was active when it
+      // was synced. Posts before a rate change use the old rate.
+      const postRate = resolvePostRate(post);
+      if (postViews >= postRate.basePayMinViews) {
+        qualifiedVideoCount += 1;
+        basePaySum += postRate.paymentPerVideo;
+      }
+      // Use the most recent post's bonus table for the cycle's bonus tier
+      // (creators are typically on a single bonus structure at any moment).
+      bonusTiers = postRate.viewBonuses;
+      bonusMode = postRate.viewBonusMode;
+    }
+
+    // Bonus tier matches on aggregated views. Override posts still contribute
+    // views to the aggregate but their pay is the override (no double counting).
+    let calcBonusPay = 0;
+    const sortedBonuses = [...bonusTiers].sort((a, b) => b.views - a.views);
     for (const tier of sortedBonuses) {
-      if (stats.totalViews >= tier.views) {
-        bonusPay = tier.bonus;
+      if (totalViews >= tier.views) {
+        calcBonusPay = tier.bonus;
         break;
       }
     }
 
-    let totalPay: number;
-    if (viewBonusMode === "REPLACE") {
-      totalPay = Math.max(basePay, bonusPay);
+    let calcTotalPay: number;
+    if (bonusMode === "REPLACE") {
+      calcTotalPay = Math.max(basePaySum, calcBonusPay);
     } else {
-      totalPay = basePay + bonusPay;
+      calcTotalPay = basePaySum + calcBonusPay;
     }
+
+    const basePay = basePaySum + overrideSum;
+    const bonusPay = calcBonusPay;
+    const totalPay = calcTotalPay + overrideSum;
 
     totalAmount += totalPay;
 
     await prisma.payCycleEntry.upsert({
       where: { payCycleId_creatorId: { payCycleId, creatorId } },
       update: {
-        videoCount: stats.videoCount,
-        totalViews: stats.totalViews,
+        videoCount,
+        totalViews,
         basePay,
         bonusPay,
         totalPay,
@@ -133,8 +257,8 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
       create: {
         payCycleId,
         creatorId,
-        videoCount: stats.videoCount,
-        totalViews: stats.totalViews,
+        videoCount,
+        totalViews,
         basePay,
         bonusPay,
         totalPay,
@@ -181,26 +305,35 @@ export async function closePayCycle(payCycleId: string): Promise<PayCycle> {
     });
     const method = info?.method ?? "PAYPAL";
 
-    // Idempotent on re-close: only create when no PENDING/APPROVED payment
-    // already exists for this creator + campaign in this cycle's window.
+    // Idempotent on re-close: gate on (payCycleId, creatorId). If a Payment
+    // already exists for this cycle, update its amount (which may have shifted
+    // because of override edits since the last close) instead of creating a
+    // duplicate. Matching on `amount` was unsafe — override edits change the
+    // total and would have produced a second Payment row.
     const existing = await prisma.payment.findFirst({
       where: {
-        brandId: payCycle.brandId,
+        payCycleId,
         creatorId: entry.creatorId,
-        campaignId: payCycle.campaignId,
-        amount: entry.totalPay,
         status: { in: ["PENDING", "APPROVED"] },
-        createdAt: { gte: payCycle.periodStart },
       },
-      select: { id: true },
+      select: { id: true, amount: true },
     });
-    if (existing) continue;
+    if (existing) {
+      if (existing.amount !== entry.totalPay) {
+        await prisma.payment.update({
+          where: { id: existing.id },
+          data: { amount: entry.totalPay },
+        });
+      }
+      continue;
+    }
 
     await prisma.payment.create({
       data: {
         brandId: payCycle.brandId,
         creatorId: entry.creatorId,
         campaignId: payCycle.campaignId,
+        payCycleId,
         amount: entry.totalPay,
         currency: "USD",
         method,

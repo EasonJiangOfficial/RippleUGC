@@ -5,9 +5,14 @@
  * linked to campaigns with payment settings. Videos matched across platforms
  * (via UnifiedVideo) are grouped so combined views determine the bonus tier.
  *
+ * Pay rates are read from the per-PlatformPost SNAPSHOT fields (locked in at
+ * sync time) so changes to a campaign's payment settings only affect newly-
+ * synced posts. Manual overrides on any post short-circuit the calculation.
+ *
  * Returns:
  *   - summary: totalEarned, thisMonth, avgPerVideo, totalVideos
- *   - earnings: per-video breakdown with campaign, views, base pay, bonus
+ *   - earnings: per-video breakdown with campaign, views, base pay, bonus,
+ *               isManualOverride
  *   - campaigns: list of campaigns with payment info (for filters)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -79,7 +84,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Invalid end date" }, { status: 400 });
   }
 
-  // Get all campaigns with payment settings for this user
+  // Get all campaigns with payment settings for this user. The campaign data
+  // is now used ONLY for the campaigns list (filter dropdown) and as a
+  // fallback for legacy posts that have no snapshot recorded — earnings calc
+  // pulls rates from the PlatformPost snapshot fields.
   const campaigns = await prisma.campaign.findMany({
     where: {
       userId: userId!,
@@ -97,10 +105,19 @@ export async function GET(req: NextRequest) {
     orderBy: { name: "asc" },
   });
 
-  // Build a map of connectedAccountId → campaign (for payment lookup)
+  // Build a map of connectedAccountId → campaign metadata. The pay fields
+  // here are used as a FALLBACK when a PlatformPost has no snapshot
+  // (legacy data) — primary source is the snapshot on each post.
   const accountToCampaign = new Map<
     string,
-    { id: string; name: string; paymentPerVideo: number | null; basePayMinViews: number; viewBonuses: ViewBonus[]; viewBonusMode: string }
+    {
+      id: string;
+      name: string;
+      paymentPerVideo: number | null;
+      basePayMinViews: number;
+      viewBonuses: ViewBonus[];
+      viewBonusMode: string;
+    }
   >();
   for (const c of campaigns) {
     const bonuses = (c.viewBonuses as ViewBonus[] | null) ?? [];
@@ -153,6 +170,11 @@ export async function GET(req: NextRequest) {
       postedAt: true,
       excludeFromEarnings: true,
       connectedAccountId: true,
+      paymentPerVideoSnapshot: true,
+      basePayMinViewsSnapshot: true,
+      viewBonusesSnapshot: true,
+      viewBonusModeSnapshot: true,
+      manualEarningsOverride: true,
       connectedAccount: {
         select: { platform: true, username: true },
       },
@@ -191,6 +213,7 @@ export async function GET(req: NextRequest) {
     totalEarned: number;
     excluded: boolean;
     tier: string | null;
+    isManualOverride: boolean;
     scheduledPostId: string | null;
     targets: {
       platform: string;
@@ -200,21 +223,108 @@ export async function GET(req: NextRequest) {
     }[];
   }[] = [];
 
+  type Post = (typeof allPosts)[number];
+
+  /**
+   * Resolve the snapshot to use for a post. If the snapshot is missing
+   * (legacy row pre-snapshot), fall back to the campaign's CURRENT values
+   * so legacy posts still get reasonable earnings.
+   */
+  function resolveSnapshot(post: Post): {
+    paymentPerVideo: number;
+    basePayMinViews: number;
+    viewBonuses: ViewBonus[];
+    viewBonusMode: string;
+  } {
+    const fallback = accountToCampaign.get(post.connectedAccountId);
+    const snapshotBonuses =
+      (post.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
+
+    const hasSnapshot =
+      post.paymentPerVideoSnapshot !== null || snapshotBonuses !== null;
+
+    if (hasSnapshot) {
+      return {
+        paymentPerVideo: post.paymentPerVideoSnapshot ?? 0,
+        basePayMinViews: post.basePayMinViewsSnapshot,
+        viewBonuses: snapshotBonuses ?? [],
+        viewBonusMode: post.viewBonusModeSnapshot,
+      };
+    }
+
+    return {
+      paymentPerVideo: fallback?.paymentPerVideo ?? 0,
+      basePayMinViews: fallback?.basePayMinViews ?? 0,
+      viewBonuses: fallback?.viewBonuses ?? [],
+      viewBonusMode: fallback?.viewBonusMode ?? "REPLACE",
+    };
+  }
+
+  /**
+   * Pick the override amount to use for a group of posts. If multiple posts
+   * carry an override (e.g. one was set on each platform of a unified group)
+   * we use the FIRST non-null override in stable order — matches how the
+   * override API writes the same value to every linked post anyway.
+   */
+  function pickGroupOverride(posts: Post[]): number | null {
+    for (const p of posts) {
+      if (p.manualEarningsOverride !== null && p.manualEarningsOverride !== undefined) {
+        return p.manualEarningsOverride;
+      }
+    }
+    return null;
+  }
+
   // Process unified groups (cross-platform matched videos)
   for (const [uvId, posts] of groupedByUnified) {
-    const totalViews = Math.max(...posts.map((p) => p.viewCount));
+    if (posts.length === 0) continue; // empty group safety: Math.max() with no args returns -Infinity
+    const totalViews = Math.max(0, ...posts.map((p) => p.viewCount));
     const firstPost = posts[0];
     const campaign = accountToCampaign.get(firstPost.connectedAccountId);
     if (!campaign) continue;
 
-    const basePay = campaign.paymentPerVideo ?? 0;
-    if (basePay === 0 && campaign.viewBonuses.length === 0) continue;
+    const snapshot = resolveSnapshot(firstPost);
+    const override = pickGroupOverride(posts);
 
-    // Per-platform view totals for tier matching (use highest single platform)
-    const perPlatformViews = posts.map((p) => p.viewCount);
-    const earning = calculateEarnings(basePay, perPlatformViews, campaign.viewBonuses, campaign.viewBonusMode, campaign.basePayMinViews);
+    // Skip rows that have no payment AND no override AND no bonuses configured.
+    if (
+      override === null &&
+      snapshot.paymentPerVideo === 0 &&
+      snapshot.viewBonuses.length === 0
+    ) {
+      continue;
+    }
 
     const excluded = posts.some((p) => p.excludeFromEarnings);
+
+    let basePay = 0;
+    let bonus = 0;
+    let totalEarned = 0;
+    let tier: string | null = null;
+    let isManualOverride = false;
+
+    if (override !== null) {
+      // Manual override — bypass all base/bonus calc.
+      basePay = override;
+      bonus = 0;
+      totalEarned = excluded ? 0 : override;
+      tier = "Manual";
+      isManualOverride = true;
+    } else {
+      const perPlatformViews = posts.map((p) => p.viewCount);
+      const earning = calculateEarnings(
+        snapshot.paymentPerVideo,
+        perPlatformViews,
+        snapshot.viewBonuses,
+        snapshot.viewBonusMode,
+        snapshot.basePayMinViews
+      );
+      basePay = earning.base;
+      bonus = earning.bonus;
+      totalEarned = excluded ? 0 : earning.total;
+      tier = earning.tier;
+    }
+
     earnings.push({
       id: uvId,
       description: firstPost.caption ?? "Untitled video",
@@ -223,11 +333,12 @@ export async function GET(req: NextRequest) {
       campaignName: campaign.name,
       videoFilename: "",
       totalViews,
-      basePay: earning.base,
-      bonus: earning.bonus,
-      totalEarned: excluded ? 0 : earning.total,
+      basePay,
+      bonus,
+      totalEarned,
       excluded,
-      tier: earning.tier,
+      tier,
+      isManualOverride,
       scheduledPostId: null,
       targets: posts.map((p) => ({
         platform: p.connectedAccount.platform,
@@ -243,10 +354,42 @@ export async function GET(req: NextRequest) {
     const campaign = accountToCampaign.get(post.connectedAccountId);
     if (!campaign) continue;
 
-    const basePay = campaign.paymentPerVideo ?? 0;
-    if (basePay === 0 && campaign.viewBonuses.length === 0) continue;
+    const snapshot = resolveSnapshot(post);
+    const override = pickGroupOverride([post]);
 
-    const earning = calculateEarnings(basePay, [post.viewCount], campaign.viewBonuses, campaign.viewBonusMode, campaign.basePayMinViews);
+    if (
+      override === null &&
+      snapshot.paymentPerVideo === 0 &&
+      snapshot.viewBonuses.length === 0
+    ) {
+      continue;
+    }
+
+    let basePay = 0;
+    let bonus = 0;
+    let totalEarned = 0;
+    let tier: string | null = null;
+    let isManualOverride = false;
+
+    if (override !== null) {
+      basePay = override;
+      bonus = 0;
+      totalEarned = post.excludeFromEarnings ? 0 : override;
+      tier = "Manual";
+      isManualOverride = true;
+    } else {
+      const earning = calculateEarnings(
+        snapshot.paymentPerVideo,
+        [post.viewCount],
+        snapshot.viewBonuses,
+        snapshot.viewBonusMode,
+        snapshot.basePayMinViews
+      );
+      basePay = earning.base;
+      bonus = earning.bonus;
+      totalEarned = post.excludeFromEarnings ? 0 : earning.total;
+      tier = earning.tier;
+    }
 
     earnings.push({
       id: post.id,
@@ -256,11 +399,12 @@ export async function GET(req: NextRequest) {
       campaignName: campaign.name,
       videoFilename: "",
       totalViews: post.viewCount,
-      basePay: earning.base,
-      bonus: earning.bonus,
-      totalEarned: post.excludeFromEarnings ? 0 : earning.total,
+      basePay,
+      bonus,
+      totalEarned,
       excluded: post.excludeFromEarnings,
-      tier: earning.tier,
+      tier,
+      isManualOverride,
       scheduledPostId: null,
       targets: [
         {

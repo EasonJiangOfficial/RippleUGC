@@ -28,6 +28,7 @@ import {
   Users,
   Save,
   Trash2,
+  Info,
 } from "lucide-react";
 import dayjs from "dayjs";
 import { useToast } from "@/lib/toast-context";
@@ -636,6 +637,13 @@ export default function BrandCreatorPaymentsPage() {
                 </h2>
               </div>
               <div className="space-y-5">
+                <div className="flex items-start gap-2 text-xs text-themed-dim">
+                  <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                  <p>
+                    New rates apply only to videos posted from this point
+                    forward. Existing videos keep their original rate.
+                  </p>
+                </div>
                 <div className="grid gap-4 md:grid-cols-2">
                   <div>
                     <label className="block text-sm font-medium text-themed-muted mb-1.5">

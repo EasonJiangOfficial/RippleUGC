@@ -8,6 +8,7 @@
  * Docs: https://developers.facebook.com/docs/instagram-api/reference/ig-user/media
  */
 import axios from "axios";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import dayjs from "dayjs";
 
@@ -24,6 +25,62 @@ interface IGMedia {
   like_count?: number;
   comments_count?: number;
   view_count?: number;
+}
+
+interface ViewBonus {
+  views: number;
+  bonus: number;
+}
+
+interface CampaignPaySnapshot {
+  paymentPerVideoSnapshot: number | null;
+  basePayMinViewsSnapshot: number;
+  viewBonusesSnapshot: Prisma.InputJsonValue | typeof Prisma.JsonNull;
+  viewBonusModeSnapshot: string;
+}
+
+/**
+ * Look up the campaign pay rate for a connected account at sync time.
+ * Returned values are written into the PlatformPost's snapshot fields on
+ * CREATE only — re-syncs do not overwrite an existing snapshot.
+ */
+async function loadCampaignPaySnapshot(
+  connectedAccountId: string
+): Promise<CampaignPaySnapshot> {
+  const account = await prisma.connectedAccount.findUnique({
+    where: { id: connectedAccountId },
+    select: {
+      campaign: {
+        select: {
+          paymentPerVideo: true,
+          basePayMinViews: true,
+          viewBonuses: true,
+          viewBonusMode: true,
+        },
+      },
+    },
+  });
+
+  const campaign = account?.campaign;
+  if (!campaign) {
+    return {
+      paymentPerVideoSnapshot: null,
+      basePayMinViewsSnapshot: 0,
+      viewBonusesSnapshot: Prisma.JsonNull,
+      viewBonusModeSnapshot: "REPLACE",
+    };
+  }
+
+  const viewBonuses = (campaign.viewBonuses as ViewBonus[] | null) ?? null;
+  return {
+    paymentPerVideoSnapshot: campaign.paymentPerVideo,
+    basePayMinViewsSnapshot: campaign.basePayMinViews,
+    viewBonusesSnapshot:
+      viewBonuses === null
+        ? Prisma.JsonNull
+        : (viewBonuses as unknown as Prisma.InputJsonValue),
+    viewBonusModeSnapshot: campaign.viewBonusMode,
+  };
 }
 
 /**
@@ -122,6 +179,9 @@ export async function syncInstagramPosts(
     console.log(`[IG Sync] Sample media item: id=${item.id}, type=${item.media_type}, view_count=${item.view_count}, keys=${Object.keys(item).join(",")}`);
   }
 
+  // Load the campaign pay rate ONCE (per-account, not per-post) for the snapshot.
+  const paySnapshot = await loadCampaignPaySnapshot(connectedAccountId);
+
   let synced = 0;
   let errors = 0;
 
@@ -161,6 +221,11 @@ export async function syncInstagramPosts(
           commentCount: item.comments_count ?? 0,
           postedAt,
           viewsFrozen: isFrozen,
+          // Snapshot pay fields ONLY on initial create — never on update.
+          paymentPerVideoSnapshot: paySnapshot.paymentPerVideoSnapshot,
+          basePayMinViewsSnapshot: paySnapshot.basePayMinViewsSnapshot,
+          viewBonusesSnapshot: paySnapshot.viewBonusesSnapshot,
+          viewBonusModeSnapshot: paySnapshot.viewBonusModeSnapshot,
         },
         update: {
           caption: item.caption ?? null,

@@ -445,6 +445,19 @@ model PlatformPost {
   postedAt           DateTime // when it was posted on the platform
   viewsFrozen           Boolean  @default(false)
   excludeFromEarnings   Boolean  @default(false) // true = not counted in earnings
+
+  // Pay rate snapshot — copied from the linked campaign at sync time.
+  // Locks each video to the rate active when it was first synced;
+  // later edits to Campaign.paymentPerVideo only affect newly-synced posts.
+  paymentPerVideoSnapshot   Float?
+  basePayMinViewsSnapshot   Int     @default(0)
+  viewBonusesSnapshot       Json?   // [{views: number, bonus: number}]
+  viewBonusModeSnapshot     String  @default("REPLACE")
+
+  // Manual creator override — when non-null, this is the truth for finances.
+  // Bypasses all base pay / bonus calc.
+  manualEarningsOverride    Float?
+
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
@@ -544,6 +557,7 @@ model Payment {
   brandId          String
   creatorId        String
   campaignId       String
+  payCycleId       String?   // FK to PayCycle when this payment was created by closePayCycle. Null for ad-hoc / legacy payments.
   amount           Float
   currency         String    @default("USD")
   method           String    // PAYPAL | WISE | GUSTO | WIRE
@@ -560,7 +574,14 @@ model Payment {
   brand        User                 @relation("BrandPayments", fields: [brandId], references: [id])
   creator      User                 @relation("CreatorPayments", fields: [creatorId], references: [id])
   campaign     Campaign             @relation(fields: [campaignId], references: [id])
+  payCycle     PayCycle?            @relation(fields: [payCycleId], references: [id], onDelete: SetNull)
   transaction  PaymentTransaction?
+
+  // No DB-level unique on (payCycleId, creatorId) — existing legacy rows have
+  // payCycleId=NULL with possible creator duplicates, and Postgres NULL=NULL
+  // semantics would conflict. The app-level idempotency check in
+  // closePayCycle prevents duplicates for new payments.
+  @@index([payCycleId])
 }
 
 // ─── Unified Videos (cross-platform video deduplication) ────────────────────
@@ -832,6 +853,7 @@ model PayCycle {
   campaign Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   brand    User         @relation("BrandPayCycles", fields: [brandId], references: [id])
   entries  PayCycleEntry[]
+  payments Payment[]
 
   @@index([campaignId])
   @@index([brandId])

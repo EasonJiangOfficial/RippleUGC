@@ -5,9 +5,12 @@ import { useRouter } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Button } from "@/components/ui/Button";
+import { Badge } from "@/components/ui/Badge";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
-import { motion } from "framer-motion";
+import { OverrideEditPopover } from "@/components/finances/OverrideEditPopover";
+import { BulkOverrideBar } from "@/components/finances/BulkOverrideBar";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   AreaChart,
   Area,
@@ -29,6 +32,8 @@ import {
   Instagram,
   RefreshCw,
   Youtube,
+  Pencil,
+  CheckSquare,
 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 import dayjs from "dayjs";
@@ -48,6 +53,7 @@ interface EarningRow {
   bonus: number;
   totalEarned: number;
   tier: string | null;
+  isManualOverride: boolean;
   scheduledPostId: string | null;
   targets: {
     platform: string;
@@ -56,6 +62,8 @@ interface EarningRow {
     platformPostId: string | null;
   }[];
 }
+
+const MAX_BULK_SELECTION = 200;
 
 interface FinancesData {
   summary: {
@@ -227,6 +235,12 @@ export default function FinancesPage() {
   const [customEnd, setCustomEnd] = useState("");
   const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
 
+  // Override state
+  const [editingOverrideId, setEditingOverrideId] = useState<string | null>(null);
+
+  // Bulk select state
+  const [isSelectMode, setIsSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const toggleExclude = async (id: string) => {
     const wasExcluded = excludedIds.has(id);
     // Optimistic update
@@ -294,6 +308,87 @@ export default function FinancesPage() {
     } finally {
       setIsRefreshing(false);
     }
+  };
+
+  // ── Override handlers ───────────────────────────────────────────────────
+
+  const applyRowOverride = async (
+    earningId: string,
+    amount: number | null,
+  ): Promise<void> => {
+    try {
+      const res = await fetch("/api/finances/override", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ earningId, amount }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({ error: "Request failed" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      toast.success(amount === null ? "Reset to automatic" : "Override saved");
+      setEditingOverrideId(null);
+      fetchFinances();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update earning",
+      );
+    }
+  };
+
+  const applyBulkOverride = async (amount: number | null): Promise<void> => {
+    if (selectedIds.size === 0) return;
+    if (selectedIds.size > MAX_BULK_SELECTION) {
+      toast.error(`Max ${MAX_BULK_SELECTION} at a time`);
+      return;
+    }
+    try {
+      const res = await fetch("/api/finances/override/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          earningIds: Array.from(selectedIds),
+          amount,
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({ error: "Request failed" }));
+        throw new Error(body.error ?? `HTTP ${res.status}`);
+      }
+      const json = await res.json();
+      toast.success(
+        amount === null
+          ? `Reset ${json.updatedRows ?? selectedIds.size} earnings to auto`
+          : `Updated ${json.updatedRows ?? selectedIds.size} earnings`,
+      );
+      setSelectedIds(new Set());
+      setIsSelectMode(false);
+      fetchFinances();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to update earnings",
+      );
+    }
+  };
+
+  const toggleSelected = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else {
+        if (next.size >= MAX_BULK_SELECTION) {
+          toast.error(`Max ${MAX_BULK_SELECTION} at a time`);
+          return prev;
+        }
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const exitSelectMode = () => {
+    setIsSelectMode(false);
+    setSelectedIds(new Set());
   };
 
   useEffect(() => {
@@ -604,6 +699,23 @@ export default function FinancesPage() {
             </div>
           )}
         </div>
+
+        {/* Select toggle */}
+        <button
+          onClick={() => {
+            if (isSelectMode) exitSelectMode();
+            else setIsSelectMode(true);
+          }}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm transition-colors ${
+            isSelectMode
+              ? "bg-blue-600/15 text-blue-500 border border-blue-500/40"
+              : "glass-panel text-themed hover:border-blue-600/30"
+          }`}
+          title={isSelectMode ? "Exit select mode" : "Bulk override earnings"}
+        >
+          <CheckSquare className="w-3.5 h-3.5" />
+          {isSelectMode ? "Cancel select" : "Select"}
+        </button>
       </div>
 
       {/* Brand Campaign Summary */}
@@ -623,27 +735,93 @@ export default function FinancesPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-themed">
+                  {isSelectMode && (
+                    <th className="text-center px-2 py-3 text-xs text-themed-dim font-medium w-8">
+                      <input
+                        type="checkbox"
+                        checked={
+                          filteredEarnings.length > 0 &&
+                          filteredEarnings.every((e) => selectedIds.has(e.id))
+                        }
+                        ref={(el) => {
+                          if (el) {
+                            const someSelected = filteredEarnings.some((e) =>
+                              selectedIds.has(e.id),
+                            );
+                            const allSelected = filteredEarnings.every((e) =>
+                              selectedIds.has(e.id),
+                            );
+                            el.indeterminate = someSelected && !allSelected;
+                          }
+                        }}
+                        onChange={(ev) => {
+                          ev.stopPropagation();
+                          if (ev.target.checked) {
+                            const toAdd = filteredEarnings
+                              .slice(0, MAX_BULK_SELECTION)
+                              .map((e) => e.id);
+                            if (filteredEarnings.length > MAX_BULK_SELECTION) {
+                              toast.error(
+                                `Max ${MAX_BULK_SELECTION} at a time — selected first ${MAX_BULK_SELECTION}`,
+                              );
+                            }
+                            setSelectedIds(new Set(toAdd));
+                          } else {
+                            setSelectedIds(new Set());
+                          }
+                        }}
+                        onClick={(ev) => ev.stopPropagation()}
+                        className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
+                        title="Select all visible"
+                      />
+                    </th>
+                  )}
                   <th className="text-center px-2 py-3 text-xs text-themed-dim font-medium w-8"></th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Date</th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Video</th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Campaign</th>
                   <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Views</th>
                   <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Base</th>
-                  <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Bonus</th>
+                  <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Tier / Bonus</th>
                   <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Total</th>
                   <th className="text-center px-4 py-3 text-xs text-themed-dim font-medium">Links</th>
+                  <th className="text-center px-2 py-3 text-xs text-themed-dim font-medium w-10"></th>
                 </tr>
               </thead>
               <tbody>
-                {filteredEarnings.map((e, i) => (
+                {filteredEarnings.map((e, i) => {
+                  const isOverride = e.isManualOverride;
+                  const isEditing = editingOverrideId === e.id;
+                  const isSelected = selectedIds.has(e.id);
+                  return (
                   <motion.tr
                     key={e.id}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     transition={{ delay: i * 0.02 }}
-                    onClick={() => router.push(`/posts/${e.scheduledPostId ?? e.id}`)}
-                    className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${excludedIds.has(e.id) ? "opacity-40 line-through" : ""}`}
+                    onClick={() => {
+                      if (isSelectMode) {
+                        toggleSelected(e.id);
+                        return;
+                      }
+                      router.push(`/posts/${e.scheduledPostId ?? e.id}`);
+                    }}
+                    className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${excludedIds.has(e.id) ? "opacity-40 line-through" : ""} ${isSelected ? "bg-blue-500/5" : ""}`}
                   >
+                    {isSelectMode && (
+                      <td className="px-2 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={(ev) => {
+                            ev.stopPropagation();
+                            toggleSelected(e.id);
+                          }}
+                          onClick={(ev) => ev.stopPropagation()}
+                          className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
+                        />
+                      </td>
+                    )}
                     <td className="px-2 py-3 text-center">
                       <input
                         type="checkbox"
@@ -661,6 +839,11 @@ export default function FinancesPage() {
                       <div className="flex items-center gap-2">
                         <VideoIcon className="w-3.5 h-3.5 text-blue-500/70 shrink-0" />
                         <span className="text-themed truncate max-w-[180px] hover:text-blue-500 transition-colors">{e.description}</span>
+                        {isOverride && (
+                          <Badge variant="default" className="!py-0 !px-1.5 text-[10px]">
+                            Manual
+                          </Badge>
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-3 text-themed-muted">{e.campaignName}</td>
@@ -670,9 +853,13 @@ export default function FinancesPage() {
                         {fmtViews(e.totalViews)}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right text-themed-muted">{fmtMoney(e.basePay)}</td>
+                    <td className="px-4 py-3 text-right text-themed-muted">
+                      {isOverride ? <span className="text-themed-dim">—</span> : fmtMoney(e.basePay)}
+                    </td>
                     <td className="px-4 py-3 text-right">
-                      {e.bonus > 0 ? (
+                      {isOverride ? (
+                        <span className="text-themed-dim">Manual</span>
+                      ) : e.bonus > 0 ? (
                         <span className="text-emerald-400">
                           {fmtMoney(e.bonus)}
                           {e.tier && <span className="text-xs text-themed-dim ml-1">({e.tier})</span>}
@@ -710,8 +897,38 @@ export default function FinancesPage() {
                         })}
                       </div>
                     </td>
+                    <td className="px-2 py-3 text-center relative">
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          setEditingOverrideId(isEditing ? null : e.id);
+                        }}
+                        className={`p-1.5 rounded-lg transition-colors ${
+                          isEditing
+                            ? "bg-blue-500/15 text-blue-500"
+                            : "text-themed-dim hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                        }`}
+                        title="Edit earned amount"
+                        aria-label="Edit earned amount"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <AnimatePresence>
+                        {isEditing && (
+                          <OverrideEditPopover
+                            initialAmount={e.totalEarned}
+                            isManualOverride={isOverride}
+                            onApply={(amount) => applyRowOverride(e.id, amount)}
+                            onReset={() => applyRowOverride(e.id, null)}
+                            onClose={() => setEditingOverrideId(null)}
+                          />
+                        )}
+                      </AnimatePresence>
+                    </td>
                   </motion.tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -719,6 +936,18 @@ export default function FinancesPage() {
       )}
       </div>
 
+      {/* Floating bulk override action bar */}
+      <AnimatePresence>
+        {isSelectMode && (
+          <BulkOverrideBar
+            selectedCount={selectedIds.size}
+            maxSelection={MAX_BULK_SELECTION}
+            onApply={(amount) => applyBulkOverride(amount)}
+            onReset={() => applyBulkOverride(null)}
+            onCancel={exitSelectMode}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

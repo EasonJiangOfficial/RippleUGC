@@ -29,6 +29,63 @@ interface ViewBonus {
   readonly bonus: number;
 }
 
+interface PostPaySnapshot {
+  readonly paymentPerVideoSnapshot: number | null;
+  readonly viewBonusesSnapshot: unknown;
+  readonly viewBonusModeSnapshot: string;
+  readonly manualEarningsOverride: number | null;
+}
+
+interface CampaignPayFallback {
+  readonly paymentPerVideo: number | null;
+  readonly viewBonuses: unknown;
+  readonly viewBonusMode: string;
+}
+
+/**
+ * Pick the rate to use for revenue calc — prefer the per-post snapshot
+ * (locked in at sync time) and fall back to the campaign's current values
+ * for legacy posts that have no snapshot recorded.
+ */
+function resolveRate(
+  snapshots: readonly PostPaySnapshot[],
+  campaign: CampaignPayFallback | null
+): {
+  paymentPerVideo: number | null;
+  viewBonuses: ViewBonus[] | null;
+  viewBonusMode: string;
+} {
+  // Prefer the first post that has a real snapshot.
+  for (const s of snapshots) {
+    const bonuses = (s.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
+    if (s.paymentPerVideoSnapshot !== null || bonuses !== null) {
+      return {
+        paymentPerVideo: s.paymentPerVideoSnapshot,
+        viewBonuses: bonuses,
+        viewBonusMode: s.viewBonusModeSnapshot,
+      };
+    }
+  }
+
+  if (!campaign) {
+    return { paymentPerVideo: null, viewBonuses: null, viewBonusMode: "REPLACE" };
+  }
+  return {
+    paymentPerVideo: campaign.paymentPerVideo,
+    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? null,
+    viewBonusMode: campaign.viewBonusMode,
+  };
+}
+
+function pickOverride(snapshots: readonly PostPaySnapshot[]): number | null {
+  for (const s of snapshots) {
+    if (s.manualEarningsOverride !== null && s.manualEarningsOverride !== undefined) {
+      return s.manualEarningsOverride;
+    }
+  }
+  return null;
+}
+
 function calcRevenue(
   totalViews: number,
   paymentPerVideo: number | null,
@@ -45,6 +102,25 @@ function calcRevenue(
   }
   const total = bonusMode === "ADD" ? base + bonus : (bonus > 0 ? Math.max(base, bonus) : base);
   return { base, bonus, total };
+}
+
+function computePayout(
+  totalViews: number,
+  snapshots: readonly PostPaySnapshot[],
+  campaign: CampaignPayFallback | null
+): { readonly base: number; readonly bonus: number; readonly total: number; readonly isManualOverride: boolean } {
+  const override = pickOverride(snapshots);
+  if (override !== null) {
+    return { base: override, bonus: 0, total: override, isManualOverride: true };
+  }
+  const rate = resolveRate(snapshots, campaign);
+  const { base, bonus, total } = calcRevenue(
+    totalViews,
+    rate.paymentPerVideo,
+    rate.viewBonuses,
+    rate.viewBonusMode
+  );
+  return { base, bonus, total, isManualOverride: false };
 }
 
 // ─── GET ──────────────────────────────────────────────────────────────────────
@@ -95,29 +171,50 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return handlePlatformPostFallback(id, userId!);
   }
 
-  // Fetch PlatformPost metrics for each published target
-  const platformPostIds = post.targets
-    .map((t) => t.platformPostId)
-    .filter((id): id is string => !!id);
+  // Fetch PlatformPost metrics for each published target.
+  // CRITICAL: must scope by connectedAccountId AND platformPostId — `platformPostId`
+  // alone is the external platform ID and is only unique per (account, post).
+  const targetKeys = post.targets
+    .filter((t): t is typeof t & { platformPostId: string } => !!t.platformPostId)
+    .map((t) => ({
+      connectedAccountId: t.connectedAccountId,
+      platformPostId: t.platformPostId,
+    }));
 
-  const platformPosts = platformPostIds.length > 0
+  const platformPosts = targetKeys.length > 0
     ? await prisma.platformPost.findMany({
-        where: { platformPostId: { in: platformPostIds } },
+        where: {
+          OR: targetKeys.map((k) => ({
+            connectedAccountId: k.connectedAccountId,
+            platformPostId: k.platformPostId,
+          })),
+        },
         select: {
+          connectedAccountId: true,
           platformPostId: true,
           viewCount: true,
           likeCount: true,
           commentCount: true,
           mediaUrl: true,
+          paymentPerVideoSnapshot: true,
+          viewBonusesSnapshot: true,
+          viewBonusModeSnapshot: true,
+          manualEarningsOverride: true,
         },
       })
     : [];
 
-  const metricsMap = new Map(platformPosts.map((pp) => [pp.platformPostId, pp]));
+  // Key by composite (account, platformPostId) so two accounts with the
+  // same external ID don't collide.
+  const metricsMap = new Map(
+    platformPosts.map((pp) => [`${pp.connectedAccountId}:${pp.platformPostId}`, pp]),
+  );
 
   // Build enriched targets with metrics
   const enrichedTargets = post.targets.map((t) => {
-    const metrics = t.platformPostId ? metricsMap.get(t.platformPostId) : null;
+    const metrics = t.platformPostId
+      ? metricsMap.get(`${t.connectedAccountId}:${t.platformPostId}`)
+      : null;
     return {
       ...t,
       metrics: metrics
@@ -137,14 +234,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
     0
   );
 
-  // Revenue calculation from campaign pay details
+  // Revenue: prefer per-post snapshot (locked at sync time), fall back to
+  // campaign current values for legacy posts. Manual override wins outright.
   const revenue = post.campaign
-    ? calcRevenue(
-        totalViews,
-        post.campaign.paymentPerVideo,
-        post.campaign.viewBonuses as ViewBonus[] | null,
-        post.campaign.viewBonusMode
-      )
+    ? computePayout(totalViews, platformPosts, post.campaign)
     : null;
 
   // Use public S3 URL for video preview (no presigning overhead)
@@ -195,6 +288,10 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               likeCount: true,
               commentCount: true,
               postedAt: true,
+              paymentPerVideoSnapshot: true,
+              viewBonusesSnapshot: true,
+              viewBonusModeSnapshot: true,
+              manualEarningsOverride: true,
               connectedAccount: {
                 select: {
                   id: true,
@@ -222,6 +319,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
   if (unified && unified.links.length > 0) {
     const firstPost = unified.links[0].platformPost;
     const campaign = firstPost.connectedAccount.campaign;
+    const allLinkedPosts = unified.links.map((l) => l.platformPost);
 
     const targets = unified.links.map((l) => ({
       id: l.platformPost.id,
@@ -246,7 +344,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
     const posts = unified.links.map((l) => l.platformPost);
     const totalViews = Math.max(...posts.map((p) => p.viewCount));
     const revenue = campaign
-      ? calcRevenue(totalViews, campaign.paymentPerVideo, campaign.viewBonuses as ViewBonus[] | null, campaign.viewBonusMode)
+      ? computePayout(totalViews, allLinkedPosts, campaign)
       : null;
 
     return NextResponse.json({
@@ -268,9 +366,15 @@ async function handlePlatformPostFallback(id: string, userId: string) {
     });
   }
 
-  // Try as standalone PlatformPost
+  // Try as standalone PlatformPost.
+  // CRITICAL: ownership filter must be in the WHERE clause — never query first
+  // and check ownership after, that leaks one DB roundtrip and risks TypeError
+  // if connectedAccount happens to be missing.
   const platformPost = await prisma.platformPost.findFirst({
-    where: { id },
+    where: {
+      id,
+      connectedAccount: { userId },
+    },
     select: {
       id: true,
       platform: true,
@@ -281,6 +385,10 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       likeCount: true,
       commentCount: true,
       postedAt: true,
+      paymentPerVideoSnapshot: true,
+      viewBonusesSnapshot: true,
+      viewBonusModeSnapshot: true,
+      manualEarningsOverride: true,
       connectedAccount: {
         select: {
           id: true,
@@ -302,7 +410,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
     },
   });
 
-  if (platformPost && platformPost.connectedAccount.userId === userId) {
+  if (platformPost) {
     const campaign = platformPost.connectedAccount.campaign;
 
     const targets = [{
@@ -324,7 +432,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
     }];
 
     const revenue = campaign
-      ? calcRevenue(platformPost.viewCount, campaign.paymentPerVideo, campaign.viewBonuses as ViewBonus[] | null, campaign.viewBonusMode)
+      ? computePayout(platformPost.viewCount, [platformPost], campaign)
       : null;
 
     return NextResponse.json({
