@@ -8,6 +8,15 @@
  */
 import axios from "axios";
 import { execFile } from "child_process";
+import { getProxyConfig } from "./proxy";
+
+/** First configured proxy URL (if any) — used by yt-dlp's --proxy flag. */
+function getYtDlpProxyArg(): string[] {
+  const single = process.env.SCRAPE_PROXY_URL?.trim();
+  const multi = process.env.SCRAPE_PROXY_URLS?.trim();
+  const proxy = single || multi?.split(",")[0]?.trim();
+  return proxy ? ["--proxy", proxy] : [];
+}
 
 export interface InspirationVideoData {
   platformVideoId: string;
@@ -119,6 +128,7 @@ async function scrapeViaYtDlp(
         "--dump-json",
         "--playlist-items", `1:${limit}`,
         "--no-warnings",
+        ...getYtDlpProxyArg(),
         `https://www.tiktok.com/@${username}`,
       ],
       { maxBuffer: 50 * 1024 * 1024, timeout: 60_000 },
@@ -233,6 +243,7 @@ async function scrapeFromProfilePage(
     headers: BROWSER_HEADERS,
     timeout: 20_000,
     maxRedirects: 5,
+    ...getProxyConfig(),
   });
 
   const html: string = res.data;
@@ -328,6 +339,7 @@ async function scrapeFromWebApi(
   const profileRes = await axios.get(profileUrl, {
     headers: BROWSER_HEADERS,
     timeout: 15_000,
+    ...getProxyConfig(),
   });
 
   const html: string = profileRes.data;
@@ -374,6 +386,7 @@ async function scrapeFromWebApi(
       Referer: `https://www.tiktok.com/@${username}`,
     },
     timeout: 15_000,
+    ...getProxyConfig(),
   });
 
   const items: any[] = apiRes.data?.itemList ?? [];

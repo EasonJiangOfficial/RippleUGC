@@ -51,18 +51,30 @@ const USER_AGENTS = [
   "Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.6099.119 Mobile/15E148 Safari/604.1",
 ];
 
+/**
+ * Two-stage IG free web scraper:
+ *   1. /api/v1/users/web_profile_info — gets user_id and the first ~12 posts
+ *   2. /api/v1/feed/user/{user_id} — paginates up to ~50 posts using max_id
+ *
+ * Stage 1 is unavoidable (we need the user_id). Stage 2 is best-effort —
+ * if it fails we fall back to whatever stage 1 returned (the old behavior).
+ */
 export async function scrapeInstagramViaWebApi(
-  targetUsername: string
+  targetUsername: string,
+  limit = 50,
 ): Promise<InspirationVideoData[]> {
   const cleanUsername = targetUsername.replace(/^@/, "");
   console.log(`[IG Inspiration] Scraping @${cleanUsername} via web API (free)`);
 
   const maxRetries = 2;
   let lastErr: Error | null = null;
+  let userId: string | null = null;
+  let stage1Videos: InspirationVideoData[] = [];
 
+  // Stage 1: profile info + first page of posts
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (attempt > 0) {
-      const delay = 3000 + Math.random() * 5000; // 3-8s random delay
+      const delay = 3000 + Math.random() * 5000;
       console.log(`[IG Inspiration] Retry ${attempt}/${maxRetries} after ${(delay / 1000).toFixed(1)}s...`);
       await new Promise((r) => setTimeout(r, delay));
     }
@@ -78,21 +90,126 @@ export async function scrapeInstagramViaWebApi(
           },
           timeout: 15_000,
           ...getProxyConfig(),
-        }
+        },
       );
 
       const user = res.data?.data?.user;
       if (!user) throw new Error(`User @${cleanUsername} not found or profile is private`);
 
-      return parseWebApiResponse(user, cleanUsername);
+      userId = String(user.id ?? user.pk ?? "");
+      stage1Videos = parseWebApiResponse(user, cleanUsername);
+      lastErr = null;
+      break;
     } catch (err: unknown) {
       lastErr = err instanceof Error ? err : new Error(String(err));
-      if (!isAxiosError(err) || err.response?.status !== 429) throw lastErr; // only retry on 429
+      if (!isAxiosError(err) || err.response?.status !== 429) throw lastErr;
       console.warn(`[IG Inspiration] 429 rate limited for @${cleanUsername}`);
     }
   }
 
-  throw lastErr ?? new Error("Web API failed after retries");
+  if (lastErr) throw lastErr;
+
+  // Stage 2: paginate via the mobile feed endpoint up to `limit` videos
+  if (userId && stage1Videos.length < limit) {
+    try {
+      const more = await fetchUserFeedPaginated(userId, cleanUsername, limit - stage1Videos.length);
+      // Dedupe by platformVideoId (stage 1 + stage 2 may overlap on the most recent posts)
+      const seen = new Set(stage1Videos.map((v) => v.platformVideoId));
+      for (const v of more) {
+        if (!seen.has(v.platformVideoId)) {
+          stage1Videos.push(v);
+          seen.add(v.platformVideoId);
+        }
+      }
+      console.log(
+        `[IG Inspiration] @${cleanUsername}: ${stage1Videos.length} total videos (stage 1 + stage 2 pagination)`,
+      );
+    } catch (err) {
+      // Stage 2 is best-effort — log and return whatever stage 1 gave us
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[IG Inspiration] Stage 2 pagination failed for @${cleanUsername}: ${msg} (returning ${stage1Videos.length} from stage 1)`);
+    }
+  }
+
+  return stage1Videos.slice(0, limit);
+}
+
+/**
+ * Stage 2: walk /api/v1/feed/user/{user_id} with max_id pagination.
+ * Returns videos beyond the first page. Stops at `wantedCount` or when
+ * the feed runs out / errors.
+ */
+async function fetchUserFeedPaginated(
+  userId: string,
+  username: string,
+  wantedCount: number,
+): Promise<InspirationVideoData[]> {
+  const PAGE_SIZE = 12; // IG returns ~12 per page on this endpoint
+  const MAX_PAGES = 5; // 5 × 12 = 60 max requests, gives us up to 50 with deduping
+  const out: InspirationVideoData[] = [];
+  let maxId: string | null = null;
+
+  for (let page = 0; page < MAX_PAGES && out.length < wantedCount; page++) {
+    const ua = USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
+    const url = new URL(`https://www.instagram.com/api/v1/feed/user/${userId}/`);
+    url.searchParams.set("count", String(PAGE_SIZE));
+    if (maxId) url.searchParams.set("max_id", maxId);
+
+    const res = await axios.get(url.toString(), {
+      headers: {
+        "User-Agent": ua,
+        "X-IG-App-ID": process.env.IG_WEB_APP_ID ?? "936619743392459",
+        Accept: "*/*",
+      },
+      timeout: 15_000,
+      ...getProxyConfig(),
+    });
+
+    const items: unknown = res.data?.items;
+    if (!Array.isArray(items) || items.length === 0) break;
+
+    for (const item of items) {
+      if (typeof item !== "object" || item === null) continue;
+      const v = item as Record<string, unknown>;
+      const isVideo = v.media_type === 2 || v.video_versions !== undefined;
+      if (!isVideo) continue;
+
+      const code = typeof v.code === "string" ? v.code : "";
+      const id = String(v.id ?? v.pk ?? "");
+      if (!id) continue;
+
+      const caption = ((v.caption as Record<string, unknown> | null)?.text as string | undefined) ?? null;
+      const imageVersions = v.image_versions2 as Record<string, unknown> | undefined;
+      const candidates = (imageVersions?.candidates as Array<Record<string, unknown>> | undefined) ?? [];
+      const thumbnailUrl = (candidates[0]?.url as string | undefined) ?? null;
+      const videoVersions = v.video_versions as Array<Record<string, unknown>> | undefined;
+      const mediaUrl = (videoVersions?.[0]?.url as string | undefined) ?? null;
+      const takenAt = typeof v.taken_at === "number" ? v.taken_at : 0;
+
+      out.push({
+        platformVideoId: id,
+        caption,
+        thumbnailUrl,
+        mediaUrl,
+        postUrl: code ? `https://www.instagram.com/reel/${code}/` : `https://www.instagram.com/p/${id}/`,
+        viewCount: Number(v.play_count ?? v.video_view_count ?? v.view_count ?? 0),
+        likeCount: Number(v.like_count ?? 0),
+        commentCount: Number(v.comment_count ?? 0),
+        postedAt: new Date(takenAt * 1000),
+      });
+      if (out.length >= wantedCount) break;
+    }
+
+    const nextMaxId = res.data?.next_max_id;
+    if (!nextMaxId || res.data?.more_available === false) break;
+    maxId = String(nextMaxId);
+
+    // Polite stagger between pages
+    await new Promise((r) => setTimeout(r, 800 + Math.random() * 800));
+  }
+
+  console.log(`[IG Inspiration] Stage 2 fetched ${out.length} additional videos for @${username}`);
+  return out;
 }
 
 function parseWebApiResponse(user: any, cleanUsername: string): InspirationVideoData[] {
