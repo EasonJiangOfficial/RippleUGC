@@ -90,21 +90,46 @@ export async function refreshPublicCreator(
         }
       }
 
-      // 4) Graph API (last resort — only works for business/creator targets)
+      // 4) Graph API (last resort — only works for business/creator targets).
+      // Skip entirely if a previous refresh proved this account is Personal —
+      // saves one wasted API call per refresh cycle.
       if (!scrapedVideos) {
-        const auth = igAuth ?? (await findIgAuth());
-        if (auth) {
-          try {
-            scrapedVideos = await scrapeInstagramInspiration(
-              creator.username,
-              auth.accessToken,
-              auth.platformUserId,
-            );
-          } catch (graphErr: unknown) {
-            errors.push(`Graph API: ${graphErr instanceof Error ? graphErr.message : String(graphErr)}`);
-          }
+        if (creator.graphApiUnavailable) {
+          errors.push(
+            "Graph API: skipped (account is Personal — business_discovery not supported)",
+          );
         } else {
-          errors.push("Graph API: No connected Instagram account available");
+          const auth = igAuth ?? (await findIgAuth());
+          if (auth) {
+            try {
+              scrapedVideos = await scrapeInstagramInspiration(
+                creator.username,
+                auth.accessToken,
+                auth.platformUserId,
+              );
+            } catch (graphErr: unknown) {
+              const graphMsg =
+                graphErr instanceof Error ? graphErr.message : String(graphErr);
+              errors.push(`Graph API: ${graphMsg}`);
+              // If business_discovery says the field doesn't exist, the
+              // account is Personal — flag it so we skip this path next time.
+              if (graphMsg.includes("nonexisting field") && graphMsg.includes("business_discovery")) {
+                await prisma.publicCreator
+                  .update({
+                    where: { id: creator.id },
+                    data: { graphApiUnavailable: true },
+                  })
+                  .catch(() => {
+                    // Ignore — this is an optimization, not critical.
+                  });
+                console.log(
+                  `[PublicCreator Refresh] Marked @${creator.username} as graphApiUnavailable (Personal account)`,
+                );
+              }
+            }
+          } else {
+            errors.push("Graph API: No connected Instagram account available");
+          }
         }
       }
 
@@ -246,13 +271,15 @@ async function findIgAuth(): Promise<{
   const accounts = await prisma.connectedAccount.findMany({
     where: {
       platform: "INSTAGRAM",
+      // Skip rows with empty/null accessToken (already-cleared corrupted ones).
+      accessToken: { not: "" },
       OR: [
         { tokenExpiresAt: null },
         { tokenExpiresAt: { gt: new Date() } },
       ],
     },
     orderBy: { updatedAt: "desc" },
-    select: { accessToken: true, platformUserId: true, username: true },
+    select: { id: true, accessToken: true, platformUserId: true, username: true },
     take: 5,
   });
 
@@ -275,11 +302,27 @@ async function findIgAuth(): Promise<{
       console.log(`[findIgAuth] Using IG account @${account.username} for scraping`);
       return { accessToken, platformUserId: account.platformUserId };
     } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
       console.warn(
-        `[findIgAuth] Failed to decrypt token for @${account.username}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+        `[findIgAuth] Failed to decrypt token for @${account.username}: ${errMsg} — clearing the broken token so the user reconnects`,
       );
+      // Null out the broken token + mark disconnected so:
+      // 1. The account stops appearing in this lookup on every refresh
+      // 2. The account UI shows "Reconnect needed"
+      // 3. The user re-OAuths and stores a fresh token
+      await prisma.connectedAccount
+        .update({
+          where: { id: account.id },
+          data: {
+            accessToken: "",
+            tokenExpiresAt: new Date(0),
+            disconnectedAt: new Date(),
+          },
+        })
+        .catch((updateErr: unknown) => {
+          const m = updateErr instanceof Error ? updateErr.message : String(updateErr);
+          console.warn(`[findIgAuth] Failed to clear broken token for @${account.username}: ${m}`);
+        });
     }
   }
 
