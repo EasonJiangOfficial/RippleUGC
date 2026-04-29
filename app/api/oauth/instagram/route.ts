@@ -77,6 +77,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     response_type: "code",
     scope: SCOPES,
     state,
+    // Always show the IG login screen so users can pick which account to
+    // authenticate (replaces the FB Page picker UX from the old flow). Without
+    // this, IG silently auto-authenticates whichever account is already
+    // logged into the browser.
+    force_reauth: "true",
   });
 
   // Log the exact redirect_uri so a "Invalid redirect_uri" error from Meta
