@@ -121,20 +121,35 @@ async function exchangeCodeForShortToken(
     redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/instagram/callback`,
     code,
   });
-  const res = await axios.post<ShortTokenResponse>(
-    IG_SHORT_TOKEN_URL,
-    form.toString(),
-    {
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      timeout: REQUEST_TIMEOUT_MS,
-    },
-  );
-  const shortToken = asString(res.data.access_token);
-  // user_id may come back as number or numeric string depending on Meta version.
-  const userIdNum = asNumber(res.data.user_id);
-  const igUserId = userIdNum !== null ? String(userIdNum) : null;
-  if (!shortToken) throw new Error("Empty short-lived access_token in response");
-  if (!igUserId) throw new Error("Missing user_id in short-token response");
+  // Get raw text — IG user IDs are 17-digit numbers (e.g. 17841405822304914)
+  // that exceed JavaScript's MAX_SAFE_INTEGER (~9e15). If we let axios run
+  // JSON.parse, the user_id loses precision and graph.instagram.com 404s on
+  // the wrong ID. Parse manually with a regex that preserves the original
+  // digits as a string regardless of whether IG quotes the number.
+  const res = await axios.post<string>(IG_SHORT_TOKEN_URL, form.toString(), {
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    timeout: REQUEST_TIMEOUT_MS,
+    transformResponse: [(data: unknown) => (typeof data === "string" ? data : "")],
+  });
+  const raw = typeof res.data === "string" ? res.data : "";
+  const userIdMatch = raw.match(/"user_id"\s*:\s*"?(\d+)"?/);
+  const tokenMatch = raw.match(/"access_token"\s*:\s*"([^"]+)"/);
+  const igUserId = userIdMatch ? userIdMatch[1] : null;
+  const shortToken = tokenMatch ? tokenMatch[1] : null;
+  if (!shortToken) {
+    console.error(
+      "[ig-oauth/callback] short-token response missing access_token. raw:",
+      raw.slice(0, 200),
+    );
+    throw new Error("Empty short-lived access_token in response");
+  }
+  if (!igUserId) {
+    console.error(
+      "[ig-oauth/callback] short-token response missing user_id. raw:",
+      raw.slice(0, 200),
+    );
+    throw new Error("Missing user_id in short-token response");
+  }
   return { shortToken, igUserId };
 }
 
