@@ -126,13 +126,28 @@ export default function PrivacyPolicyPage() {
           </section>
 
           <section>
-            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">6. Data Retention</h2>
+            <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-3">6. Data Retention &amp; Deletion</h2>
             <ul className="list-disc pl-6 space-y-1">
               <li>We retain your account information for as long as your account is active.</li>
               <li>Uploaded videos are retained until you delete them or your account is closed.</li>
               <li>Post analytics data is retained for the lifetime of your account.</li>
               <li>If you delete your account, we will delete your personal data within 30 days, except where retention is required by law or for legitimate business purposes (e.g., fraud prevention, financial records).</li>
               <li>Aggregated, anonymized data that cannot identify you may be retained indefinitely for analytics.</li>
+            </ul>
+            <p className="mt-3 font-semibold">How to delete your Instagram data from RippleUGC:</p>
+            <ul className="list-disc pl-6 space-y-1">
+              <li>
+                <strong>Revoke from Instagram:</strong> Open Instagram &rarr; Settings &rarr; Apps and websites &rarr; Active &rarr; find RippleUGC &rarr; Remove. Meta automatically notifies us, and we delete all Instagram-related data we hold for your account (encrypted access tokens, fetched post metadata, per-post metrics) within 30 days.
+              </li>
+              <li>
+                <strong>Email request:</strong> Email{" "}
+                <a href="mailto:privacy@rippleugc.com" className="text-blue-600 hover:underline">privacy@rippleugc.com</a>{" "}
+                with the subject "Data Deletion Request" and your account email.
+              </li>
+              <li>
+                <strong>Status:</strong> Track the status of a deletion request at{" "}
+                <Link href="/data-deletion-status" className="text-blue-600 hover:underline">/data-deletion-status</Link>.
+              </li>
             </ul>
           </section>
 
