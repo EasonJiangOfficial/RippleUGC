@@ -491,10 +491,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const { description, hashtags, script, scheduledAt, videoId, postToAccountIds } = parsed.data;
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
-  const MIN_SCHEDULE_BUFFER_MS = 5 * 60 * 1000; // 5 minutes
-  if (newDate && newDate.getTime() - Date.now() < MIN_SCHEDULE_BUFFER_MS) {
+  // Mirror the create-flow buffer logic: posts awaiting approval need 5 min
+  // for reviewers; everything else (already-approved SCHEDULED, FAILED reschedule)
+  // only needs ~30 sec for the queue to pick up.
+  const isPendingApproval = post.status === "PENDING_APPROVAL";
+  const minBufferMs = isPendingApproval ? 5 * 60 * 1000 : 30 * 1000;
+  const minBufferLabel = isPendingApproval ? "5 minutes" : "30 seconds";
+  if (newDate && newDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
-      { error: "Posts must be scheduled at least 5 minutes in the future" },
+      { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
       { status: 400 }
     );
   }

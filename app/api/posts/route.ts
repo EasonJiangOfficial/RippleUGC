@@ -57,10 +57,15 @@ export async function POST(req: NextRequest) {
   const { videoId, description, script, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment, recordWarmup } = parsed.data;
   const scheduledDate = new Date(scheduledAt);
 
-  const MIN_SCHEDULE_BUFFER_MS = 5 * 60 * 1000; // 5 minutes
-  if (scheduledDate.getTime() - Date.now() < MIN_SCHEDULE_BUFFER_MS) {
+  // When feedback (brand/Discord/Slack approval) is ON, give reviewers 5
+  // minutes to approve before the scheduled time hits. When it's OFF, the
+  // post can publish near-immediately — only need ~30 sec for BullMQ to
+  // enqueue and the worker to pick up the job.
+  const minBufferMs = feedback ? 5 * 60 * 1000 : 30 * 1000;
+  const minBufferLabel = feedback ? "5 minutes" : "30 seconds";
+  if (scheduledDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
-      { error: "Posts must be scheduled at least 5 minutes in the future" },
+      { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
       { status: 400 }
     );
   }
