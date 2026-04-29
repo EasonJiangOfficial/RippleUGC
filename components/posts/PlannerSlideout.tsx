@@ -1724,12 +1724,14 @@ export function PlannerSlideout({
               runWarmup ? "bg-blue-600" : "bg-black/10 dark:bg-white/10"
             }`}
             aria-label="Toggle warmup before posting"
+            aria-pressed={runWarmup}
+            data-testid="warmup-toggle"
           >
             <span
               className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
                 runWarmup
-                  ? "bg-white translate-x-5.5"
-                  : "bg-black/30 dark:bg-white/30 translate-x-0.5"
+                  ? "bg-white translate-x-[22px]"
+                  : "bg-black/30 dark:bg-white/30 translate-x-[2px]"
               }`}
             />
           </button>
