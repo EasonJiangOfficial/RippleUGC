@@ -267,7 +267,7 @@ export default function AccountsPage() {
           <button
             data-tutorial="connect-instagram"
             className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-white shadow-md shadow-pink-500/25 hover:shadow-lg hover:shadow-pink-500/30 transition-all duration-200"
-            onClick={() => (openOAuthPopup("/api/oauth/facebook"))}
+            onClick={() => (openOAuthPopup("/api/oauth/instagram"))}
           >
             <Instagram className="mr-2 h-4 w-4" />
             Connect Instagram

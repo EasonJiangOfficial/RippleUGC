@@ -1415,7 +1415,7 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">Instagram</h3>
             </div>
-            <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/facebook?campaignId=${id}`))} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/instagram?campaignId=${id}`))} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
@@ -1423,7 +1423,7 @@ export default function CampaignDetailPage() {
           {instagramAccounts.length === 0 ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
-              <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/facebook?campaignId=${id}`))} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
+              <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/instagram?campaignId=${id}`))} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
             </div>
           ) : (
             <div className="space-y-2">

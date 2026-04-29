@@ -1,5 +1,5 @@
 /**
- * GET /api/oauth/facebook?campaignId=xxx
+ * GET /api/oauth/instagram?campaignId=xxx
  *
  * Initiates the Instagram API with Instagram Login OAuth flow.
  * The route path is kept as `/facebook` for legacy reasons but the actual
@@ -10,7 +10,7 @@
  * that campaign on completion.
  *
  * Required Meta App Dashboard config (under "Instagram API" product):
- *   - OAuth redirect URI: <NEXTAUTH_URL>/api/oauth/facebook/callback
+ *   - OAuth redirect URI: <NEXTAUTH_URL>/api/oauth/instagram/callback
  *   - Permissions requested in App Review:
  *       instagram_business_basic
  *       instagram_business_content_publish
@@ -70,7 +70,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   // `https://rippleugc.com/`, the redirect URI ends up `...com//api/oauth/...`
   // which Meta will reject as "Invalid redirect_uri".
   const baseUrl = nextAuthUrl.replace(/\/+$/, "");
-  const redirectUri = `${baseUrl}/api/oauth/facebook/callback`;
+  const redirectUri = `${baseUrl}/api/oauth/instagram/callback`;
   const params = new URLSearchParams({
     client_id: appId,
     redirect_uri: redirectUri,

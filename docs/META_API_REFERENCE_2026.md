@@ -47,13 +47,11 @@ instagram_business_basic,instagram_business_content_publish,instagram_business_m
 ```
 https://www.instagram.com/oauth/authorize
   ?client_id=YOUR_APP_ID
-  &redirect_uri=https://yourapp.com/api/oauth/facebook/callback
+  &redirect_uri=https://yourapp.com/api/oauth/instagram/callback
   &response_type=code
   &scope=instagram_business_basic,instagram_business_content_publish,instagram_business_manage_insights
   &state=NONCE
 ```
-
-> Route path is `/api/oauth/facebook/callback` for legacy reasons even though the provider is Instagram. Don't be confused by the path name.
 
 ### Callback
 
@@ -72,7 +70,7 @@ Content-Type: application/x-www-form-urlencoded
 client_id=YOUR_APP_ID
 &client_secret=YOUR_APP_SECRET
 &grant_type=authorization_code
-&redirect_uri=https://yourapp.com/api/oauth/facebook/callback
+&redirect_uri=https://yourapp.com/api/oauth/instagram/callback
 &code=AQB...
 ```
 

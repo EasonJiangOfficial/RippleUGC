@@ -1,5 +1,5 @@
 /**
- * GET /api/oauth/facebook/callback
+ * GET /api/oauth/instagram/callback
  *
  * Instagram API with Instagram Login — OAuth callback.
  *
@@ -118,7 +118,7 @@ async function exchangeCodeForShortToken(
     client_id: process.env.INSTAGRAM_APP_ID!,
     client_secret: process.env.INSTAGRAM_APP_SECRET!,
     grant_type: "authorization_code",
-    redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/facebook/callback`,
+    redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/instagram/callback`,
     code,
   });
   const res = await axios.post<ShortTokenResponse>(

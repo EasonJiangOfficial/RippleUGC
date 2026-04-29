@@ -116,7 +116,7 @@ Demonstrates `instagram_business_manage_insights`.
 
 1. Go to: https://developers.facebook.com → your RippleUGC app → **App Review → Permissions and Features**
 2. Make sure the app has **Instagram API with Instagram Login** product enabled (not Facebook Login for Business)
-3. Confirm the OAuth redirect URI under that product is `https://rippleugc.com/api/oauth/facebook/callback`
+3. Confirm the OAuth redirect URI under that product is `https://rippleugc.com/api/oauth/instagram/callback`
 4. **Remove these permissions from your active App Review request** (we no longer need them):
    - `pages_show_list`
    - `pages_read_engagement`

@@ -1,5 +1,5 @@
 /**
- * GET /api/oauth/facebook/debug
+ * GET /api/oauth/instagram/debug
  *
  * Returns the exact OAuth init URL + redirect_uri that the live deployment
  * will generate — without requiring a session. Use this to debug
@@ -8,7 +8,7 @@
  *
  * No secrets are returned.
  *
- * Pretty-print:  https://rippleugc.com/api/oauth/facebook/debug
+ * Pretty-print:  https://rippleugc.com/api/oauth/instagram/debug
  */
 import { NextResponse } from "next/server";
 
@@ -25,7 +25,7 @@ export async function GET(): Promise<NextResponse> {
 
   const baseUrl = nextAuthUrl?.replace(/\/+$/, "") ?? null;
   const redirectUri = baseUrl
-    ? `${baseUrl}/api/oauth/facebook/callback`
+    ? `${baseUrl}/api/oauth/instagram/callback`
     : null;
 
   const exampleAuthUrl =
