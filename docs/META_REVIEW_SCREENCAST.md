@@ -3,25 +3,34 @@
 > **Goal:** Demonstrate end-to-end use of every requested permission so Meta approves them.
 >
 > **Permissions to demonstrate:** `instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_insights`. (3 permissions — page-level scopes have been dropped along with the Facebook Login flow.)
+>
+> **Why the previous submission failed:** Meta rejected with "Screencast Not Aligned with Use Case Details" (Developer Policy 1.6). Per Meta's [Screen Recording Guide](https://developers.facebook.com/docs/app-review/submission-guide/screen-recordings/), each permission must show: (a) complete login from logged-out, (b) the consent screen with the permission name visible, (c) the app actually using the data the permission unlocks. Cuts inside a single permission's flow = rejection.
 
 ---
 
 ## Pre-recording checklist
 
-- [ ] **Test Instagram Business Account:** `@writingwitheason` (or another IG Business or Creator account you own — Personal accounts will NOT work)
-- [ ] **A short test video** (.mp4, under 30 sec, vertical 9:16) on your computer
-- [ ] **App deployed and reachable at https://rippleugc.com** (production URL, not localhost)
-- [ ] **You're logged out** of RippleUGC and Instagram in your browser
-- [ ] **Browser:** Chrome with all extensions disabled, no other tabs open
-- [ ] **Recording tool:** Loom or QuickTime, 1920x1080
-- [ ] **Audio:** Narrate clearly OR add text overlays — both are accepted
-- [ ] **App language is English** (RippleUGC is — confirmed)
+- [ ] **Test Instagram Business Account:** `@writingwitheason` (must be Business or Creator — Personal accounts can't authorize this API)
+- [ ] **The IG account must currently NOT be connected to RippleUGC** — start fresh so the OAuth flow is fully visible
+- [ ] **A short test video** (.mp4, under 30 sec, vertical 9:16)
+- [ ] **App deployed at https://rippleugc.com** (production URL, not localhost — Meta won't review localhost)
+- [ ] **You're logged out** of RippleUGC AND Instagram in your browser
+- [ ] **Browser:** Chrome, all extensions disabled, no other tabs visible
+- [ ] **Recording resolution:** 1080p or higher (Meta requires 1080+)
+- [ ] **App language is English** throughout (RippleUGC is — confirmed)
+- [ ] **Captions/text overlays ready** — Meta says "Omit audio; our reviewers will not listen to it"
 
 ---
 
-## Total length target: 4–6 minutes
+## Critical rules (Meta-documented; violating any = rejection)
 
-Don't go shorter than 3 min — Meta will reject for "insufficient detail." Don't go longer than 8 min.
+1. **No cuts within a single permission's demonstration.** You can cut between scenes, but inside Scene 2 (login + consent) and Scene 4 (publish flow) — no cuts at all.
+2. **Show the consent screen with permission names readable.** Pause for 2-3 sec on the consent screen so a reviewer can read each permission. Optionally zoom in.
+3. **Show data populated, not zero/loading.** When showing follower count, post count, insights — they must have actual numbers visible. Don't show a freshly-connected account that hasn't synced yet.
+4. **Show the published Reel LIVE on Instagram.** Don't just show RippleUGC saying "Published." Open Instagram in another tab/phone and navigate to the profile to confirm.
+5. **English UI everywhere.** Confirmed.
+6. **Captions over audio.** Meta omits audio. Use text overlays (Loom drawing tool, ScreenFlow text annotations, or Camtasia callouts) to label every button and explain every step.
+7. **Recording length:** 4-6 minutes target. Under 3 min = "insufficient detail." Over 8 min = reviewers stop watching.
 
 ---
 
@@ -29,120 +38,110 @@ Don't go shorter than 3 min — Meta will reject for "insufficient detail." Don'
 
 ### Scene 1 — Sign in to RippleUGC (~30 sec)
 
-1. Browser opens to `https://rippleugc.com` → click "Login"
+1. Browser at `https://rippleugc.com` → click **"Login"**
 2. Sign in with email + password
-3. Land on the Dashboard (`/dashboard`)
+3. Land on Dashboard
 
-**Caption / narration:** _"This is RippleUGC, a content scheduling tool for creators."_
+**Caption:** _"Signing into RippleUGC, a content scheduling tool for creators."_
 
-### Scene 2 — Connect Instagram (~45 sec) ⭐ CRITICAL
+### Scene 2 — Connect Instagram (~60 sec) ⭐ CRITICAL — covers `instagram_business_basic` partially
 
-1. Click **"Accounts"** in the sidebar → arrive at `/accounts`
-2. Click the **"Connect Instagram"** button
-3. **Instagram OAuth dialog opens in a popup:**
-   - Type your Instagram username + password
-   - Click "Log In"
-   - Instagram shows the consent screen: _"RippleUGC is requesting access to: instagram_business_basic, instagram_business_content_publish, instagram_business_manage_insights"_
-   - Click **"Allow"**
-4. Popup closes → toast: _"Instagram connected successfully!"_
-5. The new account card appears in the Accounts grid with: profile picture, display name, @username, followers, following, post count
+**Hard rule: NO cuts in this scene.** Show the entire flow continuously.
 
-**Caption / narration:** _"To connect Instagram, the user logs into Instagram, grants the three requested permissions. We use the Instagram API with Instagram Login flow — no Facebook Page required."_
+1. Click **"Accounts"** in sidebar → land at `/accounts`
+2. Click **"Connect Instagram"** button (caption: _"User clicks Connect Instagram"_)
+3. Popup opens at `instagram.com/oauth/authorize`
+4. **Pause for 2 sec on the IG login screen** (caption: _"Instagram OAuth login dialog"_)
+5. Type Instagram username → type password → click "Log In"
+6. **The consent screen appears.** Pause **3 full seconds** on this screen and use a text overlay/zoom to highlight:
+   - `instagram_business_basic`
+   - `instagram_business_content_publish`
+   - `instagram_business_manage_insights`
+7. Click **"Allow"**
+8. Popup closes → toast appears: "Instagram connected successfully!"
+9. The account card on `/accounts` displays: profile picture, display name, @username, **follower count, following count, post count** (must be populated — not zero)
 
-> ⚠️ **Show ALL of Scene 2:** the credential entry, the consent screen with all three permission names visible, and the connected card with profile data. This is the most common rejection cause.
+> If your card shows zeros, **wait 10 seconds and refresh** before recording — the profile sync runs async after the OAuth callback. Or record this scene a second time after waiting.
 
-### Scene 3 — Profile data is loaded (~30 sec)
+### Scene 3 — Show profile data (~20 sec) — covers `instagram_business_basic` fully
 
-Demonstrates `instagram_business_basic`.
+1. Pause for 3 seconds on the populated account card
+2. **Text overlay:** _"RippleUGC fetched profile data using `instagram_business_basic` — display name, follower count, post count."_
+3. Refresh the page (F5) to prove data is persisted server-side, not just transient
 
-1. The account card on `/accounts` shows: avatar, display name, username, follower count, following, post count
-2. **Pause for 2-3 seconds** so reviewers can read the numbers
-3. Optionally: refresh the page (F5) to prove data is persisted
+### Scene 4 — Schedule and publish a Reel (~120 sec) ⭐ CRITICAL — covers `instagram_business_content_publish`
 
-**Caption / narration:** _"After connecting, RippleUGC fetches the user's profile data — display name, profile picture, follower count, post count — using the instagram_business_basic permission."_
+**Hard rule: NO cuts within this scene either.** You can cut between waiting for the scheduled time and the next scene, but not inside the create+schedule+publish steps.
 
-### Scene 4 — Schedule and publish a post (~90 sec) ⭐ CRITICAL
-
-Demonstrates `instagram_business_content_publish`.
-
-1. Click **"Post Planner"** in the sidebar → arrive at `/posts/create`
-2. Click **"Upload Video"** → select your test .mp4 → wait for upload
-3. Type a caption: _"Demo post for Meta App Review — testing publish flow."_
+1. Click **"Post Planner"** in sidebar → `/posts/create`
+2. Click **"Upload Video"** → select test .mp4 → wait for upload to complete (caption: _"Uploading video"_)
+3. Type a caption like _"Demo post for Meta App Review."_
 4. Pick the test account (@writingwitheason) as the target
 5. Set schedule time to **2 minutes from now**
-6. Click **"Schedule Post"** → toast: _"Post scheduled."_
+6. Click **"Schedule Post"** → toast: "Post scheduled."
 7. Click the **"Calendar"** tab → show the scheduled post on the calendar
-8. **WAIT** for the scheduled time (~2 min — you can speed this up in editing)
+8. **WAIT** until the scheduled time passes (you can speed up here in editing — this is between-scene, not within-scene)
 9. Refresh the calendar → status changes to **"Published"**
-10. **Open Instagram on your phone or another tab** → navigate to @writingwitheason → show the post is live
+10. **Open a NEW browser tab → Instagram.com → search @writingwitheason → click into their profile → show the Reel live**
+11. Pause 3 seconds on the live Instagram post
 
-**Caption / narration:** _"The user uploads a video, writes a caption, schedules it. RippleUGC uses instagram_business_content_publish to publish the Reel to their Instagram Business account at the scheduled time. Here it is live on Instagram."_
+**Text overlay throughout Scene 4:** _"RippleUGC publishes the Reel via `instagram_business_content_publish`. Final shot shows the Reel live on Instagram, confirming the publish succeeded."_
 
-> ⚠️ Do NOT skip showing the post live on Instagram. Meta wants to confirm the publish actually worked.
+### Scene 5 — View insights (~60 sec) — covers `instagram_business_manage_insights`
 
-### Scene 5 — View per-post + account-level insights (~60 sec)
+> **The insights MUST be populated with real numbers.** Newly-published posts often show zero for the first hour. **Wait at least 30-60 minutes** between Scene 4 and Scene 5 (or post manually a day before so insights have data).
 
-Demonstrates `instagram_business_manage_insights`.
-
-1. From the calendar, click the published post → arrive at `/posts/[id]`
+1. Back in RippleUGC, click into the published post → `/posts/[id]`
 2. Scroll to the **"Instagram Insights"** card
-3. **8 stat tiles visible:** Reach, Views, Likes, Comments, Saves, Shares, Engagement rate, Avg Watch time. Pause 2-3 sec
+3. Pause for 4 seconds — show **all 8 stat tiles populated** with real numbers: Reach, Views, Likes, Comments, Saves, Shares, Engagement rate, Avg Watch time
 4. Navigate to **Dashboard**
 5. Scroll to the **"Instagram (last 30 days)"** widget
-6. **4 stat cards visible:** Reach, Engagement, Profile Taps, Net Followers — aggregated for the connected account. Pause 2-3 sec
+6. Pause for 3 seconds — show **4 stat cards populated**: Reach, Engagement, Profile Taps, Net Followers
 
-**Caption / narration:** _"The post detail page uses instagram_business_manage_insights to fetch per-post metrics — reach, views, likes, comments, saves, shares, engagement rate, average watch time. The dashboard widget surfaces account-level reach, engagement, profile link taps, and net follower change over the last 30 days."_
+**Text overlay:** _"Per-post and account-level insights pulled via `instagram_business_manage_insights`."_
 
 ### Scene 6 — Wrap-up (~10 sec)
 
-1. Brief return to `/dashboard` showing the post in recent activity
+1. Brief return to `/dashboard`
 2. End frame
 
-**Caption / narration:** _"This demonstrates the full flow: Instagram login, profile data, content publishing, and post-level insights."_
-
 ---
 
-## Recording tips
+## Re-submission steps
 
-- **Full-screen the browser.** No bookmarks bar, no other tabs visible.
-- **Move the mouse slowly** so reviewers can follow what you're clicking.
-- **Each click hovers ~1 sec before clicking** — gives the reviewer time to read button labels.
-- **No cuts within a single permission's flow.** You can cut between scenes (e.g., between Scene 4 wait time and Scene 5) but not within Scene 2 or Scene 4.
-- **Keep narration clear and slow.** If your accent is non-native English, use text captions instead.
-
----
-
-## Re-submission
-
-1. Go to: https://developers.facebook.com → your RippleUGC app → **App Review → Permissions and Features**
-2. Make sure the app has **Instagram API with Instagram Login** product enabled (not Facebook Login for Business)
-3. Confirm the OAuth redirect URI under that product is `https://rippleugc.com/api/oauth/instagram/callback`
-4. **Remove these permissions from your active App Review request** (we no longer need them):
-   - `pages_show_list`
-   - `pages_read_engagement`
-   - `business_management`
-   - `public_profile` (auto-granted)
-5. For each remaining permission (`instagram_business_basic`, `instagram_business_content_publish`, `instagram_business_manage_insights`):
+1. Go to https://developers.facebook.com → your app → **App Review → Permissions and Features**
+2. **Confirm app uses "Instagram API with Instagram Login"** (Instagram → API setup with Instagram login). NOT Facebook Login for Business.
+3. **Remove these permissions** from your active App Review request entirely:
+   - `pages_show_list` (FB Page enumeration — not used)
+   - `pages_read_engagement` (FB Page reads — not used)
+   - `business_management` (Business Manager — not used)
+   - `public_profile` (auto-granted, never needs review)
+4. For each of the 3 remaining permissions:
    - Click **"Edit Request"**
-   - Upload the new screencast (one video covers all 3)
-   - In **Notes to reviewer**, paste:
+   - Upload the new screencast (single video covers all 3)
+   - In **Notes to reviewer**, paste the relevant section below
 
-   > _Updated screencast (April 2026 re-submission). The video shows the full end-to-end flow:_
-   >
-   > 1. _User signs into RippleUGC._
-   > 2. _User clicks "Connect Instagram", goes through the Instagram Login dialog, enters their Instagram credentials, and grants the three requested permissions._
-   > 3. _Profile data (avatar, display name, follower count, media count) is fetched using `instagram_business_basic` and rendered on the Accounts page._
-   > 4. _The user uploads a video, schedules a post, and the post is published to Instagram via `instagram_business_content_publish` (shown live on Instagram at the end of that scene)._
-   > 5. _The user opens a published post (`/posts/[id]`) and scrolls to the Instagram Insights section, then visits the Dashboard's "Instagram (last 30 days)" widget — both surfaces pull reach, views, engagement, follower change, and per-post insights via `instagram_business_manage_insights`._
-   >
-   > _All permissions are demonstrated end-to-end without cuts within each scene._
-6. Submit all 3 permission requests together (Meta reviews the same video for each).
+### Notes for reviewer — `instagram_business_basic`
+
+> _RippleUGC uses `instagram_business_basic` to populate the user's connected-account card with their Instagram profile information. The screencast shows the user clicking Connect Instagram (00:30), going through the Instagram OAuth flow including the consent screen where this permission is visible (00:45 — paused 3 sec for readability), and the resulting account card displaying the fetched profile picture, display name, follower count, following count, and post count (~02:00). All fields are populated with real values fetched from `graph.instagram.com/{ig-user-id}` immediately after OAuth completes._
+
+### Notes for reviewer — `instagram_business_content_publish`
+
+> _RippleUGC uses `instagram_business_content_publish` to publish Reels to the user's Instagram Business/Creator account on a schedule. The screencast shows the user uploading a video (~02:30), writing a caption, scheduling the post, then the post transitioning to Published status (~04:30), and finally the Reel shown live on the user's Instagram profile (~04:45) confirming the publish succeeded via this permission._
+
+### Notes for reviewer — `instagram_business_manage_insights`
+
+> _RippleUGC uses `instagram_business_manage_insights` to surface per-post and account-level metrics so creators can track performance. The screencast shows the per-post Insights view (~05:15) with reach, views, likes, comments, saves, shares, engagement rate, and average watch time populated with real values, plus the account-level "Instagram (last 30 days)" widget on the Dashboard (~05:45) showing reach, engagement, profile link taps, and net follower change._
 
 ---
 
-## What changed in this re-submission
+## Why this version should pass when the previous didn't
 
-- **Switched from Facebook Login for Business → Instagram API with Instagram Login.** Users now log in directly with Instagram credentials. No Facebook Page required.
-- **Dropped 4 permissions:** `pages_show_list`, `pages_read_engagement`, `business_management`, `public_profile`. They were only needed for the Facebook Login route.
-- **Removed Page picker UI.** The Instagram Login flow returns the IG User ID directly — no need to enumerate Facebook Pages.
-- **Profile and insights now query `graph.instagram.com`** instead of `graph.facebook.com`.
+The rejected screencast was missing one or more of:
+- The complete login flow (started from a connected state, didn't show OAuth)
+- A populated account card (showed zeros or loading)
+- The published Reel **live on Instagram** (only showed RippleUGC saying "Published")
+- Populated analytics (showed the UI but not real numbers)
+- Captions explaining each step (Meta doesn't listen to audio)
+
+This script addresses all five. If you follow it exactly — especially the "no cuts within a permission's flow" rule and the "wait for insights to populate" rule — Meta should approve all 3 permissions.
