@@ -57,15 +57,11 @@ export async function POST(req: NextRequest) {
   const { videoId, description, script, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment, recordWarmup } = parsed.data;
   const scheduledDate = new Date(scheduledAt);
 
-  // When feedback (brand/Discord/Slack approval) is ON, give reviewers 5
-  // minutes to approve before the scheduled time hits. When it's OFF, the
-  // post can publish near-immediately — only need ~30 sec for BullMQ to
-  // enqueue and the worker to pick up the job.
-  const minBufferMs = feedback ? 5 * 60 * 1000 : 30 * 1000;
-  const minBufferLabel = feedback ? "5 minutes" : "30 seconds";
-  if (scheduledDate.getTime() - Date.now() < minBufferMs) {
+  // Sanity: must be in the future at all (more nuanced buffer check happens
+  // after campaign lookup, since brand approval requirements affect it).
+  if (scheduledDate.getTime() <= Date.now()) {
     return NextResponse.json(
-      { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
+      { error: "Schedule time must be in the future" },
       { status: 400 }
     );
   }
@@ -133,6 +129,20 @@ export async function POST(req: NextRequest) {
     campaignName = campaign.name;
   }
 
+  // Approval-aware buffer: any post that needs review (creator-requested
+  // feedback OR brand-required approval) gets a 5-minute reviewer buffer.
+  // Posts that publish without review only need ~30 sec for BullMQ to pick
+  // up the job.
+  const needsApproval = feedback || brandRequiresApproval;
+  const minBufferMs = needsApproval ? 5 * 60 * 1000 : 30 * 1000;
+  const minBufferLabel = needsApproval ? "5 minutes" : "30 seconds";
+  if (scheduledDate.getTime() - Date.now() < minBufferMs) {
+    return NextResponse.json(
+      { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
+      { status: 400 }
+    );
+  }
+
   // Messaging is only needed when approval actually routes through Discord/Slack.
   // Brand campaigns with approvalMode=ON_SITE (or personal campaigns with feedback
   // enabled but no brand approval) don't need a messaging channel.
@@ -147,7 +157,6 @@ export async function POST(req: NextRequest) {
   }
 
   // Brand campaigns with requireApproval always start as PENDING_APPROVAL
-  const needsApproval = feedback || brandRequiresApproval;
   const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
   const post = await prisma.scheduledPost.create({
