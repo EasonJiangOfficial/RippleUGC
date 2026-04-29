@@ -1717,24 +1717,18 @@ export function PlannerSlideout({
               Browses your feed for ~5 min before each post to look natural. Turn off for instant publishing.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setRunWarmup(!runWarmup)}
-            className={`relative w-11 h-6 rounded-full transition-colors flex-shrink-0 ml-3 ${
-              runWarmup ? "bg-blue-600" : "bg-black/10 dark:bg-white/10"
-            }`}
-            aria-label="Toggle warmup before posting"
-            aria-pressed={runWarmup}
+          <label
+            className="relative inline-flex items-center cursor-pointer flex-shrink-0 ml-3"
             data-testid="warmup-toggle"
           >
-            <span
-              className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
-                runWarmup
-                  ? "bg-white translate-x-[22px]"
-                  : "bg-black/30 dark:bg-white/30 translate-x-[2px]"
-              }`}
+            <input
+              type="checkbox"
+              checked={runWarmup}
+              onChange={() => setRunWarmup(!runWarmup)}
+              className="sr-only peer"
             />
-          </button>
+            <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
+          </label>
         </div>
 
         {/* Account checkboxes */}
