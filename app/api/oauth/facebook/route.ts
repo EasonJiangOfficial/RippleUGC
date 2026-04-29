@@ -66,7 +66,11 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   await storeOAuthNonce(userId!, nonce);
   const state = campaignId ? `${nonce}:${campaignId}` : nonce;
 
-  const redirectUri = `${nextAuthUrl}/api/oauth/facebook/callback`;
+  // Trim trailing slash from NEXTAUTH_URL — if env has it as
+  // `https://rippleugc.com/`, the redirect URI ends up `...com//api/oauth/...`
+  // which Meta will reject as "Invalid redirect_uri".
+  const baseUrl = nextAuthUrl.replace(/\/+$/, "");
+  const redirectUri = `${baseUrl}/api/oauth/facebook/callback`;
   const params = new URLSearchParams({
     client_id: appId,
     redirect_uri: redirectUri,
@@ -74,6 +78,13 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     scope: SCOPES,
     state,
   });
+
+  // Log the exact redirect_uri so a "Invalid redirect_uri" error from Meta
+  // can be diagnosed by comparing to what's registered in the App Dashboard.
+  // Safe to log — it's not a secret.
+  console.log(
+    `[oauth/instagram] redirect_uri=${redirectUri} app_id=${appId} scopes=${SCOPES}`,
+  );
 
   return NextResponse.redirect(`${IG_AUTH_URL}?${params.toString()}`);
 }
