@@ -30,8 +30,10 @@ import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/lib/toast-context";
 
-const MIN_LEAD_MINUTES = 5;
-const MIN_LEAD_MS = MIN_LEAD_MINUTES * 60 * 1000;
+// Default lead is 0 (any future time accepted). Callers pass `minLeadMinutes`
+// to enforce a buffer — e.g., the post planner sets this to 5 when warmup is
+// enabled (warmup runs before publish), or 0 when it's disabled.
+const DEFAULT_MIN_LEAD_MINUTES = 0;
 
 /* ─── Types ──────────────────────────────────────────────────────────────────── */
 
@@ -47,6 +49,12 @@ interface DateTimePickerProps {
   readonly theme?: "dark" | "light";
   readonly dateOnly?: boolean;
   readonly allowPast?: boolean;
+  /**
+   * Minimum minutes ahead of "now" the user is allowed to schedule.
+   * Defaults to 0 — any future time is accepted. Pass 5 when warmup
+   * is enabled (so pre-post warmup has time to run), 0 otherwise.
+   */
+  readonly minLeadMinutes?: number;
 }
 
 type View = "calendar" | "time";
@@ -96,7 +104,9 @@ export function DateTimePicker({
   theme = "dark",
   dateOnly = false,
   allowPast = false,
+  minLeadMinutes = DEFAULT_MIN_LEAD_MINUTES,
 }: DateTimePickerProps) {
+  const minLeadMs = Math.max(0, minLeadMinutes) * 60 * 1000;
   const isLight = theme === "light";
   const toast = useToast();
   const [isOpen, setIsOpen] = useState(false);
@@ -337,9 +347,9 @@ export function DateTimePicker({
         hour24,
         m,
       );
-      if (candidate.getTime() < Date.now() + MIN_LEAD_MS) {
+      if (minLeadMs > 0 && candidate.getTime() < Date.now() + minLeadMs) {
         toast.error(
-          `Posts must be scheduled at least ${MIN_LEAD_MINUTES} minutes from now.`,
+          `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
         );
         return;
       }
@@ -370,16 +380,16 @@ export function DateTimePicker({
 
   const handleQuickPick = useCallback(
     (date: Date) => {
-      if (!allowPast && date.getTime() < Date.now() + MIN_LEAD_MS) {
+      if (!allowPast && minLeadMs > 0 && date.getTime() < Date.now() + minLeadMs) {
         toast.error(
-          `Posts must be scheduled at least ${MIN_LEAD_MINUTES} minutes from now.`,
+          `Posts must be scheduled at least ${minLeadMinutes} minutes from now.`,
         );
         return;
       }
       emitValue(date);
       setIsOpen(false);
     },
-    [emitValue, allowPast, toast]
+    [emitValue, allowPast, toast, minLeadMs, minLeadMinutes]
   );
 
   /* ── Calendar grid ────────────────────────────────────────────────────────── */

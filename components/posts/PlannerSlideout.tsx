@@ -256,6 +256,11 @@ export function PlannerSlideout({
   // ─── Feedback state ─────────────────────────────────────────────────────────
 
   const [feedbackEnabled, setFeedbackEnabled] = useState(true);
+
+  // Per-post warmup toggle. Defaults ON (matches existing behavior). When
+  // OFF, no pre/post warmup runs for this specific post even if the account
+  // has autoWarmup=true — and the scheduling buffer drops to ~30 seconds.
+  const [runWarmup, setRunWarmup] = useState(true);
   const hasMessagingConnected = (campaignMessagingIntegrations?.length ?? 0) > 0;
 
   // Brand-campaign lock: when the active campaign belongs to a brand program
@@ -829,6 +834,7 @@ export function PlannerSlideout({
           campaignId,
           feedback: isPro && effectiveFeedbackEnabled,
           recordWarmup: isPro && recordWarmup,
+          runWarmup,
         }),
       });
 
@@ -1695,7 +1701,38 @@ export function PlannerSlideout({
             onChange={(val) => setScheduledAt(val)}
             min={getLocalNow()}
             className="w-full"
+            // Buffer mirrors the backend: 5 min if anything has to happen
+            // before publish (warmup or approval), else 0 (any future time).
+            minLeadMinutes={runWarmup || effectiveFeedbackEnabled ? 5 : 0}
           />
+        </div>
+
+        {/* Warmup toggle (per-post override) */}
+        <div className="flex items-center justify-between">
+          <div>
+            <label className="text-sm font-medium text-themed">
+              Run warmup before posting
+            </label>
+            <p className="text-xs text-themed-dim mt-0.5">
+              Browses your feed for ~5 min before each post to look natural. Turn off for instant publishing.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRunWarmup(!runWarmup)}
+            className={`relative w-11 h-6 rounded-full transition-colors flex-shrink-0 ml-3 ${
+              runWarmup ? "bg-blue-600" : "bg-black/10 dark:bg-white/10"
+            }`}
+            aria-label="Toggle warmup before posting"
+          >
+            <span
+              className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
+                runWarmup
+                  ? "bg-white translate-x-5.5"
+                  : "bg-black/30 dark:bg-white/30 translate-x-0.5"
+              }`}
+            />
+          </button>
         </div>
 
         {/* Account checkboxes */}

@@ -31,6 +31,10 @@ const createSchema = z.object({
   ),
   firstComment: z.string().max(2200).optional(),
   recordWarmup: z.boolean().default(false),
+  // Per-post override: if false, skip pre/post warmup sessions for this
+  // post even when the connected account has autoWarmup=true. Defaults
+  // to true so existing behavior is preserved.
+  runWarmup: z.boolean().default(true),
 });
 
 // ─── POST ─────────────────────────────────────────────────────────────────────
@@ -54,7 +58,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment, recordWarmup } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment, recordWarmup, runWarmup } = parsed.data;
   const scheduledDate = new Date(scheduledAt);
 
   // Sanity: must be in the future at all (more nuanced buffer check happens
@@ -129,13 +133,24 @@ export async function POST(req: NextRequest) {
     campaignName = campaign.name;
   }
 
-  // Approval-aware buffer: any post that needs review (creator-requested
-  // feedback OR brand-required approval) gets a 5-minute reviewer buffer.
-  // Posts that publish without review only need ~30 sec for BullMQ to pick
-  // up the job.
+  // Buffer logic — needs 5 min only when something has to happen BEFORE the
+  // scheduled time:
+  //   - Pre-post warmup (any selected account with autoWarmup + cookies on a
+  //     warmup-eligible platform AND runWarmup=true for this post)
+  //   - Reviewer approval (feedback flag OR brand-required approval)
+  // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
+  const willRunWarmup =
+    runWarmup &&
+    accounts.some(
+      (a) =>
+        a.autoWarmup &&
+        !!a.browserCookies &&
+        (a.platform === "INSTAGRAM" || a.platform === "TIKTOK"),
+    );
   const needsApproval = feedback || brandRequiresApproval;
-  const minBufferMs = needsApproval ? 5 * 60 * 1000 : 30 * 1000;
-  const minBufferLabel = needsApproval ? "5 minutes" : "30 seconds";
+  const needsLeadTime = willRunWarmup || needsApproval;
+  const minBufferMs = needsLeadTime ? 5 * 60 * 1000 : 30 * 1000;
+  const minBufferLabel = needsLeadTime ? "5 minutes" : "30 seconds";
   if (scheduledDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
       { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
@@ -221,14 +236,17 @@ export async function POST(req: NextRequest) {
         { delay: delayMs, jobId }
       );
 
-      // Schedule warmup sessions for accounts with autoWarmup enabled and cookies linked.
+      // Schedule warmup sessions for accounts with autoWarmup enabled and
+      // cookies linked, unless the per-post runWarmup override turns it off.
       // YouTube uses an API-only flow with no browser bot, so it never warms up.
-      const warmupAccounts = accounts.filter(
-        (a) =>
-          a.autoWarmup &&
-          !!a.browserCookies &&
-          (a.platform === "INSTAGRAM" || a.platform === "TIKTOK"),
-      );
+      const warmupAccounts = runWarmup
+        ? accounts.filter(
+            (a) =>
+              a.autoWarmup &&
+              !!a.browserCookies &&
+              (a.platform === "INSTAGRAM" || a.platform === "TIKTOK"),
+          )
+        : [];
 
       if (warmupAccounts.length > 0) {
         const siteSettings = await getSiteSettings();
