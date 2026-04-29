@@ -173,8 +173,16 @@ async function fetchIgUsername(
 }
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  const { userId, error } = await requireSession();
-  if (error) return error;
+  // If session expired during the OAuth flow, redirect the popup back to
+  // /login with a flash message instead of returning raw JSON 401 — which
+  // would leave the popup stuck on an unreadable error page.
+  const { userId, error: sessionError } = await requireSession();
+  if (sessionError) {
+    console.error(
+      "[ig-oauth/callback] Session expired during OAuth flow — popup will redirect to /login",
+    );
+    return redirectFail("session_expired");
+  }
 
   const { searchParams } = new URL(req.url);
   const code = searchParams.get("code");

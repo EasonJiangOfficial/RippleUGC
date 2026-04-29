@@ -98,6 +98,10 @@ export default function AccountsPage() {
       toast.error("Instagram authorization was denied.");
     } else if (error === "instagram_failed") {
       toast.error(`Instagram connection failed: ${detail ? decodeURIComponent(detail) : "Unknown error"}`);
+    } else if (error === "session_expired") {
+      toast.error("Your session expired during Instagram login. Please log in again and retry.");
+    } else if (error === "invalid_state") {
+      toast.error("Instagram login session was invalid. Please retry — the link may have expired.");
     } else if (error === "youtube_denied") {
       toast.error("YouTube authorization was denied.");
     } else if (error === "youtube_failed") {
@@ -115,19 +119,30 @@ export default function AccountsPage() {
     }
   }, [searchParams]);
 
-  // Listen for OAuth popup completion
+  // Listen for OAuth popup completion (success AND failure)
   useEffect(() => {
     const handler = (e: MessageEvent) => {
       if (e.origin !== window.location.origin) return;
-      if (e.data?.type === "oauth_complete" && e.data?.success) {
+      if (e.data?.type !== "oauth_complete") return;
+      const platformLabel: Record<string, string> = {
+        instagram: "Instagram",
+        tiktok: "TikTok",
+        youtube: "YouTube",
+      };
+      const label = platformLabel[e.data.platform as string] ?? "Account";
+      if (e.data.success) {
         fetchAccounts();
-        const platformLabel: Record<string, string> = {
-          instagram: "Instagram",
-          tiktok: "TikTok",
-          youtube: "YouTube",
-        };
-        const label = platformLabel[e.data.platform as string] ?? "Account";
         toast.success(`${label} account connected!`);
+      } else {
+        const reason = typeof e.data.errorReason === "string" ? e.data.errorReason : null;
+        const reasonText: Record<string, string> = {
+          instagram_denied: "you cancelled the authorization",
+          instagram_failed: "the token exchange failed — check Railway logs for details",
+          session_expired: "your RippleUGC session expired during login — please try again",
+          invalid_state: "the OAuth session was invalid — please retry",
+        };
+        const explanation = reason ? reasonText[reason] ?? reason : "unknown error";
+        toast.error(`${label} connection failed: ${explanation}`);
       }
     };
     window.addEventListener("message", handler);
