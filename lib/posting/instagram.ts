@@ -78,9 +78,12 @@ async function pollContainerStatus(
   for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
     await sleep(POLL_INTERVAL_MS);
 
+    // Pull `status` (legacy free-text), `status_code` (state machine), and
+    // `error` (object with details when status_code=ERROR). Without `error`
+    // we get a useless "No response body" log on failure.
     const res = await axios.get(`${GRAPH}/${containerId}`, {
       params: {
-        fields: "status_code,status",
+        fields: "status_code,status,error",
         access_token: accessToken,
       },
     });
@@ -91,8 +94,21 @@ async function pollContainerStatus(
     if (statusCode === "FINISHED") return;
 
     if (statusCode === "ERROR" || statusCode === "EXPIRED") {
+      // Instagram stuffs the actual reason into `error` (or the legacy
+      // `status` text field). Surface it so the user knows whether it's
+      // duration, aspect ratio, codec, unreachable URL, etc.
+      const errorObj = res.data.error;
+      const errorDetail =
+        (typeof errorObj === "object" && errorObj !== null
+          ? (errorObj as { error_user_msg?: string; message?: string; code?: number }).error_user_msg ??
+            (errorObj as { message?: string }).message
+          : null) ??
+        (typeof res.data.status === "string" && res.data.status !== statusCode
+          ? res.data.status
+          : null) ??
+        "no error detail returned by Instagram";
       throw new Error(
-        `Instagram container ${containerId} failed with status: ${statusCode} | ${JSON.stringify(res.data)}`
+        `Instagram container ${containerId} failed (${statusCode}): ${errorDetail}`
       );
     }
     // IN_PROGRESS or PUBLISHED — keep polling
