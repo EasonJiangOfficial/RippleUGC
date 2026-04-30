@@ -119,34 +119,111 @@ export default function AccountsPage() {
     }
   }, [searchParams]);
 
-  // Listen for OAuth popup completion (success AND failure)
+  // Listen for OAuth popup completion (success AND failure).
+  //
+  // Modern browsers (esp. Chrome with COOP) break window.opener after the
+  // popup navigates to instagram.com, so postMessage may never reach us.
+  // We listen on THREE signals so at least one always fires:
+  //   1. postMessage from popup (best-case, fastest)
+  //   2. storage event — popup writes oauth_signal to localStorage; the
+  //      browser fires `storage` in OTHER tabs same-origin (works even if
+  //      window.opener is severed)
+  //   3. window focus event — when the popup closes, the parent regains
+  //      focus; if a recent oauth_signal exists, refetch
   useEffect(() => {
-    const handler = (e: MessageEvent) => {
-      if (e.origin !== window.location.origin) return;
-      if (e.data?.type !== "oauth_complete") return;
-      const platformLabel: Record<string, string> = {
-        instagram: "Instagram",
-        tiktok: "TikTok",
-        youtube: "YouTube",
-      };
-      const label = platformLabel[e.data.platform as string] ?? "Account";
-      if (e.data.success) {
+    const platformLabel: Record<string, string> = {
+      instagram: "Instagram",
+      tiktok: "TikTok",
+      youtube: "YouTube",
+    };
+    const reasonText: Record<string, string> = {
+      instagram_denied: "you cancelled the authorization",
+      instagram_failed: "the token exchange failed — check Railway logs for details",
+      session_expired: "your RippleUGC session expired during login — please try again",
+      invalid_state: "the OAuth session was invalid — please retry",
+    };
+    // Track which signal IDs we've already shown a toast for, to prevent
+    // duplicates when multiple signals fire (postMessage + storage + focus).
+    const handled = new Set<string>();
+
+    function handle(payload: {
+      type?: string;
+      platform?: string;
+      success?: boolean;
+      errorReason?: string | null;
+      ts?: number;
+    }) {
+      if (payload?.type !== "oauth_complete") return;
+      // Use ts as dedup key when present, otherwise platform+success.
+      const key =
+        typeof payload.ts === "number"
+          ? `${payload.ts}`
+          : `${payload.platform ?? "unknown"}-${payload.success ?? false}-${Date.now()}`;
+      if (handled.has(key)) return;
+      handled.add(key);
+      // Drop old entries to prevent unbounded growth (10 max).
+      if (handled.size > 10) {
+        const first = handled.values().next().value;
+        if (first) handled.delete(first);
+      }
+
+      const label = platformLabel[payload.platform as string] ?? "Account";
+      if (payload.success) {
         fetchAccounts();
         toast.success(`${label} account connected!`);
       } else {
-        const reason = typeof e.data.errorReason === "string" ? e.data.errorReason : null;
-        const reasonText: Record<string, string> = {
-          instagram_denied: "you cancelled the authorization",
-          instagram_failed: "the token exchange failed — check Railway logs for details",
-          session_expired: "your RippleUGC session expired during login — please try again",
-          invalid_state: "the OAuth session was invalid — please retry",
-        };
+        const reason = typeof payload.errorReason === "string" ? payload.errorReason : null;
         const explanation = reason ? reasonText[reason] ?? reason : "unknown error";
         toast.error(`${label} connection failed: ${explanation}`);
       }
+    }
+
+    // Signal 1: postMessage from popup
+    function onMessage(e: MessageEvent) {
+      if (e.origin !== window.location.origin) return;
+      handle(e.data);
+    }
+
+    // Signal 2: storage event — popup writes oauth_signal to localStorage,
+    // browser fires `storage` in OTHER tabs of the same origin. This works
+    // even when window.opener is broken by COOP.
+    function onStorage(e: StorageEvent) {
+      if (e.key !== "oauth_signal" || !e.newValue) return;
+      try {
+        handle(JSON.parse(e.newValue));
+      } catch {
+        // Ignore malformed payloads
+      }
+    }
+
+    // Signal 3: when parent regains focus, check localStorage for a recent
+    // oauth_signal. Catches the case where popup wrote the signal BEFORE
+    // this listener was registered, or where the storage event was missed.
+    function onFocus() {
+      try {
+        const raw = localStorage.getItem("oauth_signal");
+        if (!raw) return;
+        const payload = JSON.parse(raw) as { ts?: number };
+        // Only act on signals from the last 60 seconds — avoids re-firing
+        // for stale signals from previous OAuth sessions.
+        if (typeof payload.ts === "number" && Date.now() - payload.ts < 60_000) {
+          handle(payload as Parameters<typeof handle>[0]);
+          // Clear so a future focus doesn't trigger again
+          localStorage.removeItem("oauth_signal");
+        }
+      } catch {
+        // Ignore malformed entries
+      }
+    }
+
+    window.addEventListener("message", onMessage);
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", onFocus);
     };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
   }, []);
 
   const fetchAccounts = async () => {
