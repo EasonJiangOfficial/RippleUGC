@@ -78,12 +78,13 @@ async function pollContainerStatus(
   for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
     await sleep(POLL_INTERVAL_MS);
 
-    // Pull `status` (legacy free-text), `status_code` (state machine), and
-    // `error` (object with details when status_code=ERROR). Without `error`
-    // we get a useless "No response body" log on failure.
+    // Meta's container endpoint accepts `status_code` and `status` as
+    // queryable fields. `error` is NOT — requesting it 400s with
+    // "Tried accessing nonexisting field (error)". Error info comes back
+    // implicitly in `status` (free-text describing the failure reason).
     const res = await axios.get(`${GRAPH}/${containerId}`, {
       params: {
-        fields: "status_code,status,error",
+        fields: "status_code,status",
         access_token: accessToken,
       },
     });
@@ -94,19 +95,14 @@ async function pollContainerStatus(
     if (statusCode === "FINISHED") return;
 
     if (statusCode === "ERROR" || statusCode === "EXPIRED") {
-      // Instagram stuffs the actual reason into `error` (or the legacy
-      // `status` text field). Surface it so the user knows whether it's
-      // duration, aspect ratio, codec, unreachable URL, etc.
-      const errorObj = res.data.error;
-      const errorDetail =
-        (typeof errorObj === "object" && errorObj !== null
-          ? (errorObj as { error_user_msg?: string; message?: string; code?: number }).error_user_msg ??
-            (errorObj as { message?: string }).message
-          : null) ??
-        (typeof res.data.status === "string" && res.data.status !== statusCode
+      // The free-text `status` field carries the failure reason. When it
+      // matches status_code (e.g. both are "ERROR"), there's no extra
+      // detail and we'll have to surface what we have.
+      const statusText =
+        typeof res.data.status === "string" && res.data.status !== statusCode
           ? res.data.status
-          : null) ??
-        "no error detail returned by Instagram";
+          : null;
+      const errorDetail = statusText ?? JSON.stringify(res.data);
       throw new Error(
         `Instagram container ${containerId} failed (${statusCode}): ${errorDetail}`
       );
