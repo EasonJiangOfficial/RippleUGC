@@ -15,6 +15,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  HeadObjectCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
@@ -104,6 +105,80 @@ export function getPublicUrl(path: string): string {
   const bucket = getBucket();
   const region = process.env.AWS_REGION ?? "us-east-1";
   return `https://${bucket}.s3.${region}.amazonaws.com/${path}`;
+}
+
+/**
+ * Check whether an S3 object exists. Used to detect cached transcoded
+ * versions without re-downloading. Returns false on 404, throws on other
+ * errors.
+ */
+export async function objectExists(path: string): Promise<boolean> {
+  const client = getS3Client();
+  try {
+    await client.send(
+      new HeadObjectCommand({ Bucket: getBucket(), Key: path })
+    );
+    return true;
+  } catch (err: unknown) {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      "$metadata" in err &&
+      typeof (err as { $metadata?: { httpStatusCode?: number } }).$metadata
+        ?.httpStatusCode === "number" &&
+      (err as { $metadata: { httpStatusCode: number } }).$metadata
+        .httpStatusCode === 404
+    ) {
+      return false;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Download an S3 object to a local file. Used by the transcoder to read the
+ * source video onto the worker's local disk so ffmpeg/ffprobe can operate on
+ * it. The caller is responsible for cleaning up the file when done.
+ */
+export async function downloadToLocalFile(
+  path: string,
+  localPath: string,
+): Promise<void> {
+  const fs = await import("node:fs");
+  const stream = await import("node:stream");
+  const { pipeline } = await import("node:stream/promises");
+  const client = getS3Client();
+  const response = await client.send(
+    new GetObjectCommand({ Bucket: getBucket(), Key: path })
+  );
+  if (!response.Body) {
+    throw new Error(`Failed to download from S3: empty body for ${path}`);
+  }
+  // Body is a Readable stream in Node runtimes
+  const readable = response.Body as InstanceType<typeof stream.Readable>;
+  await pipeline(readable, fs.createWriteStream(localPath));
+}
+
+/**
+ * Upload a local file to S3. Used by the transcoder to write the remuxed/
+ * re-encoded MP4 back to a cached `.compat.mp4` key.
+ */
+export async function uploadLocalFile(
+  path: string,
+  localPath: string,
+  contentType: string,
+): Promise<void> {
+  const fs = await import("node:fs");
+  const client = getS3Client();
+  const buffer = await fs.promises.readFile(localPath);
+  await client.send(
+    new PutObjectCommand({
+      Bucket: getBucket(),
+      Key: path,
+      Body: buffer,
+      ContentType: contentType,
+    })
+  );
 }
 
 /**

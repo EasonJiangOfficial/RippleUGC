@@ -13,6 +13,7 @@ import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/storage";
 import { publishToInstagram } from "@/lib/posting/instagram";
+import { ensureInstagramCompatible } from "@/lib/posting/transcode-for-instagram";
 import { publishToTikTok } from "@/lib/posting/tiktok";
 import { publishToYouTube } from "@/lib/posting/youtube";
 import { decrypt, encrypt } from "@/lib/encrypt";
@@ -248,9 +249,35 @@ const worker = new Worker<PublishJobData>(
       return;
     }
 
+    // If any target is Instagram, run the source video through the
+    // IG-compliance transcoder. This is a no-op for already-compliant MP4s,
+    // a stream-copy remux for .MOV / fast-start-less MP4 (zero quality
+    // loss), or a CRF-17 re-encode for unsupported codecs (visually
+    // lossless). Cached as <path>.compat.mp4 so re-publishing skips it.
+    const hasInstagramTarget = post.targets.some(
+      (t) => t.connectedAccount.platform === "INSTAGRAM",
+    );
+    let publishStoragePath = videoCheck.storagePath;
+    if (hasInstagramTarget) {
+      try {
+        const result = await ensureInstagramCompatible(videoCheck.storagePath);
+        publishStoragePath = result.storagePath;
+        if (result.action !== "skipped") {
+          await log(
+            "INFO",
+            `Video ${result.action} for Instagram compliance (${result.storagePath})`,
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        await log("ERROR", `Transcoding failed: ${msg} — proceeding with original`);
+        // Fall back to original — IG might still accept it
+      }
+    }
+
     // Get the public S3 URL for publishing.
     // S3 URLs are directly accessible by Meta/TikTok bots — no re-upload needed.
-    const videoUrl = getPublicUrl(videoCheck.storagePath);
+    const videoUrl = getPublicUrl(publishStoragePath);
     await log("INFO", `Video URL ready: ${videoUrl.substring(0, 150)}`);
 
     // Build final caption = description + hashtags (if any)
