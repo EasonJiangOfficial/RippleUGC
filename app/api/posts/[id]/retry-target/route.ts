@@ -91,10 +91,33 @@ export async function POST(
       );
       platformPostId = result.platformPostId;
     } else {
+      // TikTok publish needs the per-target user-selected privacy +
+      // interaction settings stored at original-schedule time.
+      if (!target.tiktokPrivacyLevel) {
+        return NextResponse.json(
+          {
+            error:
+              "This TikTok target was scheduled before the compliant flow shipped — please cancel and re-schedule the post.",
+          },
+          { status: 400 },
+        );
+      }
       const result = await publishToTikTok(
         decryptedToken,
         videoUrl,
-        finalCaption
+        finalCaption,
+        {
+          privacyLevel: target.tiktokPrivacyLevel as
+            | "PUBLIC_TO_EVERYONE"
+            | "MUTUAL_FOLLOW_FRIENDS"
+            | "FOLLOWER_OF_CREATOR"
+            | "SELF_ONLY",
+          allowComment: target.tiktokAllowComment,
+          allowDuet: target.tiktokAllowDuet,
+          allowStitch: target.tiktokAllowStitch,
+          isBrandOrganic: target.tiktokIsBrandOrganic,
+          isBrandedContent: target.tiktokIsBrandedContent,
+        },
       );
       platformPostId = result.platformPostId;
     }
