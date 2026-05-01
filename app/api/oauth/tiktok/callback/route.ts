@@ -83,13 +83,56 @@ export async function GET(req: NextRequest) {
 
     const { access_token, refresh_token, expires_in, open_id } = tokenRes.data;
 
+    // Fetch profile fields. With user.info.profile + user.info.stats scopes
+    // we get the actual @handle, display name, avatar, bio, and stats.
+    // Older accounts that authorized before these scopes were added will
+    // still get display_name/avatar from user.info.basic — username falls
+    // back to a slugified display name.
     const userRes = await axios.get(TIKTOK_USER_URL, {
-      params: { fields: "open_id,display_name,avatar_url" },
+      params: {
+        fields:
+          "open_id,union_id,display_name,username,avatar_url,avatar_large_url,bio_description,follower_count,following_count,likes_count,video_count",
+      },
       headers: { Authorization: `Bearer ${access_token}` },
     });
 
+    const userData = userRes.data.data?.user ?? {};
+    const displayName: string | null =
+      typeof userData.display_name === "string" && userData.display_name.length > 0
+        ? userData.display_name
+        : null;
+    // Username (@handle) prefers the API field but falls back to a
+    // slugified display name if the user authorized before user.info.profile
+    // was requested. Slug never has spaces, so the @-prefix on the card
+    // looks correct either way.
+    const apiUsername: string | null =
+      typeof userData.username === "string" && userData.username.length > 0
+        ? userData.username
+        : null;
     const username: string =
-      userRes.data.data?.user?.display_name ?? "TikTok User";
+      apiUsername ??
+      (displayName
+        ? displayName
+            .toLowerCase()
+            .replace(/[^a-z0-9._]+/g, "")
+            .slice(0, 24) || "tiktok-user"
+        : "tiktok-user");
+    const avatarUrl: string | null =
+      typeof userData.avatar_large_url === "string"
+        ? userData.avatar_large_url
+        : typeof userData.avatar_url === "string"
+          ? userData.avatar_url
+          : null;
+    const bio: string | null =
+      typeof userData.bio_description === "string" && userData.bio_description.length > 0
+        ? userData.bio_description
+        : null;
+    const followersCount: number | null =
+      typeof userData.follower_count === "number" ? userData.follower_count : null;
+    const followsCount: number | null =
+      typeof userData.following_count === "number" ? userData.following_count : null;
+    const mediaCount: number | null =
+      typeof userData.video_count === "number" ? userData.video_count : null;
 
     const encryptedAccessToken = encrypt(access_token);
     const encryptedRefreshToken = refresh_token ? encrypt(refresh_token) : null;
@@ -106,14 +149,28 @@ export async function GET(req: NextRequest) {
         userId: userId!,
         platform: "TIKTOK",
         platformUserId: open_id,
-        username: username,
+        username,
+        displayName,
+        profilePictureUrl: avatarUrl,
+        biography: bio,
+        followersCount,
+        followsCount,
+        mediaCount,
+        profileSyncedAt: new Date(),
         accessToken: encryptedAccessToken,
         refreshToken: encryptedRefreshToken,
         tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),
         ...(campaignId ? { campaignId } : {}),
       },
       update: {
-        username: username,
+        username,
+        displayName,
+        profilePictureUrl: avatarUrl,
+        biography: bio,
+        followersCount,
+        followsCount,
+        mediaCount,
+        profileSyncedAt: new Date(),
         accessToken: encryptedAccessToken,
         refreshToken: encryptedRefreshToken,
         tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),

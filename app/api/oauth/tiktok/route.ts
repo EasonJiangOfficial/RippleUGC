@@ -31,7 +31,12 @@ export async function GET(req: NextRequest) {
 
   const params = new URLSearchParams({
     client_key: process.env.TIKTOK_CLIENT_KEY!,
-    scope: "user.info.basic,video.list,video.publish,video.upload",
+    // user.info.profile → username (the @handle), bio, profile link
+    // user.info.stats   → follower_count, following_count, likes_count, video_count
+    // Both are needed so the connected-account card matches the Instagram one
+    // (display name + @handle + follower / post count) and so the planner can
+    // show the creator nickname per TikTok's content-sharing-guidelines Point 1.
+    scope: "user.info.basic,user.info.profile,user.info.stats,video.list,video.publish,video.upload",
     response_type: "code",
     redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/tiktok/callback`,
     state,
