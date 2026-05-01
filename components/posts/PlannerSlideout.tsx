@@ -32,6 +32,12 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
+import {
+  TikTokPostSettings,
+  DEFAULT_TIKTOK_SETTINGS,
+  isTikTokSettingsValid,
+  type TikTokSettings,
+} from "@/components/posts/TikTokPostSettings";
 import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -261,6 +267,14 @@ export function PlannerSlideout({
   // OFF, no pre/post warmup runs for this specific post even if the account
   // has autoWarmup=true — and the scheduling buffer drops to ~30 seconds.
   const [runWarmup, setRunWarmup] = useState(true);
+
+  // Per-TikTok-account settings keyed by connectedAccountId. Required by
+  // TikTok's content sharing guidelines — privacy + interaction settings
+  // must be set per-post with no app defaults. The user fills these via
+  // the TikTokPostSettings component below.
+  const [tiktokSettingsByAccount, setTiktokSettingsByAccount] = useState<
+    Record<string, TikTokSettings>
+  >({});
   const hasMessagingConnected = (campaignMessagingIntegrations?.length ?? 0) > 0;
 
   // Brand-campaign lock: when the active campaign belongs to a brand program
@@ -716,8 +730,22 @@ export function PlannerSlideout({
     if (next.has(id)) {
       if (next.size <= 1) return; // Must keep at least one
       next.delete(id);
+      // Drop TikTok settings for an account that's no longer selected
+      setTiktokSettingsByAccount((prev) => {
+        if (!(id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      });
     } else {
       next.add(id);
+      // Seed default settings if it's a TikTok account
+      const acc = validAccounts.find((a) => a.id === id);
+      if (acc?.platform === "TIKTOK") {
+        setTiktokSettingsByAccount((prev) =>
+          id in prev ? prev : { ...prev, [id]: { ...DEFAULT_TIKTOK_SETTINGS } },
+        );
+      }
     }
     setSelectedAccounts(next);
   };
@@ -763,6 +791,23 @@ export function PlannerSlideout({
     const scheduleDate = new Date(scheduledAt);
     if (isNaN(scheduleDate.getTime()) || scheduleDate <= new Date()) {
       return toast.error("Schedule time must be in the future.");
+    }
+
+    // TikTok compliance: every selected TikTok account must have all
+    // required settings filled in (privacy + interaction + disclosure).
+    // Per TikTok content sharing guidelines, no field has a default value.
+    const tiktokAccountIds = Array.from(selectedAccounts).filter((id) => {
+      const acc = validAccounts.find((a) => a.id === id);
+      return acc?.platform === "TIKTOK";
+    });
+    for (const id of tiktokAccountIds) {
+      const s = tiktokSettingsByAccount[id];
+      const acc = validAccounts.find((a) => a.id === id);
+      if (!s || !isTikTokSettingsValid(s)) {
+        return toast.error(
+          `TikTok @${acc?.username ?? id}: please pick a privacy level for this account.`,
+        );
+      }
     }
 
     try {
@@ -835,6 +880,12 @@ export function PlannerSlideout({
           feedback: isPro && effectiveFeedbackEnabled,
           recordWarmup: isPro && recordWarmup,
           runWarmup,
+          // Only send tiktokSettings if any TikTok account is selected.
+          // Each entry is keyed by connectedAccountId; the backend validates
+          // every TIKTOK accountId has a matching entry.
+          ...(tiktokAccountIds.length > 0
+            ? { tiktokSettings: tiktokSettingsByAccount }
+            : {}),
         }),
       });
 
@@ -1730,6 +1781,30 @@ export function PlannerSlideout({
             <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
           </label>
         </div>
+
+        {/* TikTok per-account settings (Content Sharing Guidelines compliance).
+            Renders one section per selected TikTok account. */}
+        {Array.from(selectedAccounts)
+          .map((id) => validAccounts.find((a) => a.id === id))
+          .filter(
+            (a): a is NonNullable<typeof a> => !!a && a.platform === "TIKTOK",
+          )
+          .map((acc) => (
+            <TikTokPostSettings
+              key={acc.id}
+              accountId={acc.id}
+              username={acc.username}
+              settings={
+                tiktokSettingsByAccount[acc.id] ?? DEFAULT_TIKTOK_SETTINGS
+              }
+              onChange={(next) =>
+                setTiktokSettingsByAccount((prev) => ({
+                  ...prev,
+                  [acc.id]: next,
+                }))
+              }
+            />
+          ))}
 
         {/* Account checkboxes */}
         <div>

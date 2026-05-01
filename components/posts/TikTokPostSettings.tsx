@@ -1,0 +1,418 @@
+/**
+ * TikTok-required UX section for the post planner.
+ *
+ * This component renders the per-account compliance UI mandated by TikTok's
+ * Content Sharing Guidelines (developers.tiktok.com/doc/content-sharing-guidelines):
+ *
+ *   Point 1: Show creator nickname; verify video duration ≤ max_video_post_duration_sec
+ *   Point 2: Privacy dropdown (no default — user must select)
+ *            Allow Comment / Duet / Stitch toggles (default OFF; grey-out per creator settings)
+ *            Music Usage Confirmation disclaimer
+ *   Point 3: Commercial Content Disclosure toggle (default OFF) →
+ *            "Your brand" / "Branded content" checkboxes with their labels
+ *            Branded content blocks SELF_ONLY privacy
+ *   Point 4: Compliance declarations adapt based on toggle state
+ *
+ * One instance per selected TikTok account.
+ */
+"use client";
+
+import { useEffect, useState } from "react";
+import { Loader2, AlertCircle } from "lucide-react";
+
+export type TikTokPrivacyLevel =
+  | "PUBLIC_TO_EVERYONE"
+  | "MUTUAL_FOLLOW_FRIENDS"
+  | "FOLLOWER_OF_CREATOR"
+  | "SELF_ONLY";
+
+const PRIVACY_LABEL: Record<TikTokPrivacyLevel, string> = {
+  PUBLIC_TO_EVERYONE: "Public",
+  MUTUAL_FOLLOW_FRIENDS: "Friends (mutual follows)",
+  FOLLOWER_OF_CREATOR: "Followers",
+  SELF_ONLY: "Only me",
+};
+
+export interface TikTokSettings {
+  privacyLevel: TikTokPrivacyLevel | "";
+  allowComment: boolean;
+  allowDuet: boolean;
+  allowStitch: boolean;
+  isBrandOrganic: boolean;
+  isBrandedContent: boolean;
+}
+
+export const DEFAULT_TIKTOK_SETTINGS: TikTokSettings = {
+  privacyLevel: "", // Empty by default — user MUST select per TikTok guidelines
+  allowComment: false, // Default OFF per guidelines (Point 2)
+  allowDuet: false,
+  allowStitch: false,
+  isBrandOrganic: false,
+  isBrandedContent: false,
+};
+
+interface CreatorInfo {
+  creatorAvatarUrl: string | null;
+  creatorUsername: string | null;
+  creatorNickname: string | null;
+  privacyLevelOptions: string[];
+  commentDisabled: boolean;
+  duetDisabled: boolean;
+  stitchDisabled: boolean;
+  maxVideoPostDurationSec: number | null;
+}
+
+interface Props {
+  accountId: string;
+  username: string; // fallback nickname if API call fails
+  settings: TikTokSettings;
+  onChange: (next: TikTokSettings) => void;
+  /** Optional duration of the chosen video, for client-side validation */
+  videoDurationSec?: number | null;
+}
+
+export function TikTokPostSettings({
+  accountId,
+  username,
+  settings,
+  onChange,
+  videoDurationSec,
+}: Props) {
+  const [info, setInfo] = useState<CreatorInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [showDisclosure, setShowDisclosure] = useState(
+    settings.isBrandOrganic || settings.isBrandedContent,
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    fetch(`/api/accounts/${accountId}/tiktok-creator-info`)
+      .then(async (r) => {
+        if (!r.ok) {
+          const body = await r.json().catch(() => ({}));
+          throw new Error(body.error ?? `HTTP ${r.status}`);
+        }
+        return r.json();
+      })
+      .then((data: CreatorInfo) => {
+        if (cancelled) return;
+        setInfo(data);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "Failed to fetch creator info");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId]);
+
+  // ── Compliance label logic ───────────────────────────────────────────
+  // Per Point 3:
+  //   Brand only        → "Your photo/video will be labeled as 'Promotional content'"
+  //   Branded only/both → "'Paid partnership'"
+  // Per Point 4: declaration text changes with state
+  let labelNotice: string | null = null;
+  if (settings.isBrandedContent) {
+    labelNotice = "Your video will be labeled as 'Paid partnership'.";
+  } else if (settings.isBrandOrganic) {
+    labelNotice = "Your video will be labeled as 'Promotional content'.";
+  }
+
+  let declaration: string;
+  if (settings.isBrandedContent) {
+    declaration =
+      "By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation.";
+  } else {
+    declaration = "By posting, you agree to TikTok's Music Usage Confirmation.";
+  }
+
+  // Branded content cannot be SELF_ONLY (Point 3)
+  const brandedBlocksPrivate = settings.isBrandedContent;
+
+  // Duration check (Point 1)
+  const tooLong =
+    videoDurationSec !== undefined &&
+    videoDurationSec !== null &&
+    info?.maxVideoPostDurationSec !== null &&
+    info?.maxVideoPostDurationSec !== undefined &&
+    videoDurationSec > info.maxVideoPostDurationSec;
+
+  if (loading) {
+    return (
+      <div className="border border-themed rounded-xl p-3 flex items-center gap-2 text-sm text-themed-dim">
+        <Loader2 className="w-4 h-4 animate-spin" />
+        Loading TikTok account settings for @{username}…
+      </div>
+    );
+  }
+
+  if (error || !info) {
+    return (
+      <div className="border border-red-500/40 bg-red-500/5 rounded-xl p-3 text-sm">
+        <div className="flex items-center gap-2 text-red-400 font-medium mb-1">
+          <AlertCircle className="w-4 h-4" />
+          TikTok settings unavailable for @{username}
+        </div>
+        <p className="text-themed-dim text-xs">
+          {error ?? "Unknown error"}. Reconnect this TikTok account to continue.
+        </p>
+      </div>
+    );
+  }
+
+  const update = (patch: Partial<TikTokSettings>): void =>
+    onChange({ ...settings, ...patch });
+
+  return (
+    <div
+      className="border border-themed rounded-xl p-4 space-y-4"
+      data-testid={`tiktok-settings-${accountId}`}
+    >
+      {/* Creator identification (Point 1) */}
+      <div className="flex items-center gap-3 pb-2 border-b border-themed">
+        {info.creatorAvatarUrl && (
+          <img
+            src={info.creatorAvatarUrl}
+            alt={info.creatorNickname ?? username}
+            className="w-9 h-9 rounded-full object-cover"
+          />
+        )}
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-medium text-themed truncate">
+            Posting to{" "}
+            <span className="font-semibold">
+              {info.creatorNickname ?? username}
+            </span>
+          </div>
+          {info.creatorUsername && (
+            <div className="text-xs text-themed-dim truncate">
+              @{info.creatorUsername}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Duration check (Point 1) */}
+      {tooLong && (
+        <div className="flex items-start gap-2 text-xs text-red-400 bg-red-500/5 border border-red-500/40 rounded-lg p-2">
+          <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+          <div>
+            Video is {videoDurationSec}s — TikTok allows up to{" "}
+            {info.maxVideoPostDurationSec}s for this account. Trim or replace
+            before posting.
+          </div>
+        </div>
+      )}
+
+      {/* Privacy (Point 2b) — no default value, user must select */}
+      <div>
+        <label className="block text-sm font-medium text-themed mb-1">
+          Who can view this video <span className="text-red-400">*</span>
+        </label>
+        <select
+          value={settings.privacyLevel}
+          onChange={(e) =>
+            update({
+              privacyLevel: e.target.value as TikTokPrivacyLevel | "",
+            })
+          }
+          className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+          required
+          data-testid={`tiktok-privacy-${accountId}`}
+        >
+          <option value="" disabled>
+            Select who can view…
+          </option>
+          {info.privacyLevelOptions.map((opt) => {
+            const level = opt as TikTokPrivacyLevel;
+            const disabled = brandedBlocksPrivate && level === "SELF_ONLY";
+            return (
+              <option key={opt} value={opt} disabled={disabled}>
+                {PRIVACY_LABEL[level] ?? opt}
+                {disabled ? " — unavailable for branded content" : ""}
+              </option>
+            );
+          })}
+        </select>
+        {brandedBlocksPrivate && (
+          <p className="text-xs text-themed-dim mt-1">
+            Branded content visibility cannot be set to private.
+          </p>
+        )}
+      </div>
+
+      {/* Interaction settings (Point 2c) — default OFF, grey-out per creator's settings */}
+      <div>
+        <div className="text-sm font-medium text-themed mb-2">
+          Allow others to:
+        </div>
+        <div className="space-y-2">
+          <InteractionToggle
+            label="Comment"
+            checked={settings.allowComment && !info.commentDisabled}
+            disabled={info.commentDisabled}
+            disabledReason="The creator has disabled comments on their account"
+            onChange={(checked) => update({ allowComment: checked })}
+            testId={`tiktok-comment-${accountId}`}
+          />
+          <InteractionToggle
+            label="Duet"
+            checked={settings.allowDuet && !info.duetDisabled}
+            disabled={info.duetDisabled}
+            disabledReason="The creator has disabled Duet on their account"
+            onChange={(checked) => update({ allowDuet: checked })}
+            testId={`tiktok-duet-${accountId}`}
+          />
+          <InteractionToggle
+            label="Stitch"
+            checked={settings.allowStitch && !info.stitchDisabled}
+            disabled={info.stitchDisabled}
+            disabledReason="The creator has disabled Stitch on their account"
+            onChange={(checked) => update({ allowStitch: checked })}
+            testId={`tiktok-stitch-${accountId}`}
+          />
+        </div>
+      </div>
+
+      {/* Commercial Content Disclosure (Point 3) — default OFF */}
+      <div>
+        <label className="flex items-start gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={showDisclosure}
+            onChange={(e) => {
+              const next = e.target.checked;
+              setShowDisclosure(next);
+              if (!next) {
+                update({ isBrandOrganic: false, isBrandedContent: false });
+              }
+            }}
+            className="mt-0.5"
+            data-testid={`tiktok-disclose-toggle-${accountId}`}
+          />
+          <div className="flex-1">
+            <div className="text-sm font-medium text-themed">
+              Disclose video content
+            </div>
+            <p className="text-xs text-themed-dim">
+              Turn on to disclose that this video promotes goods or services in
+              exchange for something of value, or that it promotes your own
+              business.
+            </p>
+          </div>
+        </label>
+
+        {showDisclosure && (
+          <div className="mt-2 ml-6 space-y-2 border-l-2 border-themed pl-3">
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.isBrandOrganic}
+                onChange={(e) =>
+                  update({ isBrandOrganic: e.target.checked })
+                }
+                className="mt-0.5"
+                data-testid={`tiktok-brand-organic-${accountId}`}
+              />
+              <div className="flex-1">
+                <div className="text-sm text-themed">Your brand</div>
+                <p className="text-xs text-themed-dim">
+                  You are promoting yourself or your own business. The video
+                  will be labeled as "Promotional content".
+                </p>
+              </div>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.isBrandedContent}
+                onChange={(e) =>
+                  update({ isBrandedContent: e.target.checked })
+                }
+                className="mt-0.5"
+                data-testid={`tiktok-branded-${accountId}`}
+              />
+              <div className="flex-1">
+                <div className="text-sm text-themed">Branded content</div>
+                <p className="text-xs text-themed-dim">
+                  You are promoting another brand or third party in exchange
+                  for something of value. The video will be labeled as "Paid
+                  partnership".
+                </p>
+              </div>
+            </label>
+            {labelNotice && (
+              <div className="text-xs text-blue-400 bg-blue-500/5 border border-blue-500/40 rounded-lg p-2">
+                {labelNotice}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Music Usage / Compliance Declaration (Point 4) */}
+      <p className="text-xs text-themed-dim border-t border-themed pt-3">
+        {declaration}
+      </p>
+    </div>
+  );
+}
+
+function InteractionToggle({
+  label,
+  checked,
+  disabled,
+  disabledReason,
+  onChange,
+  testId,
+}: {
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  disabledReason: string;
+  onChange: (checked: boolean) => void;
+  testId: string;
+}) {
+  return (
+    <label
+      className={`flex items-center justify-between gap-2 ${
+        disabled ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
+      }`}
+      title={disabled ? disabledReason : undefined}
+    >
+      <span className="text-sm text-themed">{label}</span>
+      <span className="relative inline-flex items-center">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={(e) => {
+            if (!disabled) onChange(e.target.checked);
+          }}
+          className="sr-only peer"
+          data-testid={testId}
+        />
+        <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
+      </span>
+    </label>
+  );
+}
+
+/**
+ * Returns true if every TikTok account's settings are complete and submittable.
+ * Used by the parent planner to enable/disable the schedule button.
+ */
+export function isTikTokSettingsValid(
+  s: TikTokSettings,
+): s is TikTokSettings & { privacyLevel: TikTokPrivacyLevel } {
+  if (!s.privacyLevel) return false;
+  if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") return false;
+  return true;
+}

@@ -1,0 +1,148 @@
+/**
+ * GET /api/accounts/[id]/tiktok-creator-info
+ *
+ * Calls TikTok's /v2/post/publish/creator_info/query/ endpoint to fetch
+ * the creator's allowed privacy options, interaction settings, and max
+ * video duration. The PlannerSlideout uses this to:
+ *   - Populate the privacy dropdown (no default — user must select)
+ *   - Grey out comment/duet/stitch toggles the creator has disabled
+ *   - Validate uploaded video duration before submit
+ *
+ * Required by TikTok's content sharing guidelines (Point 1 of "Required
+ * UX Implementation in your app").
+ *
+ * Docs: https://developers.tiktok.com/doc/content-posting-api-reference-query-creator-info
+ */
+import { NextRequest, NextResponse } from "next/server";
+import axios, { isAxiosError } from "axios";
+import { prisma } from "@/lib/prisma";
+import { decrypt } from "@/lib/encrypt";
+import { requireSession } from "@/lib/session";
+import { refreshAccountToken } from "@/lib/token-refresh";
+
+const TIKTOK_CREATOR_INFO_URL =
+  "https://open.tiktokapis.com/v2/post/publish/creator_info/query/";
+
+interface CreatorInfoResponse {
+  data?: {
+    creator_avatar_url?: string;
+    creator_username?: string;
+    creator_nickname?: string;
+    privacy_level_options?: string[];
+    comment_disabled?: boolean;
+    duet_disabled?: boolean;
+    stitch_disabled?: boolean;
+    max_video_post_duration_sec?: number;
+  };
+  error?: { code: string; message: string; log_id: string };
+}
+
+interface Params {
+  params: Promise<{ id: string }>;
+}
+
+export async function GET(
+  _req: NextRequest,
+  { params }: Params,
+): Promise<NextResponse> {
+  const { userId, error } = await requireSession();
+  if (error) return error;
+
+  const { id } = await params;
+
+  const account = await prisma.connectedAccount.findFirst({
+    where: { id, userId: userId!, platform: "TIKTOK" },
+  });
+  if (!account) {
+    return NextResponse.json(
+      { error: "TikTok account not found" },
+      { status: 404 },
+    );
+  }
+  if (!account.accessToken) {
+    return NextResponse.json(
+      { error: "Account is not authenticated — please reconnect" },
+      { status: 400 },
+    );
+  }
+
+  // Auto-refresh expired tokens (TikTok access tokens last 24 hours)
+  if (account.tokenExpiresAt && new Date(account.tokenExpiresAt) < new Date()) {
+    try {
+      await refreshAccountToken(account);
+    } catch {
+      return NextResponse.json(
+        { error: "Token refresh failed — please reconnect this account" },
+        { status: 401 },
+      );
+    }
+  }
+
+  const fresh = await prisma.connectedAccount.findUnique({
+    where: { id },
+    select: { accessToken: true },
+  });
+  const decryptedToken = decrypt(fresh!.accessToken);
+
+  try {
+    const res = await axios.post<CreatorInfoResponse>(
+      TIKTOK_CREATOR_INFO_URL,
+      {},
+      {
+        headers: {
+          Authorization: `Bearer ${decryptedToken}`,
+          "Content-Type": "application/json; charset=UTF-8",
+        },
+        timeout: 10_000,
+      },
+    );
+
+    if (res.data.error?.code && res.data.error.code !== "ok") {
+      return NextResponse.json(
+        {
+          error: `TikTok API error: ${res.data.error.message}`,
+          tiktokErrorCode: res.data.error.code,
+        },
+        { status: 502 },
+      );
+    }
+
+    const data = res.data.data;
+    if (!data) {
+      return NextResponse.json(
+        { error: "TikTok returned no creator info data" },
+        { status: 502 },
+      );
+    }
+
+    return NextResponse.json({
+      creatorAvatarUrl: data.creator_avatar_url ?? null,
+      creatorUsername: data.creator_username ?? null,
+      creatorNickname: data.creator_nickname ?? null,
+      privacyLevelOptions: data.privacy_level_options ?? [],
+      commentDisabled: data.comment_disabled === true,
+      duetDisabled: data.duet_disabled === true,
+      stitchDisabled: data.stitch_disabled === true,
+      maxVideoPostDurationSec: data.max_video_post_duration_sec ?? null,
+    });
+  } catch (err: unknown) {
+    if (isAxiosError(err)) {
+      const detail =
+        (err.response?.data as { error?: { message?: string } } | undefined)
+          ?.error?.message ?? err.message;
+      console.error(
+        `[tiktok-creator-info] Failed for account ${id}: HTTP ${err.response?.status} ${detail}`,
+      );
+      return NextResponse.json(
+        { error: `TikTok API failed: ${detail}` },
+        { status: 502 },
+      );
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error(`[tiktok-creator-info] Failed for account ${id}:`, msg);
+    return NextResponse.json(
+      { error: "Failed to fetch creator info" },
+      { status: 500 },
+    );
+  }
+}

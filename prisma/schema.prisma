@@ -323,6 +323,19 @@ model PostTarget {
   publishedAt        DateTime?
   viewCount          Int?       // platform-specific view count (manually updated or fetched)
 
+  // ─── TikTok Content Posting API compliance fields ──────────────────────
+  // Required by TikTok's UX guidelines: user must explicitly set these
+  // per-post (no app defaults). All optional in DB but validated at
+  // creation for TIKTOK targets.
+  // Privacy: PUBLIC_TO_EVERYONE | MUTUAL_FOLLOW_FRIENDS | FOLLOWER_OF_CREATOR | SELF_ONLY
+  tiktokPrivacyLevel     String?
+  tiktokAllowComment     Boolean @default(false) // user-set; defaults OFF per guidelines
+  tiktokAllowDuet        Boolean @default(false)
+  tiktokAllowStitch      Boolean @default(false)
+  // Commercial Content Disclosure (Point 3 of TikTok content sharing guidelines)
+  tiktokIsBrandOrganic   Boolean @default(false) // "Your brand"  → "Promotional content" label
+  tiktokIsBrandedContent Boolean @default(false) // "Branded content" → "Paid partnership" label
+
   scheduledPost    ScheduledPost    @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
   connectedAccount ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
 

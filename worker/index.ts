@@ -14,7 +14,7 @@ import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/storage";
 import { publishToInstagram } from "@/lib/posting/instagram";
 import { ensureInstagramCompatible } from "@/lib/posting/transcode-for-instagram";
-import { publishToTikTok } from "@/lib/posting/tiktok";
+import { publishToTikTok, type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
 import { publishToYouTube } from "@/lib/posting/youtube";
 import { decrypt, encrypt } from "@/lib/encrypt";
 import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
@@ -356,10 +356,26 @@ const worker = new Worker<PublishJobData>(
           );
           platformPostId = result.platformPostId;
         } else {
+          // TikTok requires per-post user-selected privacy + interaction
+          // settings (no app defaults — TikTok content sharing guidelines
+          // Points 2-3). These are stored on PostTarget at creation time.
+          if (!target.tiktokPrivacyLevel) {
+            throw new Error(
+              "TikTok target missing required privacy_level — post was created before the compliant flow shipped, please reschedule.",
+            );
+          }
           const result = await publishToTikTok(
             decryptedToken,
             videoUrl,
-            finalCaption
+            finalCaption,
+            {
+              privacyLevel: target.tiktokPrivacyLevel as TikTokPrivacyLevel,
+              allowComment: target.tiktokAllowComment,
+              allowDuet: target.tiktokAllowDuet,
+              allowStitch: target.tiktokAllowStitch,
+              isBrandOrganic: target.tiktokIsBrandOrganic,
+              isBrandedContent: target.tiktokIsBrandedContent,
+            },
           );
           platformPostId = result.platformPostId;
         }

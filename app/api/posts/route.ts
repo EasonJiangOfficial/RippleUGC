@@ -35,6 +35,28 @@ const createSchema = z.object({
   // post even when the connected account has autoWarmup=true. Defaults
   // to true so existing behavior is preserved.
   runWarmup: z.boolean().default(true),
+  // Per-account TikTok settings keyed by connectedAccountId. Required for
+  // every TIKTOK accountId in `accountIds` — validated below. No default
+  // values per TikTok's content sharing guidelines; the user must select
+  // them explicitly in the UI.
+  tiktokSettings: z
+    .record(
+      z.string(),
+      z.object({
+        privacyLevel: z.enum([
+          "PUBLIC_TO_EVERYONE",
+          "MUTUAL_FOLLOW_FRIENDS",
+          "FOLLOWER_OF_CREATOR",
+          "SELF_ONLY",
+        ]),
+        allowComment: z.boolean(),
+        allowDuet: z.boolean(),
+        allowStitch: z.boolean(),
+        isBrandOrganic: z.boolean(),
+        isBrandedContent: z.boolean(),
+      }),
+    )
+    .optional(),
 });
 
 // ─── POST ─────────────────────────────────────────────────────────────────────
@@ -171,6 +193,32 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // TikTok compliance: every TIKTOK target must have user-selected
+  // privacy/interaction/disclosure settings. The UI fetches creator_info,
+  // requires the user to select privacy + opt-in to comment/duet/stitch
+  // individually, then sends the per-account settings here.
+  const tiktokAccounts = accounts.filter((a) => a.platform === "TIKTOK");
+  const tiktokSettingsMap = parsed.data.tiktokSettings ?? {};
+  for (const a of tiktokAccounts) {
+    const s = tiktokSettingsMap[a.id];
+    if (!s) {
+      return NextResponse.json(
+        {
+          error: `TikTok account @${a.username} requires privacy + interaction settings — please review the TikTok section in the planner.`,
+        },
+        { status: 400 },
+      );
+    }
+    if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
+      return NextResponse.json(
+        {
+          error: `TikTok @${a.username}: branded content cannot use the private (Only Me) privacy level. Choose a public privacy level or turn off branded content.`,
+        },
+        { status: 400 },
+      );
+    }
+  }
+
   // Brand campaigns with requireApproval always start as PENDING_APPROVAL
   const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
@@ -187,10 +235,24 @@ export async function POST(req: NextRequest) {
       ...(firstComment ? { firstComment } : {}),
       ...(campaignId ? { campaignId } : {}),
       targets: {
-        create: accounts.map((a) => ({
-          connectedAccountId: a.id,
-          status: initialStatus,
-        })),
+        create: accounts.map((a) => {
+          const tiktok =
+            a.platform === "TIKTOK" ? tiktokSettingsMap[a.id] : null;
+          return {
+            connectedAccountId: a.id,
+            status: initialStatus,
+            ...(tiktok
+              ? {
+                  tiktokPrivacyLevel: tiktok.privacyLevel,
+                  tiktokAllowComment: tiktok.allowComment,
+                  tiktokAllowDuet: tiktok.allowDuet,
+                  tiktokAllowStitch: tiktok.allowStitch,
+                  tiktokIsBrandOrganic: tiktok.isBrandOrganic,
+                  tiktokIsBrandedContent: tiktok.isBrandedContent,
+                }
+              : {}),
+          };
+        }),
       },
     },
     include: {

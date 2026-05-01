@@ -1,11 +1,16 @@
 /**
  * TikTok video publishing service using the Content Posting API v2.
  *
- * Flow (PULL_FROM_URL method — simplest for server-side):
- *  1. POST /v2/post/publish/video/init/ with VIDEO_URL source
- *  2. Poll /v2/post/publish/status/fetch/ until status is PUBLISH_COMPLETE
+ * Per TikTok's Content Sharing Guidelines, the user must explicitly select
+ * privacy + interaction settings in the UI before publishing — none of the
+ * fields below have safe defaults at this layer. The caller (worker) is
+ * responsible for passing the user's choices verbatim.
  *
- * Docs: https://developers.tiktok.com/doc/content-posting-api-post-video
+ * Flow (PULL_FROM_URL — server-side, no upload session needed):
+ *  1. POST /v2/post/publish/video/init/
+ *  2. Poll /v2/post/publish/status/fetch/ until PUBLISH_COMPLETE or FAILED
+ *
+ * Docs: https://developers.tiktok.com/doc/content-posting-api-reference-direct-post
  */
 import axios from "axios";
 
@@ -13,25 +18,62 @@ const TIKTOK_API = "https://open.tiktokapis.com/v2";
 const POLL_INTERVAL_MS = 5_000;
 const POLL_MAX_ATTEMPTS = 72; // 6 minutes max
 
+export type TikTokPrivacyLevel =
+  | "PUBLIC_TO_EVERYONE"
+  | "MUTUAL_FOLLOW_FRIENDS"
+  | "FOLLOWER_OF_CREATOR"
+  | "SELF_ONLY";
+
+export interface TikTokPublishOptions {
+  /** User-chosen privacy level. Must match one of the privacyLevelOptions
+   *  returned by the creator_info query for this account. Required — no
+   *  app default per TikTok guidelines. */
+  privacyLevel: TikTokPrivacyLevel;
+  /** True if the user manually toggled "Allow Comment" on. Off by default
+   *  per guidelines. */
+  allowComment: boolean;
+  /** True if "Allow Duet" is toggled on. */
+  allowDuet: boolean;
+  /** True if "Allow Stitch" is toggled on. */
+  allowStitch: boolean;
+  /** Commercial Content Disclosure → "Your brand" (organic promotion) */
+  isBrandOrganic: boolean;
+  /** Commercial Content Disclosure → "Branded content" (paid partnership) */
+  isBrandedContent: boolean;
+}
+
 interface PublishResult {
   platformPostId: string;
 }
 
 export async function publishToTikTok(
   accessToken: string,
-  videoUrl: string, // publicly accessible S3 presigned URL
-  description: string
+  videoUrl: string,
+  description: string,
+  options: TikTokPublishOptions,
 ): Promise<PublishResult> {
-  // 1. Initiate publish
+  // Compliance check: branded content can't be private. Mirrors the UI
+  // disabled-state and stops bad payloads server-side too.
+  if (options.isBrandedContent && options.privacyLevel === "SELF_ONLY") {
+    throw new Error(
+      "TikTok rejects branded content with private (SELF_ONLY) visibility — choose a public privacy level or turn off branded content.",
+    );
+  }
+
+  // 1. Initiate publish — pass user's exact selections
   const initRes = await axios.post(
     `${TIKTOK_API}/post/publish/video/init/`,
     {
       post_info: {
-        title: description.slice(0, 2200), // TikTok title limit
-        privacy_level: "PUBLIC_TO_EVERYONE",
-        disable_duet: false,
-        disable_comment: false,
-        disable_stitch: false,
+        title: description.slice(0, 2200),
+        privacy_level: options.privacyLevel,
+        // TikTok's API uses negative naming (`disable_*`) — invert from our
+        // positive UI naming (`allow*`).
+        disable_comment: !options.allowComment,
+        disable_duet: !options.allowDuet,
+        disable_stitch: !options.allowStitch,
+        brand_content_toggle: options.isBrandedContent,
+        brand_organic_toggle: options.isBrandOrganic,
       },
       source_info: {
         source: "PULL_FROM_URL",
@@ -43,25 +85,23 @@ export async function publishToTikTok(
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json; charset=UTF-8",
       },
-    }
+    },
   );
 
   const publishId: string = initRes.data.data?.publish_id;
   if (!publishId) {
     throw new Error(
-      `TikTok init failed: ${JSON.stringify(initRes.data)}`
+      `TikTok init failed: ${JSON.stringify(initRes.data)}`,
     );
   }
 
-  // 2. Poll for publish status
   const postId = await pollPublishStatus(publishId, accessToken);
-
   return { platformPostId: postId };
 }
 
 async function pollPublishStatus(
   publishId: string,
-  accessToken: string
+  accessToken: string,
 ): Promise<string> {
   for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
     await sleep(POLL_INTERVAL_MS);
@@ -74,7 +114,7 @@ async function pollPublishStatus(
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json; charset=UTF-8",
         },
-      }
+      },
     );
 
     const data = res.data.data;
@@ -86,10 +126,9 @@ async function pollPublishStatus(
 
     if (status === "FAILED") {
       throw new Error(
-        `TikTok publish ${publishId} failed: ${data.fail_reason ?? "unknown"}`
+        `TikTok publish ${publishId} failed: ${data.fail_reason ?? "unknown"}`,
       );
     }
-    // PROCESSING_DOWNLOAD, PROCESSING_UPLOAD, SENDING_TO_USER_INBOX — keep polling
   }
 
   throw new Error(`TikTok publish ${publishId} did not complete within timeout`);
