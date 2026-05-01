@@ -52,6 +52,7 @@ const createSchema = z.object({
         allowComment: z.boolean(),
         allowDuet: z.boolean(),
         allowStitch: z.boolean(),
+        disclosureEnabled: z.boolean(),
         isBrandOrganic: z.boolean(),
         isBrandedContent: z.boolean(),
       }),
@@ -213,6 +214,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: `TikTok @${a.username}: branded content cannot use the private (Only Me) privacy level. Choose a public privacy level or turn off branded content.`,
+        },
+        { status: 400 },
+      );
+    }
+    // Point 3: if disclosure toggle is on, at least one sub-checkbox is
+    // required. Mirrors the UI's disabled-publish-button rule on the server
+    // so a crafted request can't bypass.
+    if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
+      return NextResponse.json(
+        {
+          error: `TikTok @${a.username}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
         },
         { status: 400 },
       );

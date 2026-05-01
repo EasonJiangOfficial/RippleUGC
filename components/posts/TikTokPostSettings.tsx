@@ -38,6 +38,10 @@ export interface TikTokSettings {
   allowComment: boolean;
   allowDuet: boolean;
   allowStitch: boolean;
+  /** True when the "Disclose video content" master toggle is on. If true, at
+   *  least one of isBrandOrganic / isBrandedContent must also be true to
+   *  satisfy TikTok's Point-3 rule. */
+  disclosureEnabled: boolean;
   isBrandOrganic: boolean;
   isBrandedContent: boolean;
 }
@@ -47,6 +51,7 @@ export const DEFAULT_TIKTOK_SETTINGS: TikTokSettings = {
   allowComment: false, // Default OFF per guidelines (Point 2)
   allowDuet: false,
   allowStitch: false,
+  disclosureEnabled: false, // Default OFF per Point 3
   isBrandOrganic: false,
   isBrandedContent: false,
 };
@@ -81,9 +86,6 @@ export function TikTokPostSettings({
   const [info, setInfo] = useState<CreatorInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [showDisclosure, setShowDisclosure] = useState(
-    settings.isBrandOrganic || settings.isBrandedContent,
-  );
 
   useEffect(() => {
     let cancelled = false;
@@ -125,16 +127,15 @@ export function TikTokPostSettings({
     labelNotice = "Your video will be labeled as 'Promotional content'.";
   }
 
-  let declaration: string;
-  if (settings.isBrandedContent) {
-    declaration =
-      "By posting, you agree to TikTok's Branded Content Policy and Music Usage Confirmation.";
-  } else {
-    declaration = "By posting, you agree to TikTok's Music Usage Confirmation.";
-  }
-
   // Branded content cannot be SELF_ONLY (Point 3)
   const brandedBlocksPrivate = settings.isBrandedContent;
+
+  // Per Point 3: if disclosure toggle is on but no sub-checkbox is checked,
+  // the publish button must be disabled with a tooltip.
+  const disclosureNeedsSelection =
+    settings.disclosureEnabled &&
+    !settings.isBrandOrganic &&
+    !settings.isBrandedContent;
 
   // Duration check (Point 1)
   const tooLong =
@@ -286,12 +287,18 @@ export function TikTokPostSettings({
         <label className="flex items-start gap-2 cursor-pointer">
           <input
             type="checkbox"
-            checked={showDisclosure}
+            checked={settings.disclosureEnabled}
             onChange={(e) => {
               const next = e.target.checked;
-              setShowDisclosure(next);
-              if (!next) {
-                update({ isBrandOrganic: false, isBrandedContent: false });
+              if (next) {
+                update({ disclosureEnabled: true });
+              } else {
+                // Toggling disclosure off resets both sub-checkboxes
+                update({
+                  disclosureEnabled: false,
+                  isBrandOrganic: false,
+                  isBrandedContent: false,
+                });
               }
             }}
             className="mt-0.5"
@@ -309,7 +316,7 @@ export function TikTokPostSettings({
           </div>
         </label>
 
-        {showDisclosure && (
+        {settings.disclosureEnabled && (
           <div className="mt-2 ml-6 space-y-2 border-l-2 border-themed pl-3">
             <label className="flex items-start gap-2 cursor-pointer">
               <input
@@ -353,14 +360,43 @@ export function TikTokPostSettings({
                 {labelNotice}
               </div>
             )}
+            {disclosureNeedsSelection && (
+              <div className="text-xs text-amber-400 bg-amber-500/5 border border-amber-500/40 rounded-lg p-2">
+                You need to indicate if your content promotes yourself, a
+                third party, or both.
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* Music Usage / Compliance Declaration (Point 4) */}
-      <p className="text-xs text-themed-dim border-t border-themed pt-3">
-        {declaration}
-      </p>
+      {/* Music Usage / Compliance Declaration (Point 4)
+          Required policy names link to TikTok's official pages. */}
+      <div className="text-xs text-themed-dim border-t border-themed pt-3 leading-relaxed">
+        By posting, you agree to TikTok's{" "}
+        {settings.isBrandedContent && (
+          <>
+            <a
+              href="https://www.tiktok.com/legal/page/global/bc-policy/en"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-blue-400 hover:underline"
+            >
+              Branded Content Policy
+            </a>
+            {" and "}
+          </>
+        )}
+        <a
+          href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-blue-400 hover:underline"
+        >
+          Music Usage Confirmation
+        </a>
+        .
+      </div>
     </div>
   );
 }
@@ -406,13 +442,21 @@ function InteractionToggle({
 }
 
 /**
- * Returns true if every TikTok account's settings are complete and submittable.
- * Used by the parent planner to enable/disable the schedule button.
+ * Returns true if every TikTok account's settings are complete and
+ * submittable. Used by the parent planner to enable/disable the schedule
+ * button. Mirrors all the TikTok content-sharing-guideline rules:
+ *   - Privacy level must be selected (Point 2b)
+ *   - Branded content cannot be SELF_ONLY (Point 4)
+ *   - If disclosure toggle is on, at least one sub-checkbox must be
+ *     selected (Point 3)
  */
 export function isTikTokSettingsValid(
   s: TikTokSettings,
 ): s is TikTokSettings & { privacyLevel: TikTokPrivacyLevel } {
   if (!s.privacyLevel) return false;
   if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") return false;
+  if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
+    return false;
+  }
   return true;
 }

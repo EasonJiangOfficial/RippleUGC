@@ -898,14 +898,24 @@ export function PlannerSlideout({
       setUploadProgress(100);
       submittedRef.current = true;
       clearDraft();
-      const SCHEDULE_MESSAGES = [
-        "Locked in. Your post is ready to go live.",
-        "Scheduled! One less thing to worry about.",
-        "All set \u2014 RippleUGC will handle the rest.",
-        "Done! Your content is queued up.",
-        "Posted to the calendar. You\u2019re on a roll.",
-      ];
-      toast.success(SCHEDULE_MESSAGES[Math.floor(Math.random() * SCHEDULE_MESSAGES.length)]);
+      // TikTok content sharing guidelines (Point 5): notify users that the
+      // content may take a few minutes to process and become visible. For
+      // mixed posts including TikTok, surface this immediately on submit.
+      const hasTikTok = tiktokAccountIds.length > 0;
+      if (hasTikTok) {
+        toast.success(
+          "Scheduled! Once published, it may take a few minutes for the content to process and be visible on your TikTok profile.",
+        );
+      } else {
+        const SCHEDULE_MESSAGES = [
+          "Locked in. Your post is ready to go live.",
+          "Scheduled! One less thing to worry about.",
+          "All set \u2014 RippleUGC will handle the rest.",
+          "Done! Your content is queued up.",
+          "Posted to the calendar. You\u2019re on a roll.",
+        ];
+        toast.success(SCHEDULE_MESSAGES[Math.floor(Math.random() * SCHEDULE_MESSAGES.length)]);
+      }
       onPostCreated();
     } catch (err: unknown) {
       const message =
@@ -2006,7 +2016,19 @@ export function PlannerSlideout({
             // Only block on missing messaging for personal campaigns.
             // Brand campaigns with requireApproval fall back to on-site when
             // the brand hasn't connected Discord/Slack.
-            (effectiveFeedbackEnabled && isPro && !hasMessagingConnected && !isBrandCampaign)
+            (effectiveFeedbackEnabled && isPro && !hasMessagingConnected && !isBrandCampaign) ||
+            // TikTok compliance — every selected TikTok account must have
+            // valid settings (privacy picked + branded content rules).
+            // The error toast in handleSubmit explains which is missing,
+            // but disabling the button matches TikTok's guideline that
+            // publish must be disabled when the disclosure toggle is on
+            // without a sub-checkbox selected.
+            Array.from(selectedAccounts).some((id) => {
+              const acc = validAccounts.find((a) => a.id === id);
+              if (acc?.platform !== "TIKTOK") return false;
+              const s = tiktokSettingsByAccount[id];
+              return !s || !isTikTokSettingsValid(s);
+            })
           }
         >
           {effectiveFeedbackEnabled && isPro ? "Submit for Approval" : "Schedule Post"}
