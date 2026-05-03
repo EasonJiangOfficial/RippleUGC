@@ -83,14 +83,15 @@ export async function GET(req: NextRequest) {
 
     const { access_token, refresh_token, expires_in, open_id } = tokenRes.data;
 
-    // Fetch only the fields available under user.info.basic — the
-    // production-approved scope. Adding fields requiring user.info.profile
-    // (username, bio_description) or user.info.stats (follower_count,
-    // following_count, likes_count, video_count) caused the entire request
-    // to fail when those scopes weren't granted to the token.
+    // Fetch profile fields. With user.info.profile + user.info.stats scopes
+    // we get the actual @handle, display name, avatar, bio, and stats.
+    // Older accounts that authorized before these scopes were added will
+    // still get display_name/avatar from user.info.basic — username falls
+    // back to a slugified display name.
     const userRes = await axios.get(TIKTOK_USER_URL, {
       params: {
-        fields: "open_id,union_id,display_name,avatar_url,avatar_large_url",
+        fields:
+          "open_id,union_id,display_name,username,avatar_url,avatar_large_url,bio_description,follower_count,following_count,likes_count,video_count",
       },
       headers: { Authorization: `Bearer ${access_token}` },
     });
