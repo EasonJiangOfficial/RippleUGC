@@ -452,81 +452,110 @@ export default function AccountsPage() {
                 </div>
 
                 <div className="flex-1">
-                  {account.platform.toUpperCase() === "INSTAGRAM" ? (
-                    <>
-                      <div className="flex items-center gap-3 mb-3">
-                        {account.profilePictureUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={account.profilePictureUrl}
-                            alt={account.displayName ?? account.username}
-                            className="w-12 h-12 rounded-full object-cover border border-themed"
-                          />
-                        ) : (
-                          <div className="w-12 h-12 rounded-full surface-secondary border border-themed flex items-center justify-center">
-                            <Instagram className="w-6 h-6 text-themed-dim" />
+                  {(() => {
+                    const platform = account.platform.toUpperCase();
+                    // Show the rich profile layout (avatar + display name +
+                    // @handle + stat grid) for any platform that returns
+                    // profile info — currently Instagram and TikTok. YouTube
+                    // gets the simple fallback for now.
+                    const hasRichProfile =
+                      platform === "INSTAGRAM" || platform === "TIKTOK";
+                    const hasAnyStat =
+                      account.followersCount !== null ||
+                      account.followsCount !== null ||
+                      account.mediaCount !== null;
+                    const platformLabel =
+                      platform.charAt(0) + platform.slice(1).toLowerCase();
+                    const fallbackIcon =
+                      platform === "INSTAGRAM" ? (
+                        <Instagram className="w-6 h-6 text-themed-dim" />
+                      ) : platform === "TIKTOK" ? (
+                        <svg
+                          className="w-6 h-6 fill-current text-themed-dim"
+                          viewBox="0 0 448 512"
+                          xmlns="http://www.w3.org/2000/svg"
+                        >
+                          <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
+                        </svg>
+                      ) : (
+                        <YouTubeIcon className="w-6 h-6 text-themed-dim" />
+                      );
+                    if (!hasRichProfile) {
+                      return (
+                        <>
+                          <h3 className="text-xl font-bold text-themed">
+                            @{account.username || account.platformUserId}
+                          </h3>
+                          <p className="text-sm text-themed-muted mt-1">
+                            {platformLabel}
+                          </p>
+                        </>
+                      );
+                    }
+                    return (
+                      <>
+                        <div className="flex items-center gap-3 mb-3">
+                          {account.profilePictureUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={account.profilePictureUrl}
+                              alt={account.displayName ?? account.username}
+                              className="w-12 h-12 rounded-full object-cover border border-themed"
+                            />
+                          ) : (
+                            <div className="w-12 h-12 rounded-full surface-secondary border border-themed flex items-center justify-center">
+                              {fallbackIcon}
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            {account.displayName && (
+                              <h3 className="text-base font-semibold text-themed truncate">
+                                {account.displayName}
+                              </h3>
+                            )}
+                            <p className="text-sm text-themed-muted truncate">
+                              @{account.username || account.platformUserId}
+                            </p>
+                          </div>
+                        </div>
+
+                        {hasAnyStat && (
+                          <div className="grid grid-cols-3 gap-2 mb-3 text-center">
+                            <div className="p-2 rounded-lg surface-secondary border border-themed">
+                              <div className="text-sm font-bold text-themed">
+                                {formatCompactNumber(account.followersCount ?? 0)}
+                              </div>
+                              <div className="text-[10px] text-themed-dim uppercase tracking-wider">
+                                Followers
+                              </div>
+                            </div>
+                            <div className="p-2 rounded-lg surface-secondary border border-themed">
+                              <div className="text-sm font-bold text-themed">
+                                {formatCompactNumber(account.followsCount ?? 0)}
+                              </div>
+                              <div className="text-[10px] text-themed-dim uppercase tracking-wider">
+                                Following
+                              </div>
+                            </div>
+                            <div className="p-2 rounded-lg surface-secondary border border-themed">
+                              <div className="text-sm font-bold text-themed">
+                                {formatCompactNumber(account.mediaCount ?? 0)}
+                              </div>
+                              <div className="text-[10px] text-themed-dim uppercase tracking-wider">
+                                Posts
+                              </div>
+                            </div>
                           </div>
                         )}
-                        <div className="min-w-0 flex-1">
-                          {account.displayName && (
-                            <h3 className="text-base font-semibold text-themed truncate">
-                              {account.displayName}
-                            </h3>
-                          )}
-                          <p className="text-sm text-themed-muted truncate">
-                            @{account.username || account.platformUserId}
+
+                        {platform === "INSTAGRAM" && account.fbPageName && (
+                          <p className="text-xs text-themed-dim mb-2">
+                            Linked to FB Page: {account.fbPageName}
                           </p>
-                        </div>
-                      </div>
-
-                      {(account.followersCount !== null ||
-                        account.followsCount !== null ||
-                        account.mediaCount !== null) && (
-                        <div className="grid grid-cols-3 gap-2 mb-3 text-center">
-                          <div className="p-2 rounded-lg surface-secondary border border-themed">
-                            <div className="text-sm font-bold text-themed">
-                              {formatCompactNumber(account.followersCount ?? 0)}
-                            </div>
-                            <div className="text-[10px] text-themed-dim uppercase tracking-wider">
-                              Followers
-                            </div>
-                          </div>
-                          <div className="p-2 rounded-lg surface-secondary border border-themed">
-                            <div className="text-sm font-bold text-themed">
-                              {formatCompactNumber(account.followsCount ?? 0)}
-                            </div>
-                            <div className="text-[10px] text-themed-dim uppercase tracking-wider">
-                              Following
-                            </div>
-                          </div>
-                          <div className="p-2 rounded-lg surface-secondary border border-themed">
-                            <div className="text-sm font-bold text-themed">
-                              {formatCompactNumber(account.mediaCount ?? 0)}
-                            </div>
-                            <div className="text-[10px] text-themed-dim uppercase tracking-wider">
-                              Posts
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {account.fbPageName && (
-                        <p className="text-xs text-themed-dim mb-2">
-                          Linked to FB Page: {account.fbPageName}
-                        </p>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <h3 className="text-xl font-bold text-themed">
-                        @{account.username || account.platformUserId}
-                      </h3>
-                      <p className="text-sm text-themed-muted mt-1">
-                        {account.platform.charAt(0) +
-                          account.platform.slice(1).toLowerCase()}
-                      </p>
-                    </>
-                  )}
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
 
                 {/* Campaign selector */}
