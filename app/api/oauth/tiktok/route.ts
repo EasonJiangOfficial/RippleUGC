@@ -31,12 +31,14 @@ export async function GET(req: NextRequest) {
 
   const params = new URLSearchParams({
     client_key: process.env.TIKTOK_CLIENT_KEY!,
-    // user.info.profile → username (the @handle), bio, profile link
-    // user.info.stats   → follower_count, following_count, likes_count, video_count
-    // Both are needed so the connected-account card matches the Instagram one
-    // (display name + @handle + follower / post count) and so the planner can
-    // show the creator nickname per TikTok's content-sharing-guidelines Point 1.
-    scope: "user.info.basic,user.info.profile,user.info.stats,video.list,video.publish,video.upload",
+    // Only request scopes that have production approval. Adding unapproved
+    // scopes (user.info.profile, user.info.stats) makes OAuth fail with
+    // `non_sandbox_target` for any user that isn't a registered Sandbox
+    // tester — we hit this when we tried to also pull the @handle and
+    // follower count. Until those two scopes are separately approved by
+    // TikTok, we live without them: user.info.basic still gives us the
+    // display name and avatar, which is enough for the account card.
+    scope: "user.info.basic,video.list,video.publish,video.upload",
     response_type: "code",
     redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/tiktok/callback`,
     state,
