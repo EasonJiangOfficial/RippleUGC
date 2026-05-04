@@ -38,7 +38,7 @@ import {
   isTikTokSettingsValid,
   type TikTokSettings,
 } from "@/components/posts/TikTokPostSettings";
-import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import { POSTING_ENABLED, YOUTUBE_ENABLED } from "@/lib/feature-flags";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
@@ -2001,38 +2001,59 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Submit */}
-        <Button
-          type="submit"
-          variant="primary"
-          size="lg"
-          className="w-full"
-          isLoading={isUploading || isSubmitting}
-          disabled={
-            !hasVideo ||
-            !campaignId ||
-            selectedAccounts.size === 0 ||
-            !scheduledAt ||
-            // Only block on missing messaging for personal campaigns.
-            // Brand campaigns with requireApproval fall back to on-site when
-            // the brand hasn't connected Discord/Slack.
-            (effectiveFeedbackEnabled && isPro && !hasMessagingConnected && !isBrandCampaign) ||
-            // TikTok compliance — every selected TikTok account must have
-            // valid settings (privacy picked + branded content rules).
-            // The error toast in handleSubmit explains which is missing,
-            // but disabling the button matches TikTok's guideline that
-            // publish must be disabled when the disclosure toggle is on
-            // without a sub-checkbox selected.
-            Array.from(selectedAccounts).some((id) => {
-              const acc = validAccounts.find((a) => a.id === id);
-              if (acc?.platform !== "TIKTOK") return false;
-              const s = tiktokSettingsByAccount[id];
-              return !s || !isTikTokSettingsValid(s);
-            })
-          }
-        >
-          {effectiveFeedbackEnabled && isPro ? "Submit for Approval" : "Schedule Post"}
-        </Button>
+        {/* Submit — gated behind POSTING_ENABLED while scheduling pipeline
+            is being reworked. Everything else in this slideout (drafts,
+            hashtags, script, inspiration) stays fully usable. */}
+        {!POSTING_ENABLED ? (
+          <div className="space-y-2">
+            <Button
+              type="button"
+              variant="primary"
+              size="lg"
+              className="w-full"
+              disabled
+              aria-disabled="true"
+              title="Scheduling is coming soon"
+            >
+              Schedule Post — Coming Soon
+            </Button>
+            <p className="text-center text-xs text-themed-dim">
+              We&apos;re polishing the scheduling pipeline. You can still draft posts, set hashtags, script, and pull inspiration — they&apos;ll save as drafts.
+            </p>
+          </div>
+        ) : (
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            className="w-full"
+            isLoading={isUploading || isSubmitting}
+            disabled={
+              !hasVideo ||
+              !campaignId ||
+              selectedAccounts.size === 0 ||
+              !scheduledAt ||
+              // Only block on missing messaging for personal campaigns.
+              // Brand campaigns with requireApproval fall back to on-site when
+              // the brand hasn't connected Discord/Slack.
+              (effectiveFeedbackEnabled && isPro && !hasMessagingConnected && !isBrandCampaign) ||
+              // TikTok compliance — every selected TikTok account must have
+              // valid settings (privacy picked + branded content rules).
+              // The error toast in handleSubmit explains which is missing,
+              // but disabling the button matches TikTok's guideline that
+              // publish must be disabled when the disclosure toggle is on
+              // without a sub-checkbox selected.
+              Array.from(selectedAccounts).some((id) => {
+                const acc = validAccounts.find((a) => a.id === id);
+                if (acc?.platform !== "TIKTOK") return false;
+                const s = tiktokSettingsByAccount[id];
+                return !s || !isTikTokSettingsValid(s);
+              })
+            }
+          >
+            {effectiveFeedbackEnabled && isPro ? "Submit for Approval" : "Schedule Post"}
+          </Button>
+        )}
 
         {/* Inspiration section — Pro only */}
         <div className={`pt-4 ${!isPro ? "pointer-events-none grayscale opacity-50" : ""}`}>

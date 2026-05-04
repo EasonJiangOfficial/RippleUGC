@@ -10,3 +10,19 @@
  */
 export const YOUTUBE_ENABLED: boolean =
   process.env.NEXT_PUBLIC_YOUTUBE_ENABLED === "true";
+
+/**
+ * POSTING_ENABLED: false while the post-scheduling pipeline is being reworked.
+ *
+ * UX rule: keep the Post Planner page visible (templates, calendar, performance
+ * graph) so users can preview what's coming, but grey out any UI that actually
+ * schedules a new post (block click → slideout, batch upload, Drive Auto-Post)
+ * and overlay a "Coming Soon" banner.
+ *
+ * Override per-environment with `NEXT_PUBLIC_POSTING_ENABLED=true`.
+ */
+export const POSTING_ENABLED: boolean =
+  process.env.NEXT_PUBLIC_POSTING_ENABLED === "true";
+
+export const POSTING_COMING_SOON_MESSAGE =
+  "Scheduling posts is coming soon — we're polishing this up.";
