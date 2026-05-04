@@ -27,43 +27,20 @@ import {
 import { signOut, useSession } from "next-auth/react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
-import { POSTING_ENABLED } from "@/lib/feature-flags";
 
-interface NavItem {
-  name: string;
-  href: string;
-  icon: typeof LayoutDashboard;
-  /** When true, the link is rendered greyed-out and non-clickable. */
-  disabled?: boolean;
-  /** Optional badge text shown next to the label (e.g. "Soon"). */
-  badge?: string;
-}
-
-const creatorNavigation: NavItem[] = [
+const creatorNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "Campaigns", href: "/campaigns", icon: Folders },
-  {
-    name: "Post Planner",
-    href: "/posts/create",
-    icon: ListVideo,
-    disabled: !POSTING_ENABLED,
-    badge: !POSTING_ENABLED ? "Soon" : undefined,
-  },
+  { name: "Post Planner", href: "/posts/create", icon: ListVideo },
   { name: "Accounts", href: "/accounts", icon: Share2 },
   { name: "Finances", href: "/finances", icon: DollarSign },
   { name: "Engagement", href: "/engagement", icon: Zap },
 ];
 
-const brandNavigation: NavItem[] = [
+const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
   { name: "Creators", href: "/brand/creators", icon: Users },
-  {
-    name: "Content Approval",
-    href: "/brand/approval",
-    icon: CheckSquare,
-    disabled: !POSTING_ENABLED,
-    badge: !POSTING_ENABLED ? "Soon" : undefined,
-  },
+  { name: "Content Approval", href: "/brand/approval", icon: CheckSquare },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
   { name: "Team", href: "/brand/team", icon: UserCog },
   { name: "Settings", href: "/brand/settings", icon: Settings },
@@ -243,18 +220,19 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
             const isActive = item.href === "/dashboard" || item.href === "/brand/dashboard"
               ? pathname === item.href
               : pathname.startsWith(item.href);
-            const isDisabled = item.disabled === true;
-            const baseClass = cn(
-              "group relative flex items-center gap-x-3 rounded-lg p-2.5 text-sm font-medium transition-colors duration-150",
-              isDisabled
-                ? "text-themed-dim opacity-60 cursor-not-allowed"
-                : isActive
-                  ? "text-themed"
-                  : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
-            );
-            const inner = (
-              <>
-                {isActive && !isDisabled && (
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={onNavigate}
+                className={cn(
+                  "group relative flex items-center gap-x-3 rounded-lg p-2.5 text-sm font-medium transition-colors duration-150",
+                  isActive
+                    ? "text-themed"
+                    : "text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed"
+                )}
+              >
+                {isActive && (
                   <motion.div
                     layoutId="sidebar-active"
                     className="absolute inset-0 rounded-lg bg-[var(--surface-secondary)]"
@@ -264,44 +242,11 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
                 <item.icon
                   className={cn(
                     "relative z-10 h-[18px] w-[18px] shrink-0 transition-colors",
-                    isDisabled
-                      ? "text-themed-dim"
-                      : isActive
-                        ? "text-themed"
-                        : "text-themed-dim group-hover:text-themed-muted"
+                    isActive ? "text-themed" : "text-themed-dim group-hover:text-themed-muted"
                   )}
                   aria-hidden="true"
                 />
-                <span className="relative z-10 flex-1">{item.name}</span>
-                {item.badge && (
-                  <span className="relative z-10 rounded-full bg-blue-600/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-blue-600 dark:text-blue-400">
-                    {item.badge}
-                  </span>
-                )}
-              </>
-            );
-
-            if (isDisabled) {
-              return (
-                <div
-                  key={item.href}
-                  className={baseClass}
-                  aria-disabled="true"
-                  title="Coming soon"
-                >
-                  {inner}
-                </div>
-              );
-            }
-
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={onNavigate}
-                className={baseClass}
-              >
-                {inner}
+                <span className="relative z-10">{item.name}</span>
               </Link>
             );
           })}

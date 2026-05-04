@@ -6,18 +6,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { notifyNewPost } from "@/lib/messaging";
-import { POSTING_ENABLED, POSTING_DISABLED_MESSAGE } from "@/lib/feature-flags";
 
 export async function POST(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  if (!POSTING_ENABLED) {
-    return NextResponse.json(
-      { error: POSTING_DISABLED_MESSAGE, code: "POSTING_DISABLED" },
-      { status: 503 }
-    );
-  }
   const { userId, error } = await requireSession();
   if (error) return error;
 

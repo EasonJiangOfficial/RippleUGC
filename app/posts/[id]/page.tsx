@@ -12,8 +12,6 @@ import { useToast } from "@/lib/toast-context";
 import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
-import { POSTING_ENABLED } from "@/lib/feature-flags";
-import { ComingSoon } from "@/components/ui/ComingSoon";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import {
@@ -327,18 +325,6 @@ function InsightStat({
 // ─── Main Component ─────────────────────────────────────────────────────────
 
 export default function PostDetailPage() {
-  if (!POSTING_ENABLED) {
-    return (
-      <ComingSoon
-        title="Posts are coming soon"
-        description="Post details and scheduling are temporarily disabled while we polish the experience. Check back shortly."
-      />
-    );
-  }
-  return <PostDetailPageInner />;
-}
-
-function PostDetailPageInner() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const toast = useToast();

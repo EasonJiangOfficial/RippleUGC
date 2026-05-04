@@ -7,18 +7,11 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { handleApprovalDecision } from "@/lib/messaging";
 import { createNotification } from "@/lib/notification-service";
-import { POSTING_ENABLED, POSTING_DISABLED_MESSAGE } from "@/lib/feature-flags";
 
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  if (!POSTING_ENABLED) {
-    return NextResponse.json(
-      { error: POSTING_DISABLED_MESSAGE, code: "POSTING_DISABLED" },
-      { status: 503 }
-    );
-  }
   const { userId, error } = await requireSession();
   if (error) return error;
 
