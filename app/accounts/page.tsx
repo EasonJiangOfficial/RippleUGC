@@ -434,20 +434,28 @@ export default function AccountsPage() {
                   })()}
 
                   <div className="flex flex-col items-end gap-1">
-                    {account.tokenExpired && account.platform.toUpperCase() !== "TIKTOK" && (
+                    {account.tokenExpired && (
                       <Badge variant="error" className="animate-pulse">
                         <ShieldAlert className="w-3 h-3 mr-1" />
                         Token Expired
                       </Badge>
                     )}
-                    {!account.tokenExpired && account.tokenExpiresInDays !== null && account.tokenExpiresInDays < 7 && account.platform.toUpperCase() !== "TIKTOK" && (
-                      <Badge variant="warning">
-                        Expires in {account.tokenExpiresInDays}d
-                      </Badge>
-                    )}
-                    {(!account.tokenExpired && (account.tokenExpiresInDays === null || account.tokenExpiresInDays >= 7)) || account.platform.toUpperCase() === "TIKTOK" ? (
-                      <Badge variant="success">Active</Badge>
-                    ) : null}
+                    {!account.tokenExpired &&
+                      account.tokenExpiresInDays !== null &&
+                      account.tokenExpiresInDays < 7 &&
+                      // TikTok's 24h tokens always read as "expires in 0d" — only show
+                      // the warning badge for platforms with multi-day token windows.
+                      account.platform.toUpperCase() !== "TIKTOK" && (
+                        <Badge variant="warning">
+                          Expires in {account.tokenExpiresInDays}d
+                        </Badge>
+                      )}
+                    {!account.tokenExpired &&
+                      (account.tokenExpiresInDays === null ||
+                        account.tokenExpiresInDays >= 7 ||
+                        account.platform.toUpperCase() === "TIKTOK") && (
+                        <Badge variant="success">Active</Badge>
+                      )}
                   </div>
                 </div>
 

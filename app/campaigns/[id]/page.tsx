@@ -1509,8 +1509,10 @@ export default function CampaignDetailPage() {
           ) : (
             <div className="space-y-2">
               {tiktokAccounts.map((a) => {
-                // TikTok access tokens expire every 24h but auto-refresh via cron — don't show as expired
-                const expired = false;
+                // TikTok access tokens expire every 24h. The API gives a 24h
+                // grace window past expiry (one refresh cycle) before flagging
+                // — `tokenExpired` here is already platform-aware.
+                const expired = a.tokenExpired ?? false;
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">

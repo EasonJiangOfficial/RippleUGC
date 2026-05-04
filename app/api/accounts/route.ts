@@ -56,8 +56,14 @@ export async function GET(req: NextRequest) {
       const { proxyUrl, profileSyncedAt, ...rest } = a;
       return {
         ...rest,
+        // TikTok access tokens expire every 24h. The worker refreshes them
+        // via the refresh token — if it can't, the access token stays expired
+        // and posting fails. We give TikTok a 24h grace window past expiry
+        // (one refresh cycle) before flagging, so transient gaps don't alarm.
         tokenExpired: a.tokenExpiresAt
-          ? dayjs(a.tokenExpiresAt).isBefore(dayjs())
+          ? a.platform.toUpperCase() === "TIKTOK"
+            ? dayjs(a.tokenExpiresAt).add(24, "hour").isBefore(dayjs())
+            : dayjs(a.tokenExpiresAt).isBefore(dayjs())
           : false,
         tokenExpiresInDays: a.tokenExpiresAt
           ? dayjs(a.tokenExpiresAt).diff(dayjs(), "day")

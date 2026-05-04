@@ -8,6 +8,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { Confetti } from "@/components/ui/Confetti";
+import { ExpiredTokenBanner } from "@/components/dashboard/ExpiredTokenBanner";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { motion, useMotionValue, useSpring } from "framer-motion";
@@ -398,6 +399,9 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6 2xl:space-y-8">
+      {/* Expired-token warning — persistent until dismissed */}
+      <ExpiredTokenBanner />
+
       {/* Greeting + Actions */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>

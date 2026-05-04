@@ -1545,6 +1545,20 @@ export function PlannerSlideout({
           </div>
         </div>
 
+        {/* Inspiration section — Pro only. Moved above Script so users can
+            "Use this transcript" → it pre-fills Script directly below. */}
+        <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
+          <InspirationSection
+            campaignId={campaignId}
+            compact
+            usedVideoId={inspirationVideoId}
+            onUseTranscript={(t, videoId) => {
+              setScript(t);
+              setInspirationVideoId(videoId);
+            }}
+          />
+        </div>
+
         {/* Script — personal notes, not posted */}
         <div>
           <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
@@ -2033,16 +2047,7 @@ export function PlannerSlideout({
               !campaignId ||
               selectedAccounts.size === 0 ||
               !scheduledAt ||
-              // Only block on missing messaging for personal campaigns.
-              // Brand campaigns with requireApproval fall back to on-site when
-              // the brand hasn't connected Discord/Slack.
               (effectiveFeedbackEnabled && isPro && !hasMessagingConnected && !isBrandCampaign) ||
-              // TikTok compliance — every selected TikTok account must have
-              // valid settings (privacy picked + branded content rules).
-              // The error toast in handleSubmit explains which is missing,
-              // but disabling the button matches TikTok's guideline that
-              // publish must be disabled when the disclosure toggle is on
-              // without a sub-checkbox selected.
               Array.from(selectedAccounts).some((id) => {
                 const acc = validAccounts.find((a) => a.id === id);
                 if (acc?.platform !== "TIKTOK") return false;
@@ -2054,19 +2059,6 @@ export function PlannerSlideout({
             {effectiveFeedbackEnabled && isPro ? "Submit for Approval" : "Schedule Post"}
           </Button>
         )}
-
-        {/* Inspiration section — Pro only */}
-        <div className={`pt-4 ${!isPro ? "pointer-events-none grayscale opacity-50" : ""}`}>
-          <InspirationSection
-            campaignId={campaignId}
-            compact
-            usedVideoId={inspirationVideoId}
-            onUseTranscript={(t, videoId) => {
-              setScript(t);
-              setInspirationVideoId(videoId);
-            }}
-          />
-        </div>
       </form>
     );
   }

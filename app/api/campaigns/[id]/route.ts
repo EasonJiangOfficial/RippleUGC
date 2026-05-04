@@ -101,12 +101,20 @@ export async function GET(_req: NextRequest, { params }: Params) {
     scheduledPosts: postsWithThumbnails,
     connectedAccounts: campaign.connectedAccounts.map((a) => ({
       ...a,
-      // TikTok access tokens expire every 24h but auto-refresh via refresh token — don't mark as expired
-      tokenExpired: a.platform.toUpperCase() === "TIKTOK"
-        ? false
-        : a.tokenExpiresAt
-          ? dayjs(a.tokenExpiresAt).isBefore(dayjs())
-          : false,
+      // TikTok access tokens expire every 24h. Normally the worker refreshes
+      // them via the refresh token; if it can't (refresh token revoked, app
+      // un-authorized, etc.) the access token stays expired and posting will
+      // fail. Surface that honestly so users can reconnect — for TikTok we
+      // give a 24h grace window past expiry (one refresh cycle) before
+      // flagging, so transient gaps don't alarm.
+      tokenExpired: a.tokenExpiresAt
+        ? a.platform.toUpperCase() === "TIKTOK"
+          ? dayjs(a.tokenExpiresAt).add(24, "hour").isBefore(dayjs())
+          : dayjs(a.tokenExpiresAt).isBefore(dayjs())
+        : false,
+      tokenExpiresInDays: a.tokenExpiresAt
+        ? dayjs(a.tokenExpiresAt).diff(dayjs(), "day")
+        : null,
       cookieLinked: !!a.cookieLinkedAt,
       cookieExpired: a.cookieExpiresAt
         ? dayjs(a.cookieExpiresAt).isBefore(dayjs())
