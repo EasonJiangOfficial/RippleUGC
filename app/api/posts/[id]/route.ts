@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { postQueue, engagementQueue } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
+import { POSTING_ENABLED, POSTING_DISABLED_MESSAGE } from "@/lib/feature-flags";
 
 const patchSchema = z.object({
   description: z.string().min(1).max(2200).optional(),
@@ -460,6 +461,12 @@ async function handlePlatformPostFallback(id: string, userId: string) {
 // ─── PATCH ────────────────────────────────────────────────────────────────────
 
 export async function PATCH(req: NextRequest, { params }: Params) {
+  if (!POSTING_ENABLED) {
+    return NextResponse.json(
+      { error: POSTING_DISABLED_MESSAGE, code: "POSTING_DISABLED" },
+      { status: 503 }
+    );
+  }
   const { userId, error } = await requireSession();
   if (error) return error;
 
@@ -619,6 +626,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 // ─── DELETE ───────────────────────────────────────────────────────────────────
 
 export async function DELETE(_req: NextRequest, { params }: Params) {
+  if (!POSTING_ENABLED) {
+    return NextResponse.json(
+      { error: POSTING_DISABLED_MESSAGE, code: "POSTING_DISABLED" },
+      { status: 503 }
+    );
+  }
   const { userId, error } = await requireSession();
   if (error) return error;
 

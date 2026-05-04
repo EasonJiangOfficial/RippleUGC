@@ -56,6 +56,7 @@ import {
 } from "recharts";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
+import { POSTING_ENABLED } from "@/lib/feature-flags";
 
 dayjs.extend(relativeTime);
 
@@ -1060,7 +1061,11 @@ export default function CampaignDetailPage() {
               <div className="text-center">
                 <VideoIcon className="w-8 h-8 mx-auto mb-2 text-themed-muted" />
                 <p className="text-sm text-themed-muted font-medium">No posts yet</p>
-                <Link href="/posts/create" className="text-xs text-blue-500 hover:text-blue-400 transition-colors mt-1 inline-block">Schedule your first post →</Link>
+                {POSTING_ENABLED ? (
+                  <Link href="/posts/create" className="text-xs text-blue-500 hover:text-blue-400 transition-colors mt-1 inline-block">Schedule your first post →</Link>
+                ) : (
+                  <span title="Coming soon" className="text-xs text-themed-dim opacity-60 cursor-not-allowed mt-1 inline-block">Schedule your first post (coming soon) →</span>
+                )}
               </div>
             </div>
           )}
@@ -1108,7 +1113,11 @@ export default function CampaignDetailPage() {
                   <div className="py-16 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
                     <VideoIcon className="w-10 h-10 mx-auto mb-3 text-themed-dim" />
                     <p>No scheduled posts found.</p>
-                    <Link href="/posts/create" className="inline-block mt-3 text-blue-500 hover:text-blue-400 text-sm transition-colors">Schedule a post →</Link>
+                    {POSTING_ENABLED ? (
+                      <Link href="/posts/create" className="inline-block mt-3 text-blue-500 hover:text-blue-400 text-sm transition-colors">Schedule a post →</Link>
+                    ) : (
+                      <span title="Coming soon" className="inline-block mt-3 text-themed-dim opacity-60 cursor-not-allowed text-sm">Schedule a post (coming soon) →</span>
+                    )}
                   </div>
                 ) : (
                   sortedPosts.map((post, i) => (

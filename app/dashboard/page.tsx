@@ -41,6 +41,8 @@ import {
 } from "lucide-react";
 import { PostCard } from "@/components/posts/PostCard";
 import { NotificationInbox } from "@/components/notifications/NotificationInbox";
+import { ComingSoonBadge } from "@/components/ui/ComingSoon";
+import { POSTING_ENABLED } from "@/lib/feature-flags";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
@@ -444,19 +446,33 @@ export default function DashboardPage() {
 
       {/* ── Quick Actions (moved to top for discoverability) ── */}
       <div data-tutorial="quick-actions" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <Link href="/posts/create">
-          <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
-            <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
-              <div className="rounded-lg p-2 bg-blue-600/10 text-blue-600 dark:text-blue-400">
+        {POSTING_ENABLED ? (
+          <Link href="/posts/create">
+            <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
+              <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
+                <div className="rounded-lg p-2 bg-blue-600/10 text-blue-600 dark:text-blue-400">
+                  <PlusCircle className="h-4 w-4" />
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-themed">Create Post</p>
+                  <p className="text-xs text-themed-dim">Schedule new content</p>
+                </div>
+              </div>
+            </motion.div>
+          </Link>
+        ) : (
+          <div title="Coming soon" className="opacity-60 cursor-not-allowed">
+            <div className="surface-card flex items-center gap-3 p-4">
+              <div className="rounded-lg p-2 bg-blue-600/10 text-blue-600 dark:text-blue-400 opacity-60">
                 <PlusCircle className="h-4 w-4" />
               </div>
               <div>
                 <p className="text-sm font-medium text-themed">Create Post</p>
-                <p className="text-xs text-themed-dim">Schedule new content</p>
+                <ComingSoonBadge className="mt-1" />
               </div>
             </div>
-          </motion.div>
-        </Link>
+          </div>
+        )}
         <Link href="/campaigns">
           <motion.div whileHover={{ y: -2 }} whileTap={{ scale: 0.98 }} transition={{ type: "spring", stiffness: 400, damping: 25 }}>
             <div className="surface-card flex items-center gap-3 p-4 hover:bg-[var(--surface-hover)] transition-colors cursor-pointer">
@@ -810,12 +826,22 @@ export default function DashboardPage() {
                 <p className="text-xs text-themed-dim mb-4">
                   Schedule your first post to see activity here
                 </p>
-                <Link href="/posts/create">
-                  <Button variant="primary" size="sm">
-                    <PlusCircle className="h-4 w-4 mr-2" />
-                    Create your first post
-                  </Button>
-                </Link>
+                {POSTING_ENABLED ? (
+                  <Link href="/posts/create">
+                    <Button variant="primary" size="sm">
+                      <PlusCircle className="h-4 w-4 mr-2" />
+                      Create your first post
+                    </Button>
+                  </Link>
+                ) : (
+                  <div title="Coming soon" className="inline-flex flex-col items-center cursor-not-allowed opacity-60">
+                    <Button variant="primary" size="sm" disabled>
+                      <PlusCircle className="h-4 w-4 mr-2" />
+                      Create your first post
+                    </Button>
+                    <ComingSoonBadge className="mt-2" />
+                  </div>
+                )}
               </div>
             ) : (
               data.recentPosts.map((post) => (

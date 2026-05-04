@@ -14,7 +14,7 @@ import { notifyNewPost, resolveMessagingSourceCampaignId } from "@/lib/messaging
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
 import { createNotification } from "@/lib/notification-service";
-import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import { YOUTUBE_ENABLED, POSTING_ENABLED, POSTING_DISABLED_MESSAGE } from "@/lib/feature-flags";
 import dayjs from "dayjs";
 
 const createSchema = z.object({
@@ -63,6 +63,12 @@ const createSchema = z.object({
 // ─── POST ─────────────────────────────────────────────────────────────────────
 
 export async function POST(req: NextRequest) {
+  if (!POSTING_ENABLED) {
+    return NextResponse.json(
+      { error: POSTING_DISABLED_MESSAGE, code: "POSTING_DISABLED" },
+      { status: 503 }
+    );
+  }
   try {
   const { userId, error } = await requireSession();
   if (error) return error;

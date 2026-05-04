@@ -12,6 +12,7 @@ import { getPublicUrl } from "@/lib/storage";
 import { publishToInstagram } from "@/lib/posting/instagram";
 import { publishToTikTok } from "@/lib/posting/tiktok";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { POSTING_ENABLED, POSTING_DISABLED_MESSAGE } from "@/lib/feature-flags";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -21,6 +22,12 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (!POSTING_ENABLED) {
+    return NextResponse.json(
+      { error: POSTING_DISABLED_MESSAGE, code: "POSTING_DISABLED" },
+      { status: 503 }
+    );
+  }
   const { userId, error } = await requireSession();
   if (error) return error;
 

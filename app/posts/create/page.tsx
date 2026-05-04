@@ -32,7 +32,8 @@ import { PostCalendar } from "@/components/posts/PostCalendar";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import { YOUTUBE_ENABLED, POSTING_ENABLED } from "@/lib/feature-flags";
+import { ComingSoon } from "@/components/ui/ComingSoon";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -159,6 +160,18 @@ function FolderSearchPicker({
 type PlannerTab = "plan" | "calendar";
 
 export default function CreatePostPage() {
+  if (!POSTING_ENABLED) {
+    return (
+      <ComingSoon
+        title="Post Planner is coming soon"
+        description="We're rebuilding the post scheduling experience. You'll be able to plan and schedule posts here again very soon."
+      />
+    );
+  }
+  return <CreatePostPageInner />;
+}
+
+function CreatePostPageInner() {
   const toast = useToast();
 
   // ─── Tab state ─────────────────────────────────────────────────────────────
