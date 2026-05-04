@@ -13,11 +13,8 @@ export const YOUTUBE_ENABLED: boolean =
 
 /**
  * POSTING_ENABLED: false while the post-scheduling pipeline is being reworked.
- *
- * UX rule: keep the Post Planner page visible (templates, calendar, performance
- * graph) so users can preview what's coming, but grey out any UI that actually
- * schedules a new post (block click → slideout, batch upload, Drive Auto-Post)
- * and overlay a "Coming Soon" banner.
+ * The slideout's "Schedule Post" button shows a Coming Soon state; everything
+ * else (drafts, hashtags, script, inspiration, etc.) stays usable.
  *
  * Override per-environment with `NEXT_PUBLIC_POSTING_ENABLED=true`.
  */
