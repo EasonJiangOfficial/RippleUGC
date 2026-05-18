@@ -38,7 +38,8 @@ import {
   isTikTokSettingsValid,
   type TikTokSettings,
 } from "@/components/posts/TikTokPostSettings";
-import { POSTING_ENABLED, YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import { useSession } from "next-auth/react";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
@@ -200,6 +201,17 @@ export function PlannerSlideout({
 }: PlannerSlideoutProps) {
   const toast = useToast();
   const router = useRouter();
+
+  // ─── Posting gate ─────────────────────────────────────────────────────────
+  // Posting is hidden behind a Coming Soon CTA for normal users until each
+  // platform's publish permission is approved (Meta
+  // `instagram_business_content_publish`, TikTok `video.publish`, etc.).
+  // Admins (incl. the seeded App Review reviewer account) bypass the gate so
+  // the full flow can be exercised for the App Review screencast.
+  const { data: sessionData } = useSession();
+  const sessionAdminRole = (sessionData?.user as { adminRole?: string } | undefined)
+    ?.adminRole;
+  const postingEnabled = canPostForUser(sessionAdminRole);
 
   // ─── Pro plan check ───────────────────────────────────────────────────────
   const [isPro, setIsPro] = useState(false);
@@ -2015,10 +2027,11 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Submit — gated behind POSTING_ENABLED while scheduling pipeline
-            is being reworked. Everything else in this slideout (drafts,
-            hashtags, script, inspiration) stays fully usable. */}
-        {!POSTING_ENABLED ? (
+        {/* Submit — gated by canPostForUser while we await Meta/TikTok app
+            review for content publishing scopes. Admin-role users (incl. the
+            seeded App Review reviewer account) keep full access so the
+            posting flow stays recordable for App Review. */}
+        {!postingEnabled ? (
           <div className="space-y-2">
             <Button
               type="button"
