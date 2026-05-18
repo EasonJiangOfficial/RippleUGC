@@ -60,6 +60,16 @@ export async function publishToTikTok(
     );
   }
 
+  // CSG defense-in-depth: when privacy is SELF_ONLY no one but the creator
+  // can see the video, so comment/duet/stitch don't apply. Force the
+  // disable_* flags to true regardless of stored values — this guarantees
+  // the wire payload matches the UI gating even if an older PostTarget row
+  // (from before the SELF_ONLY lock shipped) has stale allow* values.
+  const selfOnly = options.privacyLevel === "SELF_ONLY";
+  const disableComment = selfOnly || !options.allowComment;
+  const disableDuet = selfOnly || !options.allowDuet;
+  const disableStitch = selfOnly || !options.allowStitch;
+
   // 1. Initiate publish — pass user's exact selections
   const initRes = await axios.post(
     `${TIKTOK_API}/post/publish/video/init/`,
@@ -69,9 +79,9 @@ export async function publishToTikTok(
         privacy_level: options.privacyLevel,
         // TikTok's API uses negative naming (`disable_*`) — invert from our
         // positive UI naming (`allow*`).
-        disable_comment: !options.allowComment,
-        disable_duet: !options.allowDuet,
-        disable_stitch: !options.allowStitch,
+        disable_comment: disableComment,
+        disable_duet: disableDuet,
+        disable_stitch: disableStitch,
         brand_content_toggle: options.isBrandedContent,
         brand_organic_toggle: options.isBrandOrganic,
       },

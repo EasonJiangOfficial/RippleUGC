@@ -116,15 +116,14 @@ export function TikTokPostSettings({
   }, [accountId]);
 
   // ── Compliance label logic ───────────────────────────────────────────
-  // Per Point 3:
-  //   Brand only        → "Your photo/video will be labeled as 'Promotional content'"
-  //   Branded only/both → "'Paid partnership'"
-  // Per Point 4: declaration text changes with state
+  // Per CSG Point 4, the verbatim label-preview strings TikTok reviewers
+  // look for. Keep the "photo/video" wording even though we only post
+  // videos today — the reviewer checks against the literal CSG text.
   let labelNotice: string | null = null;
   if (settings.isBrandedContent) {
-    labelNotice = "Your video will be labeled as 'Paid partnership'.";
+    labelNotice = "Your photo/video will be labeled as 'Paid partnership'";
   } else if (settings.isBrandOrganic) {
-    labelNotice = "Your video will be labeled as 'Promotional content'.";
+    labelNotice = "Your photo/video will be labeled as 'Promotional content'";
   }
 
   // Branded content cannot be SELF_ONLY (Point 3)
@@ -247,9 +246,17 @@ export function TikTokPostSettings({
             const level = opt as TikTokPrivacyLevel;
             const disabled = brandedBlocksPrivate && level === "SELF_ONLY";
             return (
-              <option key={opt} value={opt} disabled={disabled}>
+              <option
+                key={opt}
+                value={opt}
+                disabled={disabled}
+                // CSG-mandated tooltip text for the disabled state.
+                title={
+                  disabled ? "Branded content visibility cannot be set to private." : undefined
+                }
+              >
                 {PRIVACY_LABEL[level] ?? opt}
-                {disabled ? " — unavailable for branded content" : ""}
+                {disabled ? " — branded content cannot be private" : ""}
               </option>
             );
           })}
@@ -380,8 +387,8 @@ export function TikTokPostSettings({
               <div className="flex-1">
                 <div className="text-sm text-themed">Your brand</div>
                 <p className="text-xs text-themed-dim">
-                  You are promoting yourself or your own business. The video
-                  will be labeled as "Promotional content".
+                  You are promoting yourself or your own business. Your
+                  photo/video will be labeled as "Promotional content".
                 </p>
               </div>
             </label>
@@ -389,9 +396,19 @@ export function TikTokPostSettings({
               <input
                 type="checkbox"
                 checked={settings.isBrandedContent}
-                onChange={(e) =>
-                  update({ isBrandedContent: e.target.checked })
-                }
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  // CSG Point 4 — branded content cannot be SELF_ONLY. If
+                  // the user is enabling Branded Content while privacy is
+                  // SELF_ONLY, clear privacy so they have to pick a public
+                  // level. The reviewer tests this transition in both
+                  // directions (privacy-first and brand-first).
+                  if (next && settings.privacyLevel === "SELF_ONLY") {
+                    update({ isBrandedContent: true, privacyLevel: "" });
+                  } else {
+                    update({ isBrandedContent: next });
+                  }
+                }}
                 className="mt-0.5"
                 data-testid={`tiktok-branded-${accountId}`}
               />
@@ -399,8 +416,8 @@ export function TikTokPostSettings({
                 <div className="text-sm text-themed">Branded content</div>
                 <p className="text-xs text-themed-dim">
                   You are promoting another brand or third party in exchange
-                  for something of value. The video will be labeled as "Paid
-                  partnership".
+                  for something of value. Your photo/video will be labeled as
+                  "Paid partnership".
                 </p>
               </div>
             </label>
