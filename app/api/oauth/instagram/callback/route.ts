@@ -25,6 +25,7 @@ import { syncProfileForAccount } from "@/lib/instagram/profile";
 import { matchQueue } from "@/lib/queue";
 import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
+import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
 
 const IG_SHORT_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
 const IG_LONG_TOKEN_URL = "https://graph.instagram.com/access_token";
@@ -255,6 +256,25 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         ...(campaignId ? { campaignId } : {}),
       },
     });
+
+    // Merge any stale IG rows for this user that share the same handle as
+    // the canonical row. Reconnects can mint a new platformUserId in edge
+    // cases (app re-config, account migration), leaving duplicate cards.
+    // Match is on username so legit multi-account setups stay intact.
+    const dedupe = await dedupeConnectedAccounts(
+      userId!,
+      "INSTAGRAM",
+      account.id,
+      account.username,
+    );
+    if (dedupe.removedAccountIds.length > 0) {
+      console.log(
+        "[ig-oauth/callback] deduped stale rows:",
+        dedupe.removedAccountIds,
+        "rePointed:",
+        dedupe.rePointed,
+      );
+    }
 
     // Fire-and-forget: profile sync
     syncProfileForAccount(account.id).catch((err) =>

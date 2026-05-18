@@ -15,6 +15,7 @@ import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
+import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
 
 const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
@@ -183,6 +184,28 @@ export async function GET(req: NextRequest) {
     const savedAccount = await prisma.connectedAccount.findFirst({
       where: { userId: userId!, platform: "TIKTOK", platformUserId: open_id },
     });
+
+    // Merge any stale TikTok rows for this user that share the same handle
+    // as the canonical row. Reconnects sometimes mint a new platformUserId
+    // (open_id) for the same human, which leaves two cards for one handle.
+    // Match is on username so legitimate multi-account setups stay intact.
+    if (savedAccount) {
+      const dedupe = await dedupeConnectedAccounts(
+        userId!,
+        "TIKTOK",
+        savedAccount.id,
+        savedAccount.username,
+      );
+      if (dedupe.removedAccountIds.length > 0) {
+        console.log(
+          "[tiktok/callback] deduped stale rows:",
+          dedupe.removedAccountIds,
+          "rePointed:",
+          dedupe.rePointed,
+        );
+      }
+    }
+
     if (savedAccount) {
       syncTikTokPosts(savedAccount.id, access_token)
         .then(() => migrateLinksAfterReconnect(userId!, savedAccount.id))
