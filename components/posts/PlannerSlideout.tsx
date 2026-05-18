@@ -34,10 +34,12 @@ import { useRouter } from "next/navigation";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import {
   TikTokPostSettings,
+  TikTokDisclaimer,
   DEFAULT_TIKTOK_SETTINGS,
   isTikTokSettingsValid,
   type TikTokSettings,
 } from "@/components/posts/TikTokPostSettings";
+import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
 import { useSession } from "next-auth/react";
 import dayjs from "dayjs";
@@ -1818,30 +1820,6 @@ export function PlannerSlideout({
           </label>
         </div>
 
-        {/* TikTok per-account settings (Content Sharing Guidelines compliance).
-            Renders one section per selected TikTok account. */}
-        {Array.from(selectedAccounts)
-          .map((id) => validAccounts.find((a) => a.id === id))
-          .filter(
-            (a): a is NonNullable<typeof a> => !!a && a.platform === "TIKTOK",
-          )
-          .map((acc) => (
-            <TikTokPostSettings
-              key={acc.id}
-              accountId={acc.id}
-              username={acc.username}
-              settings={
-                tiktokSettingsByAccount[acc.id] ?? DEFAULT_TIKTOK_SETTINGS
-              }
-              onChange={(next) =>
-                setTiktokSettingsByAccount((prev) => ({
-                  ...prev,
-                  [acc.id]: next,
-                }))
-              }
-            />
-          ))}
-
         {/* Account checkboxes */}
         <div>
           <label className="block text-sm font-medium text-themed-muted mb-2">
@@ -1905,6 +1883,32 @@ export function PlannerSlideout({
             </p>
           )}
         </div>
+
+        {/* TikTok per-account settings (Content Sharing Guidelines compliance).
+            Renders one section per selected TikTok account. Placed AFTER the
+            Accounts checkboxes so the natural top-to-bottom read is: pick
+            video → pick accounts → configure each TikTok account → preview. */}
+        {Array.from(selectedAccounts)
+          .map((id) => validAccounts.find((a) => a.id === id))
+          .filter(
+            (a): a is NonNullable<typeof a> => !!a && a.platform === "TIKTOK",
+          )
+          .map((acc) => (
+            <TikTokPostSettings
+              key={acc.id}
+              accountId={acc.id}
+              username={acc.username}
+              settings={
+                tiktokSettingsByAccount[acc.id] ?? DEFAULT_TIKTOK_SETTINGS
+              }
+              onChange={(next) =>
+                setTiktokSettingsByAccount((prev) => ({
+                  ...prev,
+                  [acc.id]: next,
+                }))
+              }
+            />
+          ))}
 
         {/* Feedback toggle — Pro only (greyed out but doesn't block free features) */}
         <div className={`rounded-xl border border-themed surface-secondary p-4 ${!isPro ? "opacity-40" : ""}`}>
@@ -2026,6 +2030,42 @@ export function PlannerSlideout({
             </div>
           </div>
         )}
+
+        {/* TikTok preview + legal disclaimer (CSG Points 4 & 5).
+            Renders only when at least one TikTok account is selected so other
+            platforms don't see a TikTok-specific preview. The disclaimer sits
+            visually adjacent to Submit so the reviewer can see the consent
+            text and the publish action in the same frame. */}
+        {(() => {
+          const selectedTikTok = Array.from(selectedAccounts)
+            .map((id) => validAccounts.find((a) => a.id === id))
+            .filter(
+              (a): a is NonNullable<typeof a> => !!a && a.platform === "TIKTOK",
+            )
+            .map((acc) => ({
+              accountId: acc.id,
+              username: acc.username,
+              settings:
+                tiktokSettingsByAccount[acc.id] ?? DEFAULT_TIKTOK_SETTINGS,
+            }));
+          if (selectedTikTok.length === 0) return null;
+          const previewCaption =
+            description.trim() +
+            (hashtags.trim() ? `\n\n${hashtags.trim()}` : "");
+          const anyBranded = selectedTikTok.some(
+            (a) => a.settings.isBrandedContent,
+          );
+          return (
+            <>
+              <TikTokPreviewCard
+                accounts={selectedTikTok}
+                caption={previewCaption}
+                videoThumbnailUrl={videoPreviewUrl}
+              />
+              <TikTokDisclaimer isBrandedContent={anyBranded} />
+            </>
+          );
+        })()}
 
         {/* Submit — gated by canPostForUser while we await Meta/TikTok app
             review for content publishing scopes. Admin-role users (incl. the

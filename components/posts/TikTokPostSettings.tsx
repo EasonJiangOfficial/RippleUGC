@@ -212,18 +212,30 @@ export function TikTokPostSettings({
         </div>
       )}
 
-      {/* Privacy (Point 2b) — no default value, user must select */}
+      {/* Privacy (Point 2b) — no default value, user must select.
+          Per TikTok CSG: when the user picks SELF_ONLY the
+          comment/duet/stitch toggles auto-disable (no one but the creator can
+          see the video, so interaction permissions don't apply). We force
+          allow* to false here so the wire payload matches the UI. */}
       <div>
         <label className="block text-sm font-medium text-themed mb-1">
           Who can view this video <span className="text-red-400">*</span>
         </label>
         <select
           value={settings.privacyLevel}
-          onChange={(e) =>
-            update({
-              privacyLevel: e.target.value as TikTokPrivacyLevel | "",
-            })
-          }
+          onChange={(e) => {
+            const next = e.target.value as TikTokPrivacyLevel | "";
+            if (next === "SELF_ONLY") {
+              update({
+                privacyLevel: next,
+                allowComment: false,
+                allowDuet: false,
+                allowStitch: false,
+              });
+            } else {
+              update({ privacyLevel: next });
+            }
+          }}
           className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
           required
           data-testid={`tiktok-privacy-${accountId}`}
@@ -249,33 +261,70 @@ export function TikTokPostSettings({
         )}
       </div>
 
-      {/* Interaction settings (Point 2c) — default OFF, grey-out per creator's settings */}
+      {/* Interaction settings (Point 2c) — default OFF, grey-out per creator's
+          settings, AND auto-disabled when privacy is SELF_ONLY (interactions
+          don't apply when only the creator can see the video). */}
       <div>
         <div className="text-sm font-medium text-themed mb-2">
           Allow others to:
         </div>
+        {settings.privacyLevel === "SELF_ONLY" && (
+          <p className="text-xs text-themed-dim mb-2">
+            Disabled because only you can view this video.
+          </p>
+        )}
         <div className="space-y-2">
           <InteractionToggle
             label="Comment"
-            checked={settings.allowComment && !info.commentDisabled}
-            disabled={info.commentDisabled}
-            disabledReason="The creator has disabled comments on their account"
+            checked={
+              settings.allowComment &&
+              !info.commentDisabled &&
+              settings.privacyLevel !== "SELF_ONLY"
+            }
+            disabled={
+              info.commentDisabled || settings.privacyLevel === "SELF_ONLY"
+            }
+            disabledReason={
+              settings.privacyLevel === "SELF_ONLY"
+                ? "Only you can view this video"
+                : "The creator has disabled comments on their account"
+            }
             onChange={(checked) => update({ allowComment: checked })}
             testId={`tiktok-comment-${accountId}`}
           />
           <InteractionToggle
             label="Duet"
-            checked={settings.allowDuet && !info.duetDisabled}
-            disabled={info.duetDisabled}
-            disabledReason="The creator has disabled Duet on their account"
+            checked={
+              settings.allowDuet &&
+              !info.duetDisabled &&
+              settings.privacyLevel !== "SELF_ONLY"
+            }
+            disabled={
+              info.duetDisabled || settings.privacyLevel === "SELF_ONLY"
+            }
+            disabledReason={
+              settings.privacyLevel === "SELF_ONLY"
+                ? "Only you can view this video"
+                : "The creator has disabled Duet on their account"
+            }
             onChange={(checked) => update({ allowDuet: checked })}
             testId={`tiktok-duet-${accountId}`}
           />
           <InteractionToggle
             label="Stitch"
-            checked={settings.allowStitch && !info.stitchDisabled}
-            disabled={info.stitchDisabled}
-            disabledReason="The creator has disabled Stitch on their account"
+            checked={
+              settings.allowStitch &&
+              !info.stitchDisabled &&
+              settings.privacyLevel !== "SELF_ONLY"
+            }
+            disabled={
+              info.stitchDisabled || settings.privacyLevel === "SELF_ONLY"
+            }
+            disabledReason={
+              settings.privacyLevel === "SELF_ONLY"
+                ? "Only you can view this video"
+                : "The creator has disabled Stitch on their account"
+            }
             onChange={(checked) => update({ allowStitch: checked })}
             testId={`tiktok-stitch-${accountId}`}
           />
@@ -371,32 +420,48 @@ export function TikTokPostSettings({
       </div>
 
       {/* Music Usage / Compliance Declaration (Point 4)
-          Required policy names link to TikTok's official pages. */}
-      <div className="text-xs text-themed-dim border-t border-themed pt-3 leading-relaxed">
-        By posting, you agree to TikTok's{" "}
-        {settings.isBrandedContent && (
-          <>
-            <a
-              href="https://www.tiktok.com/legal/page/global/bc-policy/en"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-400 hover:underline"
-            >
-              Branded Content Policy
-            </a>
-            {" and "}
-          </>
-        )}
-        <a
-          href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-blue-400 hover:underline"
-        >
-          Music Usage Confirmation
-        </a>
-        .
-      </div>
+          Per-account disclaimer — kept here for the in-card context. A
+          summary disclaimer also renders just above the Submit button. */}
+      <TikTokDisclaimer isBrandedContent={settings.isBrandedContent} />
+    </div>
+  );
+}
+
+/**
+ * Per TikTok CSG Point 4 — the legal disclaimer that must be visually
+ * adjacent to the publish action. Reused both inside each per-account card
+ * (in-context) and as a sticky block above the planner's Submit button.
+ */
+export function TikTokDisclaimer({
+  isBrandedContent,
+}: {
+  isBrandedContent: boolean;
+}) {
+  return (
+    <div className="text-xs text-themed-dim border-t border-themed pt-3 leading-relaxed">
+      By posting, you agree to TikTok's{" "}
+      {isBrandedContent && (
+        <>
+          <a
+            href="https://www.tiktok.com/legal/page/global/bc-policy/en"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-blue-400 hover:underline"
+          >
+            Branded Content Policy
+          </a>
+          {" and "}
+        </>
+      )}
+      <a
+        href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-blue-400 hover:underline"
+      >
+        Music Usage Confirmation
+      </a>
+      .
     </div>
   );
 }
