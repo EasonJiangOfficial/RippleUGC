@@ -1781,10 +1781,31 @@ export function PlannerSlideout({
 
         {/* Schedule date/time */}
         <div>
-          <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
-            <Clock className="w-4 h-4" />
-            Schedule
-          </label>
+          <div className="flex items-center justify-between mb-2">
+            <label className="block text-sm font-medium text-themed-muted flex items-center gap-2">
+              <Clock className="w-4 h-4" />
+              Schedule
+            </label>
+            {/* Post Now — short-circuits scheduling for immediate publish.
+                Useful for app-review screencasts (no waiting), demos, and
+                "publish right now" flows. Backend min buffer is 30 s when
+                warmup + approval are both off, so we pick now+45s to be
+                safely past the floor. Auto-disables warmup since warmup
+                needs 5 min of lead time. */}
+            <button
+              type="button"
+              onClick={() => {
+                const fortyFiveSecondsFromNow = new Date(Date.now() + 45_000);
+                setScheduledAt(toLocalDatetimeString(fortyFiveSecondsFromNow));
+                if (runWarmup) setRunWarmup(false);
+              }}
+              className="text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors inline-flex items-center gap-1"
+              data-testid="post-now-button"
+            >
+              <Clock className="w-3 h-3" />
+              Post now
+            </button>
+          </div>
           <DateTimePicker
             value={scheduledAt}
             onChange={(val) => setScheduledAt(val)}
