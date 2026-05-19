@@ -23,10 +23,13 @@ interface AdminManageTabProps {
   stats: AdminStats | null;
   deletingId: string | null;
   togglingPlanId: string | null;
+  togglingAdminRoleId: string | null;
   togglingOnboardingId: string | null;
+  currentUserId: string | null;
   onDeleteBrand: (id: string) => void;
   onDeleteUser: (id: string) => void;
   onTogglePlan: (userId: string, currentPlan: string) => void;
+  onToggleAdminRole: (userId: string, currentRole: string) => void;
   onToggleOnboarding: (userId: string, currentValue: boolean) => void;
   onSetTrialDays: (userId: string, days: number) => void;
   onCreateBrand: (form: {
@@ -47,10 +50,13 @@ export default function AdminManageTab({
   stats,
   deletingId,
   togglingPlanId,
+  togglingAdminRoleId,
   togglingOnboardingId,
+  currentUserId,
   onDeleteBrand,
   onDeleteUser,
   onTogglePlan,
+  onToggleAdminRole,
   onToggleOnboarding,
   onSetTrialDays,
   onCreateBrand,
@@ -307,9 +313,21 @@ export default function AdminManageTab({
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                     u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
                   }`}
-                  title={`Click to cycle plan: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
+                  title={`Plan (billing tier) — click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                 >
                   {togglingPlanId === u.id ? "..." : u.trialUser ? "TRIAL" : u.plan}
+                </button>
+                <button
+                  onClick={() => onToggleAdminRole(u.id, u.adminRole)}
+                  disabled={togglingAdminRoleId === u.id}
+                  className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
+                    u.adminRole === "ADMIN"
+                      ? "bg-purple-500/20 text-purple-300"
+                      : "bg-zinc-500/20 text-themed-dim"
+                  }`}
+                  title={`Admin role (platform permission, separate from plan) — click to flip ${u.adminRole} → ${u.adminRole === "ADMIN" ? "USER" : "ADMIN"}${u.id === currentUserId ? ". WARNING: this is YOUR account — demoting locks you out of /admin." : ""}`}
+                >
+                  {togglingAdminRoleId === u.id ? "..." : u.adminRole === "ADMIN" ? "★ ADMIN" : "user"}
                 </button>
                 <button
                   onClick={() => {

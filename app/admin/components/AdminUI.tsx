@@ -26,6 +26,7 @@ export interface AdminStats {
       email: string;
       name: string | null;
       plan: string;
+      adminRole: string; // "USER" | "ADMIN" — separate from plan
       onboardingCompleted: boolean;
       postCount: number;
       trialUser: boolean;

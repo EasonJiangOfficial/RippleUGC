@@ -89,6 +89,7 @@ export async function GET(_req: NextRequest) {
         email: true,
         name: true,
         plan: true,
+        adminRole: true,
         onboardingCompleted: true,
         trialEndsAt: true,
         stripeSubscriptionId: true,
@@ -193,6 +194,7 @@ export async function GET(_req: NextRequest) {
           email: u.email,
           name: u.name,
           plan: u.plan,
+          adminRole: u.adminRole,
           onboardingCompleted: u.onboardingCompleted,
           postCount: u._count.scheduledPosts,
           trialUser: !!isTrialUser,
@@ -241,10 +243,20 @@ export async function GET(_req: NextRequest) {
 const updateUserSchema = z.object({
   userId: z.string().min(1),
   plan: z.enum(["FREE", "PRO", "ADMIN"]).optional(),
+  // adminRole is a separate field from `plan`: it controls /admin access AND
+  // the posting-gate bypass in canPostForUser(). Flipping plan does NOT
+  // change adminRole. Self-demotion is allowed (we don't block the caller
+  // from demoting their own row) — the caller can run the seed script if
+  // they lock themselves out.
+  adminRole: z.enum(["USER", "ADMIN"]).optional(),
   onboardingCompleted: z.boolean().optional(),
   trialDays: z.number().int().min(0).max(365).optional(),
 }).refine(
-  (data) => data.plan !== undefined || data.onboardingCompleted !== undefined || data.trialDays !== undefined,
+  (data) =>
+    data.plan !== undefined ||
+    data.adminRole !== undefined ||
+    data.onboardingCompleted !== undefined ||
+    data.trialDays !== undefined,
   { message: "At least one field to update must be provided" },
 );
 
@@ -258,7 +270,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten().fieldErrors }, { status: 400 });
   }
 
-  const { userId, plan, onboardingCompleted, trialDays } = parsed.data;
+  const { userId, plan, adminRole, onboardingCompleted, trialDays } = parsed.data;
 
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, plan: true } });
   if (!user) {
@@ -280,6 +292,10 @@ export async function PATCH(req: NextRequest) {
       // Mark as admin-override so syncPlanFromStripe doesn't downgrade
       updateData.stripeSubscriptionId = "admin-override";
     }
+  }
+
+  if (adminRole !== undefined) {
+    updateData.adminRole = adminRole;
   }
 
   if (onboardingCompleted !== undefined) {
@@ -307,9 +323,12 @@ export async function PATCH(req: NextRequest) {
   if (plan !== undefined) {
     console.log(`[Admin] Set user ${userId} plan to ${plan}`);
   }
+  if (adminRole !== undefined) {
+    console.log(`[Admin] Set user ${userId} adminRole to ${adminRole}`);
+  }
   if (onboardingCompleted !== undefined) {
     console.log(`[Admin] Set user ${userId} onboardingCompleted to ${onboardingCompleted}`);
   }
 
-  return NextResponse.json({ success: true, plan, onboardingCompleted });
+  return NextResponse.json({ success: true, plan, adminRole, onboardingCompleted });
 }

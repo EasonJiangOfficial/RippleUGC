@@ -67,7 +67,9 @@ interface AdminStatsTabProps {
   deletingCreatorId: string | null;
   deletingId: string | null;
   togglingPlanId: string | null;
+  togglingAdminRoleId: string | null;
   togglingOnboardingId: string | null;
+  currentUserId: string | null;
   onSetUsageRange: (range: "7" | "30" | "90") => void;
   onSetAddCreatorPlatform: (platform: "INSTAGRAM" | "TIKTOK") => void;
   onSetAddCreatorUsername: (username: string) => void;
@@ -77,6 +79,7 @@ interface AdminStatsTabProps {
   onDeleteCreator: (id: string) => void;
   onDeleteBrand: (id: string) => void;
   onTogglePlan: (userId: string, currentPlan: string) => void;
+  onToggleAdminRole: (userId: string, currentRole: string) => void;
   onToggleOnboarding: (userId: string, currentValue: boolean) => void;
 }
 
@@ -97,7 +100,9 @@ export default function AdminStatsTab({
   deletingCreatorId,
   deletingId,
   togglingPlanId,
+  togglingAdminRoleId,
   togglingOnboardingId,
+  currentUserId,
   onSetUsageRange,
   onSetAddCreatorPlatform,
   onSetAddCreatorUsername,
@@ -107,6 +112,7 @@ export default function AdminStatsTab({
   onDeleteCreator,
   onDeleteBrand,
   onTogglePlan,
+  onToggleAdminRole,
   onToggleOnboarding,
 }: AdminStatsTabProps) {
   // ─── Worker status ────────────────────────────────────────────────────────
@@ -761,9 +767,21 @@ export default function AdminStatsTab({
                           className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
                             u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
                           }`}
-                          title={`Click to cycle plan: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
+                          title={`Plan (billing tier) — click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                         >
                           {togglingPlanId === u.id ? "..." : u.plan}
+                        </button>
+                        <button
+                          onClick={() => onToggleAdminRole(u.id, u.adminRole)}
+                          disabled={togglingAdminRoleId === u.id}
+                          className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
+                            u.adminRole === "ADMIN"
+                              ? "bg-purple-500/20 text-purple-300"
+                              : "bg-zinc-500/20 text-themed-dim"
+                          }`}
+                          title={`Admin role (platform permission, separate from plan) — click to flip ${u.adminRole} → ${u.adminRole === "ADMIN" ? "USER" : "ADMIN"}${u.id === currentUserId ? ". WARNING: this is YOUR account — demoting locks you out of /admin." : ""}`}
+                        >
+                          {togglingAdminRoleId === u.id ? "..." : u.adminRole === "ADMIN" ? "★ ADMIN" : "user"}
                         </button>
                         <button
                           onClick={() => onToggleOnboarding(u.id, u.onboardingCompleted)}

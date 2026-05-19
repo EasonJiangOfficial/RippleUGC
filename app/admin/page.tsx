@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { useSession } from "next-auth/react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Lock,
@@ -31,6 +32,8 @@ import AdminBrandBillingTab from "./components/AdminBrandBillingTab";
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 export default function AdminPage() {
+  const { data: sessionData } = useSession();
+  const currentUserId = (sessionData?.user as { id?: string } | undefined)?.id ?? null;
   const [authenticated, setAuthenticated] = useState(false);
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState("");
@@ -51,6 +54,7 @@ export default function AdminPage() {
   // Delete confirmations
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [togglingPlanId, setTogglingPlanId] = useState<string | null>(null);
+  const [togglingAdminRoleId, setTogglingAdminRoleId] = useState<string | null>(null);
 
   // Creator list for management
   const [creatorList, setCreatorList] = useState<{ id: string; email: string; name: string | null; plan: string; onboardingCompleted: boolean; role: string; createdAt: string; postCount: number }[]>([]);
@@ -429,6 +433,42 @@ export default function AdminPage() {
     }
   };
 
+  // Flip a user's adminRole between USER and ADMIN. Separate from plan —
+  // adminRole controls /admin access AND the posting-gate bypass in
+  // canPostForUser(). Lets us downgrade/promote without DB tooling.
+  const handleToggleAdminRole = async (userId: string, currentRole: string) => {
+    const nextRole = currentRole === "ADMIN" ? "USER" : "ADMIN";
+    const isSelfDemote =
+      userId === currentUserId && nextRole === "USER";
+    if (
+      isSelfDemote &&
+      !confirm(
+        "You're demoting your OWN account from ADMIN to USER. After this you'll lose access to the admin dashboard until you flip your role back via the database or the seed-reviewer script. Continue?",
+      )
+    ) {
+      return;
+    }
+    setTogglingAdminRoleId(userId);
+    try {
+      const res = await fetch("/api/admin", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, adminRole: nextRole }),
+      });
+      if (!res.ok) {
+        const data = await res.json();
+        alert(data.error ?? "Failed to update admin role");
+        return;
+      }
+      setCreatorList((prev) =>
+        prev.map((u) => (u.id === userId ? { ...u, adminRole: nextRole } : u))
+      );
+      loadStats();
+    } finally {
+      setTogglingAdminRoleId(null);
+    }
+  };
+
   const handleSetTrialDays = async (userId: string, days: number) => {
     try {
       const res = await fetch("/api/admin", {
@@ -676,10 +716,13 @@ export default function AdminPage() {
               stats={stats}
               deletingId={deletingId}
               togglingPlanId={togglingPlanId}
+              togglingAdminRoleId={togglingAdminRoleId}
               togglingOnboardingId={togglingOnboardingId}
+              currentUserId={currentUserId}
               onDeleteBrand={handleDeleteBrand}
               onDeleteUser={handleDeleteUser}
               onTogglePlan={handleTogglePlan}
+              onToggleAdminRole={handleToggleAdminRole}
               onToggleOnboarding={handleToggleOnboarding}
               onSetTrialDays={handleSetTrialDays}
               onCreateBrand={handleCreateBrand}
@@ -701,7 +744,9 @@ export default function AdminPage() {
               deletingCreatorId={deletingCreatorId}
               deletingId={deletingId}
               togglingPlanId={togglingPlanId}
+              togglingAdminRoleId={togglingAdminRoleId}
               togglingOnboardingId={togglingOnboardingId}
+              currentUserId={currentUserId}
               onSetUsageRange={setUsageRange}
               onSetAddCreatorPlatform={setAddCreatorPlatform}
               onSetAddCreatorUsername={setAddCreatorUsername}
@@ -711,6 +756,7 @@ export default function AdminPage() {
               onDeleteCreator={handleDeleteCreator}
               onDeleteBrand={handleDeleteBrand}
               onTogglePlan={handleTogglePlan}
+              onToggleAdminRole={handleToggleAdminRole}
               onToggleOnboarding={handleToggleOnboarding}
             />
           ) : activeTab === "settings" ? (
