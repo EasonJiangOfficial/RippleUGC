@@ -13,7 +13,7 @@
  * This is idempotent: re-running it for the same user finds the same
  * sa_* IDs, upserts the rows, and no-ops on already-synced posts.
  */
-import { NextResponse, after } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
@@ -47,9 +47,28 @@ function getApiKey(): string | null {
   return process.env.POST_FOR_ME_API_KEY ?? null;
 }
 
-export async function POST() {
+export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // Optional `?campaignId=...` so connections initiated from a campaign
+  // page get the new ConnectedAccount row assigned to that campaign. Without
+  // it, the row exists at the user level but the campaign page filters by
+  // campaignId and won't show it.
+  const { searchParams } = new URL(req.url);
+  const campaignIdParam = searchParams.get("campaignId") || null;
+
+  // Validate the campaign actually belongs to this user before we assign
+  // rows to it — defense against URL-tampering trying to attach an account
+  // to someone else's campaign.
+  let validCampaignId: string | null = null;
+  if (campaignIdParam) {
+    const camp = await prisma.campaign.findFirst({
+      where: { id: campaignIdParam, userId: userId! },
+      select: { id: true },
+    });
+    if (camp) validCampaignId = camp.id;
+  }
 
   const apiKey = getApiKey();
   if (!apiKey) {
@@ -124,6 +143,9 @@ export async function POST() {
           accessToken: placeholderToken,
           refreshToken: null,
           tokenExpiresAt,
+          // Only set campaignId on initial create — don't yank existing
+          // rows from one campaign into another on a refresh.
+          ...(validCampaignId ? { campaignId: validCampaignId } : {}),
         },
         update: {
           provider: "POST_FOR_ME",
@@ -133,6 +155,12 @@ export async function POST() {
           accessToken: placeholderToken,
           tokenExpiresAt,
           disconnectedAt: null,
+          // If the row exists but has no campaign assigned and the user
+          // is connecting from a campaign page, adopt it for that
+          // campaign. If it's already assigned somewhere, don't touch it.
+          ...(validCampaignId && existing && existing.campaignId === null
+            ? { campaignId: validCampaignId }
+            : {}),
         },
       });
 

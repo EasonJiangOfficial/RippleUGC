@@ -365,6 +365,18 @@ export default function CampaignDetailPage() {
   }, []);
 
   useEffect(() => {
+    // Reconcile any Post for Me connections completed on PFM's hosted
+    // success page (where our callback never fires). Pass campaignId so
+    // newly-created rows get assigned to this campaign — otherwise the
+    // row exists at the user level but the campaign page filters it out.
+    // 503 (admin / no PFM key) is fine; we ignore and proceed.
+    fetch(`/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}`, {
+      method: "POST",
+    })
+      .then(() => fetchCampaign())
+      .catch(() => fetchCampaign());
+    // Always still fetch — sync-from-pfm runs in parallel and may take
+    // a beat; fetchCampaign() below covers the admin path immediately.
     fetchCampaign();
   }, [id]);
 
@@ -376,12 +388,13 @@ export default function CampaignDetailPage() {
     const onOAuthComplete = (platform: string) => {
       oauthPendingRef.current = false;
       // For non-admin users posting via Post for Me, PFM lands them on
-      // their hosted success page instead of our callback — so the
-      // ConnectedAccount row never gets created from the OAuth flow.
-      // Reconcile via the sync-from-pfm endpoint, then refetch.
-      // Admins / no-PFM-key path: endpoint returns 503 cleanly, no
-      // side effects, and the normal fetchCampaign below covers them.
-      fetch("/api/accounts/sync-from-pfm", { method: "POST" })
+      // their hosted success page instead of our callback — reconcile
+      // via sync-from-pfm. Pass campaignId so the row gets assigned
+      // to this campaign, not just to the user.
+      fetch(
+        `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}`,
+        { method: "POST" },
+      )
         .then(() => fetchCampaign())
         .catch(() => fetchCampaign());
       setTimeout(() => {
@@ -420,7 +433,10 @@ export default function CampaignDetailPage() {
     const focusHandler = () => {
       if (oauthPendingRef.current) {
         oauthPendingRef.current = false;
-        fetch("/api/accounts/sync-from-pfm", { method: "POST" })
+        fetch(
+          `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}`,
+          { method: "POST" },
+        )
           .then(() => fetchCampaign())
           .catch(() => fetchCampaign());
       }
