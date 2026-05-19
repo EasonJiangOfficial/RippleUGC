@@ -17,6 +17,16 @@ import {
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
@@ -29,6 +39,17 @@ interface ConnectedAccountSummary {
   mediaCount: number | null;
 }
 
+type RangeDays = 7 | 30 | 90;
+
+interface TimeseriesPoint {
+  date: string; // YYYY-MM-DD
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saved: number;
+}
+
 interface CampaignStatsResponse {
   postCount: number;
   viewCount: number;
@@ -36,8 +57,28 @@ interface CampaignStatsResponse {
   commentCount: number;
   shareCount: number;
   savedCount: number;
+  timeseries: TimeseriesPoint[];
+  rangeDays: RangeDays;
   connectedAccounts: ConnectedAccountSummary[];
 }
+
+// Each line in the engagement chart. Colors chosen to be distinct in
+// both light and dark themes — they sit on the GlassCard surface, so
+// they don't need to match a particular palette; they just need to be
+// visually distinguishable.
+const METRIC_SERIES: ReadonlyArray<{
+  key: keyof Omit<TimeseriesPoint, "date">;
+  label: string;
+  color: string;
+}> = [
+  { key: "views", label: "Views", color: "#3b82f6" }, // blue
+  { key: "likes", label: "Likes", color: "#ef4444" }, // red
+  { key: "comments", label: "Comments", color: "#10b981" }, // green
+  { key: "shares", label: "Shares", color: "#f59e0b" }, // amber
+  { key: "saved", label: "Saved", color: "#a855f7" }, // purple
+];
+
+const RANGE_OPTIONS: ReadonlyArray<RangeDays> = [7, 30, 90];
 
 interface CampaignStatsCardProps {
   campaignId: string;
@@ -153,6 +194,7 @@ function StatsSkeleton() {
           />
         ))}
       </div>
+      <div className="surface-secondary border border-themed rounded-xl p-3 mb-5 h-[240px]" />
       <div className="h-3 w-32 rounded surface-secondary mb-3" />
       <div className="space-y-2">
         {Array.from({ length: 2 }).map((_, i) => (
@@ -170,14 +212,14 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
   const [data, setData] = useState<CampaignStatsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [range, setRange] = useState<RangeDays>(30);
 
   useEffect(() => {
     let cancelled = false;
     setIsLoading(true);
     setErrorMessage(null);
-    setData(null);
 
-    fetch(`/api/campaigns/${campaignId}/stats`)
+    fetch(`/api/campaigns/${campaignId}/stats?range=${range}`)
       .then(async (res) => {
         const json = (await res.json().catch(() => null)) as
           | (CampaignStatsResponse & { error?: string })
@@ -199,7 +241,7 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
     return () => {
       cancelled = true;
     };
-  }, [campaignId]);
+  }, [campaignId, range]);
 
   return (
     <GlassCard className="p-5">
@@ -255,6 +297,100 @@ export function CampaignStatsCard({ campaignId }: CampaignStatsCardProps) {
                 label="Saved"
                 value={data.savedCount}
               />
+            </div>
+
+            {/* Engagement-over-time chart. Renders even on sparse data
+                because the API zero-fills missing days — the chart shows
+                a continuous x-axis with flat lines instead of an empty
+                placeholder. */}
+            <div className="surface-secondary border border-themed rounded-xl p-3 mb-5">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-xs font-medium uppercase tracking-wider text-themed-dim">
+                  Engagement over time
+                </h3>
+                <div className="inline-flex items-center gap-0.5 surface-secondary border border-themed rounded-lg p-0.5">
+                  {RANGE_OPTIONS.map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setRange(r)}
+                      className={`px-2 py-0.5 text-xs rounded-md transition-colors ${
+                        range === r
+                          ? "bg-blue-600/20 text-blue-300"
+                          : "text-themed-dim hover:text-themed"
+                      }`}
+                    >
+                      {r}d
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <ResponsiveContainer width="100%" height={200}>
+                <LineChart
+                  data={data.timeseries}
+                  margin={{ top: 4, right: 8, left: -20, bottom: 0 }}
+                >
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    stroke="var(--glass-border)"
+                  />
+                  <XAxis
+                    dataKey="date"
+                    tick={{ fill: "var(--glass-text-dim)", fontSize: 10 }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(d: string) => {
+                      // "2026-05-18" → "May 18"
+                      const date = new Date(d);
+                      return date.toLocaleDateString(undefined, {
+                        month: "short",
+                        day: "numeric",
+                      });
+                    }}
+                    minTickGap={20}
+                  />
+                  <YAxis
+                    tick={{ fill: "var(--glass-text-dim)", fontSize: 10 }}
+                    axisLine={false}
+                    tickLine={false}
+                    tickFormatter={(v: number) => fmtNumber(v)}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: "var(--surface)",
+                      border: "1px solid var(--glass-border)",
+                      borderRadius: "0.5rem",
+                      color: "var(--glass-text)",
+                      fontSize: 12,
+                    }}
+                    // Recharts' Formatter type is loose; cast around it
+                    // rather than fight the generic.
+                    formatter={
+                      ((value: number, name: string) => [
+                        fmtNumber(value),
+                        name,
+                      ]) as never
+                    }
+                  />
+                  <Legend
+                    wrapperStyle={{ fontSize: 11, paddingTop: 4 }}
+                    iconType="circle"
+                    iconSize={8}
+                  />
+                  {METRIC_SERIES.map((series) => (
+                    <Line
+                      key={series.key}
+                      type="monotone"
+                      dataKey={series.key}
+                      name={series.label}
+                      stroke={series.color}
+                      strokeWidth={2}
+                      dot={false}
+                      activeDot={{ r: 4 }}
+                    />
+                  ))}
+                </LineChart>
+              </ResponsiveContainer>
             </div>
 
             <h3 className="text-xs font-medium uppercase tracking-wider text-themed-dim mb-2">
