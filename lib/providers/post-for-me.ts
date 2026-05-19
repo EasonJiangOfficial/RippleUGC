@@ -34,7 +34,7 @@
  *     account on next refresh via the `external_id` lookup. Set up a
  *     webhook on `social.account.created` for instant binding.
  */
-import axios from "axios";
+import axios, { isAxiosError } from "axios";
 import type { ConnectedAccount, Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import type {
@@ -202,24 +202,49 @@ export const postForMeProvider: PostingProvider = {
     if (campaignId) callbackUrl.searchParams.set("campaignId", campaignId);
     if (returnUrl) callbackUrl.searchParams.set("returnUrl", returnUrl);
 
-    const body = {
+    const body: Record<string, unknown> = {
       platform: platformSlug(platform),
       external_id: userId,
       // permissions=feeds enables sync of native posts (not just ones
       // published through Post for Me). Without it, GET feeds is empty.
       permissions: ["posts", "feeds"],
-      redirect_url_override: callbackUrl.toString(),
     };
-
-    const res = await axios.post<PfmAuthUrlResponse>(
-      `${getApiBase()}/v1/social-accounts/auth-url`,
-      body,
-      { headers: pfmHeaders(), timeout: REQUEST_TIMEOUT_MS },
-    );
-    if (!res.data?.url) {
-      throw new Error("POST_FOR_ME returned no auth URL");
+    // Only send redirect_url_override when explicitly enabled — PFM's
+    // spec note: "This override will not work when using our system
+    // credentials." With their credentials (Quickstart) it can return
+    // 400 if the URL isn't whitelisted in the PFM dashboard. Set
+    // POST_FOR_ME_USE_REDIRECT_OVERRIDE=true once you've whitelisted
+    // your callback URL.
+    if (process.env.POST_FOR_ME_USE_REDIRECT_OVERRIDE === "true") {
+      body.redirect_url_override = callbackUrl.toString();
     }
-    return res.data.url;
+
+    try {
+      const res = await axios.post<PfmAuthUrlResponse>(
+        `${getApiBase()}/v1/social-accounts/auth-url`,
+        body,
+        { headers: pfmHeaders(), timeout: REQUEST_TIMEOUT_MS },
+      );
+      if (!res.data?.url) {
+        throw new Error("POST_FOR_ME returned no auth URL");
+      }
+      return res.data.url;
+    } catch (err: unknown) {
+      // Surface PFM's actual error body so 400s aren't opaque. They
+      // usually return `{ message, errors }` or similar.
+      if (isAxiosError(err)) {
+        const status = err.response?.status;
+        const data = err.response?.data;
+        const detail =
+          typeof data === "string" ? data : JSON.stringify(data ?? {});
+        console.error(
+          `[POST_FOR_ME auth-url] HTTP ${status}: ${detail}`,
+          { sentBody: body },
+        );
+        throw new Error(`POST_FOR_ME auth-url ${status}: ${detail}`);
+      }
+      throw err;
+    }
   },
 
   async publish(
