@@ -41,13 +41,17 @@ async function main(): Promise<void> {
   // Trial dates: give the reviewer a year so nothing expires mid-review.
   const oneYearFromNow = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
 
+  // adminRole stays USER so middleware.ts blocks this account from /admin*
+  // and /api/admin (no access to platform-wide cost/usage/user data). The
+  // posting gate is opened via the REVIEWER_EMAIL_LIST check in
+  // canPostForUser(), not via adminRole.
   const user = await prisma.user.upsert({
     where: { email },
     create: {
       email,
       name,
       passwordHash,
-      adminRole: "ADMIN",
+      adminRole: "USER",
       plan: "PRO",
       planExpiresAt: oneYearFromNow,
       trialEndsAt: oneYearFromNow,
@@ -58,7 +62,7 @@ async function main(): Promise<void> {
     update: {
       // Always re-set the password (lets you rotate by re-running the script).
       passwordHash,
-      adminRole: "ADMIN",
+      adminRole: "USER",
       plan: "PRO",
       planExpiresAt: oneYearFromNow,
       emailVerified: true,
@@ -73,18 +77,15 @@ async function main(): Promise<void> {
     },
   });
 
-  console.log("[seed-reviewer] ✓ admin account ready");
+  console.log("[seed-reviewer] ✓ reviewer account ready");
   console.log("  email      :", user.email);
-  console.log("  password   :", password);
-  console.log("  adminRole  :", user.adminRole);
+  console.log("  adminRole  :", user.adminRole, "(USER — no /admin access)");
   console.log("  plan       :", user.plan);
   console.log("  userId     :", user.id);
   console.log("");
-  console.log("Give this login to Meta / TikTok / YouTube App Review:");
-  console.log("  → " + user.email);
-  console.log("  → " + password);
-  console.log("");
-  console.log("Reviewer sees posting available because adminRole === 'ADMIN'.");
+  console.log("Password: set via REVIEWER_PASSWORD env (not printed for safety).");
+  console.log("Posting bypass: granted because this email is in REVIEWER_EMAILS.");
+  console.log("Give the email + password (whatever you set) to App Review.");
 }
 
 main()

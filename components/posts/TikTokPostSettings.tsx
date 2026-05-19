@@ -74,6 +74,10 @@ interface Props {
   onChange: (next: TikTokSettings) => void;
   /** Optional duration of the chosen video, for client-side validation */
   videoDurationSec?: number | null;
+  /** Fires when the per-account "too long" verdict changes, so the parent
+   *  planner can block its Submit button. CSG Point 1: videos longer than
+   *  the creator's max_video_post_duration_sec must not be publishable. */
+  onValidityChange?: (info: { tooLong: boolean }) => void;
 }
 
 export function TikTokPostSettings({
@@ -82,10 +86,15 @@ export function TikTokPostSettings({
   settings,
   onChange,
   videoDurationSec,
+  onValidityChange,
 }: Props) {
   const [info, setInfo] = useState<CreatorInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // Transient flag: true for one render cycle after enabling Branded
+  // Content auto-cleared SELF_ONLY (so the user knows why their privacy
+  // selection disappeared). Cleared as soon as they pick a new value.
+  const [privacyClearedByBranded, setPrivacyClearedByBranded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -143,6 +152,14 @@ export function TikTokPostSettings({
     info?.maxVideoPostDurationSec !== null &&
     info?.maxVideoPostDurationSec !== undefined &&
     videoDurationSec > info.maxVideoPostDurationSec;
+
+  // Bubble the verdict up so the planner can disable Submit. Fires on every
+  // change so the parent stays in sync. We deliberately depend on
+  // onValidityChange too — React's stale-closure rules mean the callback
+  // must be in deps to always run with the latest setter.
+  useEffect(() => {
+    onValidityChange?.({ tooLong });
+  }, [tooLong, onValidityChange]);
 
   if (loading) {
     return (
@@ -224,6 +241,9 @@ export function TikTokPostSettings({
           value={settings.privacyLevel}
           onChange={(e) => {
             const next = e.target.value as TikTokPrivacyLevel | "";
+            // User picked a new privacy — dismiss the "we just cleared
+            // your privacy" banner if it was showing.
+            if (privacyClearedByBranded) setPrivacyClearedByBranded(false);
             if (next === "SELF_ONLY") {
               update({
                 privacyLevel: next,
@@ -264,6 +284,15 @@ export function TikTokPostSettings({
         {brandedBlocksPrivate && (
           <p className="text-xs text-themed-dim mt-1">
             Branded content visibility cannot be set to private.
+          </p>
+        )}
+        {privacyClearedByBranded && (
+          <p
+            className="text-xs text-amber-400 bg-amber-500/5 border border-amber-500/40 rounded-lg p-2 mt-2"
+            data-testid={`tiktok-privacy-cleared-${accountId}`}
+          >
+            Privacy was cleared because branded content cannot be private —
+            choose Public, Friends, or Followers above.
           </p>
         )}
       </div>
@@ -405,8 +434,10 @@ export function TikTokPostSettings({
                   // directions (privacy-first and brand-first).
                   if (next && settings.privacyLevel === "SELF_ONLY") {
                     update({ isBrandedContent: true, privacyLevel: "" });
+                    setPrivacyClearedByBranded(true);
                   } else {
                     update({ isBrandedContent: next });
+                    if (!next) setPrivacyClearedByBranded(false);
                   }
                 }}
                 className="mt-0.5"

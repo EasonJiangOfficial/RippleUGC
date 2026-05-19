@@ -6,6 +6,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
+import {
+  canPostForUser,
+  buildPostingGateErrorJson,
+} from "@/lib/feature-flags";
 import { prisma } from "@/lib/prisma";
 import { postQueue, engagementQueue } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
@@ -460,7 +464,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
 // ─── PATCH ────────────────────────────────────────────────────────────────────
 
 export async function PATCH(req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireSession();
+  const { session, userId, error } = await requireSession();
   if (error) return error;
 
   const { id } = await params;
@@ -469,6 +473,18 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const isReschedule = post.status === "FAILED";
+
+  // Rescheduling a FAILED post re-enqueues a publish job, so gate it behind
+  // the same posting check as POST /api/posts. Plain edits to SCHEDULED /
+  // PENDING_APPROVAL posts (caption tweaks etc.) don't trigger a new publish
+  // and stay open.
+  if (isReschedule) {
+    const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
+    const email = session?.user?.email;
+    if (!canPostForUser(adminRole, email)) {
+      return NextResponse.json(buildPostingGateErrorJson(), { status: 403 });
+    }
+  }
   const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL"];
   if (!editableStatuses.includes(post.status)) {
     return NextResponse.json(

@@ -6,6 +6,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
+import {
+  canPostForUser,
+  buildPostingGateErrorJson,
+} from "@/lib/feature-flags";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import { getPublicUrl } from "@/lib/storage";
@@ -21,8 +25,14 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { userId, error } = await requireSession();
+  const { session, userId, error } = await requireSession();
   if (error) return error;
+
+  const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
+  const email = session?.user?.email;
+  if (!canPostForUser(adminRole, email)) {
+    return NextResponse.json(buildPostingGateErrorJson(), { status: 403 });
+  }
 
   const rl = await checkRateLimit(`retry-target:${userId}`, { maxRequests: 10, windowSec: 60 });
   if (!rl.allowed) return NextResponse.json({ error: "Too many retries. Wait a moment." }, { status: 429 });

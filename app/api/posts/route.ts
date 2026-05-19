@@ -68,7 +68,8 @@ export async function POST(req: NextRequest) {
   if (error) return error;
 
   const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
-  if (!canPostForUser(adminRole)) {
+  const email = session?.user?.email;
+  if (!canPostForUser(adminRole, email)) {
     return NextResponse.json(
       { error: POSTING_COMING_SOON_MESSAGE, comingSoon: true },
       { status: 403 }

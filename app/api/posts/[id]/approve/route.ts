@@ -4,6 +4,10 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import {
+  canPostForUser,
+  buildPostingGateErrorJson,
+} from "@/lib/feature-flags";
 import { prisma } from "@/lib/prisma";
 import { handleApprovalDecision } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -13,8 +17,17 @@ export async function POST(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { userId, error } = await requireSession();
+  const { session, userId, error } = await requireSession();
   if (error) return error;
+
+  // Approval enqueues a publish job — gate behind the same posting check
+  // as POST /api/posts. While posting is off for normal users, approvals
+  // can't ship either.
+  const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
+  const email = session?.user?.email;
+  if (!canPostForUser(adminRole, email)) {
+    return NextResponse.json(buildPostingGateErrorJson(), { status: 403 });
+  }
 
   const rl = await checkRateLimit(`approve:${userId}`, { maxRequests: 20, windowSec: 60 });
   if (!rl.allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });

@@ -336,7 +336,7 @@ export default function AccountsPage() {
             Connected Accounts
           </h1>
           <p className="mt-2 text-themed-muted">
-            Manage your social media channels for auto-posting.
+            Manage your connected social channels and schedule posts.
           </p>
         </div>
         <div className="flex flex-wrap gap-3">

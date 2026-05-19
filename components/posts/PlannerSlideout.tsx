@@ -213,7 +213,8 @@ export function PlannerSlideout({
   const { data: sessionData } = useSession();
   const sessionAdminRole = (sessionData?.user as { adminRole?: string } | undefined)
     ?.adminRole;
-  const postingEnabled = canPostForUser(sessionAdminRole);
+  const sessionEmail = sessionData?.user?.email ?? null;
+  const postingEnabled = canPostForUser(sessionAdminRole, sessionEmail);
 
   // ─── Pro plan check ───────────────────────────────────────────────────────
   const [isPro, setIsPro] = useState(false);
@@ -362,6 +363,17 @@ export function PlannerSlideout({
   const [file, setFile] = useState<File | null>(null);
   const [driveUrl, setDriveUrl] = useState("");
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
+  // Uploaded-video duration in seconds, captured from the <video> element's
+  // metadata. Passed into TikTokPostSettings for CSG Point 1 enforcement
+  // (block submit if any selected TikTok account's
+  // max_video_post_duration_sec is exceeded).
+  const [videoDurationSec, setVideoDurationSec] = useState<number | null>(null);
+  // Per-account "this TikTok account would reject the uploaded video as too
+  // long" map. Populated by TikTokPostSettings via its onValidityChange
+  // callback. The Submit button's disable logic ORs over this.
+  const [tiktokTooLongByAccount, setTiktokTooLongByAccount] = useState<
+    Record<string, boolean>
+  >({});
   const [videoThumbUrl, setVideoThumbUrl] = useState<string | null>(null);
   const [description, setDescription] = useState("");
   const [script, setScript] = useState("");
@@ -1716,6 +1728,15 @@ export function PlannerSlideout({
                         controls
                         playsInline
                         preload="auto"
+                        onLoadedMetadata={(e) => {
+                          // Capture duration for TikTok CSG enforcement.
+                          // Browsers report Infinity on some WebM files
+                          // until further interaction — guard with isFinite.
+                          const d = (e.target as HTMLVideoElement).duration;
+                          setVideoDurationSec(
+                            Number.isFinite(d) && d > 0 ? d : null,
+                          );
+                        }}
                         {...(videoThumbUrl ? { poster: videoThumbUrl } : {})}
                       >
                         <source src={videoPreviewUrl} type={file?.type || "video/mp4"} />
@@ -1787,24 +1808,36 @@ export function PlannerSlideout({
               Schedule
             </label>
             {/* Post Now — short-circuits scheduling for immediate publish.
-                Useful for app-review screencasts (no waiting), demos, and
-                "publish right now" flows. Backend min buffer is 30 s when
-                warmup + approval are both off, so we pick now+45s to be
-                safely past the floor. Auto-disables warmup since warmup
-                needs 5 min of lead time. */}
-            <button
-              type="button"
-              onClick={() => {
-                const fortyFiveSecondsFromNow = new Date(Date.now() + 45_000);
-                setScheduledAt(toLocalDatetimeString(fortyFiveSecondsFromNow));
-                if (runWarmup) setRunWarmup(false);
-              }}
-              className="text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors inline-flex items-center gap-1"
-              data-testid="post-now-button"
-            >
-              <Clock className="w-3 h-3" />
-              Post now
-            </button>
+                Useful for app-review screencasts (no waiting) and demos.
+                Implementation notes:
+                  - toLocalDatetimeString truncates to minute precision, so
+                    raw now+45s would land in the past for ~half the minute.
+                    Round UP to the next minute boundary, with a 90 s floor.
+                    That guarantees ≥30 s clear of the backend min buffer
+                    (and ≥0 s clear after truncation) in every case.
+                  - Personal feedback would otherwise push the backend
+                    min-buffer to 5 min, so we disable it.
+                  - Warmup needs 5 min of lead time — also disable.
+                  - Brand-required approval is unavoidable (5 min lead),
+                    so we hide Post Now entirely on those campaigns. */}
+            {!brandRequireApproval && (
+              <button
+                type="button"
+                onClick={() => {
+                  // Round up to next minute boundary, with ≥90 s buffer.
+                  const target =
+                    Math.ceil((Date.now() + 90_000) / 60_000) * 60_000;
+                  setScheduledAt(toLocalDatetimeString(new Date(target)));
+                  if (runWarmup) setRunWarmup(false);
+                  if (feedbackEnabled) setFeedbackEnabled(false);
+                }}
+                className="text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors inline-flex items-center gap-1"
+                data-testid="post-now-button"
+              >
+                <Clock className="w-3 h-3" />
+                Post now
+              </button>
+            )}
           </div>
           <DateTimePicker
             value={scheduledAt}
@@ -1824,7 +1857,7 @@ export function PlannerSlideout({
               Run warmup before posting
             </label>
             <p className="text-xs text-themed-dim mt-0.5">
-              Browses your feed for ~5 min before each post to look natural. Turn off for instant publishing.
+              Pre-warms the session for ~5 min before publishing so the post lands reliably. Turn off for immediate publishing.
             </p>
           </div>
           <label
@@ -1927,6 +1960,12 @@ export function PlannerSlideout({
                   ...prev,
                   [acc.id]: next,
                 }))
+              }
+              videoDurationSec={videoDurationSec}
+              onValidityChange={({ tooLong }) =>
+                setTiktokTooLongByAccount((prev) =>
+                  prev[acc.id] === tooLong ? prev : { ...prev, [acc.id]: tooLong },
+                )
               }
             />
           ))}
@@ -2126,7 +2165,12 @@ export function PlannerSlideout({
                 const acc = validAccounts.find((a) => a.id === id);
                 if (acc?.platform !== "TIKTOK") return false;
                 const s = tiktokSettingsByAccount[id];
-                return !s || !isTikTokSettingsValid(s);
+                if (!s || !isTikTokSettingsValid(s)) return true;
+                // CSG Point 1: block submit when video exceeds the
+                // creator's max_video_post_duration_sec on any selected
+                // TikTok account.
+                if (tiktokTooLongByAccount[id]) return true;
+                return false;
               })
             }
           >

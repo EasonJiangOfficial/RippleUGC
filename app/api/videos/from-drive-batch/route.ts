@@ -14,6 +14,10 @@ import { postQueue } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
+import {
+  canPostForUser,
+  buildPostingGateErrorJson,
+} from "@/lib/feature-flags";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -73,8 +77,14 @@ async function downloadFromDrive(fileId: string): Promise<{ buffer: Buffer; cont
 }
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  const { session, userId, error } = await requireSession();
   if (error) return error;
+
+  const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
+  const email = session?.user?.email;
+  if (!canPostForUser(adminRole, email)) {
+    return NextResponse.json(buildPostingGateErrorJson(), { status: 403 });
+  }
 
   const rl = await checkRateLimit(`drive-batch:${userId}`, { maxRequests: 5, windowSec: 3600 });
   if (!rl.allowed) {
@@ -112,6 +122,25 @@ export async function POST(req: NextRequest) {
       const accounts = await prisma.connectedAccount.findMany({
         where: { id: { in: file.accountIds }, userId: userId! },
       });
+
+      // TikTok requires per-post privacy + interaction + disclosure settings
+      // (Content Sharing Guidelines Points 2-4). The Drive-batch flow has no
+      // UI for those, so trying to publish would fail at the worker with
+      // "TikTok target missing required privacy_level". Block early with a
+      // clear message until per-file TikTok settings are added.
+      const tikTokAccounts = accounts.filter((a) => a.platform === "TIKTOK");
+      if (tikTokAccounts.length > 0) {
+        results.push({
+          filename: file.filename,
+          videoId: "",
+          postId: "",
+          status: "error",
+          error:
+            "TikTok requires per-post settings (privacy, interactions, disclosure) that aren't supported in batch Drive uploads. Schedule TikTok posts individually from the planner.",
+        });
+        continue;
+      }
+
       if (accounts.length !== file.accountIds.length) {
         results.push({
           filename: file.filename,
