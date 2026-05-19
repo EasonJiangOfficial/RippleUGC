@@ -12,6 +12,16 @@ export const YOUTUBE_ENABLED: boolean =
   process.env.NEXT_PUBLIC_YOUTUBE_ENABLED === "true";
 
 /**
+ * COMMUNITY_ENABLED: gates the community-licenses admin routes. Default
+ * false; flip on per-environment via NEXT_PUBLIC_COMMUNITY_ENABLED=true.
+ * Added now so the admin community routes can import this without
+ * breaking the build — the actual gating semantics inside those routes
+ * are owned by the community feature team.
+ */
+export const COMMUNITY_ENABLED: boolean =
+  process.env.NEXT_PUBLIC_COMMUNITY_ENABLED === "true";
+
+/**
  * POSTING_ENABLED: false in production until each platform's posting
  * permission is approved (Meta `instagram_business_content_publish`, TikTok
  * `video.publish`, etc.). While false, normal users see a "Coming Soon" CTA;
