@@ -67,27 +67,28 @@ export async function GET(req: NextRequest) {
     // semantics consistent across providers.
     const placeholderToken = encrypt(`pfm:${sa.id}`);
 
+    // Use PFM's `user_id` (the platform's IG/TT user ID) as our
+    // platformUserId so the row stays meaningful — `sa.id` (the PFM
+    // handle) goes in `providerAccountId`. Falls back to sa.id only if
+    // PFM didn't return user_id (shouldn't happen per spec, but be safe).
+    const platformUserId = sa.user_id ?? sa.id;
+
     const account = await prisma.connectedAccount.upsert({
       where: {
         userId_platform_platformUserId: {
           userId: userId!,
           platform: platformParam,
-          // sa.id is unique within Post for Me; use it as platformUserId
-          // for the POST_FOR_ME provider so the existing
-          // @@unique([userId, platform, platformUserId]) constraint stays
-          // intact (we don't have a real IG/TT user ID here).
-          platformUserId: sa.id,
+          platformUserId,
         },
       },
       create: {
         userId: userId!,
         platform: platformParam,
-        platformUserId: sa.id,
+        platformUserId,
         provider: "POST_FOR_ME",
         providerAccountId: sa.id,
-        username: sa.username ?? sa.display_name ?? sa.id.slice(0, 16),
-        displayName: sa.display_name ?? null,
-        profilePictureUrl: sa.profile_picture_url ?? null,
+        username: sa.username ?? sa.id.slice(0, 16),
+        profilePictureUrl: sa.profile_photo_url ?? null,
         accessToken: placeholderToken,
         refreshToken: null,
         tokenExpiresAt: sa.access_token_expires_at
@@ -98,9 +99,8 @@ export async function GET(req: NextRequest) {
       update: {
         provider: "POST_FOR_ME",
         providerAccountId: sa.id,
-        username: sa.username ?? sa.display_name ?? sa.id.slice(0, 16),
-        displayName: sa.display_name ?? null,
-        profilePictureUrl: sa.profile_picture_url ?? null,
+        username: sa.username ?? sa.id.slice(0, 16),
+        profilePictureUrl: sa.profile_photo_url ?? null,
         accessToken: placeholderToken,
         tokenExpiresAt: sa.access_token_expires_at
           ? new Date(sa.access_token_expires_at)

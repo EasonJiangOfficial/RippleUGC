@@ -14,6 +14,25 @@
  *   https://www.postforme.dev/developers
  *   https://www.postforme.dev/resources/getting-post-analytics
  *   https://www.postforme.dev/resources/scheduling-and-managing-the-post-lifecycle
+ *
+ * Spec notes (matched against OpenAPI 2026-05-19):
+ *   - TikTok `privacy_status` only accepts "public" | "private" — TikTok's
+ *     native four-value privacy enum (PUBLIC_TO_EVERYONE / SELF_ONLY / etc.)
+ *     is reduced here. We map SELF_ONLY → private, everything else → public.
+ *   - Status polling is on /v1/social-post-results with `post_id` (NOT
+ *     `social_post_id`); result rows expose `success` (bool) and
+ *     `platform_data.id` rather than a `status` enum + `platform_post_id`.
+ *   - Feed items have platform-specific `metrics` shapes — IG uses
+ *     `likes/comments/views/shares/saved`, TikTok consumer API uses
+ *     `like_count/comment_count/share_count/view_count` (no saved exposed).
+ *   - Pagination: `meta.cursor` + `meta.has_more`, not `next_cursor`.
+ *   - `SocialAccountDto` exposes `profile_photo_url` (not _picture_) and
+ *     `user_id` (the platform's user ID — distinct from the PFM `sa_*`).
+ *   - `redirect_url_override` is ignored when PFM uses its own approved
+ *     IG/TikTok credentials (Quickstart). In that mode the user lands on
+ *     PFM's hosted success page; our /accounts page picks up the new
+ *     account on next refresh via the `external_id` lookup. Set up a
+ *     webhook on `social.account.created` for instant binding.
  */
 import axios from "axios";
 import type { ConnectedAccount, Platform } from "@prisma/client";
@@ -56,43 +75,102 @@ function platformSlug(platform: Platform): "instagram" | "tiktok" {
   throw new Error(`POST_FOR_ME does not support platform ${platform}`);
 }
 
+/**
+ * Map our internal 4-value TikTok privacy to PFM's 2-value enum. TikTok
+ * native distinguishes PUBLIC_TO_EVERYONE / MUTUAL_FOLLOW_FRIENDS /
+ * FOLLOWER_OF_CREATOR / SELF_ONLY; PFM only exposes "public" | "private".
+ * Friends + followers are lost in translation — they collapse to public.
+ */
+function mapTikTokPrivacy(
+  privacyLevel: NonNullable<PublishOptions["tiktok"]>["privacyLevel"],
+): "public" | "private" {
+  return privacyLevel === "SELF_ONLY" ? "private" : "public";
+}
+
+// ─── PFM response shapes (per OpenAPI spec) ──────────────────────────────────
+
 interface PfmSocialAccount {
-  id: string;
+  id: string;                       // sa_* / spc_*
   platform: string;
   username?: string | null;
-  display_name?: string | null;
-  profile_picture_url?: string | null;
+  user_id?: string | null;          // platform's user ID (IG/TT)
+  profile_photo_url?: string | null;
   external_id?: string | null;
-  status?: string | null;
+  status?: "connected" | "disconnected";
   access_token_expires_at?: string | null;
 }
 
 interface PfmAuthUrlResponse {
   url: string;
+  platform: string;
+}
+
+interface PfmInstagramMetrics {
+  likes?: number;
+  comments?: number;
+  views?: number;
+  reach?: number;
+  saved?: number;
+  shares?: number;
+}
+
+interface PfmTikTokMetrics {
+  like_count?: number;
+  comment_count?: number;
+  share_count?: number;
+  view_count?: number;
+}
+
+interface PfmTikTokBusinessMetrics {
+  likes?: number;
+  comments?: number;
+  shares?: number;
+  favorites?: number;
+  video_views?: number;
+}
+
+interface PfmMediaItem {
+  url?: string;
+  thumbnail_url?: string;
 }
 
 interface PfmFeedItem {
-  id?: string;
-  platform_post_id?: string;
-  caption?: string | null;
-  media_url?: string | null;
-  thumbnail_url?: string | null;
-  media_type?: string | null;
+  platform: string;
+  platform_post_id: string;
+  social_post_id?: string | null;
+  external_post_id?: string | null;
   posted_at?: string | null;
-  metrics?: {
-    like_count?: number;
-    comment_count?: number;
-    view_count?: number;
-    share_count?: number;
-    save_count?: number;
-    saved_count?: number;
-  } | null;
+  caption?: string | null;
+  media?: PfmMediaItem[] | null;
+  platform_url?: string | null;
+  metrics?:
+    | PfmInstagramMetrics
+    | PfmTikTokMetrics
+    | PfmTikTokBusinessMetrics
+    | null;
 }
 
 interface PfmFeedResponse {
   data?: PfmFeedItem[];
-  items?: PfmFeedItem[];
-  next_cursor?: string | null;
+  meta?: {
+    cursor?: string | null;
+    has_more?: boolean;
+    limit?: number;
+  };
+}
+
+interface PfmSocialPostResult {
+  id: string;
+  social_account_id?: string;
+  post_id?: string;
+  success?: boolean;
+  error?: unknown;
+  platform_data?: { id?: string; url?: string } | null;
+}
+
+interface PfmSocialPostResponse {
+  id: string;
+  status?: "draft" | "scheduled" | "processing" | "processed";
 }
 
 export const postForMeProvider: PostingProvider = {
@@ -112,10 +190,12 @@ export const postForMeProvider: PostingProvider = {
     if (!nextAuthUrl) throw new Error("NEXTAUTH_URL is missing");
     const baseUrl = nextAuthUrl.replace(/\/+$/, "");
 
-    // Our callback brokers between Post for Me's redirect and the
-    // /accounts (or /campaigns/[id]) page the UI expects. Pass
-    // platform + userId + campaignId + returnUrl as query so the
-    // callback can resolve the right account row.
+    // Build the URL PFM will redirect back to once the user finishes
+    // platform OAuth. Note: PFM ignores `redirect_url_override` when
+    // running on their own (Quickstart) credentials — in that mode the
+    // user lands on PFM's hosted success page and the binding happens
+    // via webhook (or a manual /accounts refresh that re-runs the
+    // external_id lookup below).
     const callbackUrl = new URL(`${baseUrl}/api/oauth/post-for-me/callback`);
     callbackUrl.searchParams.set("platform", platform);
     callbackUrl.searchParams.set("uid", userId);
@@ -154,9 +234,6 @@ export const postForMeProvider: PostingProvider = {
     }
     const platform = platformSlug(account.platform);
 
-    // platform_configurations key differs per platform. IG uses
-    // `placement: "reels"`. TikTok uses TikTok's CSG field names (mapped
-    // from our internal naming below).
     const platform_configurations: Record<string, unknown> = {};
     if (platform === "instagram") {
       platform_configurations.instagram = {
@@ -170,7 +247,9 @@ export const postForMeProvider: PostingProvider = {
       }
       platform_configurations.tiktok = {
         caption: options.caption,
-        privacy_status: options.tiktok.privacyLevel,
+        // PFM only accepts "public" | "private" — see mapTikTokPrivacy
+        // for why FRIENDS / FOLLOWERS collapse to public.
+        privacy_status: mapTikTokPrivacy(options.tiktok.privacyLevel),
         allow_comment: options.tiktok.allowComment,
         allow_duet: options.tiktok.allowDuet,
         allow_stitch: options.tiktok.allowStitch,
@@ -187,14 +266,11 @@ export const postForMeProvider: PostingProvider = {
       platform_configurations,
     };
 
-    const res = await axios.post<{
-      id: string;
-      status?: string;
-      platform_post_id?: string;
-    }>(`${getApiBase()}/v1/social-posts`, body, {
-      headers: pfmHeaders(),
-      timeout: REQUEST_TIMEOUT_MS,
-    });
+    const res = await axios.post<PfmSocialPostResponse>(
+      `${getApiBase()}/v1/social-posts`,
+      body,
+      { headers: pfmHeaders(), timeout: REQUEST_TIMEOUT_MS },
+    );
 
     const postId = res.data?.id;
     if (!postId) {
@@ -203,10 +279,6 @@ export const postForMeProvider: PostingProvider = {
       );
     }
 
-    // Poll for completion + native platform post id. Post for Me transitions
-    // draft → scheduled → processing → processed. We need the
-    // platform_post_id for /v1/social-post-results so the rest of the app
-    // can keep using IG media IDs / TikTok video IDs as the canonical ref.
     const platformPostId = await pollPostForMePublish(postId);
     return { platformPostId };
   },
@@ -229,21 +301,16 @@ export const postForMeProvider: PostingProvider = {
 
     for (const item of feed) {
       try {
-        const platformPostId = item.platform_post_id ?? item.id;
+        const platformPostId = item.platform_post_id;
         if (!platformPostId) {
           errors++;
           continue;
         }
         const postedAt = item.posted_at ? new Date(item.posted_at) : new Date();
-        const m = item.metrics ?? {};
-        // Post for Me names the saved metric inconsistently across IG/TT
-        // in their docs — accept both `save_count` and `saved_count`.
-        const savedCount =
-          typeof m.save_count === "number"
-            ? m.save_count
-            : typeof m.saved_count === "number"
-              ? m.saved_count
-              : 0;
+        const metrics = normalizeMetrics(item, account.platform);
+        const mediaPrimary = Array.isArray(item.media) ? item.media[0] : null;
+        const mediaUrl =
+          mediaPrimary?.thumbnail_url ?? mediaPrimary?.url ?? null;
 
         await prisma.platformPost.upsert({
           where: {
@@ -257,30 +324,30 @@ export const postForMeProvider: PostingProvider = {
             platformPostId,
             platform: account.platform,
             caption: item.caption ?? null,
-            mediaUrl: item.thumbnail_url ?? item.media_url ?? null,
-            mediaType: item.media_type ?? null,
-            viewCount: m.view_count ?? 0,
-            likeCount: m.like_count ?? 0,
-            commentCount: m.comment_count ?? 0,
-            shareCount: m.share_count ?? 0,
-            savedCount,
+            mediaUrl,
+            mediaType: null,
+            viewCount: metrics.viewCount,
+            likeCount: metrics.likeCount,
+            commentCount: metrics.commentCount,
+            shareCount: metrics.shareCount,
+            savedCount: metrics.savedCount,
             postedAt,
           },
           update: {
             caption: item.caption ?? null,
-            mediaUrl: item.thumbnail_url ?? item.media_url ?? null,
-            viewCount: m.view_count ?? 0,
-            likeCount: m.like_count ?? 0,
-            commentCount: m.comment_count ?? 0,
-            shareCount: m.share_count ?? 0,
-            savedCount,
+            mediaUrl,
+            viewCount: metrics.viewCount,
+            likeCount: metrics.likeCount,
+            commentCount: metrics.commentCount,
+            shareCount: metrics.shareCount,
+            savedCount: metrics.savedCount,
             viewsFrozen: false,
           },
         });
         synced++;
       } catch (err) {
         console.error(
-          `[POST_FOR_ME sync] error on item ${item.id ?? "?"}:`,
+          `[POST_FOR_ME sync] error on item ${item.platform_post_id ?? "?"}:`,
           err instanceof Error ? err.message : err,
         );
         errors++;
@@ -313,15 +380,16 @@ export async function findRecentSocialAccount(
       params: {
         external_id: userId,
         platform: slug,
+        status: "connected",
       },
     },
   );
   const items = res.data?.data ?? [];
-  // Most recent connection first. Post for Me's API doesn't promise sort
-  // order — sort defensively by id (cuid-ish prefixed strings sort by
-  // creation when same prefix).
+  // PFM's API doesn't promise sort order — sort defensively by id (PFM
+  // prefixes like sa_ / spc_ sort lexicographically by creation when
+  // prefix is constant).
   items.sort((a, b) => (b.id ?? "").localeCompare(a.id ?? ""));
-  return items.find((a) => a.status !== "disconnected") ?? items[0] ?? null;
+  return items[0] ?? null;
 }
 
 export async function disconnectSocialAccount(
@@ -341,40 +409,46 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
   for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
     await sleep(POLL_INTERVAL_MS);
 
-    const resultsRes = await axios.get<{
-      data?: Array<{
-        social_post_id?: string;
-        status?: string;
-        platform_post_id?: string | null;
-        error?: string | null;
-      }>;
-    }>(`${getApiBase()}/v1/social-post-results`, {
-      headers: pfmHeaders(),
-      timeout: REQUEST_TIMEOUT_MS,
-      params: { social_post_id: socialPostId },
-    });
-
-    const result = (resultsRes.data?.data ?? []).find(
-      (r) => r.social_post_id === socialPostId,
+    // PFM filters by `post_id` (not `social_post_id`). The result row
+    // exposes success: bool + platform_data.id, not status enum.
+    const resultsRes = await axios.get<{ data?: PfmSocialPostResult[] }>(
+      `${getApiBase()}/v1/social-post-results`,
+      {
+        headers: pfmHeaders(),
+        timeout: REQUEST_TIMEOUT_MS,
+        params: { post_id: socialPostId },
+      },
     );
 
-    if (result?.platform_post_id && result.status === "processed") {
-      return result.platform_post_id;
-    }
+    const result = (resultsRes.data?.data ?? []).find(
+      (r) => r.post_id === socialPostId,
+    );
+    if (!result) continue; // not yet recorded — keep polling
 
-    if (result?.status === "failed" || result?.error) {
+    if (result.success === false || result.error) {
       throw new Error(
-        `POST_FOR_ME publish failed: ${result.error ?? result.status}`,
+        `POST_FOR_ME publish failed: ${
+          typeof result.error === "string"
+            ? result.error
+            : JSON.stringify(result.error ?? "unknown")
+        }`,
       );
     }
+
+    const platformPostId = result.platform_data?.id;
+    if (result.success === true && platformPostId) {
+      return platformPostId;
+    }
+    // success undefined + no platform_data.id yet → still processing.
   }
-  throw new Error(`POST_FOR_ME publish ${socialPostId} did not complete within timeout`);
+  throw new Error(
+    `POST_FOR_ME publish ${socialPostId} did not complete within timeout`,
+  );
 }
 
 async function fetchSocialAccountFeed(
   providerAccountId: string,
 ): Promise<PfmFeedItem[]> {
-  // The feeds endpoint paginates; pull up to a few pages to cover backfill.
   const items: PfmFeedItem[] = [];
   let cursor: string | null = null;
   const MAX_PAGES = 6;
@@ -390,13 +464,52 @@ async function fetchSocialAccountFeed(
         params,
       },
     );
-    const pageItems = res.data?.data ?? res.data?.items ?? [];
+    const pageItems = res.data?.data ?? [];
     items.push(...pageItems);
-    cursor = res.data?.next_cursor ?? null;
-    if (!cursor) break;
+    // Pagination: meta.cursor + meta.has_more (NOT next_cursor).
+    cursor = res.data?.meta?.cursor ?? null;
+    if (!cursor || res.data?.meta?.has_more === false) break;
   }
 
   return items;
+}
+
+/**
+ * PFM returns platform-specific metric shapes — normalize to our internal
+ * PlatformPost column names. IG and TikTok Business use long names
+ * (likes/comments/views/shares/saved), TikTok consumer uses _count
+ * suffixes (like_count/etc). saved isn't exposed for TikTok.
+ */
+function normalizeMetrics(
+  item: PfmFeedItem,
+  platform: Platform,
+): {
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  shareCount: number;
+  savedCount: number;
+} {
+  const m = (item.metrics ?? {}) as Record<string, number | undefined>;
+  if (platform === "INSTAGRAM") {
+    return {
+      viewCount: m.views ?? 0,
+      likeCount: m.likes ?? 0,
+      commentCount: m.comments ?? 0,
+      shareCount: m.shares ?? 0,
+      savedCount: m.saved ?? 0,
+    };
+  }
+  // TikTok — consumer-API shape with _count suffix. If user is on
+  // TikTok Business, PFM returns video_views/likes/comments/shares; pick
+  // up either shape with the OR-chain below.
+  return {
+    viewCount: m.view_count ?? m.video_views ?? 0,
+    likeCount: m.like_count ?? m.likes ?? 0,
+    commentCount: m.comment_count ?? m.comments ?? 0,
+    shareCount: m.share_count ?? m.shares ?? 0,
+    savedCount: m.favorites ?? 0,
+  };
 }
 
 function sleep(ms: number): Promise<void> {
