@@ -113,7 +113,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
           account.id,
           account.platformUserId,
           token,
-          settings.viewFreezeDays
+          { viewFreezeDays: settings.viewFreezeDays },
         );
         totalSynced += result.synced;
         if (result.errors > 0) {
@@ -123,7 +123,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
         const result = await syncTikTokPosts(
           account.id,
           token,
-          settings.viewFreezeDays
+          { viewFreezeDays: settings.viewFreezeDays },
         );
         totalSynced += result.synced;
         if (result.errors > 0) {

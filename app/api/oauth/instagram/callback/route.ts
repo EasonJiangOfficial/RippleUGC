@@ -294,7 +294,12 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // duration, currently 5 min on Pro).
     after(async () => {
       try {
-        await syncInstagramPosts(account.id, igUserId, longToken);
+        // force=true so reconnect resyncs every post (bypasses the
+        // freeze that throttles periodic Sync & Refresh calls). Users
+        // who disconnect + reconnect expect a clean state.
+        await syncInstagramPosts(account.id, igUserId, longToken, {
+          force: true,
+        });
         await migrateLinksAfterReconnect(userId!, account.id);
         await matchQueue.add(
           "match-after-oauth",

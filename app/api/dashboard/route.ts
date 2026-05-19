@@ -424,10 +424,14 @@ export async function POST(_req: NextRequest) {
     try {
       const token = decrypt(account.accessToken);
       if (account.platform === "INSTAGRAM") {
-        const result = await syncInstagramPosts(account.id, account.platformUserId, token, settings.viewFreezeDays);
+        const result = await syncInstagramPosts(account.id, account.platformUserId, token, {
+          viewFreezeDays: settings.viewFreezeDays,
+        });
         totalSynced += result.synced;
       } else if (account.platform === "TIKTOK") {
-        const result = await syncTikTokPosts(account.id, token, settings.viewFreezeDays);
+        const result = await syncTikTokPosts(account.id, token, {
+          viewFreezeDays: settings.viewFreezeDays,
+        });
         totalSynced += result.synced;
       }
     } catch (err) {

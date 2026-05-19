@@ -171,13 +171,25 @@ async function fetchReelViews(mediaId: string, accessToken: string): Promise<num
 
 /**
  * Full sync: fetch all posts, upsert into PlatformPost, fetch views for reels.
+ *
+ * `force` (default false) bypasses the freeze logic so EVERY post — even
+ * old ones — gets fresh view counts. Used by the OAuth reconnect path
+ * so that disconnecting + reconnecting an account does what the user
+ * expects: a clean resync of every metric. For periodic background
+ * refreshes from the Sync & Refresh button, leave `force` off so the
+ * freeze (30-day default) throttles API calls.
  */
 export async function syncInstagramPosts(
   connectedAccountId: string,
   igUserId: string,
   accessToken: string,
-  viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS
+  options: {
+    viewFreezeDays?: number;
+    force?: boolean;
+  } = {},
 ): Promise<{ synced: number; errors: number }> {
+  const viewFreezeDays = options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS;
+  const force = options.force ?? false;
   console.log(`[IG Sync] Starting for account ${connectedAccountId}`);
   const media = await fetchAllMedia(igUserId, accessToken);
   console.log(`[IG Sync] Fetched ${media.length} posts from Instagram`);
@@ -196,11 +208,14 @@ export async function syncInstagramPosts(
   for (const item of media) {
     try {
       const postedAt = new Date(item.timestamp);
-      const isFrozen = dayjs().diff(dayjs(postedAt), "day") > viewFreezeDays;
+      // Posts older than the freeze window get capped from API refresh
+      // to throttle rate-limit pressure — UNLESS the caller passed
+      // force=true (e.g. OAuth reconnect, where the user expects a
+      // clean resync of every metric).
+      const isFrozen =
+        !force && dayjs().diff(dayjs(postedAt), "day") > viewFreezeDays;
       const isReel = item.media_type === "VIDEO" || item.media_type === "REELS";
 
-      // Use view_count from the media listing if available (free, no extra API call)
-      // For non-frozen reels, also try individual fetch if listing didn't include it
       let viewCount = 0;
       if (isReel) {
         if (typeof item.view_count === "number" && item.view_count > 0) {
@@ -253,7 +268,12 @@ export async function syncInstagramPosts(
           mediaUrl: item.thumbnail_url ?? item.media_url ?? null,
           likeCount: item.like_count ?? 0,
           commentCount: item.comments_count ?? 0,
-          ...(isFrozen ? { viewsFrozen: true } : { viewCount, shareCount, savedCount }),
+          // Skip viewCount refresh for frozen posts (rate-limit
+          // throttle). force=true bypasses this — see comment above.
+          ...(isFrozen ? { viewsFrozen: true } : { viewCount, viewsFrozen: false }),
+          // shareCount and savedCount are populated by a separate
+          // insights-fetch path (planned), not by the cheap listing
+          // sync. Don't overwrite existing values with 0 here.
         },
       });
       synced++;
@@ -268,29 +288,37 @@ export async function syncInstagramPosts(
 }
 
 /**
- * Refresh view counts only for non-frozen reel posts.
+ * Refresh view counts for reel/video posts. Respects the freeze (posts
+ * older than N days are skipped) unless `force=true` is passed — used
+ * by the OAuth reconnect path for a clean resync of every post.
  */
 export async function refreshInstagramViews(
   connectedAccountId: string,
   accessToken: string,
-  viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS
+  options: {
+    viewFreezeDays?: number;
+    force?: boolean;
+  } = {},
 ): Promise<number> {
+  const viewFreezeDays = options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS;
+  const force = options.force ?? false;
+
   const posts = await prisma.platformPost.findMany({
     where: {
       connectedAccountId,
       platform: "INSTAGRAM",
-      viewsFrozen: false,
       mediaType: { in: ["VIDEO", "REELS"] },
+      ...(force ? {} : { viewsFrozen: false }),
     },
     select: { id: true, platformPostId: true, postedAt: true },
   });
 
-  console.log(`[IG Refresh] Refreshing views for ${posts.length} posts`);
+  console.log(`[IG Refresh] Refreshing views for ${posts.length} posts (force=${force})`);
   let updated = 0;
 
   for (const post of posts) {
-    const isFrozen = dayjs().diff(dayjs(post.postedAt), "day") > viewFreezeDays;
-    if (isFrozen) {
+    // Skip refreshing posts older than the freeze window unless forced.
+    if (!force && dayjs().diff(dayjs(post.postedAt), "day") > viewFreezeDays) {
       await prisma.platformPost.update({
         where: { id: post.id },
         data: { viewsFrozen: true },
@@ -302,7 +330,7 @@ export async function refreshInstagramViews(
     if (views > 0) {
       await prisma.platformPost.update({
         where: { id: post.id },
-        data: { viewCount: views },
+        data: { viewCount: views, viewsFrozen: false },
       });
       updated++;
     }

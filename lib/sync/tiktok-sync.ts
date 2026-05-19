@@ -158,8 +158,14 @@ async function fetchVideoViews(
 export async function syncTikTokPosts(
   connectedAccountId: string,
   accessToken: string,
-  viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS
+  options: {
+    viewFreezeDays?: number;
+    force?: boolean;
+  } = {},
 ): Promise<{ synced: number; errors: number }> {
+  const viewFreezeDays = options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS;
+  const force = options.force ?? false;
+
   console.log(`[TT Sync] Starting for account ${connectedAccountId}`);
   const videos = await fetchAllVideos(accessToken);
   console.log(`[TT Sync] Fetched ${videos.length} videos from TikTok`);
@@ -173,7 +179,11 @@ export async function syncTikTokPosts(
   for (const video of videos) {
     try {
       const postedAt = new Date(video.create_time * 1000);
-      const isFrozen = dayjs().diff(dayjs(postedAt), "day") > viewFreezeDays;
+      // Freeze logic: posts older than N days don't get view-count
+      // refreshes on periodic syncs (rate-limit throttle). force=true
+      // (e.g. OAuth reconnect) bypasses the freeze for a clean resync.
+      const isFrozen =
+        !force && dayjs().diff(dayjs(postedAt), "day") > viewFreezeDays;
 
       await prisma.platformPost.upsert({
         where: {
@@ -213,6 +223,7 @@ export async function syncTikTokPosts(
             : {
                 viewCount: video.view_count ?? 0,
                 shareCount: video.share_count ?? 0,
+                viewsFrozen: false,
               }),
         },
       });
@@ -228,42 +239,55 @@ export async function syncTikTokPosts(
 }
 
 /**
- * Refresh view counts only for non-frozen posts.
+ * Refresh view counts for non-frozen TikTok posts. Use the `force`
+ * option (e.g. from OAuth reconnect) to bypass the freeze.
  */
 export async function refreshTikTokViews(
   connectedAccountId: string,
   accessToken: string,
-  viewFreezeDays: number = DEFAULT_VIEW_FREEZE_DAYS
+  options: {
+    viewFreezeDays?: number;
+    force?: boolean;
+  } = {},
 ): Promise<number> {
+  const viewFreezeDays = options.viewFreezeDays ?? DEFAULT_VIEW_FREEZE_DAYS;
+  const force = options.force ?? false;
+
   const posts = await prisma.platformPost.findMany({
     where: {
       connectedAccountId,
       platform: "TIKTOK",
-      viewsFrozen: false,
+      ...(force ? {} : { viewsFrozen: false }),
     },
     select: { id: true, platformPostId: true, postedAt: true },
   });
 
-  console.log(`[TT Refresh] Refreshing views for ${posts.length} posts`);
+  console.log(`[TT Refresh] Refreshing views for ${posts.length} posts (force=${force})`);
 
-  // Check for newly frozen posts
-  const toFreeze = posts.filter(
-    (p) => dayjs().diff(dayjs(p.postedAt), "day") > viewFreezeDays
-  );
-  if (toFreeze.length > 0) {
-    await prisma.platformPost.updateMany({
-      where: { id: { in: toFreeze.map((p) => p.id) } },
-      data: { viewsFrozen: true },
-    });
+  if (posts.length === 0) return 0;
+
+  if (!force) {
+    // Mark newly-frozen posts so future refreshes skip them.
+    const toFreeze = posts.filter(
+      (p) => dayjs().diff(dayjs(p.postedAt), "day") > viewFreezeDays,
+    );
+    if (toFreeze.length > 0) {
+      await prisma.platformPost.updateMany({
+        where: { id: { in: toFreeze.map((p) => p.id) } },
+        data: { viewsFrozen: true },
+      });
+    }
   }
 
-  const activeIds = posts
-    .filter((p) => dayjs().diff(dayjs(p.postedAt), "day") <= viewFreezeDays)
-    .map((p) => p.platformPostId);
+  // Fetch views for whatever's still "active" (or everything when forced).
+  const activeIds = force
+    ? posts.map((p) => p.platformPostId)
+    : posts
+        .filter((p) => dayjs().diff(dayjs(p.postedAt), "day") <= viewFreezeDays)
+        .map((p) => p.platformPostId);
 
   if (activeIds.length === 0) return 0;
 
-  // Batch fetch views
   const viewMap = await fetchVideoViews(activeIds, accessToken);
 
   let updated = 0;

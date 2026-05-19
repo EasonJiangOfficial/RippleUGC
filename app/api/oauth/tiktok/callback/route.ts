@@ -212,7 +212,11 @@ export async function GET(req: NextRequest) {
       // Vercel's function termination — only 2-3 posts would sync.
       after(async () => {
         try {
-          await syncTikTokPosts(savedAccount.id, access_token);
+          // force=true so reconnect resyncs every video (bypasses the
+          // freeze that throttles periodic Sync & Refresh calls).
+          await syncTikTokPosts(savedAccount.id, access_token, {
+            force: true,
+          });
           await migrateLinksAfterReconnect(userId!, savedAccount.id);
           await matchQueue.add(
             "match-after-oauth",

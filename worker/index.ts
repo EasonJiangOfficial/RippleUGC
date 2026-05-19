@@ -1355,7 +1355,7 @@ cron.schedule("0 * * * *", async () => {
                 account.id,
                 account.platformUserId,
                 token,
-                settings.viewFreezeDays
+                { viewFreezeDays: settings.viewFreezeDays },
               );
               totalSynced += result.synced;
               if (result.errors > 0) totalErrors += result.errors;
@@ -1363,7 +1363,7 @@ cron.schedule("0 * * * *", async () => {
               const result = await syncTikTokPosts(
                 account.id,
                 token,
-                settings.viewFreezeDays
+                { viewFreezeDays: settings.viewFreezeDays },
               );
               totalSynced += result.synced;
               if (result.errors > 0) totalErrors += result.errors;
