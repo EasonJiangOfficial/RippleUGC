@@ -373,8 +373,30 @@ export default function CampaignDetailPage() {
     fetch(`/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}`, {
       method: "POST",
     })
-      .then(() => fetchCampaign())
-      .catch(() => fetchCampaign());
+      .then(async (r) => {
+        if (!r.ok && r.status !== 503) {
+          // Log non-OK responses (except 503 which is the admin/no-key
+          // path) so debugging connection issues isn't blind.
+          const body = await r.text().catch(() => "");
+          console.warn(
+            `[campaign] sync-from-pfm returned ${r.status}: ${body.slice(0, 200)}`,
+          );
+        } else if (r.ok) {
+          const data = (await r.json().catch(() => null)) as
+            | { total?: number; pfmCount?: number }
+            | null;
+          if (data && data.pfmCount === 0) {
+            console.info(
+              "[campaign] sync-from-pfm: PFM has no accounts tagged with this user — connect via /campaigns/[id] hasn't been completed yet, or external_id wasn't set.",
+            );
+          }
+        }
+        return fetchCampaign();
+      })
+      .catch((err) => {
+        console.warn("[campaign] sync-from-pfm threw:", err);
+        return fetchCampaign();
+      });
     // Always still fetch — sync-from-pfm runs in parallel and may take
     // a beat; fetchCampaign() below covers the admin path immediately.
     fetchCampaign();

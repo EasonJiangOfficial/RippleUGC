@@ -155,12 +155,15 @@ export async function POST(req: NextRequest) {
           accessToken: placeholderToken,
           tokenExpiresAt,
           disconnectedAt: null,
-          // If the row exists but has no campaign assigned and the user
-          // is connecting from a campaign page, adopt it for that
-          // campaign. If it's already assigned somewhere, don't touch it.
-          ...(validCampaignId && existing && existing.campaignId === null
-            ? { campaignId: validCampaignId }
-            : {}),
+          // When the user explicitly initiates from a specific campaign
+          // page (validCampaignId set), reassign the row to that
+          // campaign — even if it was previously bound to a different
+          // one. The user's click on "Connect Instagram" inside the
+          // campaign UI is unambiguous intent to attach the account to
+          // *this* campaign. Without this, a row that exists from a
+          // prior connect on /accounts or another campaign stays
+          // invisible on the current campaign page.
+          ...(validCampaignId ? { campaignId: validCampaignId } : {}),
         },
       });
 
