@@ -11,7 +11,12 @@
 import axios, { AxiosError } from "axios";
 
 const GRAPH = "https://graph.instagram.com";
-const REQUEST_TIMEOUT_MS = 10_000;
+// 30s — IG's insights API takes longer to return for viral / high-volume
+// posts (the aggregation is heavier server-side). 10s timed out reliably on
+// reels with 100K+ views, leaving us with stale 0s on the most important
+// posts. 30s comfortably covers the slow case without blocking the sync
+// loop unreasonably long.
+const REQUEST_TIMEOUT_MS = 30_000;
 
 const REEL_METRICS = [
   "reach",

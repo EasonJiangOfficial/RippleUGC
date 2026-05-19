@@ -120,7 +120,11 @@ async function fetchReelViews(mediaId: string, accessToken: string): Promise<num
         fields: "view_count",
         access_token: accessToken,
       },
-      timeout: 10_000,
+      // 30s — IG's API takes longer to return view counts for viral
+      // posts (heavier server-side aggregation). 10s timed out reliably
+      // on reels with 100K+ views, falling back to 0. See comment in
+      // lib/instagram/insights.ts:REQUEST_TIMEOUT_MS.
+      timeout: 30_000,
     });
     const count = res.data?.view_count;
     if (typeof count === "number" && count > 0) {
@@ -141,7 +145,11 @@ async function fetchReelViews(mediaId: string, accessToken: string): Promise<num
         metric: "views",
         access_token: accessToken,
       },
-      timeout: 10_000,
+      // 30s — IG's API takes longer to return view counts for viral
+      // posts (heavier server-side aggregation). 10s timed out reliably
+      // on reels with 100K+ views, falling back to 0. See comment in
+      // lib/instagram/insights.ts:REQUEST_TIMEOUT_MS.
+      timeout: 30_000,
     });
     const viewsMetric = res.data?.data?.find(
       (m: { name: string }) => m.name === "views"
