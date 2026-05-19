@@ -12,9 +12,9 @@ import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/storage";
-import { publishToInstagram } from "@/lib/posting/instagram";
+import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { ensureInstagramCompatible } from "@/lib/posting/transcode-for-instagram";
-import { publishToTikTok, type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
+import { type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
 import { publishToYouTube } from "@/lib/posting/youtube";
 import { decrypt, encrypt } from "@/lib/encrypt";
 import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
@@ -28,8 +28,8 @@ import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
-import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
-import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
+// Sync now flows through syncPostsForAccount (provider-routed). The
+// platform-specific helpers stay imported indirectly via the providers.
 import { syncYouTubePosts } from "@/lib/sync/youtube-sync";
 import { runInstagramEngagement } from "@/lib/engagement/instagram-bot";
 import { runTikTokEngagement } from "@/lib/engagement/tiktok-bot";
@@ -337,15 +337,7 @@ const worker = new Worker<PublishJobData>(
       try {
         let platformPostId: string;
 
-        if (account.platform === "INSTAGRAM") {
-          const result = await publishToInstagram(
-            account.platformUserId,
-            decryptedToken,
-            videoUrl,
-            finalCaption
-          );
-          platformPostId = result.platformPostId;
-        } else if (account.platform === "YOUTUBE") {
+        if (account.platform === "YOUTUBE") {
           // YouTube Shorts: derive title from caption first line (max 100 chars).
           const ytTitle = finalCaption.split("\n")[0]?.trim() || "Untitled";
           const result = await publishToYouTube(
@@ -356,27 +348,31 @@ const worker = new Worker<PublishJobData>(
           );
           platformPostId = result.platformPostId;
         } else {
-          // TikTok requires per-post user-selected privacy + interaction
-          // settings (no app defaults — TikTok content sharing guidelines
-          // Points 2-3). These are stored on PostTarget at creation time.
-          if (!target.tiktokPrivacyLevel) {
+          // IG + TikTok flow through the provider abstraction so admins
+          // hit direct Meta/TikTok APIs while non-admins go through
+          // POST_FOR_ME. TikTok still requires per-post user-selected
+          // privacy + interaction settings (no app defaults — CSG Points
+          // 2-3); stored on PostTarget at creation time.
+          if (account.platform === "TIKTOK" && !target.tiktokPrivacyLevel) {
             throw new Error(
               "TikTok target missing required privacy_level — post was created before the compliant flow shipped, please reschedule.",
             );
           }
-          const result = await publishToTikTok(
-            decryptedToken,
+          const result = await publishForAccount(account, {
             videoUrl,
-            finalCaption,
-            {
-              privacyLevel: target.tiktokPrivacyLevel as TikTokPrivacyLevel,
-              allowComment: target.tiktokAllowComment,
-              allowDuet: target.tiktokAllowDuet,
-              allowStitch: target.tiktokAllowStitch,
-              isBrandOrganic: target.tiktokIsBrandOrganic,
-              isBrandedContent: target.tiktokIsBrandedContent,
-            },
-          );
+            caption: finalCaption,
+            tiktok:
+              account.platform === "TIKTOK"
+                ? {
+                    privacyLevel: target.tiktokPrivacyLevel as TikTokPrivacyLevel,
+                    allowComment: target.tiktokAllowComment,
+                    allowDuet: target.tiktokAllowDuet,
+                    allowStitch: target.tiktokAllowStitch,
+                    isBrandOrganic: target.tiktokIsBrandOrganic,
+                    isBrandedContent: target.tiktokIsBrandedContent,
+                  }
+                : undefined,
+          });
           platformPostId = result.platformPostId;
         }
 
@@ -1293,6 +1289,9 @@ cron.schedule("0 * * * *", async () => {
 
     // Find all users that have at least one connected account with a valid token
     // Include accounts with null tokenExpiresAt (no known expiry) as well
+    // Full ConnectedAccount rows are required by syncPostsForAccount (it
+    // routes by provider + providerAccountId). The previous narrow select
+    // dropped those fields.
     const users = await prisma.user.findMany({
       where: {
         campaigns: {
@@ -1308,24 +1307,15 @@ cron.schedule("0 * * * *", async () => {
           },
         },
       },
-      select: {
-        id: true,
+      include: {
         campaigns: {
-          select: {
-            id: true,
+          include: {
             connectedAccounts: {
               where: {
                 OR: [
                   { tokenExpiresAt: { gt: new Date() } },
                   { tokenExpiresAt: null },
                 ],
-              },
-              select: {
-                id: true,
-                platform: true,
-                platformUserId: true,
-                username: true,
-                accessToken: true,
               },
             },
           },
@@ -1349,25 +1339,17 @@ cron.schedule("0 * * * *", async () => {
 
           const label = `${account.platform} @${account.username}`;
           try {
-            const token = decrypt(account.accessToken);
-            if (account.platform === "INSTAGRAM") {
-              const result = await syncInstagramPosts(
-                account.id,
-                account.platformUserId,
-                token,
-                { viewFreezeDays: settings.viewFreezeDays },
-              );
-              totalSynced += result.synced;
-              if (result.errors > 0) totalErrors += result.errors;
-            } else if (account.platform === "TIKTOK") {
-              const result = await syncTikTokPosts(
-                account.id,
-                token,
-                { viewFreezeDays: settings.viewFreezeDays },
-              );
+            if (
+              account.platform === "INSTAGRAM" ||
+              account.platform === "TIKTOK"
+            ) {
+              const result = await syncPostsForAccount(account, {
+                viewFreezeDays: settings.viewFreezeDays,
+              });
               totalSynced += result.synced;
               if (result.errors > 0) totalErrors += result.errors;
             } else if (account.platform === "YOUTUBE") {
+              const token = decrypt(account.accessToken);
               const result = await syncYouTubePosts(
                 account.id,
                 account.platformUserId,

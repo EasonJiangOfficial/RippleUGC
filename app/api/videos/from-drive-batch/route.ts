@@ -14,10 +14,7 @@ import { postQueue } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
-import {
-  canPostForUser,
-  buildPostingGateErrorJson,
-} from "@/lib/feature-flags";
+import { gatePostingForAccounts } from "@/lib/providers/gate";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -82,9 +79,8 @@ export async function POST(req: NextRequest) {
 
   const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
   const email = session?.user?.email;
-  if (!canPostForUser(adminRole, email)) {
-    return NextResponse.json(buildPostingGateErrorJson(), { status: 403 });
-  }
+  // The per-account posting gate is enforced inside the per-file loop
+  // below, once each file's accountIds is known.
 
   const rl = await checkRateLimit(`drive-batch:${userId}`, { maxRequests: 5, windowSec: 3600 });
   if (!rl.allowed) {
@@ -122,6 +118,25 @@ export async function POST(req: NextRequest) {
       const accounts = await prisma.connectedAccount.findMany({
         where: { id: { in: file.accountIds }, userId: userId! },
       });
+
+      // Per-account posting gate — non-admins can only target POST_FOR_ME
+      // accounts while our own Meta + TikTok approvals are pending.
+      const gateFail = await gatePostingForAccounts({
+        adminRole,
+        email,
+        connectedAccountIds: file.accountIds,
+      });
+      if (gateFail) {
+        const gateBody = (await gateFail.json()) as { error?: string };
+        results.push({
+          filename: file.filename,
+          videoId: "",
+          postId: "",
+          status: "error",
+          error: gateBody.error ?? "Posting not available for this account",
+        });
+        continue;
+      }
 
       // TikTok requires per-post privacy + interaction + disclosure settings
       // (Content Sharing Guidelines Points 2-4). The Drive-batch flow has no

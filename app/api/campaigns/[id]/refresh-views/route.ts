@@ -13,13 +13,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { decrypt } from "@/lib/encrypt";
 import { getSiteSettings } from "@/lib/site-settings";
-import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
-import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
-import { matchQueue } from "@/lib/queue";
-import { matchByCaption } from "@/lib/matching/caption-match";
-import { generateHashes } from "@/lib/matching/hash";
+import { syncPostsForAccount } from "@/lib/providers";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import dayjs from "dayjs";
 
@@ -48,14 +43,12 @@ export async function POST(_req: NextRequest, { params }: Params) {
 
   const { id } = await params;
 
+  // Include full ConnectedAccount rows — syncPostsForAccount routes by
+  // account.provider / providerAccountId so we need the whole shape, not a
+  // narrowed select.
   const campaign = await prisma.campaign.findFirst({
     where: { id, userId: userId! },
-    select: {
-      id: true,
-      connectedAccounts: {
-        select: { id: true, platform: true, platformUserId: true, username: true, accessToken: true, tokenExpiresAt: true },
-      },
-    },
+    include: { connectedAccounts: true },
   });
 
   if (!campaign) {
@@ -107,24 +100,13 @@ export async function POST(_req: NextRequest, { params }: Params) {
     }
 
     try {
-      const token = decrypt(account.accessToken);
-      if (account.platform === "INSTAGRAM") {
-        const result = await syncInstagramPosts(
-          account.id,
-          account.platformUserId,
-          token,
-          { viewFreezeDays: settings.viewFreezeDays },
-        );
-        totalSynced += result.synced;
-        if (result.errors > 0) {
-          syncErrors.push(`${label}: ${result.errors} sync errors`);
-        }
-      } else if (account.platform === "TIKTOK") {
-        const result = await syncTikTokPosts(
-          account.id,
-          token,
-          { viewFreezeDays: settings.viewFreezeDays },
-        );
+      if (
+        account.platform === "INSTAGRAM" ||
+        account.platform === "TIKTOK"
+      ) {
+        const result = await syncPostsForAccount(account, {
+          viewFreezeDays: settings.viewFreezeDays,
+        });
         totalSynced += result.synced;
         if (result.errors > 0) {
           syncErrors.push(`${label}: ${result.errors} sync errors`);

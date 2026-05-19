@@ -8,9 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { decrypt } from "@/lib/encrypt";
-import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
-import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
+import { syncPostsForAccount } from "@/lib/providers";
 import { getSiteSettings } from "@/lib/site-settings";
 import { matchQueue } from "@/lib/queue";
 import { matchByCaption } from "@/lib/matching/caption-match";
@@ -413,23 +411,18 @@ export async function POST(_req: NextRequest) {
     },
   });
 
+  // Full rows — syncPostsForAccount needs provider + providerAccountId in
+  // addition to the legacy direct-API fields.
   const accounts = await prisma.connectedAccount.findMany({
-    where: { userId: userId! },
-    select: { id: true, platform: true, platformUserId: true, accessToken: true },
+    where: { userId: userId!, disconnectedAt: null },
   });
 
   let totalSynced = 0;
 
   for (const account of accounts) {
     try {
-      const token = decrypt(account.accessToken);
-      if (account.platform === "INSTAGRAM") {
-        const result = await syncInstagramPosts(account.id, account.platformUserId, token, {
-          viewFreezeDays: settings.viewFreezeDays,
-        });
-        totalSynced += result.synced;
-      } else if (account.platform === "TIKTOK") {
-        const result = await syncTikTokPosts(account.id, token, {
+      if (account.platform === "INSTAGRAM" || account.platform === "TIKTOK") {
+        const result = await syncPostsForAccount(account, {
           viewFreezeDays: settings.viewFreezeDays,
         });
         totalSynced += result.synced;

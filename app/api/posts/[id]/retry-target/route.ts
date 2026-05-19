@@ -11,10 +11,8 @@ import {
   buildPostingGateErrorJson,
 } from "@/lib/feature-flags";
 import { prisma } from "@/lib/prisma";
-import { decrypt } from "@/lib/encrypt";
 import { getPublicUrl } from "@/lib/storage";
-import { publishToInstagram } from "@/lib/posting/instagram";
-import { publishToTikTok } from "@/lib/posting/tiktok";
+import { publishForAccount } from "@/lib/providers";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 const schema = z.object({
@@ -30,9 +28,10 @@ export async function POST(
 
   const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
   const email = session?.user?.email;
-  if (!canPostForUser(adminRole, email)) {
-    return NextResponse.json(buildPostingGateErrorJson(), { status: 403 });
-  }
+  // Gate stays for admins/reviewers — non-admin posting via POST_FOR_ME is
+  // checked per-account below (account.provider must not be a *_DIRECT one
+  // for non-admins, otherwise the platform-direct call would 403).
+  const userCanPostDirectly = canPostForUser(adminRole, email);
 
   const rl = await checkRateLimit(`retry-target:${userId}`, { maxRequests: 10, windowSec: 60 });
   if (!rl.allowed) return NextResponse.json({ error: "Too many retries. Wait a moment." }, { status: 429 });
@@ -68,6 +67,16 @@ export async function POST(
     return NextResponse.json({ error: "Account is disconnected. Reconnect first." }, { status: 400 });
   }
 
+  // Non-admins can only post via POST_FOR_ME accounts. If they own a
+  // META_DIRECT / TIKTOK_DIRECT row (legacy from before this routing
+  // shipped), the platform-direct call would 403 — reject early with a
+  // clearer message.
+  const accountIsDirect =
+    account.provider === "META_DIRECT" || account.provider === "TIKTOK_DIRECT";
+  if (accountIsDirect && !userCanPostDirectly) {
+    return NextResponse.json(buildPostingGateErrorJson(), { status: 403 });
+  }
+
   // Mark as publishing
   await prisma.postTarget.update({
     where: { id: targetId },
@@ -85,52 +94,40 @@ export async function POST(
 
   try {
     const videoUrl = getPublicUrl(post.video.storagePath);
-    const decryptedToken = decrypt(account.accessToken);
     const finalCaption = post.hashtags
       ? `${post.description}\n\n${post.hashtags}`
       : post.description;
 
-    let platformPostId: string;
-
-    if (account.platform === "INSTAGRAM") {
-      const result = await publishToInstagram(
-        account.platformUserId,
-        decryptedToken,
-        videoUrl,
-        finalCaption
-      );
-      platformPostId = result.platformPostId;
-    } else {
-      // TikTok publish needs the per-target user-selected privacy +
-      // interaction settings stored at original-schedule time.
-      if (!target.tiktokPrivacyLevel) {
-        return NextResponse.json(
-          {
-            error:
-              "This TikTok target was scheduled before the compliant flow shipped — please cancel and re-schedule the post.",
-          },
-          { status: 400 },
-        );
-      }
-      const result = await publishToTikTok(
-        decryptedToken,
-        videoUrl,
-        finalCaption,
+    if (account.platform === "TIKTOK" && !target.tiktokPrivacyLevel) {
+      return NextResponse.json(
         {
-          privacyLevel: target.tiktokPrivacyLevel as
-            | "PUBLIC_TO_EVERYONE"
-            | "MUTUAL_FOLLOW_FRIENDS"
-            | "FOLLOWER_OF_CREATOR"
-            | "SELF_ONLY",
-          allowComment: target.tiktokAllowComment,
-          allowDuet: target.tiktokAllowDuet,
-          allowStitch: target.tiktokAllowStitch,
-          isBrandOrganic: target.tiktokIsBrandOrganic,
-          isBrandedContent: target.tiktokIsBrandedContent,
+          error:
+            "This TikTok target was scheduled before the compliant flow shipped — please cancel and re-schedule the post.",
         },
+        { status: 400 },
       );
-      platformPostId = result.platformPostId;
     }
+
+    const result = await publishForAccount(account, {
+      videoUrl,
+      caption: finalCaption,
+      tiktok:
+        account.platform === "TIKTOK"
+          ? {
+              privacyLevel: target.tiktokPrivacyLevel as
+                | "PUBLIC_TO_EVERYONE"
+                | "MUTUAL_FOLLOW_FRIENDS"
+                | "FOLLOWER_OF_CREATOR"
+                | "SELF_ONLY",
+              allowComment: target.tiktokAllowComment,
+              allowDuet: target.tiktokAllowDuet,
+              allowStitch: target.tiktokAllowStitch,
+              isBrandOrganic: target.tiktokIsBrandOrganic,
+              isBrandedContent: target.tiktokIsBrandedContent,
+            }
+          : undefined,
+    });
+    const platformPostId = result.platformPostId;
 
     await prisma.postTarget.update({
       where: { id: targetId },

@@ -1,50 +1,63 @@
 /**
  * GET /api/oauth/tiktok?campaignId=xxx
- * campaignId is optional — if provided the new account will be assigned to that campaign.
+ *
+ * Provider-routed TikTok connect:
+ *   - Admin / reviewer  → TIKTOK_DIRECT (our own TikTok app)
+ *   - Everyone else     → POST_FOR_ME (postforme.dev) until our own TikTok
+ *     `video.publish` approval lands.
+ *
+ * campaignId is optional — if provided, the new account will be assigned
+ * to that campaign on completion.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
-import { storeOAuthNonce, storePkceVerifier } from "@/lib/oauth-state";
-import crypto from "crypto";
-
-const TIKTOK_AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/";
+import {
+  getProvider,
+  resolveProviderForNewConnection,
+} from "@/lib/providers/registry";
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  const { session, userId, error } = await requireSession();
   if (error) return error;
 
+  const adminRole = (session?.user as { adminRole?: string } | undefined)
+    ?.adminRole;
+  const email = session?.user?.email ?? null;
+
   const { searchParams } = new URL(req.url);
-  const campaignId = searchParams.get("campaignId") ?? "";
+  const campaignId = searchParams.get("campaignId") || null;
 
-  // Generate nonce and store in Redis for CSRF verification on callback
-  const nonce = crypto.randomUUID();
-  await storeOAuthNonce(userId!, nonce);
-  const state = campaignId ? `${nonce}:${campaignId}` : nonce;
-
-  // PKCE (required by TikTok Login Kit v2)
-  const codeVerifier = crypto.randomBytes(32).toString("base64url");
-  const codeChallenge = crypto
-    .createHash("sha256")
-    .update(codeVerifier)
-    .digest("base64url");
-  await storePkceVerifier(userId!, codeVerifier);
-
-  const params = new URLSearchParams({
-    client_key: process.env.TIKTOK_CLIENT_KEY!,
-    // user.info.profile → username (the @handle), bio, profile link
-    // user.info.stats   → follower_count, following_count, likes_count, video_count
-    // Both are needed so the connected-account card matches the Instagram one
-    // (display name + @handle + follower / post count) and so the planner can
-    // show the creator nickname per TikTok's content-sharing-guidelines Point 1.
-    scope: "user.info.basic,user.info.profile,user.info.stats,video.list,video.publish,video.upload",
-    response_type: "code",
-    redirect_uri: `${process.env.NEXTAUTH_URL}/api/oauth/tiktok/callback`,
-    state,
-    code_challenge: codeChallenge,
-    code_challenge_method: "S256",
-    // Always show the authorization page so users can pick which account to connect
-    disable_auto_auth: "1",
+  const providerName = resolveProviderForNewConnection({
+    adminRole,
+    email,
+    platform: "TIKTOK",
   });
 
-  return NextResponse.redirect(`${TIKTOK_AUTH_URL}?${params.toString()}`);
+  try {
+    const provider = await getProvider(providerName);
+    const url = await provider.buildAuthRedirectUrl({
+      userId: userId!,
+      platform: "TIKTOK",
+      campaignId,
+      returnUrl: campaignId ? `/campaigns/${campaignId}` : "/accounts",
+    });
+    console.log(
+      `[oauth/tiktok] routing to provider=${providerName} user=${userId}`,
+    );
+    return NextResponse.redirect(url);
+  } catch (err: unknown) {
+    console.error(
+      `[oauth/tiktok] provider=${providerName} init failed:`,
+      err instanceof Error ? err.message : err,
+    );
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Failed to initiate TikTok OAuth",
+      },
+      { status: 500 },
+    );
+  }
 }

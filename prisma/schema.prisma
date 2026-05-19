@@ -209,6 +209,19 @@ model ConnectedAccount {
   refreshToken   String?   @db.Text
   tokenExpiresAt DateTime?
 
+  // Provider routing — see lib/providers/types.ts.
+  //   META_DIRECT     → our own Meta app (Instagram Graph API)
+  //   TIKTOK_DIRECT   → our own TikTok app (Content Posting API)
+  //   POST_FOR_ME     → third-party Post for Me (postforme.dev)
+  // One account = one provider, locked at OAuth-connect time. Defaulted to
+  // META_DIRECT for legacy rows; TIKTOK rows are backfilled to TIKTOK_DIRECT
+  // in the migration.
+  provider          String  @default("META_DIRECT")
+  // Provider's internal handle for this account (e.g. Post for Me's account
+  // ID returned from their /accounts endpoint). Null for direct providers
+  // — `platformUserId` already serves that role for them.
+  providerAccountId String?
+
   // Instagram Business profile data (refreshed periodically)
   displayName        String?
   profilePictureUrl  String?  @db.Text

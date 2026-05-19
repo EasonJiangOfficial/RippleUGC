@@ -1,0 +1,108 @@
+/**
+ * Provider abstraction for IG/TikTok posting + sync.
+ *
+ * The app supports multiple "providers" because Meta + TikTok app review is
+ * pending. Until those approvals land:
+ *   - Admins + reviewers post through our own Meta/TikTok apps directly
+ *     (so the review screencast demonstrates our integration working).
+ *   - Everyone else posts through a third-party publishing API (Post for Me
+ *     or similar) which holds approved Meta/TikTok credentials of its own.
+ *
+ * After approval lands we can flip the active third-party provider to
+ * `meta-direct` / `tiktok-direct` for everyone via env var.
+ *
+ * One ConnectedAccount belongs to exactly one provider — the choice is
+ * locked in at OAuth-connect time and stored on the row.
+ */
+import type { ConnectedAccount, Platform } from "@prisma/client";
+
+export type ProviderName =
+  | "META_DIRECT"
+  | "TIKTOK_DIRECT"
+  | "POST_FOR_ME";
+
+export interface PublishOptions {
+  videoUrl: string;
+  caption: string;
+  /** Required for TikTok, ignored for Instagram. */
+  tiktok?: {
+    privacyLevel:
+      | "PUBLIC_TO_EVERYONE"
+      | "MUTUAL_FOLLOW_FRIENDS"
+      | "FOLLOWER_OF_CREATOR"
+      | "SELF_ONLY";
+    allowComment: boolean;
+    allowDuet: boolean;
+    allowStitch: boolean;
+    isBrandOrganic: boolean;
+    isBrandedContent: boolean;
+  };
+}
+
+export interface PublishResult {
+  platformPostId: string;
+}
+
+export interface SyncOptions {
+  viewFreezeDays?: number;
+  force?: boolean;
+}
+
+export interface SyncResult {
+  synced: number;
+  errors: number;
+}
+
+/**
+ * One ConnectedAccount = one provider. The PostingProvider interface is the
+ * single seam every publish + sync call goes through.
+ *
+ * Implementations live in:
+ *   - lib/providers/meta-direct.ts        — direct IG Graph API
+ *   - lib/providers/tiktok-direct.ts      — direct TikTok Content Posting API
+ *   - lib/providers/post-for-me.ts        — Post for Me (postforme.dev)
+ */
+export interface PostingProvider {
+  readonly name: ProviderName;
+
+  /**
+   * Whether this provider can publish to the given platform. Direct
+   * providers are platform-locked; aggregator providers (Post for Me)
+   * support both.
+   */
+  supportsPlatform(platform: Platform): boolean;
+
+  /**
+   * Build the URL the user is redirected to in order to authorize their
+   * social account. The callback URL inside the provider is provider-
+   * specific (each provider owns one callback route).
+   */
+  buildAuthRedirectUrl(args: {
+    userId: string;
+    platform: Platform;
+    campaignId?: string | null;
+    /** Where to redirect the user after the provider's callback finishes. */
+    returnUrl: string;
+  }): Promise<string>;
+
+  /**
+   * Publish a video. Returns the platform-native post ID (IG media ID or
+   * TikTok video ID) so the rest of the app can keep using `platformPostId`
+   * as the canonical reference.
+   */
+  publish(
+    account: ConnectedAccount,
+    options: PublishOptions,
+  ): Promise<PublishResult>;
+
+  /**
+   * Backfill / refresh PlatformPost rows for this account. Each provider
+   * decides what "sync" means — direct providers paginate the platform API,
+   * Post for Me hits its own /accounts/{id}/posts endpoint. Both upsert
+   * PlatformPost rows in this app's DB.
+   */
+  syncPosts(
+    account: ConnectedAccount,
+    options?: SyncOptions,
+  ): Promise<SyncResult>;
+}

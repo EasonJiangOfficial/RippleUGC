@@ -6,10 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
-import {
-  canPostForUser,
-  buildPostingGateErrorJson,
-} from "@/lib/feature-flags";
+import { gatePostingForAccounts } from "@/lib/providers/gate";
 import { prisma } from "@/lib/prisma";
 import { postQueue, engagementQueue } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
@@ -481,9 +478,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (isReschedule) {
     const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
     const email = session?.user?.email;
-    if (!canPostForUser(adminRole, email)) {
-      return NextResponse.json(buildPostingGateErrorJson(), { status: 403 });
-    }
+    const targets = await prisma.postTarget.findMany({
+      where: { scheduledPostId: id },
+      select: { connectedAccountId: true },
+    });
+    const gateFail = await gatePostingForAccounts({
+      adminRole,
+      email,
+      connectedAccountIds: targets.map((t) => t.connectedAccountId),
+    });
+    if (gateFail) return gateFail;
   }
   const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL"];
   if (!editableStatuses.includes(post.status)) {

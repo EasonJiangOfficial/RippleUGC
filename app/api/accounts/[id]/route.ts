@@ -89,6 +89,26 @@ export async function DELETE(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  // For POST_FOR_ME accounts, propagate the disconnect to Post for Me so
+  // they release the IG/TikTok auth on their side too. Fire-and-forget —
+  // if the provider call fails we still soft-delete locally so the user
+  // isn't blocked.
+  if (account.provider === "POST_FOR_ME" && account.providerAccountId) {
+    void (async () => {
+      try {
+        const { disconnectSocialAccount } = await import(
+          "@/lib/providers/post-for-me"
+        );
+        await disconnectSocialAccount(account.providerAccountId!);
+      } catch (err) {
+        console.warn(
+          `[accounts/${id}] Post for Me disconnect failed:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    })();
+  }
+
   // Soft-delete: preserve PostTargets, PlatformPosts, and historical data.
   // Clear tokens so they can't be used, but keep the row for reconnect.
   await prisma.connectedAccount.update({

@@ -5,10 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { decrypt } from "@/lib/encrypt";
-import { syncInstagramPosts, refreshInstagramViews } from "@/lib/sync/instagram-sync";
-import { syncTikTokPosts, refreshTikTokViews } from "@/lib/sync/tiktok-sync";
-import { matchQueue } from "@/lib/queue";
+import { syncPostsForAccount } from "@/lib/providers";
 
 export async function POST(
   _req: NextRequest,
@@ -27,19 +24,12 @@ export async function POST(
     return NextResponse.json({ error: "Account not found" }, { status: 404 });
   }
 
-  const accessToken = decrypt(account.accessToken);
+  if (account.platform !== "INSTAGRAM" && account.platform !== "TIKTOK") {
+    return NextResponse.json({ error: "Unsupported platform" }, { status: 400 });
+  }
 
   try {
-    let result: { synced: number; errors: number };
-
-    if (account.platform === "INSTAGRAM") {
-      result = await syncInstagramPosts(account.id, account.platformUserId, accessToken);
-    } else if (account.platform === "TIKTOK") {
-      result = await syncTikTokPosts(account.id, accessToken);
-    } else {
-      return NextResponse.json({ error: "Unsupported platform" }, { status: 400 });
-    }
-
+    const result = await syncPostsForAccount(account);
     return NextResponse.json(result);
   } catch (err: unknown) {
     console.error(`[Sync API] Error syncing account ${id}:`, err);

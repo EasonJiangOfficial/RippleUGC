@@ -20,6 +20,7 @@ import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { canPostForUser } from "@/lib/feature-flags";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncProfileForAccount } from "@/lib/instagram/profile";
 import { matchQueue } from "@/lib/queue";
@@ -192,12 +193,26 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   // If session expired during the OAuth flow, redirect the popup back to
   // /login with a flash message instead of returning raw JSON 401 — which
   // would leave the popup stuck on an unreadable error page.
-  const { userId, error: sessionError } = await requireSession();
+  const { session, userId, error: sessionError } = await requireSession();
   if (sessionError) {
     console.error(
       "[ig-oauth/callback] Session expired during OAuth flow — popup will redirect to /login",
     );
     return redirectFail("session_expired");
+  }
+
+  // Defense in depth: only admins/reviewers should land here. Non-admins
+  // are routed to /api/oauth/post-for-me/callback at OAuth-start time, but
+  // if someone replays a stale URL we reject the direct callback to
+  // prevent creating META_DIRECT accounts they can't actually post from.
+  const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
+  const email = session?.user?.email ?? null;
+  if (!canPostForUser(adminRole, email)) {
+    console.warn(
+      "[ig-oauth/callback] non-admin landed on direct callback; redirecting",
+      { userId, email },
+    );
+    return redirectFail("provider_mismatch");
   }
 
   const { searchParams } = new URL(req.url);
@@ -246,6 +261,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         username,
         accessToken: encryptedToken,
         tokenExpiresAt,
+        provider: "META_DIRECT",
         ...(campaignId ? { campaignId } : {}),
       },
       update: {
@@ -253,6 +269,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         accessToken: encryptedToken,
         tokenExpiresAt,
         disconnectedAt: null,
+        provider: "META_DIRECT",
         ...(campaignId ? { campaignId } : {}),
       },
     });

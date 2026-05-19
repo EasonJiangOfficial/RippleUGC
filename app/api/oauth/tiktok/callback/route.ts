@@ -14,6 +14,7 @@ import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { canPostForUser } from "@/lib/feature-flags";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
 
@@ -30,8 +31,24 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const { userId, error } = await requireSession();
+  const { session, userId, error } = await requireSession();
   if (error) return error;
+
+  // Defense in depth: only admins/reviewers reach this direct callback.
+  // Non-admins go to /api/oauth/post-for-me/callback at OAuth-start time.
+  const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
+  const email = session?.user?.email ?? null;
+  if (!canPostForUser(adminRole, email)) {
+    console.warn(
+      "[tiktok/callback] non-admin landed on direct callback; redirecting",
+      { userId, email },
+    );
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=provider_mismatch`,
+      "tiktok",
+      false,
+    );
+  }
 
   const code = searchParams.get("code");
   const state = searchParams.get("state");
@@ -161,6 +178,7 @@ export async function GET(req: NextRequest) {
         accessToken: encryptedAccessToken,
         refreshToken: encryptedRefreshToken,
         tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),
+        provider: "TIKTOK_DIRECT",
         ...(campaignId ? { campaignId } : {}),
       },
       update: {
@@ -176,6 +194,7 @@ export async function GET(req: NextRequest) {
         refreshToken: encryptedRefreshToken,
         tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),
         disconnectedAt: null,
+        provider: "TIKTOK_DIRECT",
         campaignId: campaignId ?? undefined,
       },
     });
