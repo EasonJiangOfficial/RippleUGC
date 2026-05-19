@@ -19,10 +19,13 @@ export async function GET(req: NextRequest) {
 
   const campaignId = req.nextUrl.searchParams.get("campaignId");
 
-  // Get the user's connected account IDs (optionally scoped to campaign)
+  // Get the user's connected account IDs (optionally scoped to campaign).
+  // Exclude soft-disconnected accounts so old PlatformPost rows from
+  // disconnected platforms don't leak into the graph.
   const connectedAccounts = await prisma.connectedAccount.findMany({
     where: {
       userId: userId!,
+      disconnectedAt: null,
       ...(campaignId ? { campaignId } : {}),
     },
     select: { id: true },

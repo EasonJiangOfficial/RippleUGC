@@ -34,7 +34,9 @@ export async function GET(req: NextRequest) {
   // joining through ConnectedAccount to get campaign info.
   const posts = await prisma.platformPost.findMany({
     where: {
-      connectedAccount: { userId: userId! },
+      // Exclude soft-disconnected accounts so their historical view
+      // counts don't leak into the views-by-campaign chart.
+      connectedAccount: { userId: userId!, disconnectedAt: null },
       postedAt: { gte: startDate },
     },
     select: {

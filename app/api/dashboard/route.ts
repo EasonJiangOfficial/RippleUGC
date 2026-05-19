@@ -154,7 +154,11 @@ export async function GET(_req: NextRequest) {
 
     prisma.platformPost.aggregate({
       where: {
-        connectedAccount: { userId: userId! },
+        // Ignore posts whose ConnectedAccount has been disconnected.
+        // Disconnect is a soft delete (sets disconnectedAt) and the
+        // child PlatformPost rows persist for re-connect resync, but
+        // they shouldn't leak into the dashboard's "your posts" totals.
+        connectedAccount: { userId: userId!, disconnectedAt: null },
       },
       _sum: {
         viewCount: true,
@@ -171,7 +175,7 @@ export async function GET(_req: NextRequest) {
       }),
       prisma.platformPost.count({
         where: {
-          connectedAccount: { userId: userId! },
+          connectedAccount: { userId: userId!, disconnectedAt: null },
           unifiedVideoLink: null, // posts NOT grouped into a UnifiedVideo
         },
       }),
@@ -180,7 +184,7 @@ export async function GET(_req: NextRequest) {
     prisma.platformPost.groupBy({
       by: ["platform"],
       where: {
-        connectedAccount: { userId: userId! },
+        connectedAccount: { userId: userId!, disconnectedAt: null },
       },
       _sum: { viewCount: true },
     }),
@@ -235,10 +239,13 @@ export async function GET(_req: NextRequest) {
   let totalEarnings = 0;
   const earningsAccountIds = [...accountToCampaign.keys()];
   if (earningsAccountIds.length > 0) {
-    // Query actual synced PlatformPosts (real posted videos with real view counts)
+    // Query actual synced PlatformPosts (real posted videos with real view counts).
+    // Also filter out posts from disconnected accounts so they don't inflate
+    // earnings totals after a user disconnects.
     const platformPosts = await prisma.platformPost.findMany({
       where: {
         connectedAccountId: { in: earningsAccountIds },
+        connectedAccount: { disconnectedAt: null },
         mediaType: { in: ["VIDEO", "REELS", "REEL"] },
         excludeFromEarnings: false,
       },
