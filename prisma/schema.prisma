@@ -455,6 +455,12 @@ model PlatformPost {
   viewCount          Int      @default(0)
   likeCount          Int      @default(0)
   commentCount       Int      @default(0)
+  // Shares + saves come from the platforms' insights APIs:
+  //   IG  → fetchMediaInsights returns `shares` and `saved` per media
+  //   TikTok → /v2/research returns share_count; saved isn't exposed,
+  //            so TikTok PlatformPosts will always have savedCount=0
+  shareCount         Int      @default(0)
+  savedCount         Int      @default(0)
   postedAt           DateTime // when it was posted on the platform
   viewsFrozen           Boolean  @default(false)
   excludeFromEarnings   Boolean  @default(false) // true = not counted in earnings

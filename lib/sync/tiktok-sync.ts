@@ -22,6 +22,7 @@ interface TikTokVideo {
   view_count?: number;
   like_count?: number;
   comment_count?: number;
+  share_count?: number;
 }
 
 interface ViewBonus {
@@ -94,7 +95,7 @@ async function fetchAllVideos(accessToken: string): Promise<TikTokVideo[]> {
 
     const res = await axios.post(`${TIKTOK_API}/video/list/`, body, {
       params: {
-        fields: "id,title,cover_image_url,create_time,view_count,like_count,comment_count",
+        fields: "id,title,cover_image_url,create_time,view_count,like_count,comment_count,share_count",
       },
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -191,6 +192,9 @@ export async function syncTikTokPosts(
           viewCount: video.view_count ?? 0,
           likeCount: video.like_count ?? 0,
           commentCount: video.comment_count ?? 0,
+          shareCount: video.share_count ?? 0,
+          // TikTok doesn't expose saved counts on the standard /user/posts
+          // endpoint — leave as 0 (matches the schema default).
           postedAt,
           viewsFrozen: isFrozen,
           // Snapshot pay fields ONLY on initial create — never on update.
@@ -206,7 +210,10 @@ export async function syncTikTokPosts(
           commentCount: video.comment_count ?? 0,
           ...(isFrozen
             ? { viewsFrozen: true }
-            : { viewCount: video.view_count ?? 0 }),
+            : {
+                viewCount: video.view_count ?? 0,
+                shareCount: video.share_count ?? 0,
+              }),
         },
       });
       synced++;

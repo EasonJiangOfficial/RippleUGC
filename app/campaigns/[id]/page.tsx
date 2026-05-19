@@ -10,6 +10,7 @@ import { DateTimePicker } from "@/components/ui/DateTimePicker";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
+import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
 import { MessagingIntegrations } from "@/components/campaigns/MessagingIntegrations";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
@@ -1009,6 +1010,12 @@ export default function CampaignDetailPage() {
           );
         })}
       </div>
+
+      {/* Campaign engagement metrics — aggregate views/likes/comments/
+          shares/saved across the campaign's connected accounts, plus the
+          per-account follower/post counts. Shows up immediately after a
+          campaign has connected accounts with synced PlatformPost rows. */}
+      <CampaignStatsCard campaignId={id} />
 
       {/* Activity Chart */}
       <GlassCard className="p-6 space-y-5">

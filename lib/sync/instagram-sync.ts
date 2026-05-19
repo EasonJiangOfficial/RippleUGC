@@ -11,6 +11,7 @@ import axios from "axios";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import dayjs from "dayjs";
+import { fetchMediaInsights } from "@/lib/instagram/insights";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
 const DEFAULT_VIEW_FREEZE_DAYS = 30;
@@ -202,6 +203,30 @@ export async function syncInstagramPosts(
         }
       }
 
+      // shares + saved aren't in the cheap /media listing — they require a
+      // /{media-id}/insights call. Do that here for non-frozen posts so the
+      // campaign stats card can show the full engagement breakdown. Failure
+      // is non-fatal — we default to 0 and move on.
+      let shareCount = 0;
+      let savedCount = 0;
+      if (!isFrozen) {
+        try {
+          const insights = await fetchMediaInsights(
+            item.id,
+            item.media_type,
+            accessToken,
+          );
+          if (insights) {
+            shareCount = insights.shares ?? 0;
+            savedCount = insights.saved ?? 0;
+          }
+        } catch (err: unknown) {
+          // Soft fail — shares/saved aren't load-bearing, never block a sync
+          const msg = err instanceof Error ? err.message : String(err);
+          console.log(`[IG Sync] insights fetch failed for ${item.id}: ${msg}`);
+        }
+      }
+
       await prisma.platformPost.upsert({
         where: {
           connectedAccountId_platformPostId: {
@@ -219,6 +244,8 @@ export async function syncInstagramPosts(
           viewCount,
           likeCount: item.like_count ?? 0,
           commentCount: item.comments_count ?? 0,
+          shareCount,
+          savedCount,
           postedAt,
           viewsFrozen: isFrozen,
           // Snapshot pay fields ONLY on initial create — never on update.
@@ -232,7 +259,7 @@ export async function syncInstagramPosts(
           mediaUrl: item.thumbnail_url ?? item.media_url ?? null,
           likeCount: item.like_count ?? 0,
           commentCount: item.comments_count ?? 0,
-          ...(isFrozen ? { viewsFrozen: true } : { viewCount }),
+          ...(isFrozen ? { viewsFrozen: true } : { viewCount, shareCount, savedCount }),
         },
       });
       synced++;
