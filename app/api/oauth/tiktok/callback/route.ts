@@ -2,7 +2,7 @@
  * GET /api/oauth/tiktok/callback
  * Exchanges auth code for tokens, saves ConnectedAccount with optional campaignId.
  */
-import { NextRequest } from "next/server";
+import { NextRequest, after } from "next/server";
 import axios, { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
@@ -207,36 +207,46 @@ export async function GET(req: NextRequest) {
     }
 
     if (savedAccount) {
-      syncTikTokPosts(savedAccount.id, access_token)
-        .then(() => migrateLinksAfterReconnect(userId!, savedAccount.id))
-        .then(() => {
-          return matchQueue.add(
+      // Use `after()` so the serverless function stays alive until the
+      // sync finishes. Fire-and-forget here got killed mid-loop by
+      // Vercel's function termination — only 2-3 posts would sync.
+      after(async () => {
+        try {
+          await syncTikTokPosts(savedAccount.id, access_token);
+          await migrateLinksAfterReconnect(userId!, savedAccount.id);
+          await matchQueue.add(
             "match-after-oauth",
             { userId: userId! },
-            { jobId: `match-oauth-${userId}-${Date.now()}` }
+            { jobId: `match-oauth-${userId}-${Date.now()}` },
           );
-        })
-        .catch((err) =>
-          console.error("[tiktok/callback] Initial sync or match trigger failed:", err)
-        );
+        } catch (err: unknown) {
+          console.error(
+            "[tiktok/callback] Initial sync or match trigger failed:",
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      });
 
       // Propagate the newly-connected account to every brand this creator
-      // belongs to (fire-and-forget; never block OAuth success).
-      prisma.brandMembership
-        .findMany({
-          where: { creatorId: userId! },
-          select: { brandId: true },
-        })
-        .then((memberships) =>
-          Promise.all(
+      // belongs to. Background work, never block OAuth success.
+      after(async () => {
+        try {
+          const memberships = await prisma.brandMembership.findMany({
+            where: { creatorId: userId! },
+            select: { brandId: true },
+          });
+          await Promise.all(
             memberships.map((m) =>
               syncBrandInspirationForCreator(m.brandId, userId!),
             ),
-          ),
-        )
-        .catch((err) =>
-          console.error("[tiktok/callback] Brand inspiration sync failed:", err),
-        );
+          );
+        } catch (err: unknown) {
+          console.error(
+            "[tiktok/callback] Brand inspiration sync failed:",
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      });
     }
 
     const redirect = campaignId

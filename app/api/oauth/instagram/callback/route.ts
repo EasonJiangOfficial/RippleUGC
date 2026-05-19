@@ -12,7 +12,7 @@
  *
  * No FB Page picker — Instagram returns the IG User ID directly.
  */
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import axios, { isAxiosError } from "axios";
 import dayjs from "dayjs";
 import { prisma } from "@/lib/prisma";
@@ -284,42 +284,49 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       ),
     );
 
-    // Fire-and-forget: initial post sync + matching
-    syncInstagramPosts(account.id, igUserId, longToken)
-      .then(() => migrateLinksAfterReconnect(userId!, account.id))
-      .then(() =>
-        matchQueue.add(
+    // Run sync after the response is sent, but keep the serverless
+    // function alive until it finishes. Without `after()`, Vercel kills
+    // the function when the OAuth redirect response is returned, which
+    // truncates `syncInstagramPosts` partway through the post loop —
+    // the user only sees 2-3 posts synced even though their IG account
+    // has many more. With `after()`, the function lives until the
+    // background work completes (capped at Vercel's max function
+    // duration, currently 5 min on Pro).
+    after(async () => {
+      try {
+        await syncInstagramPosts(account.id, igUserId, longToken);
+        await migrateLinksAfterReconnect(userId!, account.id);
+        await matchQueue.add(
           "match-after-oauth",
           { userId: userId! },
           { jobId: `match-oauth-${userId}-${Date.now()}` },
-        ),
-      )
-      .catch((err) =>
+        );
+      } catch (err: unknown) {
         console.error(
           "[ig-oauth/callback] Initial post sync or match failed:",
           err instanceof Error ? err.message : String(err),
-        ),
-      );
+        );
+      }
+    });
 
-    // Fire-and-forget: propagate to brand memberships
-    prisma.brandMembership
-      .findMany({
-        where: { creatorId: userId! },
-        select: { brandId: true },
-      })
-      .then((memberships) =>
-        Promise.all(
+    after(async () => {
+      try {
+        const memberships = await prisma.brandMembership.findMany({
+          where: { creatorId: userId! },
+          select: { brandId: true },
+        });
+        await Promise.all(
           memberships.map((m) =>
             syncBrandInspirationForCreator(m.brandId, userId!),
           ),
-        ),
-      )
-      .catch((err) =>
+        );
+      } catch (err: unknown) {
         console.error(
           "[ig-oauth/callback] Brand inspiration sync failed:",
           err instanceof Error ? err.message : String(err),
-        ),
-      );
+        );
+      }
+    });
 
     return redirectSuccess(campaignId);
   } catch (err: unknown) {
