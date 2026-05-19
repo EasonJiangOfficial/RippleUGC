@@ -11,7 +11,6 @@ import axios from "axios";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import dayjs from "dayjs";
-import { fetchMediaInsights } from "@/lib/instagram/insights";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
 const DEFAULT_VIEW_FREEZE_DAYS = 30;
@@ -204,28 +203,15 @@ export async function syncInstagramPosts(
       }
 
       // shares + saved aren't in the cheap /media listing — they require a
-      // /{media-id}/insights call. Do that here for non-frozen posts so the
-      // campaign stats card can show the full engagement breakdown. Failure
-      // is non-fatal — we default to 0 and move on.
-      let shareCount = 0;
-      let savedCount = 0;
-      if (!isFrozen) {
-        try {
-          const insights = await fetchMediaInsights(
-            item.id,
-            item.media_type,
-            accessToken,
-          );
-          if (insights) {
-            shareCount = insights.shares ?? 0;
-            savedCount = insights.saved ?? 0;
-          }
-        } catch (err: unknown) {
-          // Soft fail — shares/saved aren't load-bearing, never block a sync
-          const msg = err instanceof Error ? err.message : String(err);
-          console.log(`[IG Sync] insights fetch failed for ${item.id}: ${msg}`);
-        }
-      }
+      // /{media-id}/insights call. We tried fetching them per-post during
+      // sync (commit df5f1b6) but each call costs ~10s when IG's API is
+      // slow, and Vercel's serverless function timeout kills the loop
+      // before all posts are synced. Better to write 0 here and backfill
+      // lazily via a dedicated "Refresh insights" path or a BullMQ job on
+      // the Railway worker. shareCount/savedCount stay at the schema
+      // default (0) on create; the upsert update path doesn't touch them.
+      const shareCount = 0;
+      const savedCount = 0;
 
       await prisma.platformPost.upsert({
         where: {
