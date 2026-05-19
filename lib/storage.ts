@@ -97,14 +97,33 @@ export async function uploadBuffer(
 
 /**
  * Get a public URL for a file in S3.
- * The bucket must have public read enabled, or use CloudFront.
- * Used for in-app display AND Instagram/TikTok publishing
- * (S3 doesn't block Meta/TikTok bots like Supabase does).
+ *
+ * Preference order:
+ *   1. `MEDIA_CDN_URL` — a CloudFront distribution fronted by a custom
+ *      subdomain (e.g. `https://media.rippleugc.com`). Required for TikTok
+ *      Content Posting API — the URL prefix must be on a TikTok-verified
+ *      domain or the publish call errors with `url_ownership_unverified`
+ *      once the app passes audit. Using a subdomain of an already-verified
+ *      Domain property (rippleugc.com) means TikTok auto-trusts it; no
+ *      extra dashboard config needed beyond the existing Domain entry.
+ *      Lets us lock the underlying S3 bucket to "no public access" (only
+ *      CloudFront fetches via OAC).
+ *
+ *   2. Direct S3 public URL — fallback for local dev / before CloudFront
+ *      is set up. Works for unaudited TikTok posts (forced SELF_ONLY) and
+ *      for Instagram, but will fail TikTok audit reviews.
+ *
+ * Both branches accept paths with or without a leading slash.
  */
 export function getPublicUrl(path: string): string {
+  const cdn = process.env.MEDIA_CDN_URL?.trim().replace(/\/+$/, "");
+  const cleanPath = path.replace(/^\/+/, "");
+  if (cdn) {
+    return `${cdn}/${cleanPath}`;
+  }
   const bucket = getBucket();
   const region = process.env.AWS_REGION ?? "us-east-1";
-  return `https://${bucket}.s3.${region}.amazonaws.com/${path}`;
+  return `https://${bucket}.s3.${region}.amazonaws.com/${cleanPath}`;
 }
 
 /**
