@@ -375,11 +375,15 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     const onOAuthComplete = (platform: string) => {
       oauthPendingRef.current = false;
-      // Fetch immediately, then again after a short delay. The TikTok callback
-      // returns very quickly after the DB upsert, but Postgres replica lag /
-      // CDN caches / pgbouncer pinning can occasionally make the first
-      // fetch return stale data without the new account.
-      fetchCampaign();
+      // For non-admin users posting via Post for Me, PFM lands them on
+      // their hosted success page instead of our callback — so the
+      // ConnectedAccount row never gets created from the OAuth flow.
+      // Reconcile via the sync-from-pfm endpoint, then refetch.
+      // Admins / no-PFM-key path: endpoint returns 503 cleanly, no
+      // side effects, and the normal fetchCampaign below covers them.
+      fetch("/api/accounts/sync-from-pfm", { method: "POST" })
+        .then(() => fetchCampaign())
+        .catch(() => fetchCampaign());
       setTimeout(() => {
         fetchCampaign();
       }, 1500);
@@ -409,10 +413,16 @@ export default function CampaignDetailPage() {
     // Ultimate fallback: when the user returns to this tab after an OAuth
     // popup, re-fetch campaign data. This works even if postMessage and
     // localStorage signals both fail (e.g. COOP headers, popup blockers).
+    // Also runs the PFM reconciliation — for non-admin users posting via
+    // Post for Me, the OAuth completes on PFM's hosted success page
+    // (postMessage/storage signals never fire), so onOAuthComplete won't
+    // trigger. Re-using sync-from-pfm here recovers those rows.
     const focusHandler = () => {
       if (oauthPendingRef.current) {
         oauthPendingRef.current = false;
-        fetchCampaign();
+        fetch("/api/accounts/sync-from-pfm", { method: "POST" })
+          .then(() => fetchCampaign())
+          .catch(() => fetchCampaign());
       }
     };
 
