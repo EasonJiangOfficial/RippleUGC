@@ -86,6 +86,16 @@ export default function AccountsPage() {
   }, []);
 
   useEffect(() => {
+    // Reconcile any Post for Me connections the user completed on PFM's
+    // hosted success page (where our callback never fires). The endpoint
+    // pulls /v1/social-accounts?external_id=<user>, upserts ConnectedAccount
+    // rows, and kicks off a feed sync. Safe to fire on every mount —
+    // returns 503 cleanly for admin users / when POST_FOR_ME_API_KEY isn't
+    // set, and is idempotent otherwise.
+    fetch("/api/accounts/sync-from-pfm", { method: "POST" })
+      .then(() => fetchAccounts())
+      .catch(() => {});
+
     fetchAccounts();
     fetchCampaigns();
 
@@ -169,7 +179,11 @@ export default function AccountsPage() {
 
       const label = platformLabel[payload.platform as string] ?? "Account";
       if (payload.success) {
-        fetchAccounts();
+        // Run PFM reconciliation first so any PFM-side connections
+        // get an upserted ConnectedAccount row, then refresh the list.
+        fetch("/api/accounts/sync-from-pfm", { method: "POST" })
+          .then(() => fetchAccounts())
+          .catch(() => fetchAccounts());
         toast.success(`${label} account connected!`);
       } else {
         const reason = typeof payload.errorReason === "string" ? payload.errorReason : null;
