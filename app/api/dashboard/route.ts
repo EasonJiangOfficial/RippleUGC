@@ -439,6 +439,24 @@ export async function POST(_req: NextRequest) {
     console.error("[Dashboard Refresh] Scheduled post linking failed:", err);
   }
 
+  // Trigger hash + caption matching for any new PlatformPost rows. The
+  // worker's match-after-oauth job runs generateHashes + matchByHash;
+  // hashes are cached on PlatformPostHash so it only processes posts
+  // that don't yet have a hash (i.e. ones synced this refresh). Without
+  // this, IG + TikTok copies of the same video remain unlinked and
+  // metrics double-count.
+  if (totalSynced > 0) {
+    try {
+      await matchQueue.add(
+        "match-after-refresh",
+        { userId: userId! },
+        { jobId: `match-refresh-${userId}-${Date.now()}` },
+      );
+    } catch (err) {
+      console.error("[Dashboard Refresh] match enqueue failed:", err);
+    }
+  }
+
   return NextResponse.json({
     updated: totalSynced,
     refreshCount: currentCount + 1,

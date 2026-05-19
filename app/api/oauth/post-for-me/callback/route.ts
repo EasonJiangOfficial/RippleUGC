@@ -21,6 +21,8 @@ import {
   findRecentSocialAccount,
   postForMeProvider,
 } from "@/lib/providers/post-for-me";
+import { matchQueue } from "@/lib/queue";
+import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import type { Platform } from "@prisma/client";
 
 const VALID_PLATFORMS: Platform[] = ["INSTAGRAM", "TIKTOK"];
@@ -110,14 +112,24 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    // Background: pull the existing feed so the user sees their posts on
-    // the next dashboard load.
+    // Background: pull the existing feed, then trigger the cross-platform
+    // video-matching pipeline so the same video posted to IG + TikTok gets
+    // grouped into one UnifiedVideo (otherwise dashboards double-count).
+    // Mirror the direct OAuth callback flow: sync → migrate-links → enqueue
+    // match-after-oauth, which runs generateHashes + matchByHash +
+    // linkFromScheduledPosts on the worker.
     after(async () => {
       try {
         await postForMeProvider.syncPosts(account, { force: true });
+        await migrateLinksAfterReconnect(userId!, account.id);
+        await matchQueue.add(
+          "match-after-oauth",
+          { userId: userId! },
+          { jobId: `match-oauth-${userId}-${Date.now()}` },
+        );
       } catch (err) {
         console.error(
-          "[post-for-me/callback] initial sync failed:",
+          "[post-for-me/callback] initial sync or match trigger failed:",
           err instanceof Error ? err.message : String(err),
         );
       }

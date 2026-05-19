@@ -16,6 +16,7 @@ import { prisma } from "@/lib/prisma";
 import { getSiteSettings } from "@/lib/site-settings";
 import { syncPostsForAccount } from "@/lib/providers";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
+import { matchQueue } from "@/lib/queue";
 import dayjs from "dayjs";
 
 type Params = { params: Promise<{ id: string }> };
@@ -128,6 +129,23 @@ export async function POST(_req: NextRequest, { params }: Params) {
     await linkFromScheduledPosts(userId!);
   } catch (err) {
     console.error("[Campaign Refresh] Scheduled post linking failed:", err);
+  }
+
+  // Trigger hash/caption matching for any new PlatformPost rows synced
+  // this refresh. The worker's match-after-oauth job hashes only posts
+  // that don't yet have a hash (cached in PlatformPostHash), so this
+  // naturally targets new videos only. Without it, the same video
+  // posted to IG + TikTok stays double-counted on the campaign view.
+  if (totalSynced > 0) {
+    try {
+      await matchQueue.add(
+        "match-after-refresh",
+        { userId: userId! },
+        { jobId: `match-refresh-${userId}-${Date.now()}` },
+      );
+    } catch (err) {
+      console.error("[Campaign Refresh] match enqueue failed:", err);
+    }
   }
 
   // Increment the shared user-level refresh counter

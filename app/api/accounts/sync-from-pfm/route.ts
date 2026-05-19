@@ -21,6 +21,7 @@ import axios from "axios";
 import {
   postForMeProvider,
 } from "@/lib/providers/post-for-me";
+import { matchQueue } from "@/lib/queue";
 import type { Platform } from "@prisma/client";
 
 interface PfmSocialAccount {
@@ -51,16 +52,21 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  // Optional `?campaignId=...` so connections initiated from a campaign
-  // page get the new ConnectedAccount row assigned to that campaign. Without
-  // it, the row exists at the user level but the campaign page filters by
-  // campaignId and won't show it.
+  // Two modes:
+  //   - Passive reconciliation (no attach query param): just sync rows;
+  //     never write campaignId. Used on campaign-page mount so we don't
+  //     re-attach accounts the user has explicitly unlinked.
+  //   - Explicit attach (?attach=true&campaignId=...): the user clicked
+  //     Connect from a specific campaign — write campaignId for both
+  //     newly-created and existing rows. Used by the OAuth completion
+  //     handler only.
   const { searchParams } = new URL(req.url);
   const campaignIdParam = searchParams.get("campaignId") || null;
+  const attachExplicit = searchParams.get("attach") === "true";
 
   // Validate the campaign actually belongs to this user before we assign
-  // rows to it — defense against URL-tampering trying to attach an account
-  // to someone else's campaign.
+  // rows to it — defense against URL-tampering trying to attach an
+  // account to someone else's campaign.
   let validCampaignId: string | null = null;
   if (campaignIdParam) {
     const camp = await prisma.campaign.findFirst({
@@ -69,6 +75,8 @@ export async function POST(req: NextRequest) {
     });
     if (camp) validCampaignId = camp.id;
   }
+  // Only allow campaignId writes when the caller explicitly opted in.
+  const writeCampaignId = attachExplicit && validCampaignId !== null;
 
   const apiKey = getApiKey();
   if (!apiKey) {
@@ -143,9 +151,10 @@ export async function POST(req: NextRequest) {
           accessToken: placeholderToken,
           refreshToken: null,
           tokenExpiresAt,
-          // Only set campaignId on initial create — don't yank existing
-          // rows from one campaign into another on a refresh.
-          ...(validCampaignId ? { campaignId: validCampaignId } : {}),
+          // Attach only on explicit user intent (attach=true). Passive
+          // page-load reconciliation must not overwrite campaign linkage
+          // — that would re-attach accounts the user just unlinked.
+          ...(writeCampaignId ? { campaignId: validCampaignId } : {}),
         },
         update: {
           provider: "POST_FOR_ME",
@@ -155,15 +164,10 @@ export async function POST(req: NextRequest) {
           accessToken: placeholderToken,
           tokenExpiresAt,
           disconnectedAt: null,
-          // When the user explicitly initiates from a specific campaign
-          // page (validCampaignId set), reassign the row to that
-          // campaign — even if it was previously bound to a different
-          // one. The user's click on "Connect Instagram" inside the
-          // campaign UI is unambiguous intent to attach the account to
-          // *this* campaign. Without this, a row that exists from a
-          // prior connect on /accounts or another campaign stays
-          // invisible on the current campaign page.
-          ...(validCampaignId ? { campaignId: validCampaignId } : {}),
+          // Same rule: only write campaignId when attach=true was sent.
+          // Mount-time reconciliation just refreshes metadata + sync
+          // state, never campaign linkage.
+          ...(writeCampaignId ? { campaignId: validCampaignId } : {}),
         },
       });
 
@@ -183,6 +187,28 @@ export async function POST(req: NextRequest) {
         } catch (err) {
           console.error(
             `[sync-from-pfm] feed sync failed for ${account.id}:`,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      });
+    }
+
+    // After all account syncs are scheduled, enqueue ONE match job for
+    // this user. The worker runs generateHashes + matchByHash +
+    // linkFromScheduledPosts on the user's PlatformPost rows; hashes are
+    // cached on PlatformPostHash so reruns only process new posts.
+    // Without this, the same video posted to IG and TikTok counts twice.
+    if (created.length + updated.length > 0) {
+      after(async () => {
+        try {
+          await matchQueue.add(
+            "match-after-oauth",
+            { userId: userId! },
+            { jobId: `match-pfm-${userId}-${Date.now()}` },
+          );
+        } catch (err) {
+          console.error(
+            "[sync-from-pfm] match enqueue failed:",
             err instanceof Error ? err.message : String(err),
           );
         }

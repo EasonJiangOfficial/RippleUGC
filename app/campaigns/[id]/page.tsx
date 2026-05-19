@@ -365,12 +365,12 @@ export default function CampaignDetailPage() {
   }, []);
 
   useEffect(() => {
-    // Reconcile any Post for Me connections completed on PFM's hosted
-    // success page (where our callback never fires). Pass campaignId so
-    // newly-created rows get assigned to this campaign — otherwise the
-    // row exists at the user level but the campaign page filters it out.
-    // 503 (admin / no PFM key) is fine; we ignore and proceed.
-    fetch(`/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}`, {
+    // Passive reconciliation on mount: pull any PFM connections that
+    // landed on PFM's hosted success page but never got a row in our
+    // DB. Do NOT pass campaignId/attach here — we don't want a refresh
+    // to re-attach accounts the user has explicitly unlinked. Explicit
+    // attach happens only in onOAuthComplete + focusHandler below.
+    fetch("/api/accounts/sync-from-pfm", {
       method: "POST",
     })
       .then(async (r) => {
@@ -409,12 +409,12 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     const onOAuthComplete = (platform: string) => {
       oauthPendingRef.current = false;
-      // For non-admin users posting via Post for Me, PFM lands them on
-      // their hosted success page instead of our callback — reconcile
-      // via sync-from-pfm. Pass campaignId so the row gets assigned
-      // to this campaign, not just to the user.
+      // Explicit attach: the user just completed OAuth via the Connect
+      // button on THIS campaign page — they want the new account on
+      // this campaign. attach=true tells sync-from-pfm to write
+      // campaignId (passive mount-time reconciliation doesn't).
       fetch(
-        `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}`,
+        `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true`,
         { method: "POST" },
       )
         .then(() => fetchCampaign())
@@ -455,8 +455,11 @@ export default function CampaignDetailPage() {
     const focusHandler = () => {
       if (oauthPendingRef.current) {
         oauthPendingRef.current = false;
+        // Focus fallback fires only when oauthPendingRef is true (i.e.
+        // the user just clicked Connect on this page). Explicit attach
+        // matches the post-OAuth intent.
         fetch(
-          `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}`,
+          `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true`,
           { method: "POST" },
         )
           .then(() => fetchCampaign())
