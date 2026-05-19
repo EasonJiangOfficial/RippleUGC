@@ -12,6 +12,49 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { cancelStripeSubscription } from "@/lib/plan";
 import { z } from "zod";
 
+// ─── User row → response shape ─────────────────────────────────────────────
+// Shared by the Stats-tab leaderboard (topUsers) and the Manage-tab full
+// creators list (allUsers). Keep the field set identical so the same row
+// component can render either list.
+
+interface UserRowInput {
+  id: string;
+  email: string;
+  name: string | null;
+  plan: string;
+  adminRole: string;
+  onboardingCompleted: boolean;
+  trialEndsAt: Date | null;
+  stripeSubscriptionId: string | null;
+  _count: { scheduledPosts: number };
+}
+
+function mapUserRow(u: UserRowInput) {
+  const isTrialUser =
+    u.plan === "PRO" &&
+    !u.stripeSubscriptionId &&
+    u.trialEndsAt &&
+    u.trialEndsAt.getTime() > Date.now();
+  const trialDaysLeft = u.trialEndsAt
+    ? Math.max(
+        0,
+        Math.ceil((u.trialEndsAt.getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
+      )
+    : 0;
+  return {
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    plan: u.plan,
+    adminRole: u.adminRole,
+    onboardingCompleted: u.onboardingCompleted,
+    postCount: u._count.scheduledPosts,
+    trialUser: !!isTrialUser,
+    trialDaysLeft: isTrialUser ? trialDaysLeft : null,
+    trialEndsAt: u.trialEndsAt?.toISOString() ?? null,
+  };
+}
+
 // ─── GET — return stats ──────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
@@ -37,6 +80,7 @@ export async function GET(_req: NextRequest) {
     publishedPosts,
     failedPosts,
     topUsers,
+    allUsers,
     totalSessions,
     completedSessions,
     failedSessions,
@@ -82,7 +126,7 @@ export async function GET(_req: NextRequest) {
     prisma.scheduledPost.count({ where: { status: "PUBLISHED" } }),
     prisma.scheduledPost.count({ where: { status: "FAILED" } }),
 
-    // Top 10 most active users
+    // Top 10 most active users (used by the Stats tab leaderboard widget).
     prisma.user.findMany({
       select: {
         id: true,
@@ -97,6 +141,26 @@ export async function GET(_req: NextRequest) {
       },
       orderBy: { scheduledPosts: { _count: "desc" } },
       take: 10,
+    }),
+
+    // All users (used by the Manage tab "Creators" list). Newest first
+    // so freshly-seeded accounts (e.g. the App Review reviewer) surface
+    // immediately. Capped at 500 as a safety net — paginate later if we
+    // ever grow past that.
+    prisma.user.findMany({
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        plan: true,
+        adminRole: true,
+        onboardingCompleted: true,
+        trialEndsAt: true,
+        stripeSubscriptionId: true,
+        _count: { select: { scheduledPosts: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 500,
     }),
 
     // Bot analytics
@@ -186,22 +250,8 @@ export async function GET(_req: NextRequest) {
       published: publishedPosts,
       failed: failedPosts,
       avgPerUser: avgPostsPerUser,
-      topUsers: topUsers.map((u) => {
-        const isTrialUser = u.plan === "PRO" && !u.stripeSubscriptionId && u.trialEndsAt && u.trialEndsAt.getTime() > Date.now();
-        const trialDaysLeft = u.trialEndsAt ? Math.max(0, Math.ceil((u.trialEndsAt.getTime() - Date.now()) / (1000 * 60 * 60 * 24))) : 0;
-        return {
-          id: u.id,
-          email: u.email,
-          name: u.name,
-          plan: u.plan,
-          adminRole: u.adminRole,
-          onboardingCompleted: u.onboardingCompleted,
-          postCount: u._count.scheduledPosts,
-          trialUser: !!isTrialUser,
-          trialDaysLeft: isTrialUser ? trialDaysLeft : null,
-          trialEndsAt: u.trialEndsAt?.toISOString() ?? null,
-        };
-      }),
+      topUsers: topUsers.map(mapUserRow),
+      allUsers: allUsers.map(mapUserRow),
     },
     bot: {
       totalSessions,

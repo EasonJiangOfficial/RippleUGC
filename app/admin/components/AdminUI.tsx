@@ -33,6 +33,21 @@ export interface AdminStats {
       trialDaysLeft: number | null;
       trialEndsAt: string | null;
     }[];
+    /** Full creator list (newest first, capped at 500). Same shape as
+     *  topUsers — used by the Manage tab's "Creators" section so the
+     *  reviewer / brand-new users surface without needing post activity. */
+    allUsers: {
+      id: string;
+      email: string;
+      name: string | null;
+      plan: string;
+      adminRole: string;
+      onboardingCompleted: boolean;
+      postCount: number;
+      trialUser: boolean;
+      trialDaysLeft: number | null;
+      trialEndsAt: string | null;
+    }[];
   };
   bot: {
     totalSessions: number;

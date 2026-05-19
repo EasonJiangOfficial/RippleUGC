@@ -298,10 +298,10 @@ export default function AdminManageTab({
         <GlassCard>
           <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
             <Users className="w-5 h-5 text-blue-400" />
-            Creators (Top {stats.posts.topUsers.length})
+            Creators ({stats.posts.allUsers.length})
           </h2>
           <div className="space-y-2">
-            {stats.posts.topUsers.map((u) => (
+            {stats.posts.allUsers.map((u) => (
               <div key={u.id} className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
                 <span className="flex-1 text-sm text-themed truncate">
                   {u.name || u.email}
