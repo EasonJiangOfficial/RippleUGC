@@ -14,8 +14,21 @@
 import { prisma } from "@/lib/prisma";
 import { hammingDistance, MATCH_THRESHOLD } from "./utils";
 
-/** Posts must be within 20 minutes of each other. */
-const TIME_WINDOW_MINUTES = 20;
+/**
+ * Posts must be within 10 minutes of each other.
+ *
+ * Posted-at proximity is now itself a sufficient signal (not just a
+ * filter). For a creator who cross-posts the same video to IG + TikTok
+ * within minutes, identical timing on different platforms is unambiguous
+ * same-video intent — captions and thumbnails routinely differ but the
+ * post is the same.
+ *
+ * The score function still prefers the closest-time pair when more than
+ * one candidate is within the window, so two genuinely different videos
+ * posted ~9 min apart on each platform still get matched to their true
+ * counterparts (whichever pair has the smaller minutesDiff wins).
+ */
+const TIME_WINDOW_MINUTES = 10;
 
 interface MatchResult {
   groupsCreated: number;
@@ -33,8 +46,15 @@ function normalizeCaption(caption: string | null): string {
     .trim();
 }
 
-/** Minimum Jaccard similarity (0–1) to consider two captions a match. */
-const CAPTION_SIMILARITY_THRESHOLD = 0.4;
+/**
+ * Minimum Jaccard similarity (0–1) to consider two captions a match.
+ *
+ * Lowered from 0.4 → 0.2 so creators who rewrite captions per platform
+ * still get paired. Hashtags are already stripped before comparison
+ * (see normalizeCaption regex), so this measures word overlap on the
+ * *non-hashtag* part of the caption only.
+ */
+const CAPTION_SIMILARITY_THRESHOLD = 0.2;
 
 /**
  * Jaccard similarity on word sets: |intersection| / |union|.
@@ -146,20 +166,36 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
         a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
       if (excludedPairs.has(pairKey)) continue;
 
-      // Signal 1: caption similarity
+      // Three OR-signals; pass through the gate if ANY hits.
+      //   1. Caption Jaccard match (≥ CAPTION_SIMILARITY_THRESHOLD)
+      //   2. Thumbnail dHash within MATCH_THRESHOLD
+      //   3. Posted within TIME_WINDOW_MINUTES — for a creator who
+      //      cross-posts the same video to IG + TikTok within 10 min,
+      //      identical timing on different platforms is itself a
+      //      same-video signal even when captions/thumbnails diverge.
       const captionHit = captionsMatch(a.normalizedCaption, b.normalizedCaption);
 
-      // Signal 2: thumbnail dHash similarity (if both have hashes)
       let hashHit = false;
       if (a.hashValue && b.hashValue) {
         const dist = hammingDistance(a.hashValue, b.hashValue);
         hashHit = dist <= MATCH_THRESHOLD;
       }
 
-      if (!captionHit && !hashHit) continue;
+      // Time-proximity signal: always true here since we already filtered
+      // by TIME_WINDOW_MINUTES above. Kept explicit so the gate reads
+      // as a true three-way OR rather than "fall-through".
+      const timeHit = true;
 
-      // Score: prefer hash+caption > hash-only > caption-only, then closer time
-      const score = (captionHit ? 1 : 0) + (hashHit ? 2 : 0) + (1 - minutesDiff / TIME_WINDOW_MINUTES);
+      if (!captionHit && !hashHit && !timeHit) continue;
+
+      // Score: hash+caption > hash-only > caption-only > time-only.
+      // Closer time always boosts the score so two genuinely different
+      // videos posted ~9 min apart still match to their true pair
+      // (the closer-time pair wins).
+      const score =
+        (captionHit ? 1 : 0) +
+        (hashHit ? 2 : 0) +
+        (1 - minutesDiff / TIME_WINDOW_MINUTES);
       if (score > bestScore) {
         bestScore = score;
         bestMatch = b;
