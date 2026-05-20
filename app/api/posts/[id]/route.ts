@@ -19,6 +19,18 @@ const patchSchema = z.object({
   scheduledAt: z.string().datetime().optional(),
   videoId: z.string().optional(),
   postToAccountIds: z.array(z.string()).min(1).optional(),
+  // Manual status override from the Stages planner view. Only allows
+  // moving between user-controllable states — never PUBLISHED /
+  // PUBLISHING / FAILED (the worker owns those). SCHEDULED is the
+  // "Filming + Editing" / draft state, PENDING_APPROVAL is "Feedback",
+  // CANCELLED ends the post.
+  status: z.enum(["SCHEDULED", "PENDING_APPROVAL", "CANCELLED"]).optional(),
+  // Planner-only stage marker for content-creation workflow.
+  // null clears it (post falls back to status-derived column).
+  pipelineStage: z
+    .enum(["FILMING", "EDITING", "FEEDBACK", "POSTED"])
+    .nullable()
+    .optional(),
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -508,7 +520,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, pipelineStage } = parsed.data;
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
   // Mirror the create-flow buffer logic: posts awaiting approval need 5 min
@@ -550,6 +562,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       ...(script !== undefined ? { script: script ?? null } : {}),
       ...(newDate ? { scheduledAt: newDate } : {}),
       ...(videoId ? { videoId } : {}),
+      // Manual status override from Stages planner — zod-restricted to
+      // SCHEDULED / PENDING_APPROVAL / CANCELLED so users can't force
+      // PUBLISHED etc. Reschedule path still sets SCHEDULED below; it
+      // takes precedence over a passed-in status to avoid contradictory
+      // intents on the same request.
+      ...(nextStatus && !isReschedule ? { status: nextStatus } : {}),
+      // Pipeline stage marker (Stages planner view). Independent of
+      // status — purely a content-creation workflow tag.
+      ...(pipelineStage !== undefined ? { pipelineStage } : {}),
       // Reset status to SCHEDULED when rescheduling a failed post
       ...(isReschedule ? { status: "SCHEDULED" } : {}),
     },

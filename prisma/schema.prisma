@@ -309,6 +309,14 @@ model ScheduledPost {
   publishJobId    String?   // current BullMQ job ID — used to detect stale jobs after reschedule
   rejectionReason String?   @db.Text // brand's reason for rejection
   status          PostStatus @default(SCHEDULED)
+
+  // Content-creation pipeline stage (planner-only, independent of publish
+  // status). User-controlled via the Stages view dropdown.
+  //   FILMING | EDITING | FEEDBACK | POSTED
+  // null = no stage set — falls back to deriving from `status` in UI:
+  //   SCHEDULED → Filming/Editing column,
+  //   PENDING_APPROVAL/PUBLISHED → Feedback/Posted column.
+  pipelineStage   String?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 

@@ -2197,7 +2197,11 @@ export function PlannerSlideout({
       open={open}
       onClose={handleClose}
       title={existingPostId ? "Post Details" : "New Post"}
-      width="max-w-lg"
+      // Wide slideout — covers ~80% of a 1440px screen so the post-
+      // detail/creation form has room to breathe (video preview,
+      // per-platform settings, calendar, etc.) without horizontal
+      // cramming. max-w-6xl = 72rem = 1152px.
+      width="max-w-6xl"
     >
       {existingPostId ? renderExistingPost() : renderCreateForm()}
     </SlideoutPanel>

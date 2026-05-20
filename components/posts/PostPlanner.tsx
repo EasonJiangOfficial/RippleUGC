@@ -5,7 +5,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { motion } from "framer-motion";
-import { Plus, CalendarDays, Folders, Info, ClipboardList, CalendarCheck, FileEdit, Trash2 } from "lucide-react";
+import { Plus, CalendarDays, Folders, Info, ClipboardList, CalendarCheck, FileEdit, Trash2, Layers, ChevronDown } from "lucide-react";
 import dayjs from "dayjs";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -24,6 +24,8 @@ interface Campaign {
   dailyVideos: number;
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
+  brandId?: string | null;
+  brand?: { id: string; brandName: string | null; name?: string | null } | null;
 }
 
 interface Post {
@@ -33,10 +35,59 @@ interface Post {
   scheduledAt: string;
   createdAt: string;
   campaignId: string | null;
+  /** Planner-only content-creation stage. null falls back to status mapping. */
+  pipelineStage: "FILMING" | "EDITING" | "FEEDBACK" | "POSTED" | null;
 }
 
 type ViewMode = "day" | "week";
-type PlannerMode = "planning" | "schedule";
+type PlannerMode = "planning" | "schedule" | "stages";
+
+type PipelineStage = "FILMING" | "EDITING" | "FEEDBACK" | "POSTED";
+
+/**
+ * Stages-mode column → which pipeline stages fall into it.
+ * Column membership is derived from `pipelineStage` first; if that's
+ * null we fall back to mapping from PostStatus (see `derivedStage`).
+ */
+const STAGE_COLUMNS: ReadonlyArray<{
+  id: string;
+  label: string;
+  description: string;
+  stages: readonly PipelineStage[];
+}> = [
+  {
+    id: "filming-editing",
+    label: "Filming + Editing",
+    description: "Drafts you're still working on",
+    stages: ["FILMING", "EDITING"],
+  },
+  {
+    id: "feedback-posted",
+    label: "Feedback + Posted",
+    description: "Awaiting review or already live",
+    stages: ["FEEDBACK", "POSTED"],
+  },
+];
+
+/**
+ * Derive the effective stage for a post when pipelineStage is null.
+ * Maps status to a sensible default.
+ */
+function derivedStage(post: Post): PipelineStage | null {
+  if (post.pipelineStage) return post.pipelineStage;
+  if (post.status === "SCHEDULED" || post.status === "FAILED") return "FILMING";
+  if (post.status === "PENDING_APPROVAL") return "FEEDBACK";
+  if (post.status === "PUBLISHED" || post.status === "PUBLISHING") return "POSTED";
+  return null; // CANCELLED / REJECTED stay out of the Stages view
+}
+
+/** Individual stage options shown in the dropdown. */
+const STAGE_OPTIONS: ReadonlyArray<{ value: PipelineStage; label: string }> = [
+  { value: "FILMING", label: "Filming" },
+  { value: "EDITING", label: "Editing" },
+  { value: "FEEDBACK", label: "Feedback" },
+  { value: "POSTED", label: "Posted" },
+];
 
 interface PostPlannerProps {
   /** campaignId is optional — empty string means user picks campaign in slideout */
@@ -178,6 +229,35 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
           await fetchData();
         }
       } catch {
+        await fetchData();
+      }
+    },
+    [fetchData],
+  );
+
+  /**
+   * Manual pipeline-stage change from the Stages planner view. Updates
+   * the planner-only `pipelineStage` field — does NOT touch the
+   * publish-status. Optimistic: local state updates immediately; on
+   * server failure, refetch to resync.
+   */
+  const updatePipelineStage = useCallback(
+    async (postId: string, nextStage: PipelineStage) => {
+      setPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, pipelineStage: nextStage } : p)),
+      );
+      try {
+        const res = await fetch(`/api/posts/${postId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pipelineStage: nextStage }),
+        });
+        if (!res.ok) {
+          console.warn(`[planner] pipelineStage PATCH failed: ${res.status}`);
+          await fetchData();
+        }
+      } catch (err) {
+        console.warn("[planner] pipelineStage PATCH threw:", err);
         await fetchData();
       }
     },
@@ -478,7 +558,16 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
         <div className="flex items-center gap-4 flex-wrap">
           <div className="flex items-center gap-2 text-xs text-themed-dim">
             <CalendarDays className="w-4 h-4" />
-            <span>{plannerMode === "planning" ? "Planning" : "Schedule"} — {viewMode === "day" ? "Today" : "7 days"}</span>
+            <span>
+              {plannerMode === "planning"
+                ? "Planning"
+                : plannerMode === "schedule"
+                  ? "Schedule"
+                  : "Stages"}
+              {plannerMode !== "stages" && (
+                <> — {viewMode === "day" ? "Today" : "7 days"}</>
+              )}
+            </span>
           </div>
           {activeCampaigns.map((campaign) => (
             <div key={campaign.id} className="flex items-center gap-1.5 text-xs text-themed-muted">
@@ -519,6 +608,18 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
               >
                 <CalendarCheck className="w-3 h-3" />
                 Schedule
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlannerMode("stages")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 transition-all ${
+                  plannerMode === "stages"
+                    ? "bg-blue-600 text-white"
+                    : "surface-secondary text-themed-muted hover:bg-black/10 dark:hover:bg-white/10"
+                }`}
+              >
+                <Layers className="w-3 h-3" />
+                Stages
               </button>
             </div>
             <button
@@ -571,8 +672,159 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
         </div>
       </div>
 
+      {/* Stages view — two columns by section, sub-grouped by brand. */}
+      {plannerMode === "stages" && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {STAGE_COLUMNS.map((column) => {
+            // Column membership = derived stage (from pipelineStage if set,
+            // else from publish-status). CANCELLED / REJECTED are excluded
+            // (derivedStage returns null).
+            const columnPosts = posts.filter((p) => {
+              const stage = derivedStage(p);
+              return stage !== null && column.stages.includes(stage);
+            });
+            // Group by brand. Brand identity = campaign.brandId (else
+            // campaign.id as a stand-in for personal/no-brand campaigns)
+            // so each campaign without a brand becomes its own group.
+            const byBrand = new Map<
+              string,
+              { label: string; color: string; campaignId: string; posts: Post[] }
+            >();
+            for (const post of columnPosts) {
+              const campaign = post.campaignId ? campaignMap.get(post.campaignId) : null;
+              const brandLabel =
+                campaign?.brand?.brandName ??
+                campaign?.brand?.name ??
+                campaign?.name ??
+                "Uncategorized";
+              const groupKey = campaign?.brandId ?? campaign?.id ?? "uncategorized";
+              const existing = byBrand.get(groupKey);
+              if (existing) {
+                existing.posts.push(post);
+              } else {
+                byBrand.set(groupKey, {
+                  label: brandLabel,
+                  color: campaign?.color ?? "#6b7280",
+                  campaignId: campaign?.id ?? "",
+                  posts: [post],
+                });
+              }
+            }
+            const brandGroups = [...byBrand.values()].sort((a, b) =>
+              a.label.localeCompare(b.label),
+            );
+
+            return (
+              <GlassCard key={column.id} className="p-4">
+                <div className="mb-3">
+                  <h3 className="text-sm font-semibold text-themed">{column.label}</h3>
+                  <p className="text-[11px] text-themed-dim mt-0.5">
+                    {column.description} · {columnPosts.length} {columnPosts.length === 1 ? "post" : "posts"}
+                  </p>
+                </div>
+
+                {brandGroups.length === 0 && (
+                  <div className="text-xs text-themed-dim italic py-6 text-center">
+                    No posts in this stage
+                  </div>
+                )}
+
+                <div className="space-y-4">
+                  {brandGroups.map((group) => (
+                    <div key={group.label}>
+                      <div className="flex items-center gap-1.5 mb-2">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: group.color }}
+                        />
+                        <span className="text-[11px] font-medium text-themed-muted">
+                          {group.label}
+                        </span>
+                        <span className="text-[10px] text-themed-dim">
+                          ({group.posts.length})
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        {group.posts
+                          .slice()
+                          .sort((a, b) => dayjs(b.scheduledAt).valueOf() - dayjs(a.scheduledAt).valueOf())
+                          .map((post) => (
+                            <div
+                              key={post.id}
+                              className="relative w-full p-3 rounded-xl border-2 bg-white dark:bg-white/5 text-left cursor-pointer hover:shadow-md transition-shadow"
+                              style={{ borderColor: group.color }}
+                              onClick={() => onBlockClick(post.campaignId ?? "", dayjs(post.scheduledAt).format("YYYY-MM-DD"), post.id)}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  onBlockClick(
+                                    post.campaignId ?? "",
+                                    dayjs(post.scheduledAt).format("YYYY-MM-DD"),
+                                    post.id,
+                                  );
+                                }
+                              }}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex-1 min-w-0">
+                                  <p className="text-xs text-themed line-clamp-2">
+                                    {post.description ?? "(no caption)"}
+                                  </p>
+                                  <p className="text-[10px] text-themed-dim mt-1">
+                                    {dayjs(post.scheduledAt).format("MMM D, h:mm a")}
+                                  </p>
+                                </div>
+                                <Badge
+                                  variant={STATUS_BADGE_VARIANT[post.status] ?? "default"}
+                                  className="text-[9px] shrink-0"
+                                >
+                                  {post.status.replace("_", " ")}
+                                </Badge>
+                              </div>
+
+                              {/* Pipeline-stage dropdown — 4 individual options
+                                  (Filming / Editing / Feedback / Posted).
+                                  Column membership above is derived from the
+                                  selected stage so a Filming → Feedback choice
+                                  moves the card to the right-hand column. */}
+                              <div
+                                className="mt-2 flex items-center gap-1"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <span className="text-[10px] text-themed-dim">Stage:</span>
+                                <select
+                                  className="text-[10px] surface-secondary border border-themed rounded px-1.5 py-0.5 text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                  value={derivedStage(post) ?? ""}
+                                  onChange={(e) => {
+                                    const next = e.target.value as PipelineStage | "";
+                                    if (!next) return;
+                                    updatePipelineStage(post.id, next);
+                                  }}
+                                >
+                                  {STAGE_OPTIONS.map((o) => (
+                                    <option key={o.value} value={o.value}>
+                                      {o.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                <ChevronDown className="w-3 h-3 text-themed-dim" />
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </GlassCard>
+            );
+          })}
+        </div>
+      )}
+
       {/* Day rows */}
-      {days.map((date, dayIdx) => {
+      {plannerMode !== "stages" && days.map((date, dayIdx) => {
         const slots = getSlotsForDay(date);
 
         return (
