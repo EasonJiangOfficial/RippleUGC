@@ -167,10 +167,18 @@ export async function POST(req: NextRequest) {
           accessToken: placeholderToken,
           tokenExpiresAt,
           disconnectedAt: null,
-          // Same rule: only write campaignId when attach=true was sent.
-          // Mount-time reconciliation just refreshes metadata + sync
-          // state, never campaign linkage.
-          ...(writeCampaignId ? { campaignId: validCampaignId } : {}),
+          // Adopt-only: when attach=true is sent and the row is
+          // currently orphaned (campaignId == null), attach it to the
+          // explicitly-requested campaign. NEVER move a row from one
+          // campaign to another — sync-from-pfm pulls ALL of the user's
+          // PFM accounts in one request (PFM filters by external_id =
+          // userId), so unconditionally writing campaignId here would
+          // yank every other account onto whichever campaign happened
+          // to call sync-from-pfm. Account-to-campaign migration is a
+          // separate explicit UI action in campaign settings.
+          ...(writeCampaignId && existing?.campaignId == null
+            ? { campaignId: validCampaignId }
+            : {}),
         },
       });
 
