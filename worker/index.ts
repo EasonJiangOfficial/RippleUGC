@@ -566,6 +566,18 @@ const matchWorker = new Worker<MatchJobData>(
       `[match-worker] Groups: ${matchResult.groupsCreated}, links: ${matchResult.linksCreated}, merges: ${matchResult.groupsMerged}`
     );
 
+    // Caption-based matcher catches pairs the hash matcher misses —
+    // IG and TikTok routinely serve different thumbnails for the same
+    // video (different crops, cover frames, watermarks), so dHash
+    // alone leaves most cross-platform pairs unlinked. matchByCaption
+    // requires (within 20 min) AND (40% caption Jaccard OR hash match);
+    // it only links posts that aren't already in a UnifiedVideo, so
+    // running after matchByHash is safe — no double-grouping.
+    const captionResult = await matchByCaption(userId);
+    console.log(
+      `[match-worker] Caption-match groups: ${captionResult.groupsCreated}, links: ${captionResult.linksCreated}`
+    );
+
     const linkResult = await linkFromScheduledPosts(userId);
     console.log(
       `[match-worker] Scheduled post groups: ${linkResult.groupsCreated}, links: ${linkResult.linksCreated}`
