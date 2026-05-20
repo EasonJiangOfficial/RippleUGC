@@ -10,6 +10,17 @@ import { removeCreatorFromBrandInspiration } from "@/lib/brand-inspiration";
 
 const patchSchema = z.object({
   campaignId: z.string().optional(),
+  // Manual @handle override — needed for TikTok-via-PFM because PFM's
+  // SocialAccountDto exposes `username` as TikTok's *display_name*, not the
+  // @handle (TikTok's `username` field requires the `user.info.profile`
+  // scope which PFM doesn't request).
+  username: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .regex(/^[A-Za-z0-9._]+$/, "Use letters, numbers, dots, and underscores")
+    .optional(),
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -24,7 +35,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
-  const { campaignId } = parsed.data;
+  const { campaignId, username } = parsed.data;
 
   const account = await prisma.connectedAccount.findFirst({
     where: { id, userId: userId! },
@@ -60,11 +71,30 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
+  // Manual username override is only meaningful for TikTok-via-PFM (the
+  // upstream display_name vs @handle mismatch). Reject elsewhere so we
+  // don't accidentally rename an IG account we sync metadata for.
+  if (username !== undefined) {
+    if (account.platform !== "TIKTOK" || account.provider !== "POST_FOR_ME") {
+      return NextResponse.json(
+        {
+          error:
+            "Username override is only supported for TikTok accounts connected via Post for Me",
+        },
+        { status: 400 },
+      );
+    }
+  }
+
   const updated = await prisma.connectedAccount.update({
     where: { id },
-    data: { campaignId: campaignId || null },
+    data: {
+      ...(campaignId !== undefined ? { campaignId: campaignId || null } : {}),
+      ...(username !== undefined ? { username } : {}),
+    },
     select: {
       id: true,
+      username: true,
       campaignId: true,
       campaign: { select: { id: true, name: true, color: true } },
     },

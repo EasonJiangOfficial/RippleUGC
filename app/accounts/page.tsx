@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { Badge } from "@/components/ui/Badge";
 import { motion } from "framer-motion";
-import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2 } from "lucide-react";
+import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil } from "lucide-react";
 import { YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 // import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal"; // re-enable when proxies ship
@@ -44,6 +44,7 @@ interface ConnectedAccount {
   platform: string;
   username: string;
   platformUserId: string;
+  provider: "META_DIRECT" | "TIKTOK_DIRECT" | "POST_FOR_ME";
   tokenExpiresAt: string | null;
   createdAt: string;
   tokenExpired: boolean;
@@ -311,6 +312,41 @@ export default function AccountsPage() {
     }
   };
 
+  // TikTok-via-PFM rename: PFM exposes TikTok's *display_name* as the
+  // username (no `user.info.profile` scope), so we let users override it
+  // with their real @handle here. PATCH validates the input and rejects
+  // anything that isn't TIKTOK + POST_FOR_ME.
+  const handleRenameTikTok = async (account: ConnectedAccount) => {
+    const next = window.prompt(
+      "Enter your TikTok @handle (letters, numbers, dots, underscores — no @)",
+      account.username,
+    );
+    if (next === null) return;
+    const trimmed = next.trim().replace(/^@/, "");
+    if (!trimmed || trimmed === account.username) return;
+    try {
+      const res = await fetch(`/api/accounts/${account.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: trimmed }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setAccounts((prev) =>
+          prev.map((a) =>
+            a.id === account.id ? { ...a, username: updated.username } : a,
+          ),
+        );
+        toast.success("Username updated");
+      } else {
+        const d = await res.json().catch(() => ({}));
+        toast.error(d.error || "Failed to update username");
+      }
+    } catch {
+      toast.error("Failed to update username");
+    }
+  };
+
   const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
     try {
       const res = await fetch(`/api/accounts/${accountId}/auto-warmup`, {
@@ -505,9 +541,22 @@ export default function AccountsPage() {
                     if (!hasRichProfile) {
                       return (
                         <>
-                          <h3 className="text-xl font-bold text-themed">
-                            @{account.username || account.platformUserId}
-                          </h3>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-xl font-bold text-themed">
+                              @{account.username || account.platformUserId}
+                            </h3>
+                            {platform === "TIKTOK" &&
+                              account.provider === "POST_FOR_ME" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRenameTikTok(account)}
+                                  title="Edit @handle (Post for Me only gives us the display name)"
+                                  className="p-1 rounded text-themed-dim hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                          </div>
                           <p className="text-sm text-themed-muted mt-1">
                             {platformLabel}
                           </p>
@@ -535,9 +584,22 @@ export default function AccountsPage() {
                                 {account.displayName}
                               </h3>
                             )}
-                            <p className="text-sm text-themed-muted truncate">
-                              @{account.username || account.platformUserId}
-                            </p>
+                            <div className="flex items-center gap-1">
+                              <p className="text-sm text-themed-muted truncate">
+                                @{account.username || account.platformUserId}
+                              </p>
+                              {platform === "TIKTOK" &&
+                                account.provider === "POST_FOR_ME" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRenameTikTok(account)}
+                                    title="Edit @handle (Post for Me only gives us the display name)"
+                                    className="p-0.5 rounded text-themed-dim hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                )}
+                            </div>
                           </div>
                         </div>
 

@@ -188,7 +188,14 @@ export async function POST(req: NextRequest) {
         update: {
           provider: "POST_FOR_ME",
           providerAccountId: sa.id,
-          username: sa.username ?? sa.id.slice(0, 16),
+          // Don't overwrite the username on TikTok: PFM returns TikTok's
+          // display_name in this field (no `user.info.profile` scope), so
+          // anything the user manually overrode (PATCH /api/accounts/[id]
+          // with { username }) would get clobbered on every reconnect.
+          // IG is fine — PFM returns the real @handle there.
+          ...(platform === "TIKTOK"
+            ? {}
+            : { username: sa.username ?? sa.id.slice(0, 16) }),
           profilePictureUrl: sa.profile_photo_url ?? null,
           accessToken: placeholderToken,
           tokenExpiresAt,
