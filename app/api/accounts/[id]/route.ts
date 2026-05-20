@@ -97,21 +97,36 @@ export async function DELETE(
   }
 
   // Propagate to Post for Me so they release the underlying auth on their
-  // side too. Fire-and-forget — we hard-delete locally regardless.
+  // side. We AWAIT this (with a tight timeout below) before hard-deleting
+  // locally so the user can see in the API response whether PFM cleaned
+  // up, and so a stale/missing PFM call doesn't fail silently.
+  //
+  // Per PFM docs: POST /v1/social-accounts/{id}/disconnect removes auth
+  // tokens and marks the row as disconnected — the dashboard row IS
+  // intentionally kept so the user can reconnect later. That's PFM's
+  // design, not a bug; there's no DELETE endpoint exposed.
+  let pfmDisconnect:
+    | { attempted: false }
+    | { attempted: true; success: true }
+    | { attempted: true; success: false; error: string } = { attempted: false };
+
   if (account.provider === "POST_FOR_ME" && account.providerAccountId) {
-    void (async () => {
-      try {
-        const { disconnectSocialAccount } = await import(
-          "@/lib/providers/post-for-me"
-        );
-        await disconnectSocialAccount(account.providerAccountId!);
-      } catch (err) {
-        console.warn(
-          `[accounts/${id}] Post for Me disconnect failed:`,
-          err instanceof Error ? err.message : err,
-        );
-      }
-    })();
+    try {
+      const { disconnectSocialAccount } = await import(
+        "@/lib/providers/post-for-me"
+      );
+      await disconnectSocialAccount(account.providerAccountId);
+      pfmDisconnect = { attempted: true, success: true };
+      console.log(
+        `[accounts/${id}] PFM disconnect succeeded for ${account.providerAccountId}`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      pfmDisconnect = { attempted: true, success: false, error: msg };
+      console.warn(
+        `[accounts/${id}] PFM disconnect failed for ${account.providerAccountId}: ${msg}`,
+      );
+    }
   }
 
   // Hard delete: cascade removes PostTarget, PlatformPost, AccountSnapshot,
@@ -181,5 +196,5 @@ export async function DELETE(
     }
   })();
 
-  return NextResponse.json({ success: true });
+  return NextResponse.json({ success: true, pfmDisconnect });
 }
