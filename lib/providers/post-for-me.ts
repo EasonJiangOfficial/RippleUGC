@@ -336,6 +336,12 @@ export const postForMeProvider: PostingProvider = {
         const mediaPrimary = Array.isArray(item.media) ? item.media[0] : null;
         const mediaUrl =
           mediaPrimary?.thumbnail_url ?? mediaPrimary?.url ?? null;
+        // PFM only handles video posts. The matching pipeline's
+        // generateHashes filters by mediaType IN ("VIDEO","REEL","REELS"),
+        // so leaving this null would skip every PFM-synced row from
+        // hashing → no UnifiedVideo grouping → double-counted videos.
+        const mediaType: string =
+          account.platform === "INSTAGRAM" ? "REEL" : "VIDEO";
 
         await prisma.platformPost.upsert({
           where: {
@@ -350,7 +356,7 @@ export const postForMeProvider: PostingProvider = {
             platform: account.platform,
             caption: item.caption ?? null,
             mediaUrl,
-            mediaType: null,
+            mediaType,
             viewCount: metrics.viewCount,
             likeCount: metrics.likeCount,
             commentCount: metrics.commentCount,
@@ -361,6 +367,7 @@ export const postForMeProvider: PostingProvider = {
           update: {
             caption: item.caption ?? null,
             mediaUrl,
+            mediaType,
             viewCount: metrics.viewCount,
             likeCount: metrics.likeCount,
             commentCount: metrics.commentCount,
