@@ -55,6 +55,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
           platform: true,
           username: true,
           platformUserId: true,
+          provider: true,
           tokenExpiresAt: true,
           cookieLinkedAt: true,
           cookieExpiresAt: true,
@@ -107,14 +108,23 @@ export async function GET(_req: NextRequest, { params }: Params) {
       // fail. Surface that honestly so users can reconnect — for TikTok we
       // give a 24h grace window past expiry (one refresh cycle) before
       // flagging, so transient gaps don't alarm.
-      tokenExpired: a.tokenExpiresAt
-        ? a.platform.toUpperCase() === "TIKTOK"
-          ? dayjs(a.tokenExpiresAt).add(24, "hour").isBefore(dayjs())
-          : dayjs(a.tokenExpiresAt).isBefore(dayjs())
-        : false,
-      tokenExpiresInDays: a.tokenExpiresAt
-        ? dayjs(a.tokenExpiresAt).diff(dayjs(), "day")
-        : null,
+      // POST_FOR_ME accounts: PFM auto-refreshes the underlying platform
+      // token (TikTok's 24h access token gets refreshed transparently).
+      // Our tokenExpiresAt is null + meaningless — always report not expired.
+      tokenExpired:
+        a.provider === "POST_FOR_ME"
+          ? false
+          : a.tokenExpiresAt
+            ? a.platform.toUpperCase() === "TIKTOK"
+              ? dayjs(a.tokenExpiresAt).add(24, "hour").isBefore(dayjs())
+              : dayjs(a.tokenExpiresAt).isBefore(dayjs())
+            : false,
+      tokenExpiresInDays:
+        a.provider === "POST_FOR_ME"
+          ? null
+          : a.tokenExpiresAt
+            ? dayjs(a.tokenExpiresAt).diff(dayjs(), "day")
+            : null,
       cookieLinked: !!a.cookieLinkedAt,
       cookieExpired: a.cookieExpiresAt
         ? dayjs(a.cookieExpiresAt).isBefore(dayjs())

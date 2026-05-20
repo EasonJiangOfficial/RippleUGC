@@ -118,9 +118,12 @@ export async function POST(req: NextRequest) {
       // providerAccountId.
       const platformUserId = sa.user_id ?? sa.id;
       const placeholderToken = encrypt(`pfm:${sa.id}`);
-      const tokenExpiresAt = sa.access_token_expires_at
-        ? new Date(sa.access_token_expires_at)
-        : null;
+      // tokenExpiresAt stays null for POST_FOR_ME — PFM transparently
+      // refreshes the underlying platform token (TikTok's 24h access
+      // token gets refreshed without user action). If we stored their
+      // `access_token_expires_at`, freshly-connected accounts would
+      // show "expired" within hours. See codex audit + commit message.
+      const tokenExpiresAt: Date | null = null;
 
       const existing = await prisma.connectedAccount.findUnique({
         where: {

@@ -94,8 +94,14 @@ export async function POST(_req: NextRequest, { params }: Params) {
     const platformName = account.platform === "INSTAGRAM" ? "Instagram" : "TikTok";
     const label = `${platformName} @${account.username}`;
 
-    // Check if token is expired before attempting sync
-    if (account.tokenExpiresAt && new Date(account.tokenExpiresAt) < new Date()) {
+    // POST_FOR_ME accounts auto-refresh through PFM — tokenExpiresAt is
+    // null and the expired check would otherwise short-circuit syncs.
+    // Only direct-provider accounts need this pre-flight check.
+    if (
+      account.provider !== "POST_FOR_ME" &&
+      account.tokenExpiresAt &&
+      new Date(account.tokenExpiresAt) < new Date()
+    ) {
       syncErrors.push(`${label}: Token expired — please reconnect the account`);
       continue;
     }

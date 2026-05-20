@@ -90,7 +90,11 @@ export async function GET(req: NextRequest, { params }: Params) {
   since.setUTCDate(since.getUTCDate() - (rangeDays - 1));
   since.setUTCHours(0, 0, 0, 0);
 
-  const [aggregate, accounts, timeseriesRows] = await Promise.all([
+  const [aggregate, unifiedCount, unmatchedCount, accounts, timeseriesRows] = await Promise.all([
+    // Engagement metrics are summed across ALL PlatformPost rows — for a
+    // video posted to IG (1k views) AND TikTok (500 views), the campaign
+    // total is 1.5k, not collapsed. Cross-platform reach is the metric
+    // brands actually want.
     prisma.platformPost.aggregate({
       where: {
         connectedAccount: {
@@ -105,7 +109,27 @@ export async function GET(req: NextRequest, { params }: Params) {
         shareCount: true,
         savedCount: true,
       },
-      _count: true,
+    }),
+    // postCount however must dedupe: UnifiedVideo groups count as 1
+    // regardless of how many platforms they posted to. Mirrors the
+    // dashboard's pattern (app/api/dashboard/route.ts:169-180).
+    prisma.unifiedVideo.count({
+      where: {
+        userId: userId!,
+        links: {
+          some: {
+            platformPost: {
+              connectedAccount: { campaignId: id, disconnectedAt: null },
+            },
+          },
+        },
+      },
+    }),
+    prisma.platformPost.count({
+      where: {
+        connectedAccount: { campaignId: id, disconnectedAt: null },
+        unifiedVideoLink: null,
+      },
     }),
     prisma.connectedAccount.findMany({
       where: { campaignId: id },
@@ -159,7 +183,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   }));
 
   const response: CampaignStatsResponse = {
-    postCount: aggregate._count,
+    postCount: unifiedCount + unmatchedCount,
     viewCount: aggregate._sum.viewCount ?? 0,
     likeCount: aggregate._sum.likeCount ?? 0,
     commentCount: aggregate._sum.commentCount ?? 0,

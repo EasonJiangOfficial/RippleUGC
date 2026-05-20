@@ -83,6 +83,12 @@ export async function GET(req: NextRequest) {
           platformUserId,
         },
       },
+      // For POST_FOR_ME accounts, tokenExpiresAt is intentionally null:
+      // PFM auto-refreshes the underlying IG/TikTok token transparently
+      // (TikTok access tokens expire in 24h but get refreshed without
+      // user action). Storing PFM's `access_token_expires_at` here would
+      // make freshly-connected accounts appear "expired" in our UI
+      // within hours even though they're fully functional.
       create: {
         userId: userId!,
         platform: platformParam,
@@ -93,9 +99,7 @@ export async function GET(req: NextRequest) {
         profilePictureUrl: sa.profile_photo_url ?? null,
         accessToken: placeholderToken,
         refreshToken: null,
-        tokenExpiresAt: sa.access_token_expires_at
-          ? new Date(sa.access_token_expires_at)
-          : null,
+        tokenExpiresAt: null,
         ...(campaignId ? { campaignId } : {}),
       },
       update: {
@@ -104,9 +108,7 @@ export async function GET(req: NextRequest) {
         username: sa.username ?? sa.id.slice(0, 16),
         profilePictureUrl: sa.profile_photo_url ?? null,
         accessToken: placeholderToken,
-        tokenExpiresAt: sa.access_token_expires_at
-          ? new Date(sa.access_token_expires_at)
-          : null,
+        tokenExpiresAt: null,
         disconnectedAt: null,
         campaignId: campaignId ?? undefined,
       },

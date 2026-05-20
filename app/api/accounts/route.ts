@@ -25,6 +25,10 @@ export async function GET(req: NextRequest) {
       platform: true,
       username: true,
       platformUserId: true,
+      // provider is needed so we can skip the tokenExpired computation
+      // for POST_FOR_ME accounts (PFM auto-refreshes underlying tokens,
+      // so OUR tokenExpiresAt is meaningless for those rows).
+      provider: true,
       tokenExpiresAt: true,
       cookieLinkedAt: true,
       cookieExpiresAt: true,
@@ -56,18 +60,24 @@ export async function GET(req: NextRequest) {
       const { proxyUrl, profileSyncedAt, ...rest } = a;
       return {
         ...rest,
-        // TikTok access tokens expire every 24h. The worker refreshes them
-        // via the refresh token — if it can't, the access token stays expired
-        // and posting fails. We give TikTok a 24h grace window past expiry
-        // (one refresh cycle) before flagging, so transient gaps don't alarm.
-        tokenExpired: a.tokenExpiresAt
-          ? a.platform.toUpperCase() === "TIKTOK"
-            ? dayjs(a.tokenExpiresAt).add(24, "hour").isBefore(dayjs())
-            : dayjs(a.tokenExpiresAt).isBefore(dayjs())
-          : false,
-        tokenExpiresInDays: a.tokenExpiresAt
-          ? dayjs(a.tokenExpiresAt).diff(dayjs(), "day")
-          : null,
+        // POST_FOR_ME accounts: PFM handles refresh transparently — our
+        // tokenExpiresAt is null and meaningless. Always report not-expired.
+        // Direct accounts: TikTok access tokens expire every 24h, so we
+        // give a 24h grace window past expiry (one refresh cycle).
+        tokenExpired:
+          a.provider === "POST_FOR_ME"
+            ? false
+            : a.tokenExpiresAt
+              ? a.platform.toUpperCase() === "TIKTOK"
+                ? dayjs(a.tokenExpiresAt).add(24, "hour").isBefore(dayjs())
+                : dayjs(a.tokenExpiresAt).isBefore(dayjs())
+              : false,
+        tokenExpiresInDays:
+          a.provider === "POST_FOR_ME"
+            ? null
+            : a.tokenExpiresAt
+              ? dayjs(a.tokenExpiresAt).diff(dayjs(), "day")
+              : null,
         cookieLinked: !!a.cookieLinkedAt,
         cookieExpired: a.cookieExpiresAt
           ? dayjs(a.cookieExpiresAt).isBefore(dayjs())
