@@ -2,19 +2,16 @@
  * Provider routing — decides which provider a user should use for a given
  * platform based on their role.
  *
- *   - Admins + reviewers → direct provider (META_DIRECT / TIKTOK_DIRECT)
- *   - Everyone else → the active third-party provider (default POST_FOR_ME)
- *
- * The choice is made once at OAuth-start time and persisted on the
- * ConnectedAccount row, so subsequent publish/sync calls just look up
- * `account.provider` and don't re-evaluate the role.
+ *   - Reviewers (adminRole === "REVIEWER") → direct provider (META_DIRECT /
+ *     TIKTOK_DIRECT). Used during Meta + TikTok App Review screencasts.
+ *   - Everyone else (USER and ADMIN) → POST_FOR_ME.
  *
  * Override the active third-party provider with the env var
  * `NON_ADMIN_PROVIDER` — useful if Post for Me ever goes down and we need
  * to fall back to Post Bridge or another provider without code changes.
  */
 import type { Platform } from "@prisma/client";
-import { canPostForUser } from "@/lib/feature-flags";
+import { isReviewer } from "@/lib/feature-flags";
 import type { PostingProvider, ProviderName } from "./types";
 
 const VALID_NON_ADMIN_PROVIDERS: ProviderName[] = ["POST_FOR_ME"];
@@ -40,7 +37,7 @@ export function resolveProviderForNewConnection(args: {
   email: string | null | undefined;
   platform: Platform;
 }): ProviderName {
-  if (canPostForUser(args.adminRole, args.email)) {
+  if (isReviewer(args.adminRole)) {
     return resolveDirectProviderFor(args.platform);
   }
   return resolveNonAdminProvider();

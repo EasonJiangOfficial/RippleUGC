@@ -84,15 +84,20 @@ export async function DELETE(
 
   const account = await prisma.connectedAccount.findFirst({
     where: { id, userId: userId! },
+    select: {
+      id: true,
+      platform: true,
+      username: true,
+      provider: true,
+      providerAccountId: true,
+    },
   });
   if (!account) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  // For POST_FOR_ME accounts, propagate the disconnect to Post for Me so
-  // they release the IG/TikTok auth on their side too. Fire-and-forget —
-  // if the provider call fails we still soft-delete locally so the user
-  // isn't blocked.
+  // Propagate to Post for Me so they release the underlying auth on their
+  // side too. Fire-and-forget — we hard-delete locally regardless.
   if (account.provider === "POST_FOR_ME" && account.providerAccountId) {
     void (async () => {
       try {
@@ -109,35 +114,51 @@ export async function DELETE(
     })();
   }
 
-  // Soft-delete: preserve PostTargets, PlatformPosts, and historical data.
-  // Clear tokens so they can't be used, but keep the row for reconnect.
-  await prisma.connectedAccount.update({
-    where: { id },
-    data: {
-      disconnectedAt: new Date(),
-      accessToken: "",
-      refreshToken: null,
-      tokenExpiresAt: null,
-      browserCookies: null,
-      cookieLinkedAt: null,
-      cookieExpiresAt: null,
-      autoWarmup: false,
-    },
-  });
+  // Hard delete: cascade removes PostTarget, PlatformPost, AccountSnapshot,
+  // and UnifiedVideoLink (via PlatformPost). After that we clean up any
+  // UnifiedVideo / ScheduledPost rows left with zero children.
+  await prisma.$transaction(async (tx) => {
+    const links = await tx.unifiedVideoLink.findMany({
+      where: { platformPost: { connectedAccountId: id } },
+      select: { unifiedVideoId: true },
+    });
+    const unifiedVideoIds = Array.from(
+      new Set(links.map((l) => l.unifiedVideoId)),
+    );
 
-  // Cancel any SCHEDULED PostTargets for this account
-  await prisma.postTarget.updateMany({
-    where: {
-      connectedAccountId: id,
-      status: { in: ["SCHEDULED", "PENDING_APPROVAL"] },
-    },
-    data: { status: "CANCELLED" },
+    const targets = await tx.postTarget.findMany({
+      where: { connectedAccountId: id },
+      select: { scheduledPostId: true },
+    });
+    const scheduledPostIds = Array.from(
+      new Set(targets.map((t) => t.scheduledPostId)),
+    );
+
+    await tx.connectedAccount.delete({ where: { id } });
+
+    for (const uvId of unifiedVideoIds) {
+      const remaining = await tx.unifiedVideoLink.count({
+        where: { unifiedVideoId: uvId },
+      });
+      if (remaining === 0) {
+        await tx.unifiedVideo.delete({ where: { id: uvId } }).catch(() => {});
+      }
+    }
+
+    for (const spId of scheduledPostIds) {
+      const remaining = await tx.postTarget.count({
+        where: { scheduledPostId: spId },
+      });
+      if (remaining === 0) {
+        await tx.scheduledPost
+          .delete({ where: { id: spId } })
+          .catch(() => {});
+      }
+    }
   });
 
   // Strip this account from inspiration sources of every brand the creator
-  // is a member of. Scoped to platform+username so other accounts under the
-  // same creator are preserved. Fire-and-forget: never block disconnect on
-  // inspiration cleanup failures.
+  // is a member of. Fire-and-forget.
   (async () => {
     try {
       const memberships = await prisma.brandMembership.findMany({

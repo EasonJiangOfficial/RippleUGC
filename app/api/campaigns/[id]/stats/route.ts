@@ -132,7 +132,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       },
     }),
     prisma.connectedAccount.findMany({
-      where: { campaignId: id },
+      where: { campaignId: id, disconnectedAt: null },
       select: {
         id: true,
         platform: true,

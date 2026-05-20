@@ -14,7 +14,7 @@ import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce, consumePkceVerifier } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
-import { canPostForUser } from "@/lib/feature-flags";
+import { isReviewer } from "@/lib/feature-flags";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
 
@@ -34,11 +34,11 @@ export async function GET(req: NextRequest) {
   const { session, userId, error } = await requireSession();
   if (error) return error;
 
-  // Defense in depth: only admins/reviewers reach this direct callback.
-  // Non-admins go to /api/oauth/post-for-me/callback at OAuth-start time.
+  // Defense in depth: only reviewers reach this direct callback.
+  // USER and ADMIN are routed to /api/oauth/post-for-me/callback.
   const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
   const email = session?.user?.email ?? null;
-  if (!canPostForUser(adminRole, email)) {
+  if (!isReviewer(adminRole)) {
     console.warn(
       "[tiktok/callback] non-admin landed on direct callback; redirecting",
       { userId, email },

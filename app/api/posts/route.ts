@@ -15,7 +15,6 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
 import { createNotification } from "@/lib/notification-service";
 import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
-import { gatePostingForAccounts } from "@/lib/providers/gate";
 import dayjs from "dayjs";
 
 const createSchema = z.object({
@@ -73,15 +72,8 @@ const createSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-  const { session, userId, error } = await requireSession();
+  const { userId, error } = await requireSession();
   if (error) return error;
-
-  const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
-  const email = session?.user?.email;
-  // The posting gate now depends on which accounts you target — admins can
-  // post to any; non-admins are restricted to POST_FOR_ME accounts during
-  // the Meta + TikTok approval window. The actual check happens below,
-  // once we've parsed the request body and know accountIds.
 
   const rl = await checkRateLimit(`posts:${userId}`, { maxRequests: 30, windowSec: 60 });
   if (!rl.allowed) {
@@ -136,15 +128,6 @@ export async function POST(req: NextRequest) {
       { status: 404 }
     );
   }
-
-  // Posting gate (per-account). Non-admins can only target POST_FOR_ME
-  // accounts while our own Meta + TikTok approvals are pending.
-  const gateFail = await gatePostingForAccounts({
-    adminRole,
-    email,
-    connectedAccountIds: accountIds,
-  });
-  if (gateFail) return gateFail;
 
   if (!YOUTUBE_ENABLED && accounts.some((a) => a.platform === "YOUTUBE")) {
     return NextResponse.json(

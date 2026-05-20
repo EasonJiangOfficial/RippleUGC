@@ -6,10 +6,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
-import {
-  canPostForUser,
-  buildPostingGateErrorJson,
-} from "@/lib/feature-flags";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { publishForAccount } from "@/lib/providers";
@@ -23,15 +19,8 @@ export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { session, userId, error } = await requireSession();
+  const { userId, error } = await requireSession();
   if (error) return error;
-
-  const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
-  const email = session?.user?.email;
-  // Gate stays for admins/reviewers — non-admin posting via POST_FOR_ME is
-  // checked per-account below (account.provider must not be a *_DIRECT one
-  // for non-admins, otherwise the platform-direct call would 403).
-  const userCanPostDirectly = canPostForUser(adminRole, email);
 
   const rl = await checkRateLimit(`retry-target:${userId}`, { maxRequests: 10, windowSec: 60 });
   if (!rl.allowed) return NextResponse.json({ error: "Too many retries. Wait a moment." }, { status: 429 });
@@ -65,16 +54,6 @@ export async function POST(
   const account = target.connectedAccount;
   if (account.disconnectedAt) {
     return NextResponse.json({ error: "Account is disconnected. Reconnect first." }, { status: 400 });
-  }
-
-  // Non-admins can only post via POST_FOR_ME accounts. If they own a
-  // META_DIRECT / TIKTOK_DIRECT row (legacy from before this routing
-  // shipped), the platform-direct call would 403 — reject early with a
-  // clearer message.
-  const accountIsDirect =
-    account.provider === "META_DIRECT" || account.provider === "TIKTOK_DIRECT";
-  if (accountIsDirect && !userCanPostDirectly) {
-    return NextResponse.json(buildPostingGateErrorJson(), { status: 403 });
   }
 
   // Mark as publishing

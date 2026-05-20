@@ -40,7 +40,7 @@ import {
   type TikTokSettings,
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
-import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
 import { useSession } from "next-auth/react";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -113,6 +113,13 @@ interface ExistingPost {
   script: string | null;
   hashtags: string | null;
   status: string;
+  pipelineStage:
+    | "NOT_STARTED"
+    | "FILMING"
+    | "EDITING"
+    | "FEEDBACK"
+    | "POSTED"
+    | null;
   rejectionReason: string | null;
   scheduledAt: string;
   createdAt: string;
@@ -204,17 +211,7 @@ export function PlannerSlideout({
   const toast = useToast();
   const router = useRouter();
 
-  // ─── Posting gate ─────────────────────────────────────────────────────────
-  // Posting is hidden behind a Coming Soon CTA for normal users until each
-  // platform's publish permission is approved (Meta
-  // `instagram_business_content_publish`, TikTok `video.publish`, etc.).
-  // Admins (incl. the seeded App Review reviewer account) bypass the gate so
-  // the full flow can be exercised for the App Review screencast.
   const { data: sessionData } = useSession();
-  const sessionAdminRole = (sessionData?.user as { adminRole?: string } | undefined)
-    ?.adminRole;
-  const sessionEmail = sessionData?.user?.email ?? null;
-  const postingEnabled = canPostForUser(sessionAdminRole, sessionEmail);
 
   // ─── Pro plan check ───────────────────────────────────────────────────────
   const [isPro, setIsPro] = useState(false);
@@ -273,6 +270,16 @@ export function PlannerSlideout({
 
   const [existingPost, setExistingPost] = useState<ExistingPost | null>(null);
   const [loadingPost, setLoadingPost] = useState(false);
+
+  // Manual "Posted" stage prompts for the live IG / TikTok URL(s) so we can
+  // attach them via PFM for engagement tracking. Pending stage holds the
+  // selection while the modal is open; cleared on cancel or apply.
+  const [showPostedUrlPrompt, setShowPostedUrlPrompt] = useState(false);
+  const [pendingStage, setPendingStage] = useState<
+    "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "POSTED" | null
+  >(null);
+  const [postedIgUrl, setPostedIgUrl] = useState("");
+  const [postedTtUrl, setPostedTtUrl] = useState("");
 
   // ─── Feedback state ─────────────────────────────────────────────────────────
 
@@ -580,6 +587,51 @@ export function PlannerSlideout({
     }
   };
 
+  // ─── Pipeline-stage handler ───────────────────────────────────────────────
+
+  const applyPipelineStage = async (
+    next: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "POSTED",
+    urls?: { instagram?: string; tiktok?: string },
+  ) => {
+    if (!existingPost) return;
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pipelineStage: next, manualPostUrls: urls }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to update stage");
+      }
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) =>
+        r.json(),
+      );
+      setExistingPost(updated);
+      (onPostUpdated ?? onPostCreated)();
+      toast.success(`Stage set to ${next}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update stage");
+    }
+  };
+
+  const handlePostedUrlConfirm = async () => {
+    const ig = postedIgUrl.trim();
+    const tt = postedTtUrl.trim();
+    if (!ig && !tt) {
+      toast.error("Enter at least one URL (Instagram or TikTok)");
+      return;
+    }
+    await applyPipelineStage("POSTED", {
+      instagram: ig || undefined,
+      tiktok: tt || undefined,
+    });
+    setShowPostedUrlPrompt(false);
+    setPendingStage(null);
+    setPostedIgUrl("");
+    setPostedTtUrl("");
+  };
+
   // ─── Reschedule handler ───────────────────────────────────────────────────
 
   const handleReschedule = async () => {
@@ -814,13 +866,20 @@ export function PlannerSlideout({
     if (selectedAccounts.size === 0) {
       return toast.error("Select at least one account.");
     }
-    if (!scheduledAt) {
-      return toast.error("Please select a schedule time.");
-    }
-
-    const scheduleDate = new Date(scheduledAt);
-    if (isNaN(scheduleDate.getTime()) || scheduleDate <= new Date()) {
-      return toast.error("Schedule time must be in the future.");
+    // Post Now mode bypasses the user-supplied scheduledAt entirely — we
+    // compute the timestamp at submit time so it's always fresh.
+    let scheduleDate: Date;
+    if (postNowMode) {
+      const target = Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
+      scheduleDate = new Date(target);
+    } else {
+      if (!scheduledAt) {
+        return toast.error("Please select a schedule time.");
+      }
+      scheduleDate = new Date(scheduledAt);
+      if (isNaN(scheduleDate.getTime()) || scheduleDate <= new Date()) {
+        return toast.error("Schedule time must be in the future.");
+      }
     }
 
     // TikTok compliance: every selected TikTok account must have all
@@ -1011,6 +1070,41 @@ export function PlannerSlideout({
               </button>
             )}
           </div>
+        </div>
+
+        {/* Pipeline stage dropdown — manual stage override.
+            Selecting "Posted" prompts for the live IG/TikTok URL(s) so we
+            can attach them via PFM for tracking. */}
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-themed-muted">Stage:</span>
+          <select
+            data-testid="stage-dropdown"
+            className="text-xs surface-secondary border border-themed rounded-lg px-2 py-1 text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
+            value={existingPost.pipelineStage ?? ""}
+            onChange={async (e) => {
+              const next = e.target.value as
+                | "NOT_STARTED"
+                | "FILMING"
+                | "EDITING"
+                | "FEEDBACK"
+                | "POSTED"
+                | "";
+              if (!next) return;
+              if (next === "POSTED") {
+                setShowPostedUrlPrompt(true);
+                setPendingStage("POSTED");
+                return;
+              }
+              await applyPipelineStage(next);
+            }}
+          >
+            <option value="">— Auto —</option>
+            <option value="NOT_STARTED">Not started</option>
+            <option value="FILMING">Filming</option>
+            <option value="EDITING">Editing</option>
+            <option value="FEEDBACK">Feedback</option>
+            <option value="POSTED">Posted</option>
+          </select>
         </div>
 
         {/* Rejection reason banner */}
@@ -1480,6 +1574,72 @@ export function PlannerSlideout({
             {isDeleting ? "Deleting..." : "Delete"}
           </button>
         </div>
+
+        {/* Posted URL prompt — opens when the user manually flips stage
+            to "Posted". URLs feed PFM's importer so we can keep tracking
+            engagement on natively-posted content. */}
+        {showPostedUrlPrompt && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+            <div className="w-full max-w-md surface-card border border-themed rounded-2xl p-6 space-y-4">
+              <div>
+                <h3 className="text-base font-semibold text-themed">
+                  Mark as Posted
+                </h3>
+                <p className="mt-1 text-xs text-themed-muted">
+                  Paste the live post URLs so we can pull engagement metrics
+                  through Post for Me.
+                </p>
+              </div>
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-themed-muted mb-1">
+                    Instagram URL
+                  </label>
+                  <input
+                    type="url"
+                    value={postedIgUrl}
+                    onChange={(e) => setPostedIgUrl(e.target.value)}
+                    placeholder="https://www.instagram.com/reel/..."
+                    className="w-full px-3 py-2 text-sm surface-secondary border border-themed rounded-lg text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-themed-muted mb-1">
+                    TikTok URL
+                  </label>
+                  <input
+                    type="url"
+                    value={postedTtUrl}
+                    onChange={(e) => setPostedTtUrl(e.target.value)}
+                    placeholder="https://www.tiktok.com/@.../video/..."
+                    className="w-full px-3 py-2 text-sm surface-secondary border border-themed rounded-lg text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPostedUrlPrompt(false);
+                    setPendingStage(null);
+                    setPostedIgUrl("");
+                    setPostedTtUrl("");
+                  }}
+                  className="px-3 py-2 text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 rounded-lg transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePostedUrlConfirm}
+                  className="px-3 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors"
+                >
+                  Save & Track
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -1812,58 +1972,62 @@ export function PlannerSlideout({
               <Clock className="w-4 h-4" />
               Schedule
             </label>
-            {/* Post Now — short-circuits scheduling for immediate publish.
-                Useful for app-review screencasts (no waiting) and demos.
-                Implementation notes:
-                  - toLocalDatetimeString truncates to minute precision, so
-                    raw now+45s would land in the past for ~half the minute.
-                    Round UP to the next minute boundary, with a 90 s floor.
-                    That guarantees ≥30 s clear of the backend min buffer
-                    (and ≥0 s clear after truncation) in every case.
-                  - Personal feedback would otherwise push the backend
-                    min-buffer to 5 min, so we disable it.
-                  - Warmup needs 5 min of lead time — also disable.
-                  - Brand-required approval is unavoidable (5 min lead),
-                    so we hide Post Now entirely on those campaigns. */}
+            {/* Post Now toggle — when ON the scheduled date is forced to
+                "now" and the Schedule button reads "Post Now". Disables
+                warmup + personal feedback (both add lead time). Hidden on
+                brand-required-approval campaigns where the 5 min lead is
+                unavoidable. */}
             {!brandRequireApproval && (
-              <button
-                type="button"
-                onClick={() => {
-                  // True "post now" — round up to the next minute mark
-                  // at least 15 s ahead (worst case ~75 s, best case ~15 s).
-                  // postNowMode=true tells the backend to allow the 10 s
-                  // minimum buffer instead of the default 30 s, so the
-                  // job picks up almost immediately.
-                  const target =
-                    Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
-                  setScheduledAt(toLocalDatetimeString(new Date(target)));
-                  if (runWarmup) setRunWarmup(false);
-                  if (feedbackEnabled) setFeedbackEnabled(false);
-                  setPostNowMode(true);
-                }}
-                className="text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors inline-flex items-center gap-1"
-                data-testid="post-now-button"
+              <label
+                className="flex items-center gap-2 text-xs font-medium text-themed-muted cursor-pointer"
+                data-testid="post-now-toggle"
               >
-                <Clock className="w-3 h-3" />
-                Post now
-              </button>
+                <span>Post now</span>
+                <span className="relative inline-flex items-center">
+                  <input
+                    type="checkbox"
+                    checked={postNowMode}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      if (on) {
+                        const target =
+                          Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
+                        setScheduledAt(toLocalDatetimeString(new Date(target)));
+                        if (runWarmup) setRunWarmup(false);
+                        if (feedbackEnabled) setFeedbackEnabled(false);
+                      }
+                      setPostNowMode(on);
+                    }}
+                    className="sr-only peer"
+                  />
+                  <span className="w-9 h-5 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:shadow-sm after:transition-all peer-checked:after:translate-x-4" />
+                </span>
+              </label>
             )}
           </div>
-          <DateTimePicker
-            value={scheduledAt}
-            onChange={(val) => {
-              setScheduledAt(val);
-              // Manual change after a Post Now click clears the
-              // postNow mode so the user can re-schedule out into
-              // the future without the 10 s backend buffer in play.
-              if (postNowMode) setPostNowMode(false);
-            }}
-            min={getLocalNow()}
-            className="w-full"
-            // Buffer mirrors the backend: 5 min if anything has to happen
-            // before publish (warmup or approval), else 0 (any future time).
-            minLeadMinutes={runWarmup || effectiveFeedbackEnabled ? 5 : 0}
-          />
+          {postNowMode ? (
+            <div className="w-full px-4 py-3 rounded-xl border border-themed bg-black/5 dark:bg-white/5 text-sm text-themed flex items-center justify-between">
+              <span className="inline-flex items-center gap-2">
+                <Clock className="w-4 h-4 text-blue-500" />
+                Posting immediately when you hit the button
+              </span>
+              <button
+                type="button"
+                onClick={() => setPostNowMode(false)}
+                className="text-xs text-themed-dim hover:text-themed underline"
+              >
+                Schedule instead
+              </button>
+            </div>
+          ) : (
+            <DateTimePicker
+              value={scheduledAt}
+              onChange={(val) => setScheduledAt(val)}
+              min={getLocalNow()}
+              className="w-full"
+              minLeadMinutes={runWarmup || effectiveFeedbackEnabled ? 5 : 0}
+            />
+          )}
         </div>
 
         {/* Warmup toggle (per-post override) */}
@@ -2143,56 +2307,34 @@ export function PlannerSlideout({
           );
         })()}
 
-        {/* Submit — gated by canPostForUser while we await Meta/TikTok app
-            review for content publishing scopes. Admin-role users (incl. the
-            seeded App Review reviewer account) keep full access so the
-            posting flow stays recordable for App Review. */}
-        {!postingEnabled ? (
-          <div className="space-y-2">
-            <Button
-              type="button"
-              variant="primary"
-              size="lg"
-              className="w-full"
-              disabled
-              aria-disabled="true"
-              title="Scheduling is coming soon"
-            >
-              Schedule Post — Coming Soon
-            </Button>
-            <p className="text-center text-xs text-themed-dim">
-              We&apos;re polishing the scheduling pipeline. You can still draft posts, set hashtags, script, and pull inspiration — they&apos;ll save as drafts.
-            </p>
-          </div>
-        ) : (
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            className="w-full"
-            isLoading={isUploading || isSubmitting}
-            disabled={
-              !hasVideo ||
-              !campaignId ||
-              selectedAccounts.size === 0 ||
-              !scheduledAt ||
-              (effectiveFeedbackEnabled && isPro && !hasMessagingConnected && !isBrandCampaign) ||
-              Array.from(selectedAccounts).some((id) => {
-                const acc = validAccounts.find((a) => a.id === id);
-                if (acc?.platform !== "TIKTOK") return false;
-                const s = tiktokSettingsByAccount[id];
-                if (!s || !isTikTokSettingsValid(s)) return true;
-                // CSG Point 1: block submit when video exceeds the
-                // creator's max_video_post_duration_sec on any selected
-                // TikTok account.
-                if (tiktokTooLongByAccount[id]) return true;
-                return false;
-              })
-            }
-          >
-            {effectiveFeedbackEnabled && isPro ? "Submit for Approval" : "Schedule Post"}
-          </Button>
-        )}
+        <Button
+          type="submit"
+          variant="primary"
+          size="lg"
+          className="w-full"
+          isLoading={isUploading || isSubmitting}
+          disabled={
+            !hasVideo ||
+            !campaignId ||
+            selectedAccounts.size === 0 ||
+            (!postNowMode && !scheduledAt) ||
+            (effectiveFeedbackEnabled && isPro && !hasMessagingConnected && !isBrandCampaign) ||
+            Array.from(selectedAccounts).some((id) => {
+              const acc = validAccounts.find((a) => a.id === id);
+              if (acc?.platform !== "TIKTOK") return false;
+              const s = tiktokSettingsByAccount[id];
+              if (!s || !isTikTokSettingsValid(s)) return true;
+              if (tiktokTooLongByAccount[id]) return true;
+              return false;
+            })
+          }
+        >
+          {postNowMode
+            ? "Post Now"
+            : effectiveFeedbackEnabled && isPro
+              ? "Submit for Approval"
+              : "Schedule Post"}
+        </Button>
       </form>
     );
   }

@@ -20,7 +20,7 @@ import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
-import { canPostForUser } from "@/lib/feature-flags";
+import { isReviewer } from "@/lib/feature-flags";
 import { syncInstagramPosts } from "@/lib/sync/instagram-sync";
 import { syncProfileForAccount } from "@/lib/instagram/profile";
 import { matchQueue } from "@/lib/queue";
@@ -201,13 +201,13 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return redirectFail("session_expired");
   }
 
-  // Defense in depth: only admins/reviewers should land here. Non-admins
-  // are routed to /api/oauth/post-for-me/callback at OAuth-start time, but
+  // Defense in depth: only reviewers should land here. USER/ADMIN are
+  // routed to /api/oauth/post-for-me/callback at OAuth-start time, but
   // if someone replays a stale URL we reject the direct callback to
   // prevent creating META_DIRECT accounts they can't actually post from.
   const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
   const email = session?.user?.email ?? null;
-  if (!canPostForUser(adminRole, email)) {
+  if (!isReviewer(adminRole)) {
     console.warn(
       "[ig-oauth/callback] non-admin landed on direct callback; redirecting",
       { userId, email },

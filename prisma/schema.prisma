@@ -13,6 +13,7 @@ datasource db {
 enum UserRole {
   USER
   ADMIN
+  REVIEWER
 }
 
 model User {
@@ -312,11 +313,14 @@ model ScheduledPost {
 
   // Content-creation pipeline stage (planner-only, independent of publish
   // status). User-controlled via the Stages view dropdown.
-  //   FILMING | EDITING | FEEDBACK | POSTED
-  // null = no stage set — falls back to deriving from `status` in UI:
-  //   SCHEDULED → Filming/Editing column,
-  //   PENDING_APPROVAL/PUBLISHED → Feedback/Posted column.
+  //   NOT_STARTED | FILMING | EDITING | FEEDBACK | POSTED
+  // null = no stage set — falls back to deriving from `status` in UI.
   pipelineStage   String?
+  // URLs of the live post when the user manually flips stage to POSTED
+  // (e.g. they posted natively, outside our pipeline). Shape:
+  //   { instagram?: string, tiktok?: string }
+  // The sync worker uses these to attach via Post for Me for metrics.
+  manualPostUrls  Json?
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 

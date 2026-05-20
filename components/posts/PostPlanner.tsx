@@ -36,13 +36,46 @@ interface Post {
   createdAt: string;
   campaignId: string | null;
   /** Planner-only content-creation stage. null falls back to status mapping. */
-  pipelineStage: "FILMING" | "EDITING" | "FEEDBACK" | "POSTED" | null;
+  pipelineStage: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "POSTED" | null;
 }
 
 type ViewMode = "day" | "week";
 type PlannerMode = "planning" | "schedule" | "stages";
 
-type PipelineStage = "FILMING" | "EDITING" | "FEEDBACK" | "POSTED";
+type PipelineStage =
+  | "NOT_STARTED"
+  | "FILMING"
+  | "EDITING"
+  | "FEEDBACK"
+  | "POSTED";
+
+/** Stage tag styling — used by both server posts and localStorage drafts. */
+const STAGE_TAG: Record<
+  PipelineStage,
+  { label: string; className: string }
+> = {
+  NOT_STARTED: {
+    label: "Not started",
+    className:
+      "bg-black/5 text-themed-muted dark:bg-white/10 dark:text-themed-muted",
+  },
+  FILMING: {
+    label: "Filming",
+    className: "bg-blue-500/15 text-blue-500 dark:text-blue-300",
+  },
+  EDITING: {
+    label: "Editing",
+    className: "bg-purple-500/15 text-purple-500 dark:text-purple-300",
+  },
+  FEEDBACK: {
+    label: "Feedback",
+    className: "bg-amber-500/15 text-amber-600 dark:text-amber-300",
+  },
+  POSTED: {
+    label: "Posted",
+    className: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300",
+  },
+};
 
 /**
  * Stages-mode column → which pipeline stages fall into it.
@@ -83,11 +116,75 @@ function derivedStage(post: Post): PipelineStage | null {
 
 /** Individual stage options shown in the dropdown. */
 const STAGE_OPTIONS: ReadonlyArray<{ value: PipelineStage; label: string }> = [
+  { value: "NOT_STARTED", label: "Not started" },
   { value: "FILMING", label: "Filming" },
   { value: "EDITING", label: "Editing" },
   { value: "FEEDBACK", label: "Feedback" },
   { value: "POSTED", label: "Posted" },
 ];
+
+/** localStorage keys for draft-card stage overrides. */
+function draftStageKey(draftKey: string): string {
+  return `planner-draft-stage:${draftKey.slice("planner-draft:".length)}`;
+}
+function readDraftStage(draftKey: string): PipelineStage {
+  if (typeof window === "undefined") return "NOT_STARTED";
+  try {
+    const v = localStorage.getItem(draftStageKey(draftKey));
+    if (
+      v === "NOT_STARTED" ||
+      v === "FILMING" ||
+      v === "EDITING" ||
+      v === "FEEDBACK" ||
+      v === "POSTED"
+    ) {
+      return v;
+    }
+  } catch {
+    /* localStorage unavailable */
+  }
+  return "NOT_STARTED";
+}
+function writeDraftStage(draftKey: string, stage: PipelineStage): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(draftStageKey(draftKey), stage);
+  } catch {
+    /* quota exceeded — drop silently */
+  }
+}
+
+/** Inline clickable stage tag — same shape on server posts and drafts. */
+function StageTag({
+  stage,
+  onChange,
+}: {
+  stage: PipelineStage;
+  onChange: (next: PipelineStage) => void;
+}) {
+  const cfg = STAGE_TAG[stage];
+  return (
+    <div
+      className="relative ml-auto"
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <select
+        aria-label="Stage"
+        value={stage}
+        onChange={(e) => onChange(e.target.value as PipelineStage)}
+        className={`appearance-none rounded-full px-2 py-0.5 text-[10px] font-medium cursor-pointer pr-5 focus:outline-none focus:ring-1 focus:ring-blue-500 ${cfg.className}`}
+      >
+        {STAGE_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value} className="text-themed">
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown className="w-3 h-3 absolute right-1 top-1/2 -translate-y-1/2 pointer-events-none opacity-60" />
+    </div>
+  );
+}
 
 interface PostPlannerProps {
   /** campaignId is optional — empty string means user picks campaign in slideout */
@@ -935,9 +1032,13 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                           <span className="text-[10px] truncate max-w-[60px] font-medium" style={{ color }}>
                             {slot.campaignName}
                           </span>
-                          <Badge variant="warning" className="text-[10px] px-1.5 py-0 ml-auto">
-                            Draft
-                          </Badge>
+                          <StageTag
+                            stage={readDraftStage(templateDraft.draftKey)}
+                            onChange={(next) => {
+                              writeDraftStage(templateDraft.draftKey, next);
+                              scanDrafts(days, campaignMap);
+                            }}
+                          />
                         </div>
                         <p className="text-xs text-themed-muted line-clamp-2 leading-relaxed">
                           {templateDraft.description
@@ -984,6 +1085,42 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                         >
                           {slot.campaignName}
                         </span>
+                        {/* Stage tag on empty prefilled slots — clicking
+                            anything other than NOT_STARTED stamps a draft
+                            so the stage sticks on refresh. */}
+                        {(() => {
+                          const dk = `planner-draft:${slot.campaignId}:${date}:${slotIdx}`;
+                          return (
+                            <StageTag
+                              stage={readDraftStage(dk)}
+                              onChange={(next) => {
+                                writeDraftStage(dk, next);
+                                if (next !== "NOT_STARTED") {
+                                  try {
+                                    if (!localStorage.getItem(dk)) {
+                                      localStorage.setItem(
+                                        dk,
+                                        JSON.stringify({
+                                          description: "",
+                                          script: "",
+                                          hashtags: "",
+                                          scheduledAt: "",
+                                          selectedAccounts: [],
+                                          feedbackEnabled: false,
+                                          recordWarmup: false,
+                                          selectedCampaignId: slot.campaignId,
+                                        }),
+                                      );
+                                    }
+                                  } catch {
+                                    /* localStorage unavailable */
+                                  }
+                                }
+                                scanDrafts(days, campaignMap);
+                              }}
+                            />
+                          );
+                        })()}
                       </div>
                       <p className="text-xs text-themed-muted group-hover:text-blue-500 transition-colors">
                         {slot.label ?? "Tap to schedule"}
@@ -1030,12 +1167,13 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                       >
                         {name}
                       </span>
-                      <Badge
-                        variant="warning"
-                        className="text-[10px] px-1.5 py-0 ml-auto"
-                      >
-                        Draft
-                      </Badge>
+                      <StageTag
+                        stage={readDraftStage(draft.draftKey)}
+                        onChange={(next) => {
+                          writeDraftStage(draft.draftKey, next);
+                          scanDrafts(days, campaignMap);
+                        }}
+                      />
                     </div>
                     <p className="text-xs text-themed-muted line-clamp-2 leading-relaxed">
                       {draft.description

@@ -6,7 +6,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
-import { gatePostingForAccounts } from "@/lib/providers/gate";
 import { prisma } from "@/lib/prisma";
 import { postQueue, engagementQueue } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
@@ -28,8 +27,17 @@ const patchSchema = z.object({
   // Planner-only stage marker for content-creation workflow.
   // null clears it (post falls back to status-derived column).
   pipelineStage: z
-    .enum(["FILMING", "EDITING", "FEEDBACK", "POSTED"])
+    .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"])
     .nullable()
+    .optional(),
+  // When the user manually flips stage to POSTED, they can attach the
+  // live IG / TikTok URLs. We persist them on the ScheduledPost so the
+  // sync worker / PFM importer can pull engagement.
+  manualPostUrls: z
+    .object({
+      instagram: z.string().url().optional(),
+      tiktok: z.string().url().optional(),
+    })
     .optional(),
 });
 
@@ -473,7 +481,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
 // ─── PATCH ────────────────────────────────────────────────────────────────────
 
 export async function PATCH(req: NextRequest, { params }: Params) {
-  const { session, userId, error } = await requireSession();
+  const { userId, error } = await requireSession();
   if (error) return error;
 
   const { id } = await params;
@@ -483,24 +491,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const isReschedule = post.status === "FAILED";
 
-  // Rescheduling a FAILED post re-enqueues a publish job, so gate it behind
-  // the same posting check as POST /api/posts. Plain edits to SCHEDULED /
-  // PENDING_APPROVAL posts (caption tweaks etc.) don't trigger a new publish
-  // and stay open.
-  if (isReschedule) {
-    const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
-    const email = session?.user?.email;
-    const targets = await prisma.postTarget.findMany({
-      where: { scheduledPostId: id },
-      select: { connectedAccountId: true },
-    });
-    const gateFail = await gatePostingForAccounts({
-      adminRole,
-      email,
-      connectedAccountIds: targets.map((t) => t.connectedAccountId),
-    });
-    if (gateFail) return gateFail;
-  }
   const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL"];
   if (!editableStatuses.includes(post.status)) {
     return NextResponse.json(
@@ -520,7 +510,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, pipelineStage } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, pipelineStage, manualPostUrls } = parsed.data;
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
   // Mirror the create-flow buffer logic: posts awaiting approval need 5 min
@@ -571,6 +561,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // Pipeline stage marker (Stages planner view). Independent of
       // status — purely a content-creation workflow tag.
       ...(pipelineStage !== undefined ? { pipelineStage } : {}),
+      // Manual "Posted" URLs: persisted as JSON for the sync worker.
+      ...(manualPostUrls
+        ? { manualPostUrls: manualPostUrls as object }
+        : {}),
       // Reset status to SCHEDULED when rescheduling a failed post
       ...(isReschedule ? { status: "SCHEDULED" } : {}),
     },

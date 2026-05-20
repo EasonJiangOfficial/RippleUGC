@@ -5,7 +5,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { gatePostingForAccounts } from "@/lib/providers/gate";
 import { handleApprovalDecision } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { createNotification } from "@/lib/notification-service";
@@ -14,11 +13,8 @@ export async function POST(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { session, userId, error } = await requireSession();
+  const { userId, error } = await requireSession();
   if (error) return error;
-
-  const adminRole = (session?.user as { adminRole?: string } | undefined)?.adminRole;
-  const email = session?.user?.email;
 
   const rl = await checkRateLimit(`approve:${userId}`, { maxRequests: 20, windowSec: 60 });
   if (!rl.allowed) return NextResponse.json({ error: "Too many requests" }, { status: 429 });
@@ -33,16 +29,6 @@ export async function POST(
   if (!post) {
     return NextResponse.json({ error: "Post not found" }, { status: 404 });
   }
-
-  // Approval enqueues a publish job — gate behind the same per-account
-  // check as POST /api/posts. Admins/reviewers always pass; non-admins
-  // can only approve posts that target POST_FOR_ME accounts.
-  const gateFail = await gatePostingForAccounts({
-    adminRole,
-    email,
-    connectedAccountIds: post.targets.map((t) => t.connectedAccountId),
-  });
-  if (gateFail) return gateFail;
 
   // Authorization: post owner, campaign owner, brand owner, or brand team member
   const isPostOwner = post.userId === userId;
