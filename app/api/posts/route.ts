@@ -36,6 +36,14 @@ const createSchema = z.object({
   // post even when the connected account has autoWarmup=true. Defaults
   // to true so existing behavior is preserved.
   runWarmup: z.boolean().default(true),
+  /**
+   * Override the minimum-future-time buffer. When true, the only floor
+   * is the bare minimum BullMQ needs to pick up the job (~10 seconds).
+   * Set by the "Post Now" UI affordance for users who want immediate
+   * publishing. Has no effect when warmup or approval is required —
+   * those need real lead time and can't be skipped.
+   */
+  postNow: z.boolean().default(false),
   // Per-account TikTok settings keyed by connectedAccountId. Required for
   // every TIKTOK accountId in `accountIds` — validated below. No default
   // values per TikTok's content sharing guidelines; the user must select
@@ -89,7 +97,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment, recordWarmup, runWarmup } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment, recordWarmup, runWarmup, postNow } = parsed.data;
   const scheduledDate = new Date(scheduledAt);
 
   // Sanity: must be in the future at all (more nuanced buffer check happens
@@ -189,8 +197,23 @@ export async function POST(req: NextRequest) {
     );
   const needsApproval = feedback || brandRequiresApproval;
   const needsLeadTime = willRunWarmup || needsApproval;
-  const minBufferMs = needsLeadTime ? 5 * 60 * 1000 : 30 * 1000;
-  const minBufferLabel = needsLeadTime ? "5 minutes" : "30 seconds";
+  // postNow opts into the absolute minimum buffer (10 sec) — barely
+  // enough for BullMQ to pick up the job. Only honored when there's
+  // no warmup or approval requirement, since those need real lead
+  // time and can't be skipped. The UI should disable the Post Now
+  // checkbox in those cases.
+  let minBufferMs: number;
+  let minBufferLabel: string;
+  if (needsLeadTime) {
+    minBufferMs = 5 * 60 * 1000;
+    minBufferLabel = "5 minutes";
+  } else if (postNow) {
+    minBufferMs = 10 * 1000;
+    minBufferLabel = "10 seconds";
+  } else {
+    minBufferMs = 30 * 1000;
+    minBufferLabel = "30 seconds";
+  }
   if (scheduledDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
       { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },

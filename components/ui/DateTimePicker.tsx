@@ -157,10 +157,17 @@ export function DateTimePicker({
     const spaceBelow = window.innerHeight - rect.bottom;
     const showAbove = spaceBelow < popoverHeight && rect.top > popoverHeight;
 
+    // Cap the popover width at 380px so it stays the compact original
+    // size even when the trigger is inside a very wide container (e.g.
+    // the new max-w-6xl PlannerSlideout). Without the cap, the calendar
+    // grid stretches across the full slideout and Sun/Mon/Tue end up
+    // hundreds of pixels apart.
+    const triggerWidth = Math.max(rect.width, 320);
+    const cappedWidth = Math.min(triggerWidth, 380);
     setPopoverPos({
       top: showAbove ? rect.top - popoverHeight - 4 : rect.bottom + 4,
       left: rect.left,
-      width: Math.max(rect.width, 320),
+      width: cappedWidth,
     });
   }, []);
 

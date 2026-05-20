@@ -312,6 +312,10 @@ export function PlannerSlideout({
   // ─── Record Warmup state ───────────────────────────────────────────────────
 
   const [recordWarmup, setRecordWarmup] = useState(false);
+  // True after the user clicks "Post now" — tells the backend to use the
+  // 10 s minimum buffer instead of 30 s. Cleared if the user manually
+  // edits scheduledAt after clicking Post now.
+  const [postNowMode, setPostNowMode] = useState(false);
   const [showRecordConfirm, setShowRecordConfirm] = useState(false);
 
   // ─── Draft persistence ──────────────────────────────────────────────────────
@@ -906,6 +910,7 @@ export function PlannerSlideout({
           feedback: isPro && effectiveFeedbackEnabled,
           recordWarmup: isPro && recordWarmup,
           runWarmup,
+          postNow: postNowMode,
           // Only send tiktokSettings if any TikTok account is selected.
           // Each entry is keyed by connectedAccountId; the backend validates
           // every TIKTOK accountId has a matching entry.
@@ -1824,12 +1829,17 @@ export function PlannerSlideout({
               <button
                 type="button"
                 onClick={() => {
-                  // Round up to next minute boundary, with ≥90 s buffer.
+                  // True "post now" — round up to the next minute mark
+                  // at least 15 s ahead (worst case ~75 s, best case ~15 s).
+                  // postNowMode=true tells the backend to allow the 10 s
+                  // minimum buffer instead of the default 30 s, so the
+                  // job picks up almost immediately.
                   const target =
-                    Math.ceil((Date.now() + 90_000) / 60_000) * 60_000;
+                    Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
                   setScheduledAt(toLocalDatetimeString(new Date(target)));
                   if (runWarmup) setRunWarmup(false);
                   if (feedbackEnabled) setFeedbackEnabled(false);
+                  setPostNowMode(true);
                 }}
                 className="text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors inline-flex items-center gap-1"
                 data-testid="post-now-button"
@@ -1841,7 +1851,13 @@ export function PlannerSlideout({
           </div>
           <DateTimePicker
             value={scheduledAt}
-            onChange={(val) => setScheduledAt(val)}
+            onChange={(val) => {
+              setScheduledAt(val);
+              // Manual change after a Post Now click clears the
+              // postNow mode so the user can re-schedule out into
+              // the future without the 10 s backend buffer in play.
+              if (postNowMode) setPostNowMode(false);
+            }}
             min={getLocalNow()}
             className="w-full"
             // Buffer mirrors the backend: 5 min if anything has to happen

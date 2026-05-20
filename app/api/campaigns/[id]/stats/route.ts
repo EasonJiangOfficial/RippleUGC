@@ -140,6 +140,11 @@ export async function GET(req: NextRequest, { params }: Params) {
         profilePictureUrl: true,
         followersCount: true,
         mediaCount: true,
+        // POST_FOR_ME accounts don't have mediaCount populated by PFM
+        // (it's not in the SocialAccountDto), so fall back to counting
+        // synced PlatformPost rows. _count is a single aggregated
+        // query, no N+1.
+        _count: { select: { platformPosts: true } },
       },
       orderBy: { createdAt: "asc" },
     }),
@@ -197,7 +202,9 @@ export async function GET(req: NextRequest, { params }: Params) {
       username: a.username,
       profilePictureUrl: a.profilePictureUrl,
       followersCount: a.followersCount,
-      mediaCount: a.mediaCount,
+      // Fall back to PlatformPost row count when mediaCount isn't
+      // populated (PFM-provider accounts don't get it from upstream).
+      mediaCount: a.mediaCount ?? a._count.platformPosts,
     })),
   };
 

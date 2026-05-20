@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
 
@@ -12,6 +13,15 @@ interface SlideoutPanelProps {
   children: React.ReactNode;
 }
 
+/**
+ * Slideout panel — rendered via React Portal at document.body so the
+ * fixed backdrop + panel escape any parent stacking context (e.g. the
+ * page's <main> with relative z-10, which would otherwise constrain
+ * the slideout BELOW the sidebar's z-20). Without portaling, the
+ * backdrop only covers the main content area and the sidebar/navbar
+ * sit on top of it. Portaling lifts the slideout into the body's own
+ * stacking context where its z-[100] beats every layout layer.
+ */
 export function SlideoutPanel({
   open,
   onClose,
@@ -19,13 +29,19 @@ export function SlideoutPanel({
   width = "max-w-md",
   children,
 }: SlideoutPanelProps) {
-  return (
+  // Portal target — set after mount so SSR doesn't try to use document.
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setPortalTarget(document.body);
+  }, []);
+
+  const content = (
     <AnimatePresence>
       {open && (
         <>
           {/* Backdrop */}
           <motion.div
-            className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm"
+            className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -35,7 +51,7 @@ export function SlideoutPanel({
 
           {/* Panel */}
           <motion.div
-            className={`fixed inset-y-0 right-0 z-50 w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)]/95 backdrop-blur-xl border-l border-themed`}
+            className={`fixed inset-y-0 right-0 z-[101] w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)]/95 backdrop-blur-xl border-l border-themed`}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}
@@ -64,4 +80,9 @@ export function SlideoutPanel({
       )}
     </AnimatePresence>
   );
+
+  // Portal renders to document.body, escaping every ancestor stacking
+  // context. Before portalTarget is set (first render / SSR) we render
+  // null — AnimatePresence will mount and animate on the next pass.
+  return portalTarget ? createPortal(content, portalTarget) : null;
 }
