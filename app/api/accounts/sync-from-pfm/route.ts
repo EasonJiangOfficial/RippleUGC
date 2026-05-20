@@ -135,6 +135,32 @@ export async function POST(req: NextRequest) {
         },
       });
 
+      // One IG and one TikTok per campaign max. If the campaign the user
+      // is attaching to already has an active account on this platform,
+      // don't write campaignId — the new account lands orphaned and the
+      // user assigns it elsewhere via the /accounts dropdown. This keeps
+      // existing campaign assignments untouched and prevents the
+      // "campaign has two Instagrams" state we just hit.
+      let canAttachToCampaign = writeCampaignId;
+      if (canAttachToCampaign && validCampaignId) {
+        const conflictingId = existing?.id; // ignore self when re-running
+        const conflict = await prisma.connectedAccount.findFirst({
+          where: {
+            campaignId: validCampaignId,
+            platform,
+            disconnectedAt: null,
+            ...(conflictingId ? { NOT: { id: conflictingId } } : {}),
+          },
+          select: { id: true, username: true },
+        });
+        if (conflict) {
+          console.warn(
+            `[sync-from-pfm] campaign ${validCampaignId} already has ${platform} @${conflict.username}; ${sa.username ?? sa.id} stays orphaned`,
+          );
+          canAttachToCampaign = false;
+        }
+      }
+
       const account = await prisma.connectedAccount.upsert({
         where: {
           userId_platform_platformUserId: {
@@ -154,10 +180,10 @@ export async function POST(req: NextRequest) {
           accessToken: placeholderToken,
           refreshToken: null,
           tokenExpiresAt,
-          // Attach only on explicit user intent (attach=true). Passive
-          // page-load reconciliation must not overwrite campaign linkage
-          // — that would re-attach accounts the user just unlinked.
-          ...(writeCampaignId ? { campaignId: validCampaignId } : {}),
+          // Attach only on explicit user intent (attach=true) AND only
+          // if the target campaign doesn't already have an active
+          // account on this platform (one-per-campaign-per-platform).
+          ...(canAttachToCampaign ? { campaignId: validCampaignId } : {}),
         },
         update: {
           provider: "POST_FOR_ME",
@@ -167,16 +193,12 @@ export async function POST(req: NextRequest) {
           accessToken: placeholderToken,
           tokenExpiresAt,
           disconnectedAt: null,
-          // Adopt-only: when attach=true is sent and the row is
-          // currently orphaned (campaignId == null), attach it to the
-          // explicitly-requested campaign. NEVER move a row from one
-          // campaign to another — sync-from-pfm pulls ALL of the user's
-          // PFM accounts in one request (PFM filters by external_id =
-          // userId), so unconditionally writing campaignId here would
-          // yank every other account onto whichever campaign happened
-          // to call sync-from-pfm. Account-to-campaign migration is a
-          // separate explicit UI action in campaign settings.
-          ...(writeCampaignId && existing?.campaignId == null
+          // Adopt-only: attach campaignId on update ONLY when (a) the
+          // caller passed attach=true, (b) the existing row is orphaned
+          // (campaignId == null), AND (c) the target campaign doesn't
+          // already have an account of this platform. Skipping any of
+          // these leaves the row's campaignId untouched.
+          ...(canAttachToCampaign && existing?.campaignId == null
             ? { campaignId: validCampaignId }
             : {}),
         },
