@@ -1,0 +1,26 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "UGC Portfolio Maker — RippleUGC",
+  description:
+    "Generate a bespoke, AI-built portfolio website for your UGC creator brand in minutes. Free 3-day preview, then keep it forever for a one-time $50.",
+  alternates: { canonical: "https://rippleugc.com/portfolio-maker" },
+  openGraph: {
+    title: "UGC Portfolio Maker — RippleUGC",
+    description:
+      "Generate a bespoke, AI-built portfolio website for your UGC creator brand in minutes.",
+    url: "https://rippleugc.com/portfolio-maker",
+  },
+};
+
+export default function PortfolioMakerLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
+      {children}
+    </div>
+  );
+}

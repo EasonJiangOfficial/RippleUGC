@@ -1,0 +1,192 @@
+/**
+ * Transactional emails for the UGC Portfolio Maker.
+ *
+ * Styled to match `lib/brand-invite-email.ts`. All sends are best-effort —
+ * failures are logged, never thrown, so a flaky Resend call never breaks a
+ * submission or a lifecycle sweep.
+ */
+import { Resend } from "resend";
+
+let _resend: Resend | null = null;
+function getResend(): Resend {
+  if (!_resend) {
+    if (!process.env.RESEND_API_KEY) {
+      throw new Error("RESEND_API_KEY environment variable is not set");
+    }
+    _resend = new Resend(process.env.RESEND_API_KEY);
+  }
+  return _resend;
+}
+
+const fromAddress =
+  process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
+
+const ADMIN_EMAIL = process.env.CONTACT_EMAIL ?? "noreply@rippleugc.com";
+
+const PURPLE = "#7c3aed";
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** Shared card shell so every email looks consistent. */
+function shell(inner: string): string {
+  return `
+    <div style="font-family:Inter,Arial,sans-serif;max-width:560px;margin:0 auto;padding:40px 24px;background:#ffffff;color:#09090b;border-radius:16px;border:1px solid #e4e4e7;">
+      ${inner}
+      <p style="color:#a1a1aa;font-size:12px;margin-top:32px;text-align:center;">RippleUGC · Portfolio Maker</p>
+    </div>`;
+}
+
+function button(href: string, label: string): string {
+  return `
+    <div style="text-align:center;margin:32px 0;">
+      <a href="${href}" style="display:inline-block;background:${PURPLE};color:#ffffff;padding:14px 28px;border-radius:10px;text-decoration:none;font-weight:600;font-size:16px;">${escapeHtml(label)}</a>
+    </div>`;
+}
+
+async function send(to: string, subject: string, html: string): Promise<void> {
+  try {
+    await getResend().emails.send({ from: fromAddress, to, subject, html });
+  } catch (err) {
+    console.error("[portfolio/email] send failed:", err);
+  }
+}
+
+// ─── Magic-link delivery ─────────────────────────────────────────────────────
+
+/** Sent on submit (and on resend) — contains the status-page magic link. */
+export async function sendMagicLinkEmail(params: {
+  to: string;
+  displayName: string;
+  statusUrl: string;
+}): Promise<void> {
+  const html = shell(`
+    <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your portfolio is being built ✨</h1>
+    <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
+      Hi ${escapeHtml(params.displayName)}, we're generating your bespoke UGC
+      portfolio right now. It usually takes a few minutes.
+    </p>
+    <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
+      Use the secure link below to track progress, preview your site, and keep
+      it live. <strong>Bookmark it</strong> — it's how you manage your portfolio
+      (no password needed).
+    </p>
+    ${button(params.statusUrl, "View my portfolio status")}
+    <p style="color:#a1a1aa;font-size:12px;text-align:center;">
+      This link is private to you and expires in 30 days.
+    </p>
+  `);
+  await send(params.to, "Your RippleUGC portfolio is on the way", html);
+}
+
+// ─── Live notification ───────────────────────────────────────────────────────
+
+export async function sendPortfolioLiveEmail(params: {
+  to: string;
+  displayName: string;
+  liveUrl: string;
+  statusUrl: string;
+  trialEndsAt: Date;
+}): Promise<void> {
+  const endLabel = params.trialEndsAt.toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+  });
+  const html = shell(`
+    <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your portfolio is live 🎉</h1>
+    <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
+      Hi ${escapeHtml(params.displayName)}, your portfolio is now online:
+    </p>
+    <p style="text-align:center;margin:0 0 8px;">
+      <a href="${params.liveUrl}" style="color:${PURPLE};font-weight:600;">${escapeHtml(params.liveUrl)}</a>
+    </p>
+    <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
+      It's free to preview for 3 days. To keep it online permanently, claim it
+      for a one-time <strong>$50</strong> before ${endLabel}.
+    </p>
+    ${button(params.statusUrl, "Keep my portfolio ($50)")}
+  `);
+  await send(params.to, "Your RippleUGC portfolio is live", html);
+}
+
+// ─── Trial reminder ──────────────────────────────────────────────────────────
+
+export async function sendTrialReminderEmail(params: {
+  to: string;
+  displayName: string;
+  statusUrl: string;
+  hoursLeft: number;
+}): Promise<void> {
+  const html = shell(`
+    <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your free preview ends soon ⏳</h1>
+    <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
+      Hi ${escapeHtml(params.displayName)}, your portfolio's free preview ends
+      in about ${Math.max(1, Math.round(params.hoursLeft))} hours. Claim it for
+      a one-time $50 to keep it online — otherwise it will be taken down.
+    </p>
+    ${button(params.statusUrl, "Keep my portfolio ($50)")}
+  `);
+  await send(params.to, "Your RippleUGC portfolio preview ends soon", html);
+}
+
+// ─── Taken down ──────────────────────────────────────────────────────────────
+
+export async function sendTakenDownEmail(params: {
+  to: string;
+  displayName: string;
+  statusUrl: string;
+}): Promise<void> {
+  const html = shell(`
+    <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">Your portfolio was taken down</h1>
+    <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
+      Hi ${escapeHtml(params.displayName)}, the free preview has ended and your
+      portfolio is now offline. Your data is kept for 30 days — pay the
+      one-time $50 within that window to restore it instantly.
+    </p>
+    ${button(params.statusUrl, "Restore my portfolio ($50)")}
+  `);
+  await send(params.to, "Your RippleUGC portfolio was taken down", html);
+}
+
+// ─── Failure notifications ───────────────────────────────────────────────────
+
+/** Sent to the creator when generation fails. */
+export async function sendGenerationFailedEmail(params: {
+  to: string;
+  displayName: string;
+  statusUrl: string;
+}): Promise<void> {
+  const html = shell(`
+    <h1 style="font-size:24px;margin:0 0 12px;text-align:center;">We hit a snag</h1>
+    <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
+      Hi ${escapeHtml(params.displayName)}, something went wrong while building
+      your portfolio. Our team has been notified and will retry it shortly —
+      you don't need to do anything.
+    </p>
+    ${button(params.statusUrl, "Check status")}
+  `);
+  await send(params.to, "There was an issue building your portfolio", html);
+}
+
+/** Sent to the admin inbox when generation fails. */
+export async function sendAdminFailureAlert(params: {
+  portfolioId: string;
+  slug: string;
+  error: string;
+}): Promise<void> {
+  const html = shell(`
+    <h2 style="font-size:20px;margin:0 0 12px;">Portfolio generation failed</h2>
+    <table style="width:100%;border-collapse:collapse;color:#3f3f46;font-size:14px;">
+      <tr><td style="padding:6px 0;color:#a1a1aa;width:90px;">Portfolio</td><td>${escapeHtml(params.portfolioId)}</td></tr>
+      <tr><td style="padding:6px 0;color:#a1a1aa;">Slug</td><td>${escapeHtml(params.slug)}</td></tr>
+    </table>
+    <pre style="margin-top:16px;padding:14px;background:#f4f4f5;border:1px solid #e4e4e7;border-radius:10px;font-size:12px;white-space:pre-wrap;overflow-x:auto;">${escapeHtml(params.error.slice(0, 4000))}</pre>
+  `);
+  await send(ADMIN_EMAIL, `[Portfolio] Generation failed: ${params.slug}`, html);
+}

@@ -3,7 +3,8 @@
  * Receives Stripe events and keeps our DB in sync with subscription state.
  *
  * Events handled:
- *  - checkout.session.completed     → activate PRO
+ *  - checkout.session.completed     → activate PRO (subscription) OR
+ *                                     mark a Portfolio PAID (one-time payment)
  *  - invoice.paid                   → renew PRO
  *  - customer.subscription.deleted  → downgrade to FREE
  *  - customer.subscription.updated  → handle plan changes / cancellations
@@ -12,6 +13,59 @@ import { NextRequest, NextResponse } from "next/server";
 import { stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/prisma";
 import type Stripe from "stripe";
+import { markPaid } from "@/lib/portfolio/lifecycle";
+import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
+
+/**
+ * Handle a $50 one-time portfolio payment. Idempotent — `markPaid` no-ops if
+ * `paidAt` is already set. If the portfolio was taken down, enqueue a
+ * REGENERATION job so the worker redeploys it to restore the site.
+ */
+async function handlePortfolioPayment(
+  session: Stripe.Checkout.Session,
+): Promise<void> {
+  const portfolioId = session.metadata?.portfolioId;
+  if (!portfolioId) {
+    console.error("[stripe/webhook] portfolio payment missing portfolioId");
+    return;
+  }
+
+  const result = await markPaid({
+    portfolioId,
+    stripeCheckoutSessionId: session.id,
+    stripePaymentIntentId:
+      typeof session.payment_intent === "string"
+        ? session.payment_intent
+        : (session.payment_intent?.id ?? null),
+  });
+
+  if (!result.updated) return; // duplicate webhook — nothing to do
+
+  // Restore a previously-taken-down portfolio by redeploying it.
+  if (result.wasTakenDown) {
+    try {
+      const job = await prisma.portfolioJob.create({
+        data: {
+          portfolioId,
+          type: "REGENERATION",
+          status: "QUEUED",
+          feedback: null,
+        },
+      });
+      const bullJobId = await enqueuePortfolioJob({
+        portfolioId,
+        jobId: job.id,
+        type: "REGENERATION",
+      });
+      await prisma.portfolioJob.update({
+        where: { id: job.id },
+        data: { bullJobId },
+      });
+    } catch (err) {
+      console.error("[stripe/webhook] failed to enqueue restore redeploy:", err);
+    }
+  }
+}
 
 async function activatePro(customerId: string, subscription: Stripe.Subscription) {
   const user = await prisma.user.findFirst({
@@ -72,6 +126,16 @@ export async function POST(req: NextRequest) {
     switch (event.type) {
       case "checkout.session.completed": {
         const session = event.data.object as Stripe.Checkout.Session;
+
+        // Portfolio Maker — $50 one-time payment (mode: "payment").
+        if (
+          session.mode === "payment" &&
+          session.metadata?.kind === "portfolio"
+        ) {
+          await handlePortfolioPayment(session);
+          break;
+        }
+
         if (session.mode !== "subscription" || !session.customer) break;
         const subscription = await stripe.subscriptions.retrieve(
           session.subscription as string
