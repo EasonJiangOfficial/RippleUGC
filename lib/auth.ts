@@ -5,10 +5,37 @@ import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { checkRateLimit } from "@/lib/rate-limit";
 
+/**
+ * How long (ms) a token's `role`/`adminRole` snapshot is trusted before the
+ * `jwt` callback re-reads it from the DB. A role/adminRole change (admin
+ * promote/demote, CREATOR↔BRAND) propagates within this window instead of
+ * waiting for the full session lifetime (audit scenarios P1-8). 5 min keeps
+ * privileged checks fresh while adding at most one cheap query per session
+ * access per 5 min.
+ */
+export const ROLE_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+
+/**
+ * Whether the JWT's cached `role`/`adminRole` snapshot is stale enough that the
+ * `jwt` callback should re-read it from the DB. Pure + exported for testing.
+ */
+export function shouldRefreshRole(
+  roleCheckedAt: number | undefined,
+  now: number = Date.now(),
+): boolean {
+  return now - (roleCheckedAt ?? 0) > ROLE_REFRESH_INTERVAL_MS;
+}
+
 export const authOptions: NextAuthOptions = {
   // No adapter — we handle Google OAuth user creation/linking manually in signIn callback
   // to support merging with existing email+password accounts
-  session: { strategy: "jwt", maxAge: 7 * 24 * 60 * 60 },
+  //
+  // maxAge 24h (was 7d): caps how long a stolen/stale token stays valid.
+  // NextAuth rolls the expiry forward on activity (default updateAge 24h), so
+  // an active user is never logged out mid-use — only ~24h of total inactivity
+  // forces a re-login. Combined with the 5-min DB role re-check below, a role
+  // change takes effect in minutes, not days (audit scenarios P1-8).
+  session: { strategy: "jwt", maxAge: 24 * 60 * 60 },
   pages: {
     signIn: "/login",
   },
@@ -158,8 +185,37 @@ export const authOptions: NextAuthOptions = {
         token.role = (user as { role?: string }).role ?? "CREATOR";
         token.adminRole = (user as { adminRole?: string }).adminRole ?? "USER";
         token.onboardingCompleted = (user as { onboardingCompleted?: boolean }).onboardingCompleted ?? false;
+        token.roleCheckedAt = Date.now();
       }
       if (account && user) token.id = user.id;
+
+      // ── Periodic role re-check (audit scenarios P1-8) ──────────────────────
+      // `role`/`adminRole` gate privileged routes in middleware.ts. They are
+      // baked into the JWT at sign-in, so without this an admin demotion or a
+      // CREATOR↔BRAND change wouldn't take effect until the token expired. Re-
+      // read them from the DB once the snapshot is older than the refresh
+      // interval. Runs only between full refreshes (not on the `update`
+      // trigger, which already does a full re-read below).
+      if (!user && trigger !== "update" && token.id) {
+        if (shouldRefreshRole(token.roleCheckedAt as number | undefined)) {
+          try {
+            const fresh = await prisma.user.findUnique({
+              where: { id: token.id as string },
+              select: { role: true, adminRole: true },
+            });
+            if (fresh) {
+              token.role = fresh.role;
+              token.adminRole = fresh.adminRole ?? "USER";
+            }
+          } catch (err) {
+            // A transient DB error must not invalidate the session — keep the
+            // existing snapshot and retry on the next access.
+            console.error("[auth] role re-check failed:", err);
+          }
+          // Bump regardless so a DB blip doesn't hot-loop the query.
+          token.roleCheckedAt = Date.now();
+        }
+      }
       // Handle session update (e.g. name change from settings page)
       if (trigger === "update" && updateData?.name) {
         token.name = updateData.name;
@@ -175,6 +231,7 @@ export const authOptions: NextAuthOptions = {
           token.role = dbUser.role;
           token.adminRole = dbUser.adminRole ?? "USER";
           token.onboardingCompleted = dbUser.onboardingCompleted;
+          token.roleCheckedAt = Date.now();
 
           if (dbUser.role === "BRAND") {
             token.teamMemberships = [
