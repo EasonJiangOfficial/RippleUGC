@@ -8,6 +8,8 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { CampaignInspirationPanel } from "./CampaignInspirationPanel";
 import { PopularCreatorsSection } from "./PopularCreatorsSection";
 import { TrendingFormatsSection } from "./TrendingFormatsSection";
+import { TrendingNowSection } from "./TrendingNowSection";
+import { AskPanel } from "./AskPanel";
 import type { NicheOption } from "./NicheFilterChips";
 
 interface PlanState {
@@ -30,6 +32,8 @@ export function InspirationCreatorsPage() {
   const [plan, setPlan] = useState<PlanState>({ isPro: false, loaded: false });
   const [popularNiches, setPopularNiches] = useState<NicheOption[]>([]);
   const [formatNiches, setFormatNiches] = useState<NicheOption[]>([]);
+  // All niches — the Trending Now feed is niche-wide, not scoped to popular/format counts.
+  const [allNiches, setAllNiches] = useState<NicheOption[]>([]);
 
   // Fetch plan status to decide gating. Active trial users have full Pro
   // access (server-side `requireProUser` allows them), so the client gate must
@@ -60,6 +64,13 @@ export function InspirationCreatorsPage() {
       .then((data) => {
         if (cancelled || !data?.niches) return;
         const niches: NicheApiItem[] = data.niches;
+        setAllNiches(
+          niches.map((n) => ({
+            id: n.id,
+            name: n.name,
+            count: n.popularCreatorCount + n.trendingFormatCount,
+          })),
+        );
         setPopularNiches(
           niches
             .filter((n) => n.popularCreatorCount > 0)
@@ -106,13 +117,16 @@ export function InspirationCreatorsPage() {
           </h1>
         </div>
         <p className="text-sm text-themed/60 max-w-2xl">
-          Your one stop for content research — track competitors, browse popular
-          creators by niche, and study the formats that are trending right now.
+          Your AI UGC research desk — ask the research agent, watch what&apos;s
+          trending right now, track competitors, and study popular creators and
+          formats by niche.
         </p>
       </header>
 
       {plan.isPro ? (
         <div className="space-y-12">
+          <AskPanel />
+          <TrendingNowSection niches={allNiches} />
           <CampaignInspirationPanel />
           <PopularCreatorsSection niches={popularNiches} />
           <TrendingFormatsSection niches={formatNiches} />

@@ -1,6 +1,14 @@
 "use client";
 
-import { TrendingUp, FlaskConical, Eye, Play, Instagram } from "lucide-react";
+import {
+  TrendingUp,
+  TrendingDown,
+  FlaskConical,
+  Eye,
+  Play,
+  Instagram,
+  Flame,
+} from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
@@ -21,6 +29,14 @@ export interface TrendingFormatCardData {
   }>;
 }
 
+/** Live trend signal for a format, computed from the ingested TrendVideo corpus. */
+export interface FormatTrendSignal {
+  /** Mean trendScore across the format's recent videos. */
+  trendScore: number;
+  videoCount: number;
+  direction: "rising" | "played-out" | "steady";
+}
+
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
@@ -31,12 +47,22 @@ interface TrendingFormatCardProps {
   format: TrendingFormatCardData;
   /** id → name lookup so the card can label its niche tags. */
   nicheNames: Record<string, string>;
+  /** Live trend signal from the ingested corpus — shown as a badge if present. */
+  trendSignal?: FormatTrendSignal;
+}
+
+/** Compact trendScore — e.g. 4200 → "4.2K". */
+function formatScore(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(Math.round(n));
 }
 
 /** Card for one admin-authored trending format on the Inspiration page. */
 export function TrendingFormatCard({
   format,
   nicheNames,
+  trendSignal,
 }: TrendingFormatCardProps) {
   const currentNiches = format.currentNicheIds
     .map((id) => nicheNames[id])
@@ -50,8 +76,30 @@ export function TrendingFormatCard({
       {/* Header */}
       <div className="flex items-start gap-2">
         <TrendingUp className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
-        <div className="min-w-0">
-          <h3 className="text-base font-semibold text-themed">{format.name}</h3>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="text-base font-semibold text-themed">{format.name}</h3>
+            {trendSignal && (
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                <Badge variant="glass" className="!text-[10px] !px-2 !py-0.5">
+                  <Flame className="w-3 h-3 mr-0.5 text-orange-400" />
+                  {formatScore(trendSignal.trendScore)}
+                </Badge>
+                {trendSignal.direction === "rising" && (
+                  <Badge variant="success" className="!text-[10px] !px-2 !py-0.5">
+                    <TrendingUp className="w-3 h-3 mr-0.5" />
+                    Rising
+                  </Badge>
+                )}
+                {trendSignal.direction === "played-out" && (
+                  <Badge variant="warning" className="!text-[10px] !px-2 !py-0.5">
+                    <TrendingDown className="w-3 h-3 mr-0.5" />
+                    Played out
+                  </Badge>
+                )}
+              </div>
+            )}
+          </div>
           <p className="text-sm text-themed/60 mt-1 whitespace-pre-line">
             {format.description}
           </p>

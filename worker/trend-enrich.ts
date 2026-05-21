@@ -1,0 +1,128 @@
+/**
+ * Trend-enrich worker — Inspiration Creators v2, layer 3.
+ *
+ * A repeatable job claims a batch of un-enriched TrendVideos (enrichedAt IS
+ * NULL) and runs each through the transcribe → hook → classify → embed
+ * pipeline in `lib/inspiration/enrich.ts`.
+ *
+ * Enrichment is best-effort and degrades gracefully: missing OPENAI_API_KEY
+ * skips transcription + embedding, missing ANTHROPIC_API_KEY falls back to the
+ * heuristic format classifier. If no OpenAI key is configured at all the
+ * worker still runs (hook + heuristic format), just without embeddings.
+ *
+ * Runs on the Railway worker via a side-effect import from worker/index.ts.
+ */
+import { Worker, Job } from "bullmq";
+import { prisma } from "@/lib/prisma";
+import { trendEnrichQueue, type TrendEnrichJobData } from "@/lib/queue";
+import { enrichTrendVideo } from "@/lib/inspiration/enrich";
+import { hasOpenAIKey } from "@/lib/inspiration/openai";
+
+function getRedisConnection() {
+  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
+  const parsed = new URL(url);
+  return {
+    host: parsed.hostname,
+    port: Number(parsed.port) || 6379,
+    password: parsed.password || undefined,
+    tls: parsed.protocol === "rediss:" ? {} : undefined,
+  };
+}
+
+/** How often the repeatable enrichment job ticks (default every 15 min). */
+const ENRICH_INTERVAL_MS =
+  Number(process.env.TREND_ENRICH_INTERVAL_MS) || 15 * 60 * 1000;
+/** Default videos enriched per tick — small batches keep API spend bounded. */
+const DEFAULT_BATCH_SIZE = 20;
+
+const trendEnrichWorker = new Worker<TrendEnrichJobData>(
+  "trend-enrich",
+  async (job: Job<TrendEnrichJobData>) => {
+    const batchSize = Math.min(
+      Math.max(job.data.batchSize ?? DEFAULT_BATCH_SIZE, 1),
+      100,
+    );
+
+    const pending = await prisma.trendVideo.findMany({
+      where: { enrichedAt: null },
+      orderBy: { discoveredAt: "asc" },
+      take: batchSize,
+      select: { id: true },
+    });
+
+    if (pending.length === 0) {
+      console.log("[trend-enrich] No un-enriched videos");
+      return { processed: 0 };
+    }
+
+    if (!hasOpenAIKey()) {
+      console.warn(
+        "[trend-enrich] OPENAI_API_KEY not set — running without " +
+          "transcription/embeddings (hook + heuristic format only)",
+      );
+    }
+
+    let enriched = 0;
+    let withTranscript = 0;
+    let withEmbedding = 0;
+    for (const video of pending) {
+      try {
+        const res = await enrichTrendVideo(video.id);
+        if (res.enriched) enriched++;
+        if (res.hasTranscript) withTranscript++;
+        if (res.hasEmbedding) withEmbedding++;
+      } catch (err) {
+        console.error(
+          `[trend-enrich] Failed to enrich ${video.id}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+    }
+
+    console.log(
+      `[trend-enrich] Batch done: enriched=${enriched}/${pending.length} ` +
+        `transcripts=${withTranscript} embeddings=${withEmbedding}`,
+    );
+    return { processed: enriched, withTranscript, withEmbedding };
+  },
+  {
+    connection: getRedisConnection(),
+    concurrency: 1, // serial — keeps OpenAI rate-limit pressure low
+    stalledInterval: 10 * 60 * 1000,
+    maxStalledCount: 2,
+  },
+);
+
+trendEnrichWorker.on("completed", (job) => {
+  console.log(`[trend-enrich] Job ${job.id} completed`);
+});
+
+trendEnrichWorker.on("failed", (job, err) => {
+  console.error(`[trend-enrich] Job ${job?.id} failed:`, err.message);
+});
+
+// Register the repeatable enrichment tick — clear stale schedulers first.
+(async () => {
+  try {
+    const repeatables = await trendEnrichQueue.getRepeatableJobs();
+    for (const r of repeatables) {
+      await trendEnrichQueue.removeRepeatableByKey(r.key);
+    }
+    await trendEnrichQueue.add(
+      "enrich-batch",
+      {},
+      { repeat: { every: ENRICH_INTERVAL_MS }, jobId: "trend-enrich-batch" },
+    );
+    console.log(
+      `[trend-enrich] Repeatable enrichment registered (every ${Math.round(
+        ENRICH_INTERVAL_MS / 60_000,
+      )} min)`,
+    );
+  } catch (err) {
+    console.error("[trend-enrich] Failed to register repeatable job:", err);
+  }
+})();
+
+console.log("[trend-enrich] Ready — listening for trend-enrich jobs");
+
+export { trendEnrichWorker };

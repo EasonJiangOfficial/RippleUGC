@@ -12,6 +12,10 @@
 | Engagement dashboard | `/engagement` | Whole page greyed out with upgrade prompt |
 | Warmup recording | engagement page | Behind engagement page gate |
 | Inspiration scraper | campaign page, post creation slideout | `pointer-events-none grayscale opacity-50/60` |
+| Inspiration Creators page | `/inspiration` | Whole page greyed + upgrade CTA; all `/api/inspiration/*` routes use `requireProUser()` |
+| Inspiration Ask (RAG chat) | `/inspiration` AskPanel | Behind `/inspiration` gate; `/api/inspiration/ask` uses `requireProUser()` |
+| Inspiration semantic search | `/inspiration` | Behind page gate; `/api/inspiration/search` uses `requireProUser()` |
+| Trending Now feed | `/inspiration` | Behind page gate; `/api/inspiration/trending` uses `requireProUser()` |
 | Discord/Slack feedback | campaign page, post creation slideout | `pointer-events-none grayscale opacity-50/60`, toggle shows "(Pro)" |
 | Google Drive auto-import | post create page | `pointer-events-none grayscale opacity-50` |
 | Unlimited campaigns | API: `canCreateCampaign()` | Free = 1, Pro = 5 |

@@ -1,0 +1,221 @@
+/**
+ * Enrichment — layer 3 of the LightReel-style pipeline.
+ *
+ * For each un-enriched TrendVideo:
+ *   1. Transcribe the media via Whisper (skipped gracefully if no media/key).
+ *   2. Extract the `hook` — the opening line (first sentence of the
+ *      transcript, falling back to the first line of the caption).
+ *   3. LLM-classify a short `format` label (falls back to a heuristic).
+ *   4. Embed `caption + transcript + hook` into a pgvector column.
+ *
+ * `enrichTrendVideo` is the orchestrator the worker calls. The pure helpers
+ * (`extractHook`, `buildEmbeddingInput`, `heuristicFormat`) are exported for
+ * unit testing.
+ */
+import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
+import { embedText, transcribeFromUrl, hasOpenAIKey } from "./openai";
+import { classifyFormat } from "./classify";
+
+// ─── Hook extraction (pure) ─────────────────────────────────────────────────
+
+/**
+ * The hook is the opening line of a UGC video — the first thing the viewer
+ * hears. We take the first sentence of the transcript; if there's no
+ * transcript we fall back to the first non-empty line of the caption.
+ *
+ * Returns `null` when neither source yields anything usable.
+ */
+export function extractHook(
+  transcript: string | null | undefined,
+  caption: string | null | undefined,
+): string | null {
+  const fromTranscript = firstSentence(transcript);
+  if (fromTranscript) return fromTranscript;
+
+  const fromCaption = firstLine(caption);
+  if (fromCaption) return fromCaption;
+
+  return null;
+}
+
+/** First sentence of a block of text, trimmed and length-capped. */
+function firstSentence(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!normalized) return null;
+
+  // Split on sentence terminators; keep the first non-trivial chunk.
+  const match = normalized.match(/^.*?[.!?](?:\s|$)/);
+  const sentence = (match ? match[0] : normalized).trim();
+
+  // Guard against a transcript that's one giant run-on with no punctuation —
+  // cap at a reasonable hook length (~180 chars).
+  return capLength(sentence, 180);
+}
+
+/** First non-empty line of a caption, hashtags/handles stripped, capped. */
+function firstLine(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const lines = text.split(/\r?\n/).map((l) => l.trim());
+  for (const line of lines) {
+    // Drop a line that's only hashtags / @mentions — not a real hook.
+    const stripped = line.replace(/[#@][\w.]+/g, "").trim();
+    if (stripped.length >= 3) return capLength(stripped, 180);
+  }
+  return null;
+}
+
+function capLength(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return text.slice(0, max).replace(/\s+\S*$/, "").trim() + "…";
+}
+
+// ─── Embedding input (pure) ─────────────────────────────────────────────────
+
+/**
+ * Build the text blob that gets embedded. Hook is repeated up front because
+ * it's the most search-relevant signal; caption and transcript follow.
+ */
+export function buildEmbeddingInput(parts: {
+  hook: string | null;
+  caption: string | null;
+  transcript: string | null;
+}): string {
+  const segments: string[] = [];
+  if (parts.hook) segments.push(`Hook: ${parts.hook}`);
+  if (parts.caption) segments.push(`Caption: ${parts.caption}`);
+  if (parts.transcript) segments.push(`Transcript: ${parts.transcript}`);
+  return segments.join("\n").trim();
+}
+
+// ─── Enrichment orchestration ───────────────────────────────────────────────
+
+export interface EnrichResult {
+  enriched: boolean;
+  skippedReason?: string;
+  hook?: string | null;
+  format?: string | null;
+  hasTranscript: boolean;
+  hasEmbedding: boolean;
+}
+
+/**
+ * Enrich one TrendVideo. Each step degrades gracefully:
+ *  - no media/key → transcript stays null, hook from caption.
+ *  - classifier fails → heuristic format.
+ *  - no key → embedding skipped (search just won't find this video).
+ *
+ * Always sets `enrichedAt` so the worker doesn't re-pick the same video,
+ * unless there is genuinely nothing to do (no caption and no media).
+ */
+export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResult> {
+  const video = await prisma.trendVideo.findUnique({
+    where: { id: trendVideoId },
+    select: {
+      id: true,
+      caption: true,
+      mediaUrl: true,
+      transcript: true,
+      nicheId: true,
+    },
+  });
+
+  if (!video) {
+    return { enriched: false, skippedReason: "not-found", hasTranscript: false, hasEmbedding: false };
+  }
+
+  // Nothing to work with — mark enriched so we don't keep re-scanning it.
+  if (!video.caption && !video.mediaUrl) {
+    await prisma.trendVideo.update({
+      where: { id: trendVideoId },
+      data: { enrichedAt: new Date() },
+    });
+    return {
+      enriched: true,
+      skippedReason: "no-content",
+      hasTranscript: false,
+      hasEmbedding: false,
+    };
+  }
+
+  // 1. Transcribe (reuse an existing transcript if a prior run got one).
+  let transcript = video.transcript;
+  if (!transcript && video.mediaUrl) {
+    transcript = await transcribeFromUrl(video.mediaUrl);
+  }
+
+  // 2. Hook.
+  const hook = extractHook(transcript, video.caption);
+
+  // 3. Format classification.
+  const format = await classifyFormat({
+    hook,
+    caption: video.caption,
+    transcript,
+  });
+
+  // 4. Embedding.
+  let embedding: number[] | null = null;
+  const embeddingInput = buildEmbeddingInput({
+    hook,
+    caption: video.caption,
+    transcript,
+  });
+  if (embeddingInput && hasOpenAIKey()) {
+    try {
+      embedding = await embedText(embeddingInput);
+    } catch (err) {
+      console.warn(
+        `[enrich] embedding failed for ${trendVideoId}:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  }
+
+  // Persist scalar fields via Prisma; the vector column needs raw SQL.
+  await prisma.trendVideo.update({
+    where: { id: trendVideoId },
+    data: {
+      transcript,
+      hook,
+      format,
+      enrichedAt: new Date(),
+    },
+  });
+
+  if (embedding) {
+    await writeEmbedding(trendVideoId, embedding);
+  }
+
+  return {
+    enriched: true,
+    hook,
+    format,
+    hasTranscript: Boolean(transcript),
+    hasEmbedding: Boolean(embedding),
+  };
+}
+
+/**
+ * Write a vector into the `embedding` column. Prisma's `Unsupported` type has
+ * no typed setter, so this goes through raw SQL with the pgvector literal
+ * format: a bracketed comma-separated list cast to `vector`.
+ */
+export async function writeEmbedding(
+  trendVideoId: string,
+  embedding: number[],
+): Promise<void> {
+  // pgvector literal: '[0.1,0.2,...]'. Numbers are sanitised by toString — no
+  // injection surface, but we still parameterise the id and the literal.
+  const literal = `[${embedding.map((n) => Number(n)).join(",")}]`;
+  await prisma.$executeRaw`
+    UPDATE "TrendVideo"
+    SET "embedding" = ${literal}::vector
+    WHERE "id" = ${trendVideoId}
+  `;
+  // Touch updatedAt separately — $executeRaw bypasses Prisma's @updatedAt.
+  await prisma.$executeRaw(
+    Prisma.sql`UPDATE "TrendVideo" SET "updatedAt" = NOW() WHERE "id" = ${trendVideoId}`,
+  );
+}

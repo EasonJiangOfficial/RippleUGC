@@ -6,10 +6,18 @@ import { NicheFilterChips, type NicheOption } from "./NicheFilterChips";
 import {
   TrendingFormatCard,
   type TrendingFormatCardData,
+  type FormatTrendSignal,
 } from "./TrendingFormatCard";
 
 interface TrendingFormatsSectionProps {
   niches: NicheOption[];
+}
+
+interface FormatRanking {
+  format: string;
+  videoCount: number;
+  meanTrendScore: number;
+  topVideoDirection: "rising" | "played-out" | "steady";
 }
 
 /**
@@ -18,6 +26,7 @@ interface TrendingFormatsSectionProps {
 export function TrendingFormatsSection({ niches }: TrendingFormatsSectionProps) {
   const [selectedNiche, setSelectedNiche] = useState<string | null>(null);
   const [formats, setFormats] = useState<TrendingFormatCardData[]>([]);
+  const [rankings, setRankings] = useState<FormatRanking[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,6 +35,19 @@ export function TrendingFormatsSection({ niches }: TrendingFormatsSectionProps) 
     for (const n of niches) map[n.id] = n.name;
     return map;
   }, [niches]);
+
+  // Case-insensitive lookup: format name → live trend signal from the corpus.
+  const signalByName = useMemo(() => {
+    const map = new Map<string, FormatTrendSignal>();
+    for (const r of rankings) {
+      map.set(r.format.toLowerCase(), {
+        trendScore: r.meanTrendScore,
+        videoCount: r.videoCount,
+        direction: r.topVideoDirection,
+      });
+    }
+    return map;
+  }, [rankings]);
 
   const fetchFormats = useCallback(async (nicheId: string | null) => {
     setLoading(true);
@@ -43,9 +65,32 @@ export function TrendingFormatsSection({ niches }: TrendingFormatsSectionProps) 
     }
   }, []);
 
+  // Live format rankings need a niche — only fetched when one is selected.
+  const fetchRankings = useCallback(async (nicheId: string | null) => {
+    if (!nicheId) {
+      setRankings([]);
+      return;
+    }
+    try {
+      const res = await fetch(
+        `/api/inspiration/format-rankings?nicheId=${encodeURIComponent(nicheId)}`,
+      );
+      if (!res.ok) {
+        setRankings([]);
+        return;
+      }
+      const data = await res.json();
+      setRankings(data.rankings ?? []);
+    } catch {
+      // Live signal is optional — fail silently.
+      setRankings([]);
+    }
+  }, []);
+
   useEffect(() => {
     fetchFormats(selectedNiche);
-  }, [fetchFormats, selectedNiche]);
+    fetchRankings(selectedNiche);
+  }, [fetchFormats, fetchRankings, selectedNiche]);
 
   return (
     <section className="space-y-4">
@@ -84,6 +129,7 @@ export function TrendingFormatsSection({ niches }: TrendingFormatsSectionProps) 
               key={format.id}
               format={format}
               nicheNames={nicheNames}
+              trendSignal={signalByName.get(format.name.toLowerCase())}
             />
           ))}
         </div>

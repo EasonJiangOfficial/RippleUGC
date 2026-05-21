@@ -630,6 +630,7 @@ model Niche {
 
   popularCreators      PublicCreator[]       @relation("PopularCreatorNiche")
   trendingFormatNiches TrendingFormatNiche[]
+  trendVideos          TrendVideo[]
 
   @@index([sortOrder])
 }
@@ -693,6 +694,67 @@ model TrendingFormatExampleVideo {
   format TrendingFormat @relation(fields: [formatId], references: [id], onDelete: Cascade)
 
   @@index([formatId, sortOrder])
+}
+
+// ─── Inspiration Creators v2 — continuously-ingested UGC trend corpus ────────
+
+/// A trending UGC video discovered by the continuous niche-ingestion pipeline.
+/// Distinct from PublicCreatorVideo (creator-scoped) — this is the niche-wide
+/// discovered corpus that powers semantic search + the Ask RAG agent.
+///
+/// `embedding` is a pgvector(1536) column declared via Unsupported() — Prisma
+/// can store/select the row but cannot generate typed access; all vector reads
+/// and writes go through raw SQL in lib/inspiration/*.
+model TrendVideo {
+  id              String    @id @default(cuid())
+  nicheId         String
+  platform        Platform  // INSTAGRAM | TIKTOK | YOUTUBE
+  platformVideoId String    // IG media ID / TikTok video ID
+  creatorHandle   String    // public account username (without @)
+  caption         String?   @db.Text
+  thumbnailUrl    String?   @db.Text
+  mediaUrl        String?   @db.Text // direct video CDN URL (for transcription)
+  postUrl         String    @db.Text
+  viewCount       Int       @default(0)
+  likeCount       Int       @default(0)
+  commentCount    Int       @default(0)
+  postedAt        DateTime
+  discoveredAt    DateTime  @default(now())
+
+  // ─── Enrichment columns (populated by worker/trend-enrich.ts) ─────────────
+  transcript      String?   @db.Text
+  hook            String?   @db.Text // opening line — first sentence of transcript/caption
+  format          String?   // LLM-classified short format label
+  /// pgvector(1536) — text-embedding-3-small. Untyped: access via raw SQL only.
+  embedding       Unsupported("vector(1536)")?
+  enrichedAt      DateTime?
+
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  niche   Niche               @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+  metrics TrendVideoMetric[]
+
+  @@unique([platform, platformVideoId])
+  @@index([nicheId, postedAt])
+  @@index([enrichedAt])
+  @@index([nicheId, format])
+}
+
+/// Engagement timeseries — one row appended per ingestion refresh of a
+/// TrendVideo. Lets lib/inspiration/trends.ts compute engagement velocity and
+/// detect rising vs played-out trends across samples.
+model TrendVideoMetric {
+  id            String   @id @default(cuid())
+  trendVideoId  String
+  viewCount     Int      @default(0)
+  likeCount     Int      @default(0)
+  commentCount  Int      @default(0)
+  capturedAt    DateTime @default(now())
+
+  trendVideo TrendVideo @relation(fields: [trendVideoId], references: [id], onDelete: Cascade)
+
+  @@index([trendVideoId, capturedAt])
 }
 
 // ─── Payments (Brand → Creator) ─────────────────────────────────────────────
