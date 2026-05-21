@@ -153,6 +153,36 @@ function PlatformIcon({ platform, className }: { platform: string; className?: s
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
+/** Terminal target states that count as "complete" on the progress bar. */
+const PROGRESS_DONE_TARGET_STATUSES: ReadonlySet<string> = new Set([
+  "PUBLISHED",
+  "FAILED",
+  "CANCELLED",
+]);
+
+/**
+ * Terminal post-level statuses — the authoritative stop signal for polling.
+ *
+ * Polling stops once the *post* reaches one of these, never on the targets:
+ *  - On the publish path the worker can intentionally finalize the post
+ *    (FAILED / PARTIALLY_PUBLISHED) while deliberately leaving an already
+ *    in-flight target stuck in PUBLISHING for manual retry-target recovery —
+ *    so a "drain until every target is terminal" rule would poll forever.
+ *  - The post status is the single source of truth for whether a post is done.
+ */
+const TERMINAL_POST_STATUSES: ReadonlySet<string> = new Set([
+  "PUBLISHED",
+  "PARTIALLY_PUBLISHED",
+  "FAILED",
+  "CANCELLED",
+  "REJECTED",
+]);
+
+/** Fast cadence while actively publishing — progress should feel live. */
+const PUBLISH_POLL_INTERVAL_MS = 2_500;
+/** Slow cadence while merely waiting to publish (SCHEDULED / PENDING_APPROVAL). */
+const WAITING_POLL_INTERVAL_MS = 15_000;
+
 function fmtNumber(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
@@ -346,6 +376,15 @@ export default function PostDetailPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const deletedRef = useRef(false);
 
+  // Publishing-progress polling state
+  const publishToastShownRef = useRef(false);
+  // Monotonic request counter — guards against out-of-order poll responses
+  // overwriting fresher state with a stale (e.g. still-"PUBLISHING") payload.
+  const fetchSeqRef = useRef(0);
+  // Mirrors whether a post is currently loaded, readable inside fetchPost
+  // without adding `post` to its dependency list (which would churn polling).
+  const hasPostRef = useRef(false);
+
   // Inline edit state
   const [isEditingCaption, setIsEditingCaption] = useState(false);
   const [editCaption, setEditCaption] = useState("");
@@ -354,24 +393,41 @@ export default function PostDetailPage() {
 
   const fetchPost = useCallback(async () => {
     if (!id || deletedRef.current) return;
+    const seq = ++fetchSeqRef.current;
+    // True once a newer request (or a delete) has superseded this one — used to
+    // suppress stale success *and* error side effects (toast, redirect).
+    const isStale = () => seq !== fetchSeqRef.current || deletedRef.current;
     try {
       const res = await fetch(`/api/posts/${id}`);
       if (!res.ok) {
-        // Don't show error if we just deleted this post
-        if (deletedRef.current) return;
         const body = await res.json().catch(() => ({}));
-        console.error("[PostDetail] API error:", res.status, body);
-        toast.error(body.error ?? "Post not found");
-        router.push("/posts/create");
+        // Don't act on a response a newer poll/delete already superseded.
+        if (isStale()) return;
+        // Only the post genuinely no longer existing should bounce the user
+        // away. Transient failures (5xx, 429, auth blips) during a publish
+        // poll must NOT redirect — keep the current view; the next poll retries.
+        if (res.status === 404) {
+          console.error("[PostDetail] post not found:", res.status, body);
+          toast.error(body.error ?? "Post not found");
+          router.push("/posts/create");
+        } else {
+          console.error("[PostDetail] transient API error:", res.status, body);
+        }
         return;
       }
       const data = await res.json();
+      // Ignore a slow response that a newer poll has already superseded.
+      if (isStale()) return;
       setPost(data);
+      hasPostRef.current = true;
     } catch (err) {
+      // Network error — keep current state; a poll loop will retry on its next
+      // tick. Only surface a toast when there's nothing on screen yet.
+      if (isStale()) return;
       console.error("[PostDetail] fetch error:", err);
-      toast.error("Failed to load post");
+      if (!hasPostRef.current) toast.error("Failed to load post");
     } finally {
-      setIsLoading(false);
+      if (seq === fetchSeqRef.current) setIsLoading(false);
     }
   }, [id, router, toast]);
 
@@ -379,27 +435,61 @@ export default function PostDetailPage() {
     fetchPost();
   }, [fetchPost]);
 
-  // Real-time updates via SSE
+  // Which polling cadence (if any) the current post status calls for.
+  // Stop polling once the *post* reaches a terminal status (see
+  // TERMINAL_POST_STATUSES — the post is the authoritative done signal).
+  //   - PUBLISHING  → fast cadence so the progress bar advances live
+  //   - SCHEDULED / PENDING_APPROVAL → slow cadence; just waiting for the
+  //     worker to pick the post up, so a heavy 2.5s poll would be wasteful
+  //   - terminal post status → no polling
+  const pollIntervalMs: number | null =
+    !post || TERMINAL_POST_STATUSES.has(post.status)
+      ? null
+      : post.status === "PUBLISHING"
+        ? PUBLISH_POLL_INTERVAL_MS
+        : post.status === "SCHEDULED" || post.status === "PENDING_APPROVAL"
+          ? WAITING_POLL_INTERVAL_MS
+          : null;
+
+  // Live publish-progress polling.
+  //
+  // While a post is publishing (or waiting to publish), poll the post's
+  // PostTarget statuses + logs so the progress bar advances continuously
+  // without a page refresh. Polling stops as soon as the post reaches a
+  // terminal status.
+  //
+  // Uses a self-scheduling timeout (not setInterval): each poll fully resolves
+  // before the next is scheduled, so a slow GET can never pile up overlapping
+  // requests or starve the sequence guard.
   useEffect(() => {
-    if (!post || !["PUBLISHING", "SCHEDULED", "PENDING_APPROVAL"].includes(post.status)) return;
+    if (pollIntervalMs === null) return;
 
-    const eventSource = new EventSource(`/api/posts/${post.id}/events`);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    eventSource.onmessage = () => {
-      // Re-fetch the full post on any status event
-      fetchPost();
+    const tick = async () => {
+      await fetchPost();
+      if (cancelled) return;
+      timer = setTimeout(tick, pollIntervalMs);
     };
 
-    eventSource.onerror = () => {
-      // SSE connection lost — fall back to a single refetch after 5s
-      eventSource.close();
-      setTimeout(() => {
-        fetchPost();
-      }, 5000);
-    };
+    timer = setTimeout(tick, pollIntervalMs);
 
-    return () => eventSource.close();
-  }, [post?.status, post?.id, fetchPost]);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [pollIntervalMs, fetchPost]);
+
+  // One-time toast when the page first observes a publish in progress.
+  useEffect(() => {
+    if (post?.status === "PUBLISHING" && !publishToastShownRef.current) {
+      publishToastShownRef.current = true;
+      toast.info(
+        "Publishing in progress — feel free to click off and come back later",
+      );
+    }
+  }, [post?.status, toast]);
 
   const canEdit = post?.status === "SCHEDULED" || post?.status === "PENDING_APPROVAL";
   const canReschedule = post?.status === "FAILED" || canEdit;
@@ -991,8 +1081,8 @@ export default function PostDetailPage() {
           </div>
           {(() => {
             const total = post.targets.length;
-            const done = post.targets.filter(
-              (t) => t.status === "PUBLISHED" || t.status === "FAILED"
+            const done = post.targets.filter((t) =>
+              PROGRESS_DONE_TARGET_STATUSES.has(t.status)
             ).length;
             const pct = total > 0 ? Math.round((done / total) * 100) : 0;
             return (
@@ -1004,12 +1094,14 @@ export default function PostDetailPage() {
                 <div className="w-full h-2.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
                   <motion.div
                     className="h-full bg-gradient-to-r from-blue-600 to-cyan-500 rounded-full"
-                    initial={{ width: 0 }}
+                    initial={false}
                     animate={{ width: `${pct}%` }}
-                    transition={{ duration: 0.5 }}
+                    transition={{ duration: 0.6, ease: "easeOut" }}
                   />
                 </div>
-                <p className="text-xs text-themed-dim mt-2">Auto-refreshing every 3 seconds...</p>
+                <p className="text-xs text-themed-dim mt-2">
+                  Updating live — you can leave this page and come back anytime.
+                </p>
               </div>
             );
           })()}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { Badge } from "@/components/ui/Badge";
@@ -143,6 +143,32 @@ interface ExistingPost {
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
+
+/** Terminal target states that count as "complete" on the progress bar. */
+const PROGRESS_DONE_TARGET_STATUSES: ReadonlySet<string> = new Set([
+  "PUBLISHED",
+  "FAILED",
+  "CANCELLED",
+]);
+
+/**
+ * Terminal post-level statuses — the authoritative stop signal for polling.
+ * Keyed off the post, never the targets: the worker can finalize a post while
+ * intentionally leaving a stuck target in PUBLISHING for manual retry, so a
+ * "drain until every target is terminal" rule would poll forever.
+ */
+const TERMINAL_POST_STATUSES: ReadonlySet<string> = new Set([
+  "PUBLISHED",
+  "PARTIALLY_PUBLISHED",
+  "FAILED",
+  "CANCELLED",
+  "REJECTED",
+]);
+
+/** Fast cadence while actively publishing — progress should feel live. */
+const PUBLISH_POLL_INTERVAL_MS = 2_500;
+/** Slow cadence while merely waiting to publish (SCHEDULED / PENDING_APPROVAL). */
+const WAITING_POLL_INTERVAL_MS = 15_000;
 
 function fmtNumber(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -424,6 +450,7 @@ export function PlannerSlideout({
     if (!open) return;
 
     submittedRef.current = false;
+    publishToastShownRef.current = false;
 
     // Reset transient state
     setFile(null);
@@ -431,6 +458,7 @@ export function PlannerSlideout({
     setUploadProgress(0);
     setIsSubmitting(false);
     setExistingPost(null);
+    setPostGone(false);
 
     // Try restoring a saved draft for this slot
     const draft = !existingPostId ? getSavedDraft() : null;
@@ -476,66 +504,123 @@ export function PlannerSlideout({
     // Fetch existing post if editing
     if (existingPostId) {
       setLoadingPost(true);
+      const seq = ++fetchSeqRef.current;
       fetch(`/api/posts/${existingPostId}`)
         .then((res) => {
           if (!res.ok) throw new Error("Failed to load post");
           return res.json();
         })
         .then((data: ExistingPost) => {
+          // Ignore if a newer open/refresh has already superseded this load.
+          if (seq !== fetchSeqRef.current) return;
           setExistingPost(data);
+          prevStatusRef.current = data.status;
         })
         .catch((err) => {
           console.error(err);
           toast.error("Failed to load post details.");
         })
-        .finally(() => setLoadingPost(false));
+        .finally(() => {
+          if (seq === fetchSeqRef.current) setLoadingPost(false);
+        });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, existingPostId, prefillDate, initialCampaignId]);
 
-  // ─── Real-time updates via SSE ─────────────────────────────────────────────
+  // ─── Live publish-progress polling ─────────────────────────────────────────
+  //
+  // While a post is publishing (or waiting to publish), poll its PostTarget
+  // statuses + logs so the progress bar advances continuously without a
+  // refresh. Polling stops once the *post* reaches a terminal status.
 
   const prevStatusRef = useRef(existingPost?.status);
-  useEffect(() => {
-    if (!existingPost || !["PUBLISHING", "PENDING_APPROVAL", "SCHEDULED"].includes(existingPost.status)) return;
+  const publishToastShownRef = useRef(false);
+  // Monotonic counter — discards out-of-order responses so a slow "PUBLISHING"
+  // payload can't clobber a fresher one. Claimed by EVERY refresh (polls AND
+  // mutation refreshes) *before* its GET, so the two can't race into stale
+  // state regardless of which response lands first.
+  const fetchSeqRef = useRef(0);
+  // Set once a refresh sees a 404 — the post no longer exists, so polling stops.
+  const [postGone, setPostGone] = useState(false);
 
-    const eventSource = new EventSource(`/api/posts/${existingPost.id}/events`);
-
-    eventSource.onmessage = (event) => {
+  // Centralised refresh used by both the poll loop and mutation handlers.
+  // Claims the sequence number BEFORE issuing the GET, then applies the
+  // response only if no newer refresh has been started since.
+  const refreshExistingPost = useCallback(
+    async (postId: string): Promise<void> => {
+      const seq = ++fetchSeqRef.current;
       try {
-        JSON.parse(event.data); // validate the payload
-        // Re-fetch the full post to get all details
-        fetch(`/api/posts/${existingPost.id}`)
-          .then((res) => (res.ok ? res.json() : null))
-          .then((post) => {
-            if (post) {
-              setExistingPost(post);
-              if (prevStatusRef.current && post.status !== prevStatusRef.current) {
-                window.dispatchEvent(new CustomEvent("ripple:planner-refresh"));
-              }
-              prevStatusRef.current = post.status;
-            }
-          });
+        const res = await fetch(`/api/posts/${postId}`);
+        if (res.status === 404) {
+          // Post was deleted elsewhere — stop polling, leave current view.
+          if (seq === fetchSeqRef.current) setPostGone(true);
+          return;
+        }
+        if (!res.ok) return; // transient 5xx/429 — next poll tick retries
+        const post = (await res.json()) as ExistingPost;
+        // Drop if a newer refresh has already superseded this one.
+        if (seq !== fetchSeqRef.current) return;
+        setExistingPost(post);
+        if (prevStatusRef.current && post.status !== prevStatusRef.current) {
+          window.dispatchEvent(new CustomEvent("ripple:planner-refresh"));
+        }
+        prevStatusRef.current = post.status;
       } catch {
-        // Ignore malformed messages
+        // Transient network error — next poll tick retries.
       }
+    },
+    [],
+  );
+
+  // Which polling cadence (if any) the current post status calls for. Stop
+  // polling once the *post* reaches a terminal status (see TERMINAL_POST_STATUSES
+  // — the post is the authoritative done signal).
+  //   - PUBLISHING → fast cadence so the progress bar advances live
+  //   - SCHEDULED / PENDING_APPROVAL → slow cadence; just waiting for pickup
+  //   - terminal post status / post gone (404) → no polling
+  const pollIntervalMs: number | null =
+    !existingPost || postGone || TERMINAL_POST_STATUSES.has(existingPost.status)
+      ? null
+      : existingPost.status === "PUBLISHING"
+        ? PUBLISH_POLL_INTERVAL_MS
+        : existingPost.status === "SCHEDULED" ||
+            existingPost.status === "PENDING_APPROVAL"
+          ? WAITING_POLL_INTERVAL_MS
+          : null;
+
+  const pollPostId = existingPost?.id;
+
+  // Self-scheduling poll loop: each poll fully resolves before the next is
+  // scheduled, so a slow GET can never pile up overlapping requests.
+  useEffect(() => {
+    if (!pollPostId || pollIntervalMs === null) return;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const tick = async () => {
+      await refreshExistingPost(pollPostId);
+      if (cancelled) return;
+      timer = setTimeout(tick, pollIntervalMs);
     };
 
-    eventSource.onerror = () => {
-      // SSE connection lost — fall back to a single refetch after 5s
-      eventSource.close();
-      setTimeout(() => {
-        fetch(`/api/posts/${existingPost.id}`)
-          .then((res) => (res.ok ? res.json() : null))
-          .then((post) => {
-            if (post) setExistingPost(post);
-          })
-          .catch(() => {});
-      }, 5000);
-    };
+    timer = setTimeout(tick, pollIntervalMs);
 
-    return () => eventSource.close();
-  }, [existingPost?.id, existingPost?.status]);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [pollPostId, pollIntervalMs, refreshExistingPost]);
+
+  // One-time toast when the slideout first observes a publish in progress.
+  useEffect(() => {
+    if (existingPost?.status === "PUBLISHING" && !publishToastShownRef.current) {
+      publishToastShownRef.current = true;
+      toast.info(
+        "Publishing in progress — feel free to click off and come back later",
+      );
+    }
+  }, [existingPost?.status, toast]);
 
   // ─── Save caption/hashtags handler ────────────────────────────────────────
 
@@ -557,8 +642,7 @@ export function PlannerSlideout({
       }
       toast.success("Caption updated!");
       setIsEditingCaption(false);
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      await refreshExistingPost(existingPost.id);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update");
@@ -586,8 +670,7 @@ export function PlannerSlideout({
       }
       toast.success("Accounts updated!");
       setIsEditingAccounts(false);
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      await refreshExistingPost(existingPost.id);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update accounts");
@@ -613,10 +696,7 @@ export function PlannerSlideout({
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error ?? "Failed to update stage");
       }
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) =>
-        r.json(),
-      );
-      setExistingPost(updated);
+      await refreshExistingPost(existingPost.id);
       (onPostUpdated ?? onPostCreated)();
       toast.success(`Stage set to ${next}`);
     } catch (err) {
@@ -659,8 +739,7 @@ export function PlannerSlideout({
       toast.success("Post rescheduled!");
       setShowReschedule(false);
       // Re-fetch post data
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      await refreshExistingPost(existingPost.id);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to reschedule");
@@ -685,14 +764,12 @@ export function PlannerSlideout({
         throw new Error(err.error ?? "Retry failed");
       }
       toast.success("Published successfully!");
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      await refreshExistingPost(existingPost.id);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Retry failed");
       // Re-fetch to get updated logs
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      await refreshExistingPost(existingPost.id);
     } finally {
       setRetryingTargetId(null);
     }
@@ -734,8 +811,7 @@ export function PlannerSlideout({
 
       toast.success("Video replaced!");
       setShowReplace(false);
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      await refreshExistingPost(existingPost.id);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to replace video");
     } finally {
@@ -766,8 +842,7 @@ export function PlannerSlideout({
       toast.success("Video replaced from Drive!");
       setShowReplace(false);
       setReplaceDriveUrl("");
-      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
-      setExistingPost(updated);
+      await refreshExistingPost(existingPost.id);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to replace video");
     } finally {
@@ -1205,14 +1280,18 @@ export function PlannerSlideout({
             </div>
             {(() => {
               const total = existingPost.targets.length;
-              const done = existingPost.targets.filter((t) => t.status === "PUBLISHED" || t.status === "FAILED").length;
+              const done = existingPost.targets.filter((t) =>
+                PROGRESS_DONE_TARGET_STATUSES.has(t.status),
+              ).length;
               const pct = total > 0 ? Math.round((done / total) * 100) : 0;
               return (
                 <div>
                   <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
-                    <div className="h-full bg-amber-400 transition-all duration-500" style={{ width: `${pct}%` }} />
+                    <div className="h-full bg-amber-400 transition-all duration-500 ease-out" style={{ width: `${pct}%` }} />
                   </div>
-                  <p className="text-[10px] text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
+                  <p className="text-[10px] text-themed-dim mt-1">
+                    {done}/{total} targets · {pct}% · updating live
+                  </p>
                 </div>
               );
             })()}
