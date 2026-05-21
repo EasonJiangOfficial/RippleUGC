@@ -147,9 +147,17 @@ vite.config.ts.timestamp-*
 CLAUDE.local.md
 .claude/settings.local.json
 # Exception: the portfolio-maker skill is a shipped project deliverable —
-# the portfolio generation worker invokes /ugc-portfolio-maker.
+# the portfolio generation worker invokes /ugc-portfolio-maker, which in
+# turn invokes /ui-ux-pro-max, /design-taste-frontend, /critique and
+# /bolder. All five are vendored so the Railway worker has them.
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/ugc-portfolio-maker/
+!.claude/skills/ui-ux-pro-max/
+!.claude/skills/design-taste-frontend/
+!.claude/skills/critique/
+!.claude/skills/bolder/
+# Python bytecode cache inside the vendored ui-ux-pro-max skill.
+.claude/skills/ui-ux-pro-max/scripts/__pycache__/
 
 RippleUGC/
