@@ -1,0 +1,59 @@
+---
+/**
+ * Testimonials — short quotes from brand contacts the creator has worked with.
+ *
+ * Renders each testimonial as a quote card with the speaker's name and role.
+ * Self-hides when there are no testimonials.
+ *
+ * SKILL CONTRACT (fixed props):
+ *   items   — brief.form.testimonials ({ quote, name, title? }[])
+ *   heading — section title
+ */
+import Reveal from "./Reveal.tsx";
+import type { Testimonial } from "../lib/types";
+
+interface Props {
+  items: Testimonial[];
+  heading?: string;
+}
+
+const { items, heading = "What brands say" } = Astro.props;
+---
+
+{
+  items.length > 0 && (
+    <section class="section bg-surface" aria-label="Brand testimonials">
+      <div class="container-page">
+        <Reveal client:visible direction="up">
+          <h2 class="mb-10 font-display text-3xl font-bold tracking-tight text-text sm:text-4xl">
+            {heading}
+          </h2>
+        </Reveal>
+
+        <div class="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+          {items.map((item, i) => (
+            <Reveal client:visible direction="up" delay={(i % 3) * 0.06}>
+              <figure class="flex h-full flex-col rounded-card border border-border bg-bg p-6 shadow-card">
+                <span
+                  class="font-display text-4xl leading-none text-accent"
+                  aria-hidden="true"
+                >
+                  &ldquo;
+                </span>
+                <blockquote class="mt-2 flex-1 text-lg leading-relaxed text-text">
+                  {item.quote}
+                </blockquote>
+                <figcaption class="mt-5 border-t border-border pt-4">
+                  <p class="font-semibold text-text">{item.name}</p>
+                  {item.title && (
+                    <p class="mt-0.5 text-sm text-muted">{item.title}</p>
+                  )}
+                </figcaption>
+              </figure>
+            </Reveal>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}

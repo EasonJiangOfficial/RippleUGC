@@ -61,9 +61,10 @@ utility classes, never by editing component internals.
 | `Hero.astro` | Above-the-fold intro + CTA | `displayName`, `tagline`, `location`, `PROFILE_PIC`, `HERO_BG` |
 | `NicheTags.astro` | Pill cloud of niches | `form.niches` |
 | `MetricsBand.astro` | Animated stat counters | `form.metrics` |
-| `VideoGrid.astro` | TikTok/IG/YouTube embeds | `form.exampleVideoUrls` |
+| `VideoGrid.astro` | Featured work embeds w/ brand + view count | `form.featuredVideos` |
 | `ViralShowcase.astro` | Screenshot gallery | `VIRAL_SCREENSHOT` assets |
 | `BrandsMarquee.astro` | Infinite logo strip | `form.brands` + `BRAND_LOGO` assets |
+| `Testimonials.astro` | Brand quote cards | `form.testimonials` |
 | `About.astro` | Bio + lifestyle collage | `form.bio`, `LIFESTYLE` assets |
 | `ContactCTA.astro` | Closing call-to-action | `contactEmail`, `calendarUrl`, `handles` |
 | `TrialCountdownBanner.astro` | Sticky trial countdown bar | `brief.trial` |
