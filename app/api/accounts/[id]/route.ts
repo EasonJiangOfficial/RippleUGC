@@ -7,6 +7,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { removeCreatorFromBrandInspiration } from "@/lib/brand-inspiration";
+import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
 
 const patchSchema = z.object({
   campaignId: z.string().optional(),
@@ -99,6 +100,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       campaign: { select: { id: true, name: true, color: true } },
     },
   });
+
+  // If the account was just attached to a campaign and that campaign now
+  // spans both IG + TikTok, kick off cross-platform matching.
+  if (campaignId) {
+    await triggerMatchIfCampaignCrossPlatform(userId!, campaignId);
+  }
 
   return NextResponse.json(updated);
 }

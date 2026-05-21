@@ -1542,7 +1542,7 @@ export default function CampaignDetailPage() {
               })}
             </div>
           )}
-          <p className="text-xs text-themed-dim mt-3">{posts.filter((p) => p.targets.some((t) => t.connectedAccount.platform.toLowerCase() === "instagram")).length} posts via Instagram</p>
+          <p className="text-xs text-themed-dim mt-3">{campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "INSTAGRAM").length} posts via Instagram</p>
         </GlassCard>
 
         {/* TikTok */}
@@ -1626,7 +1626,7 @@ export default function CampaignDetailPage() {
               })}
             </div>
           )}
-          <p className="text-xs text-themed-dim mt-3">{posts.filter((p) => p.targets.some((t) => t.connectedAccount.platform.toLowerCase() === "tiktok")).length} posts via TikTok</p>
+          <p className="text-xs text-themed-dim mt-3">{campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "TIKTOK").length} posts via TikTok</p>
         </GlassCard>
       </div>
 
@@ -1901,6 +1901,7 @@ export default function CampaignDetailPage() {
 
       <ManualMatchPanel
         open={matchPanelOpen}
+        campaignId={id}
         onClose={() => setMatchPanelOpen(false)}
         onMatched={() => {
           setMatchPanelOpen(false);

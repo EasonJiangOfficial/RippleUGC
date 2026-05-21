@@ -17,9 +17,17 @@ export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl;
   const page = Math.max(1, Number(searchParams.get("page") ?? "1"));
   const limit = Math.min(50, Math.max(1, Number(searchParams.get("limit") ?? "20")));
+  // Scope to a campaign when provided — the matching panel passes the
+  // campaign id so a campaign only shows posts from ITS own accounts,
+  // not every account the user owns (e.g. an unattached account whose
+  // campaignId is null must never leak into another campaign's panel).
+  const campaignId = searchParams.get("campaignId");
 
   const where = {
-    connectedAccount: { userId: userId! },
+    connectedAccount: {
+      userId: userId!,
+      ...(campaignId ? { campaignId } : {}),
+    },
     mediaType: { in: VIDEO_TYPES },
     unifiedVideoLink: null,
   };

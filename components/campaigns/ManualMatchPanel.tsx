@@ -44,6 +44,8 @@ interface MatchPair {
 
 interface ManualMatchPanelProps {
   open: boolean;
+  /** Scopes the matched / unmatched lists to this campaign's accounts. */
+  campaignId: string;
   onClose: () => void;
   onMatched: () => void;
 }
@@ -77,7 +79,7 @@ function truncate(text: string, maxLen: number): string {
 
 type Tab = "matched" | "unmatched";
 
-export function ManualMatchPanel({ open, onClose, onMatched }: ManualMatchPanelProps) {
+export function ManualMatchPanel({ open, campaignId, onClose, onMatched }: ManualMatchPanelProps) {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("matched");
   const [loading, setLoading] = useState(false);
@@ -96,9 +98,12 @@ export function ManualMatchPanel({ open, onClose, onMatched }: ManualMatchPanelP
   const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
+      // Scope both lists to this campaign so an unattached account's
+      // posts (campaignId=null) never leak into a campaign's panel.
+      const cq = `campaignId=${encodeURIComponent(campaignId)}`;
       const [matchedRes, unmatchedRes] = await Promise.all([
-        fetch("/api/unified-videos?limit=50"),
-        fetch("/api/unified-videos/unmatched?limit=100"),
+        fetch(`/api/unified-videos?${cq}&limit=50`),
+        fetch(`/api/unified-videos/unmatched?${cq}&limit=100`),
       ]);
       if (matchedRes.ok) {
         const data = await matchedRes.json();
@@ -113,7 +118,7 @@ export function ManualMatchPanel({ open, onClose, onMatched }: ManualMatchPanelP
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [toast, campaignId]);
 
   useEffect(() => {
     if (open) {

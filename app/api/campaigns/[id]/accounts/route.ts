@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";
 
 const schema = z.object({
   accountId: z.string().min(1),
@@ -69,6 +70,10 @@ export async function POST(req: NextRequest, { params }: Params) {
     data: { campaignId },
     select: { id: true, platform: true, username: true, campaignId: true },
   });
+
+  // If this campaign now has both an IG and a TikTok account, kick off
+  // cross-platform matching so the same video on both platforms groups.
+  await triggerMatchIfCampaignCrossPlatform(userId!, campaignId);
 
   return NextResponse.json(updated);
 }
