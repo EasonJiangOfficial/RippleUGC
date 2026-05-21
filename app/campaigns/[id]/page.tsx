@@ -454,14 +454,16 @@ export default function CampaignDetailPage() {
   // message + storage + focus signals can all fire for one connect).
   const pollingActiveRef = useRef(false);
 
-  // Connect-flow UI state: which platform is mid-connect (spinner) and
-  // which is mid-post-sync (loading bar on the post counter).
+  // Connect-flow UI state: which platform is mid-connect (spinner),
+  // mid-post-sync (loading bar on the post counter), or whether the
+  // cross-platform matching pass is running after the feed scrape.
   const [connectingPlatform, setConnectingPlatform] = useState<
     "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | null
   >(null);
   const [syncingPlatform, setSyncingPlatform] = useState<
     "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | null
   >(null);
+  const [matchingActive, setMatchingActive] = useState(false);
 
   // Begin a Connect button's OAuth popup, recording the platform so the
   // focus-fallback knows what was being connected.
@@ -472,8 +474,10 @@ export default function CampaignDetailPage() {
   };
 
   // Poll after a connect completes: reconcile the PFM account, then keep
-  // refetching campaign data while its feed scrapes — so the account and
-  // its posts appear WITHOUT a manual page refresh.
+  // refetching campaign data while its feed scrapes and cross-platform
+  // matching runs — so the account, its posts, and the matched videos
+  // all appear WITHOUT a manual page refresh. The flow surfaces four
+  // live states: connecting → connected → syncing → matching → done.
   const runConnectPolling = async (platformRaw: string) => {
     const P = platformRaw.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
     if (P !== "INSTAGRAM" && P !== "TIKTOK" && P !== "YOUTUBE") return;
@@ -496,16 +500,66 @@ export default function CampaignDetailPage() {
       }
       setConnectingPlatform(null);
       if (!found) return;
-      // Phase 2 — sync: posts scrape in the background; refetch so the
-      // count climbs live instead of needing a refresh.
+
+      // Phase 2 — sync: posts scrape in the background. Poll until the
+      // synced-video count stops climbing (data-driven, not a fixed
+      // timer) so the loader clears as soon as the feed is in.
       setSyncingPlatform(P);
-      for (let i = 0; i < 14; i++) {
+      let stableCount = 0;
+      let prevVideoCount = -1;
+      for (let i = 0; i < 20 && stableCount < 2; i++) {
         await new Promise((r) => setTimeout(r, 3000));
         await fetchCampaign();
+        const res = await fetch(`/api/campaigns/${id}/videos`, {
+          cache: "no-store",
+        }).catch(() => null);
+        const count =
+          res && res.ok
+            ? ((await res.json().catch(() => null))?.videos?.length ?? 0)
+            : 0;
+        // Two consecutive equal, non-zero counts → the scrape has settled.
+        if (count > 0 && count === prevVideoCount) stableCount++;
+        else stableCount = 0;
+        prevVideoCount = count;
+      }
+      setSyncingPlatform(null);
+
+      // Phase 3 — matching: cross-platform grouping runs server-side
+      // after the scrape. Poll the videos endpoint until a unified
+      // (multi-post) group appears, or give up after ~45s. A single
+      // connected platform can never match — skip straight to done.
+      // Read platforms from a fresh fetch, not the (possibly stale)
+      // `campaign` closure captured when this function was defined.
+      const fresh = await fetchCampaign();
+      const accountPlatforms = new Set(
+        (fresh?.connectedAccounts ?? []).map((a) =>
+          a.platform.toUpperCase(),
+        ),
+      );
+      if (accountPlatforms.size >= 2) {
+        setMatchingActive(true);
+        for (let i = 0; i < 15; i++) {
+          await new Promise((r) => setTimeout(r, 3000));
+          const res = await fetch(`/api/campaigns/${id}/videos`, {
+            cache: "no-store",
+          }).catch(() => null);
+          if (res && res.ok) {
+            const vids = (await res.json().catch(() => null))?.videos as
+              | CampaignVideo[]
+              | undefined;
+            // A matched video has 2+ posts grouped under one card.
+            if (vids?.some((v) => (v.posts?.length ?? 0) >= 2)) {
+              await fetchCampaign();
+              break;
+            }
+          }
+        }
+        setMatchingActive(false);
       }
     } finally {
       setConnectingPlatform(null);
       setSyncingPlatform(null);
+      setMatchingActive(false);
       pollingActiveRef.current = false;
     }
   };
@@ -1561,6 +1615,16 @@ export default function CampaignDetailPage() {
           >
             Link All Sessions
           </button>
+        </div>
+      )}
+      {/* Cross-platform matching banner — shown live while the matcher
+          groups the freshly-synced posts after a connect. */}
+      {matchingActive && (
+        <div className="flex items-center gap-2.5 rounded-xl surface-secondary border border-themed px-3.5 py-2.5">
+          <Loader2 className="w-4 h-4 text-blue-500 animate-spin shrink-0" />
+          <span className="text-sm text-themed-muted">
+            Matching videos across platforms…
+          </span>
         </div>
       )}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" data-tutorial="campaign-accounts">

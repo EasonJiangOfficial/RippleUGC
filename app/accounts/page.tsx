@@ -313,12 +313,21 @@ export default function AccountsPage() {
       }
       setConnectingPlatform(null);
       if (!newId) return;
-      // Phase 2 — sync: posts scrape in the background; refetch so the
-      // count climbs live.
+      // Phase 2 — sync: posts scrape in the background. Poll until the
+      // account's post count stops climbing (data-driven, not a fixed
+      // timer) so the loading bar clears as soon as the feed is in.
       setSyncingAccountIds((prev) => new Set(prev).add(newId!));
-      for (let i = 0; i < 14; i++) {
+      let stableCount = 0;
+      let prevMediaCount = -1;
+      for (let i = 0; i < 20 && stableCount < 2; i++) {
         await new Promise((r) => setTimeout(r, 3000));
-        await fetchAccounts();
+        const data = await fetchAccounts();
+        const count =
+          data.find((a) => a.id === newId)?.mediaCount ?? 0;
+        // Two consecutive equal, non-zero counts → the scrape settled.
+        if (count > 0 && count === prevMediaCount) stableCount++;
+        else stableCount = 0;
+        prevMediaCount = count;
       }
     } finally {
       setConnectingPlatform(null);
