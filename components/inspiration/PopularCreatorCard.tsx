@@ -1,8 +1,9 @@
 "use client";
 
-import { Instagram, Users, Eye, Play } from "lucide-react";
+import { Instagram, Users, Eye, Play, ArrowUpRight } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { formatCompact } from "./format";
 
 export interface PopularCreatorCardData {
   id: string;
@@ -21,12 +22,6 @@ export interface PopularCreatorCardData {
   }>;
 }
 
-function formatCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
-
 function profileUrl(
   platform: PopularCreatorCardData["platform"],
   username: string,
@@ -43,23 +38,25 @@ export function PopularCreatorCard({
   creator: PopularCreatorCardData;
 }) {
   return (
-    <GlassCard className="!p-4 flex flex-col gap-3">
+    <GlassCard className="flex flex-col gap-3.5 !p-4 transition-colors hover:bg-themed-hover">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-full overflow-hidden surface-secondary flex-shrink-0">
+        <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full surface-secondary ring-1 ring-[var(--glass-border)]">
           {creator.profilePicUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={creator.profilePicUrl}
-              alt={creator.username}
-              className="w-full h-full object-cover"
+              alt={`${creator.displayName || creator.username} profile photo`}
+              loading="lazy"
+              decoding="async"
+              className="h-full w-full object-cover"
             />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-themed/30">
+            <div className="flex h-full w-full items-center justify-center text-themed-dim">
               {creator.platform === "TIKTOK" ? (
-                <TikTokIcon className="w-5 h-5" />
+                <TikTokIcon className="h-5 w-5" />
               ) : (
-                <Instagram className="w-5 h-5" />
+                <Instagram className="h-5 w-5" />
               )}
             </div>
           )}
@@ -69,30 +66,38 @@ export function PopularCreatorCard({
             href={profileUrl(creator.platform, creator.username)}
             target="_blank"
             rel="noopener noreferrer"
-            className="block text-sm font-semibold text-themed truncate hover:text-blue-400 transition-colors"
+            className="group inline-flex max-w-full items-center gap-1 truncate rounded text-sm font-semibold text-themed transition-colors hover:text-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:hover:text-blue-400"
           >
-            {creator.displayName || `@${creator.username}`}
+            <span className="truncate">
+              {creator.displayName || `@${creator.username}`}
+            </span>
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-themed-dim opacity-0 transition-opacity group-hover:opacity-100" />
           </a>
-          <p className="text-xs text-themed/50 truncate">@{creator.username}</p>
+          <p className="truncate text-xs text-themed-dim">
+            @{creator.username}
+          </p>
         </div>
         {creator.platform === "TIKTOK" ? (
-          <TikTokIcon className="w-4 h-4 text-themed/60 flex-shrink-0" />
+          <TikTokIcon className="h-4 w-4 shrink-0 text-themed-muted" />
         ) : (
-          <Instagram className="w-4 h-4 text-blue-400 flex-shrink-0" />
+          <Instagram className="h-4 w-4 shrink-0 text-instagram" />
         )}
       </div>
 
       {/* Stats */}
-      <div className="flex items-center gap-4 text-xs text-themed/60">
+      <div className="flex items-center gap-4 text-xs text-themed-muted">
         {creator.followerCount !== null && (
-          <span className="flex items-center gap-1">
-            <Users className="w-3.5 h-3.5" />
-            {formatCount(creator.followerCount)}
+          <span className="flex items-center gap-1.5">
+            <Users className="h-3.5 w-3.5 text-themed-dim" />
+            <span className="tabular-nums">
+              {formatCompact(creator.followerCount)}
+            </span>{" "}
+            followers
           </span>
         )}
-        <span className="flex items-center gap-1">
-          <Play className="w-3.5 h-3.5" />
-          {creator.videoCount} videos
+        <span className="flex items-center gap-1.5">
+          <Play className="h-3.5 w-3.5 text-themed-dim" />
+          <span className="tabular-nums">{creator.videoCount}</span> videos
         </span>
       </div>
 
@@ -105,24 +110,27 @@ export function PopularCreatorCard({
               href={v.postUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="relative aspect-[9/16] rounded-lg overflow-hidden surface-secondary group block"
+              className="group relative block aspect-[9/16] overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+              aria-label={`Open video with ${formatCompact(v.viewCount)} views`}
             >
               {v.thumbnailUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={v.thumbnailUrl}
                   alt=""
-                  className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-themed/20">
-                  <Play className="w-5 h-5" />
+                <div className="flex h-full w-full items-center justify-center text-themed-dim">
+                  <Play className="h-5 w-5" />
                 </div>
               )}
-              <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 py-1">
-                <span className="flex items-center gap-0.5 text-[10px] text-white font-medium">
-                  <Eye className="w-3 h-3" />
-                  {formatCount(v.viewCount)}
+              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 py-1">
+                <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
+                  <Eye className="h-3 w-3" />
+                  {formatCompact(v.viewCount)}
                 </span>
               </div>
             </a>

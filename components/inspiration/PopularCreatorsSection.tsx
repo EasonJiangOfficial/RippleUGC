@@ -1,22 +1,31 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Star, Loader2 } from "lucide-react";
-import { NicheFilterChips, type NicheOption } from "./NicheFilterChips";
+import { Star } from "lucide-react";
+import { SectionHeader } from "./SectionHeader";
+import { EmptyState } from "./EmptyState";
+import { SkeletonGrid } from "./SkeletonGrid";
+import { ErrorRetry } from "./ErrorRetry";
 import {
   PopularCreatorCard,
   type PopularCreatorCardData,
 } from "./PopularCreatorCard";
 
 interface PopularCreatorsSectionProps {
-  niches: NicheOption[];
+  /** Currently-selected niche id, or null for "All" — owned by the page. */
+  selectedNiche: string | null;
+  /** Human-readable name of the selected niche, for empty-state copy. */
+  selectedNicheName: string | null;
 }
 
 /**
- * "Popular Creators" section — admin-curated creators filterable by niche.
+ * "Popular Creators" section — admin-curated creators worth studying. Niche
+ * filtering is driven by the shared niche bar on the page.
  */
-export function PopularCreatorsSection({ niches }: PopularCreatorsSectionProps) {
-  const [selectedNiche, setSelectedNiche] = useState<string | null>(null);
+export function PopularCreatorsSection({
+  selectedNiche,
+  selectedNicheName,
+}: PopularCreatorsSectionProps) {
   const [creators, setCreators] = useState<PopularCreatorCardData[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -42,37 +51,49 @@ export function PopularCreatorsSection({ niches }: PopularCreatorsSectionProps) 
   }, [fetchCreators, selectedNiche]);
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center gap-2">
-        <Star className="w-5 h-5 text-amber-400" />
-        <h2 className="text-xl font-semibold text-themed">Popular Creators</h2>
-      </div>
-      <p className="text-sm text-themed/60">
-        Hand-picked creators worth studying — browse by niche to find the ones
-        in your space.
-      </p>
-
-      {niches.length > 0 && (
-        <NicheFilterChips
-          niches={niches}
-          selectedId={selectedNiche}
-          onSelect={setSelectedNiche}
-        />
-      )}
+    <section className="space-y-5" aria-labelledby="popular-creators-heading">
+      <SectionHeader
+        eyebrow="Curated picks"
+        icon={Star}
+        accent="amber"
+        title={
+          <>
+            Popular <em>creators</em>
+          </>
+        }
+        description="Hand-picked accounts worth studying — their best videos, grouped by niche."
+        meta={
+          !loading && !error && creators.length > 0 ? (
+            <span className="hidden rounded-full surface-secondary px-3 py-1 text-xs font-medium text-themed-muted sm:inline">
+              {creators.length} creators
+            </span>
+          ) : undefined
+        }
+      />
 
       {loading ? (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
-        </div>
+        <SkeletonGrid
+          count={3}
+          shape="card"
+          gridClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
+        />
       ) : error ? (
-        <p className="text-sm text-red-400 py-6">{error}</p>
+        <ErrorRetry
+          message={error}
+          onRetry={() => fetchCreators(selectedNiche)}
+        />
       ) : creators.length === 0 ? (
-        <div className="text-center py-12 text-themed/40 text-sm">
-          <Star className="w-8 h-8 mx-auto mb-2 opacity-30" />
-          <p>No popular creators in this niche yet — check back soon.</p>
-        </div>
+        <EmptyState
+          icon={Star}
+          title={
+            selectedNicheName
+              ? `No creators picked for ${selectedNicheName} yet`
+              : "No creators picked yet"
+          }
+          description="Our team curates standout creators niche by niche. This list grows as new picks are added — check back soon."
+        />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {creators.map((creator) => (
             <PopularCreatorCard key={creator.id} creator={creator} />
           ))}

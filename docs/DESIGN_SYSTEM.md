@@ -244,6 +244,46 @@ Always include:
 2. Brief copy explaining what will appear
 3. A CTA button guiding to the next action
 
+The Inspiration page uses a reusable `EmptyState` component
+(`components/inspiration/EmptyState.tsx`) that codifies this: a dashed-border
+`surface-secondary` panel, a framed icon (set `pulsing` for an ambient
+"still gathering data" pulse), a title, calm muted copy, and an optional link
+CTA. Copy should read as a deliberate "not yet", never as a broken section.
+
+## Section Header Pattern (multi-section pages)
+For pages that stack several sections, give each a distinct identity instead of
+repeating one generic `icon + title` header. The Inspiration page uses
+`components/inspiration/SectionHeader.tsx`:
+- **Eyebrow** — `text-[11px] font-semibold uppercase tracking-[0.14em]`, accent-colored, prefixed with a small accent dot
+- **Icon chip** — `h-10 w-10 rounded-xl` with a 10%-opacity accent background
+- **Title** — `text-xl font-semibold`, one word wrapped in `<em>` rendered as `font-display italic` for emphasis
+- **Description** — single `text-sm text-themed-muted` line, `max-w-xl`
+- **Meta** (optional) — right-aligned counts / controls
+
+Accent identities: `orange` (live/trending), `blue` (primary/tracked),
+`amber` (curated), `violet` (playbook/formats). Drives eyebrow text, dot, and
+icon tint.
+
+## Loading Skeletons
+Prefer layout-matched skeletons over bare spinners for grid content.
+`components/inspiration/SkeletonGrid.tsx` renders placeholder tiles in the same
+grid footprint as the real content (no layout shift). The `.skeleton-shimmer`
+utility (`globals.css`) adds a sweeping highlight; it is disabled under
+`prefers-reduced-motion`.
+
+## Recoverable Errors
+Section-level fetch errors should be recoverable inline, not require a page
+reload. `components/inspiration/ErrorRetry.tsx` shows the message in a
+`--color-danger`-tinted block with a "Try again" button that re-invokes the
+fetch.
+
+## Focus States
+Every interactive element must show a visible keyboard focus ring:
+`focus-visible:ring-2 focus-visible:ring-blue-600/60` (add
+`focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]` for
+elements on the page background). Inputs wrapped in a styled container use
+`focus-within:ring-2 focus-within:ring-blue-600/50` on the wrapper.
+
 ## Landing Page Hero
 The hero section uses interactive effects:
 - **HeroDotGrid** — CSS dot pattern that shifts with mouse via spring physics

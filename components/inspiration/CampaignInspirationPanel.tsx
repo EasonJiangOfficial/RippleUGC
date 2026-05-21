@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
-import { Folders, Loader2 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
+import { Target, ChevronDown, AlertCircle } from "lucide-react";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
+import { SectionHeader } from "./SectionHeader";
+import { EmptyState } from "./EmptyState";
 
 interface CampaignOption {
   id: string;
@@ -12,8 +12,8 @@ interface CampaignOption {
 }
 
 /**
- * "Your Inspiration Creators" section — pick a campaign, then manage that
- * campaign's inspiration sources via the existing <InspirationSection>.
+ * "Tracked competitors" section — pick a campaign, then manage that campaign's
+ * inspiration sources via the existing <InspirationSection>.
  */
 export function CampaignInspirationPanel() {
   const [campaigns, setCampaigns] = useState<CampaignOption[]>([]);
@@ -46,64 +46,62 @@ export function CampaignInspirationPanel() {
   }, []);
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center gap-2">
-        <Folders className="w-5 h-5 text-blue-400" />
-        <h2 className="text-xl font-semibold text-themed">
-          Your Inspiration Creators
-        </h2>
-      </div>
-      <p className="text-sm text-themed/60">
-        Track competitors per campaign — their recent videos appear here for
-        inspiration when you write scripts.
-      </p>
+    <section className="space-y-5" aria-labelledby="tracked-competitors-heading">
+      <SectionHeader
+        eyebrow="Your watchlist"
+        icon={Target}
+        accent="blue"
+        title={
+          <>
+            Tracked <em>competitors</em>
+          </>
+        }
+        description="Follow specific accounts per campaign — their latest videos surface here while you write scripts."
+        meta={
+          !loading && !error && campaigns.length > 0 && selectedId ? (
+            <div className="relative">
+              <label htmlFor="campaign-picker" className="sr-only">
+                Choose campaign
+              </label>
+              <select
+                id="campaign-picker"
+                value={selectedId}
+                onChange={(e) => setSelectedId(e.target.value)}
+                className="appearance-none rounded-xl border border-themed surface-secondary py-2 pl-3 pr-9 text-sm font-medium text-themed transition-colors hover:bg-themed-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+              >
+                {campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-dim"
+                aria-hidden
+              />
+            </div>
+          ) : undefined
+        }
+      />
 
       {loading ? (
-        <div className="flex items-center justify-center py-10">
-          <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
-        </div>
+        <div className="h-40 animate-pulse rounded-[14px] surface-secondary" />
       ) : error ? (
-        <p className="text-sm text-red-400 py-4">{error}</p>
+        <div className="flex items-center gap-2 rounded-[14px] border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-4 py-3 text-sm text-[var(--color-danger)]">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          {error}
+        </div>
       ) : campaigns.length === 0 ? (
-        <GlassCard className="text-center py-10">
-          <Folders className="w-8 h-8 mx-auto mb-2 text-themed/30" />
-          <p className="text-sm text-themed/60">
-            Create a campaign first to start tracking inspiration creators.
-          </p>
-          <Link
-            href="/campaigns"
-            className="inline-block mt-3 text-sm font-medium text-blue-400 hover:text-blue-300"
-          >
-            Go to Campaigns →
-          </Link>
-        </GlassCard>
+        <EmptyState
+          icon={Target}
+          title="No campaigns to track yet"
+          description="Create a campaign first, then add competitor accounts to watch their videos for inspiration."
+          action={{ label: "Go to Campaigns", href: "/campaigns" }}
+        />
       ) : (
-        <>
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="campaign-picker"
-              className="text-sm text-themed/60"
-            >
-              Campaign
-            </label>
-            <select
-              id="campaign-picker"
-              value={selectedId ?? ""}
-              onChange={(e) => setSelectedId(e.target.value)}
-              className="surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-            >
-              {campaigns.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {selectedId && (
-            <InspirationSection key={selectedId} campaignId={selectedId} />
-          )}
-        </>
+        selectedId && (
+          <InspirationSection key={selectedId} campaignId={selectedId} />
+        )
       )}
     </section>
   );

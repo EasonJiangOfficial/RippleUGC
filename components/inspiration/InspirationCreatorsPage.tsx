@@ -1,16 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Sparkles, Lock, Loader2 } from "lucide-react";
+import { Compass, Lock, Loader2 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { CampaignInspirationPanel } from "./CampaignInspirationPanel";
 import { PopularCreatorsSection } from "./PopularCreatorsSection";
 import { TrendingFormatsSection } from "./TrendingFormatsSection";
 import { TrendingNowSection } from "./TrendingNowSection";
 import { AskPanel } from "./AskPanel";
-import type { NicheOption } from "./NicheFilterChips";
+import { NicheFilterChips, type NicheOption } from "./NicheFilterChips";
 
 interface PlanState {
   isPro: boolean;
@@ -25,15 +25,22 @@ interface NicheApiItem {
 }
 
 /**
- * Inspiration Creators page — Pro-gated. Free users see a greyed preview with
- * an upgrade CTA (never hidden). Pro users see all three sections.
+ * Inspiration Creators page — Pro-gated content research workspace.
+ *
+ * Layout hierarchy:
+ *  1. Page header + the Ask research console (hero).
+ *  2. A single shared niche bar that scopes the three discovery sections.
+ *  3. Discovery sections: Trending Now, Tracked Competitors, Popular
+ *     Creators, Trending Formats — each with a distinct accent identity.
+ *
+ * Free users see a greyed preview with an upgrade CTA (never hidden).
  */
 export function InspirationCreatorsPage() {
   const [plan, setPlan] = useState<PlanState>({ isPro: false, loaded: false });
-  const [popularNiches, setPopularNiches] = useState<NicheOption[]>([]);
-  const [formatNiches, setFormatNiches] = useState<NicheOption[]>([]);
-  // All niches — the Trending Now feed is niche-wide, not scoped to popular/format counts.
-  const [allNiches, setAllNiches] = useState<NicheOption[]>([]);
+  // Full niche taxonomy from the API (with per-section counts).
+  const [niches, setNiches] = useState<NicheApiItem[]>([]);
+  // Shared niche selection — drives all three discovery sections at once.
+  const [selectedNiche, setSelectedNiche] = useState<string | null>(null);
 
   // Fetch plan status to decide gating. Active trial users have full Pro
   // access (server-side `requireProUser` allows them), so the client gate must
@@ -55,7 +62,7 @@ export function InspirationCreatorsPage() {
     };
   }, []);
 
-  // Pro users: load niche taxonomy for the filter chips.
+  // Pro users: load niche taxonomy for the shared niche bar.
   useEffect(() => {
     if (!plan.isPro) return;
     let cancelled = false;
@@ -63,32 +70,7 @@ export function InspirationCreatorsPage() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled || !data?.niches) return;
-        const niches: NicheApiItem[] = data.niches;
-        setAllNiches(
-          niches.map((n) => ({
-            id: n.id,
-            name: n.name,
-            count: n.popularCreatorCount + n.trendingFormatCount,
-          })),
-        );
-        setPopularNiches(
-          niches
-            .filter((n) => n.popularCreatorCount > 0)
-            .map((n) => ({
-              id: n.id,
-              name: n.name,
-              count: n.popularCreatorCount,
-            })),
-        );
-        setFormatNiches(
-          niches
-            .filter((n) => n.trendingFormatCount > 0)
-            .map((n) => ({
-              id: n.id,
-              name: n.name,
-              count: n.trendingFormatCount,
-            })),
-        );
+        setNiches(data.niches as NicheApiItem[]);
       })
       .catch(() => {
         /* niche chips are optional — fail silently */
@@ -98,42 +80,121 @@ export function InspirationCreatorsPage() {
     };
   }, [plan.isPro]);
 
+  // Chips for the shared niche bar — combined counts across all content types.
+  const nicheChips: NicheOption[] = useMemo(
+    () =>
+      niches.map((n) => ({
+        id: n.id,
+        name: n.name,
+        count: n.popularCreatorCount + n.trendingFormatCount,
+      })),
+    [niches],
+  );
+
+  // id → name lookup for labelling niche tags inside format cards.
+  const nicheNames: Record<string, string> = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const n of niches) map[n.id] = n.name;
+    return map;
+  }, [niches]);
+
+  const selectedNicheName = selectedNiche
+    ? (nicheNames[selectedNiche] ?? null)
+    : null;
+
   if (!plan.loaded) {
     return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <Loader2 className="w-7 h-7 animate-spin text-themed/40" />
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <Loader2 className="h-7 w-7 animate-spin text-themed-dim" />
       </div>
     );
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-10">
+    <div className="mx-auto max-w-6xl space-y-10 px-4 py-8 sm:px-6">
       {/* Page header */}
       <header className="space-y-2">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-6 h-6 text-amber-400" />
-          <h1 className="text-2xl font-bold text-themed">
-            Inspiration Creators
-          </h1>
-        </div>
-        <p className="text-sm text-themed/60 max-w-2xl">
-          Your AI UGC research desk — ask the research agent, watch what&apos;s
-          trending right now, track competitors, and study popular creators and
-          formats by niche.
+        <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-themed-dim">
+          <Compass className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+          Research desk
+        </p>
+        <h1 className="text-2xl font-bold text-themed sm:text-3xl">
+          Find your next{" "}
+          <span className="font-display text-[1.1em] font-normal italic text-blue-600 dark:text-blue-400">
+            winning
+          </span>{" "}
+          idea
+        </h1>
+        <p className="max-w-2xl text-sm leading-relaxed text-themed-muted">
+          Ask the research agent, watch what is trending right now, track
+          competitors, and study the creators and formats winning in your niche.
         </p>
       </header>
 
       {plan.isPro ? (
-        <div className="space-y-12">
-          <AskPanel />
-          <TrendingNowSection niches={allNiches} />
-          <CampaignInspirationPanel />
-          <PopularCreatorsSection niches={popularNiches} />
-          <TrendingFormatsSection niches={formatNiches} />
-        </div>
+        <ProContent
+          nicheChips={nicheChips}
+          nicheNames={nicheNames}
+          selectedNiche={selectedNiche}
+          selectedNicheName={selectedNicheName}
+          onSelectNiche={setSelectedNiche}
+        />
       ) : (
         <ProUpgradeGate />
       )}
+    </div>
+  );
+}
+
+interface ProContentProps {
+  nicheChips: NicheOption[];
+  nicheNames: Record<string, string>;
+  selectedNiche: string | null;
+  selectedNicheName: string | null;
+  onSelectNiche: (id: string | null) => void;
+}
+
+/** The full Pro experience — hero console, shared niche bar, discovery feed. */
+function ProContent({
+  nicheChips,
+  nicheNames,
+  selectedNiche,
+  selectedNicheName,
+  onSelectNiche,
+}: ProContentProps) {
+  return (
+    <div className="space-y-12">
+      {/* Hero — research console */}
+      <AskPanel />
+
+      {/* Discovery zone — one shared niche bar scopes every section below. */}
+      <div className="space-y-10">
+        {nicheChips.length > 0 && (
+          <div className="sticky top-2 z-20 -mx-1 rounded-2xl border border-themed bg-[var(--surface)]/80 px-3 py-2.5 backdrop-blur-xl">
+            <NicheFilterChips
+              label="Niche"
+              niches={nicheChips}
+              selectedId={selectedNiche}
+              onSelect={onSelectNiche}
+            />
+          </div>
+        )}
+
+        <TrendingNowSection
+          selectedNiche={selectedNiche}
+          selectedNicheName={selectedNicheName}
+        />
+        <CampaignInspirationPanel />
+        <PopularCreatorsSection
+          selectedNiche={selectedNiche}
+          selectedNicheName={selectedNicheName}
+        />
+        <TrendingFormatsSection
+          selectedNiche={selectedNiche}
+          selectedNicheName={selectedNicheName}
+          nicheNames={nicheNames}
+        />
+      </div>
     </div>
   );
 }
@@ -145,19 +206,20 @@ function ProUpgradeGate() {
       {/* Greyed preview behind the gate */}
       <div
         aria-hidden
-        className="space-y-10 opacity-40 pointer-events-none select-none blur-[2px]"
+        className="pointer-events-none select-none space-y-10 opacity-40 blur-[2px]"
       >
+        <div className="h-56 rounded-2xl surface-card" />
         <section className="space-y-3">
           <div className="h-6 w-56 rounded surface-secondary" />
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="h-44 rounded-xl surface-card" />
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="aspect-[9/16] rounded-xl surface-card" />
             ))}
           </div>
         </section>
         <section className="space-y-3">
           <div className="h-6 w-48 rounded surface-secondary" />
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {[0, 1].map((i) => (
               <div key={i} className="h-52 rounded-xl surface-card" />
             ))}
@@ -166,26 +228,30 @@ function ProUpgradeGate() {
       </div>
 
       {/* Upgrade CTA overlay */}
-      <div className="absolute inset-0 flex items-center justify-center">
+      <div className="absolute inset-0 flex items-start justify-center pt-16">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ type: "spring", stiffness: 260, damping: 24 }}
         >
           <GlassCard variant="glass" className="max-w-md text-center !p-8">
-            <div className="w-12 h-12 mx-auto rounded-full bg-amber-400/15 flex items-center justify-center mb-4">
-              <Lock className="w-6 h-6 text-amber-400" />
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-blue-500/15">
+              <Lock className="h-6 w-6 text-blue-600 dark:text-blue-400" />
             </div>
             <h2 className="text-lg font-semibold text-themed">
-              Inspiration Creators is a Pro feature
+              Unlock the{" "}
+              <span className="font-display font-normal italic text-blue-600 dark:text-blue-400">
+                research
+              </span>{" "}
+              desk
             </h2>
-            <p className="text-sm text-themed/60 mt-2">
-              Unlock competitor tracking, niche-curated popular creators, and
-              trending content formats with example videos.
+            <p className="mt-2 text-sm leading-relaxed text-themed-muted">
+              The research agent, live trend feed, competitor tracking, and
+              niche-curated creators and formats are part of Pro.
             </p>
             <Link
               href="/pricing"
-              className="inline-flex items-center justify-center mt-5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors"
+              className="mt-5 inline-flex items-center justify-center rounded-xl bg-[var(--color-primary)] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
             >
               Upgrade to Pro
             </Link>

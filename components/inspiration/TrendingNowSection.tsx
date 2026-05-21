@@ -3,7 +3,6 @@
 import { useEffect, useState, useCallback } from "react";
 import {
   Flame,
-  Loader2,
   Eye,
   Play,
   Instagram,
@@ -13,7 +12,11 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import { NicheFilterChips, type NicheOption } from "./NicheFilterChips";
+import { SectionHeader } from "./SectionHeader";
+import { EmptyState } from "./EmptyState";
+import { SkeletonGrid } from "./SkeletonGrid";
+import { ErrorRetry } from "./ErrorRetry";
+import { formatCompact } from "./format";
 
 interface TrendingItem {
   id: string;
@@ -31,26 +34,21 @@ interface TrendingItem {
 }
 
 interface TrendingNowSectionProps {
-  niches: NicheOption[];
-}
-
-function formatCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(Math.round(n));
-}
-
-/** Velocity in views/hour, abbreviated. */
-function formatVelocity(v: number): string {
-  return `${formatCount(v)}/hr`;
+  /** Currently-selected niche id, or null for "All" — owned by the page. */
+  selectedNiche: string | null;
+  /** Human-readable name of the selected niche, for empty-state copy. */
+  selectedNicheName: string | null;
 }
 
 /**
  * "Trending Now" — velocity-ranked feed of discovered UGC videos from the
- * continuously-ingested TrendVideo corpus. Niche-filterable.
+ * continuously-ingested TrendVideo corpus. Niche filtering is driven by the
+ * shared niche bar on the page.
  */
-export function TrendingNowSection({ niches }: TrendingNowSectionProps) {
-  const [selectedNiche, setSelectedNiche] = useState<string | null>(null);
+export function TrendingNowSection({
+  selectedNiche,
+  selectedNicheName,
+}: TrendingNowSectionProps) {
   const [items, setItems] = useState<TrendingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -76,40 +74,43 @@ export function TrendingNowSection({ niches }: TrendingNowSectionProps) {
   }, [fetchFeed, selectedNiche]);
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center gap-2">
-        <Flame className="w-5 h-5 text-orange-400" />
-        <h2 className="text-xl font-semibold text-themed">Trending Now</h2>
-      </div>
-      <p className="text-sm text-themed/60">
-        The fastest-moving UGC videos across your niches, ranked by engagement
-        velocity — views per hour, weighted for recency.
-      </p>
-
-      {niches.length > 0 && (
-        <NicheFilterChips
-          niches={niches}
-          selectedId={selectedNiche}
-          onSelect={setSelectedNiche}
-        />
-      )}
+    <section className="space-y-5" aria-labelledby="trending-now-heading">
+      <SectionHeader
+        eyebrow="Live feed"
+        icon={Flame}
+        accent="orange"
+        title={
+          <>
+            Trending <em>now</em>
+          </>
+        }
+        description="The fastest-moving UGC across your niches, ranked by views per hour and weighted for recency."
+        meta={
+          !loading && !error && items.length > 0 ? (
+            <span className="hidden rounded-full surface-secondary px-3 py-1 text-xs font-medium text-themed-muted sm:inline">
+              {items.length} videos
+            </span>
+          ) : undefined
+        }
+      />
 
       {loading ? (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="w-6 h-6 animate-spin text-themed/40" />
-        </div>
+        <SkeletonGrid count={8} shape="9/16" />
       ) : error ? (
-        <p className="text-sm text-red-400 py-6">{error}</p>
+        <ErrorRetry message={error} onRetry={() => fetchFeed(selectedNiche)} />
       ) : items.length === 0 ? (
-        <div className="text-center py-12 text-themed/40 text-sm">
-          <Flame className="w-8 h-8 mx-auto mb-2 opacity-30" />
-          <p>
-            No trending videos yet — the trend index fills in as the ingestion
-            pipeline runs. Check back soon.
-          </p>
-        </div>
+        <EmptyState
+          icon={Flame}
+          pulsing
+          title={
+            selectedNicheName
+              ? `Still gathering trends in ${selectedNicheName}`
+              : "Still gathering trends"
+          }
+          description="The trend index fills in as the ingestion pipeline crawls fresh videos. New velocity data lands here automatically."
+        />
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {items.map((item, i) => (
             <TrendingVideoCard key={item.id} item={item} rank={i + 1} />
           ))}
@@ -117,6 +118,11 @@ export function TrendingNowSection({ niches }: TrendingNowSectionProps) {
       )}
     </section>
   );
+}
+
+/** Velocity in views/hour, abbreviated. */
+function formatVelocity(v: number): string {
+  return `${formatCompact(v)}/hr`;
 }
 
 /** A single video tile in the Trending Now grid. */
@@ -128,71 +134,78 @@ function TrendingVideoCard({
   rank: number;
 }) {
   return (
-    <GlassCard className="!p-0 overflow-hidden flex flex-col">
+    <GlassCard className="group flex flex-col overflow-hidden !p-0">
       <a
         href={item.postUrl}
         target="_blank"
         rel="noopener noreferrer"
-        className="relative aspect-[9/16] block surface-secondary group"
+        className="relative block aspect-[9/16] surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+        aria-label={`Open ${item.hook ?? item.caption ?? "trending video"} by @${item.creatorHandle}`}
       >
         {item.thumbnailUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={item.thumbnailUrl}
             alt={item.hook ?? item.caption ?? "Trending video"}
-            className="w-full h-full object-cover transition-transform group-hover:scale-105"
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
           />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-themed/20">
-            <Play className="w-6 h-6" />
+          <div className="flex h-full w-full items-center justify-center text-themed-dim">
+            <Play className="h-6 w-6" />
           </div>
         )}
 
         {/* Rank badge */}
-        <div className="absolute top-1.5 left-1.5 w-6 h-6 rounded-full bg-black/70 text-white text-xs font-bold flex items-center justify-center">
+        <div className="absolute left-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-white backdrop-blur-sm">
           {rank}
         </div>
         {/* Platform icon */}
-        <div className="absolute top-1.5 right-1.5">
+        <div className="absolute right-1.5 top-1.5">
           {item.platform === "TIKTOK" ? (
-            <TikTokIcon className="w-4 h-4 text-white drop-shadow" />
+            <TikTokIcon className="h-4 w-4 text-white drop-shadow" />
           ) : (
-            <Instagram className="w-4 h-4 text-white drop-shadow" />
+            <Instagram className="h-4 w-4 text-white drop-shadow" />
           )}
         </div>
         {/* Velocity overlay */}
-        <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 to-transparent px-1.5 py-1.5 flex items-center justify-between">
-          <span className="flex items-center gap-0.5 text-[10px] text-white font-medium">
-            <Eye className="w-3 h-3" />
-            {formatCount(item.viewCount)}
+        <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 to-transparent px-1.5 py-1.5">
+          <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
+            <Eye className="h-3 w-3" />
+            {formatCompact(item.viewCount)}
           </span>
-          <span className="flex items-center gap-0.5 text-[10px] text-orange-300 font-semibold">
-            <Flame className="w-3 h-3" />
+          <span className="flex items-center gap-0.5 text-[10px] font-semibold text-orange-300">
+            <Flame className="h-3 w-3" />
             {formatVelocity(item.velocity)}
           </span>
         </div>
       </a>
 
-      <div className="p-2.5 flex flex-col gap-1.5">
-        <p className="text-xs text-themed/70 truncate">@{item.creatorHandle}</p>
+      <div className="flex flex-col gap-1.5 p-2.5">
+        <p className="truncate text-xs font-medium text-themed">
+          @{item.creatorHandle}
+        </p>
         {item.hook && (
-          <p className="text-[11px] text-themed/50 line-clamp-2">{item.hook}</p>
+          <p className="line-clamp-2 text-[11px] leading-snug text-themed-muted">
+            {item.hook}
+          </p>
         )}
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex flex-wrap items-center gap-1.5">
           {item.format && (
-            <Badge variant="glass" className="!text-[10px] !px-2 !py-0">
+            <Badge variant="glass" className="!px-2 !py-0 !text-[10px]">
               {item.format}
             </Badge>
           )}
           {item.direction === "rising" && (
-            <Badge variant="success" className="!text-[10px] !px-2 !py-0">
-              <TrendingUp className="w-3 h-3 mr-0.5" />
+            <Badge variant="success" className="!px-2 !py-0 !text-[10px]">
+              <TrendingUp className="mr-0.5 h-3 w-3" />
               Rising
             </Badge>
           )}
           {item.direction === "played-out" && (
-            <Badge variant="warning" className="!text-[10px] !px-2 !py-0">
-              <TrendingDown className="w-3 h-3 mr-0.5" />
+            <Badge variant="warning" className="!px-2 !py-0 !text-[10px]">
+              <TrendingDown className="mr-0.5 h-3 w-3" />
               Cooling
             </Badge>
           )}

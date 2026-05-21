@@ -7,9 +7,9 @@ import {
   Send,
   Loader2,
   ExternalLink,
-  MessageSquare,
+  ArrowUpRight,
+  RotateCcw,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { Instagram } from "lucide-react";
 
@@ -55,10 +55,12 @@ interface AskPollResponse {
 }
 
 /**
- * Ask panel — a LightReel-style RAG chat box. The Ask agent runs the Claude
- * Code CLI on the Railway worker (it can't run in a Vercel function), so the
- * flow is async: POST /api/inspiration/ask kicks off a query, then the client
- * polls GET /api/inspiration/ask/[id] until the grounded answer is ready.
+ * Ask panel — the hero of the Inspiration page. A RAG research console: ask a
+ * question, the agent answers grounded in real trending videos and cites them.
+ *
+ * The Ask agent runs the Claude Code CLI on the Railway worker (it can't run in
+ * a Vercel function), so the flow is async: POST /api/inspiration/ask kicks off
+ * a query, then the client polls GET /api/inspiration/ask/[id] until ready.
  */
 export function AskPanel() {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -66,6 +68,7 @@ export function AskPanel() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const hasConversation = turns.length > 0 || loading;
 
   useEffect(() => {
     scrollRef.current?.scrollTo({
@@ -138,123 +141,188 @@ export function AskPanel() {
   }
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center gap-2">
-        <Sparkles className="w-5 h-5 text-amber-400" />
-        <h2 className="text-xl font-semibold text-themed">Ask the Research Agent</h2>
-      </div>
-      <p className="text-sm text-themed/60">
-        Ask anything about UGC trends — the assistant answers using real
-        trending videos from your niches and cites every one.
-      </p>
-
-      <GlassCard className="!p-0 overflow-hidden flex flex-col">
-        {/* Conversation */}
+    <section aria-labelledby="ask-heading">
+      {/* Hero console — accent-edged surface that sets it apart from the
+          standard content sections below. */}
+      <div className="relative overflow-hidden rounded-2xl border border-themed surface-card">
+        {/* Soft top accent wash */}
         <div
-          ref={scrollRef}
-          className="max-h-[420px] min-h-[180px] overflow-y-auto p-5 space-y-4"
-        >
-          {turns.length === 0 && !loading ? (
-            <div className="text-center py-8">
-              <MessageSquare className="w-8 h-8 mx-auto mb-3 text-themed/20" />
-              <p className="text-sm text-themed/50 mb-4">
-                Ask a question to get research grounded in real videos.
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 h-32 bg-gradient-to-b from-blue-500/[0.07] to-transparent"
+        />
+
+        <div className="relative p-6 sm:p-7">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10">
+                <Sparkles
+                  className="h-5 w-5 text-blue-600 dark:text-blue-400"
+                  aria-hidden
+                />
+              </span>
+              <div className="space-y-1">
+                <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-600 dark:text-blue-400">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full bg-blue-500"
+                    aria-hidden
+                  />
+                  Research console
+                </p>
+                <h2
+                  id="ask-heading"
+                  className="text-xl font-semibold leading-tight text-themed"
+                >
+                  Ask the{" "}
+                  <span className="font-display italic font-normal text-[1.08em]">
+                    research
+                  </span>{" "}
+                  agent
+                </h2>
+                <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
+                  Every answer is grounded in real trending videos from your
+                  niches — with sources you can open.
+                </p>
+              </div>
+            </div>
+            {turns.length > 0 && !loading && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTurns([]);
+                  setError(null);
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                New question
+              </button>
+            )}
+          </div>
+
+          {/* Conversation — only takes vertical space once a chat starts. */}
+          <AnimatePresence initial={false}>
+            {hasConversation && (
+              <motion.div
+                ref={scrollRef}
+                aria-live="polite"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ type: "spring", stiffness: 300, damping: 32 }}
+                className="mt-5 max-h-[420px] space-y-4 overflow-y-auto"
+              >
+                {turns.map((turn, i) => (
+                  <motion.div
+                    key={i}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ type: "spring", stiffness: 260, damping: 24 }}
+                    className={
+                      turn.role === "user"
+                        ? "flex justify-end"
+                        : "flex justify-start"
+                    }
+                  >
+                    <div
+                      className={
+                        turn.role === "user"
+                          ? "max-w-[80%] rounded-2xl rounded-br-sm bg-[var(--color-primary)] px-4 py-2.5 text-sm text-white"
+                          : "max-w-[90%] space-y-3"
+                      }
+                    >
+                      <p
+                        className={
+                          turn.role === "user"
+                            ? ""
+                            : "whitespace-pre-line rounded-2xl rounded-bl-sm surface-secondary px-4 py-2.5 text-sm text-themed"
+                        }
+                      >
+                        {turn.text}
+                      </p>
+                      {turn.role === "assistant" &&
+                        turn.citations &&
+                        turn.citations.length > 0 && (
+                          <CitationList citations={turn.citations} />
+                        )}
+                    </div>
+                  </motion.div>
+                ))}
+
+                {loading && (
+                  <div className="flex justify-start">
+                    <div className="flex items-center gap-2 rounded-2xl rounded-bl-sm surface-secondary px-4 py-3">
+                      <Loader2 className="h-4 w-4 animate-spin text-blue-500" />
+                      <span className="text-sm text-themed-muted">
+                        Searching the trend index…
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Composer */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              submit(input);
+            }}
+            className="mt-5"
+          >
+            <div className="flex items-center gap-2 rounded-xl border border-themed surface-secondary px-2.5 py-2 transition-shadow focus-within:ring-2 focus-within:ring-blue-600/50">
+              <Sparkles className="ml-1 h-4 w-4 shrink-0 text-themed-dim" aria-hidden />
+              <label htmlFor="ask-input" className="sr-only">
+                Ask a question about UGC trends
+              </label>
+              <input
+                id="ask-input"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Ask about hooks, formats, or what's trending…"
+                disabled={loading}
+                className="flex-1 bg-transparent px-1 py-1.5 text-sm text-themed outline-none placeholder:text-themed-dim disabled:opacity-50"
+              />
+              <button
+                type="submit"
+                disabled={loading || !input.trim()}
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-primary)] text-white transition-all hover:opacity-90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
+                aria-label="Send question"
+              >
+                {loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </button>
+            </div>
+
+            {error && (
+              <p className="mt-2 text-xs text-[var(--color-danger)]" role="alert">
+                {error}
               </p>
-              <div className="flex flex-wrap justify-center gap-2">
+            )}
+
+            {/* Suggestion starters — shown until the first question. */}
+            {!hasConversation && (
+              <div className="mt-3 flex flex-wrap gap-2">
                 {SUGGESTIONS.map((s) => (
                   <button
                     key={s}
                     type="button"
                     onClick={() => submit(s)}
-                    className="px-3 py-1.5 rounded-full text-xs font-medium surface-secondary text-themed/70 hover:text-themed transition-colors"
+                    className="group inline-flex items-center gap-1.5 rounded-full border border-themed px-3 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
                   >
                     {s}
+                    <ArrowUpRight className="h-3 w-3 text-themed-dim transition-colors group-hover:text-blue-500" />
                   </button>
                 ))}
               </div>
-            </div>
-          ) : (
-            <AnimatePresence initial={false}>
-              {turns.map((turn, i) => (
-                <motion.div
-                  key={i}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ type: "spring", stiffness: 260, damping: 24 }}
-                  className={
-                    turn.role === "user" ? "flex justify-end" : "flex justify-start"
-                  }
-                >
-                  <div
-                    className={
-                      turn.role === "user"
-                        ? "max-w-[80%] rounded-2xl rounded-br-sm bg-blue-600 text-white px-4 py-2.5 text-sm"
-                        : "max-w-[90%] space-y-3"
-                    }
-                  >
-                    <p
-                      className={
-                        turn.role === "user"
-                          ? ""
-                          : "rounded-2xl rounded-bl-sm surface-secondary text-themed px-4 py-2.5 text-sm whitespace-pre-line"
-                      }
-                    >
-                      {turn.text}
-                    </p>
-                    {turn.role === "assistant" &&
-                      turn.citations &&
-                      turn.citations.length > 0 && (
-                        <CitationList citations={turn.citations} />
-                      )}
-                  </div>
-                </motion.div>
-              ))}
-            </AnimatePresence>
-          )}
-
-          {loading && (
-            <div className="flex justify-start">
-              <div className="flex items-center gap-2 rounded-2xl rounded-bl-sm surface-secondary px-4 py-3">
-                <Loader2 className="w-4 h-4 animate-spin text-themed/40" />
-                <span className="text-sm text-themed/50">Researching…</span>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {error && (
-          <p className="px-5 pb-2 text-xs text-red-400">{error}</p>
-        )}
-
-        {/* Composer */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            submit(input);
-          }}
-          className="flex items-center gap-2 border-t border-themed p-3"
-        >
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask about hooks, formats, trends…"
-            disabled={loading}
-            className="flex-1 bg-transparent text-sm text-themed placeholder:text-themed/40 px-2 py-1.5 outline-none disabled:opacity-50"
-          />
-          <button
-            type="submit"
-            disabled={loading || !input.trim()}
-            className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            aria-label="Send question"
-          >
-            {loading ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Send className="w-4 h-4" />
             )}
-          </button>
-        </form>
-      </GlassCard>
+          </form>
+        </div>
+      </div>
     </section>
   );
 }
@@ -263,7 +331,7 @@ export function AskPanel() {
 function CitationList({ citations }: { citations: Citation[] }) {
   return (
     <div className="space-y-1.5">
-      <p className="text-[10px] uppercase tracking-wider text-themed/40 font-medium">
+      <p className="text-[10px] font-semibold uppercase tracking-wider text-themed-dim">
         Sources
       </p>
       {citations.map((c) => (
@@ -272,21 +340,21 @@ function CitationList({ citations }: { citations: Citation[] }) {
           href={c.postUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex items-center gap-2 rounded-lg surface-secondary px-3 py-2 text-xs text-themed/70 hover:text-themed transition-colors group"
+          className="group flex items-center gap-2 rounded-lg surface-secondary px-3 py-2 text-xs text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
         >
-          <span className="flex-shrink-0 w-5 h-5 rounded-full bg-amber-400/15 text-amber-400 flex items-center justify-center text-[10px] font-semibold">
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-500/15 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
             {c.index}
           </span>
           {c.platform === "TIKTOK" ? (
-            <TikTokIcon className="w-3.5 h-3.5 flex-shrink-0" />
+            <TikTokIcon className="h-3.5 w-3.5 shrink-0" />
           ) : (
-            <Instagram className="w-3.5 h-3.5 flex-shrink-0" />
+            <Instagram className="h-3.5 w-3.5 shrink-0" />
           )}
-          <span className="truncate flex-1">
+          <span className="flex-1 truncate">
             @{c.creatorHandle}
             {c.hook ? ` — ${c.hook}` : ""}
           </span>
-          <ExternalLink className="w-3 h-3 flex-shrink-0 opacity-0 group-hover:opacity-60 transition-opacity" />
+          <ExternalLink className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60" />
         </a>
       ))}
     </div>

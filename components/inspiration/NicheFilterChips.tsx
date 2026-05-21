@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
@@ -14,52 +15,82 @@ interface NicheFilterChipsProps {
   /** null = "All" selected */
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** Optional label shown before the chips, e.g. "Niche". */
+  label?: string;
 }
 
 /**
- * Horizontal niche filter chips with an "All" option. Shared by the Popular
- * Creators and Trending Formats sections.
+ * Horizontal niche filter chips with an "All" option. The active chip is
+ * marked with a shared-layout pill that springs between selections. Scrolls
+ * horizontally on narrow viewports instead of wrapping into a ragged block.
  */
 export function NicheFilterChips({
   niches,
   selectedId,
   onSelect,
+  label,
 }: NicheFilterChipsProps) {
+  const groupId = useId();
   const chips: NicheOption[] = [{ id: "__all__", name: "All" }, ...niches];
 
   return (
-    <div className="flex flex-wrap gap-2">
-      {chips.map((chip) => {
-        const isAll = chip.id === "__all__";
-        const isSelected = isAll ? selectedId === null : selectedId === chip.id;
-        return (
-          <motion.button
-            key={chip.id}
-            type="button"
-            onClick={() => onSelect(isAll ? null : chip.id)}
-            whileTap={{ scale: 0.95 }}
-            transition={{ type: "spring", stiffness: 400, damping: 25 }}
-            className={cn(
-              "rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors",
-              isSelected
-                ? "bg-blue-600 border-blue-600 text-white"
-                : "surface-secondary border-themed text-themed-muted hover:text-themed",
-            )}
-          >
-            {chip.name}
-            {typeof chip.count === "number" && (
-              <span
-                className={cn(
-                  "ml-1.5 text-xs",
-                  isSelected ? "text-white/70" : "text-themed/40",
+    <div className="flex items-center gap-3">
+      {label && (
+        <span className="hidden shrink-0 text-xs font-medium uppercase tracking-wider text-themed-dim sm:inline">
+          {label}
+        </span>
+      )}
+      <div
+        role="tablist"
+        aria-label={label ?? "Filter by niche"}
+        className="-mx-1 flex flex-1 gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {chips.map((chip) => {
+          const isAll = chip.id === "__all__";
+          const isSelected = isAll
+            ? selectedId === null
+            : selectedId === chip.id;
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => onSelect(isAll ? null : chip.id)}
+              className={cn(
+                "relative shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors duration-150",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
+                isSelected
+                  ? "text-white"
+                  : "border border-themed text-themed-muted hover:bg-themed-hover hover:text-themed",
+              )}
+            >
+              {isSelected && (
+                <motion.span
+                  layoutId={`niche-pill-${groupId}`}
+                  className="absolute inset-0 rounded-full bg-[var(--color-primary)]"
+                  transition={{ type: "spring", stiffness: 350, damping: 30 }}
+                />
+              )}
+              <span className="relative flex items-center gap-1.5">
+                {chip.name}
+                {typeof chip.count === "number" && (
+                  <span
+                    className={cn(
+                      "rounded-full px-1.5 text-[11px] tabular-nums",
+                      isSelected
+                        ? "bg-white/20 text-white"
+                        : "surface-secondary text-themed-dim",
+                    )}
+                  >
+                    {chip.count}
+                  </span>
                 )}
-              >
-                {chip.count}
               </span>
-            )}
-          </motion.button>
-        );
-      })}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
