@@ -7,11 +7,16 @@ import { checkRateLimit } from "@/lib/rate-limit";
 
 /**
  * How long (ms) a token's `role`/`adminRole` snapshot is trusted before the
- * `jwt` callback re-reads it from the DB. A role/adminRole change (admin
- * promote/demote, CREATOR↔BRAND) propagates within this window instead of
- * waiting for the full session lifetime (audit scenarios P1-8). 5 min keeps
- * privileged checks fresh while adding at most one cheap query per session
- * access per 5 min.
+ * `jwt` callback re-reads it from the DB (audit scenarios P1-8).
+ *
+ * Note on reach: the `jwt` callback runs when NextAuth re-issues the session
+ * cookie — i.e. on `/api/auth/session` calls (which `useSession` triggers on
+ * mount + window focus) and on the explicit `update` trigger. It does NOT run
+ * inside `middleware.ts`'s `getToken()`, which only decodes the existing
+ * cookie. So this re-check accelerates role propagation to ~the next session
+ * fetch (typically minutes for any active user), and the shortened 24h
+ * `maxAge` is the hard upper bound. It is not a guaranteed 5-min ceiling for a
+ * client that never hits a session route.
  */
 export const ROLE_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -30,11 +35,13 @@ export const authOptions: NextAuthOptions = {
   // No adapter — we handle Google OAuth user creation/linking manually in signIn callback
   // to support merging with existing email+password accounts
   //
-  // maxAge 24h (was 7d): caps how long a stolen/stale token stays valid.
-  // NextAuth rolls the expiry forward on activity (default updateAge 24h), so
-  // an active user is never logged out mid-use — only ~24h of total inactivity
-  // forces a re-login. Combined with the 5-min DB role re-check below, a role
-  // change takes effect in minutes, not days (audit scenarios P1-8).
+  // maxAge 24h (was 7d): the hard upper bound on how long a stale role/
+  // adminRole snapshot in a JWT can survive (audit scenarios P1-8). NextAuth
+  // rolls the expiry forward on activity (default updateAge 24h), so an active
+  // user is never logged out mid-use — only ~24h of total inactivity forces a
+  // re-login. The 5-min DB role re-check in the `jwt` callback accelerates
+  // propagation well below 24h for any active session; see
+  // ROLE_REFRESH_INTERVAL_MS for the precise reach.
   session: { strategy: "jwt", maxAge: 24 * 60 * 60 },
   pages: {
     signIn: "/login",
