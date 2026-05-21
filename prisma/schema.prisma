@@ -539,13 +539,20 @@ model PublicCreator {
   // "nonexisting field" error — meaning the IG account is Personal, not
   // Business/Creator. Skipping Graph API on these saves a request per refresh.
   graphApiUnavailable Boolean @default(false)
+  // ─── Popular Creators (admin-curated, surfaced on the Inspiration page) ────
+  // Additive fields — do not affect InspirationSource usage.
+  isPopular      Boolean @default(false)
+  popularNicheId String?
+  popularRank    Int     @default(0)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   videos              PublicCreatorVideo[]
   inspirationSources  InspirationSource[]
+  popularNiche        Niche?  @relation("PopularCreatorNiche", fields: [popularNicheId], references: [id], onDelete: SetNull)
 
   @@unique([platform, username])
+  @@index([isPopular, popularNicheId])
 }
 
 model PublicCreatorVideo {
@@ -607,6 +614,85 @@ model InspirationVideo {
   source InspirationSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
 
   @@unique([sourceId, platformVideoId])
+}
+
+// ─── Inspiration Creators page (Niches, Popular Creators, Trending Formats) ──
+
+/// Admin-managed taxonomy shared by Popular Creators and Trending Formats.
+model Niche {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?  @db.Text
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  popularCreators      PublicCreator[]       @relation("PopularCreatorNiche")
+  trendingFormatNiches TrendingFormatNiche[]
+
+  @@index([sortOrder])
+}
+
+/// Admin-authored trending content format (e.g. "Day in the life", "POV hook").
+model TrendingFormat {
+  id          String   @id @default(cuid())
+  name        String
+  description String   @db.Text
+  isPublished Boolean  @default(false)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  niches        TrendingFormatNiche[]
+  exampleVideos TrendingFormatExampleVideo[]
+
+  @@index([isPublished, sortOrder])
+}
+
+/// Discriminator for how a niche relates to a trending format.
+enum TrendingFormatNicheKind {
+  CURRENT
+  EXPERIMENTAL
+}
+
+/// Join row linking a TrendingFormat to a Niche, tagged CURRENT or EXPERIMENTAL.
+model TrendingFormatNiche {
+  id       String                  @id @default(cuid())
+  formatId String
+  nicheId  String
+  kind     TrendingFormatNicheKind
+
+  format TrendingFormat @relation(fields: [formatId], references: [id], onDelete: Cascade)
+  niche  Niche          @relation(fields: [nicheId], references: [id], onDelete: Cascade)
+
+  @@unique([formatId, nicheId, kind])
+  @@index([nicheId])
+}
+
+/// Example video for a trending format. Metadata is fetched async via the
+/// exampleVideoQueue worker from a pasted TikTok/IG post URL.
+model TrendingFormatExampleVideo {
+  id              String    @id @default(cuid())
+  formatId        String
+  platform        Platform
+  postUrl         String    @db.Text
+  platformVideoId String?
+  caption         String?   @db.Text
+  thumbnailUrl    String?   @db.Text
+  viewCount       Int       @default(0)
+  likeCount       Int       @default(0)
+  commentCount    Int       @default(0)
+  postedAt        DateTime?
+  fetchStatus     String    @default("PENDING") // PENDING | OK | FAILED
+  fetchError      String?   @db.Text
+  sortOrder       Int       @default(0)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  format TrendingFormat @relation(fields: [formatId], references: [id], onDelete: Cascade)
+
+  @@index([formatId, sortOrder])
 }
 
 // ─── Payments (Brand → Creator) ─────────────────────────────────────────────

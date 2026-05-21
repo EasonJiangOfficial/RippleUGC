@@ -32,6 +32,7 @@ const creatorNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { name: "Campaigns", href: "/campaigns", icon: Folders },
   { name: "Post Planner", href: "/posts/create", icon: ListVideo },
+  { name: "Inspiration", href: "/inspiration", icon: Sparkles },
   { name: "Accounts", href: "/accounts", icon: Share2 },
   { name: "Finances", href: "/finances", icon: DollarSign },
   { name: "Engagement", href: "/engagement", icon: Zap },

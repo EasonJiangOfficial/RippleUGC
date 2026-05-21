@@ -1,0 +1,294 @@
+/**
+ * Single-video metadata fetch.
+ *
+ * Given a pasted TikTok / Instagram post URL, parse the platform + video id,
+ * then fetch lightweight metadata (caption, thumbnail, counts) via:
+ *   1. Platform oEmbed (free, no key, fast — but limited metadata)
+ *   2. yt-dlp fallback (rich metadata: view/like/comment counts, postedAt)
+ *
+ * Used by the example-video worker — NOT a full-profile scrape. Runs on the
+ * Railway worker to avoid Vercel IP blocks.
+ */
+import { execFile } from "child_process";
+
+export type VideoPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+
+export interface ParsedVideoUrl {
+  platform: VideoPlatform;
+  /** Platform video id when extractable from the URL (TikTok / YouTube). */
+  platformVideoId: string | null;
+  /** Normalized canonical URL safe to hand to oEmbed / yt-dlp. */
+  normalizedUrl: string;
+}
+
+export interface SingleVideoMetadata {
+  platform: VideoPlatform;
+  platformVideoId: string | null;
+  caption: string | null;
+  thumbnailUrl: string | null;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: Date | null;
+}
+
+// ─── URL parsing ────────────────────────────────────────────────────────────
+
+/**
+ * Parse a pasted post URL into platform + video id. Returns null when the URL
+ * is not a recognized TikTok / Instagram / YouTube video URL.
+ *
+ * Recognized forms:
+ *   - https://www.tiktok.com/@user/video/1234567890
+ *   - https://vm.tiktok.com/ZMabc123/        (short link — id not extractable)
+ *   - https://www.instagram.com/reel/ABC123/
+ *   - https://www.instagram.com/p/ABC123/
+ *   - https://youtube.com/shorts/ABC123
+ *   - https://www.youtube.com/watch?v=ABC123
+ *   - https://youtu.be/ABC123
+ */
+export function parseVideoUrl(input: string): ParsedVideoUrl | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+
+  // ── TikTok ──
+  if (host === "tiktok.com" || host.endsWith(".tiktok.com")) {
+    const videoMatch = url.pathname.match(/\/video\/(\d+)/);
+    if (videoMatch) {
+      return {
+        platform: "TIKTOK",
+        platformVideoId: videoMatch[1],
+        normalizedUrl: `https://www.tiktok.com${url.pathname}`,
+      };
+    }
+    // Short links — only the dedicated short-link subdomains. The id is
+    // resolved later by yt-dlp. Restricting to vm/vt avoids mislabeling
+    // arbitrary single-segment paths on the main domain (e.g.
+    // tiktok.com/discover) as videos.
+    const isShortLinkHost =
+      host === "vm.tiktok.com" || host === "vt.tiktok.com";
+    if (isShortLinkHost && /^\/[\w-]+\/?$/.test(url.pathname)) {
+      return {
+        platform: "TIKTOK",
+        platformVideoId: null,
+        normalizedUrl: trimmed,
+      };
+    }
+    return null;
+  }
+
+  // ── Instagram ──
+  if (host === "instagram.com" || host.endsWith(".instagram.com")) {
+    const igMatch = url.pathname.match(/\/(reel|reels|p|tv)\/([\w-]+)/);
+    if (igMatch) {
+      const kind = igMatch[1] === "reels" ? "reel" : igMatch[1];
+      return {
+        platform: "INSTAGRAM",
+        platformVideoId: igMatch[2],
+        normalizedUrl: `https://www.instagram.com/${kind}/${igMatch[2]}/`,
+      };
+    }
+    return null;
+  }
+
+  // ── YouTube ──
+  if (
+    host === "youtube.com" ||
+    host.endsWith(".youtube.com") ||
+    host === "youtu.be"
+  ) {
+    if (host === "youtu.be") {
+      const id = url.pathname.replace(/^\/+/, "").split("/")[0];
+      if (id) {
+        return {
+          platform: "YOUTUBE",
+          platformVideoId: id,
+          normalizedUrl: `https://www.youtube.com/watch?v=${id}`,
+        };
+      }
+      return null;
+    }
+    const shortsMatch = url.pathname.match(/\/shorts\/([\w-]+)/);
+    if (shortsMatch) {
+      return {
+        platform: "YOUTUBE",
+        platformVideoId: shortsMatch[1],
+        normalizedUrl: `https://www.youtube.com/shorts/${shortsMatch[1]}`,
+      };
+    }
+    const v = url.searchParams.get("v");
+    if (v) {
+      return {
+        platform: "YOUTUBE",
+        platformVideoId: v,
+        normalizedUrl: `https://www.youtube.com/watch?v=${v}`,
+      };
+    }
+    return null;
+  }
+
+  return null;
+}
+
+// ─── oEmbed ─────────────────────────────────────────────────────────────────
+
+interface OEmbedResult {
+  caption: string | null;
+  thumbnailUrl: string | null;
+}
+
+/** Fetch caption + thumbnail via the platform oEmbed endpoint. */
+async function fetchViaOEmbed(
+  parsed: ParsedVideoUrl,
+): Promise<OEmbedResult | null> {
+  let endpoint: string | null = null;
+  if (parsed.platform === "TIKTOK") {
+    endpoint = `https://www.tiktok.com/oembed?url=${encodeURIComponent(parsed.normalizedUrl)}`;
+  } else if (parsed.platform === "YOUTUBE") {
+    endpoint = `https://www.youtube.com/oembed?url=${encodeURIComponent(parsed.normalizedUrl)}&format=json`;
+  }
+  // Instagram's oEmbed requires an app token — skip, rely on yt-dlp.
+  if (!endpoint) return null;
+
+  try {
+    const res = await fetch(endpoint, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; RippleUGC/1.0)" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      title?: string;
+      thumbnail_url?: string;
+    };
+    return {
+      caption: data.title ?? null,
+      thumbnailUrl: data.thumbnail_url ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ─── yt-dlp ─────────────────────────────────────────────────────────────────
+
+/** First configured proxy URL (if any) — passed to yt-dlp's --proxy flag. */
+function getYtDlpProxyArg(): string[] {
+  const single = process.env.SCRAPE_PROXY_URL?.trim();
+  const multi = process.env.SCRAPE_PROXY_URLS?.trim();
+  const proxy = single || multi?.split(",")[0]?.trim();
+  return proxy ? ["--proxy", proxy] : [];
+}
+
+interface YtDlpResult {
+  platformVideoId: string | null;
+  caption: string | null;
+  thumbnailUrl: string | null;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: Date | null;
+}
+
+/** Fetch full single-video metadata via yt-dlp's --dump-single-json. */
+function fetchViaYtDlp(normalizedUrl: string): Promise<YtDlpResult> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "yt-dlp",
+      [
+        "--dump-single-json",
+        "--no-warnings",
+        "--no-playlist",
+        ...getYtDlpProxyArg(),
+        normalizedUrl,
+      ],
+      { maxBuffer: 20 * 1024 * 1024, timeout: 60_000 },
+      (err, stdout) => {
+        if (err) {
+          return reject(new Error(`yt-dlp error: ${err.message}`));
+        }
+        try {
+          const item = JSON.parse(stdout.trim());
+          resolve({
+            platformVideoId: item.id ? String(item.id) : null,
+            caption: item.title ?? item.description ?? null,
+            thumbnailUrl:
+              item.thumbnail ?? item.thumbnails?.slice(-1)?.[0]?.url ?? null,
+            viewCount: Number(item.view_count ?? 0),
+            likeCount: Number(item.like_count ?? 0),
+            commentCount: Number(item.comment_count ?? 0),
+            postedAt:
+              typeof item.timestamp === "number"
+                ? new Date(item.timestamp * 1000)
+                : null,
+          });
+        } catch (parseErr) {
+          reject(
+            new Error(
+              `yt-dlp output parse failed: ${
+                parseErr instanceof Error ? parseErr.message : "unknown"
+              }`,
+            ),
+          );
+        }
+      },
+    );
+  });
+}
+
+// ─── Public API ─────────────────────────────────────────────────────────────
+
+/**
+ * Fetch metadata for a single video URL. Tries oEmbed first for a fast
+ * caption + thumbnail, then yt-dlp for the full picture (counts, postedAt).
+ *
+ * Throws when the URL is unparseable or all fetch strategies fail — the
+ * caller (worker) records the error on the row's `fetchError`.
+ */
+export async function fetchSingleVideo(
+  rawUrl: string,
+): Promise<SingleVideoMetadata> {
+  const parsed = parseVideoUrl(rawUrl);
+  if (!parsed) {
+    throw new Error("Unrecognized video URL — paste a TikTok or Instagram link");
+  }
+
+  const oembed = await fetchViaOEmbed(parsed);
+
+  let ytdlp: YtDlpResult | null = null;
+  let ytdlpError: string | null = null;
+  try {
+    ytdlp = await fetchViaYtDlp(parsed.normalizedUrl);
+  } catch (err) {
+    ytdlpError = err instanceof Error ? err.message : String(err);
+  }
+
+  // If both strategies produced nothing usable, fail loudly.
+  if (!ytdlp && !oembed) {
+    throw new Error(
+      `Could not fetch video metadata${ytdlpError ? `: ${ytdlpError}` : ""}`,
+    );
+  }
+
+  return {
+    platform: parsed.platform,
+    platformVideoId:
+      ytdlp?.platformVideoId ?? parsed.platformVideoId ?? null,
+    caption: ytdlp?.caption ?? oembed?.caption ?? null,
+    thumbnailUrl: ytdlp?.thumbnailUrl ?? oembed?.thumbnailUrl ?? null,
+    viewCount: ytdlp?.viewCount ?? 0,
+    likeCount: ytdlp?.likeCount ?? 0,
+    commentCount: ytdlp?.commentCount ?? 0,
+    postedAt: ytdlp?.postedAt ?? null,
+  };
+}

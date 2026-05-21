@@ -13,6 +13,7 @@ import {
   DollarSign,
   MessageSquare,
   Building2,
+  Sparkles,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -28,6 +29,7 @@ import AdminDebugTab from "./components/AdminDebugTab";
 import AdminCostsTab from "./components/AdminCostsTab";
 import AdminFeedbackTab from "./components/AdminFeedbackTab";
 import AdminBrandBillingTab from "./components/AdminBrandBillingTab";
+import AdminInspirationTab from "./components/AdminInspirationTab";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -44,7 +46,7 @@ export default function AdminPage() {
   const [settingsForm, setSettingsForm] = useState<SiteSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [activeTab, setActiveTab] = useState<"stats" | "settings" | "manage" | "debug" | "costs" | "feedback" | "brand-billing">("stats");
+  const [activeTab, setActiveTab] = useState<"stats" | "settings" | "manage" | "debug" | "costs" | "feedback" | "brand-billing" | "inspiration-content">("stats");
 
   // Usage tracker
   const [usageData, setUsageData] = useState<UsageData | null>(null);
@@ -707,6 +709,17 @@ export default function AdminPage() {
               <Building2 className="w-4 h-4 inline mr-1.5" />
               Brand Billing
             </button>
+            <button
+              onClick={() => setActiveTab("inspiration-content")}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                activeTab === "inspiration-content"
+                  ? "bg-amber-600/20 text-amber-400"
+                  : "text-themed-muted hover:text-themed"
+              }`}
+            >
+              <Sparkles className="w-4 h-4 inline mr-1.5" />
+              Inspiration
+            </button>
           </div>
         </div>
 
@@ -780,6 +793,8 @@ export default function AdminPage() {
             <AdminCostsTab />
           ) : activeTab === "brand-billing" ? (
             <AdminBrandBillingTab />
+          ) : activeTab === "inspiration-content" ? (
+            <AdminInspirationTab />
           ) : null}
         </AnimatePresence>
       </div>
