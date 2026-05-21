@@ -56,10 +56,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-
-dayjs.extend(relativeTime);
+import { format, isBefore, isSameDay, subDays } from "date-fns";
 
 type SortOption = "recent" | "upcoming" | "oldest";
 type PlatformFilter = "ALL" | "instagram" | "tiktok";
@@ -166,13 +163,13 @@ interface GraphEntry {
 
 function buildChartData(entries: GraphEntry[], range: TimeRange, platform: PlatformFilter) {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
-  const now = dayjs();
+  const now = new Date();
   return Array.from({ length: days }, (_, i) => {
-    const day = now.subtract(days - 1 - i, "day");
+    const day = subDays(now, days - 1 - i);
     let instagram = 0;
     let tiktok = 0;
     for (const entry of entries) {
-      if (!dayjs(entry.date).isSame(day, "day")) continue;
+      if (!isSameDay(new Date(entry.date), day)) continue;
       const platforms = entry.platforms ?? [];
       if (platforms.includes("instagram")) instagram++;
       if (platforms.includes("tiktok")) tiktok++;
@@ -180,13 +177,13 @@ function buildChartData(entries: GraphEntry[], range: TimeRange, platform: Platf
     }
     if (platform === "instagram") tiktok = 0;
     if (platform === "tiktok") instagram = 0;
-    return { date: day.format("MMM D"), instagram, tiktok };
+    return { date: format(day, "MMM d"), instagram, tiktok };
   });
 }
 
 function buildPlaceholderData() {
   return Array.from({ length: 30 }, (_, i) => ({
-    date: dayjs().subtract(29 - i, "day").format("MMM D"),
+    date: format(subDays(new Date(), 29 - i), "MMM d"),
     instagram: Math.round(Math.sin(i / 4) * 1.5 + 2),
     tiktok: Math.round(Math.cos(i / 3.5) * 1.2 + 1.8),
   }));
@@ -1651,7 +1648,7 @@ export default function CampaignDetailPage() {
           ) : (
             <div className="space-y-2">
               {instagramAccounts.map((a) => {
-                const expired = a.tokenExpired || (a.tokenExpiresAt ? dayjs(a.tokenExpiresAt).isBefore(dayjs()) : false);
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
@@ -1827,7 +1824,7 @@ export default function CampaignDetailPage() {
           ) : (
             <div className="space-y-2">
               {youtubeAccounts.map((a) => {
-                const expired = a.tokenExpired || (a.tokenExpiresAt ? dayjs(a.tokenExpiresAt).isBefore(dayjs()) : false);
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? isBefore(new Date(a.tokenExpiresAt), new Date()) : false);
                 return (
                   <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
                     <div className="flex items-center justify-between">
@@ -2093,7 +2090,7 @@ export default function CampaignDetailPage() {
             <DateTimePicker
               value={rescheduleDate}
               onChange={(v) => setRescheduleDate(v)}
-              min={dayjs().format("YYYY-MM-DDTHH:mm")}
+              min={format(new Date(), "yyyy-MM-dd'T'HH:mm")}
               className="w-full mb-4"
             />
             <div className="flex gap-3 justify-end">

@@ -2,10 +2,7 @@
 
 import { Instagram, Eye, Heart, MessageCircle, Link2 } from "lucide-react";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-
-dayjs.extend(relativeTime);
+import { timeAgo } from "@/lib/relative-time";
 
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -115,7 +112,7 @@ export function UnifiedVideoCard({
 
         {/* Posted date */}
         <div className="absolute bottom-2 left-2 bg-black/60 backdrop-blur-sm rounded-full px-2 py-0.5 text-[10px] text-white">
-          {dayjs(earliestPost.postedAt).fromNow()}
+          {timeAgo(earliestPost.postedAt)}
         </div>
       </div>
 

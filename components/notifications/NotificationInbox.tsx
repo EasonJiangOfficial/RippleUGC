@@ -4,10 +4,7 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Bell, Check, ExternalLink } from "lucide-react";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-
-dayjs.extend(relativeTime);
+import { timeAgo } from "@/lib/relative-time";
 
 interface NotificationItem {
   readonly id: string;
@@ -198,7 +195,7 @@ export function NotificationInbox() {
                         </p>
                         <div className="flex items-center gap-2 mt-1">
                           <span className="text-[10px] text-themed-dim">
-                            {dayjs(notification.createdAt).fromNow()}
+                            {timeAgo(notification.createdAt)}
                           </span>
                           {notification.linkUrl && (
                             <ExternalLink className="w-3 h-3 text-themed-dim" />

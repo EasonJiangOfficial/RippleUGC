@@ -32,10 +32,8 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-
-dayjs.extend(relativeTime);
+import { format } from "date-fns";
+import { timeAgo } from "@/lib/relative-time";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -435,7 +433,7 @@ export default function BrandDashboardPage() {
                       <div className="mt-1 flex items-center gap-2 text-xs text-themed-dim flex-wrap">
                         <span>{item.campaignName}</span>
                         <span>·</span>
-                        <span>{dayjs(item.publishedAt).fromNow()}</span>
+                        <span>{timeAgo(item.publishedAt)}</span>
                       </div>
                     </div>
                   </div>
@@ -458,7 +456,7 @@ export default function BrandDashboardPage() {
 // ─── Charts ─────────────────────────────────────────────────────────────────
 
 function fmtDateShort(iso: string): string {
-  return dayjs(iso).format("MMM D");
+  return format(new Date(iso), "MMM d");
 }
 
 function fmtCompact(n: number): string {

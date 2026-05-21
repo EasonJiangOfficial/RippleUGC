@@ -21,7 +21,18 @@ import {
   LayoutGrid,
   List,
 } from "lucide-react";
-import dayjs from "dayjs";
+import {
+  addDays,
+  addMonths,
+  addWeeks,
+  format,
+  isSameDay,
+  set,
+  setDate,
+  startOfWeek,
+  subMonths,
+  subWeeks,
+} from "date-fns";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -103,9 +114,9 @@ function getFirstDayOfMonth(year: number, month: number) {
   return new Date(year, month, 1).getDay();
 }
 
-function getWeekDays(date: dayjs.Dayjs): dayjs.Dayjs[] {
-  const start = date.startOf("week");
-  return Array.from({ length: 7 }, (_, i) => start.add(i, "day"));
+function getWeekDays(date: Date): Date[] {
+  const start = startOfWeek(date);
+  return Array.from({ length: 7 }, (_, i) => addDays(start, i));
 }
 
 function getHours(): number[] {
@@ -142,14 +153,14 @@ function CalendarPostCard({
         )}
         <span className="truncate font-medium">
           {compact
-            ? dayjs(post.scheduledAt).format("h:mm A")
+            ? format(new Date(post.scheduledAt), "h:mm a")
             : post.description || "No description"}
         </span>
       </div>
       {!compact && (
         <div className="flex items-center gap-1.5 mt-1">
           <span className="text-[10px] opacity-70">
-            {dayjs(post.scheduledAt).format("h:mm A")}
+            {format(new Date(post.scheduledAt), "h:mm a")}
           </span>
           <div className="flex gap-1">
             {post.targets.map((t) => (
@@ -169,8 +180,8 @@ function CalendarPostCard({
 export function PostCalendar() {
   const router = useRouter();
   const toast = useToast();
-  const today = dayjs();
-  const [currentDate, setCurrentDate] = useState(today);
+  const today = new Date();
+  const [currentDate, setCurrentDate] = useState<Date>(today);
   const [posts, setPosts] = useState<CalendarPost[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>("month");
@@ -239,30 +250,32 @@ export function PostCalendar() {
     e.dataTransfer.dropEffect = "move";
   };
 
-  const handleDropOnDate = (targetDate: dayjs.Dayjs) => {
+  const handleDropOnDate = (targetDate: Date) => {
     if (!draggedPost) return;
 
     // Keep the original time but change the date
-    const original = dayjs(draggedPost.scheduledAt);
-    const newDate = targetDate
-      .hour(original.hour())
-      .minute(original.minute())
-      .second(0)
-      .toDate();
+    const original = new Date(draggedPost.scheduledAt);
+    const newDate = set(targetDate, {
+      hours: original.getHours(),
+      minutes: original.getMinutes(),
+      seconds: 0,
+      milliseconds: 0,
+    });
 
     reschedulePost(draggedPost.id, newDate);
     setDraggedPost(null);
   };
 
-  const handleDropOnHour = (targetDate: dayjs.Dayjs, hour: number) => {
+  const handleDropOnHour = (targetDate: Date, hour: number) => {
     if (!draggedPost) return;
 
-    const original = dayjs(draggedPost.scheduledAt);
-    const newDate = targetDate
-      .hour(hour)
-      .minute(original.minute())
-      .second(0)
-      .toDate();
+    const original = new Date(draggedPost.scheduledAt);
+    const newDate = set(targetDate, {
+      hours: hour,
+      minutes: original.getMinutes(),
+      seconds: 0,
+      milliseconds: 0,
+    });
 
     reschedulePost(draggedPost.id, newDate);
     setDraggedPost(null);
@@ -270,13 +283,23 @@ export function PostCalendar() {
 
   // ─── Click-to-create ───────────────────────────────────────────────────
 
-  const handleCreateOnDate = (date: dayjs.Dayjs) => {
-    const scheduledAt = date.hour(12).minute(0).second(0).toISOString();
+  const handleCreateOnDate = (date: Date) => {
+    const scheduledAt = set(date, {
+      hours: 12,
+      minutes: 0,
+      seconds: 0,
+      milliseconds: 0,
+    }).toISOString();
     router.push(`/posts/create?scheduledAt=${encodeURIComponent(scheduledAt)}`);
   };
 
-  const handleCreateOnHour = (date: dayjs.Dayjs, hour: number) => {
-    const scheduledAt = date.hour(hour).minute(0).second(0).toISOString();
+  const handleCreateOnHour = (date: Date, hour: number) => {
+    const scheduledAt = set(date, {
+      hours: hour,
+      minutes: 0,
+      seconds: 0,
+      milliseconds: 0,
+    }).toISOString();
     router.push(`/posts/create?scheduledAt=${encodeURIComponent(scheduledAt)}`);
   };
 
@@ -284,54 +307,55 @@ export function PostCalendar() {
 
   const goBack = () => {
     setSelectedDay(null);
-    if (viewMode === "month") setCurrentDate((d) => d.subtract(1, "month"));
-    else if (viewMode === "week") setCurrentDate((d) => d.subtract(1, "week"));
-    else setCurrentDate((d) => d.subtract(1, "day"));
+    if (viewMode === "month") setCurrentDate((d) => subMonths(d, 1));
+    else if (viewMode === "week") setCurrentDate((d) => subWeeks(d, 1));
+    else setCurrentDate((d) => addDays(d, -1));
   };
 
   const goForward = () => {
     setSelectedDay(null);
-    if (viewMode === "month") setCurrentDate((d) => d.add(1, "month"));
-    else if (viewMode === "week") setCurrentDate((d) => d.add(1, "week"));
-    else setCurrentDate((d) => d.add(1, "day"));
+    if (viewMode === "month") setCurrentDate((d) => addMonths(d, 1));
+    else if (viewMode === "week") setCurrentDate((d) => addWeeks(d, 1));
+    else setCurrentDate((d) => addDays(d, 1));
   };
 
   const goToday = () => {
-    setCurrentDate(dayjs());
+    setCurrentDate(new Date());
     setSelectedDay(null);
   };
 
   const headerLabel = () => {
-    if (viewMode === "month") return currentDate.format("MMMM YYYY");
+    if (viewMode === "month") return format(currentDate, "MMMM yyyy");
     if (viewMode === "week") {
       const weekDays = getWeekDays(currentDate);
-      return `${weekDays[0].format("MMM D")} – ${weekDays[6].format("MMM D, YYYY")}`;
+      return `${format(weekDays[0], "MMM d")} – ${format(weekDays[6], "MMM d, yyyy")}`;
     }
-    return currentDate.format("dddd, MMMM D, YYYY");
+    return format(currentDate, "EEEE, MMMM d, yyyy");
   };
 
   // ─── Post grouping helpers ─────────────────────────────────────────────
 
-  const getPostsForDate = (date: dayjs.Dayjs): CalendarPost[] =>
-    posts.filter((p) => dayjs(p.scheduledAt).isSame(date, "day"));
+  const getPostsForDate = (date: Date): CalendarPost[] =>
+    posts.filter((p) => isSameDay(new Date(p.scheduledAt), date));
 
-  const getPostsForHour = (date: dayjs.Dayjs, hour: number): CalendarPost[] =>
-    posts.filter(
-      (p) => dayjs(p.scheduledAt).isSame(date, "day") && dayjs(p.scheduledAt).hour() === hour
-    );
+  const getPostsForHour = (date: Date, hour: number): CalendarPost[] =>
+    posts.filter((p) => {
+      const scheduled = new Date(p.scheduledAt);
+      return isSameDay(scheduled, date) && scheduled.getHours() === hour;
+    });
 
   // ─── Month view data ──────────────────────────────────────────────────
 
-  const year = currentDate.year();
-  const month = currentDate.month();
+  const year = currentDate.getFullYear();
+  const month = currentDate.getMonth();
   const daysInMonth = getDaysInMonth(year, month);
   const firstDay = getFirstDayOfMonth(year, month);
 
   const postsByDay: Record<number, CalendarPost[]> = {};
   for (const post of posts) {
-    const d = dayjs(post.scheduledAt);
-    if (d.year() === year && d.month() === month) {
-      const day = d.date();
+    const d = new Date(post.scheduledAt);
+    if (d.getFullYear() === year && d.getMonth() === month) {
+      const day = d.getDate();
       if (!postsByDay[day]) postsByDay[day] = [];
       postsByDay[day].push(post);
     }
@@ -483,14 +507,17 @@ export function PostCalendar() {
               {Array.from({ length: daysInMonth }).map((_, i) => {
                 const day = i + 1;
                 const isToday =
-                  today.year() === year && today.month() === month && today.date() === day;
+                  today.getFullYear() === year &&
+                  today.getMonth() === month &&
+                  today.getDate() === day;
                 const hasPosts = !!postsByDay[day];
                 const isSelected = selectedDay === day;
                 const dayPosts = (postsByDay[day] ?? []).slice().sort(
                   (a, b) =>
-                    dayjs(a.scheduledAt).valueOf() - dayjs(b.scheduledAt).valueOf(),
+                    new Date(a.scheduledAt).getTime() -
+                    new Date(b.scheduledAt).getTime(),
                 );
-                const cellDate = dayjs(new Date(year, month, day));
+                const cellDate = new Date(year, month, day);
                 const VISIBLE_BLOCKS = 3;
                 const overflow = Math.max(0, dayPosts.length - VISIBLE_BLOCKS);
 
@@ -529,7 +556,7 @@ export function PostCalendar() {
                         {dayPosts.slice(0, VISIBLE_BLOCKS).map((p) => {
                           const colorClass =
                             STATUS_COLORS[p.status] ?? STATUS_COLORS.SCHEDULED;
-                          const time = dayjs(p.scheduledAt).format("h:mma");
+                          const time = format(new Date(p.scheduledAt), "h:mmaaa");
                           const label = p.description?.trim() || "Untitled";
                           return (
                             <div
@@ -602,7 +629,7 @@ export function PostCalendar() {
                     <div className="flex items-center gap-3">
                       <CalendarDays className="w-5 h-5 text-blue-500" />
                       <h3 className="text-lg font-semibold text-themed">
-                        {currentDate.date(selectedDay).format("MMMM D, YYYY")}
+                        {format(setDate(currentDate, selectedDay), "MMMM d, yyyy")}
                       </h3>
                       <span className="text-sm text-themed-dim">
                         {selectedPosts.length} post{selectedPosts.length !== 1 ? "s" : ""}
@@ -610,7 +637,7 @@ export function PostCalendar() {
                     </div>
                     <button
                       onClick={() =>
-                        handleCreateOnDate(dayjs(new Date(year, month, selectedDay)))
+                        handleCreateOnDate(new Date(year, month, selectedDay))
                       }
                       className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors"
                     >
@@ -657,7 +684,7 @@ export function PostCalendar() {
                                 </p>
                                 <div className="flex items-center gap-3 mt-0.5">
                                   <span className="text-xs text-themed-dim">
-                                    {dayjs(post.scheduledAt).format("h:mm A")}
+                                    {format(new Date(post.scheduledAt), "h:mm a")}
                                   </span>
                                   <div className="flex gap-1.5">
                                     {post.targets.map((t) => (
@@ -701,7 +728,7 @@ export function PostCalendar() {
             <div className="grid grid-cols-8 gap-1 mb-2">
               <div className="text-xs text-themed-dim py-2 text-center">Time</div>
               {getWeekDays(currentDate).map((d) => {
-                const isToday = d.isSame(today, "day");
+                const isToday = isSameDay(d, today);
                 return (
                   <div
                     key={d.toString()}
@@ -709,13 +736,13 @@ export function PostCalendar() {
                       isToday ? "bg-blue-600/10" : ""
                     }`}
                   >
-                    <div className="text-xs font-medium text-themed-dim">{d.format("ddd")}</div>
+                    <div className="text-xs font-medium text-themed-dim">{format(d, "EEE")}</div>
                     <div
                       className={`text-sm font-bold ${
                         isToday ? "text-blue-500" : "text-themed-muted"
                       }`}
                     >
-                      {d.format("D")}
+                      {format(d, "d")}
                     </div>
                   </div>
                 );
@@ -728,7 +755,7 @@ export function PostCalendar() {
                 <div key={hour} className="grid grid-cols-8 gap-1 group/row">
                   {/* Time label */}
                   <div className="text-[10px] text-themed-dim text-right pr-2 py-2 leading-none">
-                    {dayjs().hour(hour).format("h A")}
+                    {format(set(new Date(), { hours: hour }), "h a")}
                   </div>
 
                   {/* Day columns */}
@@ -807,7 +834,8 @@ export function PostCalendar() {
           <div className="max-h-[600px] overflow-y-auto space-y-0">
             {HOURS.map((hour) => {
               const hourPosts = getPostsForHour(currentDate, hour);
-              const isCurrentHour = today.isSame(currentDate, "day") && today.hour() === hour;
+              const isCurrentHour =
+                isSameDay(today, currentDate) && today.getHours() === hour;
 
               return (
                 <div
@@ -825,7 +853,7 @@ export function PostCalendar() {
                         isCurrentHour ? "text-blue-500" : "text-themed-dim"
                       }`}
                     >
-                      {dayjs().hour(hour).format("h:00 A")}
+                      {format(set(new Date(), { hours: hour }), "h:00 a")}
                     </span>
                   </div>
 
@@ -868,7 +896,7 @@ export function PostCalendar() {
                                 </p>
                                 <div className="flex items-center gap-2 mt-0.5">
                                   <span className="text-[10px] opacity-70">
-                                    {dayjs(post.scheduledAt).format("h:mm A")}
+                                    {format(new Date(post.scheduledAt), "h:mm a")}
                                   </span>
                                   <div className="flex gap-1">
                                     {post.targets.map((t) => (

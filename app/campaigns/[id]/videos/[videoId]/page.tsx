@@ -7,8 +7,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { motion } from "framer-motion";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
+import { format } from "date-fns";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import {
   ArrowLeft,
@@ -21,8 +20,6 @@ import {
   Link2,
   ExternalLink,
 } from "lucide-react";
-
-dayjs.extend(relativeTime);
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -187,7 +184,7 @@ export default function PostedVideoDetailPage() {
                 {video.postedAt && (
                   <div className="flex items-center gap-2 text-sm text-themed-muted">
                     <CalendarDays className="w-4 h-4 text-blue-500" />
-                    <span>Posted: {dayjs(video.postedAt).format("MMM D, YYYY · h:mm A")}</span>
+                    <span>Posted: {format(new Date(video.postedAt), "MMM d, yyyy · h:mm a")}</span>
                   </div>
                 )}
               </div>
@@ -312,7 +309,7 @@ export default function PostedVideoDetailPage() {
 
                   {/* Posted time */}
                   <div className="text-xs text-themed-dim shrink-0">
-                    {dayjs(post.postedAt).format("MMM D, h:mm A")}
+                    {format(new Date(post.postedAt), "MMM d, h:mm a")}
                   </div>
                 </div>
               </motion.div>

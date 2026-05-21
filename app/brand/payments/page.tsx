@@ -30,7 +30,7 @@ import {
   Trash2,
   Info,
 } from "lucide-react";
-import dayjs from "dayjs";
+import { format } from "date-fns";
 import { useToast } from "@/lib/toast-context";
 import { PayNowModal, type PayNowPaymentRecord } from "@/components/brand/PayNowModal";
 import { PaymentIntegrationsCard } from "@/components/brand/PaymentIntegrationsCard";
@@ -886,8 +886,8 @@ export default function BrandCreatorPaymentsPage() {
                           {cycle.campaign.name}
                         </p>
                         <p className="text-xs text-themed-muted">
-                          {dayjs(cycle.periodStart).format("MMM D")} &ndash;{" "}
-                          {dayjs(cycle.periodEnd).format("MMM D, YYYY")}
+                          {format(new Date(cycle.periodStart), "MMM d")} &ndash;{" "}
+                          {format(new Date(cycle.periodEnd), "MMM d, yyyy")}
                         </p>
                       </div>
                     </div>
@@ -1115,7 +1115,7 @@ export default function BrandCreatorPaymentsPage() {
                               </Badge>
                             </td>
                             <td className="px-4 py-3 text-sm text-themed-muted">
-                              {dayjs(payment.createdAt).format("MMM D, YYYY")}
+                              {format(new Date(payment.createdAt), "MMM d, yyyy")}
                             </td>
                             <td className="px-4 py-3">
                               <div className="flex items-center gap-2">

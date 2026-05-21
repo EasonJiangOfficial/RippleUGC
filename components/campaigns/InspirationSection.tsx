@@ -17,10 +17,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { InspirationCard } from "./InspirationCard";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-
-dayjs.extend(relativeTime);
+import { timeAgo } from "@/lib/relative-time";
 
 interface InspirationVideo {
   id: string;
@@ -295,7 +292,7 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
                     {lastUpdated && (
                       <span className="flex items-center gap-1 text-[10px] text-themed/40">
                         <Clock className="w-3 h-3" />
-                        Updated {dayjs(lastUpdated).fromNow()}
+                        Updated {timeAgo(lastUpdated)}
                       </span>
                     )}
                   </div>

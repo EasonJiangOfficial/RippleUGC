@@ -30,7 +30,7 @@ import {
   ResponsiveContainer,
   Legend,
 } from "recharts";
-import dayjs from "dayjs";
+import { format, isSameDay, subDays } from "date-fns";
 import {
   isTutorialActive,
   setTutorialCampaignId,
@@ -101,19 +101,19 @@ interface GraphEntry {
 // Build chart data from posts
 function buildChartData(entries: GraphEntry[], range: TimeRange, platform: ChartPlatform) {
   const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
-  const now = dayjs();
+  const now = new Date();
 
   const data: { date: string; instagram: number; tiktok: number }[] = [];
 
   for (let i = days - 1; i >= 0; i--) {
-    const day = now.subtract(i, "day");
-    const label = day.format("MMM D");
+    const day = subDays(now, i);
+    const label = format(day, "MMM d");
 
     let instagram = 0;
     let tiktok = 0;
 
     for (const entry of entries) {
-      if (!dayjs(entry.date).isSame(day, "day")) continue;
+      if (!isSameDay(new Date(entry.date), day)) continue;
 
       const platforms = entry.platforms ?? [];
       if (platforms.includes("instagram")) instagram++;

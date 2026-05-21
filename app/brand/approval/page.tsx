@@ -19,10 +19,8 @@ import {
   Play,
   X,
 } from "lucide-react";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-
-dayjs.extend(relativeTime);
+import { format } from "date-fns";
+import { timeAgo } from "@/lib/relative-time";
 
 interface PendingPost {
   readonly id: string;
@@ -422,10 +420,10 @@ export default function BrandApprovalPage() {
                       <div className="flex items-center gap-2 text-xs text-themed-dim">
                         <Clock className="w-3 h-3" />
                         <span>
-                          Scheduled for {dayjs(post.scheduledAt).format("MMM D, h:mm A")}
+                          Scheduled for {format(new Date(post.scheduledAt), "MMM d, h:mm a")}
                         </span>
                         <span className="text-themed-dim">
-                          ({dayjs(post.scheduledAt).fromNow()})
+                          ({timeAgo(post.scheduledAt)})
                         </span>
                       </div>
                     </div>

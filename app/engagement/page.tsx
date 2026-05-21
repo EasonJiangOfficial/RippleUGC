@@ -25,10 +25,7 @@ import {
 } from "lucide-react";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-
-dayjs.extend(relativeTime);
+import { format } from "date-fns";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -365,9 +362,9 @@ export default function EngagementPage() {
                   >
                     <td className="px-4 py-3 text-themed-muted whitespace-nowrap">
                       <div className="flex flex-col">
-                        <span>{dayjs(s.createdAt).format("MMM D, YYYY")}</span>
+                        <span>{format(new Date(s.createdAt), "MMM d, yyyy")}</span>
                         <span className="text-xs text-themed-dim">
-                          {dayjs(s.createdAt).format("h:mm A")}
+                          {format(new Date(s.createdAt), "h:mm a")}
                         </span>
                       </div>
                     </td>

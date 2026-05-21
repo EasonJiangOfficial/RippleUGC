@@ -3,10 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { Button } from "@/components/ui/Button";
 import { MessageCircle, Send } from "lucide-react";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-
-dayjs.extend(relativeTime);
+import { timeAgo } from "@/lib/relative-time";
 
 interface CommentAuthor {
   readonly id: string;
@@ -137,7 +134,7 @@ export function PostCommentThread({ scheduledPostId }: PostCommentThreadProps) {
                       {comment.author.name ?? comment.author.email}
                     </span>
                     <span className="text-[10px] text-themed-dim">
-                      {dayjs(comment.createdAt).fromNow()}
+                      {timeAgo(comment.createdAt)}
                     </span>
                   </div>
                   <p className="text-sm text-themed-muted leading-relaxed whitespace-pre-wrap">

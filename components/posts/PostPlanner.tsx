@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
 import { motion } from "framer-motion";
 import { Plus, CalendarDays, Folders, Info, ClipboardList, CalendarCheck, FileEdit, Trash2, Layers, ChevronDown } from "lucide-react";
-import dayjs from "dayjs";
+import { addDays, format, isSameDay, parseISO } from "date-fns";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -198,13 +198,15 @@ interface PostPlannerProps {
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 function dayLabel(dateStr: string): string {
-  const d = dayjs(dateStr);
-  const today = dayjs().format("YYYY-MM-DD");
-  const tomorrow = dayjs().add(1, "day").format("YYYY-MM-DD");
-  const key = d.format("YYYY-MM-DD");
-  if (key === today) return `Today, ${d.format("MMMM D")}`;
-  if (key === tomorrow) return `Tomorrow, ${d.format("MMMM D")}`;
-  return `${d.format("dddd")}, ${d.format("MMMM D")}`;
+  // dateStr is a local "yyyy-MM-dd" — parseISO keeps it at local midnight
+  // (new Date("yyyy-MM-dd") would parse as UTC and shift the day).
+  const d = parseISO(dateStr);
+  const today = format(new Date(), "yyyy-MM-dd");
+  const tomorrow = format(addDays(new Date(), 1), "yyyy-MM-dd");
+  const key = format(d, "yyyy-MM-dd");
+  if (key === today) return `Today, ${format(d, "MMMM d")}`;
+  if (key === tomorrow) return `Tomorrow, ${format(d, "MMMM d")}`;
+  return `${format(d, "EEEE")}, ${format(d, "MMMM d")}`;
 }
 
 const STATUS_BADGE_VARIANT: Record<string, "default" | "success" | "warning" | "error" | "glass"> = {
@@ -391,7 +393,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
     const count = viewMode === "day" ? 1 : 7;
     const result: string[] = [];
     for (let i = 0; i < count; i++) {
-      result.push(dayjs().add(i, "day").format("YYYY-MM-DD"));
+      result.push(format(addDays(new Date(), i), "yyyy-MM-dd"));
     }
     return result;
   }, [viewMode]);
@@ -417,17 +419,17 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
   // Build flat slots per day across all campaigns
   const getSlotsForDay = useCallback(
     (date: string): Slot[] => {
-      const startOfDay = dayjs(date).startOf("day");
-      const endOfDay = dayjs(date).endOf("day");
-      const isToday = dayjs(date).isSame(dayjs(), "day");
+      // `date` is a local "yyyy-MM-dd"; parseISO keeps it at local midnight.
+      const dayDate = parseISO(date);
+      const isToday = isSameDay(dayDate, new Date());
 
       // Planning view: for today, show all unposted posts (your to-do list)
       //                for future days, show posts scheduled for that day
       // Schedule view: show posts by their scheduled date
       const dayPosts = posts.filter((p) => {
-        const scheduled = dayjs(p.scheduledAt);
-        const created = dayjs(p.createdAt);
-        const inDay = (d: dayjs.Dayjs) => d.isAfter(startOfDay.subtract(1, "ms")) && d.isBefore(endOfDay.add(1, "ms"));
+        const scheduled = new Date(p.scheduledAt);
+        const created = new Date(p.createdAt);
+        const inDay = (d: Date) => isSameDay(d, dayDate);
 
         if (plannerMode === "planning" && isToday) {
           // Today in planning mode: show posts created today (including published
@@ -528,7 +530,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
       if (raw) {
         const all: string[] = JSON.parse(raw);
         // Keep only entries whose date part is today or in the future
-        const today = dayjs().format("YYYY-MM-DD");
+        const today = format(new Date(), "yyyy-MM-dd");
         const valid = all.filter((key) => {
           const parts = key.split(":");
           const date = parts[parts.length - 2]; // format: campaignId:date:slotIdx
@@ -844,13 +846,13 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                       <div className="space-y-2">
                         {group.posts
                           .slice()
-                          .sort((a, b) => dayjs(b.scheduledAt).valueOf() - dayjs(a.scheduledAt).valueOf())
+                          .sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime())
                           .map((post) => (
                             <div
                               key={post.id}
                               className="relative w-full p-3 rounded-xl border-2 bg-white dark:bg-white/5 text-left cursor-pointer hover:shadow-md transition-shadow"
                               style={{ borderColor: group.color }}
-                              onClick={() => onBlockClick(post.campaignId ?? "", dayjs(post.scheduledAt).format("YYYY-MM-DD"), post.id)}
+                              onClick={() => onBlockClick(post.campaignId ?? "", format(new Date(post.scheduledAt), "yyyy-MM-dd"), post.id)}
                               role="button"
                               tabIndex={0}
                               onKeyDown={(e) => {
@@ -858,7 +860,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                                   e.preventDefault();
                                   onBlockClick(
                                     post.campaignId ?? "",
-                                    dayjs(post.scheduledAt).format("YYYY-MM-DD"),
+                                    format(new Date(post.scheduledAt), "yyyy-MM-dd"),
                                     post.id,
                                   );
                                 }
@@ -870,7 +872,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                                     {post.description ?? "(no caption)"}
                                   </p>
                                   <p className="text-[10px] text-themed-dim mt-1">
-                                    {dayjs(post.scheduledAt).format("MMM D, h:mm a")}
+                                    {format(new Date(post.scheduledAt), "MMM d, h:mm aaa")}
                                   </p>
                                 </div>
                                 <Badge
@@ -1000,7 +1002,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                             : "No description"}
                         </p>
                         <p className="text-[10px] text-themed-muted mt-1">
-                          {dayjs(post.scheduledAt).format("h:mm A")}
+                          {format(new Date(post.scheduledAt), "h:mm a")}
                         </p>
                       </div>
                     );

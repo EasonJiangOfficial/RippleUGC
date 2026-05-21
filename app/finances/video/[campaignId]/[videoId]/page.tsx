@@ -6,8 +6,8 @@ import Link from "next/link";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { motion } from "framer-motion";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
+import { format } from "date-fns";
+import { timeAgo } from "@/lib/relative-time";
 import {
   ArrowLeft,
   Eye,
@@ -20,8 +20,6 @@ import {
   TrendingUp,
   Youtube,
 } from "lucide-react";
-
-dayjs.extend(relativeTime);
 
 const TikTokIcon = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 448 512" fill="currentColor">
@@ -192,7 +190,7 @@ export default function VideoDetailPage() {
               <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
                 {video.postedAt && (
                   <p className="text-sm text-themed-muted">
-                    Posted {dayjs(video.postedAt).format("MMM D, YYYY · h:mm A")} ({dayjs(video.postedAt).fromNow()})
+                    Posted {format(new Date(video.postedAt), "MMM d, yyyy · h:mm a")} ({timeAgo(video.postedAt)})
                   </p>
                 )}
                 <Link

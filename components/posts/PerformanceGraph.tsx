@@ -11,7 +11,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import dayjs from "dayjs";
+import { format, isSameDay, subDays } from "date-fns";
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 type TimeRange = "7d" | "30d" | "90d";
@@ -62,17 +62,17 @@ export function PerformanceGraph() {
 
   const chartData = useMemo(() => {
     const days = timeRange === "7d" ? 7 : timeRange === "30d" ? 30 : 90;
-    const now = dayjs();
+    const now = new Date();
     return Array.from({ length: days }, (_, i) => {
-      const day = now.subtract(days - 1 - i, "day");
+      const day = subDays(now, days - 1 - i);
       let postsCount = 0;
       let views = 0;
       for (const entry of entries) {
-        if (!dayjs(entry.date).isSame(day, "day")) continue;
+        if (!isSameDay(new Date(entry.date), day)) continue;
         postsCount++;
         views += entry.views;
       }
-      return { date: day.format("MMM D"), posts: postsCount, views };
+      return { date: format(day, "MMM d"), posts: postsCount, views };
     });
   }, [entries, timeRange]);
 

@@ -12,8 +12,8 @@ import { useToast } from "@/lib/toast-context";
 import { motion } from "framer-motion";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
 import { PostCommentThread } from "@/components/posts/PostCommentThread";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
+import { format } from "date-fns";
+import { timeAgo } from "@/lib/relative-time";
 import {
   ArrowLeft,
   Eye,
@@ -41,8 +41,6 @@ import {
   Share2,
   Timer,
 } from "lucide-react";
-
-dayjs.extend(relativeTime);
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -780,16 +778,16 @@ export default function PostDetailPage() {
               <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-themed">
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
                   <CalendarDays className="w-4 h-4 text-blue-500" />
-                  <span>Scheduled: {dayjs(post.scheduledAt).format("MMM D, YYYY · h:mm A")}</span>
+                  <span>Scheduled: {format(new Date(post.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
                 </div>
                 <div className="flex items-center gap-2 text-sm text-themed-muted">
                   <Clock className="w-4 h-4 text-themed-dim" />
-                  <span>Created: {dayjs(post.createdAt).fromNow()}</span>
+                  <span>Created: {timeAgo(post.createdAt)}</span>
                 </div>
                 {canReschedule && (
                   <button
                     onClick={() => {
-                      setRescheduleDate(dayjs(post.scheduledAt).format("YYYY-MM-DDTHH:mm"));
+                      setRescheduleDate(format(new Date(post.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
                       setShowReschedule(!showReschedule);
                     }}
                     className="flex items-center gap-1.5 text-xs text-blue-500 hover:text-blue-400 transition-colors ml-auto"
@@ -806,7 +804,7 @@ export default function PostDetailPage() {
                   <DateTimePicker
                     value={rescheduleDate}
                     onChange={(v) => setRescheduleDate(v)}
-                    min={dayjs().format("YYYY-MM-DDTHH:mm")}
+                    min={format(new Date(), "yyyy-MM-dd'T'HH:mm")}
                     size="sm"
                     className="flex-1"
                   />
@@ -1109,7 +1107,7 @@ export default function PostDetailPage() {
                 {/* Published time */}
                 {target.publishedAt && (
                   <div className="text-xs text-themed-dim shrink-0">
-                    {dayjs(target.publishedAt).format("MMM D, h:mm A")}
+                    {format(new Date(target.publishedAt), "MMM d, h:mm a")}
                   </div>
                 )}
 
@@ -1204,7 +1202,7 @@ export default function PostDetailPage() {
                 <div className="flex-1 min-w-0">
                   <p className="text-themed-muted">{log.message}</p>
                   <p className="text-[10px] text-themed-dim mt-0.5">
-                    {dayjs(log.createdAt).format("MMM D, h:mm:ss A")}
+                    {format(new Date(log.createdAt), "MMM d, h:mm:ss a")}
                   </p>
                 </div>
               </div>

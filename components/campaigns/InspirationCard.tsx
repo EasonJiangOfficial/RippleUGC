@@ -18,10 +18,8 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-
-dayjs.extend(relativeTime);
+import { format } from "date-fns";
+import { timeAgo } from "@/lib/relative-time";
 
 function fmtCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -185,7 +183,7 @@ export function InspirationCard({
                 </span>
               </div>
               <span className="text-[10px] text-themed-dim">
-                {dayjs(postedAt).fromNow()}
+                {timeAgo(postedAt)}
               </span>
             </div>
 
@@ -290,8 +288,8 @@ export function InspirationCard({
                     </span>
                   </div>
                   <span className="text-xs text-themed-dim">
-                    {dayjs(postedAt).format("MMM D, YYYY")} &middot;{" "}
-                    {dayjs(postedAt).fromNow()}
+                    {format(new Date(postedAt), "MMM d, yyyy")} &middot;{" "}
+                    {timeAgo(postedAt)}
                   </span>
                 </div>
 

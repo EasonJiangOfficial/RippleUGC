@@ -42,10 +42,6 @@ import {
 } from "lucide-react";
 import { PostCard } from "@/components/posts/PostCard";
 import { NotificationInbox } from "@/components/notifications/NotificationInbox";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-
-dayjs.extend(relativeTime);
 
 interface DashboardData {
   scheduledCount: number;

@@ -25,7 +25,7 @@ import {
   X,
   RotateCcw,
 } from "lucide-react";
-import dayjs from "dayjs";
+import { format } from "date-fns";
 import { resetTutorial } from "@/lib/tutorial-state";
 
 interface UserProfile {
@@ -370,7 +370,7 @@ export default function SettingsPage() {
               <CalendarDays className="h-4 w-4 text-themed-dim" />
               <span className="text-sm text-themed-muted">
                 {profile?.createdAt
-                  ? dayjs(profile.createdAt).format("MMMM D, YYYY")
+                  ? format(new Date(profile.createdAt), "MMMM d, yyyy")
                   : "--"}
               </span>
             </div>

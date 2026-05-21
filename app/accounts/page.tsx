@@ -11,13 +11,10 @@ import { Instagram, Trash2, ShieldAlert, RefreshCw, FolderOpen, Link2, Pencil } 
 import { YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 // import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal"; // re-enable when proxies ship
-import dayjs from "dayjs";
+import { format } from "date-fns";
 import { useToast } from "@/lib/toast-context";
-import relativeTime from "dayjs/plugin/relativeTime";
 
 import { openOAuthPopup } from "@/lib/oauth-popup";
-
-dayjs.extend(relativeTime);
 
 function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
@@ -824,7 +821,7 @@ export default function AccountsPage() {
 
                 <div className="mt-4 pt-4 border-t border-themed flex justify-between items-center">
                   <span className="text-xs text-themed-dim">
-                    Connected {dayjs(account.createdAt).format("MMM D")}
+                    Connected {format(new Date(account.createdAt), "MMM d")}
                   </span>
                   {account.tokenExpired && account.platform.toUpperCase() !== "TIKTOK" ? (
                     <Button

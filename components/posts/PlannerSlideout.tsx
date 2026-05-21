@@ -47,10 +47,8 @@ import {
   type YouTubeSettings,
 } from "@/components/posts/YouTubePostSettings";
 import { useSession } from "next-auth/react";
-import dayjs from "dayjs";
-import relativeTime from "dayjs/plugin/relativeTime";
-
-dayjs.extend(relativeTime);
+import { format } from "date-fns";
+import { timeAgo } from "@/lib/relative-time";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1438,18 +1436,18 @@ export function PlannerSlideout({
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-sm text-themed-muted">
             <CalendarDays className="w-4 h-4 text-blue-500" />
-            <span>{dayjs(existingPost.scheduledAt).format("MMM D, YYYY · h:mm A")}</span>
+            <span>{format(new Date(existingPost.scheduledAt), "MMM d, yyyy · h:mm a")}</span>
           </div>
           {existingPost.createdAt && (
             <div className="flex items-center gap-2 text-xs text-themed-dim">
               <Clock className="w-3 h-3" />
-              <span>Created {dayjs(existingPost.createdAt).fromNow()}</span>
+              <span>Created {timeAgo(existingPost.createdAt)}</span>
             </div>
           )}
           {canReschedule && (
             <button
               onClick={() => {
-                setRescheduleDate(dayjs(existingPost.scheduledAt).format("YYYY-MM-DDTHH:mm"));
+                setRescheduleDate(format(new Date(existingPost.scheduledAt), "yyyy-MM-dd'T'HH:mm"));
                 setShowReschedule(!showReschedule);
               }}
               className="text-xs text-blue-500 hover:text-blue-400 transition-colors ml-auto"
@@ -1465,7 +1463,7 @@ export function PlannerSlideout({
             <DateTimePicker
               value={rescheduleDate}
               onChange={(v) => setRescheduleDate(v)}
-              min={dayjs().format("YYYY-MM-DDTHH:mm")}
+              min={format(new Date(), "yyyy-MM-dd'T'HH:mm")}
               size="sm"
               className="flex-1"
             />
@@ -1600,7 +1598,7 @@ export function PlannerSlideout({
                   )}
                   <div className="flex-1 min-w-0">
                     <p className="text-themed-muted">{log.message}</p>
-                    <p className="text-themed-dim text-[10px]">{dayjs(log.createdAt).fromNow()}</p>
+                    <p className="text-themed-dim text-[10px]">{timeAgo(log.createdAt)}</p>
                   </div>
                 </div>
               ))}

@@ -37,7 +37,14 @@ import {
   Pencil,
 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
-import dayjs from "dayjs";
+import {
+  endOfDay,
+  format,
+  startOfDay,
+  startOfMonth,
+  startOfWeek,
+  startOfYear,
+} from "date-fns";
 
 type TimePeriod = "week" | "month" | "year" | "all" | "custom";
 type SortBy = "date" | "earnings" | "views";
@@ -307,20 +314,27 @@ export default function FinancesPage() {
 
     if (timePeriod === "custom") {
       if (customStart) {
-        const start = dayjs(customStart).startOf("day");
-        filtered = filtered.filter((e) => dayjs(e.postedAt).isAfter(start) || dayjs(e.postedAt).isSame(start));
+        const start = startOfDay(new Date(customStart)).getTime();
+        filtered = filtered.filter(
+          (e) => new Date(e.postedAt).getTime() >= start,
+        );
       }
       if (customEnd) {
-        const end = dayjs(customEnd).endOf("day");
-        filtered = filtered.filter((e) => dayjs(e.postedAt).isBefore(end) || dayjs(e.postedAt).isSame(end));
+        const end = endOfDay(new Date(customEnd)).getTime();
+        filtered = filtered.filter(
+          (e) => new Date(e.postedAt).getTime() <= end,
+        );
       }
     } else if (timePeriod !== "all") {
-      const now = dayjs();
-      const cutoff =
-        timePeriod === "week" ? now.startOf("week") :
-        timePeriod === "month" ? now.startOf("month") :
-        now.startOf("year");
-      filtered = filtered.filter((e) => dayjs(e.postedAt).isAfter(cutoff) || dayjs(e.postedAt).isSame(cutoff));
+      const now = new Date();
+      const cutoff = (
+        timePeriod === "week" ? startOfWeek(now) :
+        timePeriod === "month" ? startOfMonth(now) :
+        startOfYear(now)
+      ).getTime();
+      filtered = filtered.filter(
+        (e) => new Date(e.postedAt).getTime() >= cutoff,
+      );
     }
 
     const sorted = [...filtered];
@@ -341,7 +355,7 @@ export default function FinancesPage() {
     const totalEarned = counted.reduce((s, e) => s + e.totalEarned, 0);
     const totalVideos = counted.length;
     const avgPerVideo = totalVideos > 0 ? totalEarned / totalVideos : 0;
-    const thisMonthStart = dayjs().startOf("month").toDate();
+    const thisMonthStart = startOfMonth(new Date());
     const thisMonth = counted
       .filter((e) => new Date(e.postedAt) >= thisMonthStart)
       .reduce((s, e) => s + e.totalEarned, 0);
@@ -354,7 +368,7 @@ export default function FinancesPage() {
     const weeks = new Map<string, number>();
     for (const e of filteredEarnings) {
       if (e.excluded) continue;
-      const week = dayjs(e.postedAt).startOf("week").format("MMM D");
+      const week = format(startOfWeek(new Date(e.postedAt)), "MMM d");
       weeks.set(week, (weeks.get(week) ?? 0) + e.totalEarned);
     }
     return Array.from(weeks.entries())
@@ -366,7 +380,7 @@ export default function FinancesPage() {
     if (!filteredEarnings.length) return;
     const headers = ["Date", "Campaign", "Description", "Views", "Base Pay", "Bonus", "Total Earned", "Tier"];
     const rows = filteredEarnings.map((e) => [
-      dayjs(e.postedAt).format("YYYY-MM-DD"),
+      format(new Date(e.postedAt), "yyyy-MM-dd"),
       e.campaignName,
       `"${e.description.replace(/"/g, '""')}"`,
       e.totalViews,
@@ -380,7 +394,7 @@ export default function FinancesPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `earnings-${dayjs().format("YYYY-MM-DD")}.csv`;
+    a.download = `earnings-${format(new Date(), "yyyy-MM-dd")}.csv`;
     a.click();
     URL.revokeObjectURL(url);
     toast.success("CSV exported");
@@ -401,7 +415,7 @@ export default function FinancesPage() {
     : "All Campaigns";
 
   const selectedTimeName = timePeriod === "custom" && (customStart || customEnd)
-    ? `${customStart ? dayjs(customStart).format("MMM D") : "..."} – ${customEnd ? dayjs(customEnd).format("MMM D") : "..."}`
+    ? `${customStart ? format(new Date(customStart), "MMM d") : "..."} – ${customEnd ? format(new Date(customEnd), "MMM d") : "..."}`
     : TIME_OPTIONS.find((t) => t.value === timePeriod)?.label ?? "All Time";
   const selectedSortName = SORT_OPTIONS.find((s) => s.value === sortBy)?.label ?? "Most Recent";
 
@@ -656,7 +670,7 @@ export default function FinancesPage() {
                     className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""}`}
                   >
                     <td className={`px-4 py-3 text-themed-muted whitespace-nowrap ${isIgnored ? "line-through" : ""}`}>
-                      {dayjs(e.postedAt).format("MMM D, YYYY")}
+                      {format(new Date(e.postedAt), "MMM d, yyyy")}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
