@@ -1,11 +1,11 @@
 /**
- * Cross-platform matching trigger helpers.
+ * Cross-platform matching trigger.
  *
- * Matching only produces useful results when a campaign has BOTH an
- * Instagram and a TikTok account — that's when the same video posted to
- * both platforms can be grouped into a UnifiedVideo. So when an account
- * is attached to a campaign, we check whether that campaign now spans
- * both platforms and, if so, enqueue a match job.
+ * Matching produces useful results when a campaign has accounts on 2+
+ * platforms — that's when the same video posted to several platforms can
+ * be grouped into one UnifiedVideo (Instagram + TikTok + YouTube). So when
+ * an account is attached to a campaign, we check whether the campaign now
+ * spans 2+ platforms and, if so, enqueue a match job.
  *
  * The match worker (worker/index.ts) runs user-wide — it takes only a
  * userId — so the enqueued job re-matches every campaign the user owns.
@@ -13,11 +13,16 @@
  */
 import { prisma } from "@/lib/prisma";
 import { matchQueue } from "@/lib/queue";
+import type { Platform } from "@prisma/client";
+
+/** Platforms the cross-platform matcher groups across. */
+const MATCHABLE_PLATFORMS: Platform[] = ["INSTAGRAM", "TIKTOK", "YOUTUBE"];
 
 /**
- * If `campaignId` now has at least one active Instagram AND one active
- * TikTok account, enqueue a match job for the user. No-ops otherwise.
- * Never throws — matching is best-effort and must not block the caller.
+ * If `campaignId` now has active accounts on 2 or more distinct platforms
+ * (any mix of Instagram / TikTok / YouTube), enqueue a match job for the
+ * user. No-ops with fewer than 2 platforms. Never throws — matching is
+ * best-effort and must not block the caller.
  */
 export async function triggerMatchIfCampaignCrossPlatform(
   userId: string,
@@ -28,13 +33,17 @@ export async function triggerMatchIfCampaignCrossPlatform(
       where: {
         campaignId,
         disconnectedAt: null,
-        platform: { in: ["INSTAGRAM", "TIKTOK"] },
+        platform: { in: MATCHABLE_PLATFORMS },
       },
       select: { platform: true },
     });
 
+    // One account per platform per campaign is enforced elsewhere, so the
+    // distinct-platform count equals the account count — but count
+    // distinct platforms explicitly so the matcher is only triggered when
+    // a genuine cross-platform pairing is possible.
     const platforms = new Set(accounts.map((a) => a.platform));
-    if (!platforms.has("INSTAGRAM") || !platforms.has("TIKTOK")) {
+    if (platforms.size < 2) {
       return;
     }
 

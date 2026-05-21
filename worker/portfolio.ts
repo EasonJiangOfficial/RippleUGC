@@ -20,8 +20,8 @@
  *  - REDIS_URL, DATABASE_URL, DIRECT_URL
  *  - AWS_* / S3_BUCKET_NAME              (asset download + purge)
  *  - VERCEL_TOKEN, VERCEL_TEAM_ID, PORTFOLIO_BASE_DOMAIN
- *  - CLAUDE_CREDENTIALS_JSON             (subscription auth — written to
- *                                         ~/.claude/.credentials.json on boot)
+ *  - CLAUDE_CODE_OAUTH_TOKEN             (headless subscription auth — from
+ *                                         `claude setup-token`)
  *  - RESEND_API_KEY, RESEND_FROM
  *  - PORTFOLIO_MAX_GENERATIONS_PER_DAY   (optional cap)
  *  - PORTFOLIO_API_FALLBACK=1            (optional — allow ANTHROPIC_API_KEY)
@@ -136,33 +136,25 @@ function ensureCli(name: string, npmPackage: string): void {
 }
 
 /**
- * Write the Claude subscription credential to ~/.claude/.credentials.json so
- * the CLI authenticates against the subscription (no metered API spend).
- * Intentionally NOT setting ANTHROPIC_API_KEY.
+ * Verify the headless Claude Code auth token is present. The `claude` CLI
+ * reads `CLAUDE_CODE_OAUTH_TOKEN` natively for non-interactive auth on a
+ * subscription (generated via `claude setup-token`), so no credential file
+ * needs writing — the spawned CLI inherits it from the worker's env.
+ * Intentionally NOT setting ANTHROPIC_API_KEY (no metered API spend).
  */
-function writeClaudeCredentials(): void {
-  const json = process.env.CLAUDE_CREDENTIALS_JSON;
-  if (!json) {
+function checkClaudeAuth(): void {
+  if (!process.env.CLAUDE_CODE_OAUTH_TOKEN) {
     console.warn(
-      "[portfolio-worker] CLAUDE_CREDENTIALS_JSON not set — generation will fail until configured",
+      "[portfolio-worker] CLAUDE_CODE_OAUTH_TOKEN not set — generation will fail until configured",
     );
     return;
   }
-  try {
-    const claudeDir = path.join(homedir(), ".claude");
-    if (!existsSync(claudeDir)) mkdirSync(claudeDir, { recursive: true });
-    writeFileSync(path.join(claudeDir, ".credentials.json"), json, {
-      mode: 0o600,
-    });
-    console.log("[portfolio-worker] Claude credentials written ✓");
-  } catch (e) {
-    console.error("[portfolio-worker] Failed to write Claude credentials:", e);
-  }
+  console.log("[portfolio-worker] Claude Code OAuth token present ✓");
 }
 
 ensureCli("claude", "@anthropic-ai/claude-code");
 ensureCli("vercel", "vercel");
-writeClaudeCredentials();
+checkClaudeAuth();
 
 // ─── Redis connection ────────────────────────────────────────────────────────
 

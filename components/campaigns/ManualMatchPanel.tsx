@@ -2,16 +2,18 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { Instagram, Eye, Loader2, Link2, Link2Off, X } from "lucide-react";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
+type MatchPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+
 interface UnmatchedPost {
   id: string;
-  platform: "INSTAGRAM" | "TIKTOK";
+  platform: MatchPlatform;
   username: string;
   caption: string | null;
   mediaUrl: string | null;
@@ -37,9 +39,10 @@ interface MatchedGroup {
   platformPosts: MatchedPairPost[];
 }
 
+/** A user-selected manual pair — two posts from DIFFERENT platforms. */
 interface MatchPair {
-  igId: string;
-  ttId: string;
+  aId: string;
+  bId: string;
 }
 
 interface ManualMatchPanelProps {
@@ -48,6 +51,30 @@ interface ManualMatchPanelProps {
   campaignId: string;
   onClose: () => void;
   onMatched: () => void;
+}
+
+// ─── Platform display ───────────────────────────────────────────────────────
+
+const PLATFORM_ORDER: MatchPlatform[] = ["INSTAGRAM", "TIKTOK", "YOUTUBE"];
+const PLATFORM_LABEL: Record<MatchPlatform, string> = {
+  INSTAGRAM: "Instagram",
+  TIKTOK: "TikTok",
+  YOUTUBE: "YouTube",
+};
+
+function PlatformIcon({
+  platform,
+  className = "w-3 h-3",
+}: {
+  platform: string;
+  className?: string;
+}) {
+  const p = platform.toUpperCase();
+  if (p === "INSTAGRAM")
+    return <Instagram className={`${className} text-pink-500 shrink-0`} />;
+  if (p === "YOUTUBE")
+    return <YouTubeIcon className={`${className} text-red-500 shrink-0`} />;
+  return <TikTokIcon className={`${className} shrink-0`} />;
 }
 
 // ─── Colors ─────────────────────────────────────────────────────────────────
@@ -129,27 +156,28 @@ export function ManualMatchPanel({ open, campaignId, onClose, onMatched }: Manua
     }
   }, [open, fetchAll]);
 
-  // ── Unmatch a pair ──
+  // ── Unmatch a group ──
   async function handleUnmatch(group: MatchedGroup) {
-    if (!confirm("Unmatch this pair? They won't be auto-matched again.")) return;
+    if (!confirm("Unmatch this group? The videos won't be auto-matched again."))
+      return;
 
     setUnlinkingGroupId(group.id);
     try {
-      // Delete all links in the group
+      // Delete the first link — the backend dissolves the group once it
+      // drops below 2 links. For a 3-post group, removing one link leaves
+      // a valid 2-post group, so delete every link to fully dissolve it.
       for (const post of group.platformPosts) {
-        const res = await fetch(`/api/unified-videos/${group.id}/link/${post.linkId}`, {
-          method: "DELETE",
-        });
-        if (!res.ok) {
+        const res = await fetch(
+          `/api/unified-videos/${group.id}/link/${post.linkId}`,
+          { method: "DELETE" },
+        );
+        if (!res.ok && res.status !== 404) {
           const body = await res.json().catch(() => null);
-          // Group may already be dissolved after first unlink — that's fine
-          if (res.status !== 404) {
-            throw new Error(body?.error ?? "Failed to unmatch");
-          }
+          throw new Error(body?.error ?? "Failed to unmatch");
         }
-        break; // Only need to unlink one — the backend dissolves the 2-post group
+        if (res.status === 404) break; // group already dissolved
       }
-      toast.success("Pair unmatched");
+      toast.success("Unmatched");
       await fetchAll();
       onMatched();
     } catch (err: unknown) {
@@ -160,15 +188,15 @@ export function ManualMatchPanel({ open, campaignId, onClose, onMatched }: Manua
   }
 
   // ── Match selection logic ──
-  const pairedIds = new Set(pairs.flatMap((p) => [p.igId, p.ttId]));
+  const pairedIds = new Set(pairs.flatMap((p) => [p.aId, p.bId]));
 
   const postToPairIndex = new Map<string, number>();
   pairs.forEach((pair, i) => {
-    postToPairIndex.set(pair.igId, i);
-    postToPairIndex.set(pair.ttId, i);
+    postToPairIndex.set(pair.aId, i);
+    postToPairIndex.set(pair.bId, i);
   });
 
-  function handleSelect(postId: string, platform: "INSTAGRAM" | "TIKTOK") {
+  function handleSelect(postId: string) {
     if (pairedIds.has(postId)) return;
 
     if (!pendingId) {
@@ -181,19 +209,19 @@ export function ManualMatchPanel({ open, campaignId, onClose, onMatched }: Manua
     }
 
     const pendingPost = unmatchedPosts.find((p) => p.id === pendingId);
-    if (!pendingPost) {
+    const clickedPost = unmatchedPosts.find((p) => p.id === postId);
+    if (!pendingPost || !clickedPost) {
       setPendingId(postId);
       return;
     }
-    if (pendingPost.platform === platform) {
-      toast.error("Select one from each platform");
+    // A group holds at most one post per platform — the two must differ.
+    if (pendingPost.platform === clickedPost.platform) {
+      toast.error("Pick two posts from different platforms");
       setPendingId(postId);
       return;
     }
 
-    const igId = platform === "INSTAGRAM" ? postId : pendingId;
-    const ttId = platform === "TIKTOK" ? postId : pendingId;
-    setPairs((prev) => [...prev, { igId, ttId }]);
+    setPairs((prev) => [...prev, { aId: pendingId, bId: postId }]);
     setPendingId(null);
   }
 
@@ -212,7 +240,7 @@ export function ManualMatchPanel({ open, campaignId, onClose, onMatched }: Manua
         const res = await fetch("/api/unified-videos/create", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ platformPostIds: [pair.igId, pair.ttId] }),
+          body: JSON.stringify({ platformPostIds: [pair.aId, pair.bId] }),
         });
         if (!res.ok) throw new Error("Failed");
         succeeded++;
@@ -246,11 +274,17 @@ export function ManualMatchPanel({ open, campaignId, onClose, onMatched }: Manua
   }
 
   // ── Render ──
-  const igUnmatched = unmatchedPosts.filter((p) => p.platform === "INSTAGRAM");
-  const ttUnmatched = unmatchedPosts.filter((p) => p.platform === "TIKTOK");
+  // Bucket unmatched posts by platform — one column each. A YouTube post
+  // that lands here must show in its own column (previously YouTube posts
+  // were counted but rendered nowhere → "all matched" while count > 0).
+  const unmatchedByPlatform: Record<MatchPlatform, UnmatchedPost[]> = {
+    INSTAGRAM: unmatchedPosts.filter((p) => p.platform === "INSTAGRAM"),
+    TIKTOK: unmatchedPosts.filter((p) => p.platform === "TIKTOK"),
+    YOUTUBE: unmatchedPosts.filter((p) => p.platform === "YOUTUBE"),
+  };
 
   return (
-    <SlideoutPanel open={open} onClose={onClose} title="Match Videos" width="max-w-2xl">
+    <SlideoutPanel open={open} onClose={onClose} title="Match Videos" width="max-w-3xl">
       {/* Tabs */}
       <div className="flex border-b border-themed mb-4">
         <button
@@ -284,20 +318,17 @@ export function ManualMatchPanel({ open, campaignId, onClose, onMatched }: Manua
           <Spinner size="md" />
         </div>
       ) : tab === "matched" ? (
-        /* ── Matched Tab ── */
         <MatchedTab
           groups={matchedGroups}
           unlinkingGroupId={unlinkingGroupId}
           onUnmatch={handleUnmatch}
         />
       ) : (
-        /* ── Unmatched Tab ── */
         <UnmatchedTab
-          igPosts={igUnmatched}
-          ttPosts={ttUnmatched}
+          unmatchedByPlatform={unmatchedByPlatform}
+          unmatchedTotal={unmatchedPosts.length}
           pairs={pairs}
           pairedIds={pairedIds}
-          pendingId={pendingId}
           matching={matching}
           unmatchedPosts={unmatchedPosts}
           getPostStyle={getPostStyle}
@@ -325,22 +356,25 @@ function MatchedTab({
     return (
       <div className="flex flex-col items-center justify-center py-20 text-themed/50">
         <Link2 className="w-10 h-10 mb-3 opacity-40" />
-        <p className="text-sm font-medium">No matched pairs yet</p>
-        <p className="text-xs mt-1">Switch to the Unmatched tab to create pairs</p>
+        <p className="text-sm font-medium">No matched videos yet</p>
+        <p className="text-xs mt-1">Switch to the Unmatched tab to create matches</p>
       </div>
     );
   }
 
   return (
     <div className="space-y-3">
-      <p className="text-xs text-themed-dim mb-2">
-        Click a pair to unmatch it
-      </p>
+      <p className="text-xs text-themed-dim mb-2">Click a group to unmatch it</p>
       {groups.map((group, i) => {
         const c = PAIR_COLORS[i % PAIR_COLORS.length];
-        const ig = group.platformPosts.find((p) => p.platform === "INSTAGRAM");
-        const tt = group.platformPosts.find((p) => p.platform === "TIKTOK");
         const isUnlinking = unlinkingGroupId === group.id;
+        // Render every post in the group (1 IG + 1 TikTok + 1 YouTube at
+        // most), ordered consistently. A 3-platform video shows 3 cards.
+        const posts = [...group.platformPosts].sort(
+          (a, b) =>
+            PLATFORM_ORDER.indexOf(a.platform.toUpperCase() as MatchPlatform) -
+            PLATFORM_ORDER.indexOf(b.platform.toUpperCase() as MatchPlatform),
+        );
 
         return (
           <button
@@ -350,44 +384,32 @@ function MatchedTab({
             onClick={() => onUnmatch(group)}
             className={`w-full rounded-xl border-2 ${c.border} ${c.bg} p-3 transition-all hover:opacity-80 disabled:opacity-50 text-left`}
           >
-            <div className="flex items-center gap-3">
-              {/* Color dot */}
+            <div className="flex items-center gap-2">
               <div className={`w-3 h-3 rounded-full ${c.dot} shrink-0`} />
-
-              {/* IG post */}
-              <div className="flex items-center gap-2 flex-1 min-w-0">
-                <Thumbnail url={ig?.mediaUrl ?? null} size={48} />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1">
-                    <Instagram className="w-3 h-3 text-pink-500 shrink-0" />
-                    <span className="text-xs font-medium text-themed truncate">@{ig?.username ?? "?"}</span>
-                  </div>
-                  {ig?.caption && (
-                    <p className="text-[10px] text-themed/50 truncate">{truncate(ig.caption, 50)}</p>
+              {posts.map((post, idx) => (
+                <div key={post.linkId} className="flex items-center gap-2 flex-1 min-w-0">
+                  {idx > 0 && (
+                    <span className="text-themed-dim text-xs shrink-0">&harr;</span>
                   )}
-                  <span className="text-[10px] text-themed/40">{fmtCount(ig?.viewCount ?? 0)} views</span>
-                </div>
-              </div>
-
-              {/* Arrow */}
-              <span className="text-themed-dim text-xs shrink-0">&harr;</span>
-
-              {/* TT post */}
-              <div className="flex items-center gap-2 flex-1 min-w-0">
-                <Thumbnail url={tt?.mediaUrl ?? null} size={48} />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1">
-                    <TikTokIcon className="w-3 h-3 shrink-0" />
-                    <span className="text-xs font-medium text-themed truncate">@{tt?.username ?? "?"}</span>
+                  <Thumbnail url={post.mediaUrl} size={44} />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1">
+                      <PlatformIcon platform={post.platform} />
+                      <span className="text-xs font-medium text-themed truncate">
+                        @{post.username}
+                      </span>
+                    </div>
+                    {post.caption && (
+                      <p className="text-[10px] text-themed/50 truncate">
+                        {truncate(post.caption, 38)}
+                      </p>
+                    )}
+                    <span className="text-[10px] text-themed/40">
+                      {fmtCount(post.viewCount)} views
+                    </span>
                   </div>
-                  {tt?.caption && (
-                    <p className="text-[10px] text-themed/50 truncate">{truncate(tt.caption, 50)}</p>
-                  )}
-                  <span className="text-[10px] text-themed/40">{fmtCount(tt?.viewCount ?? 0)} views</span>
                 </div>
-              </div>
-
-              {/* Unlink indicator */}
+              ))}
               {isUnlinking ? (
                 <Loader2 className="w-4 h-4 animate-spin text-red-400 shrink-0" />
               ) : (
@@ -404,11 +426,10 @@ function MatchedTab({
 // ─── Unmatched Tab ──────────────────────────────────────────────────────────
 
 function UnmatchedTab({
-  igPosts,
-  ttPosts,
+  unmatchedByPlatform,
+  unmatchedTotal,
   pairs,
   pairedIds,
-  pendingId,
   matching,
   unmatchedPosts,
   getPostStyle,
@@ -416,21 +437,20 @@ function UnmatchedTab({
   onRemovePair,
   onMatchAll,
 }: {
-  igPosts: UnmatchedPost[];
-  ttPosts: UnmatchedPost[];
+  unmatchedByPlatform: Record<MatchPlatform, UnmatchedPost[]>;
+  unmatchedTotal: number;
   pairs: MatchPair[];
   pairedIds: Set<string>;
-  pendingId: string | null;
   matching: boolean;
   unmatchedPosts: UnmatchedPost[];
   getPostStyle: (id: string) => { border: string; bg: string; ring: string; dotColor: string; label: string } | null;
-  onSelect: (id: string, platform: "INSTAGRAM" | "TIKTOK") => void;
+  onSelect: (id: string) => void;
   onRemovePair: (index: number) => void;
   onMatchAll: () => void;
 }) {
-  const hasNoPosts = igPosts.length === 0 && ttPosts.length === 0;
-
-  if (hasNoPosts) {
+  // "All matched" only when there are genuinely zero unmatched posts — not
+  // just zero IG/TikTok (a YouTube-only remainder must still show).
+  if (unmatchedTotal === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-themed/50">
         <Link2 className="w-10 h-10 mb-3 opacity-40" />
@@ -442,7 +462,8 @@ function UnmatchedTab({
   return (
     <div className="flex flex-col h-full">
       <p className="text-xs text-themed-dim mb-4">
-        Click one Instagram and one TikTok post to pair them. Repeat for multiple pairs.
+        Click two posts from different platforms to pair them. Repeat for
+        multiple pairs.
       </p>
 
       {/* Pending pairs summary */}
@@ -452,17 +473,17 @@ function UnmatchedTab({
             {pairs.length} pair{pairs.length !== 1 ? "s" : ""} ready
           </p>
           {pairs.map((pair, i) => {
-            const ig = unmatchedPosts.find((p) => p.id === pair.igId);
-            const tt = unmatchedPosts.find((p) => p.id === pair.ttId);
+            const a = unmatchedPosts.find((p) => p.id === pair.aId);
+            const b = unmatchedPosts.find((p) => p.id === pair.bId);
             const c = PAIR_COLORS[i % PAIR_COLORS.length];
             return (
               <div key={i} className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border ${c.border} ${c.bg} text-xs`}>
                 <div className={`w-2 h-2 rounded-full ${c.dot}`} />
-                <Instagram className="w-3 h-3 text-pink-500" />
-                <span className="text-themed truncate max-w-[100px]">@{ig?.username ?? "?"}</span>
+                {a && <PlatformIcon platform={a.platform} />}
+                <span className="text-themed truncate max-w-[90px]">@{a?.username ?? "?"}</span>
                 <span className="text-themed-dim mx-1">&harr;</span>
-                <TikTokIcon className="w-3 h-3" />
-                <span className="text-themed truncate max-w-[100px]">@{tt?.username ?? "?"}</span>
+                {b && <PlatformIcon platform={b.platform} />}
+                <span className="text-themed truncate max-w-[90px]">@{b?.username ?? "?"}</span>
                 <button type="button" onClick={() => onRemovePair(i)} className="ml-auto p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors">
                   <X className="w-3 h-3" />
                 </button>
@@ -472,55 +493,39 @@ function UnmatchedTab({
         </div>
       )}
 
-      {/* Two-column layout */}
-      <div className="grid grid-cols-2 gap-4 flex-1 min-h-0">
-        {/* Instagram column */}
-        <div className="flex flex-col min-h-0">
-          <div className="flex items-center gap-2 mb-3 pb-2 border-b border-themed">
-            <Instagram className="w-4 h-4 text-pink-500" />
-            <h3 className="text-sm font-semibold text-themed">Instagram</h3>
-            <span className="text-xs text-themed/50">({igPosts.length})</span>
-          </div>
-          {igPosts.length === 0 ? (
-            <p className="text-xs text-themed/40 text-center py-8">No unmatched Instagram posts</p>
-          ) : (
-            <div className="space-y-2 overflow-y-auto flex-1 pr-1">
-              {igPosts.map((post) => (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  style={getPostStyle(post.id)}
-                  disabled={pairedIds.has(post.id)}
-                  onSelect={() => onSelect(post.id, "INSTAGRAM")}
-                />
-              ))}
+      {/* One column per platform */}
+      <div className="grid grid-cols-3 gap-3 flex-1 min-h-0">
+        {PLATFORM_ORDER.map((platform) => {
+          const posts = unmatchedByPlatform[platform];
+          return (
+            <div key={platform} className="flex flex-col min-h-0">
+              <div className="flex items-center gap-1.5 mb-3 pb-2 border-b border-themed">
+                <PlatformIcon platform={platform} className="w-4 h-4" />
+                <h3 className="text-sm font-semibold text-themed">
+                  {PLATFORM_LABEL[platform]}
+                </h3>
+                <span className="text-xs text-themed/50">({posts.length})</span>
+              </div>
+              {posts.length === 0 ? (
+                <p className="text-xs text-themed/40 text-center py-8">
+                  None unmatched
+                </p>
+              ) : (
+                <div className="space-y-2 overflow-y-auto flex-1 pr-1">
+                  {posts.map((post) => (
+                    <PostCard
+                      key={post.id}
+                      post={post}
+                      style={getPostStyle(post.id)}
+                      disabled={pairedIds.has(post.id)}
+                      onSelect={() => onSelect(post.id)}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-
-        {/* TikTok column */}
-        <div className="flex flex-col min-h-0">
-          <div className="flex items-center gap-2 mb-3 pb-2 border-b border-themed">
-            <TikTokIcon className="w-4 h-4" />
-            <h3 className="text-sm font-semibold text-themed">TikTok</h3>
-            <span className="text-xs text-themed/50">({ttPosts.length})</span>
-          </div>
-          {ttPosts.length === 0 ? (
-            <p className="text-xs text-themed/40 text-center py-8">No unmatched TikTok posts</p>
-          ) : (
-            <div className="space-y-2 overflow-y-auto flex-1 pr-1">
-              {ttPosts.map((post) => (
-                <PostCard
-                  key={post.id}
-                  post={post}
-                  style={getPostStyle(post.id)}
-                  disabled={pairedIds.has(post.id)}
-                  onSelect={() => onSelect(post.id, "TIKTOK")}
-                />
-              ))}
-            </div>
-          )}
-        </div>
+          );
+        })}
       </div>
 
       {/* Match button */}
@@ -551,6 +556,7 @@ function Thumbnail({ url, size = 48 }: { url: string | null; size?: number }) {
       style={{ width: size, height: size }}
     >
       {url ? (
+        // eslint-disable-next-line @next/next/no-img-element
         <img src={url} alt="" className="w-full h-full object-cover" />
       ) : (
         <div className="w-full h-full flex items-center justify-center text-themed/20">
@@ -589,11 +595,7 @@ function PostCard({ post, style, disabled, onSelect }: PostCardProps) {
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 mb-0.5">
-            {post.platform === "INSTAGRAM" ? (
-              <Instagram className="w-3 h-3 text-pink-500 shrink-0" />
-            ) : (
-              <TikTokIcon className="w-3 h-3 shrink-0" />
-            )}
+            <PlatformIcon platform={post.platform} />
             <span className="text-xs font-medium text-themed truncate">@{post.username}</span>
             {style && <span className="text-[9px] font-semibold text-themed-dim ml-auto">{style.label}</span>}
           </div>
