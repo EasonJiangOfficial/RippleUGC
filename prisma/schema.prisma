@@ -1335,6 +1335,14 @@ enum PortfolioJobType {
   REGENERATION
 }
 
+enum PortfolioJobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  NEEDS_APPROVAL // regeneration over the self-serve cap — awaits admin review
+}
+
 model Portfolio {
   id                      String          @id @default(cuid())
   slug                    String          @unique // url-safe identifier, also the subdomain label
@@ -1454,7 +1462,7 @@ model PortfolioJob {
   portfolioId  String
   type         PortfolioJobType
   bullJobId    String?          // BullMQ job id — stale-job guard
-  status       String           @default("QUEUED") // QUEUED | RUNNING | SUCCEEDED | FAILED
+  status       PortfolioJobStatus @default(QUEUED)
   feedback     String?          @db.Text // regeneration feedback
   startedAt    DateTime?
   finishedAt   DateTime?
