@@ -3,8 +3,5 @@
 # portfolio generation worker — NOT part of the Next.js app build.
 portfolio-scaffold/
 
-# Local-only WIP — Prisma model not yet in schema
-app/api/admin/community-licenses/
-
 # Local-only Remotion video templates — lucide-react subpath imports, not app build.
 remotion/
