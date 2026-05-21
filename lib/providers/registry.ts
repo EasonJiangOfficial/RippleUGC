@@ -25,6 +25,7 @@ export function resolveNonAdminProvider(): ProviderName {
 export function resolveDirectProviderFor(platform: Platform): ProviderName {
   if (platform === "INSTAGRAM") return "META_DIRECT";
   if (platform === "TIKTOK") return "TIKTOK_DIRECT";
+  if (platform === "YOUTUBE") return "YOUTUBE_DIRECT";
   throw new Error(`No direct provider for platform ${platform}`);
 }
 
@@ -57,6 +58,10 @@ export async function getProvider(name: ProviderName): Promise<PostingProvider> 
     case "TIKTOK_DIRECT": {
       const m = await import("./tiktok-direct");
       return m.tiktokDirectProvider;
+    }
+    case "YOUTUBE_DIRECT": {
+      const m = await import("./youtube-direct");
+      return m.youtubeDirectProvider;
     }
     case "POST_FOR_ME": {
       const m = await import("./post-for-me");

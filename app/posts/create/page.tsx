@@ -32,7 +32,6 @@ import { PostCalendar } from "@/components/posts/PostCalendar";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -991,7 +990,6 @@ export default function CreatePostPage() {
                       ) : (
                         <div className="space-y-2">
                           {driveCampaignAccounts
-                            .filter((acc) => YOUTUBE_ENABLED || acc.platform !== "YOUTUBE")
                             .map((acc) => (
                             <label
                               key={acc.id}

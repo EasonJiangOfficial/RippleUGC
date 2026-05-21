@@ -27,6 +27,19 @@ interface PublishResult {
   platformPostId: string;
 }
 
+/** Per-post YouTube metadata the user selects in the planner. */
+export interface YouTubePublishOptions {
+  /** "public" | "unlisted" | "private" — YouTube Data API privacyStatus. */
+  privacyStatus?: "public" | "unlisted" | "private";
+  /** YouTube videoCategory id (e.g. "22" People & Blogs). */
+  categoryId?: string;
+  /** COPPA self-declared made-for-kids flag. */
+  selfDeclaredMadeForKids?: boolean;
+}
+
+const DEFAULT_PRIVACY_STATUS = "public" as const;
+const DEFAULT_CATEGORY_ID = "22"; // People & Blogs
+
 /**
  * Publish a video to YouTube as a Short.
  *
@@ -34,12 +47,14 @@ interface PublishResult {
  * @param videoUrl    publicly readable URL to the video (e.g. Supabase signed URL)
  * @param title       video title (max 100 chars)
  * @param description video description; #Shorts will be appended if missing
+ * @param options     per-post privacy / category / made-for-kids metadata
  */
 export async function publishToYouTube(
   accessToken: string,
   videoUrl: string,
   title: string,
   description: string,
+  options: YouTubePublishOptions = {},
 ): Promise<PublishResult> {
   const safeTitle = (title ?? "").trim().slice(0, TITLE_MAX_LEN) || "Untitled";
   const safeDescription = ensureShortsTag(description ?? "");
@@ -64,7 +79,9 @@ export async function publishToYouTube(
   });
 
   // Step 1: Initiate resumable upload (metadata) — retry on 5xx.
-  const uploadUrl = await withRetry(() => initResumableUpload(accessToken, safeTitle, safeDescription));
+  const uploadUrl = await withRetry(() =>
+    initResumableUpload(accessToken, safeTitle, safeDescription, options),
+  );
 
   // Step 2: Stream the video bytes from the source URL into the upload URL.
   const result = await withRetry(() => streamVideoToUploadUrl(uploadUrl, videoUrl));
@@ -110,17 +127,21 @@ async function initResumableUpload(
   accessToken: string,
   title: string,
   description: string,
+  options: YouTubePublishOptions,
 ): Promise<string> {
   const body = {
     snippet: {
       title,
       description,
-      categoryId: "22", // People & Blogs
+      categoryId: options.categoryId ?? DEFAULT_CATEGORY_ID,
       defaultLanguage: "en",
     },
     status: {
-      privacyStatus: "public",
-      selfDeclaredMadeForKids: false,
+      privacyStatus: options.privacyStatus ?? DEFAULT_PRIVACY_STATUS,
+      // COPPA: self-declared made-for-kids. The caller (worker) always
+      // passes an explicit value sourced from the per-post PostTarget
+      // field; the `?? false` fallback only covers legacy direct calls.
+      selfDeclaredMadeForKids: options.selfDeclaredMadeForKids ?? false,
     },
   };
 

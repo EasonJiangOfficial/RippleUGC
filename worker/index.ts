@@ -15,7 +15,6 @@ import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/stora
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { ensureInstagramCompatible } from "@/lib/posting/transcode-for-instagram";
 import { type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
-import { publishToYouTube } from "@/lib/posting/youtube";
 import { decrypt, encrypt } from "@/lib/encrypt";
 import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
 import { sendFailureEmail, sendTokenExpiryEmail, sendTrialExpiryEmail } from "@/lib/notifications";
@@ -29,8 +28,8 @@ import { matchByHash } from "@/lib/matching/match";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 // Sync now flows through syncPostsForAccount (provider-routed). The
-// platform-specific helpers stay imported indirectly via the providers.
-import { syncYouTubePosts } from "@/lib/sync/youtube-sync";
+// platform-specific helpers (YouTube/IG/TikTok) are reached via the
+// providers — no direct import needed in the worker.
 import { runInstagramEngagement } from "@/lib/engagement/instagram-bot";
 import { runTikTokEngagement } from "@/lib/engagement/tiktok-bot";
 import { reconcileAllBrandInspirations } from "@/lib/brand-inspiration";
@@ -329,7 +328,13 @@ const worker = new Worker<PublishJobData>(
         }
       }
 
-      const decryptedToken = decrypt(currentToken);
+      // Provider implementations decrypt `account.accessToken` themselves —
+      // hand them an account object carrying the freshly-refreshed token so
+      // a just-refreshed token isn't lost.
+      const accountForPublish =
+        currentToken === account.accessToken
+          ? account
+          : { ...account, accessToken: currentToken };
       const label = `${account.platform} @${account.username}`;
 
       await log("INFO", `[${i + 1}/${post.targets.length}] Publishing to ${label}...`);
@@ -337,44 +342,57 @@ const worker = new Worker<PublishJobData>(
       try {
         let platformPostId: string;
 
-        if (account.platform === "YOUTUBE") {
-          // YouTube Shorts: derive title from caption first line (max 100 chars).
-          const ytTitle = finalCaption.split("\n")[0]?.trim() || "Untitled";
-          const result = await publishToYouTube(
-            decryptedToken,
-            videoUrl,
-            ytTitle,
-            finalCaption
+        // All platforms flow through the provider abstraction so the
+        // routing (direct vs POST_FOR_ME) is decided by account.provider.
+        // TikTok + YouTube require per-post user-selected settings (no app
+        // defaults — TikTok CSG Points 2-3, YouTube COPPA); stored on the
+        // PostTarget at creation time.
+        if (account.platform === "TIKTOK" && !target.tiktokPrivacyLevel) {
+          throw new Error(
+            "TikTok target missing required privacy_level — post was created before the compliant flow shipped, please reschedule.",
           );
-          platformPostId = result.platformPostId;
-        } else {
-          // IG + TikTok flow through the provider abstraction so admins
-          // hit direct Meta/TikTok APIs while non-admins go through
-          // POST_FOR_ME. TikTok still requires per-post user-selected
-          // privacy + interaction settings (no app defaults — CSG Points
-          // 2-3); stored on PostTarget at creation time.
-          if (account.platform === "TIKTOK" && !target.tiktokPrivacyLevel) {
-            throw new Error(
-              "TikTok target missing required privacy_level — post was created before the compliant flow shipped, please reschedule.",
-            );
-          }
-          const result = await publishForAccount(account, {
-            videoUrl,
-            caption: finalCaption,
-            tiktok:
-              account.platform === "TIKTOK"
-                ? {
-                    privacyLevel: target.tiktokPrivacyLevel as TikTokPrivacyLevel,
-                    allowComment: target.tiktokAllowComment,
-                    allowDuet: target.tiktokAllowDuet,
-                    allowStitch: target.tiktokAllowStitch,
-                    isBrandOrganic: target.tiktokIsBrandOrganic,
-                    isBrandedContent: target.tiktokIsBrandedContent,
-                  }
-                : undefined,
-          });
-          platformPostId = result.platformPostId;
         }
+        if (account.platform === "YOUTUBE" && !target.youtubePrivacy) {
+          throw new Error(
+            "YouTube target missing required settings — post was created before the YouTube flow shipped, please reschedule.",
+          );
+        }
+        const result = await publishForAccount(accountForPublish, {
+          videoUrl,
+          caption: finalCaption,
+          tiktok:
+            account.platform === "TIKTOK"
+              ? {
+                  privacyLevel: target.tiktokPrivacyLevel as TikTokPrivacyLevel,
+                  allowComment: target.tiktokAllowComment,
+                  allowDuet: target.tiktokAllowDuet,
+                  allowStitch: target.tiktokAllowStitch,
+                  isBrandOrganic: target.tiktokIsBrandOrganic,
+                  isBrandedContent: target.tiktokIsBrandedContent,
+                }
+              : undefined,
+          youtube:
+            account.platform === "YOUTUBE"
+              ? {
+                  // Title prefers the per-post YouTube setting; falls back
+                  // to the caption's first line for legacy rows.
+                  title:
+                    target.youtubeTitle?.trim() ||
+                    finalCaption.split("\n")[0]?.trim() ||
+                    "Untitled",
+                  privacyStatus:
+                    (target.youtubePrivacy as
+                      | "public"
+                      | "unlisted"
+                      | "private") ?? "public",
+                  categoryId: target.youtubeCategoryId ?? "22",
+                  // madeForKids is non-null for every post created through
+                  // the compliant flow; default false only for legacy rows.
+                  madeForKids: target.youtubeMadeForKids ?? false,
+                }
+              : undefined,
+        });
+        platformPostId = result.platformPostId;
 
         await prisma.postTarget.update({
           where: { id: target.id },
@@ -1351,26 +1369,14 @@ cron.schedule("0 * * * *", async () => {
 
           const label = `${account.platform} @${account.username}`;
           try {
-            if (
-              account.platform === "INSTAGRAM" ||
-              account.platform === "TIKTOK"
-            ) {
-              const result = await syncPostsForAccount(account, {
-                viewFreezeDays: settings.viewFreezeDays,
-              });
-              totalSynced += result.synced;
-              if (result.errors > 0) totalErrors += result.errors;
-            } else if (account.platform === "YOUTUBE") {
-              const token = decrypt(account.accessToken);
-              const result = await syncYouTubePosts(
-                account.id,
-                account.platformUserId,
-                token,
-                settings.viewFreezeDays
-              );
-              totalSynced += result.synced;
-              if (result.errors > 0) totalErrors += result.errors;
-            }
+            // All platforms route through syncPostsForAccount — the
+            // provider abstraction picks direct vs POST_FOR_ME (and
+            // YOUTUBE_DIRECT vs PFM for YouTube) from account.provider.
+            const result = await syncPostsForAccount(account, {
+              viewFreezeDays: settings.viewFreezeDays,
+            });
+            totalSynced += result.synced;
+            if (result.errors > 0) totalErrors += result.errors;
             // Per-account delay to respect platform rate limits
             await new Promise((r) => setTimeout(r, 2000));
           } catch (err) {

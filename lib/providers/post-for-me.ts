@@ -69,9 +69,10 @@ function pfmHeaders(): Record<string, string> {
   };
 }
 
-function platformSlug(platform: Platform): "instagram" | "tiktok" {
+function platformSlug(platform: Platform): "instagram" | "tiktok" | "youtube" {
   if (platform === "INSTAGRAM") return "instagram";
   if (platform === "TIKTOK") return "tiktok";
+  if (platform === "YOUTUBE") return "youtube";
   throw new Error(`POST_FOR_ME does not support platform ${platform}`);
 }
 
@@ -129,6 +130,19 @@ interface PfmTikTokBusinessMetrics {
   video_views?: number;
 }
 
+/**
+ * YouTube feed metrics — verified against PFM OpenAPI YouTubePostMetricsDto
+ * (fetched from https://api.postforme.dev/docs, 2026-05-20). Required keys:
+ * views/likes/comments/dislikes. `shares` is present; there is no "saved".
+ */
+interface PfmYouTubeMetrics {
+  views?: number;
+  likes?: number;
+  comments?: number;
+  dislikes?: number;
+  shares?: number;
+}
+
 interface PfmMediaItem {
   url?: string;
   thumbnail_url?: string;
@@ -147,6 +161,7 @@ interface PfmFeedItem {
     | PfmInstagramMetrics
     | PfmTikTokMetrics
     | PfmTikTokBusinessMetrics
+    | PfmYouTubeMetrics
     | null;
 }
 
@@ -177,7 +192,11 @@ export const postForMeProvider: PostingProvider = {
   name: "POST_FOR_ME",
 
   supportsPlatform(platform: Platform): boolean {
-    return platform === "INSTAGRAM" || platform === "TIKTOK";
+    return (
+      platform === "INSTAGRAM" ||
+      platform === "TIKTOK" ||
+      platform === "YOUTUBE"
+    );
   },
 
   async buildAuthRedirectUrl({
@@ -283,6 +302,20 @@ export const postForMeProvider: PostingProvider = {
         disclose_branded_content: options.tiktok.isBrandedContent,
         disclose_your_brand: options.tiktok.isBrandOrganic,
       };
+    } else if (platform === "youtube") {
+      if (!options.youtube) {
+        throw new Error("YouTube publish requires options.youtube");
+      }
+      // Field names verified against PFM OpenAPI YoutubeConfigurationDto
+      // (https://api.postforme.dev/docs, 2026-05-20): title, privacy_status
+      // ("public" | "private" | "unlisted"), made_for_kids (boolean). The
+      // video description rides on the top-level `caption`. PFM has NO
+      // category_id field — categoryId is honored only on the direct path.
+      platform_configurations.youtube = {
+        title: options.youtube.title,
+        privacy_status: options.youtube.privacyStatus,
+        made_for_kids: options.youtube.madeForKids,
+      };
     }
 
     const body = {
@@ -342,6 +375,7 @@ export const postForMeProvider: PostingProvider = {
         // generateHashes filters by mediaType IN ("VIDEO","REEL","REELS"),
         // so leaving this null would skip every PFM-synced row from
         // hashing → no UnifiedVideo grouping → double-counted videos.
+        // IG → REEL; TikTok + YouTube → VIDEO (both already in the filter).
         const mediaType: string =
           account.platform === "INSTAGRAM" ? "REEL" : "VIDEO";
 
@@ -513,6 +547,9 @@ async function fetchSocialAccountFeed(
  * PlatformPost column names. IG and TikTok Business use long names
  * (likes/comments/views/shares/saved), TikTok consumer uses _count
  * suffixes (like_count/etc). saved isn't exposed for TikTok.
+ *
+ * YouTube (verified against PFM OpenAPI YouTubePostMetricsDto, 2026-05-20)
+ * uses views/likes/comments/shares — no "saved".
  */
 function normalizeMetrics(
   item: PfmFeedItem,
@@ -532,6 +569,16 @@ function normalizeMetrics(
       commentCount: m.comments ?? 0,
       shareCount: m.shares ?? 0,
       savedCount: m.saved ?? 0,
+    };
+  }
+  if (platform === "YOUTUBE") {
+    // YouTubePostMetricsDto: views / likes / comments / shares (no saved).
+    return {
+      viewCount: m.views ?? 0,
+      likeCount: m.likes ?? 0,
+      commentCount: m.comments ?? 0,
+      shareCount: m.shares ?? 0,
+      savedCount: 0,
     };
   }
   // TikTok — consumer-API shape with _count suffix. If user is on
