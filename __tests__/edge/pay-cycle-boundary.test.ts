@@ -53,7 +53,9 @@ const mockPrisma = vi.hoisted(() => ({
       }: {
         where: {
           campaignId: string;
-          status: string;
+          // The service passes `status: { in: [...] }` (PUBLISHED +
+          // PARTIALLY_PUBLISHED). A plain string is also supported defensively.
+          status: string | { in: string[] };
           targets: {
             some: {
               publishedAt: { gte: Date; lt?: Date; lte?: Date };
@@ -67,8 +69,12 @@ const mockPrisma = vi.hoisted(() => ({
         // callers ever pass it). The boundary case below exercises `lt`.
         const ltMs = filter.lt?.getTime();
         const lteMs = filter.lte?.getTime();
+        const statusMatches = (s: string): boolean =>
+          typeof where.status === "string"
+            ? s === where.status
+            : where.status.in.includes(s);
         return state.scheduledPosts
-          .filter((p) => p.campaignId === where.campaignId && p.status === where.status)
+          .filter((p) => p.campaignId === where.campaignId && statusMatches(p.status))
           .filter((p) =>
             p.targets.some((t) => {
               if (!t.publishedAt) return false;
@@ -113,6 +119,45 @@ const mockPrisma = vi.hoisted(() => ({
         }
         state.payCycleEntries.push({ ...create });
         return create;
+      },
+    ),
+    // calculatePayCycleEntries prunes stale entries — creators no longer in
+    // the freshly-recomputed set — via deleteMany with a `notIn` filter.
+    deleteMany: vi.fn(
+      async ({
+        where,
+      }: {
+        where: { payCycleId: string; creatorId?: { notIn?: string[] } };
+      }) => {
+        const notIn = where.creatorId?.notIn ?? [];
+        let removed = 0;
+        for (let i = state.payCycleEntries.length - 1; i >= 0; i--) {
+          const e = state.payCycleEntries[i] as {
+            payCycleId?: string;
+            creatorId?: string;
+          };
+          if (
+            e.payCycleId === where.payCycleId &&
+            !notIn.includes(e.creatorId ?? "")
+          ) {
+            state.payCycleEntries.splice(i, 1);
+            removed++;
+          }
+        }
+        return { count: removed };
+      },
+    ),
+    // calculatePayCycleEntries re-derives payCycle.totalAmount by summing
+    // totalPay over the persisted entry set.
+    aggregate: vi.fn(
+      async ({ where }: { where: { payCycleId: string } }) => {
+        let sum = 0;
+        for (const e of state.payCycleEntries) {
+          const row = e as { payCycleId?: string; totalPay?: unknown };
+          if (row.payCycleId !== where.payCycleId) continue;
+          sum += Number(row.totalPay ?? 0);
+        }
+        return { _sum: { totalPay: sum } };
       },
     ),
   },

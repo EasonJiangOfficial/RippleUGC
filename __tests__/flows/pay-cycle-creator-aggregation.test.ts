@@ -75,14 +75,26 @@ vi.mock("@/lib/prisma", () => {
       findMany: vi.fn(async ({ where, select, include }: any) => {
         let list = [...store.posts.values()];
         if (where?.campaignId) list = list.filter((p) => p.campaignId === where.campaignId);
-        if (where?.status) list = list.filter((p) => p.status === where.status);
+        // The service passes `status: { in: [...] }` (PUBLISHED +
+        // PARTIALLY_PUBLISHED). A plain string is supported defensively.
+        if (where?.status) {
+          const statusFilter = where.status;
+          list = list.filter((p) =>
+            typeof statusFilter === "string"
+              ? p.status === statusFilter
+              : statusFilter.in.includes(p.status),
+          );
+        }
         if (where?.userId?.in) list = list.filter((p) => where.userId.in.includes(p.userId));
         if (where?.targets?.some?.publishedAt) {
-          const { gte, lte } = where.targets.some.publishedAt;
+          // Upper bound is `lt` (exclusive) in the current service; `lte` is
+          // also supported for any legacy caller.
+          const { gte, lt, lte } = where.targets.some.publishedAt;
           list = list.filter((p) =>
             p.targets.some((t: any) => {
               if (!t.publishedAt) return false;
               if (gte && t.publishedAt < gte) return false;
+              if (lt && t.publishedAt >= lt) return false;
               if (lte && t.publishedAt > lte) return false;
               return true;
             })
@@ -148,11 +160,27 @@ vi.mock("@/lib/prisma", () => {
         store.payCycles.set(id, rec);
         return rec;
       }),
-      update: vi.fn(async ({ where, data }: any) => {
+      update: vi.fn(async ({ where, data, include }: any) => {
         const existing = store.payCycles.get(where.id);
         if (!existing) throw new Error("Not found");
         const updated = { ...existing, ...data };
         store.payCycles.set(where.id, updated);
+        // closePayCycle's final update requests include:{ entries } — hydrate
+        // them so the close route's `closed.entries.map(...)` has data.
+        if (include?.entries) {
+          return {
+            ...updated,
+            entries: [...store.payCycleEntries.values()]
+              .filter((e) => e.payCycleId === updated.id)
+              .map((e) => ({
+                ...e,
+                creator: {
+                  name: store.users.get(e.creatorId)?.name,
+                  image: store.users.get(e.creatorId)?.image,
+                },
+              })),
+          };
+        }
         return updated;
       }),
     },
@@ -177,6 +205,27 @@ vi.mock("@/lib/prisma", () => {
         return [...store.payCycleEntries.values()].filter(
           (e: any) => !where?.payCycleId || e.payCycleId === where.payCycleId,
         );
+      }),
+      // calculatePayCycleEntries prunes stale entries (creators no longer in
+      // the recomputed set) via deleteMany with a `notIn` creatorId filter.
+      deleteMany: vi.fn(async ({ where }: any) => {
+        const notIn: string[] = where?.creatorId?.notIn ?? [];
+        let count = 0;
+        for (const [key, e] of [...store.payCycleEntries.entries()]) {
+          if (e.payCycleId === where.payCycleId && !notIn.includes(e.creatorId)) {
+            store.payCycleEntries.delete(key);
+            count++;
+          }
+        }
+        return { count };
+      }),
+      // Re-derives payCycle.totalAmount by summing totalPay over entries.
+      aggregate: vi.fn(async ({ where }: any) => {
+        let sum = 0;
+        for (const e of store.payCycleEntries.values()) {
+          if (e.payCycleId === where.payCycleId) sum += Number(e.totalPay ?? 0);
+        }
+        return { _sum: { totalPay: sum } };
       }),
     },
     payment: {
@@ -334,27 +383,28 @@ describe("Flow: pay cycle + creator aggregation", () => {
 
     const byCreator = Object.fromEntries(entries.map((e) => [e.creatorId, e]));
 
+    // Money fields are Prisma.Decimal (audit P1-8) — compare numerically.
     // c1: 3 videos × $50 = 150; 6k total views → no bonus
-    expect(byCreator.c1.basePay).toBe(150);
-    expect(byCreator.c1.bonusPay).toBe(0);
-    expect(byCreator.c1.totalPay).toBe(150);
+    expect(Number(byCreator.c1.basePay)).toBe(150);
+    expect(Number(byCreator.c1.bonusPay)).toBe(0);
+    expect(Number(byCreator.c1.totalPay)).toBe(150);
     expect(byCreator.c1.videoCount).toBe(3);
     expect(byCreator.c1.totalViews).toBe(6_000);
 
     // c2: 2 × $50 = 100; 60k views → hits 50k bonus ($100)
-    expect(byCreator.c2.basePay).toBe(100);
-    expect(byCreator.c2.bonusPay).toBe(100);
-    expect(byCreator.c2.totalPay).toBe(200);
+    expect(Number(byCreator.c2.basePay)).toBe(100);
+    expect(Number(byCreator.c2.bonusPay)).toBe(100);
+    expect(Number(byCreator.c2.totalPay)).toBe(200);
     expect(byCreator.c2.totalViews).toBe(60_000);
 
     // c3: 1 × $50 = 50; 150k views → hits 100k bonus ($250)
-    expect(byCreator.c3.basePay).toBe(50);
-    expect(byCreator.c3.bonusPay).toBe(250);
-    expect(byCreator.c3.totalPay).toBe(300);
+    expect(Number(byCreator.c3.basePay)).toBe(50);
+    expect(Number(byCreator.c3.bonusPay)).toBe(250);
+    expect(Number(byCreator.c3.totalPay)).toBe(300);
     expect(byCreator.c3.totalViews).toBe(150_000);
 
     // STEP 4: totalAmount on cycle
-    expect(store.payCycles.get(created.id)?.totalAmount).toBe(150 + 200 + 300);
+    expect(Number(store.payCycles.get(created.id)?.totalAmount)).toBe(150 + 200 + 300);
 
     // STEP 5: Simulate that Payments were created downstream (close doesn't auto-insert them).
     //          Seed a Payment for c2 so totalPaid aggregation is non-zero.

@@ -67,6 +67,27 @@ vi.mock("@/lib/prisma", () => {
           (e) => e.payCycleId === where.payCycleId,
         );
       }),
+      // calculatePayCycleEntries prunes stale entries (creators no longer in
+      // the recomputed set) via deleteMany with a `notIn` creatorId filter.
+      deleteMany: vi.fn(async ({ where }: any) => {
+        const notIn: string[] = where.creatorId?.notIn ?? [];
+        let count = 0;
+        for (const [key, e] of [...store.payCycleEntries.entries()]) {
+          if (e.payCycleId === where.payCycleId && !notIn.includes(e.creatorId)) {
+            store.payCycleEntries.delete(key);
+            count++;
+          }
+        }
+        return { count };
+      }),
+      // Re-derives payCycle.totalAmount by summing totalPay over entries.
+      aggregate: vi.fn(async ({ where }: any) => {
+        let sum = 0;
+        for (const e of store.payCycleEntries.values()) {
+          if (e.payCycleId === where.payCycleId) sum += Number(e.totalPay ?? 0);
+        }
+        return { _sum: { totalPay: sum } };
+      }),
     },
     scheduledPost: {
       findMany: vi.fn(async ({ where }: any) => {
@@ -138,18 +159,19 @@ function seedPayCycleWithEntries(creatorCount: number) {
     viewBonusMode: "ADD",
   });
 
-  // Seed pre-calculated entries so closePayCycle just materialises Payments
+  // Seed one PUBLISHED post per creator. closePayCycle now re-runs
+  // calculatePayCycleEntries (audit) which re-derives entries from posts —
+  // pre-seeded entries alone would be pruned by the stale-entry deleteMany.
+  // basePayMinViews is 0, so every post qualifies (basePay 50, totalPay 50).
   for (let i = 0; i < creatorCount; i += 1) {
-    const key = `${payCycleId}:creator-${i}`;
-    store.payCycleEntries.set(key, {
-      id: `entry-${i}`,
-      payCycleId,
-      creatorId: `creator-${i}`,
-      videoCount: 1,
-      totalViews: 1000,
-      basePay: 50,
-      bonusPay: 0,
-      totalPay: 50,
+    store.scheduledPosts.set(`post-${i}`, {
+      id: `post-${i}`,
+      userId: `creator-${i}`,
+      campaignId: "camp-1",
+      status: "PUBLISHED",
+      targets: [
+        { viewCount: 1000, publishedAt: new Date("2026-01-03T00:00:00.000Z") },
+      ],
     });
     store.payoutInfos.set(`creator-${i}:brand-1`, {
       creatorId: `creator-${i}`,
@@ -271,13 +293,14 @@ describe("Stress: calculatePayCycleEntries", () => {
     expect(elapsed).toBeLessThan(3000);
     expect(store.payCycleEntries.size).toBe(500);
 
-    // Each creator should have 10 videos, 10k views, $500 base + $100 bonus (>= 10k tier)
+    // Each creator should have 10 videos, 10k views, $500 base + $100 bonus (>= 10k tier).
+    // Money fields are Prisma.Decimal (audit P1-8) — compare numerically.
     const sample = [...store.payCycleEntries.values()][0];
     expect(sample.videoCount).toBe(10);
     expect(sample.totalViews).toBe(10_000);
-    expect(sample.basePay).toBe(500);
-    expect(sample.bonusPay).toBe(100);
-    expect(sample.totalPay).toBe(600);
+    expect(Number(sample.basePay)).toBe(500);
+    expect(Number(sample.bonusPay)).toBe(100);
+    expect(Number(sample.totalPay)).toBe(600);
   });
 
   it("10 creators x 1000 posts each (10000 posts) — no O(n²) regression", async () => {
