@@ -42,6 +42,9 @@ import { homedir, tmpdir } from "os";
 import path from "path";
 import { Worker, Job } from "bullmq";
 import cron from "node-cron";
+// Redis distributed lock — keeps the hourly lifecycle sweep single-run across
+// portfolio-worker replicas (architecture P0-2).
+import { withCronLock } from "@/lib/cron-lock";
 import { prisma } from "@/lib/prisma";
 import { buildBrief } from "@/lib/portfolio/brief";
 import {
@@ -718,7 +721,11 @@ async function runLifecycleSweep(): Promise<void> {
 }
 
 cron.schedule("0 * * * *", () => {
-  runLifecycleSweep().catch((e) =>
+  // 30 min TTL — purges expired portfolios; under the hourly interval so it
+  // auto-expires before the next tick if a replica crashes mid-sweep.
+  void withCronLock("portfolio-lifecycle-sweep", 30 * 60 * 1000, () =>
+    runLifecycleSweep(),
+  ).catch((e) =>
     console.error("[portfolio-worker] lifecycle sweep error:", e),
   );
 });

@@ -38,6 +38,10 @@ import { runInstagramEngagement } from "@/lib/engagement/instagram-bot";
 import { runTikTokEngagement } from "@/lib/engagement/tiktok-bot";
 import { reconcileAllBrandInspirations } from "@/lib/brand-inspiration";
 import cron from "node-cron";
+// Redis distributed lock for node-cron jobs (architecture P0-2). Without this,
+// every worker replica runs the same cron tick concurrently. `withCronLock`
+// ensures exactly one replica runs each tick across the whole deployment.
+import { withCronLock } from "@/lib/cron-lock";
 import { writeHeartbeat, writeWorkerStarted } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
 // Side-effect import — registers the fetch-example-video BullMQ worker.
@@ -730,91 +734,103 @@ matchWorker.on("failed", (job, err) => {
 
 // ─── Token refresh cron — runs daily at 02:00 ─────────────────────────────
 
-cron.schedule("0 2 * * *", async () => {
-  console.log("[cron] Running token refresh...");
-  const start = Date.now();
-  try {
-    await refreshExpiringTokens();
-    await heartbeat("token-refresh", "ok", "Token refresh completed", Date.now() - start);
-  } catch (e) {
-    console.error("[cron] Token refresh error:", e);
-    await heartbeat("token-refresh", "error", e instanceof Error ? e.message : "Unknown error", Date.now() - start);
-  }
+cron.schedule("0 2 * * *", () => {
+  // 15 min TTL — refreshes every expiring token across all accounts; comfortably
+  // covers the worst-case run while still auto-expiring on a crashed replica.
+  void withCronLock("token-refresh", 15 * 60 * 1000, async () => {
+    console.log("[cron] Running token refresh...");
+    const start = Date.now();
+    try {
+      await refreshExpiringTokens();
+      await heartbeat("token-refresh", "ok", "Token refresh completed", Date.now() - start);
+    } catch (e) {
+      console.error("[cron] Token refresh error:", e);
+      await heartbeat("token-refresh", "error", e instanceof Error ? e.message : "Unknown error", Date.now() - start);
+    }
+  });
 });
 
 // ─── Brand inspiration reconciler — runs daily at 04:00 ─────────────────
 // Catches drift from missed lifecycle events (disconnects, brand-member
 // removals, mid-flight OAuth failures) and restores consistency.
 
-cron.schedule("0 4 * * *", async () => {
-  console.log("[cron] Reconciling brand inspiration sources...");
-  const start = Date.now();
-  try {
-    const result = await reconcileAllBrandInspirations();
-    await heartbeat(
-      "inspiration-reconciler",
-      "ok",
-      `Scanned ${result.brandsScanned} brands; +${result.sourcesAdded} -${result.sourcesRemoved}`,
-      Date.now() - start,
-    );
-  } catch (e) {
-    console.error("[cron] Inspiration reconciler error:", e);
-    await heartbeat(
-      "inspiration-reconciler",
-      "error",
-      e instanceof Error ? e.message : "unknown",
-      Date.now() - start,
-    );
-  }
+cron.schedule("0 4 * * *", () => {
+  // 15 min TTL — scans every brand's inspiration sources; daily job with ample
+  // headroom over its worst-case runtime.
+  void withCronLock("inspiration-reconciler", 15 * 60 * 1000, async () => {
+    console.log("[cron] Reconciling brand inspiration sources...");
+    const start = Date.now();
+    try {
+      const result = await reconcileAllBrandInspirations();
+      await heartbeat(
+        "inspiration-reconciler",
+        "ok",
+        `Scanned ${result.brandsScanned} brands; +${result.sourcesAdded} -${result.sourcesRemoved}`,
+        Date.now() - start,
+      );
+    } catch (e) {
+      console.error("[cron] Inspiration reconciler error:", e);
+      await heartbeat(
+        "inspiration-reconciler",
+        "error",
+        e instanceof Error ? e.message : "unknown",
+        Date.now() - start,
+      );
+    }
+  });
 });
 
 // ─── Token expiry email alerts — runs daily at 09:00 ─────────────────────
 
-cron.schedule("0 9 * * *", async () => {
-  console.log("[cron] Checking for expiring tokens to send alerts...");
-  try {
-    const now = new Date();
-    const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+cron.schedule("0 9 * * *", () => {
+  // 10 min TTL — one email per user with expiring tokens; bounded by email
+  // provider throughput.
+  void withCronLock("token-expiry-alerts", 10 * 60 * 1000, async () => {
+    console.log("[cron] Checking for expiring tokens to send alerts...");
+    try {
+      const now = new Date();
+      const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-    // Find accounts with tokens expiring within 7 days (or already expired)
-    const expiringAccounts = await prisma.connectedAccount.findMany({
-      where: {
-        tokenExpiresAt: { lte: sevenDaysFromNow },
-      },
-      include: {
-        user: { select: { email: true } },
-      },
-    });
-
-    if (expiringAccounts.length === 0) return;
-
-    // Group by user email
-    const byUser = new Map<string, Array<{ platform: string; username: string; daysUntilExpiry: number }>>();
-    for (const account of expiringAccounts) {
-      if (!account.user.email) continue;
-      const daysLeft = Math.max(
-        0,
-        Math.ceil((account.tokenExpiresAt!.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-      );
-      const list = byUser.get(account.user.email) ?? [];
-      list.push({
-        platform: account.platform,
-        username: account.username,
-        daysUntilExpiry: daysLeft,
+      // Find accounts with tokens expiring within 7 days (or already expired)
+      const expiringAccounts = await prisma.connectedAccount.findMany({
+        where: {
+          tokenExpiresAt: { lte: sevenDaysFromNow },
+        },
+        include: {
+          user: { select: { email: true } },
+        },
       });
-      byUser.set(account.user.email, list);
-    }
 
-    // Send one email per user
-    for (const [email, accounts] of byUser) {
-      await sendTokenExpiryEmail(email, accounts).catch((e) =>
-        console.error(`[cron] Failed to send token expiry email to ${email}:`, e)
-      );
-      console.log(`[cron] Sent token expiry alert to ${email} for ${accounts.length} account(s)`);
+      if (expiringAccounts.length === 0) return;
+
+      // Group by user email
+      const byUser = new Map<string, Array<{ platform: string; username: string; daysUntilExpiry: number }>>();
+      for (const account of expiringAccounts) {
+        if (!account.user.email) continue;
+        const daysLeft = Math.max(
+          0,
+          Math.ceil((account.tokenExpiresAt!.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+        );
+        const list = byUser.get(account.user.email) ?? [];
+        list.push({
+          platform: account.platform,
+          username: account.username,
+          daysUntilExpiry: daysLeft,
+        });
+        byUser.set(account.user.email, list);
+      }
+
+      // Send one email per user
+      for (const [email, accounts] of byUser) {
+        await sendTokenExpiryEmail(email, accounts).catch((e) =>
+          console.error(`[cron] Failed to send token expiry email to ${email}:`, e)
+        );
+        console.log(`[cron] Sent token expiry alert to ${email} for ${accounts.length} account(s)`);
+      }
+    } catch (err) {
+      console.error("[cron] Token expiry alert error:", err);
     }
-  } catch (err) {
-    console.error("[cron] Token expiry alert error:", err);
-  }
+  });
 });
 
 // ─── Trial expiry email alerts — runs daily at 09:30 ────────────────────────
@@ -828,99 +844,105 @@ cron.schedule("0 9 * * *", async () => {
 // cron downgrades PRO users whose trial lapsed and who have no real Stripe
 // subscription, mirroring syncPlanFromStripe's effects. Runs at 09:00, BEFORE
 // the 09:30 email cron so the email cron sees correct FREE state.
-cron.schedule("0 9 * * *", async () => {
-  console.log("[cron] Downgrading expired trials...");
-  try {
-    const now = new Date();
-    const expired = await prisma.user.findMany({
-      where: {
-        plan: "PRO",
-        // No real subscription. "admin-override" is a sentinel set by the
-        // admin panel for manually-granted PRO/ADMIN — never downgrade it.
-        OR: [
-          { stripeSubscriptionId: null },
-          { stripeSubscriptionId: "admin-override" },
-        ],
-        trialEndsAt: { lt: now },
-      },
-      select: { id: true },
-    });
-
-    if (expired.length === 0) {
-      console.log("[cron] No expired trials to downgrade");
-    } else {
-      // Exclude admin-override rows from the actual downgrade — the OR above
-      // also catches them via stripeSubscriptionId, but admin-override PRO is
-      // intentional and must survive. Re-filter precisely.
-      const toDowngrade = await prisma.user.findMany({
+cron.schedule("0 9 * * *", () => {
+  // 5 min TTL — a couple of bulk `updateMany` statements; finishes fast.
+  void withCronLock("trial-downgrade", 5 * 60 * 1000, async () => {
+    console.log("[cron] Downgrading expired trials...");
+    try {
+      const now = new Date();
+      const expired = await prisma.user.findMany({
         where: {
-          id: { in: expired.map((u) => u.id) },
           plan: "PRO",
-          stripeSubscriptionId: null,
+          // No real subscription. "admin-override" is a sentinel set by the
+          // admin panel for manually-granted PRO/ADMIN — never downgrade it.
+          OR: [
+            { stripeSubscriptionId: null },
+            { stripeSubscriptionId: "admin-override" },
+          ],
           trialEndsAt: { lt: now },
         },
         select: { id: true },
       });
-      const ids = toDowngrade.map((u) => u.id);
-      if (ids.length > 0) {
-        await prisma.user.updateMany({
-          where: { id: { in: ids } },
-          data: { plan: "FREE" },
+
+      if (expired.length === 0) {
+        console.log("[cron] No expired trials to downgrade");
+      } else {
+        // Exclude admin-override rows from the actual downgrade — the OR above
+        // also catches them via stripeSubscriptionId, but admin-override PRO is
+        // intentional and must survive. Re-filter precisely.
+        const toDowngrade = await prisma.user.findMany({
+          where: {
+            id: { in: expired.map((u) => u.id) },
+            plan: "PRO",
+            stripeSubscriptionId: null,
+            trialEndsAt: { lt: now },
+          },
+          select: { id: true },
         });
-        await prisma.connectedAccount.updateMany({
-          where: { userId: { in: ids } },
-          data: { autoWarmup: false },
-        });
+        const ids = toDowngrade.map((u) => u.id);
+        if (ids.length > 0) {
+          await prisma.user.updateMany({
+            where: { id: { in: ids } },
+            data: { plan: "FREE" },
+          });
+          await prisma.connectedAccount.updateMany({
+            where: { userId: { in: ids } },
+            data: { autoWarmup: false },
+          });
+        }
+        console.log(`[cron] Downgraded ${ids.length} expired trial(s) to FREE`);
       }
-      console.log(`[cron] Downgraded ${ids.length} expired trial(s) to FREE`);
+    } catch (err) {
+      console.error("[cron] Trial downgrade error:", err);
     }
-  } catch (err) {
-    console.error("[cron] Trial downgrade error:", err);
-  }
+  });
 });
 
-cron.schedule("30 9 * * *", async () => {
-  console.log("[cron] Checking for expiring trials...");
-  try {
-    const now = new Date();
+cron.schedule("30 9 * * *", () => {
+  // 10 min TTL — one email per expiring-trial user; bounded by email throughput.
+  void withCronLock("trial-expiry-alerts", 10 * 60 * 1000, async () => {
+    console.log("[cron] Checking for expiring trials...");
+    try {
+      const now = new Date();
 
-    // Find FREE-plan users whose trial ends within 1 day or has already expired
-    // but only if trialEndsAt is within the last 24h (don't spam long-expired users)
-    const oneDayFromNow = new Date(now.getTime() + 1 * 24 * 60 * 60 * 1000);
-    const oneDayAgo = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000);
+      // Find FREE-plan users whose trial ends within 1 day or has already expired
+      // but only if trialEndsAt is within the last 24h (don't spam long-expired users)
+      const oneDayFromNow = new Date(now.getTime() + 1 * 24 * 60 * 60 * 1000);
+      const oneDayAgo = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000);
 
-    const users = await prisma.user.findMany({
-      where: {
-        plan: "FREE",
-        trialEndsAt: {
-          gte: oneDayAgo,
-          lte: oneDayFromNow,
+      const users = await prisma.user.findMany({
+        where: {
+          plan: "FREE",
+          trialEndsAt: {
+            gte: oneDayAgo,
+            lte: oneDayFromNow,
+          },
         },
-      },
-      select: { email: true, trialEndsAt: true },
-    });
+        select: { email: true, trialEndsAt: true },
+      });
 
-    if (users.length === 0) {
-      console.log("[cron] No expiring trials found");
-      return;
+      if (users.length === 0) {
+        console.log("[cron] No expiring trials found");
+        return;
+      }
+
+      for (const user of users) {
+        if (!user.email || !user.trialEndsAt) continue;
+
+        const daysLeft = Math.max(
+          0,
+          Math.ceil((user.trialEndsAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+        );
+
+        await sendTrialExpiryEmail(user.email, daysLeft).catch((e) =>
+          console.error(`[cron] Failed to send trial expiry email to ${user.email}:`, e)
+        );
+        console.log(`[cron] Sent trial expiry email to ${user.email} (${daysLeft} day(s) left)`);
+      }
+    } catch (err) {
+      console.error("[cron] Trial expiry alert error:", err);
     }
-
-    for (const user of users) {
-      if (!user.email || !user.trialEndsAt) continue;
-
-      const daysLeft = Math.max(
-        0,
-        Math.ceil((user.trialEndsAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-      );
-
-      await sendTrialExpiryEmail(user.email, daysLeft).catch((e) =>
-        console.error(`[cron] Failed to send trial expiry email to ${user.email}:`, e)
-      );
-      console.log(`[cron] Sent trial expiry email to ${user.email} (${daysLeft} day(s) left)`);
-    }
-  } catch (err) {
-    console.error("[cron] Trial expiry alert error:", err);
-  }
+  });
 });
 
 // ─── Approval timeout note ──────────────────────────────────────────────────
@@ -930,38 +952,42 @@ cron.schedule("30 9 * * *", async () => {
 
 // ─── Inspiration cron — refreshes all public creators daily ─────────────────
 
-cron.schedule("0 * * * *", async () => {
-  // Runs every hour but only acts when the hour matches the configured refresh hour
-  try {
-    const { getSiteSettings } = await import("@/lib/site-settings");
-    const settings = await getSiteSettings();
+cron.schedule("0 * * * *", () => {
+  // 5 min TTL — only enqueues scrape jobs (the actual scraping runs in BullMQ
+  // workers); well under the hourly interval so a later tick can re-acquire.
+  void withCronLock("inspiration-refresh", 5 * 60 * 1000, async () => {
+    // Runs every hour but only acts when the hour matches the configured refresh hour
+    try {
+      const { getSiteSettings } = await import("@/lib/site-settings");
+      const settings = await getSiteSettings();
 
-    if (!settings.inspirationAutoRefresh) return;
+      if (!settings.inspirationAutoRefresh) return;
 
-    const currentHour = new Date().getHours();
-    if (currentHour !== settings.inspirationRefreshHour) return;
+      const currentHour = new Date().getHours();
+      if (currentHour !== settings.inspirationRefreshHour) return;
 
-    console.log("[cron] Queuing daily public creator inspiration refresh...");
+      console.log("[cron] Queuing daily public creator inspiration refresh...");
 
-    const { scrapeQueue } = await import("@/lib/queue");
-    const creators = await prisma.publicCreator.findMany({
-      orderBy: { lastScrapedAt: "asc" },
-      take: settings.inspirationMaxScrapePerRun,
-      select: { id: true, username: true, platform: true },
-    });
-
-    for (const creator of creators) {
-      await scrapeQueue.add(`daily-${creator.id}`, { creatorId: creator.id }, {
-        jobId: `daily-${creator.id}-${Date.now()}`,
+      const { scrapeQueue } = await import("@/lib/queue");
+      const creators = await prisma.publicCreator.findMany({
+        orderBy: { lastScrapedAt: "asc" },
+        take: settings.inspirationMaxScrapePerRun,
+        select: { id: true, username: true, platform: true },
       });
-    }
 
-    console.log(`[cron] Queued ${creators.length} creators for scraping via scrape worker`);
-    await heartbeat("inspiration-scraper", "ok", `Queued ${creators.length} creators for scraping`);
-  } catch (err) {
-    console.error("[cron] Inspiration refresh error:", err);
-    await heartbeat("inspiration-scraper", "error", err instanceof Error ? err.message : "Unknown error");
-  }
+      for (const creator of creators) {
+        await scrapeQueue.add(`daily-${creator.id}`, { creatorId: creator.id }, {
+          jobId: `daily-${creator.id}-${Date.now()}`,
+        });
+      }
+
+      console.log(`[cron] Queued ${creators.length} creators for scraping via scrape worker`);
+      await heartbeat("inspiration-scraper", "ok", `Queued ${creators.length} creators for scraping`);
+    } catch (err) {
+      console.error("[cron] Inspiration refresh error:", err);
+      await heartbeat("inspiration-scraper", "error", err instanceof Error ? err.message : "Unknown error");
+    }
+  });
 });
 
 // ─── Drive watch worker — polls Google Drive folders for new videos ─────────
@@ -1433,54 +1459,58 @@ driveWatchWorker.on("failed", (job, err) => {
 // ─── Proactive Drive token refresh (every 45 min) ────────────────────────────
 // Google access tokens expire after 1 hour. Refresh proactively so the
 // poll job never hits a 401.
-cron.schedule("*/45 * * * *", async () => {
-  try {
-    const folders = await prisma.driveWatchFolder.findMany({
-      where: { isActive: true, driveRefreshToken: { not: null } },
-    });
+cron.schedule("*/45 * * * *", () => {
+  // 20 min TTL — loops active Drive folders refreshing Google tokens. Kept well
+  // below the 45 min interval so it auto-expires before the next tick.
+  void withCronLock("drive-token-refresh", 20 * 60 * 1000, async () => {
+    try {
+      const folders = await prisma.driveWatchFolder.findMany({
+        where: { isActive: true, driveRefreshToken: { not: null } },
+      });
 
-    for (const folder of folders) {
-      const expiresIn = folder.driveTokenExpiry
-        ? folder.driveTokenExpiry.getTime() - Date.now()
-        : -1;
+      for (const folder of folders) {
+        const expiresIn = folder.driveTokenExpiry
+          ? folder.driveTokenExpiry.getTime() - Date.now()
+          : -1;
 
-      // Refresh if expires in less than 20 minutes
-      if (expiresIn < 20 * 60 * 1000) {
-        try {
-          const refreshed = await refreshDriveToken(folder.driveRefreshToken!);
-          await prisma.driveWatchFolder.update({
-            where: { id: folder.id },
-            data: {
-              driveAccessToken: encrypt(refreshed.accessToken),
-              driveTokenExpiry: refreshed.expiresAt,
-            },
-          });
-          console.log(`[drive-token-refresh] Refreshed token for folder "${folder.folderName}"`);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : "Unknown error";
-          console.error(`[drive-token-refresh] Failed for folder "${folder.folderName}": ${msg}`);
+        // Refresh if expires in less than 20 minutes
+        if (expiresIn < 20 * 60 * 1000) {
+          try {
+            const refreshed = await refreshDriveToken(folder.driveRefreshToken!);
+            await prisma.driveWatchFolder.update({
+              where: { id: folder.id },
+              data: {
+                driveAccessToken: encrypt(refreshed.accessToken),
+                driveTokenExpiry: refreshed.expiresAt,
+              },
+            });
+            console.log(`[drive-token-refresh] Refreshed token for folder "${folder.folderName}"`);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "Unknown error";
+            console.error(`[drive-token-refresh] Failed for folder "${folder.folderName}": ${msg}`);
+          }
         }
       }
+    } catch (err) {
+      console.error("[drive-token-refresh] Cron error:", err);
     }
-  } catch (err) {
-    console.error("[drive-token-refresh] Cron error:", err);
-  }
+  });
 });
 
 // ─── Daily auto-refresh views for all users ─────────────────────────────────
 // Runs every hour, but only executes when the hour matches the admin-configured
 // autoRefreshHour setting. Complementary — does NOT count towards user's daily
 // refresh limit. Processes users sequentially with delays to spread API load.
-let autoRefreshRunning = false;
-
-cron.schedule("0 * * * *", async () => {
-  // Overlap guard — if a previous run is still going, skip
-  if (autoRefreshRunning) {
-    console.log("[auto-refresh] Previous run still in progress — skipping");
-    return;
-  }
-
-  try {
+//
+// Horizontal safety: gated by `withCronLock` so exactly one worker replica runs
+// the full sync per tick. The lock also serves as the overlap guard — a still-
+// running sync from the previous tick keeps holding the lock, so the next tick
+// skips. The 50 min TTL (under the hourly interval) covers a long all-user run
+// while still auto-expiring before the next tick if a replica crashes.
+cron.schedule("0 * * * *", () => {
+  void withCronLock("auto-refresh-views", 50 * 60 * 1000, async () => {
+    const start = Date.now();
+    try {
     const { getSiteSettings } = await import("@/lib/site-settings");
     const settings = await getSiteSettings();
 
@@ -1489,8 +1519,6 @@ cron.schedule("0 * * * *", async () => {
     const currentHour = new Date().getUTCHours();
     if (currentHour !== settings.autoRefreshHour) return;
 
-    autoRefreshRunning = true;
-    const start = Date.now();
     console.log("[auto-refresh] Starting daily view refresh for all users...");
 
     // Find all users that have at least one connected account with a valid token
@@ -1579,12 +1607,11 @@ cron.schedule("0 * * * *", async () => {
       msg,
       Date.now() - start,
     );
-  } catch (err) {
-    console.error("[auto-refresh] Cron error:", err);
-    await heartbeat("auto-refresh-views", "error", err instanceof Error ? err.message : "Unknown error");
-  } finally {
-    autoRefreshRunning = false;
-  }
+    } catch (err) {
+      console.error("[auto-refresh] Cron error:", err);
+      await heartbeat("auto-refresh-views", "error", err instanceof Error ? err.message : "Unknown error");
+    }
+  });
 });
 
 // ─── Stale session cleanup on startup ───────────────────────────────────────
