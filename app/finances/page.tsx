@@ -8,8 +8,10 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { VideoLinks } from "@/components/ui/VideoLinks";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
-import { OverrideEditPopover } from "@/components/finances/OverrideEditPopover";
-import { BulkOverrideBar } from "@/components/finances/BulkOverrideBar";
+import {
+  PaymentControlModal,
+  type PaymentControlState,
+} from "@/components/finances/PaymentControlModal";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   AreaChart,
@@ -33,7 +35,6 @@ import {
   RefreshCw,
   Youtube,
   Pencil,
-  CheckSquare,
 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 import dayjs from "dayjs";
@@ -52,8 +53,11 @@ interface EarningRow {
   basePay: number;
   bonus: number;
   totalEarned: number;
+  computedAmount: number;
+  excluded: boolean;
   tier: string | null;
   isManualOverride: boolean;
+  paymentOverride: number | null;
   scheduledPostId: string | null;
   targets: {
     platform: string;
@@ -62,8 +66,6 @@ interface EarningRow {
     platformPostId: string | null;
   }[];
 }
-
-const MAX_BULK_SELECTION = 200;
 
 interface FinancesData {
   summary: {
@@ -146,19 +148,11 @@ interface BrandCampaignSummary {
   totalEarned: number;
 }
 
-function BrandEarningsSummary({
-  earnings,
-  campaigns,
-  excludedIds,
-}: {
-  earnings: EarningRow[];
-  campaigns: { id: string; name: string }[];
-  excludedIds: Set<string>;
-}) {
+function BrandEarningsSummary({ earnings }: { earnings: EarningRow[] }) {
   const brandSummaries = useMemo(() => {
     const map = new Map<string, BrandCampaignSummary>();
     for (const e of earnings) {
-      if (!e.campaignId || excludedIds.has(e.id)) continue;
+      if (!e.campaignId || e.excluded) continue;
       const existing = map.get(e.campaignId);
       if (existing) {
         map.set(e.campaignId, {
@@ -182,7 +176,7 @@ function BrandEarningsSummary({
       }
     }
     return Array.from(map.values()).sort((a, b) => b.totalEarned - a.totalEarned);
-  }, [earnings, excludedIds]);
+  }, [earnings]);
 
   if (brandSummaries.length === 0) return null;
 
@@ -233,40 +227,9 @@ export default function FinancesPage() {
   const [showSortDropdown, setShowSortDropdown] = useState(false);
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
-  const [excludedIds, setExcludedIds] = useState<Set<string>>(new Set());
 
-  // Override state
-  const [editingOverrideId, setEditingOverrideId] = useState<string | null>(null);
-
-  // Bulk select state
-  const [isSelectMode, setIsSelectMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const toggleExclude = async (id: string) => {
-    const wasExcluded = excludedIds.has(id);
-    // Optimistic update
-    setExcludedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-    try {
-      const res = await fetch("/api/finances/exclude", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, exclude: !wasExcluded }),
-      });
-      if (!res.ok) throw new Error("Failed to update");
-    } catch {
-      // Revert on failure
-      setExcludedIds((prev) => {
-        const next = new Set(prev);
-        if (wasExcluded) next.delete(id);
-        else next.add(id);
-        return next;
-      });
-    }
-  };
+  // Per-post payment control modal — the EarningRow currently being edited.
+  const [editingRow, setEditingRow] = useState<EarningRow | null>(null);
 
   const fetchFinances = () => {
     const params = new URLSearchParams();
@@ -279,12 +242,6 @@ export default function FinancesPage() {
       })
       .then((d) => {
         setData(d);
-        // Initialize excluded set from API data
-        if (d?.earnings) {
-          setExcludedIds(new Set(
-            d.earnings.filter((e: { excluded?: boolean }) => e.excluded).map((e: { id: string }) => e.id)
-          ));
-        }
       })
       .catch((err) => {
         toast.error(err.message || "Failed to load finances");
@@ -310,85 +267,33 @@ export default function FinancesPage() {
     }
   };
 
-  // ── Override handlers ───────────────────────────────────────────────────
+  // ── Per-post payment control ────────────────────────────────────────────
 
-  const applyRowOverride = async (
+  /**
+   * Persist a per-post payment change (custom amount and/or ignore flag).
+   * Throws on failure so the modal can surface the error inline.
+   */
+  const savePaymentControl = async (
     earningId: string,
-    amount: number | null,
+    next: PaymentControlState,
   ): Promise<void> => {
-    try {
-      const res = await fetch("/api/finances/override", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ earningId, amount }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({ error: "Request failed" }));
-        throw new Error(body.error ?? `HTTP ${res.status}`);
-      }
-      toast.success(amount === null ? "Reset to automatic" : "Override saved");
-      setEditingOverrideId(null);
-      fetchFinances();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Failed to update earning",
-      );
-    }
-  };
-
-  const applyBulkOverride = async (amount: number | null): Promise<void> => {
-    if (selectedIds.size === 0) return;
-    if (selectedIds.size > MAX_BULK_SELECTION) {
-      toast.error(`Max ${MAX_BULK_SELECTION} at a time`);
-      return;
-    }
-    try {
-      const res = await fetch("/api/finances/override/bulk", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          earningIds: Array.from(selectedIds),
-          amount,
-        }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({ error: "Request failed" }));
-        throw new Error(body.error ?? `HTTP ${res.status}`);
-      }
-      const json = await res.json();
-      toast.success(
-        amount === null
-          ? `Reset ${json.updatedRows ?? selectedIds.size} earnings to auto`
-          : `Updated ${json.updatedRows ?? selectedIds.size} earnings`,
-      );
-      setSelectedIds(new Set());
-      setIsSelectMode(false);
-      fetchFinances();
-    } catch (err) {
-      toast.error(
-        err instanceof Error ? err.message : "Failed to update earnings",
-      );
-    }
-  };
-
-  const toggleSelected = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else {
-        if (next.size >= MAX_BULK_SELECTION) {
-          toast.error(`Max ${MAX_BULK_SELECTION} at a time`);
-          return prev;
-        }
-        next.add(id);
-      }
-      return next;
+    const res = await fetch("/api/finances/post-payment", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        earningId,
+        ignorePayment: next.ignorePayment,
+        paymentOverride: next.paymentOverride,
+      }),
     });
-  };
-
-  const exitSelectMode = () => {
-    setIsSelectMode(false);
-    setSelectedIds(new Set());
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: "Request failed" }));
+      throw new Error(
+        typeof body.error === "string" ? body.error : `HTTP ${res.status}`,
+      );
+    }
+    toast.success("Payment updated");
+    fetchFinances();
   };
 
   useEffect(() => {
@@ -429,9 +334,10 @@ export default function FinancesPage() {
     return sorted;
   }, [data, timePeriod, sortBy, customStart, customEnd]);
 
-  // Summary for filtered period (excluding toggled-off videos)
+  // Summary for filtered period — ignored posts contribute $0 and are not
+  // counted toward the video tally / average.
   const filteredSummary = useMemo(() => {
-    const counted = filteredEarnings.filter((e) => !excludedIds.has(e.id));
+    const counted = filteredEarnings.filter((e) => !e.excluded);
     const totalEarned = counted.reduce((s, e) => s + e.totalEarned, 0);
     const totalVideos = counted.length;
     const avgPerVideo = totalVideos > 0 ? totalEarned / totalVideos : 0;
@@ -440,13 +346,14 @@ export default function FinancesPage() {
       .filter((e) => new Date(e.postedAt) >= thisMonthStart)
       .reduce((s, e) => s + e.totalEarned, 0);
     return { totalEarned, thisMonth, avgPerVideo, totalVideos };
-  }, [filteredEarnings, excludedIds]);
+  }, [filteredEarnings]);
 
-  // Chart data — group earnings by week
+  // Chart data — group earnings by week (ignored posts excluded)
   const chartData = useMemo(() => {
     if (!filteredEarnings.length) return [];
     const weeks = new Map<string, number>();
     for (const e of filteredEarnings) {
+      if (e.excluded) continue;
       const week = dayjs(e.postedAt).startOf("week").format("MMM D");
       weeks.set(week, (weeks.get(week) ?? 0) + e.totalEarned);
     }
@@ -700,26 +607,10 @@ export default function FinancesPage() {
           )}
         </div>
 
-        {/* Select toggle */}
-        <button
-          onClick={() => {
-            if (isSelectMode) exitSelectMode();
-            else setIsSelectMode(true);
-          }}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm transition-colors ${
-            isSelectMode
-              ? "bg-blue-600/15 text-blue-500 border border-blue-500/40"
-              : "glass-panel text-themed hover:border-blue-600/30"
-          }`}
-          title={isSelectMode ? "Exit select mode" : "Bulk override earnings"}
-        >
-          <CheckSquare className="w-3.5 h-3.5" />
-          {isSelectMode ? "Cancel select" : "Select"}
-        </button>
       </div>
 
       {/* Brand Campaign Summary */}
-      <BrandEarningsSummary earnings={filteredEarnings} campaigns={data.campaigns} excludedIds={excludedIds} />
+      <BrandEarningsSummary earnings={filteredEarnings} />
 
       {/* Earnings Table */}
       <div data-tutorial="earnings-table">
@@ -731,68 +622,28 @@ export default function FinancesPage() {
         </GlassCard>
       ) : (
         <GlassCard className="overflow-hidden">
+          <div className="px-4 pt-3 pb-1 text-xs text-themed-dim">
+            Tip: click a post&apos;s payment amount to set a custom amount or
+            ignore it.
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-themed">
-                  {isSelectMode && (
-                    <th className="text-center px-2 py-3 text-xs text-themed-dim font-medium w-8">
-                      <input
-                        type="checkbox"
-                        checked={
-                          filteredEarnings.length > 0 &&
-                          filteredEarnings.every((e) => selectedIds.has(e.id))
-                        }
-                        ref={(el) => {
-                          if (el) {
-                            const someSelected = filteredEarnings.some((e) =>
-                              selectedIds.has(e.id),
-                            );
-                            const allSelected = filteredEarnings.every((e) =>
-                              selectedIds.has(e.id),
-                            );
-                            el.indeterminate = someSelected && !allSelected;
-                          }
-                        }}
-                        onChange={(ev) => {
-                          ev.stopPropagation();
-                          if (ev.target.checked) {
-                            const toAdd = filteredEarnings
-                              .slice(0, MAX_BULK_SELECTION)
-                              .map((e) => e.id);
-                            if (filteredEarnings.length > MAX_BULK_SELECTION) {
-                              toast.error(
-                                `Max ${MAX_BULK_SELECTION} at a time — selected first ${MAX_BULK_SELECTION}`,
-                              );
-                            }
-                            setSelectedIds(new Set(toAdd));
-                          } else {
-                            setSelectedIds(new Set());
-                          }
-                        }}
-                        onClick={(ev) => ev.stopPropagation()}
-                        className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
-                        title="Select all visible"
-                      />
-                    </th>
-                  )}
-                  <th className="text-center px-2 py-3 text-xs text-themed-dim font-medium w-8"></th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Date</th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Video</th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Campaign</th>
                   <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Views</th>
                   <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Base</th>
                   <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Tier / Bonus</th>
-                  <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Total</th>
+                  <th className="text-right px-4 py-3 text-xs text-themed-dim font-medium">Payment</th>
                   <th className="text-center px-4 py-3 text-xs text-themed-dim font-medium">Links</th>
-                  <th className="text-center px-2 py-3 text-xs text-themed-dim font-medium w-10"></th>
                 </tr>
               </thead>
               <tbody>
                 {filteredEarnings.map((e, i) => {
                   const isOverride = e.isManualOverride;
-                  const isEditing = editingOverrideId === e.id;
-                  const isSelected = selectedIds.has(e.id);
+                  const isIgnored = e.excluded;
                   return (
                   <motion.tr
                     key={e.id}
@@ -800,53 +651,30 @@ export default function FinancesPage() {
                     animate={{ opacity: 1 }}
                     transition={{ delay: i * 0.02 }}
                     onClick={() => {
-                      if (isSelectMode) {
-                        toggleSelected(e.id);
-                        return;
-                      }
                       router.push(`/posts/${e.scheduledPostId ?? e.id}`);
                     }}
-                    className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${excludedIds.has(e.id) ? "opacity-40 line-through" : ""} ${isSelected ? "bg-blue-500/5" : ""}`}
+                    className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""}`}
                   >
-                    {isSelectMode && (
-                      <td className="px-2 py-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={(ev) => {
-                            ev.stopPropagation();
-                            toggleSelected(e.id);
-                          }}
-                          onClick={(ev) => ev.stopPropagation()}
-                          className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
-                        />
-                      </td>
-                    )}
-                    <td className="px-2 py-3 text-center">
-                      <input
-                        type="checkbox"
-                        checked={!excludedIds.has(e.id)}
-                        onChange={(ev) => { ev.stopPropagation(); toggleExclude(e.id); }}
-                        onClick={(ev) => ev.stopPropagation()}
-                        className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
-                        title={excludedIds.has(e.id) ? "Include in earnings" : "Exclude from earnings"}
-                      />
-                    </td>
-                    <td className="px-4 py-3 text-themed-muted whitespace-nowrap">
+                    <td className={`px-4 py-3 text-themed-muted whitespace-nowrap ${isIgnored ? "line-through" : ""}`}>
                       {dayjs(e.postedAt).format("MMM D, YYYY")}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <VideoIcon className="w-3.5 h-3.5 text-blue-500/70 shrink-0" />
-                        <span className="text-themed truncate max-w-[180px] hover:text-blue-500 transition-colors">{e.description}</span>
-                        {isOverride && (
+                        <span className={`text-themed truncate max-w-[180px] hover:text-blue-500 transition-colors ${isIgnored ? "line-through" : ""}`}>{e.description}</span>
+                        {isOverride && !isIgnored && (
                           <Badge variant="default" className="!py-0 !px-1.5 text-[10px]">
-                            Manual
+                            Custom
+                          </Badge>
+                        )}
+                        {isIgnored && (
+                          <Badge variant="warning" className="!py-0 !px-1.5 text-[10px]">
+                            Ignored
                           </Badge>
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-themed-muted">{e.campaignName}</td>
+                    <td className={`px-4 py-3 text-themed-muted ${isIgnored ? "line-through" : ""}`}>{e.campaignName}</td>
                     <td className="px-4 py-3 text-right text-themed">
                       <span className="flex items-center justify-end gap-1">
                         <Eye className="w-3 h-3 text-themed-dim" />
@@ -858,7 +686,7 @@ export default function FinancesPage() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       {isOverride ? (
-                        <span className="text-themed-dim">Manual</span>
+                        <span className="text-themed-dim">Custom</span>
                       ) : e.bonus > 0 ? (
                         <span className="text-emerald-400">
                           {fmtMoney(e.bonus)}
@@ -868,7 +696,28 @@ export default function FinancesPage() {
                         <span className="text-themed-dim">—</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold text-themed">{fmtMoney(e.totalEarned)}</td>
+                    {/* Clickable payment amount → opens PaymentControlModal */}
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          setEditingRow(e);
+                        }}
+                        title="Click to set a custom amount or ignore this post"
+                        aria-label={`Edit payment for ${e.description}`}
+                        className={`group inline-flex items-center gap-1.5 rounded-lg px-2 py-1 -mr-2 font-semibold transition-colors ${
+                          isIgnored
+                            ? "text-themed-dim hover:bg-amber-500/10"
+                            : "text-themed hover:bg-emerald-500/10 hover:text-emerald-500"
+                        }`}
+                      >
+                        <span className={isIgnored ? "line-through" : ""}>
+                          {fmtMoney(e.totalEarned)}
+                        </span>
+                        <Pencil className="w-3 h-3 opacity-0 group-hover:opacity-100 transition-opacity text-themed-dim" />
+                      </button>
+                    </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-center gap-1.5">
                         {e.targets.map((t, idx) => {
@@ -897,35 +746,6 @@ export default function FinancesPage() {
                         })}
                       </div>
                     </td>
-                    <td className="px-2 py-3 text-center relative">
-                      <button
-                        type="button"
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          setEditingOverrideId(isEditing ? null : e.id);
-                        }}
-                        className={`p-1.5 rounded-lg transition-colors ${
-                          isEditing
-                            ? "bg-blue-500/15 text-blue-500"
-                            : "text-themed-dim hover:text-themed hover:bg-black/5 dark:hover:bg-white/5"
-                        }`}
-                        title="Edit earned amount"
-                        aria-label="Edit earned amount"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <AnimatePresence>
-                        {isEditing && (
-                          <OverrideEditPopover
-                            initialAmount={e.totalEarned}
-                            isManualOverride={isOverride}
-                            onApply={(amount) => applyRowOverride(e.id, amount)}
-                            onReset={() => applyRowOverride(e.id, null)}
-                            onClose={() => setEditingOverrideId(null)}
-                          />
-                        )}
-                      </AnimatePresence>
-                    </td>
                   </motion.tr>
                   );
                 })}
@@ -936,15 +756,19 @@ export default function FinancesPage() {
       )}
       </div>
 
-      {/* Floating bulk override action bar */}
+      {/* Per-post payment control modal */}
       <AnimatePresence>
-        {isSelectMode && (
-          <BulkOverrideBar
-            selectedCount={selectedIds.size}
-            maxSelection={MAX_BULK_SELECTION}
-            onApply={(amount) => applyBulkOverride(amount)}
-            onReset={() => applyBulkOverride(null)}
-            onCancel={exitSelectMode}
+        {editingRow && (
+          <PaymentControlModal
+            key={editingRow.id}
+            postLabel={editingRow.description}
+            computedAmount={editingRow.computedAmount}
+            current={{
+              ignorePayment: editingRow.excluded,
+              paymentOverride: editingRow.paymentOverride,
+            }}
+            onSave={(next) => savePaymentControl(editingRow.id, next)}
+            onClose={() => setEditingRow(null)}
           />
         )}
       </AnimatePresence>
