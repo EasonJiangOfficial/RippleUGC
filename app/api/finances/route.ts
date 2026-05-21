@@ -19,7 +19,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { toNum, toNumOrNull } from "@/lib/money";
-import dayjs from "dayjs";
+import { startOfMonth } from "date-fns";
 
 interface ViewBonus {
   views: number;
@@ -478,7 +478,7 @@ export async function GET(req: NextRequest) {
 
   // Summary calculations
   const totalEarned = earnings.reduce((s, e) => s + e.totalEarned, 0);
-  const thisMonthStart = dayjs().startOf("month").toDate();
+  const thisMonthStart = startOfMonth(new Date());
   const thisMonth = earnings
     .filter((e) => new Date(e.postedAt) >= thisMonthStart)
     .reduce((s, e) => s + e.totalEarned, 0);

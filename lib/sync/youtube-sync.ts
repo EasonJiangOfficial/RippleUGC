@@ -11,7 +11,7 @@
  */
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
-import dayjs from "dayjs";
+import { differenceInDays } from "date-fns";
 
 const YT_SEARCH_URL = "https://www.googleapis.com/youtube/v3/search";
 const YT_VIDEOS_URL = "https://www.googleapis.com/youtube/v3/videos";
@@ -147,7 +147,7 @@ export async function syncYouTubePosts(
       const publishedAt = video.snippet?.publishedAt
         ? new Date(video.snippet.publishedAt)
         : new Date();
-      const isFrozen = dayjs().diff(dayjs(publishedAt), "day") > viewFreezeDays;
+      const isFrozen = differenceInDays(new Date(), publishedAt) > viewFreezeDays;
 
       const viewCount = parseStatNumber(video.statistics?.viewCount);
       const likeCount = parseStatNumber(video.statistics?.likeCount);
@@ -213,7 +213,7 @@ export async function refreshYouTubeViews(
 
   // Freeze posts that just crossed the freeze threshold
   const toFreeze = posts.filter(
-    (p) => dayjs().diff(dayjs(p.postedAt), "day") > viewFreezeDays,
+    (p) => differenceInDays(new Date(), p.postedAt) > viewFreezeDays,
   );
   if (toFreeze.length > 0) {
     await prisma.platformPost.updateMany({
@@ -223,7 +223,7 @@ export async function refreshYouTubeViews(
   }
 
   const activePosts = posts.filter(
-    (p) => dayjs().diff(dayjs(p.postedAt), "day") <= viewFreezeDays,
+    (p) => differenceInDays(new Date(), p.postedAt) <= viewFreezeDays,
   );
   if (activePosts.length === 0) return 0;
 

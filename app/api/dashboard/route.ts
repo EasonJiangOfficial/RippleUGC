@@ -16,10 +16,13 @@ import { matchByCaption } from "@/lib/matching/caption-match";
 import { generateHashes } from "@/lib/matching/hash";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { getPublicUrl } from "@/lib/storage";
-import dayjs from "dayjs";
-import utc from "dayjs/plugin/utc";
-
-dayjs.extend(utc);
+import { addHours, subDays, subHours } from "date-fns";
+import {
+  isSameUtcDay,
+  utcEndOfDay,
+  utcStartOfDay,
+  utcStartOfDayNDaysAgo,
+} from "@/lib/date-utc";
 
 export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -46,11 +49,11 @@ export async function GET(_req: NextRequest) {
       maxRefreshes: 10,
       canRefresh: true,
       recentPosts: [
-        { id: "demo-1", description: "Morning routine for finals week 📚", status: "PUBLISHED", scheduledAt: dayjs().subtract(2, "hour").toISOString(), campaign: { id: "c1", name: "Study Content", color: "#6366f1" }, targets: [{ connectedAccount: { platform: "INSTAGRAM", username: "studywithjess" }, status: "PUBLISHED", viewCount: 45_230 }], video: { id: "v1", filename: "morning-routine.mp4" } },
-        { id: "demo-2", description: "Best note-taking app for 2026 🔥", status: "PUBLISHED", scheduledAt: dayjs().subtract(5, "hour").toISOString(), campaign: { id: "c1", name: "Study Content", color: "#6366f1" }, targets: [{ connectedAccount: { platform: "TIKTOK", username: "studyjess" }, status: "PUBLISHED", viewCount: 128_400 }], video: { id: "v2", filename: "note-taking-app.mp4" } },
-        { id: "demo-3", description: "How I organize my semester schedule ✨", status: "SCHEDULED", scheduledAt: dayjs().add(3, "hour").toISOString(), campaign: { id: "c2", name: "Productivity", color: "#10b981" }, targets: [{ connectedAccount: { platform: "INSTAGRAM", username: "studywithjess" }, status: "SCHEDULED", viewCount: null }, { connectedAccount: { platform: "TIKTOK", username: "studyjess" }, status: "SCHEDULED", viewCount: null }], video: { id: "v3", filename: "semester-schedule.mp4" } },
-        { id: "demo-4", description: "Study with me — 3 hour session 🎧", status: "PUBLISHED", scheduledAt: dayjs().subtract(1, "day").toISOString(), campaign: { id: "c1", name: "Study Content", color: "#6366f1" }, targets: [{ connectedAccount: { platform: "INSTAGRAM", username: "studywithjess" }, status: "PUBLISHED", viewCount: 89_100 }], video: { id: "v4", filename: "study-with-me.mp4" } },
-        { id: "demo-5", description: "5 apps every student needs 📱", status: "PUBLISHED", scheduledAt: dayjs().subtract(1, "day").toISOString(), campaign: { id: "c2", name: "Productivity", color: "#10b981" }, targets: [{ connectedAccount: { platform: "TIKTOK", username: "studyjess" }, status: "PUBLISHED", viewCount: 234_500 }], video: { id: "v5", filename: "student-apps.mp4" } },
+        { id: "demo-1", description: "Morning routine for finals week 📚", status: "PUBLISHED", scheduledAt: subHours(new Date(), 2).toISOString(), campaign: { id: "c1", name: "Study Content", color: "#6366f1" }, targets: [{ connectedAccount: { platform: "INSTAGRAM", username: "studywithjess" }, status: "PUBLISHED", viewCount: 45_230 }], video: { id: "v1", filename: "morning-routine.mp4" } },
+        { id: "demo-2", description: "Best note-taking app for 2026 🔥", status: "PUBLISHED", scheduledAt: subHours(new Date(), 5).toISOString(), campaign: { id: "c1", name: "Study Content", color: "#6366f1" }, targets: [{ connectedAccount: { platform: "TIKTOK", username: "studyjess" }, status: "PUBLISHED", viewCount: 128_400 }], video: { id: "v2", filename: "note-taking-app.mp4" } },
+        { id: "demo-3", description: "How I organize my semester schedule ✨", status: "SCHEDULED", scheduledAt: addHours(new Date(), 3).toISOString(), campaign: { id: "c2", name: "Productivity", color: "#10b981" }, targets: [{ connectedAccount: { platform: "INSTAGRAM", username: "studywithjess" }, status: "SCHEDULED", viewCount: null }, { connectedAccount: { platform: "TIKTOK", username: "studyjess" }, status: "SCHEDULED", viewCount: null }], video: { id: "v3", filename: "semester-schedule.mp4" } },
+        { id: "demo-4", description: "Study with me — 3 hour session 🎧", status: "PUBLISHED", scheduledAt: subDays(new Date(), 1).toISOString(), campaign: { id: "c1", name: "Study Content", color: "#6366f1" }, targets: [{ connectedAccount: { platform: "INSTAGRAM", username: "studywithjess" }, status: "PUBLISHED", viewCount: 89_100 }], video: { id: "v4", filename: "study-with-me.mp4" } },
+        { id: "demo-5", description: "5 apps every student needs 📱", status: "PUBLISHED", scheduledAt: subDays(new Date(), 1).toISOString(), campaign: { id: "c2", name: "Productivity", color: "#10b981" }, targets: [{ connectedAccount: { platform: "TIKTOK", username: "studyjess" }, status: "PUBLISHED", viewCount: 234_500 }], video: { id: "v5", filename: "student-apps.mp4" } },
       ],
       campaigns: [
         { id: "c1", name: "Study Content", color: "#6366f1", connectedAccounts: [{ id: "a1", platform: "INSTAGRAM", username: "studywithjess" }, { id: "a2", platform: "TIKTOK", username: "studyjess" }], _count: { scheduledPosts: 5 } },
@@ -61,9 +64,9 @@ export async function GET(_req: NextRequest) {
   }
 
   try {
-  const todayStart = dayjs.utc().startOf("day").toDate();
-  const todayEnd = dayjs.utc().endOf("day").toDate();
-  const weekStart = dayjs.utc().subtract(7, "day").startOf("day").toDate();
+  const todayStart = utcStartOfDay();
+  const todayEnd = utcEndOfDay();
+  const weekStart = utcStartOfDayNDaysAgo(7);
 
   const [
     user,
@@ -212,7 +215,7 @@ export async function GET(_req: NextRequest) {
   const maxRefreshes = (plan === "PRO" || plan === "ADMIN") ? siteSettings.maxProRefreshes : siteSettings.maxFreeRefreshes;
   const isToday =
     user?.dashboardRefreshDate &&
-    dayjs.utc(user.dashboardRefreshDate).isSame(dayjs.utc(), "day");
+    isSameUtcDay(user.dashboardRefreshDate, new Date());
   const refreshCount = isToday ? (user?.dashboardRefreshCount ?? 0) : 0;
 
   // Calculate total earnings using PlatformPost (same as finances page)
@@ -389,7 +392,7 @@ export async function POST(_req: NextRequest) {
   const maxRefreshes = (plan === "PRO" || plan === "ADMIN") ? settings.maxProRefreshes : settings.maxFreeRefreshes;
   const isToday =
     user.dashboardRefreshDate &&
-    dayjs.utc(user.dashboardRefreshDate).isSame(dayjs.utc(), "day");
+    isSameUtcDay(user.dashboardRefreshDate, new Date());
   const currentCount = isToday ? user.dashboardRefreshCount : 0;
 
   if (plan !== "ADMIN" && currentCount >= maxRefreshes) {

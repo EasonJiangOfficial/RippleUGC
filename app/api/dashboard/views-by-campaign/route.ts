@@ -8,10 +8,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import dayjs from "dayjs";
-import utc from "dayjs/plugin/utc";
-
-dayjs.extend(utc);
+import {
+  utcDateKey,
+  utcShortLabel,
+  utcStartOfDayNDaysAgo,
+} from "@/lib/date-utc";
 
 const VALID_RANGES = new Set([7, 30, 90]);
 const UNCATEGORIZED_ID = "uncategorized";
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
   const rangeParam = Number(req.nextUrl.searchParams.get("range") ?? "30");
   const range = VALID_RANGES.has(rangeParam) ? rangeParam : 30;
 
-  const startDate = dayjs.utc().subtract(range, "day").startOf("day").toDate();
+  const startDate = utcStartOfDayNDaysAgo(range);
 
   // Fetch all platform posts within the date range for this user,
   // joining through ConnectedAccount to get campaign info.
@@ -69,7 +70,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const dateKey = dayjs.utc(post.postedAt).format("YYYY-MM-DD");
+    const dateKey = utcDateKey(post.postedAt);
     const aggKey = `${dateKey}|${campaignId}`;
     viewsAgg.set(aggKey, (viewsAgg.get(aggKey) ?? 0) + post.viewCount);
   }
@@ -79,9 +80,9 @@ export async function GET(req: NextRequest) {
   const data: Record<string, string | number>[] = [];
 
   for (let i = range; i >= 0; i--) {
-    const day = dayjs.utc().subtract(i, "day");
-    const dateKey = day.format("YYYY-MM-DD");
-    const label = day.format("MMM D");
+    const day = utcStartOfDayNDaysAgo(i);
+    const dateKey = utcDateKey(day);
+    const label = utcShortLabel(day);
 
     const row: Record<string, string | number> = { date: label };
     for (const cid of campaignIds) {

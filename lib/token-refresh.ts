@@ -6,7 +6,7 @@
  * YouTube (Google) access tokens expire after 1 hour; refresh tokens are long-lived.
  */
 import axios from "axios";
-import dayjs from "dayjs";
+import { addDays, addSeconds } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { encrypt, decrypt } from "@/lib/encrypt";
 import type { ConnectedAccount } from "@prisma/client";
@@ -41,7 +41,7 @@ export async function refreshTikTokToken(
     data: {
       accessToken: encrypt(access_token),
       refreshToken: encrypt(refresh_token),
-      tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),
+      tokenExpiresAt: addSeconds(new Date(), expires_in),
     },
   });
 }
@@ -85,7 +85,7 @@ export async function refreshInstagramToken(
     where: { id: account.id },
     data: {
       accessToken: encrypt(access_token),
-      tokenExpiresAt: dayjs().add(ttl, "second").toDate(),
+      tokenExpiresAt: addSeconds(new Date(), ttl),
     },
   });
 }
@@ -119,7 +119,7 @@ export async function refreshYouTubeToken(
     where: { id: account.id },
     data: {
       accessToken: encrypt(access_token),
-      tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),
+      tokenExpiresAt: addSeconds(new Date(), expires_in),
       ...(refresh_token ? { refreshToken: encrypt(refresh_token) } : {}),
     },
   });
@@ -144,7 +144,7 @@ export async function refreshAccountToken(
  * Called by the cron worker daily.
  */
 export async function refreshExpiringTokens(): Promise<void> {
-  const threshold = dayjs().add(7, "day").toDate();
+  const threshold = addDays(new Date(), 7);
 
   const accounts = await prisma.connectedAccount.findMany({
     where: {

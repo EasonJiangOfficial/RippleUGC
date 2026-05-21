@@ -19,7 +19,7 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import dayjs from "dayjs";
+import { differenceInCalendarDays } from "date-fns";
 
 // ─── Tier Definitions ───────────────────────────────────────────────────────
 
@@ -96,15 +96,15 @@ export function updateStreak(
   currentStreak: number,
   lastActiveDate: Date | null
 ): { readonly streak: number; readonly lastActiveDate: Date } {
-  const today = dayjs().startOf("day");
   const now = new Date();
 
   if (!lastActiveDate) {
     return { streak: 1, lastActiveDate: now };
   }
 
-  const lastActive = dayjs(lastActiveDate).startOf("day");
-  const diffDays = today.diff(lastActive, "day");
+  // Calendar-day difference (time-of-day ignored), matching the prior
+  // dayjs().startOf("day").diff(..., "day") semantics.
+  const diffDays = differenceInCalendarDays(now, lastActiveDate);
 
   if (diffDays === 0) {
     // Already active today — no change
@@ -231,7 +231,7 @@ export async function getGamificationData(userId: string) {
   // Check if streak is still valid (not broken)
   const streakValid =
     user.lastActiveDate &&
-    dayjs().startOf("day").diff(dayjs(user.lastActiveDate).startOf("day"), "day") <= 1;
+    differenceInCalendarDays(new Date(), user.lastActiveDate) <= 1;
 
   return {
     xp: user.xp,

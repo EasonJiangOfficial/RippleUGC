@@ -5,7 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import axios from "axios";
-import dayjs from "dayjs";
+import { addSeconds } from "date-fns";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
@@ -86,7 +86,7 @@ export async function GET(req: NextRequest) {
 
     const encryptedAccess = encrypt(accessToken);
     const encryptedRefresh = refreshToken ? encrypt(refreshToken) : null;
-    const tokenExpiry = dayjs().add(expiresIn, "second").toDate();
+    const tokenExpiry = addSeconds(new Date(), expiresIn);
 
     // Upsert the DriveWatchFolder with the new tokens
     await prisma.driveWatchFolder.upsert({

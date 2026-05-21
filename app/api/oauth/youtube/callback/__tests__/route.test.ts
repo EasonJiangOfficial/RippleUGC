@@ -16,7 +16,7 @@
  * Redis, Prisma, or Axios in the test environment.
  */
 import { describe, it, expect, vi } from "vitest";
-import dayjs from "dayjs";
+import { addSeconds } from "date-fns";
 
 // ─── Types (mirrors callback/route.ts) ───────────────────────────────────────
 
@@ -105,7 +105,7 @@ function buildUpsertCreate(opts: {
     username: opts.channel.snippet?.title ?? "YouTube Channel",
     accessToken: opts.encryptedAccessToken,
     refreshToken: opts.encryptedRefreshToken,
-    tokenExpiresAt: dayjs().add(opts.expiresIn, "second").toDate(),
+    tokenExpiresAt: addSeconds(new Date(), opts.expiresIn),
   };
   if (opts.campaignId) payload.campaignId = opts.campaignId;
   return payload;
@@ -125,7 +125,7 @@ function buildUpsertUpdate(opts: {
   const update: UpsertUpdatePayload = {
     username: opts.channel.snippet?.title ?? "YouTube Channel",
     accessToken: opts.encryptedAccessToken,
-    tokenExpiresAt: dayjs().add(opts.expiresIn, "second").toDate(),
+    tokenExpiresAt: addSeconds(new Date(), opts.expiresIn),
     disconnectedAt: null,
   };
   if (opts.encryptedRefreshToken) {

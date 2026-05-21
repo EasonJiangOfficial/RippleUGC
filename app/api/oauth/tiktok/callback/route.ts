@@ -6,7 +6,7 @@ import { NextRequest, after } from "next/server";
 import axios, { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import dayjs from "dayjs";
+import { addSeconds } from "date-fns";
 import { encrypt } from "@/lib/encrypt";
 import { syncTikTokPosts } from "@/lib/sync/tiktok-sync";
 import { matchQueue } from "@/lib/queue";
@@ -177,7 +177,7 @@ export async function GET(req: NextRequest) {
         profileSyncedAt: new Date(),
         accessToken: encryptedAccessToken,
         refreshToken: encryptedRefreshToken,
-        tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),
+        tokenExpiresAt: addSeconds(new Date(), expires_in),
         provider: "TIKTOK_DIRECT",
         ...(campaignId ? { campaignId } : {}),
       },
@@ -192,7 +192,7 @@ export async function GET(req: NextRequest) {
         profileSyncedAt: new Date(),
         accessToken: encryptedAccessToken,
         refreshToken: encryptedRefreshToken,
-        tokenExpiresAt: dayjs().add(expires_in, "second").toDate(),
+        tokenExpiresAt: addSeconds(new Date(), expires_in),
         disconnectedAt: null,
         provider: "TIKTOK_DIRECT",
         campaignId: campaignId ?? undefined,

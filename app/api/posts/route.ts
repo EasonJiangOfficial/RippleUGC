@@ -15,7 +15,6 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
 import { createNotification } from "@/lib/notification-service";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
-import dayjs from "dayjs";
 
 const createSchema = z.object({
   videoId: z.string().min(1),

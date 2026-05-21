@@ -10,7 +10,7 @@
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
-import dayjs from "dayjs";
+import { differenceInDays } from "date-fns";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
 const DEFAULT_VIEW_FREEZE_DAYS = 30;
@@ -160,7 +160,7 @@ export async function syncInstagramPosts(
       // force=true (e.g. OAuth reconnect, where the user expects a
       // clean resync of every metric).
       const isFrozen =
-        !force && dayjs().diff(dayjs(postedAt), "day") > viewFreezeDays;
+        !force && differenceInDays(new Date(), postedAt) > viewFreezeDays;
       const isReel = item.media_type === "VIDEO" || item.media_type === "REELS";
 
       let viewCount = 0;
@@ -265,7 +265,7 @@ export async function refreshInstagramViews(
 
   for (const post of posts) {
     // Skip refreshing posts older than the freeze window unless forced.
-    if (!force && dayjs().diff(dayjs(post.postedAt), "day") > viewFreezeDays) {
+    if (!force && differenceInDays(new Date(), post.postedAt) > viewFreezeDays) {
       await prisma.platformPost.update({
         where: { id: post.id },
         data: { viewsFrozen: true },

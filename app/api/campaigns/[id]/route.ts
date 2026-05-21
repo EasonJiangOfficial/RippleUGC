@@ -5,7 +5,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import dayjs from "dayjs";
+import { addHours, differenceInDays, isBefore } from "date-fns";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
@@ -120,21 +120,21 @@ export async function GET(_req: NextRequest, { params }: Params) {
           ? false
           : a.tokenExpiresAt
             ? a.platform.toUpperCase() === "TIKTOK"
-              ? dayjs(a.tokenExpiresAt).add(24, "hour").isBefore(dayjs())
-              : dayjs(a.tokenExpiresAt).isBefore(dayjs())
+              ? isBefore(addHours(a.tokenExpiresAt, 24), new Date())
+              : isBefore(a.tokenExpiresAt, new Date())
             : false,
       tokenExpiresInDays:
         a.provider === "POST_FOR_ME"
           ? null
           : a.tokenExpiresAt
-            ? dayjs(a.tokenExpiresAt).diff(dayjs(), "day")
+            ? differenceInDays(a.tokenExpiresAt, new Date())
             : null,
       cookieLinked: !!a.cookieLinkedAt,
       cookieExpired: a.cookieExpiresAt
-        ? dayjs(a.cookieExpiresAt).isBefore(dayjs())
+        ? isBefore(a.cookieExpiresAt, new Date())
         : false,
       cookieExpiresInDays: a.cookieExpiresAt
-        ? dayjs(a.cookieExpiresAt).diff(dayjs(), "day")
+        ? differenceInDays(a.cookieExpiresAt, new Date())
         : null,
     })),
   };

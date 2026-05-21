@@ -9,7 +9,7 @@
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
-import dayjs from "dayjs";
+import { differenceInDays } from "date-fns";
 
 const TIKTOK_API = "https://open.tiktokapis.com/v2";
 const DEFAULT_VIEW_FREEZE_DAYS = 30;
@@ -130,7 +130,7 @@ export async function syncTikTokPosts(
       // refreshes on periodic syncs (rate-limit throttle). force=true
       // (e.g. OAuth reconnect) bypasses the freeze for a clean resync.
       const isFrozen =
-        !force && dayjs().diff(dayjs(postedAt), "day") > viewFreezeDays;
+        !force && differenceInDays(new Date(), postedAt) > viewFreezeDays;
 
       await prisma.platformPost.upsert({
         where: {
@@ -216,7 +216,7 @@ export async function refreshTikTokViews(
   if (!force) {
     // Mark newly-frozen posts so future refreshes skip them.
     const toFreeze = posts.filter(
-      (p) => dayjs().diff(dayjs(p.postedAt), "day") > viewFreezeDays,
+      (p) => differenceInDays(new Date(), p.postedAt) > viewFreezeDays,
     );
     if (toFreeze.length > 0) {
       await prisma.platformPost.updateMany({
@@ -230,7 +230,7 @@ export async function refreshTikTokViews(
   const activeIds = force
     ? posts.map((p) => p.platformPostId)
     : posts
-        .filter((p) => dayjs().diff(dayjs(p.postedAt), "day") <= viewFreezeDays)
+        .filter((p) => differenceInDays(new Date(), p.postedAt) <= viewFreezeDays)
         .map((p) => p.platformPostId);
 
   if (activeIds.length === 0) return 0;

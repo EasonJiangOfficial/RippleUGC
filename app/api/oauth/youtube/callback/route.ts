@@ -8,7 +8,7 @@ import { NextRequest } from "next/server";
 import axios, { isAxiosError } from "axios";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import dayjs from "dayjs";
+import { addSeconds } from "date-fns";
 import { encrypt } from "@/lib/encrypt";
 import { syncYouTubePosts } from "@/lib/sync/youtube-sync";
 import { matchQueue } from "@/lib/queue";
@@ -174,7 +174,7 @@ export async function GET(req: NextRequest) {
         provider: "YOUTUBE_DIRECT",
         accessToken: encryptedAccessToken,
         refreshToken: encryptedRefreshToken,
-        tokenExpiresAt: dayjs().add(expiresIn, "second").toDate(),
+        tokenExpiresAt: addSeconds(new Date(), expiresIn),
         ...(campaignId ? { campaignId } : {}),
       },
       update: {
@@ -183,7 +183,7 @@ export async function GET(req: NextRequest) {
         accessToken: encryptedAccessToken,
         // Only overwrite refresh token if we got a new one (Google may omit on subsequent connects)
         ...(encryptedRefreshToken ? { refreshToken: encryptedRefreshToken } : {}),
-        tokenExpiresAt: dayjs().add(expiresIn, "second").toDate(),
+        tokenExpiresAt: addSeconds(new Date(), expiresIn),
         disconnectedAt: null,
         campaignId: campaignId ?? undefined,
       },

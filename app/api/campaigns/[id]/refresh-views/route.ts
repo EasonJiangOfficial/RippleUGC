@@ -17,7 +17,7 @@ import { getSiteSettings } from "@/lib/site-settings";
 import { syncPostsForAccount } from "@/lib/providers";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { matchQueue } from "@/lib/queue";
-import dayjs from "dayjs";
+import { isSameDay } from "date-fns";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -32,8 +32,7 @@ async function getRefreshStatus(user: {
     (plan === "PRO" || plan === "ADMIN") ? settings.maxProRefreshes : settings.maxFreeRefreshes;
   const isToday =
     user.dashboardRefreshDate &&
-    dayjs(user.dashboardRefreshDate).format("YYYY-MM-DD") ===
-      dayjs().format("YYYY-MM-DD");
+    isSameDay(user.dashboardRefreshDate, new Date());
   const usedToday = isToday ? user.dashboardRefreshCount : 0;
   return { plan, maxRefreshes, usedToday, isToday };
 }

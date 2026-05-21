@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import dayjs from "dayjs";
+import { startOfWeek } from "date-fns";
 
 export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -51,7 +51,7 @@ export async function GET(_req: NextRequest) {
   const sessionsWithDuration = sessions.filter((s) => s.startedAt && s.endedAt).length;
   const avgDurationMs = sessionsWithDuration > 0 ? totalDuration / sessionsWithDuration : 0;
 
-  const weekStart = dayjs().startOf("week").toDate();
+  const weekStart = startOfWeek(new Date());
   const thisWeekSessions = sessions.filter(
     (s) => new Date(s.createdAt) >= weekStart
   ).length;

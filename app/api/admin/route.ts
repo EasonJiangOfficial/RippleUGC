@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
-import dayjs from "dayjs";
+import { startOfDay, subDays } from "date-fns";
 import { requireAdmin } from "@/lib/admin-auth";
 import { cancelStripeSubscription } from "@/lib/plan";
 import { z } from "zod";
@@ -62,9 +62,9 @@ export async function GET(_req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
-  const now = dayjs();
-  const sevenDaysAgo = now.subtract(7, "day").toDate();
-  const thirtyDaysAgo = now.subtract(30, "day").toDate();
+  const now = new Date();
+  const sevenDaysAgo = subDays(now, 7);
+  const thirtyDaysAgo = subDays(now, 30);
 
   // Run all queries in parallel
   const [
@@ -111,7 +111,7 @@ export async function GET(_req: NextRequest) {
     }),
     prisma.user.count({
       where: {
-        createdAt: { gte: now.startOf("day").toDate() },
+        createdAt: { gte: startOfDay(now) },
       },
     }),
     prisma.user.count({

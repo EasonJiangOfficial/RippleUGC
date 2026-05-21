@@ -14,7 +14,7 @@
  */
 import { NextRequest, NextResponse, after } from "next/server";
 import axios, { isAxiosError } from "axios";
-import dayjs from "dayjs";
+import { addSeconds } from "date-fns";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { requireSession } from "@/lib/session";
@@ -244,7 +244,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     const username = await fetchIgUsername(igUserId, longToken);
 
     const encryptedToken = encrypt(longToken);
-    const tokenExpiresAt = dayjs().add(expiresIn, "second").toDate();
+    const tokenExpiresAt = addSeconds(new Date(), expiresIn);
 
     const account = await prisma.connectedAccount.upsert({
       where: {
