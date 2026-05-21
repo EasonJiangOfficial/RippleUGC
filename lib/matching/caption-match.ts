@@ -88,10 +88,58 @@ function captionsMatch(a: string, b: string): boolean {
 }
 
 /**
+ * Score the 3-OR match signals between two posts.
+ *
+ * `score` ranks pairs: the signal COUNT dominates (×10) so any 2-signal
+ * pair beats any 1-signal pair; `quality` (< 1) breaks ties within the
+ * same count (thumbnail hash weighs most, then time, then caption).
+ *
+ * Mirrors the inline scoring in phase 1 — shared by the phase 3 backfill.
+ */
+interface SignalScore {
+  matched: boolean;
+  score: number;
+  hitCount: number;
+}
+
+function scoreSignals(
+  a: { normalizedCaption: string; hashValue: string; postedAt: Date },
+  b: { normalizedCaption: string; hashValue: string; postedAt: Date },
+): SignalScore {
+  const captionHit = captionsMatch(a.normalizedCaption, b.normalizedCaption);
+
+  let hashHit = false;
+  if (a.hashValue && b.hashValue) {
+    hashHit = hammingDistance(a.hashValue, b.hashValue) <= MATCH_THRESHOLD;
+  }
+
+  const minutesDiff =
+    Math.abs(a.postedAt.getTime() - b.postedAt.getTime()) / (1000 * 60);
+  const timeHit = minutesDiff <= TIME_WINDOW_MINUTES;
+
+  if (!captionHit && !hashHit && !timeHit) {
+    return { matched: false, score: 0, hitCount: 0 };
+  }
+
+  const hitCount =
+    (captionHit ? 1 : 0) + (hashHit ? 1 : 0) + (timeHit ? 1 : 0);
+  const timeProximity = Math.max(0, 1 - minutesDiff / TIME_WINDOW_MINUTES);
+  const quality =
+    (hashHit ? 0.5 : 0) + timeProximity * 0.3 + (captionHit ? 0.1 : 0);
+
+  return { matched: true, score: hitCount * 10 + quality, hitCount };
+}
+
+/**
  * Run unified matching for all un-grouped video PlatformPosts of a user.
  *
  * Criteria: caption match OR thumbnail hash match OR posted within
  * TIME_WINDOW_MINUTES — a true three-way OR, no hard time gate.
+ *
+ * Three phases: (1) score every unlinked cross-platform pair, (2) build
+ * new groups strongest-first, (3) backfill remaining unlinked posts into
+ * EXISTING groups — so a platform connected after an IG+TikTok pair was
+ * already matched still joins that pair.
  */
 export async function matchByCaption(userId: string): Promise<MatchResult> {
   // Load all un-grouped video PlatformPosts
@@ -327,6 +375,119 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     });
     groupsCreated++;
     linksCreated += postIds.length;
+  }
+
+  // ── Phase 3: backfill still-unlinked posts into EXISTING UnifiedVideos ──
+  //
+  // Phases 1-2 only match posts against OTHER unlinked posts. But a video's
+  // counterparts may already be in a UnifiedVideo — the classic case is a
+  // creator who matched IG + TikTok long ago and only now connects YouTube.
+  // Those linked posts are invisible to phase 1, so the new platform could
+  // never join its own pair. Phase 3 closes that gap: every post still
+  // unlinked after phase 2 is offered to existing groups that (a) hold < 3
+  // links, (b) have no member on this post's platform, and (c) contain a
+  // member it matches on any of the 3 OR-signals. Assigned strongest-first;
+  // one post joins one group, one platform slot per group.
+  const ungrouped = enriched.filter((p) => !groupOfPost.has(p.id));
+  if (ungrouped.length > 0) {
+    const existingGroups = await prisma.unifiedVideo.findMany({
+      where: { userId },
+      select: {
+        id: true,
+        links: {
+          select: {
+            platformPost: {
+              select: {
+                id: true,
+                caption: true,
+                postedAt: true,
+                connectedAccount: { select: { platform: true } },
+                hash: { select: { hashValue: true, hashFailed: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    interface BackfillCandidate {
+      post: (typeof enriched)[number];
+      groupId: string;
+      platform: string;
+      score: number;
+    }
+    const backfillCandidates: BackfillCandidate[] = [];
+
+    for (const post of ungrouped) {
+      const postPlatform = post.connectedAccount.platform;
+      for (const group of existingGroups) {
+        if (group.links.length >= 3) continue; // group already full
+        const memberPlatforms = new Set(
+          group.links.map((l) => l.platformPost.connectedAccount.platform),
+        );
+        if (memberPlatforms.has(postPlatform)) continue; // platform slot taken
+
+        let bestScore = 0;
+        let excluded = false;
+        for (const link of group.links) {
+          const member = link.platformPost;
+          // A manual unmatch against ANY member vetoes the whole group.
+          const pairKey =
+            post.id < member.id
+              ? `${post.id}:${member.id}`
+              : `${member.id}:${post.id}`;
+          if (excludedPairs.has(pairKey)) {
+            excluded = true;
+            break;
+          }
+          const memberHash =
+            member.hash?.hashFailed === false
+              ? (member.hash?.hashValue ?? "")
+              : "";
+          const signals = scoreSignals(post, {
+            normalizedCaption: normalizeCaption(member.caption),
+            hashValue: memberHash,
+            postedAt: member.postedAt,
+          });
+          if (signals.matched && signals.score > bestScore) {
+            bestScore = signals.score;
+          }
+        }
+        if (excluded || bestScore === 0) continue;
+        backfillCandidates.push({
+          post,
+          groupId: group.id,
+          platform: postPlatform,
+          score: bestScore,
+        });
+      }
+    }
+
+    // Assign strongest-first: each post joins at most one group, and each
+    // group accepts at most one post per platform slot.
+    backfillCandidates.sort((x, y) => y.score - x.score);
+    const assignedPosts = new Set<string>();
+    const filledSlots = new Set<string>(); // `${groupId}:${platform}`
+
+    for (const cand of backfillCandidates) {
+      if (assignedPosts.has(cand.post.id)) continue;
+      const slotKey = `${cand.groupId}:${cand.platform}`;
+      if (filledSlots.has(slotKey)) continue;
+
+      await prisma.unifiedVideoLink.create({
+        data: {
+          unifiedVideoId: cand.groupId,
+          platformPostId: cand.post.id,
+        },
+      });
+      assignedPosts.add(cand.post.id);
+      filledSlots.add(slotKey);
+      linksCreated++;
+      console.log(
+        `[Matching] Backfilled ${cand.platform} post ${cand.post.id} ` +
+          `into existing group ${cand.groupId} (score ${cand.score.toFixed(1)})`,
+      );
+    }
   }
 
   console.log(
