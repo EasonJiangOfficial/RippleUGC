@@ -13,6 +13,8 @@
   html {
     -webkit-text-size-adjust: 100%;
     scroll-behavior: smooth;
+    /* Anchor links land below the sticky nav, not under it. */
+    scroll-padding-top: 5.5rem;
   }
 
   body {
@@ -40,11 +42,47 @@
 @layer components {
   /* Shared container — every section uses this for consistent gutters. */
   .container-page {
-    @apply mx-auto w-full max-w-content px-5 sm:px-8;
+    @apply mx-auto w-full max-w-content px-6 sm:px-8 lg:px-12;
   }
 
-  /* Section vertical rhythm. */
+  /* Section vertical rhythm. Bound to `--section-py` so the skill tunes the
+   * whole page's pacing from one token. */
   .section {
-    @apply py-16 sm:py-24;
+    padding-block: var(--section-py);
+  }
+
+  /* Eyebrow / kicker — the small uppercase label above every section heading.
+   * This consistent "label -> headline -> description" intro is the single
+   * biggest structural-craft cue lifted from the reference template. */
+  .eyebrow {
+    @apply inline-flex items-center gap-2 font-semibold uppercase text-primary;
+    font-size: var(--text-eyebrow);
+    letter-spacing: var(--tracking-eyebrow);
+  }
+
+  /* A short tick before eyebrow text — a quiet editorial flourish that adapts
+   * to the accent color, so it reads differently per vibe. */
+  .eyebrow::before {
+    content: "";
+    @apply h-px w-7 bg-accent;
+  }
+
+  /* Section display heading. */
+  .section-title {
+    @apply font-display font-bold leading-[1.08] text-text;
+    font-size: var(--text-h2);
+    letter-spacing: var(--tracking-display);
+  }
+
+  /* Supporting description under a section heading. */
+  .section-lead {
+    @apply mt-4 max-w-2xl text-base leading-relaxed text-muted sm:text-lg;
+  }
+}
+
+@layer utilities {
+  /* Hairline divider that picks up the section background. */
+  .rule {
+    @apply h-px w-full bg-border;
   }
 }

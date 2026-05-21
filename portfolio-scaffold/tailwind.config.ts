@@ -54,10 +54,35 @@ const config: Config = {
           "0%": { transform: "translateX(0)" },
           "100%": { transform: "translateX(-50%)" },
         },
+        /* Slow vertical drift — used on hero accents / metric cards to make
+         * the page feel alive without demanding attention. */
+        float: {
+          "0%, 100%": { transform: "translateY(0)" },
+          "50%": { transform: "translateY(-10px)" },
+        },
+        /* Sweeping highlight band — runs across stat / card surfaces. */
+        shimmer: {
+          "0%": { backgroundPosition: "200% 0" },
+          "100%": { backgroundPosition: "-200% 0" },
+        },
+        /* Soft pulse for live-status dots and badges. */
+        "pulse-soft": {
+          "0%, 100%": { opacity: "1" },
+          "50%": { opacity: "0.45" },
+        },
+        /* Gentle scroll-cue bob for the hero down-arrow. */
+        "scroll-cue": {
+          "0%, 100%": { transform: "translateY(0)", opacity: "0.7" },
+          "50%": { transform: "translateY(6px)", opacity: "1" },
+        },
       },
       animation: {
         "fade-up": "fade-up 0.6s ease-out both",
         marquee: "marquee 28s linear infinite",
+        float: "float 6s ease-in-out infinite",
+        shimmer: "shimmer 2.6s linear infinite",
+        "pulse-soft": "pulse-soft 2.4s ease-in-out infinite",
+        "scroll-cue": "scroll-cue 1.8s ease-in-out infinite",
       },
       // ── end skill-customizable ──
     },

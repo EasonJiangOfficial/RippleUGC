@@ -13,6 +13,11 @@
  *    `<alpha-value>` opacity modifier works (e.g. `bg-primary/80`).
  *  - Convert brief hex colors to "R G B" triplets when writing them here.
  *  - Keep contrast accessible: text on bg ≥ 4.5:1, primary-fg on primary ≥ 4.5:1.
+ *
+ * Every value below is intentionally generic. The whole visual identity of a
+ * generated site lives here — a PLAYFUL beauty creator and a sharp DARK_MODE
+ * tech creator must produce visually different sites by changing ONLY these
+ * values. Never hardcode a real palette or font into a component.
  */
 
 :root {
@@ -33,6 +38,19 @@
   --font-body: "Inter", "Inter Fallback", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", monospace;
 
+  /* ── Type scale ──
+   * The skill tunes the display clamp per vibe: BOLD_EDITORIAL pushes the
+   * upper bound; MINIMAL/LUXURY pull it back for a quieter hierarchy. */
+  --text-display: clamp(2.75rem, 7vw, 5.5rem); /* hero headline */
+  --text-h2: clamp(1.9rem, 3.6vw, 3rem); /* section headings */
+  --text-eyebrow: 0.78rem; /* section eyebrow / kicker labels */
+
+  /* ── Letter-spacing ──
+   * Display tracking goes negative for editorial vibes, near-zero for
+   * MINIMAL. Eyebrow tracking is always wide. */
+  --tracking-display: -0.03em;
+  --tracking-eyebrow: 0.22em;
+
   /* ── Radii ── */
   --radius-card: 1.25rem;
   --radius-button: 0.75rem;
@@ -43,7 +61,18 @@
   --shadow-elevated: 0 12px 40px rgb(0 0 0 / 0.12);
 
   /* ── Layout ── */
-  --max-content: 72rem;
+  --max-content: 75rem;
+  /* Section vertical rhythm — the skill widens this for airy MINIMAL/LUXURY
+   * vibes and tightens it slightly for dense VIBRANT/PLAYFUL ones. */
+  --section-py: clamp(4.5rem, 9vw, 8rem);
+
+  /* ── Motion ──
+   * Single source of truth for entrance timing. The skill speeds these up for
+   * PLAYFUL/VIBRANT and slows them for LUXURY/MINIMAL. Components and the
+   * Reveal island read these so motion stays coherent across the whole page. */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --reveal-duration: 0.7s;
+  --reveal-distance: 28px;
 }
 
 /**
