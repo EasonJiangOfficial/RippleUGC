@@ -95,10 +95,26 @@ Use the design skills (installed in the worker's `~/.claude/skills/`):
 - Keep only sections with real data. Every section self-hides when empty, but
   prefer to also drop the import/usage for unused sections to keep `index.astro`
   clean.
-- Order sections to tell the strongest story for THIS creator. Typical order:
-  Hero → MetricsBand (if metrics) → NicheTags → VideoGrid → ViralShowcase →
-  BrandsMarquee → About → ContactCTA → Footer. Reorder when the creator's
-  strengths suggest it (e.g. lead with viral proof if metrics are thin).
+- The section set, synthesized from how strong UGC-creator portfolios are
+  actually structured. Default order:
+
+  | # | Section | Component | Holds |
+  | --- | --- | --- | --- |
+  | 1 | Hero | `Hero.astro` | Name, role/tagline, location, profile photo, primary CTA |
+  | 2 | Niches | `NicheTags.astro` | Content-niche pills (`form.niches`) |
+  | 3 | Metrics | `MetricsBand.astro` | Headline stat counters (`form.metrics`) |
+  | 4 | Featured work | `VideoGrid.astro` | Client/brand videos, each with brand + view count (`form.featuredVideos`) |
+  | 5 | Viral moments | `ViralShowcase.astro` | Personal / standout content screenshots (`VIRAL_SCREENSHOT` assets) |
+  | 6 | Trusted by | `BrandsMarquee.astro` | Brand logo / name wall (`form.brands`) |
+  | 7 | Testimonials | `Testimonials.astro` | Quote cards from brand contacts (`form.testimonials`) |
+  | 8 | About | `About.astro` | Bio + lifestyle photo collage |
+  | 9 | Contact | `ContactCTA.astro` | "Work with me" CTA, email, booking link, socials |
+  | 10 | Footer | `Footer.astro` | Name, socials, attribution |
+
+- Order sections to tell the strongest story for THIS creator. Reorder when the
+  creator's strengths suggest it (e.g. lead with viral proof / featured work if
+  metrics are thin; move Testimonials up directly under Featured work when the
+  creator has strong quotes but few brand logos).
 - `TrialCountdownBanner` must stay the FIRST child inside the layout.
 
 ### Step 4 — Rewrite tokens and Tailwind config
@@ -173,6 +189,11 @@ specific changes to a previously generated site.
 - [ ] `brief.json` validated against `brief.schema.json`.
 - [ ] `./out` is a complete copy of the scaffold with customizations applied.
 - [ ] No files under `src/components/**` or `src/lib/{embeds,types,assets,brief}.ts` were edited.
+- [ ] Sections composed in order: Hero → Niches → Metrics → Featured work →
+      Viral moments → Trusted by → Testimonials → About → Contact → Footer
+      (reordered only when the creator's strengths warrant it).
+- [ ] `VideoGrid` fed `form.featuredVideos` (URL + brand + view count per video).
+- [ ] `Testimonials` fed `form.testimonials`; section dropped when empty.
 - [ ] `tokens.css` values rewritten per the brief; variable names unchanged.
 - [ ] Used assets copied into `public/assets/` with matching filenames.
 - [ ] `src/data/brief.sample.json` replaced with the real brief.

@@ -17,6 +17,7 @@ import {
   ViralStep,
   VideosStep,
   BrandsStep,
+  TestimonialsStep,
   AestheticStep,
   type StepProps,
 } from "@/components/portfolio/FormSteps";
@@ -66,8 +67,8 @@ const STEPS: {
   },
   {
     key: "videos",
-    title: "Example videos",
-    subtitle: "Link your best work.",
+    title: "Featured work",
+    subtitle: "Link your best videos with brand + view count.",
     Body: VideosStep,
   },
   {
@@ -75,6 +76,12 @@ const STEPS: {
     title: "Brand work",
     subtitle: "Brands you've partnered with.",
     Body: BrandsStep,
+  },
+  {
+    key: "testimonials",
+    title: "Testimonials",
+    subtitle: "What brands say about working with you.",
+    Body: TestimonialsStep,
   },
   {
     key: "aesthetic",
@@ -148,11 +155,16 @@ export function FormStepper() {
     // Drop empty optional values before validation.
     const cleaned: PortfolioDraft = {
       ...draft,
-      exampleVideoUrls: (draft.exampleVideoUrls ?? []).filter((u) => u.trim()),
+      featuredVideos: (draft.featuredVideos ?? []).filter((v) =>
+        v.url.trim(),
+      ),
       handles: (draft.handles ?? []).filter((h) => h.handle.trim()),
       brands: (draft.brands ?? []).filter((b) => b.name.trim()),
       metrics: (draft.metrics ?? []).filter(
         (m) => m.label.trim() && m.value.trim(),
+      ),
+      testimonials: (draft.testimonials ?? []).filter(
+        (t) => t.quote.trim() && t.name.trim(),
       ),
     };
 

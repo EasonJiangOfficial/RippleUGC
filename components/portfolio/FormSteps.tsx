@@ -286,49 +286,88 @@ export function ViralStep({ draft, update }: StepProps) {
   );
 }
 
-// ─── Step 7: Example video URLs ──────────────────────────────────────────────
+// ─── Step 7: Featured videos (url + brand + view count) ──────────────────────
 
 export function VideosStep({ draft, update }: StepProps) {
-  const urls = draft.exampleVideoUrls ?? [];
+  const videos = draft.featuredVideos ?? [];
+  const setVideo = (
+    idx: number,
+    patch: Partial<(typeof videos)[number]>,
+  ): void => {
+    update({
+      featuredVideos: videos.map((v, i) =>
+        i === idx ? { ...v, ...patch } : v,
+      ),
+    });
+  };
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <p className="text-sm font-medium">
-        Example video links (TikTok, Instagram, YouTube)
+        Featured work videos (TikTok, Instagram, YouTube)
       </p>
-      {urls.map((url, idx) => (
-        <div key={idx} className="flex gap-2">
-          <input
-            value={url}
-            onChange={(e) =>
-              update({
-                exampleVideoUrls: urls.map((x, i) =>
-                  i === idx ? e.target.value : x,
-                ),
-              })
-            }
-            placeholder="https://tiktok.com/@you/video/…"
-            className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
-          />
-          <button
-            type="button"
-            onClick={() =>
-              update({
-                exampleVideoUrls: urls.filter((_, i) => i !== idx),
-              })
-            }
-            className="rounded-lg p-2 text-[var(--glass-text-dim)] hover:text-[var(--color-danger)]"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+      <p className="-mt-1 text-xs text-[var(--glass-text-muted)]">
+        Add the brand and view count so each video reads as proof, not just a
+        clip.
+      </p>
+      {videos.map((video, idx) => (
+        <div
+          key={idx}
+          className="space-y-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
+        >
+          <div className="flex gap-2">
+            <input
+              value={video.url}
+              onChange={(e) => setVideo(idx, { url: e.target.value })}
+              placeholder="https://tiktok.com/@you/video/…"
+              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                update({
+                  featuredVideos: videos.filter((_, i) => i !== idx),
+                })
+              }
+              className="rounded-lg p-2 text-[var(--glass-text-dim)] hover:text-[var(--color-danger)]"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="flex gap-2">
+            <input
+              value={video.brand ?? ""}
+              onChange={(e) =>
+                setVideo(idx, {
+                  brand: e.target.value || undefined,
+                })
+              }
+              placeholder="Brand (optional)"
+              maxLength={80}
+              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+            />
+            <input
+              value={video.viewCount ?? ""}
+              onChange={(e) =>
+                setVideo(idx, {
+                  viewCount: e.target.value || undefined,
+                })
+              }
+              placeholder="Views, e.g. 880k+"
+              maxLength={32}
+              className="w-36 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+            />
+          </div>
         </div>
       ))}
-      {urls.length < PORTFOLIO_LIMITS.maxExampleVideoUrls && (
+      {videos.length < PORTFOLIO_LIMITS.maxExampleVideoUrls && (
         <button
           type="button"
-          onClick={() => update({ exampleVideoUrls: [...urls, ""] })}
+          onClick={() =>
+            update({ featuredVideos: [...videos, { url: "" }] })
+          }
           className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--input-border)] py-2 text-sm text-[var(--glass-text-muted)] hover:border-[var(--color-primary)]"
         >
-          <Plus className="h-4 w-4" /> Add video link
+          <Plus className="h-4 w-4" /> Add video
         </button>
       )}
     </div>
@@ -429,7 +468,93 @@ export function BrandsStep({ draft, update }: StepProps) {
   );
 }
 
-// ─── Step 9: Aesthetic ───────────────────────────────────────────────────────
+// ─── Step 9: Testimonials ────────────────────────────────────────────────────
+
+export function TestimonialsStep({ draft, update }: StepProps) {
+  const testimonials = draft.testimonials ?? [];
+  const setTestimonial = (
+    idx: number,
+    patch: Partial<(typeof testimonials)[number]>,
+  ): void => {
+    update({
+      testimonials: testimonials.map((t, i) =>
+        i === idx ? { ...t, ...patch } : t,
+      ),
+    });
+  };
+  return (
+    <div className="space-y-3">
+      <p className="text-sm font-medium">
+        Testimonials from brands you've worked with (optional)
+      </p>
+      <p className="-mt-1 text-xs text-[var(--glass-text-muted)]">
+        A short quote from a brand contact is the strongest trust signal you
+        can show.
+      </p>
+      {testimonials.map((t, idx) => (
+        <div
+          key={idx}
+          className="space-y-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
+        >
+          <div className="flex items-start gap-2">
+            <textarea
+              value={t.quote}
+              onChange={(e) => setTestimonial(idx, { quote: e.target.value })}
+              placeholder="What did they say about working with you?"
+              maxLength={600}
+              rows={3}
+              className="flex-1 resize-none rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+            />
+            <button
+              type="button"
+              onClick={() =>
+                update({
+                  testimonials: testimonials.filter((_, i) => i !== idx),
+                })
+              }
+              className="rounded-lg p-2 text-[var(--glass-text-dim)] hover:text-[var(--color-danger)]"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="flex gap-2">
+            <input
+              value={t.name}
+              onChange={(e) => setTestimonial(idx, { name: e.target.value })}
+              placeholder="Name"
+              maxLength={80}
+              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+            />
+            <input
+              value={t.title ?? ""}
+              onChange={(e) =>
+                setTestimonial(idx, { title: e.target.value || undefined })
+              }
+              placeholder="Role @ Company"
+              maxLength={120}
+              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+            />
+          </div>
+        </div>
+      ))}
+      {testimonials.length < PORTFOLIO_LIMITS.maxTestimonials && (
+        <button
+          type="button"
+          onClick={() =>
+            update({
+              testimonials: [...testimonials, { quote: "", name: "" }],
+            })
+          }
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--input-border)] py-2 text-sm text-[var(--glass-text-muted)] hover:border-[var(--color-primary)]"
+        >
+          <Plus className="h-4 w-4" /> Add testimonial
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ─── Step 10: Aesthetic ──────────────────────────────────────────────────────
 
 const VIBES = [
   "MINIMAL",

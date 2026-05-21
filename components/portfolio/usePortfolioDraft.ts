@@ -23,8 +23,9 @@ export const EMPTY_DRAFT: PortfolioDraft = {
   metrics: [],
   metricScreenshots: [],
   viralScreenshots: [],
-  exampleVideoUrls: [],
+  featuredVideos: [],
   brands: [],
+  testimonials: [],
   aesthetic: { vibe: "BOLD_EDITORIAL" },
 };
 
