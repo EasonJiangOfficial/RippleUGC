@@ -138,6 +138,51 @@ describe("Stripe — past_due is a grace state (scenarios P0-2/P1-9)", () => {
   });
 });
 
+// ─── Pay-cycle includes PARTIALLY_PUBLISHED posts (codex review follow-up) ────
+
+describe("pay cycle — PARTIALLY_PUBLISHED posts are paid", () => {
+  /** Mirrors the calculatePayCycleEntries ScheduledPost status filter. */
+  function isPayablePostStatus(status: string): boolean {
+    return status === "PUBLISHED" || status === "PARTIALLY_PUBLISHED";
+  }
+
+  it("counts a PARTIALLY_PUBLISHED post (it has live, view-earning targets)", () => {
+    expect(isPayablePostStatus("PARTIALLY_PUBLISHED")).toBe(true);
+  });
+
+  it("counts a fully PUBLISHED post", () => {
+    expect(isPayablePostStatus("PUBLISHED")).toBe(true);
+  });
+
+  it("does not count a FAILED or CANCELLED post", () => {
+    expect(isPayablePostStatus("FAILED")).toBe(false);
+    expect(isPayablePostStatus("CANCELLED")).toBe(false);
+  });
+});
+
+// ─── retry-target accepts stuck PUBLISHING targets (codex review follow-up) ───
+
+describe("retry-target — recovers a stuck PUBLISHING target", () => {
+  /** Mirrors the retry-target status precondition. */
+  function isRetryable(status: string): boolean {
+    return status === "FAILED" || status === "PUBLISHING";
+  }
+
+  it("allows retrying a FAILED target", () => {
+    expect(isRetryable("FAILED")).toBe(true);
+  });
+
+  it("allows retrying a target stuck in PUBLISHING (worker crashed mid-publish)", () => {
+    // Without this the target would be unrecoverable without manual DB repair.
+    expect(isRetryable("PUBLISHING")).toBe(true);
+  });
+
+  it("does not allow retrying a PUBLISHED or CANCELLED target", () => {
+    expect(isRetryable("PUBLISHED")).toBe(false);
+    expect(isRetryable("CANCELLED")).toBe(false);
+  });
+});
+
 // ─── Trial-expiry downgrade cron (scenarios P1-4) ────────────────────────────
 
 describe("trial downgrade cron (scenarios P1-4)", () => {

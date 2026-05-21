@@ -55,7 +55,12 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
   const posts = await prisma.scheduledPost.findMany({
     where: {
       campaignId: payCycle.campaignId,
-      status: "PUBLISHED",
+      // PARTIALLY_PUBLISHED posts (added 2026-05-21) have live targets that
+      // earned views — they MUST be paid. Excluding them would underpay the
+      // creator for already-live content. Per-target earnings are filtered
+      // below by `publishedAt` so failed targets in a partial post still
+      // contribute zero (no platformPostId / no viewCount).
+      status: { in: ["PUBLISHED", "PARTIALLY_PUBLISHED"] },
       targets: {
         some: {
           // Upper bound is EXCLUSIVE (lt) to prevent a post published at

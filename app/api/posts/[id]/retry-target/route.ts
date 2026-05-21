@@ -47,8 +47,16 @@ export async function POST(
   });
   if (!target) return NextResponse.json({ error: "Target not found" }, { status: 404 });
 
-  if (target.status !== "FAILED") {
-    return NextResponse.json({ error: `Target is ${target.status}, not FAILED` }, { status: 409 });
+  // Accept FAILED and PUBLISHING. A target stuck in PUBLISHING is the
+  // recovery case: the worker crashed after the atomic claim but before
+  // writing the result, and the worker itself conservatively skips
+  // PUBLISHING targets to avoid an auto double-post. This endpoint is the
+  // user-initiated escape hatch — they accept the small re-post risk.
+  if (target.status !== "FAILED" && target.status !== "PUBLISHING") {
+    return NextResponse.json(
+      { error: `Target is ${target.status} — only FAILED or stuck (PUBLISHING) targets can be retried` },
+      { status: 409 },
+    );
   }
 
   const account = target.connectedAccount;
@@ -56,18 +64,24 @@ export async function POST(
     return NextResponse.json({ error: "Account is disconnected. Reconnect first." }, { status: 400 });
   }
 
-  // Atomic claim: flip FAILED → PUBLISHING in one statement so a double-click
-  // (or the worker concurrently retrying) can't both call the platform API.
-  const claim = await prisma.postTarget.updateMany({
-    where: { id: targetId, status: "FAILED" },
-    data: { status: "PUBLISHING" },
-  });
-  if (claim.count === 0) {
-    return NextResponse.json(
-      { error: "This target is already being retried." },
-      { status: 409 },
-    );
+  // For a FAILED target, claim atomically (FAILED → PUBLISHING) so a
+  // double-click can't double-call the platform API. For a stuck PUBLISHING
+  // target this is already a manual recovery override — the user explicitly
+  // chose to retry a target whose prior attempt's outcome is unknown; the
+  // 10/min rate limit bounds accidental repeats.
+  if (target.status === "FAILED") {
+    const claim = await prisma.postTarget.updateMany({
+      where: { id: targetId, status: "FAILED" },
+      data: { status: "PUBLISHING" },
+    });
+    if (claim.count === 0) {
+      return NextResponse.json(
+        { error: "This target can no longer be retried (already published, cancelled, or retrying)." },
+        { status: 409 },
+      );
+    }
   }
+  // (target.status === "PUBLISHING" — already in the right state, proceed.)
 
   // Log
   await prisma.postLog.create({
