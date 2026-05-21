@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
@@ -76,6 +76,18 @@ export default function AccountsPage() {
   const [showBatchLink, setShowBatchLink] = useState(false);
   // const [proxyAccount, setProxyAccount] = useState<ConnectedAccount | null>(null); // re-enable with proxy UI
   const [isPro, setIsPro] = useState(false);
+
+  // Connect-flow UI state. connectingPlatform → a placeholder card with a
+  // spinner while the account binds; syncingAccountIds → a loading bar on
+  // each account's post count while its feed scrapes.
+  const [connectingPlatform, setConnectingPlatform] = useState<
+    "INSTAGRAM" | "TIKTOK" | null
+  >(null);
+  const [syncingAccountIds, setSyncingAccountIds] = useState<Set<string>>(
+    new Set(),
+  );
+  const pendingPlatformRef = useRef<"instagram" | "tiktok" | null>(null);
+  const pollingActiveRef = useRef(false);
 
   const toast = useToast();
 
@@ -180,12 +192,13 @@ export default function AccountsPage() {
 
       const label = platformLabel[payload.platform as string] ?? "Account";
       if (payload.success) {
-        // Run PFM reconciliation first so any PFM-side connections
-        // get an upserted ConnectedAccount row, then refresh the list.
-        fetch("/api/accounts/sync-from-pfm", { method: "POST" })
-          .then(() => fetchAccounts())
-          .catch(() => fetchAccounts());
         toast.success(`${label} account connected!`);
+        // Poll-until-synced: reconcile the PFM account, then keep
+        // refetching while its feed scrapes — account + posts appear
+        // with no manual refresh.
+        void runConnectPolling(
+          payload.platform ?? pendingPlatformRef.current ?? "",
+        );
       } else {
         const reason = typeof payload.errorReason === "string" ? payload.errorReason : null;
         const explanation = reason ? reasonText[reason] ?? reason : "unknown error";
@@ -241,17 +254,76 @@ export default function AccountsPage() {
     };
   }, []);
 
-  const fetchAccounts = async () => {
+  // Returns the fresh accounts list so the post-connect polling loop can
+  // inspect it without waiting on a React state flush.
+  const fetchAccounts = async (): Promise<ConnectedAccount[]> => {
     try {
       const res = await fetch("/api/accounts");
       if (res.ok) {
-        const data = await res.json();
+        const data = (await res.json()) as ConnectedAccount[];
         setAccounts(data);
+        return data;
       }
     } catch (err) {
       console.error(err);
     } finally {
       setIsLoading(false);
+    }
+    return [];
+  };
+
+  // Begin a Connect popup, recording the platform for the focus fallback.
+  const startConnect = (platform: "instagram" | "tiktok") => {
+    pendingPlatformRef.current = platform;
+    openOAuthPopup(`/api/oauth/${platform}`);
+  };
+
+  // Poll after a connect completes: reconcile the PFM account, then keep
+  // refetching while its feed scrapes — account + posts appear with no
+  // manual refresh.
+  const runConnectPolling = async (platformRaw: string) => {
+    const P = platformRaw.toUpperCase() as "INSTAGRAM" | "TIKTOK";
+    if (P !== "INSTAGRAM" && P !== "TIKTOK") return;
+    if (pollingActiveRef.current) return;
+    pollingActiveRef.current = true;
+    setConnectingPlatform(P);
+    try {
+      // Phase 1 — connect: reconcile + wait for the account row.
+      // `before` is captured from a fresh fetch (not React state) to
+      // avoid a stale closure inside the OAuth-listener effect.
+      let newId: string | null = null;
+      const before = new Set((await fetchAccounts()).map((a) => a.id));
+      for (let i = 0; i < 8 && !newId; i++) {
+        await fetch("/api/accounts/sync-from-pfm", { method: "POST" }).catch(
+          () => {},
+        );
+        const data = await fetchAccounts();
+        const fresh = data.find(
+          (a) => a.platform.toUpperCase() === P && !before.has(a.id),
+        );
+        // Fall back to any account of this platform if we can't spot a
+        // brand-new id (e.g. reconnect of an existing row).
+        newId =
+          fresh?.id ??
+          data.find((a) => a.platform.toUpperCase() === P)?.id ??
+          null;
+        if (!newId) await new Promise((r) => setTimeout(r, 3000));
+      }
+      setConnectingPlatform(null);
+      if (!newId) return;
+      // Phase 2 — sync: posts scrape in the background; refetch so the
+      // count climbs live.
+      setSyncingAccountIds((prev) => new Set(prev).add(newId!));
+      for (let i = 0; i < 14; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        await fetchAccounts();
+      }
+    } finally {
+      setConnectingPlatform(null);
+      if (pollingActiveRef.current) {
+        setSyncingAccountIds(new Set());
+      }
+      pollingActiveRef.current = false;
     }
   };
 
@@ -409,7 +481,7 @@ export default function AccountsPage() {
           <button
             data-tutorial="connect-instagram"
             className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-white shadow-md shadow-pink-500/25 hover:shadow-lg hover:shadow-pink-500/30 transition-all duration-200"
-            onClick={() => (openOAuthPopup("/api/oauth/instagram"))}
+            onClick={() => startConnect("instagram")}
           >
             <Instagram className="mr-2 h-4 w-4" />
             Connect Instagram
@@ -417,7 +489,7 @@ export default function AccountsPage() {
           <button
             data-tutorial="connect-tiktok"
             className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gray-900 hover:bg-black text-white shadow-md shadow-gray-900/25 hover:shadow-lg hover:shadow-black/30 transition-all duration-200"
-            onClick={() => (openOAuthPopup("/api/oauth/tiktok"))}
+            onClick={() => startConnect("tiktok")}
           >
             <svg className="mr-2 h-4 w-4 fill-current" viewBox="0 0 448 512" xmlns="http://www.w3.org/2000/svg">
                <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z"/>
@@ -446,7 +518,16 @@ export default function AccountsPage() {
 
 
       <div data-tutorial="accounts-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {accounts.length === 0 ? (
+        {/* Placeholder card while a freshly-connected account binds. */}
+        {connectingPlatform && (
+          <GlassCard className="h-full flex flex-col items-center justify-center py-12 gap-3">
+            <Spinner size="md" />
+            <p className="text-sm text-themed-muted">
+              Connecting {connectingPlatform === "INSTAGRAM" ? "Instagram" : "TikTok"} account…
+            </p>
+          </GlassCard>
+        )}
+        {accounts.length === 0 && !connectingPlatform ? (
           <div className="col-span-full py-12 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
             <p>No accounts connected yet. Connect an account to get started.</p>
           </div>
@@ -622,11 +703,19 @@ export default function AccountsPage() {
                               </div>
                             </div>
                             <div className="p-2 rounded-lg surface-secondary border border-themed">
-                              <div className="text-sm font-bold text-themed">
-                                {formatCompactNumber(account.mediaCount ?? 0)}
-                              </div>
+                              {syncingAccountIds.has(account.id) ? (
+                                <div className="h-5 flex items-center justify-center">
+                                  <div className="w-full h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                                    <div className="h-full w-1/2 bg-blue-500 rounded-full animate-pulse" />
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="text-sm font-bold text-themed">
+                                  {formatCompactNumber(account.mediaCount ?? 0)}
+                                </div>
+                              )}
                               <div className="text-[10px] text-themed-dim uppercase tracking-wider">
-                                Posts
+                                {syncingAccountIds.has(account.id) ? "Syncing…" : "Posts"}
                               </div>
                             </div>
                           </div>
@@ -733,7 +822,13 @@ export default function AccountsPage() {
                     <Button
                       size="sm"
                       className="h-8 px-3"
-                      onClick={() => (openOAuthPopup(`/api/oauth/${account.platform.toLowerCase()}`))}
+                      onClick={() =>
+                        startConnect(
+                          account.platform.toLowerCase() as
+                            | "instagram"
+                            | "tiktok",
+                        )
+                      }
                     >
                       <RefreshCw className="w-4 h-4 mr-1.5" />
                       Reconnect

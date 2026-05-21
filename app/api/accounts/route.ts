@@ -49,6 +49,10 @@ export async function GET(req: NextRequest) {
       profileSyncedAt: true,
       // Facebook Page link metadata
       fbPageName: true,
+      // POST_FOR_ME accounts don't get mediaCount from upstream — fall
+      // back to counting synced PlatformPost rows. Single aggregated
+      // query, no N+1.
+      _count: { select: { platformPosts: true } },
     },
     orderBy: { createdAt: "desc" },
   });
@@ -57,9 +61,12 @@ export async function GET(req: NextRequest) {
     accounts.map((a) => {
       // Strip the encrypted proxyUrl before sending to client — only expose
       // a boolean so UI can show "configured / not configured".
-      const { proxyUrl, profileSyncedAt, ...rest } = a;
+      const { proxyUrl, profileSyncedAt, _count, ...rest } = a;
       return {
         ...rest,
+        // Fall back to synced PlatformPost count when upstream mediaCount
+        // is absent (POST_FOR_ME accounts).
+        mediaCount: a.mediaCount ?? _count.platformPosts,
         // POST_FOR_ME accounts: PFM handles refresh transparently — our
         // tokenExpiresAt is null and meaningless. Always report not-expired.
         // Direct accounts: TikTok access tokens expire every 24h, so we

@@ -295,6 +295,46 @@ function ViewCountInput({
   );
 }
 
+/** Spinner row shown in a platform section while an account connects. */
+function ConnectingRow() {
+  return (
+    <div className="flex items-center gap-2 mb-2 py-2.5 px-3 rounded-xl surface-secondary border border-themed">
+      <Spinner size="sm" />
+      <span className="text-sm text-themed-muted">Connecting account…</span>
+    </div>
+  );
+}
+
+/** Post-count line — switches to a loading bar while the feed scrapes. */
+function PlatformPostCount({
+  count,
+  platformLabel,
+  syncing,
+}: {
+  count: number;
+  platformLabel: string;
+  syncing: boolean;
+}) {
+  if (syncing) {
+    return (
+      <div className="mt-3">
+        <div className="flex items-center justify-between text-xs text-themed-dim mb-1">
+          <span>Syncing posts…</span>
+          <span>{count} so far</span>
+        </div>
+        <div className="h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+          <div className="h-full w-1/2 bg-blue-500 rounded-full animate-pulse" />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <p className="text-xs text-themed-dim mt-3">
+      {count} posts via {platformLabel}
+    </p>
+  );
+}
+
 export default function CampaignDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -404,25 +444,79 @@ export default function CampaignDetailPage() {
 
   // Track whether an OAuth popup is in-flight so we can re-fetch on focus
   const oauthPendingRef = useRef(false);
+  // Platform the user is currently connecting (set on Connect click) — the
+  // focus fallback uses it since it doesn't get a platform from an event.
+  const pendingPlatformRef = useRef<"instagram" | "tiktok" | null>(null);
+  // Guards the post-connect polling loop against concurrent runs (the
+  // message + storage + focus signals can all fire for one connect).
+  const pollingActiveRef = useRef(false);
+
+  // Connect-flow UI state: which platform is mid-connect (spinner) and
+  // which is mid-post-sync (loading bar on the post counter).
+  const [connectingPlatform, setConnectingPlatform] = useState<
+    "INSTAGRAM" | "TIKTOK" | null
+  >(null);
+  const [syncingPlatform, setSyncingPlatform] = useState<
+    "INSTAGRAM" | "TIKTOK" | null
+  >(null);
+
+  // Begin a Connect button's OAuth popup, recording the platform so the
+  // focus-fallback knows what was being connected.
+  const startConnect = (platform: "instagram" | "tiktok") => {
+    oauthPendingRef.current = true;
+    pendingPlatformRef.current = platform;
+    openOAuthPopup(`/api/oauth/${platform}?campaignId=${id}`);
+  };
+
+  // Poll after a connect completes: reconcile the PFM account, then keep
+  // refetching campaign data while its feed scrapes — so the account and
+  // its posts appear WITHOUT a manual page refresh.
+  const runConnectPolling = async (platformRaw: string) => {
+    const P = platformRaw.toUpperCase() as "INSTAGRAM" | "TIKTOK";
+    if (P !== "INSTAGRAM" && P !== "TIKTOK") return;
+    if (pollingActiveRef.current) return;
+    pollingActiveRef.current = true;
+    setConnectingPlatform(P);
+    try {
+      // Phase 1 — connect: reconcile + look for the account row.
+      let found = false;
+      for (let i = 0; i < 8 && !found; i++) {
+        await fetch(
+          `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true`,
+          { method: "POST" },
+        ).catch(() => {});
+        const data = await fetchCampaign();
+        found = !!data?.connectedAccounts?.some(
+          (a) => a.platform.toUpperCase() === P,
+        );
+        if (!found) await new Promise((r) => setTimeout(r, 3000));
+      }
+      setConnectingPlatform(null);
+      if (!found) return;
+      // Phase 2 — sync: posts scrape in the background; refetch so the
+      // count climbs live instead of needing a refresh.
+      setSyncingPlatform(P);
+      for (let i = 0; i < 14; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        await fetchCampaign();
+      }
+    } finally {
+      setConnectingPlatform(null);
+      setSyncingPlatform(null);
+      pollingActiveRef.current = false;
+    }
+  };
 
   // Listen for OAuth popup completion and refresh campaign data
   useEffect(() => {
     const onOAuthComplete = (platform: string) => {
       oauthPendingRef.current = false;
-      // Explicit attach: the user just completed OAuth via the Connect
-      // button on THIS campaign page — they want the new account on
-      // this campaign. attach=true tells sync-from-pfm to write
-      // campaignId (passive mount-time reconciliation doesn't).
-      fetch(
-        `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true`,
-        { method: "POST" },
-      )
-        .then(() => fetchCampaign())
-        .catch(() => fetchCampaign());
-      setTimeout(() => {
-        fetchCampaign();
-      }, 1500);
-      toast.success(`${platform === "instagram" ? "Instagram" : "TikTok"} account connected!`);
+      toast.success(
+        `${platform === "instagram" ? "Instagram" : "TikTok"} account connected!`,
+      );
+      // runConnectPolling does the reconcile + poll-until-synced so the
+      // account and its posts appear without a manual refresh.
+      void runConnectPolling(platform);
     };
 
     const messageHandler = (e: MessageEvent) => {
@@ -446,24 +540,14 @@ export default function CampaignDetailPage() {
     };
 
     // Ultimate fallback: when the user returns to this tab after an OAuth
-    // popup, re-fetch campaign data. This works even if postMessage and
-    // localStorage signals both fail (e.g. COOP headers, popup blockers).
-    // Also runs the PFM reconciliation — for non-admin users posting via
-    // Post for Me, the OAuth completes on PFM's hosted success page
-    // (postMessage/storage signals never fire), so onOAuthComplete won't
-    // trigger. Re-using sync-from-pfm here recovers those rows.
+    // popup, run the same poll. Works even if postMessage and localStorage
+    // signals both fail (COOP headers, popup blockers) — and covers PFM's
+    // hosted success page, where those signals never fire.
     const focusHandler = () => {
       if (oauthPendingRef.current) {
         oauthPendingRef.current = false;
-        // Focus fallback fires only when oauthPendingRef is true (i.e.
-        // the user just clicked Connect on this page). Explicit attach
-        // matches the post-OAuth intent.
-        fetch(
-          `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true`,
-          { method: "POST" },
-        )
-          .then(() => fetchCampaign())
-          .catch(() => fetchCampaign());
+        const platform = pendingPlatformRef.current;
+        if (platform) void runConnectPolling(platform);
       }
     };
 
@@ -475,9 +559,13 @@ export default function CampaignDetailPage() {
       window.removeEventListener("storage", storageHandler);
       window.removeEventListener("focus", focusHandler);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const fetchCampaign = async () => {
+  // Returns the fresh campaign object (or null) so callers — notably the
+  // post-connect polling loop — can inspect connectedAccounts without
+  // waiting on a React state flush.
+  const fetchCampaign = async (): Promise<Campaign | null> => {
     try {
       const [campaignRes, refreshRes, videosRes, graphRes] = await Promise.all([
         fetch(`/api/campaigns/${id}`, { cache: "no-store" }),
@@ -485,8 +573,10 @@ export default function CampaignDetailPage() {
         fetch(`/api/campaigns/${id}/videos`, { cache: "no-store" }),
         fetch(`/api/posts/graph-data?campaignId=${id}`, { cache: "no-store" }),
       ]);
+      let campaignData: Campaign | null = null;
       if (campaignRes.ok) {
         const data = await campaignRes.json();
+        campaignData = data;
         setCampaign(data);
         setDraftPayment(String(data.paymentPerVideo ?? ""));
         setDraftMinViews(String(data.basePayMinViews || ""));
@@ -510,8 +600,10 @@ export default function CampaignDetailPage() {
         const gd = await graphRes.json();
         if (Array.isArray(gd)) setGraphEntries(gd);
       }
+      return campaignData;
     } catch (err) {
       console.error(err);
+      return null;
     } finally {
       setIsLoading(false);
     }
@@ -1473,15 +1565,16 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">Instagram</h3>
             </div>
-            <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/instagram?campaignId=${id}`))} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => startConnect("instagram")} className="flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 transition-colors border border-blue-500/20 hover:border-blue-500/40 rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
           </div>
-          {instagramAccounts.length === 0 ? (
+          {connectingPlatform === "INSTAGRAM" && <ConnectingRow />}
+          {instagramAccounts.length === 0 && connectingPlatform !== "INSTAGRAM" ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No Instagram accounts linked</p>
-              <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/instagram?campaignId=${id}`))} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
+              <button onClick={() => startConnect("instagram")} className="mt-2 text-xs text-blue-400 hover:text-blue-300 transition-colors">Connect Instagram →</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -1497,7 +1590,7 @@ export default function CampaignDetailPage() {
                       </div>
                       {expired ? (
                         <button
-                          onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`))}
+                          onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
                           className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
                           title="Reconnect account"
                         >
@@ -1542,7 +1635,11 @@ export default function CampaignDetailPage() {
               })}
             </div>
           )}
-          <p className="text-xs text-themed-dim mt-3">{campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "INSTAGRAM").length} posts via Instagram</p>
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "INSTAGRAM").length}
+            platformLabel="Instagram"
+            syncing={syncingPlatform === "INSTAGRAM"}
+          />
         </GlassCard>
 
         {/* TikTok */}
@@ -1554,15 +1651,16 @@ export default function CampaignDetailPage() {
               </div>
               <h3 className="font-semibold text-themed">TikTok</h3>
             </div>
-            <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/tiktok?campaignId=${id}`))} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-2.5 py-1.5">
+            <button onClick={() => startConnect("tiktok")} className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-2.5 py-1.5">
               <Plus className="w-3.5 h-3.5" />
               Connect
             </button>
           </div>
-          {tiktokAccounts.length === 0 ? (
+          {connectingPlatform === "TIKTOK" && <ConnectingRow />}
+          {tiktokAccounts.length === 0 && connectingPlatform !== "TIKTOK" ? (
             <div className="py-5 text-center border border-dashed border-themed rounded-xl">
               <p className="text-sm text-themed-dim">No TikTok accounts linked</p>
-              <button onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/tiktok?campaignId=${id}`))} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
+              <button onClick={() => startConnect("tiktok")} className="mt-2 text-xs text-themed-dim hover:text-themed-muted transition-colors">Connect TikTok →</button>
             </div>
           ) : (
             <div className="space-y-2">
@@ -1581,7 +1679,7 @@ export default function CampaignDetailPage() {
                       </div>
                       {expired ? (
                         <button
-                          onClick={() => ( oauthPendingRef.current = true, openOAuthPopup(`/api/oauth/${a.platform.toLowerCase()}?campaignId=${id}`))}
+                          onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
                           className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
                           title="Reconnect account"
                         >
@@ -1626,7 +1724,11 @@ export default function CampaignDetailPage() {
               })}
             </div>
           )}
-          <p className="text-xs text-themed-dim mt-3">{campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "TIKTOK").length} posts via TikTok</p>
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "TIKTOK").length}
+            platformLabel="TikTok"
+            syncing={syncingPlatform === "TIKTOK"}
+          />
         </GlassCard>
       </div>
 
