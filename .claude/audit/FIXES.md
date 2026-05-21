@@ -132,3 +132,81 @@ and `linkFromScheduledPosts` were updated to include it. Display-only surfaces
 `status: "PUBLISHED"` only — a `PARTIALLY_PUBLISHED` post will be slightly
 under-counted there. This is a display nuance, not data corruption; a ~30-file
 sweep was out of scope for this pass.
+
+---
+
+## Follow-up pass — 2026-05-21 — two deferred items implemented
+
+Baseline: `main` @ `a813f40`. Both items below were on the **Deferred** list
+above and have now been done.
+
+### arch P1-8 — Money stored/computed as `Float` → migrated to `Decimal`
+
+All monetary columns were Prisma `Float` (Postgres `double precision`). JS
+float drift (`0.1 + 0.2`) accumulated in pay arithmetic and the
+`existing.amount !== entry.totalPay` idempotency check in `closePayCycle`
+could spuriously fire.
+
+- **Schema**: `Campaign.paymentPerVideo`,
+  `PlatformPost.paymentPerVideoSnapshot` / `manualEarningsOverride`,
+  `Payment.amount`, `PayCycle.totalAmount`,
+  `PayCycleEntry.basePay`/`bonusPay`/`totalPay`,
+  `SiteSettings.brandSeatPriceUsd` are now `Decimal @db.Decimal(12,2)`.
+  View/like counts and `Video.durationSec` stay numeric (metrics, not money).
+  `Campaign.viewBonuses` inner numbers stay JSON.
+- **Migration** `20260521_money_float_to_decimal` — `ALTER COLUMN … TYPE
+  decimal(12,2) USING <col>::decimal(12,2)` per column. Applied to prod via
+  `prisma migrate deploy`.
+- **Code**: `lib/money.ts` (`toNum` / `toNumOrNull` / `toDecimal`).
+  `pay-cycle-service.ts` does all pay accumulation with `Prisma.Decimal`
+  (`.plus()` / `.max()`), the idempotency compare uses `.equals()`, and
+  `closePayCycle` returns the entries-included payload type. Every API route
+  touching money was updated — summed totals accumulate in `Decimal`, and
+  every JSON response serializes Decimals to plain numbers (a raw Decimal
+  stringifies to a quoted string and breaks clients).
+- **Tests**: `lib/__tests__/money.test.ts` (Decimal arithmetic exactness,
+  `.equals()` value-compare, serialization). `pay-cycle-service.test.ts`
+  updated to assert against Decimal output.
+- **Codex review**: ran `git diff | codex exec` on the migration — it found
+  several missed JSON-serialization sites (`brand/campaigns`,
+  `admin/settings`, `posts/[id]` GET, `brand/payments` POST) plus
+  `toNum()`-then-`+` summations that reintroduce float drift. All fixed
+  (Decimal accumulation, serialize-once-at-boundary) before pushing.
+
+### cross P1-6 — Campaign delete now gracefully dissolves
+
+`prisma.campaign.delete()` orphaned data: it set every
+`ConnectedAccount.campaignId` null (schema `SetNull`) but left all
+`PlatformPost`s, their `*Snapshot` fields, and every `UnifiedVideo` /
+`UnifiedVideoLink` intact — earnings vanished from the finances view, and
+moving the account to another campaign mis-attributed the stale posts.
+
+- **`lib/campaign-delete.ts` — `dissolveCampaign()`**, one interactive
+  transaction: (1) delete the campaign's `PlatformPost`s — cascades away
+  their `UnifiedVideoLink`s + `PlatformPostHash`es, which is what strips
+  their earnings; (2) **detach** (not delete) the `ConnectedAccount`s
+  (`campaignId → null`) — they survive and stay reattachable; (3) dissolve
+  any `UnifiedVideo` group left with `<2` links, keeping still-valid groups;
+  (4) delete the campaign row.
+- **Route** `DELETE /api/campaigns/[id]` delegates to `dissolveCampaign`,
+  keeps the existing 404 / 403-brand / 409-active-posts guards, and returns
+  the dissolution summary. DB errors are logged, never leaked.
+- **Schema** `onDelete` rules were already aligned (`ConnectedAccount.campaign`
+  = `SetNull`; `PlatformPost`/`UnifiedVideoLink` = `Cascade`) — a clarifying
+  comment was added; no DDL change, no migration.
+- **Tests**: `lib/__tests__/campaign-delete.test.ts` (10 cases — posts
+  deleted, accounts detached-not-deleted, `<2`-link groups dissolved,
+  `≥2`-link groups kept, dedup, no-op) and
+  `app/api/campaigns/[id]/__tests__/delete-route.test.ts` (6 cases — the
+  route guards + success summary + 500-no-leak).
+
+### Verification (this pass)
+
+- `npx prisma generate` — OK.
+- `npx tsc --noEmit` — **clean** (zero new errors outside the existing
+  allowlist).
+- `npx vitest run` (touched areas) — **green**; 3 new test files (30 cases).
+  The 4 pre-existing-failing files (`community-charges/join/plan`,
+  `brand/campaign`) are unchanged — confirmed identical on clean `main`.
+- `npm run build` — **`✓ Compiled successfully`**; the TypeScript phase still
+  fails only on the allowlisted `app/api/admin/community-licenses/**` drift.

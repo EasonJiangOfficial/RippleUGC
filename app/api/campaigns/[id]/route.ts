@@ -10,6 +10,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { toNumOrNull } from "@/lib/money";
+import { dissolveCampaign } from "@/lib/campaign-delete";
 
 
 const viewBonusTierSchema = z.object({
@@ -241,7 +242,18 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     );
   }
 
-  // Accounts become unassigned (campaignId → null) via schema's onDelete: SetNull
-  await prisma.campaign.delete({ where: { id } });
-  return NextResponse.json({ success: true });
+  // Graceful dissolution (audit cross P1-6): inside one transaction, delete
+  // the campaign's synced PlatformPosts (+ their earnings + UnifiedVideoLinks),
+  // detach — not delete — its ConnectedAccounts so they stay reattachable,
+  // dissolve any UnifiedVideo group that drops below 2 links, then delete the
+  // campaign. A plain delete would orphan those posts and mis-attribute their
+  // earnings if the account were later moved to another campaign.
+  try {
+    const result = await dissolveCampaign(id);
+    return NextResponse.json({ success: true, ...result });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Delete failed";
+    console.error("[Campaign DELETE] Dissolution failed:", msg);
+    return NextResponse.json({ error: "Failed to delete campaign" }, { status: 500 });
+  }
 }

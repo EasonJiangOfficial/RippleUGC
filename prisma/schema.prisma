@@ -262,6 +262,10 @@ model ConnectedAccount {
   updatedAt      DateTime  @updatedAt
 
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // onDelete: SetNull — deleting a campaign DETACHES its accounts, never
+  // deletes them; they survive and stay reattachable (audit cross P1-6).
+  // lib/campaign-delete.ts also detaches them explicitly inside the
+  // dissolution transaction so the whole operation is observable in one place.
   campaign       Campaign?       @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   scheduledPosts      PostTarget[]
   platformPosts       PlatformPost[]
