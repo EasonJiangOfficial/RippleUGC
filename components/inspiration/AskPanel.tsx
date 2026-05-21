@@ -35,9 +35,30 @@ const SUGGESTIONS = [
   "What formats are rising this week?",
 ];
 
+/** How often the client polls the async Ask query for its answer. */
+const POLL_INTERVAL_MS = 1500;
+/** Stop polling after this long — the worker should be well done by then. */
+const POLL_TIMEOUT_MS = 3 * 60 * 1000;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface AskStartResponse {
+  id: string;
+  status: "pending" | "done" | "failed";
+  citations: Citation[];
+}
+
+interface AskPollResponse {
+  id: string;
+  status: "pending" | "done" | "failed";
+  answer: string | null;
+}
+
 /**
- * Ask panel — a LightReel-style RAG chat box. Sends questions to
- * /api/inspiration/ask and renders grounded answers with real video citations.
+ * Ask panel — a LightReel-style RAG chat box. The Ask agent runs the Claude
+ * Code CLI on the Railway worker (it can't run in a Vercel function), so the
+ * flow is async: POST /api/inspiration/ask kicks off a query, then the client
+ * polls GET /api/inspiration/ask/[id] until the grounded answer is ready.
  */
 export function AskPanel() {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -53,6 +74,23 @@ export function AskPanel() {
     });
   }, [turns, loading]);
 
+  /** Poll the Ask query until it resolves to `done`/`failed` or times out. */
+  async function pollForAnswer(id: string): Promise<AskPollResponse> {
+    const deadline = Date.now() + POLL_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      await sleep(POLL_INTERVAL_MS);
+      const res = await fetch(`/api/inspiration/ask/${id}`);
+      const data = (await res.json()) as AskPollResponse & { error?: string };
+      if (!res.ok) {
+        throw new Error(data?.error ?? "The assistant could not respond.");
+      }
+      if (data.status === "done" || data.status === "failed") {
+        return data;
+      }
+    }
+    throw new Error("The assistant took too long to respond. Please try again.");
+  }
+
   async function submit(question: string) {
     const trimmed = question.trim();
     if (!trimmed || loading) return;
@@ -63,21 +101,33 @@ export function AskPanel() {
     setLoading(true);
 
     try {
-      const res = await fetch("/api/inspiration/ask", {
+      // 1. Kick off the async query.
+      const startRes = await fetch("/api/inspiration/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: trimmed }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error ?? "The assistant could not respond.");
+      const start = (await startRes.json()) as AskStartResponse & {
+        error?: string;
+      };
+      if (!startRes.ok) {
+        throw new Error(start?.error ?? "The assistant could not respond.");
       }
+
+      // 2. Poll for the grounded answer (unless it resolved synchronously).
+      const result =
+        start.status === "done"
+          ? await fetch(`/api/inspiration/ask/${start.id}`).then(
+              (r) => r.json() as Promise<AskPollResponse>,
+            )
+          : await pollForAnswer(start.id);
+
       setTurns((prev) => [
         ...prev,
         {
           role: "assistant",
-          text: data.answer ?? "",
-          citations: data.citations ?? [],
+          text: result.answer ?? "",
+          citations: start.citations ?? [],
         },
       ]);
     } catch (err) {
@@ -164,8 +214,9 @@ export function AskPanel() {
 
           {loading && (
             <div className="flex justify-start">
-              <div className="rounded-2xl rounded-bl-sm surface-secondary px-4 py-3">
+              <div className="flex items-center gap-2 rounded-2xl rounded-bl-sm surface-secondary px-4 py-3">
                 <Loader2 className="w-4 h-4 animate-spin text-themed/40" />
+                <span className="text-sm text-themed/50">Researching…</span>
               </div>
             </div>
           )}

@@ -3,6 +3,7 @@ import { extractHook, buildEmbeddingInput } from "@/lib/inspiration/enrich";
 import {
   heuristicFormat,
   normalizeFormatLabel,
+  classifyFormat,
   KNOWN_FORMATS,
 } from "@/lib/inspiration/classify";
 
@@ -138,5 +139,31 @@ describe("normalizeFormatLabel", () => {
 
   it("returns null for an empty string", () => {
     expect(normalizeFormatLabel("   ")).toBeNull();
+  });
+});
+
+describe("classifyFormat", () => {
+  it("uses the keyword heuristic — no LLM call (heuristic-only path)", async () => {
+    const format = await classifyFormat({
+      hook: "How to grow on TikTok",
+      caption: null,
+      transcript: null,
+    });
+    expect(format).toBe("Tutorial / how-to");
+  });
+
+  it("returns null when there is no content to classify", async () => {
+    expect(
+      await classifyFormat({ hook: null, caption: null, transcript: null }),
+    ).toBeNull();
+  });
+
+  it("always returns a KNOWN_FORMATS label when there is content", async () => {
+    const format = await classifyFormat({
+      hook: "just chatting today",
+      caption: null,
+      transcript: null,
+    });
+    expect(KNOWN_FORMATS).toContain(format as (typeof KNOWN_FORMATS)[number]);
   });
 });
