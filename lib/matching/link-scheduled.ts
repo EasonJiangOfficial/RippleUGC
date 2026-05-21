@@ -65,11 +65,17 @@ export async function linkFromScheduledPosts(
       },
     });
 
-    // Only take the first IG post and first TT post (max 2, cross-platform only)
-    const firstIG = allPlatformPosts.find((p) => p.connectedAccount.platform === "INSTAGRAM");
-    const firstTT = allPlatformPosts.find((p) => p.connectedAccount.platform === "TIKTOK");
-    if (!firstIG || !firstTT) continue; // need both platforms
-    const platformPosts = [firstIG, firstTT];
+    // Take at most one post per platform — a UnifiedVideo holds one
+    // Instagram + one TikTok + one YouTube post (max 3). A video the
+    // user published to ANY 2+ platforms (IG+TikTok, IG+YouTube,
+    // TikTok+YouTube, or all three) should be grouped.
+    const byPlatform = new Map<string, (typeof allPlatformPosts)[number]>();
+    for (const p of allPlatformPosts) {
+      const platform = p.connectedAccount.platform;
+      if (!byPlatform.has(platform)) byPlatform.set(platform, p);
+    }
+    const platformPosts = Array.from(byPlatform.values());
+    if (platformPosts.length < 2) continue; // need 2+ distinct platforms
 
 
     // Check if any are already in a group

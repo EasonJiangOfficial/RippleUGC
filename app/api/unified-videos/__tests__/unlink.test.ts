@@ -1,0 +1,189 @@
+/**
+ * Tests for DELETE /api/unified-videos/[id]/link/[linkId] — unlinking a
+ * post from a unified group.
+ *
+ * Behavior under test:
+ *  - removing a link from a 3-post group leaves a valid 2-post group;
+ *  - removing a link from a 2-post group dissolves the whole group;
+ *  - MatchExclusion rows are written so the matcher won't re-link;
+ *  - ownership is enforced.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+interface LinkRow {
+  id: string;
+  platformPostId: string;
+}
+interface UvRow {
+  id: string;
+  userId: string;
+  links: LinkRow[];
+}
+
+const store = vi.hoisted(() => ({
+  uvs: [] as UvRow[],
+  sessionUserId: "user-1" as string | null,
+  deletedLinks: [] as string[],
+  deletedGroups: [] as string[],
+  exclusions: [] as { a: string; b: string }[],
+}));
+
+vi.mock("@/lib/session", () => ({
+  requireSession: async () => {
+    if (!store.sessionUserId) {
+      return {
+        session: null,
+        userId: null,
+        error: new Response(JSON.stringify({ error: "Unauthorized" }), {
+          status: 401,
+        }),
+      };
+    }
+    return { session: {}, userId: store.sessionUserId, error: null };
+  },
+}));
+
+vi.mock("@/lib/prisma", () => {
+  const prisma = {
+    unifiedVideo: {
+      findUnique: async ({ where }: any) => {
+        const uv = store.uvs.find((u) => u.id === where.id);
+        return uv ? { ...uv, links: uv.links.map((l) => ({ ...l })) } : null;
+      },
+      delete: async ({ where }: any) => {
+        store.deletedGroups.push(where.id);
+        store.uvs = store.uvs.filter((u) => u.id !== where.id);
+        return {};
+      },
+    },
+    unifiedVideoLink: {
+      delete: async ({ where }: any) => {
+        store.deletedLinks.push(where.id);
+        return {};
+      },
+    },
+    matchExclusion: {
+      upsert: async ({ create }: any) => {
+        store.exclusions.push({ a: create.platformPostIdA, b: create.platformPostIdB });
+        return {};
+      },
+    },
+    // Route uses prisma.$transaction([...]) with an array of promises;
+    // our mocked methods already executed eagerly, so just await them.
+    $transaction: async (ops: Promise<unknown>[]) => Promise.all(ops),
+  };
+  return { prisma };
+});
+
+import { DELETE } from "@/app/api/unified-videos/[id]/link/[linkId]/route";
+
+function makeReq(): NextRequest {
+  return new NextRequest("http://localhost/api/unified-videos/x/link/y", {
+    method: "DELETE",
+  });
+}
+function ctx(id: string, linkId: string) {
+  return { params: Promise.resolve({ id, linkId }) };
+}
+
+function resetStore() {
+  store.uvs = [];
+  store.sessionUserId = "user-1";
+  store.deletedLinks = [];
+  store.deletedGroups = [];
+  store.exclusions = [];
+}
+
+beforeEach(resetStore);
+
+describe("DELETE /api/unified-videos/[id]/link/[linkId]", () => {
+  it("returns 401 with no session", async () => {
+    store.sessionUserId = null;
+    const res = await DELETE(makeReq(), ctx("uv1", "l1"));
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 404 when the unified video does not exist", async () => {
+    const res = await DELETE(makeReq(), ctx("missing", "l1"));
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 404 when the unified video belongs to another user", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-2", links: [{ id: "l1", platformPostId: "p1" }, { id: "l2", platformPostId: "p2" }] },
+    ];
+    const res = await DELETE(makeReq(), ctx("uv1", "l1"));
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 404 when the link id is not part of the group", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", links: [{ id: "l1", platformPostId: "p1" }, { id: "l2", platformPostId: "p2" }] },
+    ];
+    const res = await DELETE(makeReq(), ctx("uv1", "nope"));
+    expect(res.status).toBe(404);
+  });
+
+  it("dissolves a 2-post group entirely when one link is removed", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", links: [{ id: "l1", platformPostId: "p1" }, { id: "l2", platformPostId: "p2" }] },
+    ];
+    const res = await DELETE(makeReq(), ctx("uv1", "l1"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.deleted).toBe(true);
+    expect(body.groupRemoved).toBe(true);
+    expect(store.deletedGroups).toEqual(["uv1"]);
+    expect(store.deletedLinks).toEqual(["l1"]);
+  });
+
+  it("keeps a 3-post group alive when one link is removed (leaves a valid 2-post group)", async () => {
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        links: [
+          { id: "l1", platformPostId: "p1" },
+          { id: "l2", platformPostId: "p2" },
+          { id: "l3", platformPostId: "p3" },
+        ],
+      },
+    ];
+    const res = await DELETE(makeReq(), ctx("uv1", "l1"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.groupRemoved).toBe(false);
+    expect(store.deletedGroups).toHaveLength(0);
+    expect(store.deletedLinks).toEqual(["l1"]);
+  });
+
+  it("writes a MatchExclusion between the removed post and the remaining post (2-post group)", async () => {
+    store.uvs = [
+      { id: "uv1", userId: "user-1", links: [{ id: "l1", platformPostId: "p1" }, { id: "l2", platformPostId: "p2" }] },
+    ];
+    await DELETE(makeReq(), ctx("uv1", "l1"));
+    expect(store.exclusions).toHaveLength(1);
+    // Canonically sorted pair so the matcher's lookup matches.
+    expect(store.exclusions[0]).toEqual({ a: "p1", b: "p2" });
+  });
+
+  it("writes a MatchExclusion against EVERY remaining post when unlinking from a 3-post group", async () => {
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        links: [
+          { id: "l1", platformPostId: "p1" },
+          { id: "l2", platformPostId: "p2" },
+          { id: "l3", platformPostId: "p3" },
+        ],
+      },
+    ];
+    await DELETE(makeReq(), ctx("uv1", "l1"));
+    // p1 removed → exclusions p1↔p2 and p1↔p3 so it can't re-merge via either.
+    expect(store.exclusions).toHaveLength(2);
+    const pairs = store.exclusions.map((e) => `${e.a}:${e.b}`).sort();
+    expect(pairs).toEqual(["p1:p2", "p1:p3"]);
+  });
+});

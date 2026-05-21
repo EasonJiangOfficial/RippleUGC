@@ -18,10 +18,36 @@ export async function POST(
   if (error) return error;
 
   const { id } = await params;
-  const body = schema.parse(await req.json());
 
-  // Verify the unified video belongs to the user
-  const uv = await prisma.unifiedVideo.findUnique({ where: { id } });
+  // Parse + validate the body — bad input → 400, never an uncaught
+  // ZodError (which would surface as a 500 with a stack trace).
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  const parsed = schema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 }
+    );
+  }
+  const body = parsed.data;
+
+  // Verify the unified video belongs to the user and load its current
+  // links (we need their platforms to enforce the one-per-platform cap).
+  const uv = await prisma.unifiedVideo.findUnique({
+    where: { id },
+    include: {
+      links: {
+        include: {
+          platformPost: { select: { platform: true } },
+        },
+      },
+    },
+  });
   if (!uv || uv.userId !== userId) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
@@ -45,6 +71,28 @@ export async function POST(
   if (existingLink) {
     return NextResponse.json(
       { error: "This post is already linked to a group" },
+      { status: 409 }
+    );
+  }
+
+  // A unified group holds at most one post per platform — reject a post
+  // whose platform is already represented in the group, and reject a 4th
+  // post (only IG + TikTok + YouTube can ever co-exist).
+  const existingPlatforms = new Set(
+    uv.links.map((l) => l.platformPost.platform)
+  );
+  if (existingPlatforms.has(platformPost.platform)) {
+    return NextResponse.json(
+      {
+        error:
+          "This group already has a post from that platform — one post per platform",
+      },
+      { status: 409 }
+    );
+  }
+  if (uv.links.length >= 3) {
+    return NextResponse.json(
+      { error: "A unified video can hold at most 3 posts" },
       { status: 409 }
     );
   }

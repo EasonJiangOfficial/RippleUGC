@@ -1,7 +1,7 @@
 "use client";
 
 import { Instagram, Eye, Heart, MessageCircle, Link2 } from "lucide-react";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
@@ -13,10 +13,31 @@ function formatCount(n: number): string {
   return String(n);
 }
 
+/** A unified video can span Instagram, TikTok, and YouTube — all 3. */
+type MatchPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+
+/**
+ * Platform icon for a unified-video post. Handles all 3 platforms — a
+ * YouTube post must NOT fall through to the TikTok icon.
+ */
+function PlatformBadgeIcon({
+  platform,
+  className,
+}: {
+  platform: MatchPlatform;
+  className: string;
+}) {
+  if (platform === "INSTAGRAM")
+    return <Instagram className={`${className} text-blue-400`} />;
+  if (platform === "YOUTUBE")
+    return <YouTubeIcon className={`${className} text-red-500`} />;
+  return <TikTokIcon className={className} />;
+}
+
 interface PlatformPostInfo {
   linkId: string;
   platformPostId: string;
-  platform: "INSTAGRAM" | "TIKTOK";
+  platform: MatchPlatform;
   username: string;
   caption: string | null;
   mediaUrl: string | null;
@@ -77,11 +98,7 @@ export function UnifiedVideoCard({
               className="bg-black/60 backdrop-blur-sm rounded-full p-1.5"
               title={`@${p.username} on ${p.platform}`}
             >
-              {p.platform === "INSTAGRAM" ? (
-                <Instagram className="w-3.5 h-3.5 text-blue-400" />
-              ) : (
-                <TikTokIcon className="w-3.5 h-3.5 text-white" />
-              )}
+              <PlatformBadgeIcon platform={p.platform} className="w-3.5 h-3.5" />
             </div>
           ))}
         </div>
@@ -130,11 +147,7 @@ export function UnifiedVideoCard({
                 key={p.linkId}
                 className="flex items-center gap-2 text-[11px] text-themed/50"
               >
-                {p.platform === "INSTAGRAM" ? (
-                  <Instagram className="w-3 h-3 text-blue-400 shrink-0" />
-                ) : (
-                  <TikTokIcon className="w-3 h-3 shrink-0" />
-                )}
+                <PlatformBadgeIcon platform={p.platform} className="w-3 h-3 shrink-0" />
                 <span className="truncate">@{p.username}</span>
                 <span className="ml-auto shrink-0">
                   {formatCount(p.viewCount)} views

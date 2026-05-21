@@ -1,0 +1,273 @@
+/**
+ * Tests for matchByHash — pairwise dHash grouping across platforms.
+ *
+ * matchByHash runs BEFORE matchByCaption in the worker. Both must agree
+ * on the invariants: cross-platform only, one post per platform, groups
+ * capped at 3 (IG + TikTok + YouTube).
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+type Platform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+
+interface LinkRow {
+  id: string;
+  unifiedVideoId: string;
+  platformPostId: string;
+  manualOverride: boolean;
+}
+
+interface HashSeed {
+  platformPostId: string;
+  hashValue: string;
+  platform: Platform;
+  accountId: string;
+}
+
+const store = vi.hoisted(() => ({
+  userId: "user-1",
+  hashes: [] as HashSeed[],
+  exclusions: [] as { platformPostIdA: string; platformPostIdB: string }[],
+  links: [] as LinkRow[],
+  groupSeq: 0,
+  linkSeq: 0,
+}));
+
+vi.mock("@/lib/prisma", () => {
+  const prisma = {
+    platformPostHash: {
+      findMany: async () =>
+        store.hashes.map((h) => ({
+          id: `hash-${h.platformPostId}`,
+          platformPostId: h.platformPostId,
+          hashValue: h.hashValue,
+          platformPost: {
+            id: h.platformPostId,
+            connectedAccountId: h.accountId,
+            connectedAccount: { platform: h.platform },
+            unifiedVideoLink:
+              store.links.find((l) => l.platformPostId === h.platformPostId) ??
+              null,
+          },
+        })),
+    },
+    matchExclusion: {
+      findMany: async () => store.exclusions,
+    },
+    unifiedVideoLink: {
+      count: async ({ where }: any) =>
+        store.links.filter((l) => l.unifiedVideoId === where.unifiedVideoId)
+          .length,
+      // groupAcceptsPlatform() queries the group's links with the
+      // platform of each linked post selected.
+      findMany: async ({ where }: any) =>
+        store.links
+          .filter((l) => l.unifiedVideoId === where.unifiedVideoId)
+          .map((l) => {
+            const seed = store.hashes.find(
+              (h) => h.platformPostId === l.platformPostId,
+            );
+            return { platformPost: { platform: seed?.platform ?? "INSTAGRAM" } };
+          }),
+      create: async ({ data }: any) => {
+        const row: LinkRow = {
+          id: `link-${++store.linkSeq}`,
+          unifiedVideoId: data.unifiedVideoId,
+          platformPostId: data.platformPostId,
+          manualOverride: data.manualOverride ?? false,
+        };
+        store.links.push(row);
+        return row;
+      },
+    },
+    unifiedVideo: {
+      create: async ({ data }: any) => {
+        const id = `uv-${++store.groupSeq}`;
+        const created = data.links.create.map((l: any) => {
+          const row: LinkRow = {
+            id: `link-${++store.linkSeq}`,
+            unifiedVideoId: id,
+            platformPostId: l.platformPostId,
+            manualOverride: l.manualOverride ?? false,
+          };
+          store.links.push(row);
+          return row;
+        });
+        return { id, links: created };
+      },
+    },
+  };
+  return { prisma };
+});
+
+import { matchByHash } from "@/lib/matching/match";
+
+const SAME = "ffffffffffffffff"; // distance 0 → always a hash match
+const FAR = "0000000000000000"; // distance 64 from SAME
+
+function resetStore() {
+  store.hashes = [];
+  store.exclusions = [];
+  store.links = [];
+  store.groupSeq = 0;
+  store.linkSeq = 0;
+}
+
+beforeEach(resetStore);
+
+describe("matchByHash", () => {
+  it("groups an IG + TikTok pair with matching hashes", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsCreated).toBe(1);
+    expect(result.linksCreated).toBe(2);
+  });
+
+  it("groups an IG + YouTube pair with matching hashes", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+    ];
+
+    const result = await matchByHash(store.userId);
+
+    expect(result.groupsCreated).toBe(1);
+    expect(result.linksCreated).toBe(2);
+    expect(store.links.map((l) => l.platformPostId).sort()).toEqual(["ig", "yt"]);
+  });
+
+  it("does NOT group two same-platform posts even with identical hashes", async () => {
+    store.hashes = [
+      { platformPostId: "tt1", hashValue: SAME, platform: "TIKTOK", accountId: "a1" },
+      { platformPostId: "tt2", hashValue: SAME, platform: "TIKTOK", accountId: "a2" },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("does NOT group posts whose hashes are far apart", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: FAR, platform: "TIKTOK", accountId: "a-tt" },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("respects MatchExclusion", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+    ];
+    store.exclusions = [{ platformPostIdA: "ig", platformPostIdB: "tt" }];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("adds a free post to an existing 1-platform group when platforms differ", async () => {
+    // ig is already in group g1 alone; tt is free and hash-matches ig.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.linksCreated).toBe(1);
+    expect(store.links.some((l) => l.unifiedVideoId === "g1" && l.platformPostId === "tt")).toBe(true);
+  });
+
+  it("does not touch a pair when either side has manualOverride", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: true },
+    ];
+
+    const result = await matchByHash(store.userId);
+    // tt must NOT be auto-added to a manually-curated group.
+    expect(result.linksCreated).toBe(0);
+    expect(store.links.some((l) => l.platformPostId === "tt")).toBe(false);
+  });
+
+  it("does nothing when both posts are already in the same group", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+    expect(result.linksCreated).toBe(0);
+  });
+
+  it("allows a 3rd platform (YouTube) to join an existing IG+TikTok hash group", async () => {
+    // REGRESSION: with YouTube as a 3rd platform a group can legitimately
+    // hold 3 posts. A free YouTube post hash-matching an IG already in a
+    // 2-post IG+TikTok group must be added — the group is NOT "full" at 2.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+      { platformPostId: "yt", hashValue: SAME, platform: "YOUTUBE", accountId: "a-yt" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "tt", manualOverride: false },
+    ];
+
+    await matchByHash(store.userId);
+
+    const g1Posts = store.links
+      .filter((l) => l.unifiedVideoId === "g1")
+      .map((l) => l.platformPostId)
+      .sort();
+    expect(g1Posts).toEqual(["ig", "tt", "yt"]);
+  });
+
+  it("never adds a same-platform post into a group that already has that platform", async () => {
+    // g1 holds an IG post; a second IG post hash-matches it. It must NOT
+    // be added — one post per platform per group.
+    store.hashes = [
+      { platformPostId: "ig1", hashValue: SAME, platform: "INSTAGRAM", accountId: "a1" },
+      { platformPostId: "ig2", hashValue: SAME, platform: "INSTAGRAM", accountId: "a2" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a3" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig1", manualOverride: false },
+    ];
+
+    await matchByHash(store.userId);
+
+    const g1Posts = store.links
+      .filter((l) => l.unifiedVideoId === "g1")
+      .map((l) => l.platformPostId);
+    // ig2 (same platform as ig1) must never join g1.
+    expect(g1Posts).not.toContain("ig2");
+    // Every group has distinct platforms.
+    const byGroup = new Map<string, Platform[]>();
+    for (const l of store.links) {
+      const p = store.hashes.find((h) => h.platformPostId === l.platformPostId)!.platform;
+      const arr = byGroup.get(l.unifiedVideoId) ?? [];
+      arr.push(p);
+      byGroup.set(l.unifiedVideoId, arr);
+    }
+    for (const platforms of byGroup.values()) {
+      expect(new Set(platforms).size).toBe(platforms.length);
+    }
+  });
+});

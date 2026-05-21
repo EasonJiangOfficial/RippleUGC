@@ -112,12 +112,18 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         continue;
       }
 
-      // One in a group, other not → add to existing group (only if group has < 2 links)
+      // One in a group, the other free → add the free post to that group,
+      // but only if (a) the group isn't already full (max 3 — one post per
+      // IG / TikTok / YouTube) and (b) the free post's platform isn't
+      // already represented. Without the platform check a free IG post
+      // could be added to a group that already has an IG post (e.g. via
+      // matching the group's YouTube member), producing two Instagrams.
       if (linkA && !linkB) {
-        const existingCount = await prisma.unifiedVideoLink.count({
-          where: { unifiedVideoId: linkA.unifiedVideoId },
-        });
-        if (existingCount >= 2) continue; // group already full (max 2)
+        const canAdd = await groupAcceptsPlatform(
+          linkA.unifiedVideoId,
+          b.platformPost.connectedAccount.platform,
+        );
+        if (!canAdd) continue;
         await addToGroup(linkA.unifiedVideoId, b.platformPostId);
         b.platformPost.unifiedVideoLink = {
           id: "",
@@ -129,10 +135,11 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
       }
 
       if (!linkA && linkB) {
-        const existingCount = await prisma.unifiedVideoLink.count({
-          where: { unifiedVideoId: linkB.unifiedVideoId },
-        });
-        if (existingCount >= 2) continue; // group already full (max 2)
+        const canAdd = await groupAcceptsPlatform(
+          linkB.unifiedVideoId,
+          a.platformPost.connectedAccount.platform,
+        );
+        if (!canAdd) continue;
         await addToGroup(linkB.unifiedVideoId, a.platformPostId);
         a.platformPost.unifiedVideoLink = {
           id: "",
@@ -195,6 +202,25 @@ async function mergeGroups(
     }),
     prisma.unifiedVideo.delete({ where: { id: mergeGroupId } }),
   ]);
+}
+
+/**
+ * Whether a UnifiedVideo group can accept a new post of `platform`.
+ *
+ * A group holds at most 3 posts — one Instagram + one TikTok + one
+ * YouTube. The group is full at 3 links, and a platform that is already
+ * represented can never take a second post.
+ */
+async function groupAcceptsPlatform(
+  groupId: string,
+  platform: string
+): Promise<boolean> {
+  const links = await prisma.unifiedVideoLink.findMany({
+    where: { unifiedVideoId: groupId },
+    select: { platformPost: { select: { platform: true } } },
+  });
+  if (links.length >= 3) return false;
+  return !links.some((l) => l.platformPost.platform === platform);
 }
 
 /** Add a PlatformPost to an existing UnifiedVideo group. */
