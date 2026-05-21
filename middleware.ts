@@ -64,6 +64,18 @@ export async function middleware(req: NextRequest) {
 
   const { pathname } = req.nextUrl;
 
+  // ── Feature B (Portfolio Maker) gate ────────────────────────────────────────
+  // Portfolio Maker ships dark until its infrastructure is provisioned
+  // (Railway worker, Vercel token, Claude credential, wildcard DNS, Stripe
+  // price). Set PORTFOLIO_MAKER_ENABLED=true to expose the public tool.
+  if (
+    (pathname.startsWith("/portfolio-maker") ||
+      pathname.startsWith("/api/portfolio")) &&
+    process.env.PORTFOLIO_MAKER_ENABLED !== "true"
+  ) {
+    return new NextResponse("Not Found", { status: 404 });
+  }
+
   // ── CSP header ──────────────────────────────────────────────────────────────
   const csp = [
     "default-src 'self'",
