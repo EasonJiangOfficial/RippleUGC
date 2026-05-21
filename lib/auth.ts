@@ -213,6 +213,13 @@ export const authOptions: NextAuthOptions = {
             if (fresh) {
               token.role = fresh.role;
               token.adminRole = fresh.adminRole ?? "USER";
+            } else {
+              // The user no longer exists (deleted as part of access
+              // revocation). The JWT can't be force-invalidated here, but we
+              // can strip every privilege so a deleted admin's lingering
+              // token can't reach admin tooling (audit codex review).
+              token.role = "CREATOR";
+              token.adminRole = "USER";
             }
           } catch (err) {
             // A transient DB error must not invalidate the session — keep the

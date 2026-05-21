@@ -127,6 +127,17 @@ export async function withCronLock<T>(
   ttlMs: number,
   fn: () => Promise<T>,
 ): Promise<{ ran: boolean; result?: T }> {
+  // Validate the TTL up front. An invalid value (NaN / zero / negative /
+  // non-finite) makes Redis reject `SET ... PX`, which would silently drop
+  // every tick into the fail-open path and run the cron unlocked on every
+  // replica forever — exactly the multi-run this helper exists to prevent.
+  // A bad TTL is a programmer config error, so fail loud rather than silent.
+  if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
+    throw new Error(
+      `[cron-lock] withCronLock("${name}") called with invalid ttlMs=${ttlMs} — must be a positive finite number of milliseconds`,
+    );
+  }
+
   const key = `${KEY_PREFIX}${name}`;
   const redis = getLockClient();
   // Per-invocation token — see `newLockToken`. Uniqueness per call (not per
