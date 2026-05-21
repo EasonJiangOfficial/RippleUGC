@@ -12,6 +12,7 @@ import { publishForAccount } from "@/lib/providers";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { trackPublishedPost } from "@/lib/sync/track-published-post";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
+import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -93,24 +94,95 @@ export async function POST(
     );
   }
 
-  // For a FAILED target, claim atomically (FAILED → PUBLISHING) so a
-  // double-click can't double-call the platform API. For a stuck PUBLISHING
-  // target this is already a manual recovery override — the user explicitly
-  // chose to retry a target whose prior attempt's outcome is unknown; the
-  // 10/min rate limit bounds accidental repeats.
-  if (target.status === "FAILED") {
-    const claim = await prisma.postTarget.updateMany({
-      where: { id: targetId, status: "FAILED" },
-      data: { status: "PUBLISHING" },
-    });
-    if (claim.count === 0) {
-      return NextResponse.json(
-        { error: "This target can no longer be retried (already published, cancelled, or retrying)." },
-        { status: 409 },
-      );
+  // Atomic claim + campaign-delete TOCTOU guard (scenarios P0), run as one
+  // interactive transaction so it serializes against dissolveCampaign().
+  //
+  // The race this closes: the campaign DELETE pre-flight can pass while this
+  // target is still FAILED (its parent post FAILED/PARTIALLY_PUBLISHED, not
+  // counted by that pre-flight), then dissolveCampaign() runs concurrently
+  // with this retry. To serialize the two without a network call inside a
+  // lock, this transaction WRITE-TOUCHES the ConnectedAccount row before
+  // re-reading the campaign. dissolveCampaign() also writes that same row
+  // (connectedAccount.updateMany: campaignId → null) — Postgres serializes
+  // row writes, so the two transactions cannot interleave:
+  //   - if this retry commits first, dissolveCampaign() then sees the target
+  //     PUBLISHING (its in-transaction work blocks on our row write) — but
+  //     dissolveCampaign has no in-flight guard, so the route-level pre-flight
+  //     is the backstop; either way our re-read below saw the campaign intact.
+  //   - if dissolveCampaign() commits first, our write-touch blocks until it
+  //     does, then our re-read sees the campaign gone → we abort and never
+  //     publish to the detached account.
+  type ClaimOutcome =
+    | { kind: "ok" }
+    | { kind: "claim-lost" }
+    | { kind: "campaign-gone"; reason: string };
+
+  const outcome: ClaimOutcome = await prisma.$transaction(async (tx) => {
+    // 1. For a FAILED target, claim atomically (FAILED → PUBLISHING) so a
+    //    double-click can't double-call the platform API. A stuck PUBLISHING
+    //    target is already a manual recovery override and stays as-is.
+    if (target.status === "FAILED") {
+      const claim = await tx.postTarget.updateMany({
+        where: { id: targetId, status: "FAILED" },
+        data: { status: "PUBLISHING" },
+      });
+      if (claim.count === 0) return { kind: "claim-lost" };
     }
+
+    // 2. Write-touch the connected account inside this transaction. This is a
+    //    no-op data-wise (updatedAt bumps via @updatedAt) but takes a
+    //    row-level write lock that conflicts with dissolveCampaign()'s
+    //    connectedAccount.updateMany — forcing the two to serialize.
+    await tx.connectedAccount.update({
+      where: { id: account.id },
+      data: { updatedAt: new Date() },
+    });
+
+    // 3. With the lock held, re-read the campaign + account. If the post had
+    //    a campaign and it is now gone (or the account was detached), the
+    //    campaign was deleted — abort without publishing.
+    const campaignCheck = await verifyTargetCampaignIntact(
+      post.campaignId,
+      account.id,
+      tx,
+    );
+    if (!campaignCheck.intact) {
+      // Revert the just-claimed target — publishing is no longer possible.
+      await tx.postTarget.update({
+        where: { id: targetId },
+        data: { status: "CANCELLED" },
+      });
+      return {
+        kind: "campaign-gone",
+        reason: campaignCheck.reason ?? "campaign deleted",
+      };
+    }
+
+    return { kind: "ok" };
+  });
+
+  if (outcome.kind === "claim-lost") {
+    return NextResponse.json(
+      { error: "This target can no longer be retried (already published, cancelled, or retrying)." },
+      { status: 409 },
+    );
   }
-  // (target.status === "PUBLISHING" — already in the right state, proceed.)
+  if (outcome.kind === "campaign-gone") {
+    await prisma.postLog.create({
+      data: {
+        scheduledPostId: postId,
+        level: "WARN",
+        message: `Retry cancelled for ${account.platform} @${account.username} — campaign was deleted mid-flight (${outcome.reason})`,
+      },
+    });
+    return NextResponse.json(
+      {
+        error:
+          "This post's campaign was deleted — its account is no longer attached. Retrying would publish to a disconnected campaign.",
+      },
+      { status: 409 },
+    );
+  }
 
   // Log
   await prisma.postLog.create({

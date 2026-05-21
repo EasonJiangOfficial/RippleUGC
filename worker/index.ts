@@ -27,6 +27,7 @@ import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connectio
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
+import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
 import { matchByCaption } from "@/lib/matching/caption-match";
@@ -315,6 +316,11 @@ const worker = new Worker<PublishJobData>(
     // the final post status can distinguish a clean publish, a total
     // failure, and a partial publish (scenarios P1-2).
     let publishedCount = 0;
+    // Count targets skipped without publishing or failing — a disconnected
+    // account or a campaign deleted mid-flight (TOCTOU guard). Tracked so the
+    // final post status isn't reported as a clean PUBLISHED when in fact every
+    // target was cancelled and nothing went live.
+    let cancelledCount = 0;
 
     // 3. Publish to each target account
     for (let i = 0; i < post.targets.length; i++) {
@@ -333,6 +339,7 @@ const worker = new Worker<PublishJobData>(
           where: { id: target.id },
           data: { status: "CANCELLED" },
         });
+        cancelledCount++;
         continue;
       }
 
@@ -370,22 +377,77 @@ const worker = new Worker<PublishJobData>(
           : { ...account, accessToken: currentToken };
       const label = `${account.platform} @${account.username}`;
 
-      // Atomic per-target claim (architecture P0-1 / scenarios P0-1).
-      // Move SCHEDULED|FAILED → PUBLISHING in one statement. A target that
-      // is already PUBLISHING was claimed by a prior attempt that may have
-      // posted upstream before crashing — re-posting it would create a
-      // duplicate live video, so we skip it and surface that for review
-      // rather than guess. PUBLISHED is filtered earlier in the loop.
-      const targetClaim = await prisma.postTarget.updateMany({
-        where: { id: target.id, status: { in: ["SCHEDULED", "FAILED"] } },
-        data: { status: "PUBLISHING" },
-      });
-      if (targetClaim.count === 0) {
+      // Atomic per-target claim + campaign-delete TOCTOU guard (architecture
+      // P0-1 / scenarios P0-1), run as ONE interactive transaction so it
+      // serializes against dissolveCampaign().
+      //
+      //  1. Move SCHEDULED|FAILED → PUBLISHING in one statement. A target
+      //     already PUBLISHING was claimed by a prior attempt that may have
+      //     posted upstream before crashing — re-posting it would create a
+      //     duplicate live video, so we skip it. PUBLISHED is filtered earlier.
+      //  2. Write-touch the ConnectedAccount row. dissolveCampaign() also
+      //     writes that row (connectedAccount.updateMany: campaignId → null),
+      //     so Postgres row-write locking serializes the two transactions:
+      //     they cannot interleave. If this claim commits first, dissolve's
+      //     in-transaction in-flight check sees the PUBLISHING target and
+      //     aborts; if dissolve commits first, our write-touch blocks until
+      //     it does, then the integrity re-read below sees the campaign gone.
+      //  3. With the lock held, re-verify the campaign + account. If the
+      //     campaign was deleted, revert the target → CANCELLED and skip —
+      //     never publish to an account detached from a deleted campaign.
+      type TargetClaim =
+        | { kind: "ok" }
+        | { kind: "claim-lost" }
+        | { kind: "campaign-gone"; reason: string };
+
+      const claimOutcome: TargetClaim = await prisma.$transaction(
+        async (tx) => {
+          const claim = await tx.postTarget.updateMany({
+            where: { id: target.id, status: { in: ["SCHEDULED", "FAILED"] } },
+            data: { status: "PUBLISHING" },
+          });
+          if (claim.count === 0) return { kind: "claim-lost" };
+
+          // Row-lock the account so this transaction serializes against
+          // dissolveCampaign()'s connectedAccount.updateMany.
+          await tx.connectedAccount.update({
+            where: { id: account.id },
+            data: { updatedAt: new Date() },
+          });
+
+          const check = await verifyTargetCampaignIntact(
+            post.campaignId,
+            account.id,
+            tx,
+          );
+          if (!check.intact) {
+            await tx.postTarget.update({
+              where: { id: target.id },
+              data: { status: "CANCELLED" },
+            });
+            return {
+              kind: "campaign-gone",
+              reason: check.reason ?? "campaign deleted",
+            };
+          }
+          return { kind: "ok" };
+        },
+      );
+
+      if (claimOutcome.kind === "claim-lost") {
         await log(
           "WARN",
           `[${i + 1}/${post.targets.length}] ${label} is already in-flight (PUBLISHING) — skipping to avoid a duplicate post. Verify on-platform and use retry-target if it did not publish.`,
         );
         anyFailed = true;
+        continue;
+      }
+      if (claimOutcome.kind === "campaign-gone") {
+        await log(
+          "WARN",
+          `[${i + 1}/${post.targets.length}] ${label}: campaign deleted mid-flight (${claimOutcome.reason}) — cancelling this target, not publishing`,
+        );
+        cancelledCount++;
         continue;
       }
 
@@ -535,16 +597,50 @@ const worker = new Worker<PublishJobData>(
     }
 
     // 4. Update overall post status (scenarios P1-2).
-    //   - some targets live + some failed → PARTIALLY_PUBLISHED (the user
-    //     retries only the failed target, never re-posts the live one)
-    //   - every target failed → FAILED
-    //   - every target live   → PUBLISHED
-    const finalStatus: "PUBLISHED" | "PARTIALLY_PUBLISHED" | "FAILED" =
-      !anyFailed
-        ? "PUBLISHED"
-        : publishedCount > 0
+    //   - some targets live + at least one not-live → PARTIALLY_PUBLISHED (the
+    //     user retries only the failed target, never re-posts the live one)
+    //   - no targets live, at least one failed OR stuck PUBLISHING → FAILED
+    //     (a target still PUBLISHING never confirmed — surface it, don't hide
+    //     it behind a CANCELLED label so the user is alerted to retry)
+    //   - no targets live, none failed/stuck, all cancelled → CANCELLED (e.g.
+    //     all accounts disconnected, or the campaign was deleted mid-flight —
+    //     nothing went live, so PUBLISHED would be a lie)
+    //   - every target live → PUBLISHED
+    //
+    // Derived from a fresh DB count of the persisted PostTarget rows — NOT the
+    // per-run local counters — so a target cancelled by a prior partial run
+    // (or any other path) is reflected correctly and a run that touched no
+    // targets can never be mislabelled PUBLISHED.
+    const targetStatusCounts = await prisma.postTarget.groupBy({
+      by: ["status"],
+      where: { scheduledPostId },
+      _count: { _all: true },
+    });
+    const countOf = (s: string): number =>
+      targetStatusCounts.find((g) => g.status === s)?._count._all ?? 0;
+    const publishedTargets = countOf("PUBLISHED");
+    const failedTargets = countOf("FAILED");
+    const cancelledTargets = countOf("CANCELLED");
+    // Targets still PUBLISHING never confirmed an outcome — treat them as
+    // unresolved failures so they can't be masked by a CANCELLED label.
+    const unresolvedTargets = countOf("PUBLISHING") + countOf("SCHEDULED");
+    // PUBLISHING-stuck rows count as "not live" — they didn't confirm.
+    const notLiveTargets = post.targets.length - publishedTargets;
+
+    const finalStatus: "PUBLISHED" | "PARTIALLY_PUBLISHED" | "FAILED" | "CANCELLED" =
+      publishedTargets > 0
+        ? notLiveTargets > 0
           ? "PARTIALLY_PUBLISHED"
-          : "FAILED";
+          : "PUBLISHED"
+        : failedTargets > 0 || unresolvedTargets > 0
+          ? // No live targets, and at least one failed or stuck PUBLISHING —
+            // FAILED so the user is alerted to retry rather than the post
+            // silently looking done/cancelled.
+            "FAILED"
+          : cancelledTargets > 0
+            ? "CANCELLED"
+            : // Defensive fallback — no targets in any known bucket.
+              "FAILED";
     await prisma.scheduledPost.update({
       where: { id: scheduledPostId },
       data: { status: finalStatus },
@@ -553,9 +649,11 @@ const worker = new Worker<PublishJobData>(
 
     await log(
       anyFailed ? "ERROR" : "INFO",
-      anyFailed
-        ? `Completed with errors — ${publishedCount}/${post.targets.length} target(s) published, the rest failed`
-        : `All ${post.targets.length} target(s) published successfully`
+      finalStatus === "CANCELLED"
+        ? `No targets published — ${cancelledTargets}/${post.targets.length} target(s) cancelled (disconnected accounts or campaign deleted mid-flight)`
+        : anyFailed || cancelledCount > 0
+          ? `Completed with issues — ${publishedTargets}/${post.targets.length} target(s) published, ${cancelledTargets} cancelled, ${failedTargets} failed`
+          : `All ${post.targets.length} target(s) published successfully`
     );
 
     // Auto-link PlatformPosts from this multi-target publish. A partial

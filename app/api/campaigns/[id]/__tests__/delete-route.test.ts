@@ -8,6 +8,9 @@
  *   - 404 when the campaign doesn't belong to the user
  *   - 403 for brand campaigns (only the brand may remove those)
  *   - 409 when posts are actively publishing
+ *   - 409 when a PostTarget is in-flight (PUBLISHING) — covers a single-target
+ *     retry whose parent post is FAILED/PARTIALLY_PUBLISHED (campaign-delete
+ *     TOCTOU defence)
  *   - 200 + summary on success
  *   - 500 (no internals leaked) when dissolution throws
  */
@@ -23,12 +26,24 @@ vi.mock("@/lib/session", () => ({
 const mockPrisma = vi.hoisted(() => ({
   campaign: { findFirst: vi.fn() },
   scheduledPost: { count: vi.fn() },
+  postTarget: { count: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
+// A stand-in CampaignDeleteBlockedError, hoisted so the vi.mock factory and the
+// tests share the SAME constructor — the route's `instanceof` check then works.
+const { CampaignDeleteBlockedError } = vi.hoisted(() => ({
+  CampaignDeleteBlockedError: class extends Error {
+    constructor(message: string) {
+      super(message);
+      this.name = "CampaignDeleteBlockedError";
+    }
+  },
+}));
 const mockDissolveCampaign = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/campaign-delete", () => ({
   dissolveCampaign: (...args: unknown[]) => mockDissolveCampaign(...args),
+  CampaignDeleteBlockedError,
 }));
 
 // Storage import is only used by GET — stub it so the module loads.
@@ -58,6 +73,7 @@ beforeEach(() => {
     brandId: null,
   });
   mockPrisma.scheduledPost.count.mockResolvedValue(0);
+  mockPrisma.postTarget.count.mockResolvedValue(0);
   mockDissolveCampaign.mockResolvedValue({
     platformPostsDeleted: 3,
     accountsDetached: 2,
@@ -103,6 +119,19 @@ describe("DELETE /api/campaigns/[id]", () => {
     expect(mockDissolveCampaign).not.toHaveBeenCalled();
   });
 
+  it("409 when a PostTarget is in-flight (PUBLISHING) — closes the retry race", async () => {
+    // No active posts, but a single-target retry has claimed a target →
+    // PUBLISHING. The retry's parent post may be FAILED/PARTIALLY_PUBLISHED
+    // (not counted by the scheduledPost guard), so the postTarget guard must
+    // catch it and refuse the delete.
+    mockPrisma.scheduledPost.count.mockResolvedValue(0);
+    mockPrisma.postTarget.count.mockResolvedValue(1);
+
+    const res = await DELETE(req(), params());
+    expect(res.status).toBe(409);
+    expect(mockDissolveCampaign).not.toHaveBeenCalled();
+  });
+
   it("200 + dissolution summary on success", async () => {
     const res = await DELETE(req(), params());
     expect(res.status).toBe(200);
@@ -115,6 +144,20 @@ describe("DELETE /api/campaigns/[id]", () => {
       unifiedVideosDissolved: 1,
     });
     expect(mockDissolveCampaign).toHaveBeenCalledWith(CAMPAIGN_ID);
+  });
+
+  it("409 when dissolveCampaign aborts because a target is publishing in-flight", async () => {
+    mockDissolveCampaign.mockRejectedValue(
+      new CampaignDeleteBlockedError(
+        "Cannot dissolve campaign camp-1: 1 target(s) are publishing right now.",
+      ),
+    );
+
+    const res = await DELETE(req(), params());
+    expect(res.status).toBe(409);
+
+    const body = await res.json();
+    expect(body.error).toContain("being published right now");
   });
 
   it("500 with no internal details leaked when dissolution throws", async () => {

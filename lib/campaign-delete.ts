@@ -28,6 +28,23 @@
  */
 import { prisma } from "@/lib/prisma";
 
+/**
+ * Thrown when dissolveCampaign() detects a publish that is in-flight at the
+ * moment of dissolution — a PostTarget in PUBLISHING. This is the delete-side
+ * half of the campaign-delete TOCTOU defence: the route's pre-flight count can
+ * pass and then a worker/retry publish can claim a target before this
+ * transaction runs. Aborting here (and the connectedAccount write-lock that
+ * forces this transaction to serialize behind any concurrent retry claim)
+ * guarantees a campaign is never dissolved while one of its videos is being
+ * published. The DELETE route maps this to a 409.
+ */
+export class CampaignDeleteBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CampaignDeleteBlockedError";
+  }
+}
+
 export interface DissolveCampaignResult {
   /** PlatformPost rows deleted (their earnings + UnifiedVideoLinks removed). */
   platformPostsDeleted: number;
@@ -117,6 +134,12 @@ export async function dissolveCampaign(
     //    reattachable. (The schema's onDelete: SetNull would do this too on
     //    campaign.delete(), but doing it explicitly keeps the whole
     //    dissolution observable inside this one transaction.)
+    //
+    //    This updateMany also acquires row-level write locks on every one of
+    //    the campaign's accounts. The retry-target route write-touches the
+    //    SAME account row inside its own claim transaction — so this statement
+    //    blocks until any concurrent retry claim commits, which is what makes
+    //    the in-flight re-check in step 6 reliable.
     let accountsDetached = 0;
     if (accountIds.length) {
       const res = await tx.connectedAccount.updateMany({
@@ -126,7 +149,27 @@ export async function dissolveCampaign(
       accountsDetached = res.count;
     }
 
-    // 6. Delete the campaign itself. Its remaining children (ScheduledPosts,
+    // 6. In-flight publish guard (campaign-delete TOCTOU defence). The DELETE
+    //    route's pre-flight count can pass and then a worker/retry publish can
+    //    claim a target (status → PUBLISHING) before this transaction runs.
+    //    Step 5's updateMany serialized us behind any concurrent retry claim,
+    //    so by now every committed in-flight claim is visible. If any of the
+    //    campaign's PostTargets is PUBLISHING, abort the whole dissolution —
+    //    a video must never have its campaign deleted out from under it
+    //    mid-publish.
+    const inFlight = await tx.postTarget.count({
+      where: {
+        status: "PUBLISHING",
+        scheduledPost: { campaignId },
+      },
+    });
+    if (inFlight > 0) {
+      throw new CampaignDeleteBlockedError(
+        `Cannot dissolve campaign ${campaignId}: ${inFlight} target(s) are publishing right now.`,
+      );
+    }
+
+    // 7. Delete the campaign itself. Its remaining children (ScheduledPosts,
     //    PayCycles, Payments, InspirationSources, documents, …) cascade or
     //    SetNull per the schema's onDelete rules.
     await tx.campaign.delete({ where: { id: campaignId } });

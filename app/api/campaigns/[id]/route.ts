@@ -10,7 +10,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { toNumOrNull } from "@/lib/money";
-import { dissolveCampaign } from "@/lib/campaign-delete";
+import { dissolveCampaign, CampaignDeleteBlockedError } from "@/lib/campaign-delete";
 
 
 const viewBonusTierSchema = z.object({
@@ -228,16 +228,35 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     );
   }
 
-  // Guard: prevent deletion if posts are actively being published
-  const activePosts = await prisma.scheduledPost.count({
-    where: {
-      campaignId: id,
-      status: { in: ["SCHEDULED", "PUBLISHING", "PENDING_APPROVAL"] },
-    },
-  });
-  if (activePosts > 0) {
+  // Guard: prevent deletion if posts are actively being published. This is the
+  // pre-flight half of the campaign-delete TOCTOU defence — the worker /
+  // retry-target paths flip a target to PUBLISHING before calling the platform
+  // API, so a campaign with any in-flight work is visible here and refused.
+  //   - ScheduledPost.status in [SCHEDULED, PUBLISHING, PENDING_APPROVAL]
+  //     covers normal scheduled posts and posts mid-publish.
+  //   - A PostTarget in PUBLISHING covers a single-target retry whose parent
+  //     post is FAILED / PARTIALLY_PUBLISHED (statuses NOT in the list above):
+  //     the retry route claims the target → PUBLISHING but never flips the
+  //     parent post, so without this second check the retry would be invisible
+  //     to the pre-flight and dissolution could race it.
+  const [activePosts, inFlightTargets] = await Promise.all([
+    prisma.scheduledPost.count({
+      where: {
+        campaignId: id,
+        status: { in: ["SCHEDULED", "PUBLISHING", "PENDING_APPROVAL"] },
+      },
+    }),
+    prisma.postTarget.count({
+      where: {
+        status: "PUBLISHING",
+        scheduledPost: { campaignId: id },
+      },
+    }),
+  ]);
+  if (activePosts > 0 || inFlightTargets > 0) {
+    const total = activePosts + inFlightTargets;
     return NextResponse.json(
-      { error: `Cannot delete campaign with ${activePosts} active post(s). Cancel or wait for them to finish first.` },
+      { error: `Cannot delete campaign with ${total} active post(s) or in-flight retry. Cancel or wait for them to finish first.` },
       { status: 409 }
     );
   }
@@ -252,6 +271,18 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     const result = await dissolveCampaign(id);
     return NextResponse.json({ success: true, ...result });
   } catch (err: unknown) {
+    // dissolveCampaign aborts with CampaignDeleteBlockedError if it detects a
+    // target publishing right now (campaign-delete TOCTOU defence) — surface
+    // that as a 409, distinct from a genuine 500.
+    if (err instanceof CampaignDeleteBlockedError) {
+      return NextResponse.json(
+        {
+          error:
+            "Cannot delete campaign — a post is being published right now. Wait for it to finish, then try again.",
+        },
+        { status: 409 },
+      );
+    }
     const msg = err instanceof Error ? err.message : "Delete failed";
     console.error("[Campaign DELETE] Dissolution failed:", msg);
     return NextResponse.json({ error: "Failed to delete campaign" }, { status: 500 });

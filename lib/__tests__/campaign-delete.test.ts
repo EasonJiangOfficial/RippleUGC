@@ -30,6 +30,9 @@ const tx = vi.hoisted(() => ({
   unifiedVideo: {
     deleteMany: vi.fn(),
   },
+  postTarget: {
+    count: vi.fn(),
+  },
   campaign: {
     delete: vi.fn(),
   },
@@ -42,7 +45,7 @@ const mockPrisma = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
-import { dissolveCampaign } from "@/lib/campaign-delete";
+import { dissolveCampaign, CampaignDeleteBlockedError } from "@/lib/campaign-delete";
 
 const CAMPAIGN_ID = "camp-1";
 
@@ -55,6 +58,8 @@ beforeEach(() => {
   tx.platformPost.deleteMany.mockResolvedValue({ count: 0 });
   tx.unifiedVideoLink.groupBy.mockResolvedValue([]);
   tx.unifiedVideo.deleteMany.mockResolvedValue({ count: 0 });
+  // No in-flight publishing target by default.
+  tx.postTarget.count.mockResolvedValue(0);
   tx.campaign.delete.mockResolvedValue({ id: CAMPAIGN_ID });
 });
 
@@ -195,6 +200,35 @@ describe("dissolveCampaign", () => {
       accountsDetached: 0,
       unifiedVideosDissolved: 0,
     });
+  });
+
+  it("aborts (CampaignDeleteBlockedError) when a target is PUBLISHING in-flight", async () => {
+    // The campaign-delete TOCTOU defence: a worker/retry publish claimed a
+    // target after the route pre-flight passed. dissolveCampaign re-checks
+    // inside the transaction (after the lock-acquiring updateMany) and must
+    // abort rather than dissolve a campaign mid-publish.
+    tx.connectedAccount.findMany.mockResolvedValue([{ id: "acct-1" }]);
+    tx.postTarget.count.mockResolvedValue(1);
+
+    await expect(dissolveCampaign(CAMPAIGN_ID)).rejects.toBeInstanceOf(
+      CampaignDeleteBlockedError,
+    );
+    // The campaign row must NOT be deleted when the dissolution is blocked.
+    expect(tx.campaign.delete).not.toHaveBeenCalled();
+  });
+
+  it("proceeds to delete the campaign when no target is in-flight", async () => {
+    tx.connectedAccount.findMany.mockResolvedValue([{ id: "acct-1" }]);
+    tx.postTarget.count.mockResolvedValue(0);
+
+    await dissolveCampaign(CAMPAIGN_ID);
+
+    expect(tx.postTarget.count).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: "PUBLISHING" }),
+      }),
+    );
+    expect(tx.campaign.delete).toHaveBeenCalledOnce();
   });
 
   it("detaches accounts even when they have no synced posts", async () => {
