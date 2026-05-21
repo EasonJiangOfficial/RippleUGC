@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { publishForAccount } from "@/lib/providers";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { trackPublishedPost } from "@/lib/sync/track-published-post";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -165,10 +166,35 @@ export async function POST(
     });
     const platformPostId = result.platformPostId;
 
+    const publishedAt = new Date();
     await prisma.postTarget.update({
       where: { id: targetId },
-      data: { status: "PUBLISHED", platformPostId, publishedAt: new Date() },
+      data: { status: "PUBLISHED", platformPostId, publishedAt },
     });
+
+    // Register the retried post as a PlatformPost immediately so it is
+    // tracked (views / earnings / matching) identically to a scraped post
+    // from the moment it goes live. Dedupe is on (connectedAccountId,
+    // platformPostId) — the later feed sync updates this row instead of
+    // double-counting. Best-effort: the post is already live.
+    try {
+      await trackPublishedPost({
+        postTargetId: targetId,
+        connectedAccountId: account.id,
+        platform: account.platform,
+        platformPostId,
+        caption: finalCaption,
+        mediaUrl: post.video.thumbnailPath
+          ? getPublicUrl(post.video.thumbnailPath)
+          : null,
+        postedAt: publishedAt,
+      });
+    } catch (trackErr) {
+      console.error(
+        `[retry-target] Published OK but failed to register PlatformPost for ${account.platform} @${account.username}:`,
+        trackErr instanceof Error ? trackErr.message : String(trackErr),
+      );
+    }
 
     await prisma.postLog.create({
       data: {

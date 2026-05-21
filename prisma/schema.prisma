@@ -407,6 +407,11 @@ model PostTarget {
 
   scheduledPost    ScheduledPost    @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
   connectedAccount ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  // The PlatformPost minted at publish time so a post published through
+  // RippleUGC is tracked (views/earnings/matching) identically to a scraped
+  // post from the moment it goes live. Nullable: legacy targets and not-yet-
+  // published targets have none.
+  platformPost     PlatformPost?
 
   @@unique([scheduledPostId, connectedAccountId])
   @@index([connectedAccountId])
@@ -556,9 +561,16 @@ model PlatformPost {
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
-  connectedAccount ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
-  hash             PlatformPostHash?
-  unifiedVideoLink UnifiedVideoLink?
+  // Source PostTarget when this row was minted by RippleUGC's own publish
+  // path (worker / retry-target) rather than discovered by feed sync.
+  // Nullable: scraped/feed-synced posts have no originating target. Unique
+  // so each target maps to at most one PlatformPost.
+  scheduledPostTargetId String?      @unique
+
+  connectedAccount   ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  scheduledPostTarget PostTarget?      @relation(fields: [scheduledPostTargetId], references: [id], onDelete: SetNull)
+  hash               PlatformPostHash?
+  unifiedVideoLink   UnifiedVideoLink?
 
   @@unique([connectedAccountId, platformPostId])
   @@index([connectedAccountId, platform, postedAt(sort: Desc)])

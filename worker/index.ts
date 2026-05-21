@@ -31,6 +31,7 @@ import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
 import { matchByCaption } from "@/lib/matching/caption-match";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
+import { trackPublishedPost } from "@/lib/sync/track-published-post";
 // Sync now flows through syncPostsForAccount (provider-routed). The
 // platform-specific helpers (YouTube/IG/TikTok) are reached via the
 // providers — no direct import needed in the worker.
@@ -476,14 +477,41 @@ const worker = new Worker<PublishJobData>(
         });
         platformPostId = result.platformPostId;
 
+        const publishedAt = new Date();
         await prisma.postTarget.update({
           where: { id: target.id },
           data: {
             status: "PUBLISHED",
             platformPostId,
-            publishedAt: new Date(),
+            publishedAt,
           },
         });
+
+        // Register the just-published post as a PlatformPost immediately so
+        // it is tracked (views / earnings / matching) identically to a
+        // scraped post from the moment it goes live — instead of only
+        // converging when the next feed sync runs. Dedupe is on
+        // (connectedAccountId, platformPostId): the later feed sync finds
+        // this row and updates it rather than double-counting. Best-effort —
+        // a tracking failure must not fail an already-live publish.
+        try {
+          await trackPublishedPost({
+            postTargetId: target.id,
+            connectedAccountId: account.id,
+            platform: account.platform,
+            platformPostId,
+            caption: finalCaption,
+            mediaUrl: post.video.thumbnailPath
+              ? getPublicUrl(post.video.thumbnailPath)
+              : null,
+            postedAt: publishedAt,
+          });
+        } catch (trackErr) {
+          await log(
+            "WARN",
+            `[${i + 1}/${post.targets.length}] Published OK but failed to register PlatformPost for ${label}: ${trackErr instanceof Error ? trackErr.message : String(trackErr)} — feed sync will backfill it.`,
+          );
+        }
 
         publishedCount++;
         await log("INFO", `[${i + 1}/${post.targets.length}] Published to ${label} — post ID: ${platformPostId}`);
