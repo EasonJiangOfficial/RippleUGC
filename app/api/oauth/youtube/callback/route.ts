@@ -16,6 +16,7 @@ import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { isReviewer } from "@/lib/feature-flags";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -30,8 +31,28 @@ interface YouTubeChannel {
 }
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  const { session, userId, error } = await requireSession();
   if (error) return error;
+
+  // Defense in depth: only reviewers reach this direct callback. USER and
+  // ADMIN are routed to Post for Me's hosted OAuth (see /api/oauth/youtube),
+  // so a non-reviewer here means a tampered or stale redirect — reject it
+  // before the token exchange so it can't bind a YOUTUBE_DIRECT account and
+  // burn the project's shared YouTube Data API quota.
+  const adminRole = (session?.user as { adminRole?: string } | undefined)
+    ?.adminRole;
+  const email = session?.user?.email ?? null;
+  if (!isReviewer(adminRole)) {
+    console.warn(
+      "[youtube/callback] non-reviewer landed on direct callback; redirecting",
+      { userId, email },
+    );
+    return popupCloseOrRedirect(
+      `${process.env.NEXTAUTH_URL}/accounts?error=provider_mismatch`,
+      "youtube",
+      false,
+    );
+  }
 
   const { searchParams } = new URL(req.url);
   const code = searchParams.get("code");
