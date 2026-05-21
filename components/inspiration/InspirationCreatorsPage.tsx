@@ -31,14 +31,17 @@ export function InspirationCreatorsPage() {
   const [popularNiches, setPopularNiches] = useState<NicheOption[]>([]);
   const [formatNiches, setFormatNiches] = useState<NicheOption[]>([]);
 
-  // Fetch plan status to decide gating.
+  // Fetch plan status to decide gating. Active trial users have full Pro
+  // access (server-side `requireProUser` allows them), so the client gate must
+  // treat `trial.isTrialing` as Pro too — `isPro` alone is only PRO/ADMIN.
   useEffect(() => {
     let cancelled = false;
     fetch("/api/user/plan")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled) return;
-        setPlan({ isPro: Boolean(data?.isPro), loaded: true });
+        const hasAccess = Boolean(data?.isPro || data?.trial?.isTrialing);
+        setPlan({ isPro: hasAccess, loaded: true });
       })
       .catch(() => {
         if (!cancelled) setPlan({ isPro: false, loaded: true });

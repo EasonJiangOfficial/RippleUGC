@@ -72,12 +72,13 @@ export function parseVideoUrl(input: string): ParsedVideoUrl | null {
         normalizedUrl: `https://www.tiktok.com${url.pathname}`,
       };
     }
-    // Short links (vm.tiktok.com / vt.tiktok.com) — id resolved later by yt-dlp.
-    if (
-      host === "vm.tiktok.com" ||
-      host === "vt.tiktok.com" ||
-      /^\/[\w-]+\/?$/.test(url.pathname)
-    ) {
+    // Short links — only the dedicated short-link subdomains. The id is
+    // resolved later by yt-dlp. Restricting to vm/vt avoids mislabeling
+    // arbitrary single-segment paths on the main domain (e.g.
+    // tiktok.com/discover) as videos.
+    const isShortLinkHost =
+      host === "vm.tiktok.com" || host === "vt.tiktok.com";
+    if (isShortLinkHost && /^\/[\w-]+\/?$/.test(url.pathname)) {
       return {
         platform: "TIKTOK",
         platformVideoId: null,

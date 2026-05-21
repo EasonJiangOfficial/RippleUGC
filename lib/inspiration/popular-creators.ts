@@ -135,6 +135,16 @@ export async function setCreatorPopular(input: SetPopularInput) {
   });
   if (!creator) throw new Error("Creator not found");
 
+  // Validate the niche exists before writing — an unknown id would otherwise
+  // fall through to a raw Prisma FK violation surfacing as an opaque 500.
+  if (input.isPopular && input.popularNicheId) {
+    const niche = await prisma.niche.findUnique({
+      where: { id: input.popularNicheId },
+      select: { id: true },
+    });
+    if (!niche) throw new Error("Niche not found");
+  }
+
   return prisma.publicCreator.update({
     where: { id: input.creatorId },
     data: input.isPopular

@@ -54,7 +54,7 @@ export async function PATCH(req: NextRequest) {
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to update creator";
-    if (message === "Creator not found") {
+    if (message === "Creator not found" || message === "Niche not found") {
       return NextResponse.json({ error: message }, { status: 404 });
     }
     return NextResponse.json({ error: message }, { status: 500 });

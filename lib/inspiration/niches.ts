@@ -7,16 +7,18 @@ import { prisma } from "@/lib/prisma";
 
 // ─── Zod schemas ────────────────────────────────────────────────────────────
 
+// NOTE: `.trim()` must precede `.min(1)` — Zod runs checks in order, so
+// `.min(1).trim()` would let a whitespace-only string pass then trim it to "".
 export const createNicheSchema = z.object({
-  name: z.string().min(1, "Name is required").max(60).trim(),
-  description: z.string().max(500).trim().optional(),
+  name: z.string().trim().min(1, "Name is required").max(60),
+  description: z.string().trim().max(500).optional(),
   sortOrder: z.number().int().min(0).optional(),
 });
 
 export const updateNicheSchema = z.object({
   id: z.string().min(1, "id is required"),
-  name: z.string().min(1).max(60).trim().optional(),
-  description: z.string().max(500).trim().nullable().optional(),
+  name: z.string().trim().min(1).max(60).optional(),
+  description: z.string().trim().max(500).nullable().optional(),
   sortOrder: z.number().int().min(0).optional(),
 });
 
@@ -51,13 +53,24 @@ export function slugifyNiche(name: string): string {
 
 // ─── Read ───────────────────────────────────────────────────────────────────
 
-/** List all niches ordered by sortOrder then name. */
+/**
+ * List all niches ordered by sortOrder then name.
+ *
+ * `trendingFormatCount` is the number of distinct *published* formats tagged
+ * with the niche (deduplicated across the CURRENT / EXPERIMENTAL kinds) — the
+ * raw `trendingFormatNiches` join-row count would double-count a format tagged
+ * both ways and include unpublished drafts.
+ */
 export async function listNiches(): Promise<NicheWithCounts[]> {
   const niches = await prisma.niche.findMany({
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
     include: {
       _count: {
-        select: { popularCreators: true, trendingFormatNiches: true },
+        select: { popularCreators: true },
+      },
+      trendingFormatNiches: {
+        where: { format: { isPublished: true } },
+        select: { formatId: true },
       },
     },
   });
@@ -69,7 +82,9 @@ export async function listNiches(): Promise<NicheWithCounts[]> {
     description: n.description,
     sortOrder: n.sortOrder,
     popularCreatorCount: n._count.popularCreators,
-    trendingFormatCount: n._count.trendingFormatNiches,
+    trendingFormatCount: new Set(
+      n.trendingFormatNiches.map((t) => t.formatId),
+    ).size,
   }));
 }
 

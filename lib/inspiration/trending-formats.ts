@@ -14,9 +14,11 @@ const exampleVideoUrlSchema = z.object({
   postUrl: z.string().url("Must be a valid URL").max(500),
 });
 
+// NOTE: `.trim()` must precede `.min(1)` — otherwise a whitespace-only string
+// passes `.min(1)` and is then trimmed to "".
 export const createTrendingFormatSchema = z.object({
-  name: z.string().min(1, "Name is required").max(120).trim(),
-  description: z.string().min(1, "Description is required").max(2000).trim(),
+  name: z.string().trim().min(1, "Name is required").max(120),
+  description: z.string().trim().min(1, "Description is required").max(2000),
   isPublished: z.boolean().optional(),
   sortOrder: z.number().int().min(0).optional(),
   currentNicheIds: z.array(z.string().min(1)).max(20).optional(),
@@ -26,8 +28,8 @@ export const createTrendingFormatSchema = z.object({
 
 export const updateTrendingFormatSchema = z.object({
   id: z.string().min(1, "id is required"),
-  name: z.string().min(1).max(120).trim().optional(),
-  description: z.string().min(1).max(2000).trim().optional(),
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().min(1).max(2000).optional(),
   isPublished: z.boolean().optional(),
   sortOrder: z.number().int().min(0).optional(),
   currentNicheIds: z.array(z.string().min(1)).max(20).optional(),
@@ -131,6 +133,61 @@ const formatInclude = {
   exampleVideos: { orderBy: { sortOrder: "asc" } },
 } as const;
 
+/**
+ * Validate that every supplied niche id exists. Throws `InvalidNicheIds` (a
+ * 400-class error) listing the unknown ids — without this, a bad id falls
+ * through to a raw Prisma FK violation and surfaces as an opaque 500.
+ */
+export class InvalidNicheIdsError extends Error {
+  constructor(public readonly ids: string[]) {
+    super(`Unknown niche id(s): ${ids.join(", ")}`);
+    this.name = "InvalidNicheIdsError";
+  }
+}
+
+async function assertNicheIdsExist(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return;
+  const found = await prisma.niche.findMany({
+    where: { id: { in: unique } },
+    select: { id: true },
+  });
+  const foundIds = new Set(found.map((n) => n.id));
+  const missing = unique.filter((id) => !foundIds.has(id));
+  if (missing.length > 0) throw new InvalidNicheIdsError(missing);
+}
+
+/**
+ * Enqueue an example-video metadata fetch. Best-effort: a Redis/queue failure
+ * must NOT fail the surrounding API call (the DB rows are already committed).
+ * On failure the row is marked FAILED so the admin can see it and refetch.
+ */
+async function enqueueExampleVideo(id: string, jobIdPrefix: string): Promise<void> {
+  try {
+    await exampleVideoQueue.add(
+      `example-${id}`,
+      { exampleVideoId: id },
+      { jobId: `${jobIdPrefix}-${id}-${Date.now()}` },
+    );
+  } catch (err) {
+    console.error(
+      `[trending-formats] Failed to enqueue example video ${id}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    await prisma.trendingFormatExampleVideo
+      .update({
+        where: { id },
+        data: {
+          fetchStatus: "FAILED",
+          fetchError: "Could not queue metadata fetch — use Refetch to retry",
+        },
+      })
+      .catch(() => {
+        /* row may have been deleted — ignore */
+      });
+  }
+}
+
 // ─── Read ───────────────────────────────────────────────────────────────────
 
 /**
@@ -204,6 +261,11 @@ async function replaceNicheTags(
 export async function createTrendingFormat(
   input: CreateTrendingFormatInput,
 ): Promise<{ id: string; queuedVideoIds: string[] }> {
+  await assertNicheIdsExist([
+    ...(input.currentNicheIds ?? []),
+    ...(input.experimentalNicheIds ?? []),
+  ]);
+
   const parsedUrls = (input.exampleVideoUrls ?? []).map((v) => ({
     raw: v.postUrl,
     parsed: parseVideoUrl(v.postUrl),
@@ -247,11 +309,7 @@ export async function createTrendingFormat(
   });
 
   for (const id of format.videoIds) {
-    await exampleVideoQueue.add(
-      `example-${id}`,
-      { exampleVideoId: id },
-      { jobId: `example-${id}-${Date.now()}` },
-    );
+    await enqueueExampleVideo(id, "example");
   }
 
   return { id: format.id, queuedVideoIds: format.videoIds };
@@ -266,9 +324,33 @@ export async function updateTrendingFormat(
 ): Promise<{ id: string; queuedVideoIds: string[] }> {
   const existing = await prisma.trendingFormat.findUnique({
     where: { id: input.id },
-    select: { id: true },
+    select: {
+      id: true,
+      niches: { select: { nicheId: true, kind: true } },
+    },
   });
   if (!existing) throw new Error("Trending format not found");
+
+  if (
+    input.currentNicheIds !== undefined ||
+    input.experimentalNicheIds !== undefined
+  ) {
+    await assertNicheIdsExist([
+      ...(input.currentNicheIds ?? []),
+      ...(input.experimentalNicheIds ?? []),
+    ]);
+  }
+
+  // Preserve the omitted kind: PATCHing only `currentNicheIds` must NOT wipe
+  // the existing EXPERIMENTAL tags (and vice versa).
+  const nextCurrentNicheIds =
+    input.currentNicheIds ??
+    existing.niches.filter((n) => n.kind === "CURRENT").map((n) => n.nicheId);
+  const nextExperimentalNicheIds =
+    input.experimentalNicheIds ??
+    existing.niches
+      .filter((n) => n.kind === "EXPERIMENTAL")
+      .map((n) => n.nicheId);
 
   const parsedUrls =
     input.exampleVideoUrls !== undefined
@@ -299,8 +381,8 @@ export async function updateTrendingFormat(
       await replaceNicheTags(
         tx,
         input.id,
-        input.currentNicheIds ?? [],
-        input.experimentalNicheIds ?? [],
+        nextCurrentNicheIds,
+        nextExperimentalNicheIds,
       );
     }
 
@@ -330,11 +412,7 @@ export async function updateTrendingFormat(
   });
 
   for (const id of result.videoIds) {
-    await exampleVideoQueue.add(
-      `example-${id}`,
-      { exampleVideoId: id },
-      { jobId: `example-${id}-${Date.now()}` },
-    );
+    await enqueueExampleVideo(id, "example");
   }
 
   return { id: result.id, queuedVideoIds: result.videoIds };
@@ -363,9 +441,7 @@ export async function refetchExampleVideo(
     data: { fetchStatus: "PENDING", fetchError: null },
   });
 
-  await exampleVideoQueue.add(
-    `example-${videoId}`,
-    { exampleVideoId: videoId },
-    { jobId: `example-refetch-${videoId}-${Date.now()}` },
-  );
+  // enqueueExampleVideo flips the row back to FAILED if the queue is down,
+  // so it never gets stuck on PENDING.
+  await enqueueExampleVideo(videoId, "example-refetch");
 }

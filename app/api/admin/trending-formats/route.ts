@@ -16,6 +16,7 @@ import {
   createTrendingFormatSchema,
   updateTrendingFormatSchema,
   deleteTrendingFormatSchema,
+  InvalidNicheIdsError,
 } from "@/lib/inspiration/trending-formats";
 
 export async function GET() {
@@ -49,6 +50,9 @@ export async function POST(req: NextRequest) {
     const result = await createTrendingFormat(parsed.data);
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
+    if (err instanceof InvalidNicheIdsError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
     const message =
       err instanceof Error ? err.message : "Failed to create trending format";
     return NextResponse.json({ error: message }, { status: 500 });
@@ -78,6 +82,9 @@ export async function PATCH(req: NextRequest) {
     const result = await updateTrendingFormat(parsed.data);
     return NextResponse.json(result);
   } catch (err) {
+    if (err instanceof InvalidNicheIdsError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
     const message =
       err instanceof Error ? err.message : "Failed to update trending format";
     if (message === "Trending format not found") {
