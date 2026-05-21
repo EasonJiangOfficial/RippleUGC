@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 /** HTML-attribute-encode a string — safe for use inside `href="..."`. */
 function htmlAttrEncode(s: string): string {
@@ -18,8 +18,16 @@ function htmlAttrEncode(s: string): string {
  * `errorReason` is extracted from the fallbackUrl's `error` query param so
  * the parent window can show a specific toast (instead of the popup
  * silently closing on failure).
+ *
+ * The inline `<script>` carries the per-request CSP nonce — read from the
+ * `x-nonce` request header middleware.ts injects. Without it the nonce-based
+ * CSP, which no longer allows `'unsafe-inline'`, blocks the script and the
+ * popup never signals the opener or closes (audit codex review). The nonce
+ * is read from the passed `req` rather than `next/headers` so the helper
+ * works in any context (and stays unit-testable).
  */
 export function popupCloseOrRedirect(
+  req: NextRequest,
   fallbackUrl: string,
   platform: string,
   success: boolean,
@@ -53,7 +61,11 @@ export function popupCloseOrRedirect(
   // NOT escape `"`, so a crafted state/campaignId could break out of the
   // href attribute and inject HTML.
   const safeNoscriptHref = htmlAttrEncode(encodeURI(fallbackUrl));
-  const html = `<!DOCTYPE html><html><body><script>
+  // Read the per-request CSP nonce. HTML-attribute-encode it defensively
+  // (the value is a base64 UUID, so already safe).
+  const nonce = req.headers.get("x-nonce") ?? "";
+  const nonceAttr = nonce ? ` nonce="${htmlAttrEncode(nonce)}"` : "";
+  const html = `<!DOCTYPE html><html><body><script${nonceAttr}>
     try {
       localStorage.setItem("oauth_signal", ${JSON.stringify(storagePayload)});
     } catch(e) {}

@@ -67,6 +67,7 @@ export async function GET(req: NextRequest) {
       ? `/campaigns/${attachCampaignId}?success=${platformSlug}`
       : `${returnUrlBase}?success=${platformSlug}`;
     return popupCloseOrRedirect(
+      req,
       `${nextAuthUrl}${successPath}`,
       "post-for-me",
       true,
@@ -77,6 +78,7 @@ export async function GET(req: NextRequest) {
       err instanceof Error ? err.message : err,
     );
     return popupCloseOrRedirect(
+      req,
       `${nextAuthUrl}/accounts?error=post_for_me_failed`,
       "post-for-me",
       false,

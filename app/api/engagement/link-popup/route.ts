@@ -42,6 +42,12 @@ export async function GET(req: NextRequest) {
   const domain = platform === "INSTAGRAM" ? "instagram.com" : "tiktok.com";
   const requiredCookie = "sessionid";
 
+  // The inline <script> must carry the per-request CSP nonce middleware.ts
+  // injects on x-nonce — the nonce-based CSP no longer allows 'unsafe-inline',
+  // so without this the browser blocks the popup script (audit codex review).
+  const nonce = req.headers.get("x-nonce") ?? "";
+  const nonceAttr = nonce ? ` nonce="${nonce.replace(/"/g, "")}"` : "";
+
   const html = `<!DOCTYPE html>
 <html>
 <head><title>Linking account...</title></head>
@@ -49,7 +55,7 @@ export async function GET(req: NextRequest) {
 <div id="status" style="text-align:center;">
   <p>Preparing login...</p>
 </div>
-<script>
+<script${nonceAttr}>
 const EXTENSION_ID = ${JSON.stringify(extensionId)};
 const DOMAIN = ${JSON.stringify(domain)};
 const LOGIN_URL = ${JSON.stringify(loginUrl)};

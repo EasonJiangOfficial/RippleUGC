@@ -27,6 +27,7 @@ export async function GET(req: NextRequest) {
   const nonceValid = await verifyOAuthNonce(userId!, state);
   if (!nonceValid) {
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/campaigns?error=invalid_state`,
       "google-drive",
       false,
@@ -38,6 +39,7 @@ export async function GET(req: NextRequest) {
 
   if (errorParam || !code) {
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/campaigns/${campaignId ?? ""}?error=google_drive_denied`,
       "google-drive",
       false,
@@ -46,6 +48,7 @@ export async function GET(req: NextRequest) {
 
   if (!campaignId) {
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/campaigns?error=missing_campaign`,
       "google-drive",
       false,
@@ -59,6 +62,7 @@ export async function GET(req: NextRequest) {
     });
     if (!campaign) {
       return popupCloseOrRedirect(
+        req,
         `${process.env.NEXTAUTH_URL}/campaigns?error=campaign_not_found`,
         "google-drive",
         false,
@@ -109,6 +113,7 @@ export async function GET(req: NextRequest) {
     });
 
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/campaigns/${campaignId}?success=google_drive`,
       "google-drive",
       true,
@@ -119,6 +124,7 @@ export async function GET(req: NextRequest) {
     console.error("[google-drive/callback] OAuth error:", detail);
     const errorMsg = encodeURIComponent(detail);
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/campaigns/${campaignId ?? ""}?error=google_drive_failed&detail=${errorMsg}`,
       "google-drive",
       false,

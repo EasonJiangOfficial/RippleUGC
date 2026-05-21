@@ -60,19 +60,24 @@ function asNumber(value: unknown): number | null {
   return null;
 }
 
-function redirectFail(reason: string): NextResponse {
+function redirectFail(req: NextRequest, reason: string): NextResponse {
   return popupCloseOrRedirect(
+    req,
     `${process.env.NEXTAUTH_URL}/accounts?error=${encodeURIComponent(reason)}`,
     "instagram",
     false,
   );
 }
 
-function redirectSuccess(campaignId: string | null): NextResponse {
+function redirectSuccess(
+  req: NextRequest,
+  campaignId: string | null,
+): NextResponse {
   const target = campaignId
     ? `/campaigns/${campaignId}?success=instagram`
     : `/accounts?success=instagram`;
   return popupCloseOrRedirect(
+    req,
     `${process.env.NEXTAUTH_URL}${target}`,
     "instagram",
     true,
@@ -198,7 +203,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     console.error(
       "[ig-oauth/callback] Session expired during OAuth flow — popup will redirect to /login",
     );
-    return redirectFail("session_expired");
+    return redirectFail(req, "session_expired");
   }
 
   // Defense in depth: only reviewers should land here. USER/ADMIN are
@@ -212,7 +217,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       "[ig-oauth/callback] non-admin landed on direct callback; redirecting",
       { userId, email },
     );
-    return redirectFail("provider_mismatch");
+    return redirectFail(req, "provider_mismatch");
   }
 
   const { searchParams } = new URL(req.url);
@@ -222,7 +227,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const nonceValid = await verifyOAuthNonce(userId!, state);
   if (!nonceValid) {
-    return redirectFail("invalid_state");
+    return redirectFail(req, "invalid_state");
   }
 
   const campaignId = state?.includes(":")
@@ -234,7 +239,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       "[ig-oauth/callback] denied or no code; errorParam:",
       errorParam,
     );
-    return redirectFail("instagram_denied");
+    return redirectFail(req, "instagram_denied");
   }
 
   try {
@@ -350,7 +355,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       }
     });
 
-    return redirectSuccess(campaignId);
+    return redirectSuccess(req, campaignId);
   } catch (err: unknown) {
     let step = "unknown_step";
     if (isAxiosError(err)) {
@@ -360,6 +365,6 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       else if (url.startsWith(IG_GRAPH)) step = "fetch_username";
     }
     logSafeError(step, err);
-    return redirectFail("instagram_failed");
+    return redirectFail(req, "instagram_failed");
   }
 }

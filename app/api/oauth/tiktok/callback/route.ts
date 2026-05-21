@@ -44,6 +44,7 @@ export async function GET(req: NextRequest) {
       { userId, email },
     );
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/accounts?error=provider_mismatch`,
       "tiktok",
       false,
@@ -59,6 +60,7 @@ export async function GET(req: NextRequest) {
   console.log("[tiktok/callback] nonceValid:", nonceValid, "state:", state, "userId:", userId);
   if (!nonceValid) {
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/accounts?error=invalid_state`,
       "tiktok",
       false,
@@ -71,6 +73,7 @@ export async function GET(req: NextRequest) {
 
   if (errorParam || !code) {
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_denied`,
       "tiktok",
       false,
@@ -275,7 +278,7 @@ export async function GET(req: NextRequest) {
     const redirect = campaignId
       ? `/campaigns/${campaignId}?success=tiktok`
       : `/accounts?success=tiktok`;
-    return popupCloseOrRedirect(`${process.env.NEXTAUTH_URL}${redirect}`, "tiktok", true);
+    return popupCloseOrRedirect(req, `${process.env.NEXTAUTH_URL}${redirect}`, "tiktok", true);
   } catch (err: unknown) {
     const axErr = isAxiosError(err) ? err : null;
     const detail = axErr?.response?.data?.error_description
@@ -283,6 +286,7 @@ export async function GET(req: NextRequest) {
       ?? (err instanceof Error ? err.message : "Unknown error");
     console.error("[tiktok/callback]", detail, axErr?.response?.data ?? err);
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/accounts?error=tiktok_failed`,
       "tiktok",
       false,

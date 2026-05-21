@@ -48,6 +48,7 @@ export async function GET(req: NextRequest) {
       { userId, email },
     );
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/accounts?error=provider_mismatch`,
       "youtube",
       false,
@@ -63,6 +64,7 @@ export async function GET(req: NextRequest) {
   const nonceValid = await verifyOAuthNonce(userId!, state);
   if (!nonceValid) {
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/accounts?error=invalid_state`,
       "youtube",
       false,
@@ -83,6 +85,7 @@ export async function GET(req: NextRequest) {
     if (!owned) {
       console.warn("[youtube/callback] Rejected campaignId not owned by user:", { userId, rawCampaignId });
       return popupCloseOrRedirect(
+        req,
         `${process.env.NEXTAUTH_URL}/accounts?error=invalid_campaign`,
         "youtube",
         false,
@@ -94,6 +97,7 @@ export async function GET(req: NextRequest) {
   if (errorParam || !code) {
     console.error("[youtube/callback] Denied or no code. errorParam:", errorParam);
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/accounts?error=youtube_denied`,
       "youtube",
       false,
@@ -136,6 +140,7 @@ export async function GET(req: NextRequest) {
     if (channels.length === 0) {
       console.error("[youtube/callback] No YouTube channels found for this Google account");
       return popupCloseOrRedirect(
+        req,
         `${process.env.NEXTAUTH_URL}/accounts?error=youtube_no_channel`,
         "youtube",
         false,
@@ -229,7 +234,7 @@ export async function GET(req: NextRequest) {
     const redirect = campaignId
       ? `/campaigns/${campaignId}?success=youtube`
       : `/accounts?success=youtube`;
-    return popupCloseOrRedirect(`${process.env.NEXTAUTH_URL}${redirect}`, "youtube", true);
+    return popupCloseOrRedirect(req, `${process.env.NEXTAUTH_URL}${redirect}`, "youtube", true);
   } catch (err: unknown) {
     const axErr = isAxiosError(err) ? err : null;
     const detail =
@@ -255,6 +260,7 @@ export async function GET(req: NextRequest) {
       JSON.stringify(safeParams),
     );
     return popupCloseOrRedirect(
+      req,
       `${process.env.NEXTAUTH_URL}/accounts?error=youtube_failed`,
       "youtube",
       false,
