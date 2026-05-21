@@ -805,6 +805,14 @@ model TrendAskQuery {
 
 // ─── Payments (Brand → Creator) ─────────────────────────────────────────────
 
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  SENT
+  CONFIRMED
+  FAILED
+}
+
 model Payment {
   id               String    @id @default(cuid())
   brandId          String
@@ -816,7 +824,7 @@ model Payment {
   method           String    // PAYPAL | WISE | GUSTO | WIRE
   provider         String?   // PAYPAL | WISE | MANUAL — chosen at payout-trigger time
   providerPayoutId String?   // PayPal sender_batch_id or Wise transferId
-  status           String    @default("PENDING") // PENDING | APPROVED | SENT | CONFIRMED | FAILED
+  status           PaymentStatus @default(PENDING)
   referenceId      String?   // external payment ID from PayPal/Wise/etc.
   failureReason    String?   @db.Text
   approvedAt       DateTime?
