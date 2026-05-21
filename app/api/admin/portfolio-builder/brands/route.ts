@@ -1,0 +1,235 @@
+/**
+ * Brand-logo library management for the Portfolio Builder dashboard.
+ *
+ *  GET    /api/admin/portfolio-builder/brands?source=&status=  — list brands
+ *  POST   /api/admin/portfolio-builder/brands                  — create an
+ *         ADMIN brand (created APPROVED)
+ *  PATCH  /api/admin/portfolio-builder/brands                  — update one
+ *         brand: toggle active, approve / reject (moderation), edit fields,
+ *         or merge a USER_SUBMITTED duplicate into a canonical brand
+ *  DELETE /api/admin/portfolio-builder/brands?id=<id>          — delete a brand
+ *
+ * Admin-only. USER_SUBMITTED rows are auto-ingested when a creator uploads a
+ * custom logo for a brand not yet in the library (see lib/portfolio/
+ * brand-ingest.ts) — this route lets the admin review / approve / dedupe them.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import type {
+  PortfolioBrandSource,
+  PortfolioBrandStatus,
+  Prisma,
+} from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { requireAdmin } from "@/lib/admin-auth";
+import { getPublicUrl } from "@/lib/storage";
+import { normalizeSlug } from "@/lib/portfolio/slug";
+
+const SOURCES: PortfolioBrandSource[] = ["ADMIN", "USER_SUBMITTED"];
+const STATUSES: PortfolioBrandStatus[] = ["PENDING", "APPROVED", "REJECTED"];
+
+// ─── GET ─────────────────────────────────────────────────────────────────────
+
+export async function GET(req: NextRequest) {
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const sourceParam = req.nextUrl.searchParams.get("source");
+  const statusParam = req.nextUrl.searchParams.get("status");
+
+  const where: Prisma.PortfolioBrandWhereInput = {};
+  if (sourceParam && SOURCES.includes(sourceParam as PortfolioBrandSource)) {
+    where.source = sourceParam as PortfolioBrandSource;
+  }
+  if (statusParam && STATUSES.includes(statusParam as PortfolioBrandStatus)) {
+    where.status = statusParam as PortfolioBrandStatus;
+  }
+
+  const brands = await prisma.portfolioBrand.findMany({
+    where,
+    orderBy: [{ status: "asc" }, { sortOrder: "asc" }, { name: "asc" }],
+  });
+
+  return NextResponse.json({
+    brands: brands.map((b) => ({
+      id: b.id,
+      name: b.name,
+      slug: b.slug,
+      logoPath: b.logoPath,
+      logoUrl: getPublicUrl(b.logoPath),
+      websiteUrl: b.websiteUrl,
+      active: b.active,
+      sortOrder: b.sortOrder,
+      source: b.source,
+      status: b.status,
+      mergedIntoId: b.mergedIntoId,
+      submittedByPortfolioId: b.submittedByPortfolioId,
+      createdAt: b.createdAt.toISOString(),
+    })),
+  });
+}
+
+// ─── POST — create an ADMIN brand ────────────────────────────────────────────
+
+const createSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  logoPath: z.string().trim().min(1).max(512),
+  websiteUrl: z.string().url().max(512).optional(),
+  active: z.boolean().optional(),
+  sortOrder: z.number().int().optional(),
+});
+
+export async function POST(req: NextRequest) {
+  const { userId, error } = await requireAdmin();
+  if (error) return error;
+
+  const body = await req.json().catch(() => null);
+  const parsed = createSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.errors[0]?.message ?? "Invalid input" },
+      { status: 400 },
+    );
+  }
+  const data = parsed.data;
+  const slug = normalizeSlug(data.name) || `brand-${Date.now()}`;
+
+  const existing = await prisma.portfolioBrand.findFirst({
+    where: { OR: [{ name: data.name }, { slug }] },
+    select: { id: true },
+  });
+  if (existing) {
+    return NextResponse.json(
+      { error: "A brand with that name already exists" },
+      { status: 409 },
+    );
+  }
+
+  const brand = await prisma.portfolioBrand.create({
+    data: {
+      name: data.name,
+      slug,
+      logoPath: data.logoPath,
+      websiteUrl: data.websiteUrl ?? null,
+      active: data.active ?? true,
+      sortOrder: data.sortOrder ?? 0,
+      source: "ADMIN",
+      status: "APPROVED",
+      createdBy: userId,
+    },
+  });
+  return NextResponse.json({ brand });
+}
+
+// ─── PATCH — update / moderate / merge ───────────────────────────────────────
+
+const updateSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().trim().min(1).max(120).optional(),
+    logoPath: z.string().trim().min(1).max(512).optional(),
+    websiteUrl: z.string().url().max(512).nullable().optional(),
+    active: z.boolean().optional(),
+    sortOrder: z.number().int().optional(),
+    status: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional(),
+    /** When set, merge this (duplicate) brand into the target canonical id. */
+    mergeIntoId: z.string().min(1).optional(),
+  })
+  .refine((v) => v.id !== v.mergeIntoId, {
+    message: "Cannot merge a brand into itself",
+    path: ["mergeIntoId"],
+  });
+
+export async function PATCH(req: NextRequest) {
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const body = await req.json().catch(() => null);
+  const parsed = updateSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.errors[0]?.message ?? "Invalid input" },
+      { status: 400 },
+    );
+  }
+  const { id, mergeIntoId, ...rest } = parsed.data;
+
+  const brand = await prisma.portfolioBrand.findUnique({ where: { id } });
+  if (!brand) {
+    return NextResponse.json({ error: "Brand not found" }, { status: 404 });
+  }
+
+  // ── Dedupe path: merge a duplicate into a canonical brand. ──
+  if (mergeIntoId) {
+    const target = await prisma.portfolioBrand.findUnique({
+      where: { id: mergeIntoId },
+      select: { id: true },
+    });
+    if (!target) {
+      return NextResponse.json(
+        { error: "Merge target not found" },
+        { status: 404 },
+      );
+    }
+    const merged = await prisma.portfolioBrand.update({
+      where: { id },
+      data: {
+        mergedIntoId: mergeIntoId,
+        status: "REJECTED",
+        active: false,
+      },
+    });
+    return NextResponse.json({ brand: merged, merged: true });
+  }
+
+  // ── Standard update / moderation path. ──
+  const updated = await prisma.portfolioBrand.update({
+    where: { id },
+    data: {
+      ...(rest.name !== undefined
+        ? {
+            name: rest.name,
+            slug: normalizeSlug(rest.name) || `brand-${Date.now()}`,
+          }
+        : {}),
+      ...(rest.logoPath !== undefined ? { logoPath: rest.logoPath } : {}),
+      ...(rest.websiteUrl !== undefined
+        ? { websiteUrl: rest.websiteUrl }
+        : {}),
+      ...(rest.active !== undefined ? { active: rest.active } : {}),
+      ...(rest.sortOrder !== undefined ? { sortOrder: rest.sortOrder } : {}),
+      ...(rest.status !== undefined
+        ? {
+            status: rest.status,
+            // Approving makes it pickable; rejecting hides it from the form.
+            ...(rest.status === "APPROVED" ? { active: true } : {}),
+            ...(rest.status === "REJECTED" ? { active: false } : {}),
+          }
+        : {}),
+    },
+  });
+  return NextResponse.json({ brand: updated });
+}
+
+// ─── DELETE ──────────────────────────────────────────────────────────────────
+
+export async function DELETE(req: NextRequest) {
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const id = req.nextUrl.searchParams.get("id");
+  if (!id) {
+    return NextResponse.json({ error: "Missing id" }, { status: 400 });
+  }
+
+  const exists = await prisma.portfolioBrand.findUnique({
+    where: { id },
+    select: { id: true },
+  });
+  if (!exists) {
+    return NextResponse.json({ error: "Brand not found" }, { status: 404 });
+  }
+
+  await prisma.portfolioBrand.delete({ where: { id } });
+  return NextResponse.json({ deleted: true });
+}

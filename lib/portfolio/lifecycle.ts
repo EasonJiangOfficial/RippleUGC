@@ -8,8 +8,9 @@
  */
 import type { Portfolio, PortfolioStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getPortfolioSettings } from "@/lib/portfolio/settings";
 
-/** Free preview length: 3 days. */
+/** Default free preview length: 3 days (admin-overridable via settings). */
 export const TRIAL_DURATION_MS = 3 * 24 * 60 * 60 * 1000;
 /** Data-retention window after take-down before a hard delete: 30 days. */
 export const PURGE_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -18,9 +19,19 @@ export const REMINDER_LEAD_MS = 24 * 60 * 60 * 1000;
 
 // ─── Pure decision helpers ───────────────────────────────────────────────────
 
-/** The trial-end timestamp for a portfolio that goes live at `startedAt`. */
-export function computeTrialEndsAt(startedAt: Date): Date {
-  return new Date(startedAt.getTime() + TRIAL_DURATION_MS);
+/**
+ * The trial-end timestamp for a portfolio that goes live at `startedAt`.
+ * Pass `trialDays` to override the default 3-day window (admin-configurable).
+ */
+export function computeTrialEndsAt(
+  startedAt: Date,
+  trialDays?: number,
+): Date {
+  const durationMs =
+    trialDays && Number.isFinite(trialDays) && trialDays > 0
+      ? trialDays * 24 * 60 * 60 * 1000
+      : TRIAL_DURATION_MS;
+  return new Date(startedAt.getTime() + durationMs);
 }
 
 /** The purge deadline once a portfolio is taken down at `takenDownAt`. */
@@ -119,6 +130,13 @@ export async function markLiveTrial(portfolioId: string): Promise<void> {
   );
   const now = new Date();
 
+  // Trial length is admin-configurable; fall back to the default on read fail.
+  let trialDays: number | undefined;
+  if (!alreadyHasTrial) {
+    const settings = await getPortfolioSettings().catch(() => null);
+    trialDays = settings?.trialPreviewDays;
+  }
+
   await prisma.portfolio.update({
     where: { id: portfolioId },
     data: {
@@ -128,7 +146,7 @@ export async function markLiveTrial(portfolioId: string): Promise<void> {
         ? {}
         : {
             trialStartedAt: now,
-            trialEndsAt: computeTrialEndsAt(now),
+            trialEndsAt: computeTrialEndsAt(now, trialDays),
           }),
     },
   });

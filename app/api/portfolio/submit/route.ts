@@ -24,6 +24,8 @@ import {
   limitSubmitByEmail,
 } from "@/lib/portfolio/rate-limit";
 import { subdomainFor } from "@/lib/portfolio/vercel";
+import { ingestSubmittedBrands } from "@/lib/portfolio/brand-ingest";
+import { getPortfolioSettings } from "@/lib/portfolio/settings";
 
 /** Aggregate cap on declared upload bytes for a single submission (250 MB). */
 const MAX_TOTAL_UPLOAD_BYTES = 250 * 1024 * 1024;
@@ -36,6 +38,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: "Too many submissions from this network. Try again later." },
       { status: 429 },
+    );
+  }
+
+  // Admin master switch — when generation is disabled, refuse new portfolios.
+  const settings = await getPortfolioSettings();
+  if (!settings.generationEnabled) {
+    return NextResponse.json(
+      {
+        error:
+          "Portfolio generation is temporarily paused. Please check back soon.",
+      },
+      { status: 503 },
     );
   }
 
@@ -94,6 +108,8 @@ export async function POST(req: NextRequest) {
               status: "PENDING",
               formData: form,
               subdomain: subdomainFor(slug),
+              // Apply the admin-configured self-serve regeneration cap.
+              regenLimit: settings.defaultRegenLimit,
               assets: {
                 create: assetRefs.map(({ kind, ref }, idx) => ({
                   kind,
@@ -127,6 +143,16 @@ export async function POST(req: NextRequest) {
     if (!portfolio) {
       throw new Error("Could not allocate a unique slug after retries");
     }
+
+    // Auto-ingest creator-submitted brands into the library (best-effort —
+    // a failure here must never block submission). Custom-logo brands not in
+    // the admin library become USER_SUBMITTED rows for admin review.
+    await ingestSubmittedBrands({
+      brands: form.brands,
+      portfolioId: portfolio.id,
+    }).catch((err) =>
+      console.error("[portfolio/submit] brand ingest failed:", err),
+    );
 
     // Magic link (best-effort email).
     const link = await createMagicLink({

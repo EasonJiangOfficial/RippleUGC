@@ -70,6 +70,7 @@ import {
   trialMsRemaining,
 } from "@/lib/portfolio/lifecycle";
 import { reserveDailyGenerationSlot } from "@/lib/portfolio/rate-limit";
+import { getPortfolioSettings } from "@/lib/portfolio/settings";
 import {
   sendPortfolioLiveEmail,
   sendGenerationFailedEmail,
@@ -304,8 +305,13 @@ async function generatePortfolio(
     throw new Error(`Job ${jobId} already succeeded — stale job, skipping`);
   }
 
-  // 2. Daily generation cap (operational protection).
-  const slotOk = await reserveDailyGenerationSlot();
+  // 2. Daily generation cap (operational protection). The cap is
+  // admin-configurable via PortfolioSettings; fall back to the env var if the
+  // settings row can't be read.
+  const settings = await getPortfolioSettings().catch(() => null);
+  const slotOk = await reserveDailyGenerationSlot(
+    settings?.maxGenerationsPerDay,
+  );
   if (!slotOk) {
     throw new Error("Daily generation cap reached — job will retry later");
   }
@@ -382,6 +388,12 @@ async function generatePortfolio(
     );
 
     // 4. Run the Claude Code CLI headless against the skill.
+    // The metered ANTHROPIC_API_KEY fallback is gated on either the admin
+    // `PortfolioSettings.apiFallbackEnabled` toggle OR the legacy
+    // PORTFOLIO_API_FALLBACK=1 env var.
+    const apiFallbackOn =
+      settings?.apiFallbackEnabled === true ||
+      process.env.PORTFOLIO_API_FALLBACK === "1";
     const prompt =
       "Run /ugc-portfolio-maker against ./brief.json and ./assets, " +
       "output the finished static site source into ./out";
@@ -395,10 +407,8 @@ async function generatePortfolio(
         env: {
           ...process.env,
           // Force subscription auth — strip any inherited API key unless the
-          // explicit metered-API fallback flag is set.
-          ...(process.env.PORTFOLIO_API_FALLBACK === "1"
-            ? {}
-            : { ANTHROPIC_API_KEY: "" }),
+          // metered-API fallback is explicitly enabled.
+          ...(apiFallbackOn ? {} : { ANTHROPIC_API_KEY: "" }),
         },
         maxBuffer: 32 * 1024 * 1024,
       },

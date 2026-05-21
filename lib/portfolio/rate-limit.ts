@@ -72,14 +72,21 @@ export function limitTokenVerify(ip: string): Promise<RateLimitResult> {
  * the worker can refuse to start a run when the cap is hit (operational
  * protection against runaway Claude-CLI usage).
  *
+ * The cap is admin-configurable via `PortfolioSettings.maxGenerationsPerDay`;
+ * callers should pass that value. When omitted, falls back to the
+ * `PORTFOLIO_MAX_GENERATIONS_PER_DAY` env var, then a default of 25.
+ *
  * Returns `true` when a generation is allowed and reserves a slot.
  */
-export async function reserveDailyGenerationSlot(): Promise<boolean> {
-  const cap = Number(process.env.PORTFOLIO_MAX_GENERATIONS_PER_DAY ?? 25);
-  if (!Number.isFinite(cap) || cap <= 0) return true; // unset/invalid → no cap
+export async function reserveDailyGenerationSlot(
+  cap?: number,
+): Promise<boolean> {
+  const resolved =
+    cap ?? Number(process.env.PORTFOLIO_MAX_GENERATIONS_PER_DAY ?? 25);
+  if (!Number.isFinite(resolved) || resolved <= 0) return true; // no cap
   const day = new Date().toISOString().slice(0, 10); // YYYY-MM-DD (UTC)
   const result = await checkRateLimit(`pf:genday:${day}`, {
-    maxRequests: cap,
+    maxRequests: resolved,
     windowSec: 86_400,
   });
   return result.allowed;
