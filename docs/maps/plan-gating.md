@@ -21,11 +21,25 @@
 | Unlimited campaigns | API: `canCreateCampaign()` | Free = 1, Pro = 5 |
 | Daily uploads | API: `canUploadVideo()` | Free = 3/day, Pro = 30/day |
 
-## Trial (7 days)
+## Trial (7 days) — forced pricing decision, NO auto-downgrade
 - New users are created with `plan: "PRO"` + `trialEndsAt: now + 7 days`
 - Full Pro access during trial — no credit card required
-- After trial expires: `syncPlanFromStripe()` downgrades to FREE if no Stripe subscription
-- Auto warmup disabled on all accounts on downgrade
+- **Trial end does NOT auto-downgrade the plan and does NOT charge.** The
+  user keeps `plan: "PRO"` in the DB after the trial lapses.
+- `User.trialDecisionMade` (boolean, default false) tracks whether the user
+  has resolved an expired trial.
+- When an expired-trial user (`needsTrialDecision()` in `lib/trial-gate.ts`
+  is true) accesses the app, the `TrialGate` layout guard in `AppLayout`
+  force-redirects them to **`/pricing/decide`** — they cannot use the rest
+  of the app until they choose:
+  - **Downgrade to Free** → `POST /api/pricing/decision/free` → `plan=FREE`,
+    `trialDecisionMade=true`, auto warmup disabled on all accounts.
+  - **Continue with Pro** → `POST /api/pricing/decision/pro` → Stripe
+    checkout → the `checkout.session.completed` webhook sets `plan=PRO` +
+    `trialDecisionMade=true`.
+- The worker's `trial-end-alerts` cron (09:30 daily) only sends notification
+  emails — it never mutates a plan. `syncPlanFromStripe()` likewise no longer
+  downgrades expired trials.
 
 ## Free Features (after trial or no trial)
 - Post scheduling

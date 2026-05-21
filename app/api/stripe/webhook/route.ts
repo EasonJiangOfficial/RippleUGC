@@ -117,6 +117,9 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
       stripeSubscriptionId: subscription.id,
       stripePriceId: priceId,
       planExpiresAt,
+      // Subscribing IS the trial decision — clear the pricing-decision gate
+      // so a user who reaches Pro via Stripe checkout is never re-prompted.
+      trialDecisionMade: true,
     },
   });
 }

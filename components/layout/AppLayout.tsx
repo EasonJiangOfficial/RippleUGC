@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { Sidebar, SidebarContent } from "./Sidebar";
+import { TrialGate } from "./TrialGate";
 import { useSession } from "next-auth/react";
 import { useRouter, usePathname } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
@@ -25,8 +26,16 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const isPreviewPage = pathname.startsWith("/preview");
   const isLegalPage = pathname === "/privacy" || pathname === "/terms";
   const isInvitePage = pathname.startsWith("/invites");
-  const isPricingPage = pathname === "/pricing";
-  const isPublicPage = pathname === "/" || pathname === "/admin" || isAuthPage || isPreviewPage || isLegalPage || isInvitePage || isPricingPage;
+  // /pricing and /pricing/decide both render without the app shell. The
+  // decision page is a full-screen trial gate — keeping the sidebar off it
+  // means an expired-trial user cannot navigate away without deciding.
+  const isPricingPage = pathname === "/pricing" || pathname.startsWith("/pricing/");
+  // Portfolio Maker is a hybrid route: anonymous visitors use it as a public,
+  // no-login tool, but a logged-in creator should see it inside the normal
+  // app shell (sidebar + nav). So it never forces a login redirect, yet it
+  // is NOT treated as shell-less when the user is authenticated.
+  const isPortfolioMaker = pathname.startsWith("/portfolio-maker");
+  const isPublicPage = pathname === "/" || pathname === "/admin" || isAuthPage || isPreviewPage || isLegalPage || isInvitePage || isPricingPage || isPortfolioMaker;
   const isOnboarding = pathname === "/onboarding" || pathname === "/onboarding/brand";
 
   useEffect(() => {
@@ -62,8 +71,16 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     );
   }
 
+  // Portfolio Maker is shell-less only for anonymous visitors. An
+  // authenticated creator on /portfolio-maker falls through to the full app
+  // shell below so the sidebar/nav render around it.
+  const isShellLessPage =
+    (isPublicPage && !(isPortfolioMaker && status === "authenticated")) ||
+    isOnboarding ||
+    status === "unauthenticated";
+
   // If on public/auth/onboarding page or unauthenticated, don't show sidebar
-  if (isPublicPage || isOnboarding || status === "unauthenticated") {
+  if (isShellLessPage) {
     return (
       <ToastProvider>
         <ToastWrapper />
@@ -150,7 +167,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
           </div>
           <main className="flex-1 overflow-y-auto relative z-10">
             <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20 py-6 lg:py-8 2xl:py-10">
-              {children}
+              <TrialGate>{children}</TrialGate>
             </div>
           </main>
         </div>

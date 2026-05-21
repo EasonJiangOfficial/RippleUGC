@@ -833,86 +833,40 @@ cron.schedule("0 9 * * *", () => {
   });
 });
 
-// ─── Trial expiry email alerts — runs daily at 09:30 ────────────────────────
-
-// ─── Trial-expiry downgrade cron (scenarios P1-4) ───────────────────────────
-// Every signup gets plan: "PRO" + a 7-day trialEndsAt. Nothing downgrades an
-// EXPIRED trial except syncPlanFromStripe, which only runs lazily on certain
-// requests — so background jobs, queued matches, and drive-watch auto-posting
-// keep operating as Pro for an expired trial, and the trial-expiry email cron
-// (which filters plan: "FREE") never even reaches these users. This daily
-// cron downgrades PRO users whose trial lapsed and who have no real Stripe
-// subscription, mirroring syncPlanFromStripe's effects. Runs at 09:00, BEFORE
-// the 09:30 email cron so the email cron sees correct FREE state.
-cron.schedule("0 9 * * *", () => {
-  // 5 min TTL — a couple of bulk `updateMany` statements; finishes fast.
-  void withCronLock("trial-downgrade", 5 * 60 * 1000, async () => {
-    console.log("[cron] Downgrading expired trials...");
-    try {
-      const now = new Date();
-      const expired = await prisma.user.findMany({
-        where: {
-          plan: "PRO",
-          // No real subscription. "admin-override" is a sentinel set by the
-          // admin panel for manually-granted PRO/ADMIN — never downgrade it.
-          OR: [
-            { stripeSubscriptionId: null },
-            { stripeSubscriptionId: "admin-override" },
-          ],
-          trialEndsAt: { lt: now },
-        },
-        select: { id: true },
-      });
-
-      if (expired.length === 0) {
-        console.log("[cron] No expired trials to downgrade");
-      } else {
-        // Exclude admin-override rows from the actual downgrade — the OR above
-        // also catches them via stripeSubscriptionId, but admin-override PRO is
-        // intentional and must survive. Re-filter precisely.
-        const toDowngrade = await prisma.user.findMany({
-          where: {
-            id: { in: expired.map((u) => u.id) },
-            plan: "PRO",
-            stripeSubscriptionId: null,
-            trialEndsAt: { lt: now },
-          },
-          select: { id: true },
-        });
-        const ids = toDowngrade.map((u) => u.id);
-        if (ids.length > 0) {
-          await prisma.user.updateMany({
-            where: { id: { in: ids } },
-            data: { plan: "FREE" },
-          });
-          await prisma.connectedAccount.updateMany({
-            where: { userId: { in: ids } },
-            data: { autoWarmup: false },
-          });
-        }
-        console.log(`[cron] Downgraded ${ids.length} expired trial(s) to FREE`);
-      }
-    } catch (err) {
-      console.error("[cron] Trial downgrade error:", err);
-    }
-  });
-});
-
+// ─── Trial-end notification cron — runs daily at 09:30 ──────────────────────
+//
+// IMPORTANT: trial end does NOT auto-downgrade the plan and does NOT charge.
+// When a 7-day trial lapses the user keeps plan: "PRO" in the DB; the app
+// instead force-redirects them to the pricing decision page (/pricing/decide)
+// where they explicitly choose Free or Pro. That decision flips
+// `trialDecisionMade` (see app/api/pricing/decision/*). This cron's ONLY job
+// is to send notification emails — it never mutates a plan.
+//
+// It covers two cases in one pass:
+//   1. Trial ending soon (within 24h)     → "trial expires in N days" email
+//   2. Trial just ended (within last 24h) → one-time "trial ended" email,
+//      prompting the user to make their pricing decision.
+// The narrow 24h windows keep each user from being emailed more than once.
 cron.schedule("30 9 * * *", () => {
-  // 10 min TTL — one email per expiring-trial user; bounded by email throughput.
-  void withCronLock("trial-expiry-alerts", 10 * 60 * 1000, async () => {
-    console.log("[cron] Checking for expiring trials...");
+  // 10 min TTL — one email per affected user; bounded by email throughput.
+  void withCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
+    console.log("[cron] Checking for trials ending / just ended...");
     try {
       const now = new Date();
 
-      // Find FREE-plan users whose trial ends within 1 day or has already expired
-      // but only if trialEndsAt is within the last 24h (don't spam long-expired users)
+      // Trials whose end date sits within ±24h of now. "Soon" (future end)
+      // and "just ended" (past end) are split by comparing trialEndsAt to now.
       const oneDayFromNow = new Date(now.getTime() + 1 * 24 * 60 * 60 * 1000);
       const oneDayAgo = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000);
 
       const users = await prisma.user.findMany({
         where: {
-          plan: "FREE",
+          // Trial users are plan: "PRO" with no real Stripe subscription.
+          // Once they make a decision (trialDecisionMade) or actually
+          // subscribe, they no longer need a trial-end nudge.
+          plan: "PRO",
+          stripeSubscriptionId: null,
+          trialDecisionMade: false,
           trialEndsAt: {
             gte: oneDayAgo,
             lte: oneDayFromNow,
@@ -922,25 +876,27 @@ cron.schedule("30 9 * * *", () => {
       });
 
       if (users.length === 0) {
-        console.log("[cron] No expiring trials found");
+        console.log("[cron] No trials ending or recently ended");
         return;
       }
 
       for (const user of users) {
         if (!user.email || !user.trialEndsAt) continue;
 
+        // daysLeft <= 0 → sendTrialExpiryEmail renders the "trial has ended"
+        // variant; > 0 → the "expires in N days" variant.
         const daysLeft = Math.max(
           0,
           Math.ceil((user.trialEndsAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
         );
 
         await sendTrialExpiryEmail(user.email, daysLeft).catch((e) =>
-          console.error(`[cron] Failed to send trial expiry email to ${user.email}:`, e)
+          console.error(`[cron] Failed to send trial-end email to ${user.email}:`, e)
         );
-        console.log(`[cron] Sent trial expiry email to ${user.email} (${daysLeft} day(s) left)`);
+        console.log(`[cron] Sent trial-end email to ${user.email} (${daysLeft} day(s) left)`);
       }
     } catch (err) {
-      console.error("[cron] Trial expiry alert error:", err);
+      console.error("[cron] Trial-end alert error:", err);
     }
   });
 });

@@ -13,6 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { stripe } from "@/lib/stripe";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { needsTrialDecision } from "@/lib/trial-gate";
 
 export type LimitCheckResult =
   | { allowed: true }
@@ -201,19 +202,15 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
   // don't re-sync from Stripe — respect the manual override
   if (user.plan === "FREE" && !user.stripeSubscriptionId) return;
 
-  // Trial users on PRO without Stripe subscription — check if trial expired
+  // Trial users on PRO without a real Stripe subscription.
+  //
+  // An expired trial is NOT auto-downgraded here. Trial end forces an
+  // explicit pricing decision instead: the app routes the user to
+  // /pricing/decide where they choose Free or Pro, and that choice flips
+  // `trialDecisionMade` (see app/api/pricing/decision/*). Auto-mutating the
+  // plan here would silently strip Pro before the user ever decides — the
+  // exact behaviour this feature removes. Leave the plan untouched.
   if (user.plan === "PRO" && !user.stripeSubscriptionId) {
-    const trialExpired = user.trialEndsAt && user.trialEndsAt.getTime() <= Date.now();
-    if (trialExpired) {
-      await prisma.user.update({
-        where: { id: userId },
-        data: { plan: "FREE" },
-      });
-      await prisma.connectedAccount.updateMany({
-        where: { userId },
-        data: { autoWarmup: false },
-      });
-    }
     return;
   }
 
@@ -384,6 +381,7 @@ export async function getPlanStatus(userId: string) {
       trialEndsAt: true,
       trialPostsUsed: true,
       trialCampaignsUsed: true,
+      trialDecisionMade: true,
       dailyUploadCount: true,
       dailyUploadDate: true,
       stripeSubscriptionId: true,
@@ -415,12 +413,26 @@ export async function getPlanStatus(userId: string) {
   // Trial user = PRO plan but no Stripe subscription (hasn't paid yet)
   const trialUser = isPro && !user.stripeSubscriptionId && isTrialing;
 
+  // Trial-end forced pricing decision: when the trial has expired and the
+  // user has not yet chosen Free or Pro, the app gates them to /pricing/decide.
+  const needsDecision = needsTrialDecision(
+    {
+      plan: user.plan,
+      stripeSubscriptionId: user.stripeSubscriptionId,
+      trialEndsAt: user.trialEndsAt,
+      trialDecisionMade: user.trialDecisionMade,
+    },
+    new Date(now),
+  );
+
   return {
     plan: user.plan,
     planExpiresAt: user.planExpiresAt,
     isPro,
     isAdmin,
     trialUser,
+    trialDecisionMade: user.trialDecisionMade,
+    needsDecision,
     trial: {
       isTrialing,
       trialExpired: !isPro && trialExpired,

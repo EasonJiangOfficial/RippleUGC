@@ -42,6 +42,11 @@ model User {
   trialEndsAt          DateTime? // 7-day free trial end date, set on registration
   trialPostsUsed       Int       @default(0)
   trialCampaignsUsed   Int       @default(0)
+  // Set true once the user resolves an expired trial via the pricing
+  // decision page (chose Free, or subscribed to Pro). Until then, an
+  // expired-trial user is force-redirected to /pricing/decide and cannot
+  // use the rest of the app. The trial never auto-downgrades a plan.
+  trialDecisionMade    Boolean   @default(false)
   emailVerified        Boolean   @default(false)
   onboardingCompleted  Boolean   @default(false)
   verificationCode     String?
