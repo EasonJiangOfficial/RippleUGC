@@ -99,6 +99,32 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, skipped: "missing fields" });
   }
 
+  try {
+    return await handleAccountEvent(eventType, userId, platform, sa as NonNullable<PfmWebhookBody["data"]>);
+  } catch (err) {
+    // The secret already verified, so the event is authentic and acknowledged.
+    // Returning 500 here makes PFM retry the SAME event indefinitely
+    // (audit P2-6). A transient DB error rarely clears on a tight retry loop
+    // and the next reconcile cron heals any missed binding anyway. Log and
+    // ack 200 so PFM stops redelivering.
+    console.error(
+      `[pfm-webhook] Handler error for ${eventType} (account ${sa.id}) — acknowledged 200 to stop retries:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return NextResponse.json({ ok: true, handlerError: true });
+  }
+}
+
+async function handleAccountEvent(
+  eventType: string,
+  userId: string,
+  platform: Platform,
+  sa: NonNullable<PfmWebhookBody["data"]>,
+): Promise<NextResponse> {
+  if (!sa.id) {
+    return NextResponse.json({ ok: true, skipped: "missing fields" });
+  }
+
   // A disconnected event shouldn't (re)create or revive a row — but it MUST
   // mark an existing local row disconnected (cross-feature P1-4). Without
   // this, after a user revokes a social account on PFM's side RippleUGC

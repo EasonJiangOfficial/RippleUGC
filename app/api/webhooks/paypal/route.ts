@@ -153,8 +153,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  // Fire and forget — but await so Next.js doesn't close the connection early.
-  await handlePayPalWebhookEvent(event);
+  // Process the verified event. A handler failure here must NOT return non-2xx:
+  // PayPal aggressively retries non-200 responses (audit P2-6), and the event
+  // is already authenticated + attributed, so a retry would re-run the same
+  // handler. Log the failure and ack 200 so PayPal stops redelivering.
+  try {
+    await handlePayPalWebhookEvent(event);
+  } catch (err) {
+    console.error(
+      `[paypal-webhook] Handler error for event ${event.id ?? "unknown"} (${event.event_type ?? "unknown"}) — acknowledged 200 to stop retries:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return NextResponse.json({ ok: true, handlerError: true });
+  }
 
   return NextResponse.json({ ok: true });
 }

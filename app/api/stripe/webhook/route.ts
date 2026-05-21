@@ -234,8 +234,17 @@ export async function POST(req: NextRequest) {
       }
     }
   } catch (err) {
-    console.error(`[stripe/webhook] Error handling ${event.type}:`, err);
-    return NextResponse.json({ error: "Handler error" }, { status: 500 });
+    // The signature already verified, so the event is authentic and
+    // acknowledged. Returning 500 here makes Stripe retry the SAME event
+    // indefinitely (audit P2-6 / scenarios P2-8) — and since the handlers
+    // above are idempotent, a retry rarely helps and instead compounds risk
+    // for any non-idempotent branch. Log the failure and return 200 so the
+    // event is not redelivered; surface the failure through monitoring.
+    console.error(
+      `[stripe/webhook] Handler error for ${event.type} (event ${event.id}) — acknowledged 200 to stop retries:`,
+      err,
+    );
+    return NextResponse.json({ received: true, handlerError: true });
   }
 
   return NextResponse.json({ received: true });
