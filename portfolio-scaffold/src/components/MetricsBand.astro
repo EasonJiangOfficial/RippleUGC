@@ -1,39 +1,54 @@
 ---
 /**
- * MetricsBand — a horizontal band of animated stat counters.
+ * MetricsBand — the headline-stats section.
  *
- * Each metric counts up from zero when it scrolls into view (see
- * StatCounter.tsx). Renders nothing when there are no metrics.
+ * Each metric is an animated counter (see StatCounter.tsx) that counts up on
+ * scroll-in. The metrics sit in a divided grid — hairline rules instead of
+ * boxed cards — so the numbers themselves carry the weight, an editorial
+ * treatment that scales cleanly across vibes. A large index digit and the
+ * metric label frame each figure.
  *
  * SKILL CONTRACT (fixed props):
  *   metrics — brief.form.metrics  ({ label, value }[])
- *   eyebrow — optional small heading above the band
+ *   eyebrow — section kicker
+ *   heading — section heading
+ *   lead    — optional supporting line
  */
+import SectionHeader from "./SectionHeader.astro";
 import StatCounter from "./StatCounter.tsx";
 import type { Metric } from "../lib/types";
 
 interface Props {
   metrics: Metric[];
   eyebrow?: string;
+  heading?: string;
+  lead?: string;
 }
 
-const { metrics, eyebrow = "By the numbers" } = Astro.props;
+const {
+  metrics,
+  eyebrow = "By the numbers",
+  heading = "Real reach, real results",
+  lead,
+} = Astro.props;
 ---
 
 {
   metrics.length > 0 && (
     <section class="section bg-surface" aria-label="Performance metrics">
       <div class="container-page">
-        <p class="mb-8 text-sm font-semibold uppercase tracking-widest text-primary">
-          {eyebrow}
-        </p>
-        <div class="grid grid-cols-2 gap-8 sm:grid-cols-4 sm:gap-6">
-          {metrics.map((metric) => (
-            <StatCounter
-              client:visible
-              label={metric.label}
-              value={metric.value}
-            />
+        <SectionHeader eyebrow={eyebrow} title={heading} lead={lead} />
+
+        <div class="mt-12 grid grid-cols-1 gap-px overflow-hidden rounded-card border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
+          {metrics.map((metric, i) => (
+            <div class="bg-bg p-7 sm:p-8">
+              <StatCounter
+                client:visible
+                label={metric.label}
+                value={metric.value}
+                index={i + 1}
+              />
+            </div>
           ))}
         </div>
       </div>

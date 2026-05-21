@@ -1,0 +1,110 @@
+---
+/**
+ * SiteNav — a sticky top navigation bar with in-page anchor links.
+ *
+ * A persistent nav is one of the structural cues that makes a one-page
+ * portfolio feel like a real site: it gives the brand reader an overview of
+ * the content and a fast jump to the contact CTA. It is fully token-driven
+ * (frosted surface, primary CTA) so it adapts to every vibe.
+ *
+ * The bar is transparent at the top of the page and gains a frosted
+ * background + hairline border once the visitor scrolls — a small,
+ * inexpensive scroll interaction that adds polish. The script is inert and
+ * self-contained; it degrades gracefully if JS is disabled (the bar simply
+ * stays transparent).
+ *
+ * It is `sticky`, not `fixed`, so it stacks correctly directly beneath the
+ * (also-sticky) TrialCountdownBanner without overlapping it.
+ *
+ * SKILL CONTRACT (fixed props):
+ *   brandName — brief.form.displayName (shown as the wordmark)
+ *   links     — { label, href }[] — only pass anchors for sections that exist
+ *   ctaLabel / ctaHref — primary CTA, defaults to the contact section
+ */
+interface NavLink {
+  label: string;
+  href: string;
+}
+
+interface Props {
+  brandName: string;
+  links?: NavLink[];
+  ctaLabel?: string;
+  ctaHref?: string;
+}
+
+const {
+  brandName,
+  links = [],
+  ctaLabel = "Work with me",
+  ctaHref = "#contact",
+} = Astro.props;
+
+/** Short wordmark — initials when the name has multiple words. */
+const initials = brandName
+  .split(/\s+/)
+  .filter(Boolean)
+  .slice(0, 2)
+  .map((w) => w[0]?.toUpperCase() ?? "")
+  .join("");
+---
+
+<header
+  id="site-nav"
+  class="sticky top-0 z-40 transition-[background-color,border-color,backdrop-filter] duration-300 data-[scrolled]:border-b data-[scrolled]:border-border data-[scrolled]:bg-bg/80 data-[scrolled]:backdrop-blur-md"
+>
+  <nav
+    class="container-page flex h-16 items-center justify-between gap-6"
+    aria-label="Primary"
+  >
+    <a
+      href="#hero"
+      class="flex items-center gap-2 font-display text-base font-bold tracking-tight text-text"
+    >
+      <span
+        class="grid h-8 w-8 place-items-center rounded-button bg-primary text-xs font-bold text-primary-fg"
+        aria-hidden="true"
+      >
+        {initials || brandName[0]?.toUpperCase()}
+      </span>
+      <span class="hidden sm:inline">{brandName}</span>
+    </a>
+
+    {
+      links.length > 0 && (
+        <ul class="hidden items-center gap-7 md:flex">
+          {links.map((link) => (
+            <li>
+              <a
+                href={link.href}
+                class="text-sm font-medium text-muted underline-offset-4 transition-colors hover:text-text"
+              >
+                {link.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )
+    }
+
+    <a
+      href={ctaHref}
+      class="rounded-button bg-primary px-4 py-2 text-sm font-semibold text-primary-fg transition-transform duration-200 hover:-translate-y-0.5"
+    >
+      {ctaLabel}
+    </a>
+  </nav>
+</header>
+
+<script is:inline>
+  (() => {
+    const nav = document.getElementById("site-nav");
+    if (!nav) return;
+    const sync = () => {
+      if (window.scrollY > 12) nav.setAttribute("data-scrolled", "");
+      else nav.removeAttribute("data-scrolled");
+    };
+    sync();
+    window.addEventListener("scroll", sync, { passive: true });
+  })();
+</script>

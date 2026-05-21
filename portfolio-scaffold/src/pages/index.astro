@@ -12,14 +12,22 @@
  *
  * Every section component already self-hides when its data is empty, so the
  * skill can leave them in or take them out freely.
+ *
+ * Page structure (lifted as a STRUCTURAL template from strong UGC creator
+ * portfolios — never their palette or fonts):
+ *   SiteNav (sticky) → Hero → Niches → Metrics → Featured work →
+ *   Viral moments → Brand breakdown → Trusted by → Testimonials →
+ *   About → Contact → Footer
  */
 import Base from "../layouts/Base.astro";
+import SiteNav from "../components/SiteNav.astro";
 import TrialCountdownBanner from "../components/TrialCountdownBanner.astro";
 import Hero from "../components/Hero.astro";
 import NicheTags from "../components/NicheTags.astro";
 import MetricsBand from "../components/MetricsBand.astro";
 import VideoGrid from "../components/VideoGrid.astro";
 import ViralShowcase from "../components/ViralShowcase.astro";
+import BrandBreakdown from "../components/BrandBreakdown.astro";
 import BrandsMarquee from "../components/BrandsMarquee.astro";
 import Testimonials from "../components/Testimonials.astro";
 import About from "../components/About.astro";
@@ -28,6 +36,7 @@ import Footer from "../components/Footer.astro";
 
 import { loadBrief } from "../lib/brief";
 import { assetsByKind, firstAsset, publicAssetPath } from "../lib/assets";
+import { deriveBrandBreakdown } from "../lib/brands";
 
 const brief = loadBrief();
 const { form, trial, assets } = brief;
@@ -54,11 +63,32 @@ const brandItems = form.brands.map((b) => {
   };
 });
 
+// ── Brand breakdown — derived from featured videos grouped by brand ─────────
+const logoPathByName = new Map(
+  brandItems.filter((b) => b.logo).map((b) => [b.name, b.logo as string]),
+);
+const brandBreakdown = deriveBrandBreakdown(
+  form.featuredVideos,
+  form.brands,
+  logoPathByName,
+);
+
 const contactEmail = form.contactEmail ?? form.email;
 const description =
   form.tagline ??
   form.bio?.slice(0, 155) ??
   `${form.displayName} — UGC creator portfolio.`;
+
+// ── Nav links — only anchor sections that will actually render ──────────────
+const navLinks = [
+  form.featuredVideos.length > 0 && { label: "Work", href: "#work" },
+  brandBreakdown.length > 0 && {
+    label: "Brands",
+    href: "#brand-breakdown",
+  },
+  form.bio && { label: "About", href: "#about" },
+  { label: "Contact", href: "#contact" },
+].filter((l): l is { label: string; href: string } => Boolean(l));
 ---
 
 <Base
@@ -71,6 +101,8 @@ const description =
     trialEndsAt={trial.trialEndsAt}
     isPaid={trial.isPaid}
   />
+
+  <SiteNav brandName={form.displayName} links={navLinks} />
 
   <Hero
     displayName={form.displayName}
@@ -87,6 +119,8 @@ const description =
   <VideoGrid videos={form.featuredVideos} />
 
   <ViralShowcase items={viralItems} />
+
+  <BrandBreakdown items={brandBreakdown} />
 
   <BrandsMarquee brands={brandItems} />
 

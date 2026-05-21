@@ -2,15 +2,19 @@
 /**
  * ContactCTA — the closing call-to-action.
  *
- * Surfaces the creator's contact email, an optional booking-calendar link,
- * and their social handles so a brand can reach out immediately.
+ * A full-bleed primary-colored panel that closes the page with an oversized
+ * headline, the contact email, an optional booking link and the social
+ * handles. The headline scale is token-driven so it reads as a confident
+ * editorial sign-off across every vibe.
  *
  * SKILL CONTRACT (fixed props):
  *   displayName  — brief.form.displayName
  *   email        — brief.form.contactEmail ?? brief.form.email
  *   calendarUrl  — brief.form.calendarUrl
  *   handles      — brief.form.handles ({ platform, handle, url }[])
+ *   eyebrow      — section kicker
  *   headline     — CTA headline (skill may rewrite into on-brand copy)
+ *   subcopy      — supporting line under the headline
  */
 import Reveal from "./Reveal.tsx";
 import type { SocialHandle } from "../lib/types";
@@ -20,7 +24,9 @@ interface Props {
   email: string;
   calendarUrl?: string;
   handles?: SocialHandle[];
+  eyebrow?: string;
   headline?: string;
+  subcopy?: string;
 }
 
 const {
@@ -28,7 +34,9 @@ const {
   email,
   calendarUrl,
   handles = [],
+  eyebrow = "Contact",
   headline = "Let's create something that converts",
+  subcopy = "Available for UGC, paid partnerships and brand campaigns.",
 } = Astro.props;
 
 /** Lowercase, human label for a platform. */
@@ -40,21 +48,42 @@ const platformLabel: Record<SocialHandle["platform"], string> = {
 };
 ---
 
-<section id="contact" class="section bg-primary text-primary-fg">
-  <div class="container-page">
-    <Reveal client:visible direction="up">
+<section
+  id="contact"
+  class="section relative overflow-hidden bg-primary text-primary-fg"
+>
+  {/* Quiet depth — concentric tinted glows on the primary panel. */}
+  <div
+    class="pointer-events-none absolute -left-32 -top-32 h-96 w-96 rounded-full bg-primary-fg/10 blur-3xl"
+    aria-hidden="true"
+  >
+  </div>
+  <div
+    class="pointer-events-none absolute -bottom-40 -right-24 h-[28rem] w-[28rem] rounded-full bg-accent/20 blur-3xl"
+    aria-hidden="true"
+  >
+  </div>
+
+  <div class="container-page relative">
+    <Reveal client:visible direction="up" blur={6}>
       <div class="flex flex-col items-center text-center">
-        <h2 class="max-w-3xl font-display text-4xl font-bold tracking-tight sm:text-5xl">
+        <span class="eyebrow text-primary-fg before:bg-primary-fg/60">
+          {eyebrow}
+        </span>
+
+        <h2
+          class="mt-5 max-w-4xl font-display font-bold leading-[1.02]"
+          style="font-size: var(--text-display); letter-spacing: var(--tracking-display);"
+        >
           {headline}
         </h2>
-        <p class="mt-4 max-w-xl text-lg text-primary-fg/80">
-          Available for UGC, paid partnerships and brand campaigns.
-        </p>
 
-        <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+        <p class="mt-5 max-w-xl text-lg text-primary-fg/80">{subcopy}</p>
+
+        <div class="mt-9 flex flex-wrap items-center justify-center gap-3">
           <a
             href={`mailto:${email}`}
-            class="rounded-button bg-primary-fg px-6 py-3 font-semibold text-primary shadow-elevated transition hover:opacity-90"
+            class="rounded-button bg-primary-fg px-7 py-3.5 font-semibold text-primary shadow-elevated transition-transform duration-200 hover:-translate-y-0.5 active:translate-y-0"
           >
             Email {displayName.split(" ")[0]}
           </a>
@@ -64,7 +93,7 @@ const platformLabel: Record<SocialHandle["platform"], string> = {
                 href={calendarUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                class="rounded-button border border-primary-fg/40 px-6 py-3 font-semibold text-primary-fg transition hover:bg-primary-fg/10"
+                class="rounded-button border border-primary-fg/40 px-7 py-3.5 font-semibold text-primary-fg transition-colors duration-200 hover:bg-primary-fg/10"
               >
                 Book a call
               </a>
@@ -72,16 +101,18 @@ const platformLabel: Record<SocialHandle["platform"], string> = {
           }
         </div>
 
+        <p class="mt-7 font-mono text-sm text-primary-fg/70">{email}</p>
+
         {
           handles.length > 0 && (
-            <ul class="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-medium text-primary-fg/80">
+            <ul class="mt-7 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-medium text-primary-fg/80">
               {handles.map((h) => (
                 <li>
                   <a
                     href={h.url ?? "#"}
                     target="_blank"
                     rel="noopener noreferrer"
-                    class="underline-offset-4 transition hover:text-primary-fg hover:underline"
+                    class="underline-offset-4 transition-colors hover:text-primary-fg hover:underline"
                   >
                     {platformLabel[h.platform]} {h.handle}
                   </a>

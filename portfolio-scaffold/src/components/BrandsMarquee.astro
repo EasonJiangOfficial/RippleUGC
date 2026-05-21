@@ -3,14 +3,19 @@
  * BrandsMarquee — an infinite-scrolling strip of brand logos / names.
  *
  * Uses the CSS `marquee` keyframe from `tailwind.config.ts`. The list is
- * duplicated once so the loop is seamless (translateX(-50%)).
+ * duplicated once so the loop is seamless (translateX(-50%)). A centered
+ * eyebrow + heading anchors the strip, and the marquee pauses on hover so a
+ * brand reader can stop and scan.
  *
  * SKILL CONTRACT (fixed props):
  *   brands  — { name, logo?, websiteUrl? }[]
  *             `logo` is a public path; when absent the brand name is shown
  *             as a styled text chip.
- *   heading — section eyebrow
+ *   eyebrow — section kicker
+ *   heading — section heading
  */
+import SectionHeader from "./SectionHeader.astro";
+
 interface BrandItem {
   name: string;
   /** Public path to a logo asset, or null → render the name as text. */
@@ -20,10 +25,15 @@ interface BrandItem {
 
 interface Props {
   brands: BrandItem[];
+  eyebrow?: string;
   heading?: string;
 }
 
-const { brands, heading = "Brands I've worked with" } = Astro.props;
+const {
+  brands,
+  eyebrow = "Trusted by",
+  heading = "Brands I've worked with",
+} = Astro.props;
 // Duplicate for a seamless loop.
 const loop = [...brands, ...brands];
 ---
@@ -32,26 +42,24 @@ const loop = [...brands, ...brands];
   brands.length > 0 && (
     <section class="section bg-bg" aria-label="Brand collaborations">
       <div class="container-page">
-        <p class="mb-8 text-center text-sm font-semibold uppercase tracking-widest text-primary">
-          {heading}
-        </p>
+        <SectionHeader eyebrow={eyebrow} title={heading} align="center" />
       </div>
 
       <div
-        class="group relative flex overflow-hidden"
+        class="group relative mt-12 flex overflow-hidden"
         style="mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);"
       >
-        <div class="flex shrink-0 animate-marquee items-center gap-12 pr-12 group-hover:[animation-play-state:paused]">
+        <div class="flex shrink-0 animate-marquee items-center gap-14 pr-14 group-hover:[animation-play-state:paused]">
           {loop.map((brand) => {
             const inner = brand.logo ? (
               <img
                 src={brand.logo}
                 alt={brand.name}
-                class="h-10 w-auto object-contain opacity-70 transition hover:opacity-100"
+                class="h-10 w-auto object-contain opacity-60 transition-opacity duration-200 hover:opacity-100"
                 loading="lazy"
               />
             ) : (
-              <span class="whitespace-nowrap font-display text-xl font-semibold text-muted transition hover:text-text">
+              <span class="whitespace-nowrap font-display text-xl font-semibold text-muted transition-colors duration-200 hover:text-text">
                 {brand.name}
               </span>
             );
