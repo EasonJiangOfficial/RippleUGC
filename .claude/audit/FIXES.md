@@ -210,3 +210,137 @@ moving the account to another campaign mis-attributed the stale posts.
   `brand/campaign`) are unchanged — confirmed identical on clean `main`.
 - `npm run build` — **`✓ Compiled successfully`**; the TypeScript phase still
   fails only on the allowlisted `app/api/admin/community-licenses/**` drift.
+
+---
+
+## Quality / IMPROVEMENT pass — 2026-05-21 — deferred quality items
+
+Baseline: `main` @ `3222522`. This pass implements the deferred
+quality/improvement findings (the `P2` tech-debt items + the JWT staleness
+`P1-8`). All work on `main`, one commit per item. The `User`-model split
+(arch P2-3) was explicitly **out of scope** and left untouched.
+
+### 1. Drop `dayjs` — standardize on `date-fns` (arch P2-10)
+
+`dayjs` and `date-fns` both shipped. Migrated all 41 `dayjs` call sites to
+`date-fns` and removed `dayjs` from `package.json` + the lockfile.
+
+- `lib/relative-time.ts` (`timeAgo`) — `date-fns formatDistanceToNow`
+  wrapper replacing `.fromNow()`; normalizes `Date | string | number`.
+- `lib/date-utc.ts` — native UTC day-boundary helpers (`utcStartOfDay`,
+  `utcEndOfDay`, `utcStartOfDayNDaysAgo`, `isSameUtcDay`, `utcDateKey`,
+  `utcShortLabel`). `date-fns` has no built-in UTC variants; this avoids
+  adding `@date-fns/utc` and replaces `dayjs.utc()` in the two dashboard
+  routes.
+- Format tokens translated (`D→d`, `YYYY→yyyy`, `A→a`, `dddd→EEEE`,
+  `ddd→EEE`). `parseISO` used where `dayjs` parsed local date-only strings
+  (avoids the `new Date("yyyy-MM-dd")` UTC shift).
+- `differenceInCalendarDays` vs `differenceInDays` distinction preserved
+  (streaks = calendar days; view-freeze = elapsed 24h periods).
+- Tests: `date-utc.test.ts`, `relative-time.test.ts` (19 cases).
+
+### 2. Webhooks: return 200 on handled-event handler errors (arch P2-6)
+
+A handler error inside an already-verified webhook event returned 500,
+making the provider retry the same event forever.
+
+- **Stripe**, **PayPal**, **PFM** — handler-error path now logs (with the
+  event id) and returns 200. PFM's post-verification body was extracted to
+  `handleAccountEvent` and wrapped.
+- Signature/secret failures still correctly return 4xx (those events were
+  never authenticated). **Wise/Discord/Slack** already fire-and-forget or
+  surface errors inline — no change.
+- Test: `app/api/stripe/webhook/__tests__/route.test.ts` (5 cases).
+- **Known trade-off** (raised by Codex review): a *transient* DB error
+  during a Stripe handler now drops the event instead of retrying. The
+  task explicitly mandated the 200 behavior; mitigations in place are
+  (a) the event id is logged so it is recoverable from Stripe's 30-day
+  dashboard, and (b) `syncPlanFromStripe` + the daily trial cron reconcile
+  plan state. **Follow-up:** a durable failed-webhook-event store +
+  reconcile job would let transient failures retry safely — deferred.
+
+### 3. Tighten CSP — drop `script-src 'unsafe-inline'` (arch P2-9)
+
+- `middleware.ts` generates a per-request base64 nonce, sets
+  `script-src 'self' 'nonce-X' 'strict-dynamic'`, forwards it via the
+  `x-nonce` request header. Added `base-uri`, `form-action`,
+  `object-src 'none'`.
+- `app/layout.tsx` is now `async`, reads `x-nonce`, applies it to the
+  JSON-LD `<script>`. Next.js auto-nonces its own framework scripts.
+- The duplicate `SoftwareApplication` JSON-LD in the (client) `app/page.tsx`
+  was removed and consolidated into the layout's block (a client component
+  cannot read the nonce; two copies of the same entity were redundant).
+- `style-src` keeps `'unsafe-inline'` — styled-jsx / inline `style`
+  attributes are pervasive and not a script-execution vector; a style nonce
+  would be a much larger refactor.
+- Reading `headers()` makes rendering dynamic — the documented, accepted
+  trade-off of nonce-based CSP.
+
+### 4. Shorten JWT TTL + periodic DB role re-check (scen P1-8)
+
+- `session.maxAge` 7d → **24h** — the hard upper bound on stale-token
+  validity. NextAuth rolls expiry forward on activity, so active users are
+  never logged out mid-use (only ~24h total inactivity forces re-login).
+- The `jwt` callback now re-reads `role`/`adminRole` from the DB once the
+  token snapshot is older than 5 min (`ROLE_REFRESH_INTERVAL_MS`). A
+  transient DB error keeps the old snapshot (never invalidates the session).
+- **Accurate reach** (corrected after Codex review): the `jwt` callback runs
+  when NextAuth re-issues the cookie (`/api/auth/session` calls, which
+  `useSession` triggers on mount/focus). It does **not** run inside
+  `middleware.ts`'s `getToken()`. So the re-check accelerates propagation to
+  ~the next session fetch (minutes for any active user); the 24h `maxAge`
+  is the hard ceiling. A true per-request middleware DB check would need an
+  edge-compatible DB path — deferred.
+- Test: `lib/__tests__/auth-role-refresh.test.ts` (5 cases).
+
+### 5. Enum-as-string → real Prisma enums (arch P2-2)
+
+Converted the 5 hot, business-critical `String` status/role fields the
+audit named, **one enum at a time, verifying green between each**. Every
+target table's existing values were verified in prod before the migration;
+all migrations applied via `prisma migrate deploy`.
+
+| Field | New enum | Migration | Prod data |
+|-------|----------|-----------|-----------|
+| `PortfolioJob.status` | `PortfolioJobStatus` (QUEUED, RUNNING, SUCCEEDED, FAILED, **NEEDS_APPROVAL**) | `20260521_portfolio_job_status_enum` + `_needs_approval` | empty table |
+| `PayCycle.status` | `PayCycleStatus` (OPEN, CLOSED, PAID) | `20260521_pay_cycle_status_enum` | empty table |
+| `Payment.status` | `PaymentStatus` (PENDING, APPROVED, SENT, CONFIRMED, FAILED) | `20260521_payment_status_enum` | empty table |
+| `User.plan` | `Plan` (FREE, PRO, ADMIN) | `20260521_user_plan_enum` | FREE/PRO/ADMIN only |
+| `User.role` | `AccountRole` (CREATOR, BRAND) | `20260521_user_role_enum` | CREATOR/BRAND only |
+
+- Migration pattern per enum: `CREATE TYPE`, drop the text default,
+  `ALTER COLUMN ... TYPE <enum> USING <col>::text::<enum>`, re-add default.
+- The type checker surfaced two **real correctness wins**: (a)
+  `NEEDS_APPROVAL` is a live `PortfolioJob.status` the old String comment
+  omitted — added to the enum; (b) a dead `role !== "BRAND"` guard in
+  `brand/invites` (the `=== "BRAND"` case returns 400 earlier) — simplified.
+- `User.role` enum is named `AccountRole` to avoid clashing with the
+  existing `UserRole` enum (which gates `adminRole` — a different concept).
+- **Codex reviewed all three empty-table enum migrations** — no issues
+  found.
+- **Not converted** (deferred, with reason): `Payment.method` /
+  `Payment.provider` — their documented value sets
+  (`PAYPAL|WISE|GUSTO|WIRE` / `PAYPAL|WISE|MANUAL`) are broader than what
+  the code uses, and the literals are shared with `PaymentIntegration`;
+  converting them needs its own scoped pass. The remaining ~21 lower-traffic
+  String-status fields (`Campaign.approvalMode`, `BrandInvite.status`,
+  `ScheduledPost.pipelineStage`, etc.) are left for a future pass — the
+  audit's named minimum (the 5 above) is done.
+
+### Other deferred items checked
+
+- **`getRedisConnection` dedup (arch P2-1)** — already done in the prior
+  pass (`lib/redis-connection.ts`); nothing to do.
+
+### Verification (this pass)
+
+- `npx tsc --noEmit` — **clean** (zero new errors outside the allowlist:
+  `remotion/**`, `community-licenses/**`, `community-*`/`avatar-upload`/
+  `paypal`/`pay-cycle`/`communities-crud` tests, stale `.next/types`).
+- `npx vitest run app lib` — **green**; 1581 tests pass, 4 new test files
+  (29 cases). The only non-`.claude/worktrees` failures are the documented
+  pre-existing-failing files (`oauth/instagram/callback`, `brand/campaign`,
+  allowlisted `community-*`) — `brand/campaign` was verified to fail
+  identically on a clean tree.
+- `npm run build` — **`✓ Compiled successfully`**; the TypeScript phase
+  fails only on the allowlisted `app/api/admin/community-licenses/**` drift.

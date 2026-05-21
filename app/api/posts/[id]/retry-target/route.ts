@@ -107,6 +107,19 @@ export async function POST(
         { status: 400 },
       );
     }
+    // YouTube needs privacy + an explicit COPPA made-for-kids choice.
+    if (
+      account.platform === "YOUTUBE" &&
+      (!target.youtubePrivacy || target.youtubeMadeForKids === null)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "This YouTube target was scheduled before the YouTube flow shipped — please cancel and re-schedule the post.",
+        },
+        { status: 400 },
+      );
+    }
 
     const result = await publishForAccount(account, {
       videoUrl,
@@ -124,6 +137,25 @@ export async function POST(
               allowStitch: target.tiktokAllowStitch,
               isBrandOrganic: target.tiktokIsBrandOrganic,
               isBrandedContent: target.tiktokIsBrandedContent,
+            }
+          : undefined,
+      // Mirrors the worker's publish path — the retry route previously
+      // omitted this block entirely, so retrying a YouTube target sent
+      // options.youtube=undefined and the provider rejected it.
+      youtube:
+        account.platform === "YOUTUBE"
+          ? {
+              title:
+                target.youtubeTitle?.trim() ||
+                finalCaption.split("\n")[0]?.trim() ||
+                "Untitled",
+              privacyStatus:
+                (target.youtubePrivacy as
+                  | "public"
+                  | "unlisted"
+                  | "private") ?? "public",
+              categoryId: target.youtubeCategoryId ?? "22",
+              madeForKids: target.youtubeMadeForKids ?? false,
             }
           : undefined,
     });
