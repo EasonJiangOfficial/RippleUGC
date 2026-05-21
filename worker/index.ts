@@ -37,6 +37,8 @@ import { reconcileAllBrandInspirations } from "@/lib/brand-inspiration";
 import cron from "node-cron";
 import { writeHeartbeat, writeWorkerStarted } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
+// Side-effect import — registers the fetch-example-video BullMQ worker.
+import "./example-video";
 
 /** Helper to record a service heartbeat after a cron/job run. */
 async function heartbeat(

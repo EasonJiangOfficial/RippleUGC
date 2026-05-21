@@ -11,6 +11,8 @@
  */
 import { prisma } from "@/lib/prisma";
 import { stripe } from "@/lib/stripe";
+import { NextResponse } from "next/server";
+import { requireSession } from "@/lib/session";
 
 export type LimitCheckResult =
   | { allowed: true }
@@ -296,6 +298,53 @@ export async function cancelStripeSubscription(userId: string): Promise<void> {
     console.error("[cancelStripeSubscription] Failed:", err);
     // Don't block deletion — log and continue
   }
+}
+
+/**
+ * API guard for Pro-only routes (e.g. the Inspiration page content APIs).
+ *
+ * Returns `{ userId }` when the session user has Pro access (PRO plan, ADMIN
+ * plan, or an active trial), otherwise an `error` NextResponse — 401 when
+ * unauthenticated, 403 when the plan is too low. Mirrors the requireSession /
+ * requireAdmin pattern used across the API layer.
+ */
+export async function requireProUser(): Promise<{
+  userId: string | null;
+  error: NextResponse | null;
+}> {
+  const { userId, error } = await requireSession();
+  if (error) return { userId: null, error };
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: { plan: true, trialEndsAt: true },
+  });
+  if (!user) {
+    return {
+      userId: null,
+      error: NextResponse.json({ error: "User not found" }, { status: 404 }),
+    };
+  }
+
+  const hasProAccess =
+    user.plan === "PRO" ||
+    user.plan === "ADMIN" ||
+    isTrialActive(user.trialEndsAt);
+
+  if (!hasProAccess) {
+    return {
+      userId: null,
+      error: NextResponse.json(
+        {
+          error:
+            "This is a Pro feature. Upgrade to Pro to access Inspiration Creators.",
+        },
+        { status: 403 },
+      ),
+    };
+  }
+
+  return { userId: userId!, error: null };
 }
 
 /** Returns the user's current plan status — used by the frontend. */
