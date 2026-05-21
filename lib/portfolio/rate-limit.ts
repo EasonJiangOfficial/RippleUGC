@@ -3,12 +3,21 @@
  *
  * Thin wrappers over the shared `lib/rate-limit.ts` sliding-window limiter so
  * the public, no-auth endpoints have a single place that defines their limits.
+ *
+ * Endpoints that spend real money / infra on each call (creating a portfolio
+ * + generation job, presigning S3 uploads, opening a Stripe session) use
+ * `failClosed: true`: if Redis is unavailable the request is denied rather
+ * than allowed unthrottled. The cheap, idempotent read paths fail open.
  */
 import { checkRateLimit, type RateLimitResult } from "@/lib/rate-limit";
 
-/** Per-IP limit for the multi-asset upload-url endpoint. */
+/** Per-IP limit for the multi-asset upload-url endpoint (presigns S3 PUTs). */
 export function limitUploadUrl(ip: string): Promise<RateLimitResult> {
-  return checkRateLimit(`pf:upload:${ip}`, { maxRequests: 60, windowSec: 600 });
+  return checkRateLimit(`pf:upload:${ip}`, {
+    maxRequests: 60,
+    windowSec: 600,
+    failClosed: true,
+  });
 }
 
 /** Per-IP limit for the heavy submit endpoint (creates a portfolio + job). */
@@ -16,6 +25,7 @@ export function limitSubmitByIp(ip: string): Promise<RateLimitResult> {
   return checkRateLimit(`pf:submit:ip:${ip}`, {
     maxRequests: 3,
     windowSec: 3600,
+    failClosed: true,
   });
 }
 
@@ -24,19 +34,36 @@ export function limitSubmitByEmail(email: string): Promise<RateLimitResult> {
   return checkRateLimit(`pf:submit:email:${email.toLowerCase()}`, {
     maxRequests: 3,
     windowSec: 86_400,
+    failClosed: true,
   });
 }
 
-/** Per-IP limit for the resend-link endpoint. */
+/** Per-IP limit for the resend-link endpoint (sends an email each call). */
 export function limitResendLink(ip: string): Promise<RateLimitResult> {
-  return checkRateLimit(`pf:resend:${ip}`, { maxRequests: 5, windowSec: 3600 });
+  return checkRateLimit(`pf:resend:${ip}`, {
+    maxRequests: 5,
+    windowSec: 3600,
+    failClosed: true,
+  });
 }
 
-/** Per-portfolio limit for regeneration requests. */
+/** Per-portfolio limit for regeneration requests (each triggers a CLI run). */
 export function limitRegenerate(portfolioId: string): Promise<RateLimitResult> {
   return checkRateLimit(`pf:regen:${portfolioId}`, {
     maxRequests: 6,
     windowSec: 3600,
+    failClosed: true,
+  });
+}
+
+/**
+ * Per-IP attempt limit for magic-link verification on public read endpoints.
+ * Throttles invalid-token sprays before they reach hashing + DB lookups.
+ */
+export function limitTokenVerify(ip: string): Promise<RateLimitResult> {
+  return checkRateLimit(`pf:tokverify:${ip}`, {
+    maxRequests: 120,
+    windowSec: 60,
   });
 }
 

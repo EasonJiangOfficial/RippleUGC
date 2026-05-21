@@ -85,6 +85,37 @@ const CLI_TIMEOUT_MS = 12 * 60 * 1000;
 const BUILD_TIMEOUT_MS = 8 * 60 * 1000;
 /** Repo-relative path to the base scaffold. */
 const SCAFFOLD_DIR = path.resolve(process.cwd(), "portfolio-scaffold");
+/** Per-asset download timeout. */
+const ASSET_DOWNLOAD_TIMEOUT_MS = 60 * 1000;
+/** Per-asset download size cap (matches the 25 MB upload cap, with slack). */
+const ASSET_MAX_BYTES = 30 * 1024 * 1024;
+/** Caps on the generated `dist/` so a runaway build can't OOM the worker. */
+const DIST_MAX_FILES = 2000;
+const DIST_MAX_FILE_BYTES = 25 * 1024 * 1024;
+const DIST_MAX_TOTAL_BYTES = 150 * 1024 * 1024;
+
+/**
+ * Redact anything that looks like a secret from untrusted child-process
+ * output before it is persisted (DB / emails / logs). The generated build can
+ * run arbitrary npm scripts; their stdout/stderr must never carry env values
+ * verbatim into `portfolio.generationError` or an admin alert.
+ */
+function redactSecrets(text: string): string {
+  let out = text;
+  // Mask the literal values of every env var that looks sensitive.
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!value || value.length < 6) continue;
+    if (!/(KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|DATABASE_URL|REDIS_URL|DSN)/i.test(key)) {
+      continue;
+    }
+    out = out.split(value).join(`[redacted:${key}]`);
+  }
+  // Generic key-shaped strings (AWS keys, bearer tokens, long hex/base64).
+  out = out
+    .replace(/AKIA[0-9A-Z]{16}/g, "[redacted]")
+    .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "[redacted]");
+  return out;
+}
 
 // ─── Boot: install CLIs + write subscription credentials ─────────────────────
 
@@ -150,15 +181,35 @@ function getRedisConnection() {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-/** Recursively collect every file in a directory as { relativePath, buffer }. */
+/**
+ * Recursively collect every file in a directory as { relativePath, buffer }.
+ *
+ * The `dist/` is produced by an LLM-generated build, so it is untrusted: a
+ * runaway build could emit thousands of files or a multi-GB asset and OOM the
+ * worker. Enforce file-count / per-file / total-bytes caps while walking.
+ */
 function collectStaticFiles(rootDir: string): StaticFile[] {
   const out: StaticFile[] = [];
+  let totalBytes = 0;
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const abs = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(abs);
       } else if (entry.isFile()) {
+        if (out.length >= DIST_MAX_FILES) {
+          throw new Error(`dist/ exceeds the ${DIST_MAX_FILES}-file limit`);
+        }
+        const size = statSync(abs).size;
+        if (size > DIST_MAX_FILE_BYTES) {
+          throw new Error(
+            `dist/ file ${path.relative(rootDir, abs)} exceeds the per-file size limit`,
+          );
+        }
+        totalBytes += size;
+        if (totalBytes > DIST_MAX_TOTAL_BYTES) {
+          throw new Error("dist/ exceeds the total size limit");
+        }
         out.push({
           file: path.relative(rootDir, abs).split(path.sep).join("/"),
           data: readFileSync(abs),
@@ -170,12 +221,43 @@ function collectStaticFiles(rootDir: string): StaticFile[] {
   return out;
 }
 
-/** Download a signed URL to a local file. */
-async function downloadTo(url: string, dest: string): Promise<void> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`asset download failed: ${res.status}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  writeFileSync(dest, buf);
+/**
+ * Download a signed URL to a local file, with a hard timeout and a byte cap.
+ * `dest` is verified to stay inside `boundary` — defense in depth against a
+ * traversal-shaped `localFile` ever reaching here.
+ */
+async function downloadTo(
+  url: string,
+  dest: string,
+  boundary: string,
+): Promise<void> {
+  const resolvedDest = path.resolve(dest);
+  const root = path.resolve(boundary) + path.sep;
+  if (!resolvedDest.startsWith(root)) {
+    throw new Error("asset destination escapes the assets directory");
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(),
+    ASSET_DOWNLOAD_TIMEOUT_MS,
+  );
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error(`asset download failed: ${res.status}`);
+
+    const declared = Number(res.headers.get("content-length") ?? "0");
+    if (declared > ASSET_MAX_BYTES) {
+      throw new Error("asset exceeds the size limit");
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > ASSET_MAX_BYTES) {
+      throw new Error("asset exceeds the size limit");
+    }
+    writeFileSync(resolvedDest, buf);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Run a shell command in a directory with a timeout. Throws on failure. */
@@ -194,9 +276,12 @@ function runIn(
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
-    throw new Error(
-      `${command} exited ${result.status}: ${(result.stderr || result.stdout || "").slice(-2000)}`,
-    );
+    // Redact: this message is persisted to the DB + emailed to the admin, and
+    // a hostile generated build script could print env values to stderr.
+    const tail = redactSecrets(
+      result.stderr || result.stdout || "",
+    ).slice(-2000);
+    throw new Error(`${command} exited ${result.status}: ${tail}`);
   }
   return result.stdout ?? "";
 }
@@ -268,9 +353,12 @@ async function generatePortfolio(
     )?.brands
       ?.map((b) => b.brandId)
       .filter((x): x is string => Boolean(x)) ?? [];
+    // Only resolve brand ids that point at an *active* admin-library brand —
+    // `formData.brands[].brandId` is public input; an arbitrary id must never
+    // pull an inactive/internal brand's name + logo into the generated site.
     const adminBrands = adminBrandIds.length
       ? await prisma.portfolioBrand.findMany({
-          where: { id: { in: adminBrandIds } },
+          where: { id: { in: adminBrandIds }, active: true },
           select: { id: true, name: true, logoPath: true },
         })
       : [];
@@ -286,14 +374,27 @@ async function generatePortfolio(
     mkdirSync(assetsDir, { recursive: true });
     await Promise.all(
       brief.assets.map((a) =>
-        downloadTo(a.signedUrl, path.join(assetsDir, a.localFile)).catch(
-          (e) => console.warn(`[portfolio-worker] asset ${a.id} skipped:`, e),
+        downloadTo(
+          a.signedUrl,
+          path.join(assetsDir, path.basename(a.localFile)),
+          assetsDir,
+        ).catch((e) =>
+          console.warn(`[portfolio-worker] asset ${a.id} skipped:`, e),
         ),
       ),
     );
+    // Write a sanitized brief for the skill: assets are already downloaded to
+    // ./assets, so blank out the short-lived signed S3 URLs — the skill only
+    // needs `localFile`, and a leaked signed URL could otherwise be copied
+    // into the published static site. The `signedUrl` key is kept (the
+    // scaffold's brief.schema.json requires it) but carries no live URL.
+    const sanitizedBrief = {
+      ...brief,
+      assets: brief.assets.map((a) => ({ ...a, signedUrl: "" })),
+    };
     writeFileSync(
       path.join(workdir, "brief.json"),
-      JSON.stringify(brief, null, 2),
+      JSON.stringify(sanitizedBrief, null, 2),
     );
 
     // 4. Run the Claude Code CLI headless against the skill.
@@ -323,8 +424,10 @@ async function generatePortfolio(
       if (isRateLimited(cliOutput)) {
         throw new Error("Claude CLI rate-limited — job will back off and retry");
       }
+      // Redact: the CLI output can echo env values that this message is later
+      // persisted to (portfolio.generationError) and emailed to the admin.
       throw new Error(
-        `Claude CLI failed (${cli.status}): ${cliOutput.slice(-2000)}`,
+        `Claude CLI failed (${cli.status}): ${redactSecrets(cliOutput).slice(-2000)}`,
       );
     }
 
@@ -333,7 +436,15 @@ async function generatePortfolio(
     if (!existsSync(siteDir)) {
       throw new Error("Skill did not produce an ./out directory");
     }
-    runIn("npm", ["install", "--no-audit", "--no-fund"], siteDir, BUILD_TIMEOUT_MS);
+    // `--ignore-scripts`: the generated `out/package.json` is LLM-authored
+    // from untrusted public input — never let dependency install hooks
+    // (preinstall/postinstall) run with the worker's production secrets.
+    runIn(
+      "npm",
+      ["install", "--no-audit", "--no-fund", "--ignore-scripts"],
+      siteDir,
+      BUILD_TIMEOUT_MS,
+    );
     runIn("npm", ["run", "build"], siteDir, BUILD_TIMEOUT_MS);
 
     const distDir = path.join(siteDir, "dist");
@@ -348,16 +459,35 @@ async function generatePortfolio(
     if (!vercelProjectId) {
       const project = await createPortfolioProject(portfolio.slug);
       vercelProjectId = project.id;
+      // Persist the project id immediately. If a later step (deploy / domain)
+      // fails and the job retries, the retry must REUSE this project instead
+      // of creating a second orphaned Vercel project on every attempt.
+      await prisma.portfolio.update({
+        where: { id: portfolioId },
+        data: { vercelProjectId },
+      });
     }
     const deployment = await deployStaticSite({
       projectName: `pf-${portfolio.slug}`,
       files,
     });
     const subdomain = subdomainFor(portfolio.slug);
-    await addProjectDomain(vercelProjectId, subdomain).catch((e) => {
-      // Domain may already be attached on a regeneration — that's fine.
-      console.warn("[portfolio-worker] addProjectDomain:", e);
-    });
+    try {
+      await addProjectDomain(vercelProjectId, subdomain);
+    } catch (e) {
+      // A "domain already attached" error is expected on a regeneration (the
+      // project keeps its domain). On an INITIAL run a genuine failure means
+      // the site would be unreachable — surface it so the job retries.
+      const msg = e instanceof Error ? e.message : String(e);
+      const alreadyAttached = /409|already|exists|in use/i.test(msg);
+      if (!alreadyAttached) {
+        console.warn("[portfolio-worker] addProjectDomain failed:", msg);
+        throw new Error(`Could not attach subdomain ${subdomain}: ${msg}`);
+      }
+      console.log(
+        `[portfolio-worker] subdomain ${subdomain} already attached — ok`,
+      );
+    }
 
     return {
       vercelProjectId,

@@ -30,6 +30,37 @@ async function handlePortfolioPayment(
     return;
   }
 
+  // Only act on a fully-paid session. `checkout.session.completed` can fire
+  // for sessions that are not yet paid (async payment methods) — flipping the
+  // portfolio to PAID on those would hand out a free site.
+  if (session.payment_status !== "paid") {
+    console.warn(
+      `[stripe/webhook] portfolio ${portfolioId} session not paid (${session.payment_status})`,
+    );
+    return;
+  }
+
+  // Bind the event to the checkout session our own /checkout route recorded
+  // for this portfolio. A webhook whose session id does not match the stored
+  // one is not trusted to flip payment state.
+  const existing = await prisma.portfolio.findUnique({
+    where: { id: portfolioId },
+    select: { id: true, stripeCheckoutSessionId: true },
+  });
+  if (!existing) {
+    console.error(`[stripe/webhook] portfolio ${portfolioId} not found`);
+    return;
+  }
+  if (
+    existing.stripeCheckoutSessionId &&
+    existing.stripeCheckoutSessionId !== session.id
+  ) {
+    console.error(
+      `[stripe/webhook] portfolio ${portfolioId} session mismatch — ignoring`,
+    );
+    return;
+  }
+
   const result = await markPaid({
     portfolioId,
     stripeCheckoutSessionId: session.id,

@@ -10,6 +10,40 @@
  */
 import { z } from "zod";
 
+// ─── URL helpers ─────────────────────────────────────────────────────────────
+
+/**
+ * A user-supplied URL that must be `http(s)`. `z.string().url()` alone accepts
+ * `javascript:`, `data:`, `file:` etc. — dangerous once a URL is rendered as a
+ * link in the generated static site or in an email. This enforces the scheme.
+ */
+const httpUrlSchema = (max = 512) =>
+  z
+    .string()
+    .trim()
+    .url()
+    .max(max)
+    .refine((u) => {
+      try {
+        const proto = new URL(u).protocol;
+        return proto === "https:" || proto === "http:";
+      } catch {
+        return false;
+      }
+    }, "Must be an http(s) URL");
+
+/** Hostname (case-insensitive) of a URL, or null if it cannot be parsed. */
+function urlHost(u: string): string | null {
+  try {
+    return new URL(u).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/** Allowed embed hosts for example video URLs — exact host or sub-host only. */
+const VIDEO_HOSTS = ["tiktok.com", "instagram.com", "youtube.com", "youtu.be"];
+
 // ─── Caps (referenced by the worker + UI counters) ───────────────────────────
 
 export const PORTFOLIO_LIMITS = {
@@ -70,7 +104,7 @@ export type AssetRef = z.infer<typeof assetRefSchema>;
 const socialHandleSchema = z.object({
   platform: z.enum(["TIKTOK", "INSTAGRAM", "YOUTUBE", "OTHER"]),
   handle: z.string().min(1).max(64),
-  url: z.string().url().max(512).optional(),
+  url: httpUrlSchema().optional(),
   followers: z.number().int().nonnegative().max(1_000_000_000).optional(),
 });
 export type SocialHandle = z.infer<typeof socialHandleSchema>;
@@ -87,19 +121,20 @@ const brandSchema = z.object({
   name: z.string().min(1).max(120),
   /** Creator-uploaded logo when the brand is not in the admin library. */
   customLogo: assetRefSchema.optional(),
-  websiteUrl: z.string().url().max(512).optional(),
+  websiteUrl: httpUrlSchema().optional(),
 });
 export type PortfolioBrandRef = z.infer<typeof brandSchema>;
 
-const videoUrlSchema = z
-  .string()
-  .url()
-  .max(512)
-  .refine(
-    (u) =>
-      /tiktok\.com|instagram\.com|youtube\.com|youtu\.be/i.test(u),
-    "Must be a TikTok, Instagram or YouTube URL",
-  );
+/**
+ * Example video URL. The host must *be* (or be a sub-host of) an allowed
+ * platform — a plain substring match (`/youtube\.com/`) is bypassable with
+ * `https://evil.com/?u=youtube.com`, which would embed an attacker iframe.
+ */
+const videoUrlSchema = httpUrlSchema().refine((u) => {
+  const host = urlHost(u);
+  if (!host) return false;
+  return VIDEO_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
+}, "Must be a TikTok, Instagram or YouTube URL");
 
 // ─── Slug ────────────────────────────────────────────────────────────────────
 
@@ -197,7 +232,7 @@ export const PortfolioFormSchema = z.object({
 
   // Step 10 — contact
   contactEmail: z.string().email().max(254).optional(),
-  calendarUrl: z.string().url().max(512).optional(),
+  calendarUrl: httpUrlSchema().optional(),
 });
 
 export type PortfolioFormValues = z.infer<typeof PortfolioFormSchema>;

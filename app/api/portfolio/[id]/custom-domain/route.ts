@@ -18,6 +18,7 @@ import {
   removeProjectDomain,
   getDomainVerification,
   isVercelConfigured,
+  getBaseDomain,
 } from "@/lib/portfolio/vercel";
 
 const domainSchema = z.object({
@@ -30,7 +31,14 @@ const domainSchema = z.object({
     .regex(
       /^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/,
       "Enter a valid domain (e.g. yourname.com)",
-    ),
+    )
+    .refine((d) => {
+      // Never let a creator attach the RippleUGC base domain or any of its
+      // subdomains as a "custom" domain — that would let a paid portfolio
+      // hijack the platform host (or another creator's subdomain).
+      const base = getBaseDomain().toLowerCase();
+      return d !== base && !d.endsWith(`.${base}`);
+    }, "That domain cannot be used"),
 });
 
 /** Shared guard: rate-limit, verify token, load a PAID portfolio with a project. */

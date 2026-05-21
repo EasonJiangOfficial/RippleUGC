@@ -11,16 +11,27 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getClientIp } from "@/lib/rate-limit";
 import { verifyManageLink } from "@/lib/portfolio/magic-link";
 import { regenerationFeedbackSchema } from "@/lib/portfolio/schema";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
-import { limitRegenerate } from "@/lib/portfolio/rate-limit";
+import {
+  limitRegenerate,
+  limitTokenVerify,
+} from "@/lib/portfolio/rate-limit";
 
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
+
+  // Per-IP throttle BEFORE token verification — stops invalid-token sprays
+  // from forcing DB lookups + hashing without any route-level limit.
+  const ipRl = await limitTokenVerify(getClientIp(req));
+  if (!ipRl.allowed) {
+    return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+  }
 
   const token = req.nextUrl.searchParams.get("token");
   if (!token) {

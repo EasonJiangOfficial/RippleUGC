@@ -14,7 +14,7 @@ import type { PortfolioStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
-import { recordTakeDown } from "@/lib/portfolio/lifecycle";
+import { computePurgeAfter } from "@/lib/portfolio/lifecycle";
 
 const VALID_STATUSES: PortfolioStatus[] = [
   "PENDING",
@@ -138,9 +138,19 @@ export async function POST(req: NextRequest) {
       }
 
       case "take-down": {
-        await recordTakeDown(id);
-        // Vercel alias removal is performed by the worker's lifecycle sweep
-        // (it owns the deployment env) — here we only set the DB state.
+        // Admin take-down is a moderation action — it applies to any live or
+        // failed portfolio (not just expired trials), so it does NOT use the
+        // narrow `recordTakeDown` lifecycle helper. Vercel alias removal is
+        // performed by the worker's lifecycle sweep (it owns the deploy env).
+        const now = new Date();
+        await prisma.portfolio.update({
+          where: { id },
+          data: {
+            status: "TAKEN_DOWN",
+            takenDownAt: now,
+            purgeAfter: computePurgeAfter(now),
+          },
+        });
         return NextResponse.json({ takenDown: true });
       }
 

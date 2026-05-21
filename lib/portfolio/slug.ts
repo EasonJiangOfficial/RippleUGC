@@ -5,8 +5,19 @@
  * numeric suffix, and re-applies the reserved-word filter server-side so a
  * crafted request can never claim `admin`, `api`, etc.
  */
+import { randomBytes } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { RESERVED_SLUGS, slugSchema } from "@/lib/portfolio/schema";
+
+/** A short, unguessable, slug-safe random suffix (lowercase a-z0-9). */
+export function randomSlugSuffix(len = 6): string {
+  return randomBytes(16)
+    .toString("base64")
+    .replace(/[^a-z0-9]/gi, "")
+    .toLowerCase()
+    .slice(0, len)
+    .padEnd(len, "0");
+}
 
 /** Normalize an arbitrary string into a candidate slug. */
 export function normalizeSlug(input: string): string {
@@ -51,7 +62,6 @@ export async function allocateSlug(preferred: string): Promise<string> {
     if (!existing) return candidate;
   }
 
-  // Extremely unlikely — fall back to a random suffix.
-  const random = Math.random().toString(36).slice(2, 8);
-  return `${base.slice(0, 33)}-${random}`;
+  // Extremely unlikely — fall back to a cryptographically random suffix.
+  return `${base.slice(0, 33)}-${randomSlugSuffix()}`;
 }

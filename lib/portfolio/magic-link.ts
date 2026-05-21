@@ -25,6 +25,18 @@ export function generateRawToken(): string {
   return randomBytes(32).toString("hex");
 }
 
+/**
+ * A raw token is exactly 64 lowercase-hex chars (32 random bytes). Validating
+ * the shape *before* hashing/DB work lets a public endpoint reject junk tokens
+ * cheaply — it never burns CPU hashing an attacker-supplied megabyte string.
+ */
+const RAW_TOKEN_RE = /^[a-f0-9]{64}$/i;
+
+/** Whether a value has the exact shape of a generated raw token. */
+export function isWellFormedToken(rawToken: unknown): rawToken is string {
+  return typeof rawToken === "string" && RAW_TOKEN_RE.test(rawToken);
+}
+
 export interface CreatedMagicLink {
   /** The raw token — include in the emailed URL, never persist it. */
   rawToken: string;
@@ -77,7 +89,9 @@ export interface VerifiedMagicLink {
 export async function verifyMagicLink(
   rawToken: string,
 ): Promise<VerifiedMagicLink | null> {
-  if (typeof rawToken !== "string" || rawToken.length < 16) return null;
+  // Reject anything that is not the exact generated token shape before doing
+  // any hashing or DB work — cheap guard against CPU-exhaustion via huge input.
+  if (!isWellFormedToken(rawToken)) return null;
 
   const tokenHash = hashToken(rawToken);
   const link = await prisma.portfolioMagicLink.findUnique({
