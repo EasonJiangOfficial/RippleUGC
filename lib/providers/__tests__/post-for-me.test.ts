@@ -1,0 +1,725 @@
+/**
+ * Tests for the Post for Me provider client.
+ *
+ * Covers:
+ *   - buildAuthRedirectUrl: request shape + redirect_url_override opt-in
+ *   - publish: TikTok privacy mapping, IG platform config, poll loop
+ *   - syncPosts: feed pagination, platform-specific metric normalization
+ *   - findRecentSocialAccount: lookup query + sort
+ *   - disconnectSocialAccount: endpoint shape
+ *   - Edge cases: missing API key, missing providerAccountId, axios errors,
+ *     PFM 404 ("credentials not found"), poll timeout, poll failure
+ *   - Stress: 6-page pagination cap, large feed item batches
+ */
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+} from "vitest";
+import type { ConnectedAccount } from "@prisma/client";
+
+const ORIGINAL_ENV = process.env;
+const mockAxiosPost = vi.fn();
+const mockAxiosGet = vi.fn();
+const mockPlatformPostUpsert = vi.fn();
+
+vi.mock("axios", async () => {
+  const actual = await vi.importActual<typeof import("axios")>("axios");
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      post: (...args: unknown[]) => mockAxiosPost(...args),
+      get: (...args: unknown[]) => mockAxiosGet(...args),
+    },
+    isAxiosError: actual.isAxiosError,
+  };
+});
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    platformPost: {
+      upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
+    },
+  },
+}));
+
+function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccount {
+  return {
+    id: "acc-001",
+    userId: "user-001",
+    campaignId: null,
+    platform: "INSTAGRAM",
+    platformUserId: "ig-user-123",
+    username: "alice",
+    accessToken: "encrypted-placeholder",
+    refreshToken: null,
+    tokenExpiresAt: null,
+    displayName: null,
+    profilePictureUrl: null,
+    followersCount: null,
+    followsCount: null,
+    mediaCount: null,
+    biography: null,
+    website: null,
+    profileSyncedAt: null,
+    fbPageId: null,
+    fbPageName: null,
+    pageAccessToken: null,
+    browserCookies: null,
+    cookieLinkedAt: null,
+    cookieExpiresAt: null,
+    autoWarmup: false,
+    proxyUrl: null,
+    fingerprintSeed: null,
+    disconnectedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    provider: "POST_FOR_ME",
+    providerAccountId: "sa_abc123",
+    ...overrides,
+  } as ConnectedAccount;
+}
+
+describe("POST_FOR_ME provider", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.resetModules();
+    process.env = { ...ORIGINAL_ENV };
+    process.env.POST_FOR_ME_API_KEY = "pfm_test_key";
+    process.env.NEXTAUTH_URL = "https://app.example.com";
+    delete process.env.POST_FOR_ME_USE_REDIRECT_OVERRIDE;
+    delete process.env.POST_FOR_ME_API_BASE;
+  });
+
+  afterEach(() => {
+    process.env = ORIGINAL_ENV;
+  });
+
+  describe("buildAuthRedirectUrl", () => {
+    it("posts to /v1/social-accounts/auth-url with platform + external_id + permissions", async () => {
+      mockAxiosPost.mockResolvedValueOnce({
+        data: { url: "https://app.postforme.dev/oauth/instagram?token=xyz", platform: "instagram" },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      const url = await postForMeProvider.buildAuthRedirectUrl({
+        userId: "user-001",
+        platform: "INSTAGRAM",
+        campaignId: null,
+        returnUrl: "/accounts",
+      });
+
+      expect(url).toBe("https://app.postforme.dev/oauth/instagram?token=xyz");
+      const [endpoint, body, opts] = mockAxiosPost.mock.calls[0];
+      expect(endpoint).toBe("https://api.postforme.dev/v1/social-accounts/auth-url");
+      expect(body).toMatchObject({
+        platform: "instagram",
+        external_id: "user-001",
+        permissions: ["posts", "feeds"],
+      });
+      expect((opts as { headers: Record<string, string> }).headers.Authorization).toBe(
+        "Bearer pfm_test_key",
+      );
+    });
+
+    it("does NOT send redirect_url_override by default (avoids PFM 400 in Quickstart mode)", async () => {
+      mockAxiosPost.mockResolvedValueOnce({
+        data: { url: "https://app.postforme.dev/oauth/x" },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.buildAuthRedirectUrl({
+        userId: "u",
+        platform: "INSTAGRAM",
+        campaignId: null,
+        returnUrl: "/accounts",
+      });
+
+      const body = mockAxiosPost.mock.calls[0][1] as Record<string, unknown>;
+      expect(body).not.toHaveProperty("redirect_url_override");
+    });
+
+    it("sends redirect_url_override when POST_FOR_ME_USE_REDIRECT_OVERRIDE=true", async () => {
+      process.env.POST_FOR_ME_USE_REDIRECT_OVERRIDE = "true";
+      mockAxiosPost.mockResolvedValueOnce({
+        data: { url: "https://app.postforme.dev/oauth/x" },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.buildAuthRedirectUrl({
+        userId: "u",
+        platform: "TIKTOK",
+        campaignId: "camp-1",
+        returnUrl: "/campaigns/camp-1",
+      });
+
+      const body = mockAxiosPost.mock.calls[0][1] as Record<string, string>;
+      expect(body.redirect_url_override).toContain(
+        "https://app.example.com/api/oauth/post-for-me/callback",
+      );
+      expect(body.redirect_url_override).toContain("platform=TIKTOK");
+      expect(body.redirect_url_override).toContain("uid=u");
+      expect(body.redirect_url_override).toContain("campaignId=camp-1");
+    });
+
+    it("surfaces PFM 404 ('credentials not found') error body in thrown message", async () => {
+      const axErr: Error & {
+        isAxiosError: true;
+        response: { status: number; data: { statusCode: number; message: string } };
+        config: { url: string };
+        toJSON: () => unknown;
+        name: string;
+      } = Object.assign(new Error("Request failed with status code 404"), {
+        isAxiosError: true as const,
+        response: {
+          status: 404,
+          data: { statusCode: 404, message: "Social provider app credentials not found" },
+        },
+        config: { url: "https://api.postforme.dev/v1/social-accounts/auth-url" },
+        toJSON: () => ({}),
+        name: "AxiosError",
+      });
+      mockAxiosPost.mockRejectedValueOnce(axErr);
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await expect(
+        postForMeProvider.buildAuthRedirectUrl({
+          userId: "u",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          returnUrl: "/accounts",
+        }),
+      ).rejects.toThrow(/404.*credentials not found/);
+    });
+
+    it("throws clean error when POST_FOR_ME_API_KEY is missing", async () => {
+      delete process.env.POST_FOR_ME_API_KEY;
+      const { postForMeProvider } = await import("../post-for-me");
+      await expect(
+        postForMeProvider.buildAuthRedirectUrl({
+          userId: "u",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          returnUrl: "/accounts",
+        }),
+      ).rejects.toThrow(/POST_FOR_ME_API_KEY is missing/);
+    });
+
+    it("throws when PFM returns no url field", async () => {
+      mockAxiosPost.mockResolvedValueOnce({ data: {} });
+      const { postForMeProvider } = await import("../post-for-me");
+      await expect(
+        postForMeProvider.buildAuthRedirectUrl({
+          userId: "u",
+          platform: "INSTAGRAM",
+          campaignId: null,
+          returnUrl: "/accounts",
+        }),
+      ).rejects.toThrow(/no auth URL/);
+    });
+
+    it("supports YOUTUBE platform (PFM YouTube enabled)", async () => {
+      mockAxiosPost.mockResolvedValueOnce({
+        data: { url: "https://app.postforme.dev/connect/yt" },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+      const url = await postForMeProvider.buildAuthRedirectUrl({
+        userId: "u",
+        platform: "YOUTUBE",
+        campaignId: null,
+        returnUrl: "/accounts",
+      });
+      expect(url).toBe("https://app.postforme.dev/connect/yt");
+    });
+  });
+
+  describe("publish — TikTok privacy mapping", () => {
+    it("SELF_ONLY → private", async () => {
+      mockAxiosPost.mockResolvedValueOnce({ data: { id: "sp_pub_1" } });
+      // Poll succeeds immediately.
+      mockAxiosGet.mockResolvedValueOnce({
+        data: { data: [{ post_id: "sp_pub_1", success: true, platform_data: { id: "tt_post_xyz" } }] },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+      vi.useFakeTimers();
+
+      const account = makeAccount({ platform: "TIKTOK" });
+      const promise = postForMeProvider.publish(account, {
+        videoUrl: "https://example.com/v.mp4",
+        caption: "test",
+        tiktok: {
+          privacyLevel: "SELF_ONLY",
+          allowComment: true,
+          allowDuet: true,
+          allowStitch: true,
+          isBrandOrganic: false,
+          isBrandedContent: false,
+        },
+      });
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      const result = await promise;
+      vi.useRealTimers();
+
+      const body = mockAxiosPost.mock.calls[0][1] as {
+        platform_configurations: { tiktok: { privacy_status: string } };
+      };
+      expect(body.platform_configurations.tiktok.privacy_status).toBe("private");
+      expect(result.platformPostId).toBe("tt_post_xyz");
+    });
+
+    it.each([
+      ["PUBLIC_TO_EVERYONE", "public"],
+      ["MUTUAL_FOLLOW_FRIENDS", "public"],
+      ["FOLLOWER_OF_CREATOR", "public"],
+    ] as const)("%s → %s", async (input, expected) => {
+      mockAxiosPost.mockResolvedValueOnce({ data: { id: "sp_p" } });
+      mockAxiosGet.mockResolvedValueOnce({
+        data: { data: [{ post_id: "sp_p", success: true, platform_data: { id: "tt_post" } }] },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+      vi.useFakeTimers();
+
+      const promise = postForMeProvider.publish(makeAccount({ platform: "TIKTOK" }), {
+        videoUrl: "https://x/v.mp4",
+        caption: "c",
+        tiktok: {
+          privacyLevel: input,
+          allowComment: false,
+          allowDuet: false,
+          allowStitch: false,
+          isBrandOrganic: false,
+          isBrandedContent: false,
+        },
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await promise;
+      vi.useRealTimers();
+
+      const body = mockAxiosPost.mock.calls[0][1] as {
+        platform_configurations: { tiktok: { privacy_status: string } };
+      };
+      expect(body.platform_configurations.tiktok.privacy_status).toBe(expected);
+    });
+
+    it("TikTok publish without options.tiktok throws", async () => {
+      const { postForMeProvider } = await import("../post-for-me");
+      await expect(
+        postForMeProvider.publish(makeAccount({ platform: "TIKTOK" }), {
+          videoUrl: "x",
+          caption: "y",
+        }),
+      ).rejects.toThrow(/requires options.tiktok/);
+    });
+
+    it("Instagram publish sends placement=reels", async () => {
+      mockAxiosPost.mockResolvedValueOnce({ data: { id: "sp_ig" } });
+      mockAxiosGet.mockResolvedValueOnce({
+        data: { data: [{ post_id: "sp_ig", success: true, platform_data: { id: "ig_media_1" } }] },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+      vi.useFakeTimers();
+
+      const promise = postForMeProvider.publish(makeAccount({ platform: "INSTAGRAM" }), {
+        videoUrl: "https://x/v.mp4",
+        caption: "hello",
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      const result = await promise;
+      vi.useRealTimers();
+
+      const body = mockAxiosPost.mock.calls[0][1] as {
+        platform_configurations: { instagram: { placement: string; share_to_feed: boolean } };
+      };
+      expect(body.platform_configurations.instagram).toEqual({
+        caption: "hello",
+        placement: "reels",
+        share_to_feed: true,
+      });
+      expect(result.platformPostId).toBe("ig_media_1");
+    });
+
+    it("publish on account with no providerAccountId throws clearly", async () => {
+      const { postForMeProvider } = await import("../post-for-me");
+      await expect(
+        postForMeProvider.publish(
+          makeAccount({ providerAccountId: null }),
+          { videoUrl: "x", caption: "y" },
+        ),
+      ).rejects.toThrow(/has no providerAccountId/);
+    });
+  });
+
+  describe("publish — poll loop", () => {
+    it("uses post_id (NOT social_post_id) as the filter param", async () => {
+      mockAxiosPost.mockResolvedValueOnce({ data: { id: "sp_99" } });
+      mockAxiosGet.mockResolvedValueOnce({
+        data: { data: [{ post_id: "sp_99", success: true, platform_data: { id: "x" } }] },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+      vi.useFakeTimers();
+
+      const promise = postForMeProvider.publish(makeAccount({ platform: "INSTAGRAM" }), {
+        videoUrl: "x",
+        caption: "c",
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await promise;
+      vi.useRealTimers();
+
+      const [, opts] = mockAxiosGet.mock.calls[0];
+      expect((opts as { params: Record<string, string> }).params).toEqual({
+        post_id: "sp_99",
+      });
+    });
+
+    it("throws if PFM marks the result as failed (success: false)", async () => {
+      mockAxiosPost.mockResolvedValueOnce({ data: { id: "sp_fail" } });
+      mockAxiosGet.mockResolvedValueOnce({
+        data: { data: [{ post_id: "sp_fail", success: false, error: "TikTok rejected the video" }] },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+      vi.useFakeTimers();
+
+      const promise = postForMeProvider.publish(makeAccount({ platform: "INSTAGRAM" }), {
+        videoUrl: "x",
+        caption: "c",
+      });
+      // Register the rejection expectation BEFORE advancing timers so Vitest
+      // sees the catch handler attached — otherwise the rejection fires as
+      // unhandled before .rejects.toThrow attaches.
+      const rejection = expect(promise).rejects.toThrow(/TikTok rejected the video/);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await rejection;
+      vi.useRealTimers();
+    });
+
+    it("times out after ~5 minutes of pending results", async () => {
+      mockAxiosPost.mockResolvedValueOnce({ data: { id: "sp_slow" } });
+      mockAxiosGet.mockResolvedValue({ data: { data: [] } });
+      const { postForMeProvider } = await import("../post-for-me");
+      vi.useFakeTimers();
+
+      const promise = postForMeProvider.publish(makeAccount({ platform: "INSTAGRAM" }), {
+        videoUrl: "x",
+        caption: "c",
+      });
+      const rejection = expect(promise).rejects.toThrow(/did not complete within timeout/);
+      // 60 polls × 5s = 300s
+      await vi.advanceTimersByTimeAsync(305_000);
+      await rejection;
+      vi.useRealTimers();
+    });
+  });
+
+  describe("syncPosts — feed normalization", () => {
+    it("normalizes IG metrics shape (likes/comments/views/saved/shares)", async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              platform: "instagram",
+              platform_post_id: "ig_1",
+              posted_at: "2026-05-18T10:00:00Z",
+              caption: "hi",
+              media: [{ url: "https://cdn/img.jpg", thumbnail_url: "https://cdn/thumb.jpg" }],
+              metrics: {
+                likes: 100,
+                comments: 5,
+                views: 1000,
+                shares: 3,
+                saved: 12,
+                reach: 800,
+              },
+            },
+          ],
+          meta: { cursor: null, has_more: false },
+        },
+      });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      const result = await postForMeProvider.syncPosts(
+        makeAccount({ platform: "INSTAGRAM" }),
+      );
+
+      expect(result).toEqual({ synced: 1, errors: 0 });
+      const upsertCall = mockPlatformPostUpsert.mock.calls[0][0] as {
+        create: { viewCount: number; likeCount: number; commentCount: number; shareCount: number; savedCount: number; mediaUrl: string };
+      };
+      expect(upsertCall.create).toMatchObject({
+        viewCount: 1000,
+        likeCount: 100,
+        commentCount: 5,
+        shareCount: 3,
+        savedCount: 12,
+        // prefers thumbnail over media url
+        mediaUrl: "https://cdn/thumb.jpg",
+      });
+    });
+
+    it("normalizes TikTok consumer metrics shape (*_count + no saved)", async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              platform: "tiktok",
+              platform_post_id: "tt_1",
+              posted_at: "2026-05-18T10:00:00Z",
+              media: [{ url: "https://cdn/v.mp4" }],
+              metrics: {
+                like_count: 50,
+                comment_count: 2,
+                share_count: 1,
+                view_count: 5000,
+              },
+            },
+          ],
+          meta: { cursor: null, has_more: false },
+        },
+      });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount({ platform: "TIKTOK" }));
+
+      const upsertCall = mockPlatformPostUpsert.mock.calls[0][0] as {
+        create: { viewCount: number; likeCount: number; savedCount: number };
+      };
+      expect(upsertCall.create).toMatchObject({
+        viewCount: 5000,
+        likeCount: 50,
+        savedCount: 0, // not exposed for TikTok consumer
+      });
+    });
+
+    it("handles TikTok Business metrics fallback (video_views + favorites)", async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              platform: "tiktok",
+              platform_post_id: "tt_biz",
+              posted_at: "2026-05-18T10:00:00Z",
+              media: [],
+              metrics: {
+                likes: 80,
+                comments: 4,
+                shares: 2,
+                favorites: 30,
+                video_views: 12345,
+              },
+            },
+          ],
+          meta: { cursor: null, has_more: false },
+        },
+      });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      await postForMeProvider.syncPosts(makeAccount({ platform: "TIKTOK" }));
+
+      const upsertCall = mockPlatformPostUpsert.mock.calls[0][0] as {
+        create: { viewCount: number; likeCount: number; savedCount: number };
+      };
+      expect(upsertCall.create).toMatchObject({
+        viewCount: 12345,
+        likeCount: 80,
+        savedCount: 30,
+      });
+    });
+
+    it("skips items with no platform_post_id and counts as error", async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [
+            { platform: "instagram", platform_post_id: null, metrics: {} },
+            { platform: "instagram", platform_post_id: "ig_ok", metrics: { likes: 1 } },
+          ],
+          meta: { cursor: null, has_more: false },
+        },
+      });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      const result = await postForMeProvider.syncPosts(
+        makeAccount({ platform: "INSTAGRAM" }),
+      );
+      expect(result).toEqual({ synced: 1, errors: 1 });
+    });
+
+    it("returns {synced:0, errors:0} when account has no providerAccountId", async () => {
+      const { postForMeProvider } = await import("../post-for-me");
+      const result = await postForMeProvider.syncPosts(
+        makeAccount({ providerAccountId: null }),
+      );
+      expect(result).toEqual({ synced: 0, errors: 0 });
+      expect(mockAxiosGet).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("syncPosts — pagination + stress", () => {
+    it("follows meta.cursor through pages until has_more=false", async () => {
+      mockAxiosGet
+        .mockResolvedValueOnce({
+          data: {
+            data: [
+              { platform: "instagram", platform_post_id: "p1", metrics: {}, media: [] },
+            ],
+            meta: { cursor: "cur-2", has_more: true },
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            data: [
+              { platform: "instagram", platform_post_id: "p2", metrics: {}, media: [] },
+            ],
+            meta: { cursor: "cur-3", has_more: true },
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            data: [
+              { platform: "instagram", platform_post_id: "p3", metrics: {}, media: [] },
+            ],
+            meta: { cursor: null, has_more: false },
+          },
+        });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      const result = await postForMeProvider.syncPosts(
+        makeAccount({ platform: "INSTAGRAM" }),
+      );
+
+      expect(result.synced).toBe(3);
+      expect(mockAxiosGet).toHaveBeenCalledTimes(3);
+      // cursor passed on requests 2 + 3
+      const call2Params = (mockAxiosGet.mock.calls[1][1] as { params: Record<string, string> }).params;
+      const call3Params = (mockAxiosGet.mock.calls[2][1] as { params: Record<string, string> }).params;
+      expect(call2Params.cursor).toBe("cur-2");
+      expect(call3Params.cursor).toBe("cur-3");
+    });
+
+    it("stops at the 6-page cap to avoid runaway requests (stress)", async () => {
+      // Every page reports has_more=true with a non-null cursor — infinite.
+      mockAxiosGet.mockResolvedValue({
+        data: {
+          data: [{ platform: "instagram", platform_post_id: "loop", metrics: {}, media: [] }],
+          meta: { cursor: "next", has_more: true },
+        },
+      });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      const result = await postForMeProvider.syncPosts(
+        makeAccount({ platform: "INSTAGRAM" }),
+      );
+
+      // 6 pages × 1 item — should stop at the cap, not loop forever.
+      expect(mockAxiosGet).toHaveBeenCalledTimes(6);
+      expect(result.synced).toBe(6);
+    });
+
+    it("handles a single page with 50 items efficiently (batch upsert)", async () => {
+      const items = Array.from({ length: 50 }, (_, i) => ({
+        platform: "instagram",
+        platform_post_id: `bulk_${i}`,
+        posted_at: "2026-05-18T10:00:00Z",
+        caption: `post ${i}`,
+        media: [],
+        metrics: { likes: i, comments: 0, views: i * 10, shares: 0, saved: 0 },
+      }));
+      mockAxiosGet.mockResolvedValueOnce({
+        data: { data: items, meta: { cursor: null, has_more: false } },
+      });
+      mockPlatformPostUpsert.mockResolvedValue({});
+      const { postForMeProvider } = await import("../post-for-me");
+
+      const start = Date.now();
+      const result = await postForMeProvider.syncPosts(
+        makeAccount({ platform: "INSTAGRAM" }),
+      );
+      const elapsedMs = Date.now() - start;
+
+      expect(result).toEqual({ synced: 50, errors: 0 });
+      expect(mockPlatformPostUpsert).toHaveBeenCalledTimes(50);
+      // Sanity: 50 sequential mocked upserts should finish well under 1s.
+      expect(elapsedMs).toBeLessThan(2000);
+    });
+  });
+
+  describe("findRecentSocialAccount", () => {
+    it("queries with external_id + platform slug + status=connected", async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              id: "sa_z",
+              platform: "instagram",
+              username: "alice",
+              user_id: "ig_999",
+              status: "connected",
+            },
+          ],
+        },
+      });
+      const { findRecentSocialAccount } = await import("../post-for-me");
+      const r = await findRecentSocialAccount("user-001", "INSTAGRAM");
+      expect(r?.id).toBe("sa_z");
+      const params = (mockAxiosGet.mock.calls[0][1] as { params: Record<string, string> })
+        .params;
+      expect(params).toEqual({
+        external_id: "user-001",
+        platform: "instagram",
+        status: "connected",
+      });
+    });
+
+    it("returns the lexicographically-latest account id when multiple are returned", async () => {
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [
+            { id: "sa_aaa", status: "connected", user_id: "1" },
+            { id: "sa_zzz", status: "connected", user_id: "2" },
+            { id: "sa_mmm", status: "connected", user_id: "3" },
+          ],
+        },
+      });
+      const { findRecentSocialAccount } = await import("../post-for-me");
+      const r = await findRecentSocialAccount("u", "TIKTOK");
+      expect(r?.id).toBe("sa_zzz");
+    });
+
+    it("returns null when PFM returns no accounts", async () => {
+      mockAxiosGet.mockResolvedValueOnce({ data: { data: [] } });
+      const { findRecentSocialAccount } = await import("../post-for-me");
+      const r = await findRecentSocialAccount("u", "INSTAGRAM");
+      expect(r).toBeNull();
+    });
+  });
+
+  describe("disconnectSocialAccount", () => {
+    it("posts to /v1/social-accounts/{id}/disconnect", async () => {
+      mockAxiosPost.mockResolvedValueOnce({ data: { id: "sa_x", status: "disconnected" } });
+      const { disconnectSocialAccount } = await import("../post-for-me");
+      await disconnectSocialAccount("sa_x");
+      expect(mockAxiosPost.mock.calls[0][0]).toBe(
+        "https://api.postforme.dev/v1/social-accounts/sa_x/disconnect",
+      );
+    });
+
+    it("URL-encodes the account ID", async () => {
+      mockAxiosPost.mockResolvedValueOnce({ data: {} });
+      const { disconnectSocialAccount } = await import("../post-for-me");
+      await disconnectSocialAccount("sa with space");
+      expect(mockAxiosPost.mock.calls[0][0]).toBe(
+        "https://api.postforme.dev/v1/social-accounts/sa%20with%20space/disconnect",
+      );
+    });
+  });
+});

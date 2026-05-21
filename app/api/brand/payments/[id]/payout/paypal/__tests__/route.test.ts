@@ -1,0 +1,322 @@
+/**
+ * Integration tests for POST /api/brand/payments/[id]/payout/paypal.
+ * Mocks brand-auth, Prisma, encrypt, notification-service, and
+ * sendPayPalPayout. Verifies auth, state-machine, provider gating,
+ * payout info requirements, happy-path state updates, and failure handling.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+// ── Mock brand-auth ────────────────────────────────────────────────────────
+const mockRequireBrandSession = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: (...args: unknown[]) => mockRequireBrandSession(...args),
+  requireBrandOwner: (...args: unknown[]) => mockRequireBrandSession(...args),
+}));
+
+// ── Mock Prisma ────────────────────────────────────────────────────────────
+const mockPrisma = vi.hoisted(() => ({
+  payment: {
+    findUnique: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(async () => ({ count: 1 })),
+  },
+  creatorPayoutInfo: {
+    findUnique: vi.fn(),
+  },
+  paymentTransaction: {
+    upsert: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: mockPrisma,
+}));
+
+// ── Mock encrypt ───────────────────────────────────────────────────────────
+const mockDecrypt = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/encrypt", () => ({
+  decrypt: (...args: unknown[]) => mockDecrypt(...args),
+  encrypt: vi.fn(),
+}));
+
+// ── Mock notification-service ──────────────────────────────────────────────
+const mockCreateNotification = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: (...args: unknown[]) => mockCreateNotification(...args),
+}));
+
+// ── Mock sendPayPalPayout ──────────────────────────────────────────────────
+const mockSendPayPalPayout = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/payout/paypal-payouts", () => ({
+  sendPayPalPayout: (...args: unknown[]) => mockSendPayPalPayout(...args),
+}));
+
+// ── Imports (after mocks) ──────────────────────────────────────────────────
+import { POST } from "@/app/api/brand/payments/[id]/payout/paypal/route";
+
+// ── Fixtures ───────────────────────────────────────────────────────────────
+const brandSession = {
+  userId: "brand-1",
+  brandId: "brand-1",
+  teamRole: "OWNER" as const,
+  error: null,
+};
+
+function basePayment(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "pay-1",
+    brandId: "brand-1",
+    creatorId: "creator-1",
+    amount: 50,
+    currency: "USD",
+    status: "PENDING",
+    provider: null,
+    providerPayoutId: null,
+    approvedAt: null,
+    sentAt: null,
+    failureReason: null,
+    brand: { id: "brand-1", name: "Acme", email: "brand@acme.com" },
+    creator: { id: "creator-1", name: "Jane", email: "jane@example.com" },
+    campaign: { id: "camp-1", name: "Summer UGC" },
+    ...overrides,
+  };
+}
+
+function ctx(id: string) {
+  return { params: Promise.resolve({ id }) };
+}
+
+function req(): NextRequest {
+  return new NextRequest("http://localhost/api/brand/payments/pay-1/payout/paypal", {
+    method: "POST",
+  });
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("POST /api/brand/payments/[id]/payout/paypal", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+
+    mockRequireBrandSession.mockResolvedValue(brandSession);
+    mockPrisma.payment.findUnique.mockResolvedValue(basePayment());
+    mockPrisma.payment.update.mockResolvedValue({});
+    mockPrisma.paymentTransaction.upsert.mockResolvedValue({});
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue({
+      creatorId: "creator-1",
+      brandId: "brand-1",
+      method: "PAYPAL",
+      details: "enc-details",
+    });
+
+    mockDecrypt.mockImplementation((v: string) => {
+      if (v === "enc-details") {
+        return JSON.stringify({ paypalEmail: "creator-paypal@example.com" });
+      }
+      return v;
+    });
+
+    mockCreateNotification.mockResolvedValue(undefined);
+    mockSendPayPalPayout.mockResolvedValue({
+      ok: true,
+      payoutBatchId: "BATCH-1",
+      requestPayload: { safe: true },
+      responsePayload: { batch_header: { payout_batch_id: "BATCH-1" } },
+    });
+  });
+
+  it("returns 401 when unauthenticated", async () => {
+    mockRequireBrandSession.mockResolvedValueOnce({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+      }),
+    });
+
+    const res = await POST(req(), ctx("pay-1"));
+    expect(res.status).toBe(401);
+    expect(mockPrisma.payment.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for non-brand users", async () => {
+    mockRequireBrandSession.mockResolvedValueOnce({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: new Response(JSON.stringify({ error: "Forbidden" }), {
+        status: 403,
+      }),
+    });
+
+    const res = await POST(req(), ctx("pay-1"));
+    expect(res.status).toBe(403);
+    expect(mockPrisma.payment.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when payment not found", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValueOnce(null);
+
+    const res = await POST(req(), ctx("missing"));
+    expect(res.status).toBe(404);
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when payment belongs to a different brand (don't leak existence)", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValueOnce(
+      basePayment({ brandId: "other-brand" }),
+    );
+
+    const res = await POST(req(), ctx("pay-1"));
+    expect(res.status).toBe(404);
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when payment status is CONFIRMED", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValueOnce(
+      basePayment({ status: "CONFIRMED" }),
+    );
+
+    const res = await POST(req(), ctx("pay-1"));
+    expect(res.status).toBe(400);
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when payment status is SENT", async () => {
+    mockPrisma.payment.findUnique.mockResolvedValueOnce(
+      basePayment({ status: "SENT" }),
+    );
+
+    const res = await POST(req(), ctx("pay-1"));
+    expect(res.status).toBe(400);
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when creator has no CreatorPayoutInfo", async () => {
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValueOnce(null);
+
+    const res = await POST(req(), ctx("pay-1"));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/PayPal info/i);
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when creator's payout method is WISE (not PAYPAL)", async () => {
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValueOnce({
+      creatorId: "creator-1",
+      brandId: "brand-1",
+      method: "WISE",
+      details: "enc-details",
+    });
+
+    const res = await POST(req(), ctx("pay-1"));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/PayPal info/i);
+    expect(mockSendPayPalPayout).not.toHaveBeenCalled();
+  });
+
+  it("happy path: updates Payment to SENT, sets providerPayoutId, upserts PaymentTransaction, notifies creator", async () => {
+    const res = await POST(req(), ctx("pay-1"));
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({
+      ok: true,
+      payoutBatchId: "BATCH-1",
+    });
+
+    expect(mockSendPayPalPayout).toHaveBeenCalledTimes(1);
+    expect(mockSendPayPalPayout.mock.calls[0]![0]).toBe("brand-1");
+    expect(mockSendPayPalPayout.mock.calls[0]![1]).toMatchObject({
+      paymentId: "pay-1",
+      recipientEmail: "creator-paypal@example.com",
+      amount: 50,
+      currency: "USD",
+    });
+
+    // Payment.updateMany (atomic claim) called first with SENT, provider=PAYPAL
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledTimes(1);
+    const claimArgs = mockPrisma.payment.updateMany.mock.calls[0]?.[0] as
+      | { where: { id: string; status: { in: string[] } }; data: Record<string, unknown> }
+      | undefined;
+    expect(claimArgs?.where.id).toBe("pay-1");
+    expect(claimArgs?.where.status.in).toEqual(["PENDING", "APPROVED"]);
+    expect(claimArgs?.data).toMatchObject({
+      status: "SENT",
+      provider: "PAYPAL",
+    });
+
+    // Payment.update then attaches providerPayoutId (status already claimed)
+    expect(mockPrisma.payment.update).toHaveBeenCalledTimes(1);
+    const updateArgs = mockPrisma.payment.update.mock.calls[0]![0];
+    expect(updateArgs.where).toEqual({ id: "pay-1" });
+    expect(updateArgs.data).toMatchObject({
+      providerPayoutId: "BATCH-1",
+      failureReason: null,
+    });
+
+    // PaymentTransaction upserted
+    expect(mockPrisma.paymentTransaction.upsert).toHaveBeenCalledTimes(1);
+    const upsertArgs = mockPrisma.paymentTransaction.upsert.mock.calls[0]![0];
+    expect(upsertArgs.where).toEqual({ paymentId: "pay-1" });
+    expect(upsertArgs.update).toMatchObject({
+      provider: "PAYPAL",
+      providerPayoutId: "BATCH-1",
+      providerStatus: "PENDING",
+    });
+
+    // Creator notification
+    expect(mockCreateNotification).toHaveBeenCalledTimes(1);
+    expect(mockCreateNotification.mock.calls[0]![0]).toMatchObject({
+      userId: "creator-1",
+      type: "PAYOUT_SENT",
+    });
+  });
+
+  it("failure path: sendPayPalPayout returns ok:false → Payment FAILED, brand notified, 500 status", async () => {
+    mockSendPayPalPayout.mockResolvedValueOnce({
+      ok: false,
+      error: "Receiver is unregistered",
+      requestPayload: { items: [{ receiver: "***redacted***" }] },
+      responsePayload: { name: "VALIDATION_ERROR" },
+    });
+
+    const res = await POST(req(), ctx("pay-1"));
+
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.error).toMatch(/unregistered/i);
+
+    // Payment marked FAILED with failureReason + provider=PAYPAL
+    expect(mockPrisma.payment.update).toHaveBeenCalledTimes(1);
+    const updateArgs = mockPrisma.payment.update.mock.calls[0]![0];
+    expect(updateArgs.data).toMatchObject({
+      status: "FAILED",
+      provider: "PAYPAL",
+    });
+    expect(updateArgs.data.failureReason).toMatch(/unregistered/i);
+
+    // Brand notification (not creator) on failure
+    expect(mockCreateNotification).toHaveBeenCalledTimes(1);
+    expect(mockCreateNotification.mock.calls[0]![0]).toMatchObject({
+      userId: "brand-1",
+      type: "PAYOUT_FAILED",
+    });
+
+    // PaymentTransaction still upserted with FAILED status
+    expect(mockPrisma.paymentTransaction.upsert).toHaveBeenCalledTimes(1);
+    const upsertArgs = mockPrisma.paymentTransaction.upsert.mock.calls[0]![0];
+    expect(upsertArgs.update).toMatchObject({
+      provider: "PAYPAL",
+      providerStatus: "FAILED",
+    });
+  });
+});

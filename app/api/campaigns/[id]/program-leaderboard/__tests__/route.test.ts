@@ -1,0 +1,656 @@
+/**
+ * Integration + stress tests for GET /api/campaigns/[id]/program-leaderboard.
+ *
+ * Validates:
+ *  - Auth: 401 unauthenticated, 403 non-member, 200 for owner/brand/member
+ *  - Input validation: invalid ?view param -> 400
+ *  - Edge cases: campaign not found, not-a-brand campaign, empty program
+ *  - Creators view: aggregation across every Campaign row for the brand,
+ *    ranking by totalViews desc, distinct-handle dedup
+ *  - Videos view: top-25 cap, ordering by views desc, platform URL builder
+ *  - Image resolution is delegated to resolveDisplayImage
+ *  - Stress: 500 creators × 4 posts × 2 targets (8000 target rows) completes
+ *    fast, returns correct ranks and totals
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+// ── Mock session ──────────────────────────────────────────────────────────
+const mockRequireSession = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/session", () => ({
+  requireSession: (...args: unknown[]) => mockRequireSession(...args),
+}));
+
+// ── Mock Prisma ────────────────────────────────────────────────────────────
+const mockPrisma = vi.hoisted(() => ({
+  campaign: {
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+  },
+  brandMembership: {
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+  },
+  scheduledPost: {
+    findMany: vi.fn(),
+  },
+  postTarget: {
+    findMany: vi.fn(),
+  },
+  payment: {
+    findMany: vi.fn(),
+  },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+// ── Mock image resolver (identity passthrough) ────────────────────────────
+const mockResolveDisplayImage = vi.hoisted(() =>
+  vi.fn(async (v: string | null) => v),
+);
+vi.mock("@/lib/resolve-image", () => ({
+  resolveDisplayImage: (v: string | null) => mockResolveDisplayImage(v),
+}));
+
+import { GET } from "@/app/api/campaigns/[id]/program-leaderboard/route";
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+function makeRequest(view?: string): NextRequest {
+  const qs = view ? `?view=${view}` : "";
+  return new NextRequest(`http://localhost/api/campaigns/camp-1/program-leaderboard${qs}`);
+}
+
+const authedSession = {
+  session: { user: { id: "user-1" } },
+  userId: "user-1",
+  error: null,
+};
+
+const brandCampaign = {
+  brandId: "brand-1",
+  userId: "creator-1",
+};
+
+function stubOwnerAccess() {
+  mockRequireSession.mockResolvedValue({
+    ...authedSession,
+    userId: "creator-1",
+  });
+  mockPrisma.campaign.findUnique.mockResolvedValue(brandCampaign);
+}
+
+function stubMemberAccess() {
+  mockRequireSession.mockResolvedValue({
+    ...authedSession,
+    userId: "creator-2",
+  });
+  mockPrisma.campaign.findUnique.mockResolvedValue(brandCampaign);
+  mockPrisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-1" });
+}
+
+function stubBrandAccess() {
+  mockRequireSession.mockResolvedValue({
+    ...authedSession,
+    userId: "brand-1",
+  });
+  mockPrisma.campaign.findUnique.mockResolvedValue(brandCampaign);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockResolveDisplayImage.mockImplementation(async (v) => v);
+  mockPrisma.brandMembership.findUnique.mockResolvedValue(null);
+  mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+  mockPrisma.campaign.findMany.mockResolvedValue([
+    { id: "camp-brand" },
+    { id: "camp-creator-1" },
+    { id: "camp-creator-2" },
+  ]);
+  mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
+  mockPrisma.postTarget.findMany.mockResolvedValue([]);
+  mockPrisma.payment.findMany.mockResolvedValue([]);
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Auth
+// ───────────────────────────────────────────────────────────────────────────
+describe("program-leaderboard · auth", () => {
+  it("returns 401 when unauthenticated", async () => {
+    const unauthorized = new Response(null, { status: 401 });
+    mockRequireSession.mockResolvedValue({
+      session: null,
+      userId: null,
+      error: unauthorized,
+    });
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    expect(res).toBe(unauthorized);
+  });
+
+  it("returns 403 when caller is neither owner, brand, nor member", async () => {
+    mockRequireSession.mockResolvedValue({
+      ...authedSession,
+      userId: "outsider",
+    });
+    mockPrisma.campaign.findUnique.mockResolvedValue(brandCampaign);
+    mockPrisma.brandMembership.findUnique.mockResolvedValue(null);
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.error).toMatch(/Not a member/i);
+  });
+
+  it("allows the campaign owner through", async () => {
+    stubOwnerAccess();
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("allows the brand itself through", async () => {
+    stubBrandAccess();
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("allows a BrandMembership holder through", async () => {
+    stubMemberAccess();
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    expect(res.status).toBe(200);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Edge cases
+// ───────────────────────────────────────────────────────────────────────────
+describe("program-leaderboard · edge cases", () => {
+  it("returns 400 for an unknown view value", async () => {
+    mockRequireSession.mockResolvedValue(authedSession);
+    const res = await GET(makeRequest("garbage"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("defaults to creators view when ?view is omitted", async () => {
+    stubBrandAccess();
+    const res = await GET(makeRequest(), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(mockPrisma.scheduledPost.findMany).toHaveBeenCalled();
+  });
+
+  it("returns 404 when the campaign does not exist", async () => {
+    mockRequireSession.mockResolvedValue(authedSession);
+    mockPrisma.campaign.findUnique.mockResolvedValue(null);
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 404 when the campaign has no brandId", async () => {
+    mockRequireSession.mockResolvedValue(authedSession);
+    mockPrisma.campaign.findUnique.mockResolvedValue({
+      brandId: null,
+      userId: "creator-1",
+    });
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("returns an empty array when the program has no campaigns at all", async () => {
+    stubBrandAccess();
+    mockPrisma.campaign.findMany.mockResolvedValue([]);
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([]);
+    expect(mockPrisma.scheduledPost.findMany).not.toHaveBeenCalled();
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Creators view
+// ───────────────────────────────────────────────────────────────────────────
+describe("program-leaderboard · creators view", () => {
+  beforeEach(() => {
+    stubBrandAccess();
+  });
+
+  it("aggregates videoCount and totalViews per creator, ranked desc", async () => {
+    // Creator list comes from BrandMembership (includes creators with zero
+    // posts); post stats layer on top aggregated by post.userId.
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        joinedAt: new Date("2026-01-01T00:00:00Z"),
+        creator: {
+          id: "creator-a",
+          name: "Alice",
+          email: "alice@test.com",
+          image: "https://a.example/pic",
+          connectedAccounts: [
+            { platform: "INSTAGRAM", username: "alice_ig" },
+            { platform: "TIKTOK", username: "alice_tt" },
+            { platform: "INSTAGRAM", username: "alice_ig" }, // duplicate
+          ],
+        },
+      },
+      {
+        creatorId: "creator-b",
+        joinedAt: new Date("2026-01-02T00:00:00Z"),
+        creator: {
+          id: "creator-b",
+          name: "Bob",
+          email: "bob@test.com",
+          image: null,
+          connectedAccounts: [{ platform: "TIKTOK", username: "bob_tt" }],
+        },
+      },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      {
+        userId: "creator-a",
+        targets: [{ viewCount: 1000 }, { viewCount: 500 }],
+      },
+      {
+        userId: "creator-a",
+        targets: [{ viewCount: 2000 }],
+      },
+      {
+        userId: "creator-b",
+        targets: [{ viewCount: 100 }],
+      },
+    ]);
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+
+    expect(body).toHaveLength(2);
+    expect(body[0]).toMatchObject({
+      rank: 1,
+      creatorId: "creator-a",
+      name: "Alice",
+      videoCount: 2,
+      totalViews: 3500,
+    });
+    expect(body[0].handles).toEqual(
+      expect.arrayContaining([
+        { platform: "INSTAGRAM", username: "alice_ig" },
+        { platform: "TIKTOK", username: "alice_tt" },
+      ]),
+    );
+    // Dedup — instagram handle only appears once
+    const igCount = body[0].handles.filter(
+      (h: { platform: string }) => h.platform === "INSTAGRAM",
+    ).length;
+    expect(igCount).toBe(1);
+
+    expect(body[1]).toMatchObject({
+      rank: 2,
+      creatorId: "creator-b",
+      videoCount: 1,
+      totalViews: 100,
+    });
+  });
+
+  it("handles posts with null viewCount as 0 views", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        joinedAt: new Date("2026-01-01T00:00:00Z"),
+        creator: {
+          id: "creator-a",
+          name: "Alice",
+          email: "alice@test.com",
+          image: null,
+          connectedAccounts: [],
+        },
+      },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      {
+        userId: "creator-a",
+        targets: [{ viewCount: null }, { viewCount: null }],
+      },
+    ]);
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+    expect(body[0].totalViews).toBe(0);
+    expect(body[0].videoCount).toBe(1);
+  });
+
+  it("only aggregates across campaigns for this brand (query scoping)", async () => {
+    await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const call = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
+    expect(call.where.campaignId.in).toEqual([
+      "camp-brand",
+      "camp-creator-1",
+      "camp-creator-2",
+    ]);
+    expect(call.where.status).toBe("PUBLISHED");
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Videos view
+// ───────────────────────────────────────────────────────────────────────────
+describe("program-leaderboard · videos view", () => {
+  beforeEach(() => {
+    stubBrandAccess();
+  });
+
+  it("builds Instagram and TikTok URLs and orders by views desc", async () => {
+    mockPrisma.postTarget.findMany.mockResolvedValue([
+      {
+        platformPostId: "IG_ABC",
+        publishedAt: new Date("2026-04-10T10:00:00Z"),
+        viewCount: 5000,
+        connectedAccount: { platform: "INSTAGRAM", username: "alice_ig" },
+        scheduledPost: {
+          id: "post-1",
+          userId: "creator-a",
+          video: { thumbnailPath: null },
+          user: { name: "Alice", image: null },
+        },
+      },
+      {
+        platformPostId: "TT_XYZ",
+        publishedAt: new Date("2026-04-11T10:00:00Z"),
+        viewCount: 9000,
+        connectedAccount: { platform: "TIKTOK", username: "bob_tt" },
+        scheduledPost: {
+          id: "post-2",
+          userId: "creator-b",
+          video: { thumbnailPath: null },
+          user: { name: "Bob", image: null },
+        },
+      },
+      {
+        platformPostId: null,
+        publishedAt: null,
+        viewCount: 20,
+        connectedAccount: { platform: "INSTAGRAM", username: "carl_ig" },
+        scheduledPost: {
+          id: "post-3",
+          userId: "creator-c",
+          video: { thumbnailPath: null },
+          user: { name: "Carl", image: null },
+        },
+      },
+    ]);
+
+    const res = await GET(makeRequest("videos"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+
+    expect(body).toHaveLength(3);
+    expect(body[0]).toMatchObject({
+      rank: 1,
+      postId: "post-2",
+      platform: "TIKTOK",
+      username: "bob_tt",
+      views: 9000,
+      postUrl: "https://www.tiktok.com/@bob_tt/video/TT_XYZ",
+    });
+    expect(body[1]).toMatchObject({
+      rank: 2,
+      postId: "post-1",
+      platform: "INSTAGRAM",
+      postUrl: "https://www.instagram.com/reel/IG_ABC/",
+    });
+    expect(body[2]).toMatchObject({
+      rank: 3,
+      postId: "post-3",
+      platformPostId: null,
+      postUrl: null, // no platformPostId ⇒ no URL
+    });
+  });
+
+  it("caps results at 25 videos even if the query returns 50", async () => {
+    const targets = Array.from({ length: 50 }, (_, i) => ({
+      platformPostId: `IG_${i}`,
+      publishedAt: new Date("2026-04-10T10:00:00Z"),
+      viewCount: 10_000 - i, // strictly decreasing so order is stable
+      connectedAccount: { platform: "INSTAGRAM", username: `u${i}` },
+      scheduledPost: {
+        id: `post-${i}`,
+        userId: `creator-${i}`,
+        video: { thumbnailPath: null },
+        user: { name: `User ${i}`, image: null },
+      },
+    }));
+    mockPrisma.postTarget.findMany.mockResolvedValue(targets);
+
+    const res = await GET(makeRequest("videos"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+
+    expect(body).toHaveLength(25);
+    expect(body[0].rank).toBe(1);
+    expect(body[24].rank).toBe(25);
+    // top entry should be the highest view count from the input
+    expect(body[0].views).toBe(10_000);
+  });
+
+  it("treats null viewCount as 0 in the ranking", async () => {
+    mockPrisma.postTarget.findMany.mockResolvedValue([
+      {
+        platformPostId: "IG_1",
+        publishedAt: null,
+        viewCount: null,
+        connectedAccount: { platform: "INSTAGRAM", username: "u" },
+        scheduledPost: {
+          id: "p1",
+          userId: "c1",
+          video: { thumbnailPath: null },
+          user: { name: "A", image: null },
+        },
+      },
+    ]);
+    const res = await GET(makeRequest("videos"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+    expect(body[0].views).toBe(0);
+  });
+
+  it("filters to PUBLISHED posts inside program campaigns only", async () => {
+    await GET(makeRequest("videos"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const call = mockPrisma.postTarget.findMany.mock.calls[0][0];
+    expect(call.where.status).toBe("PUBLISHED");
+    expect(call.where.scheduledPost.status).toBe("PUBLISHED");
+    expect(call.where.scheduledPost.campaignId.in).toEqual([
+      "camp-brand",
+      "camp-creator-1",
+      "camp-creator-2",
+    ]);
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Image resolution delegation
+// ───────────────────────────────────────────────────────────────────────────
+describe("program-leaderboard · image resolution", () => {
+  it("calls resolveDisplayImage for every creator in the creators view", async () => {
+    stubBrandAccess();
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-a",
+        joinedAt: new Date("2026-01-01T00:00:00Z"),
+        creator: {
+          id: "creator-a",
+          name: "Alice",
+          email: "alice@test.com",
+          image: "avatars/alice/avatar.jpg",
+          connectedAccounts: [],
+        },
+      },
+      {
+        creatorId: "creator-b",
+        joinedAt: new Date("2026-01-02T00:00:00Z"),
+        creator: {
+          id: "creator-b",
+          name: "Bob",
+          email: "bob@test.com",
+          image: "https://bob.example/pic",
+          connectedAccounts: [],
+        },
+      },
+    ]);
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      {
+        userId: "creator-a",
+        targets: [{ viewCount: 100 }],
+      },
+      {
+        userId: "creator-b",
+        targets: [{ viewCount: 50 }],
+      },
+    ]);
+    mockResolveDisplayImage.mockImplementation(async (v) =>
+      v === null ? null : `signed:${v}`,
+    );
+
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const body = await res.json();
+
+    expect(mockResolveDisplayImage).toHaveBeenCalledTimes(2);
+    expect(body[0].image).toBe("signed:avatars/alice/avatar.jpg");
+    expect(body[1].image).toBe("signed:https://bob.example/pic");
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Stress test
+// ───────────────────────────────────────────────────────────────────────────
+describe("program-leaderboard · stress", () => {
+  it("handles 500 creators × multi-post aggregation under 500ms", async () => {
+    stubBrandAccess();
+
+    const CREATORS = 500;
+    const POSTS_PER_CREATOR = 4;
+    const TARGETS_PER_POST = 2;
+
+    // Seed memberships for all 500 creators (creators view sources from here)
+    const memberships = Array.from({ length: CREATORS }, (_, i) => ({
+      creatorId: `creator-${i}`,
+      joinedAt: new Date(2026, 0, 1 + (i % 28)),
+      creator: {
+        id: `creator-${i}`,
+        name: `Creator ${i}`,
+        email: `creator-${i}@test.com`,
+        image: null,
+        connectedAccounts: [
+          { platform: "INSTAGRAM", username: `handle_${i}` },
+        ],
+      },
+    }));
+    mockPrisma.brandMembership.findMany.mockResolvedValue(memberships);
+
+    const posts = [];
+    for (let i = 0; i < CREATORS; i++) {
+      for (let j = 0; j < POSTS_PER_CREATOR; j++) {
+        posts.push({
+          userId: `creator-${i}`,
+          // 100 views per target ⇒ each post = 200 views,
+          // each creator ⇒ 4 posts × 200 = 800 views
+          targets: Array.from({ length: TARGETS_PER_POST }, () => ({
+            viewCount: 100 + i, // unique per creator so ranks are deterministic
+          })),
+        });
+      }
+    }
+    mockPrisma.scheduledPost.findMany.mockResolvedValue(posts);
+
+    const start = performance.now();
+    const res = await GET(makeRequest("creators"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const elapsed = performance.now() - start;
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    expect(body).toHaveLength(CREATORS);
+    // Highest index = highest views (100 + i), so creator-499 is rank 1
+    expect(body[0].creatorId).toBe(`creator-${CREATORS - 1}`);
+    expect(body[0].rank).toBe(1);
+    expect(body[0].videoCount).toBe(POSTS_PER_CREATOR);
+    expect(body[0].totalViews).toBe(
+      POSTS_PER_CREATOR * TARGETS_PER_POST * (100 + CREATORS - 1),
+    );
+    // Ranks are dense 1..N
+    expect(body[CREATORS - 1].rank).toBe(CREATORS);
+
+    // Guard against performance regressions — with mocked DB the aggregation
+    // should be near-instant. 500ms is a generous ceiling for CI variance.
+    expect(elapsed).toBeLessThan(500);
+  });
+
+  it("videos stress: 2000 targets ranked and capped to 25", async () => {
+    stubBrandAccess();
+
+    const TARGETS = 2000;
+    const targets = Array.from({ length: TARGETS }, (_, i) => ({
+      platformPostId: `IG_${i}`,
+      publishedAt: new Date("2026-04-10T10:00:00Z"),
+      // Randomize-ish view counts so ordering is non-trivial but deterministic
+      viewCount: ((i * 7919) % 50_000) + 1,
+      connectedAccount: { platform: "INSTAGRAM", username: `u${i}` },
+      scheduledPost: {
+        id: `post-${i}`,
+        userId: `creator-${i % 50}`,
+        video: { thumbnailPath: null },
+        user: { name: `User ${i % 50}`, image: null },
+      },
+    }));
+    mockPrisma.postTarget.findMany.mockResolvedValue(targets);
+
+    const start = performance.now();
+    const res = await GET(makeRequest("videos"), {
+      params: Promise.resolve({ id: "camp-1" }),
+    });
+    const elapsed = performance.now() - start;
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toHaveLength(25);
+    // Top entry is max view count in input
+    const maxView = Math.max(...targets.map((t) => t.viewCount));
+    expect(body[0].views).toBe(maxView);
+    // Strictly descending
+    for (let i = 1; i < body.length; i++) {
+      expect(body[i].views).toBeLessThanOrEqual(body[i - 1].views);
+    }
+    expect(elapsed).toBeLessThan(500);
+  });
+});

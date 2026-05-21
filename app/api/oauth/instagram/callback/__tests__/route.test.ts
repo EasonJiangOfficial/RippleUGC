@@ -1,0 +1,323 @@
+/**
+ * Tests for GET /api/oauth/instagram/callback
+ *
+ * Now wired to the Instagram API with Instagram Login flow:
+ *   - Short token via api.instagram.com/oauth/access_token (POST)
+ *   - Long token via graph.instagram.com/access_token (GET)
+ *   - Username fetch via graph.instagram.com/{ig_user_id} (GET)
+ *
+ * Covers:
+ *   - No session → 401
+ *   - Invalid nonce → invalid_state
+ *   - error query / no code → instagram_denied
+ *   - Token exchange failures → instagram_failed
+ *   - Sensitive params not leaked in logs
+ *   - campaignId propagated through state
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+// ── Mock requireSession ────────────────────────────────────────────────────
+const mockRequireSession = vi.fn();
+vi.mock("@/lib/session", () => ({
+  requireSession: () => mockRequireSession(),
+}));
+
+// ── Mock oauth-state ───────────────────────────────────────────────────────
+const mockVerifyOAuthNonce = vi.fn();
+vi.mock("@/lib/oauth-state", () => ({
+  verifyOAuthNonce: (...args: unknown[]) => mockVerifyOAuthNonce(...args),
+}));
+
+// ── Mock prisma ────────────────────────────────────────────────────────────
+const mockUpsert = vi.fn();
+const mockBrandFindMany = vi.fn();
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    connectedAccount: { upsert: (...args: unknown[]) => mockUpsert(...args) },
+    brandMembership: { findMany: (...args: unknown[]) => mockBrandFindMany(...args) },
+  },
+}));
+
+// ── Mock encrypt ───────────────────────────────────────────────────────────
+vi.mock("@/lib/encrypt", () => ({
+  encrypt: (s: string) => `enc(${s})`,
+  decrypt: (s: string) => s.replace(/^enc\(|\)$/g, ""),
+}));
+
+// ── Mock downstream side-effects ───────────────────────────────────────────
+vi.mock("@/lib/sync/instagram-sync", () => ({
+  syncInstagramPosts: vi.fn().mockResolvedValue({ synced: 0, errors: 0 }),
+}));
+vi.mock("@/lib/instagram/profile", () => ({
+  syncProfileForAccount: vi.fn().mockResolvedValue(true),
+}));
+vi.mock("@/lib/queue", () => ({
+  matchQueue: { add: vi.fn().mockResolvedValue(undefined) },
+}));
+vi.mock("@/lib/matching/migrate-links", () => ({
+  migrateLinksAfterReconnect: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/brand-inspiration", () => ({
+  syncBrandInspirationForCreator: vi.fn().mockResolvedValue(undefined),
+}));
+
+// ── Mock axios ─────────────────────────────────────────────────────────────
+const mockAxiosPost = vi.fn();
+const mockAxiosGet = vi.fn();
+vi.mock("axios", async () => {
+  const actual = await vi.importActual<typeof import("axios")>("axios");
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      post: (...args: unknown[]) => mockAxiosPost(...args),
+      get: (...args: unknown[]) => mockAxiosGet(...args),
+      isAxiosError: actual.isAxiosError,
+    },
+    isAxiosError: actual.isAxiosError,
+  };
+});
+
+// ── Env stubs ──────────────────────────────────────────────────────────────
+vi.stubEnv("NEXTAUTH_URL", "https://app.example.com");
+vi.stubEnv("INSTAGRAM_APP_ID", "test-app-id");
+vi.stubEnv("INSTAGRAM_APP_SECRET", "test-app-secret");
+
+import { GET } from "@/app/api/oauth/instagram/callback/route";
+
+function makeReq(params: Record<string, string>): NextRequest {
+  const url = new URL("https://app.example.com/api/oauth/instagram/callback");
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  return new NextRequest(url.toString());
+}
+
+function shortTokenRes(userId: string | number = "17841405822304914") {
+  // Production code uses transformResponse: [identity] so res.data is raw text.
+  // Mock that here as a string so the regex parser can extract user_id without
+  // losing precision on big integers (>MAX_SAFE_INTEGER).
+  const userIdJson =
+    typeof userId === "string" ? `"${userId}"` : String(userId);
+  return {
+    data: `{"access_token":"short-token","user_id":${userIdJson}}`,
+    status: 200,
+    statusText: "OK",
+    headers: {},
+    config: {
+      headers: {},
+      url: "https://api.instagram.com/oauth/access_token",
+      method: "post",
+    },
+  };
+}
+
+function longTokenRes() {
+  return {
+    data: { access_token: "long-token", token_type: "bearer", expires_in: 5184000 },
+    status: 200,
+    statusText: "OK",
+    headers: {},
+    config: {
+      headers: {},
+      url: "https://graph.instagram.com/access_token",
+      method: "get",
+    },
+  };
+}
+
+function usernameRes(username = "myuser") {
+  return {
+    data: { username, id: "17841405822304914" },
+    status: 200,
+    statusText: "OK",
+    headers: {},
+    config: {
+      headers: {},
+      url: "https://graph.instagram.com/17841405822304914",
+      method: "get",
+    },
+  };
+}
+
+function sessionOk(userId = "test-user-1") {
+  return { userId, error: null };
+}
+
+function sessionUnauthorized() {
+  const { NextResponse } = require("next/server") as typeof import("next/server");
+  return {
+    userId: null,
+    error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+  };
+}
+
+describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockBrandFindMany.mockResolvedValue([]);
+    mockUpsert.mockResolvedValue({ id: "acc-1" });
+  });
+
+  // ── Session guard ─────────────────────────────────────────────────────
+
+  it("redirects with session_expired when no session (popup-friendly)", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionUnauthorized());
+    const res = await GET(makeReq({ code: "c", state: "n" }));
+    // Returns popup-close HTML (200) instead of raw 401 JSON, so the popup
+    // closes and the parent shows a useful toast.
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain("session_expired");
+  });
+
+  // ── Nonce / CSRF ──────────────────────────────────────────────────────
+
+  it("redirects with error=invalid_state when nonce is invalid", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(false);
+    const res = await GET(makeReq({ code: "c", state: "bad" }));
+    expect(await res.text()).toContain("invalid_state");
+  });
+
+  it("redirects with error=invalid_state when state is missing", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(false);
+    const res = await GET(makeReq({ code: "c" }));
+    expect(await res.text()).toContain("invalid_state");
+  });
+
+  // ── Error param / no code ─────────────────────────────────────────────
+
+  it("redirects with instagram_denied when error query param is present", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    const res = await GET(makeReq({ state: "n", error: "access_denied" }));
+    expect(await res.text()).toContain("instagram_denied");
+  });
+
+  it("redirects with instagram_denied when no code", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    const res = await GET(makeReq({ state: "n" }));
+    expect(await res.text()).toContain("instagram_denied");
+  });
+
+  // ── Happy path ────────────────────────────────────────────────────────
+
+  it("upserts ConnectedAccount and redirects success on full happy path", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    mockAxiosPost.mockResolvedValueOnce(shortTokenRes());
+    mockAxiosGet
+      .mockResolvedValueOnce(longTokenRes())
+      .mockResolvedValueOnce(usernameRes("myuser"));
+
+    const res = await GET(makeReq({ code: "c", state: "valid-nonce" }));
+
+    expect(mockUpsert).toHaveBeenCalledTimes(1);
+    const upsertArg = mockUpsert.mock.calls[0][0] as {
+      where: { userId_platform_platformUserId: { platformUserId: string } };
+      create: { username: string; accessToken: string };
+    };
+    expect(upsertArg.where.userId_platform_platformUserId.platformUserId).toBe(
+      "17841405822304914",
+    );
+    expect(upsertArg.create.username).toBe("myuser");
+    expect(upsertArg.create.accessToken).toBe("enc(long-token)");
+
+    const body = await res.text();
+    expect(body).toContain("/accounts?success=instagram");
+  });
+
+  it("propagates campaignId from state to success redirect", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    mockAxiosPost.mockResolvedValueOnce(shortTokenRes());
+    mockAxiosGet
+      .mockResolvedValueOnce(longTokenRes())
+      .mockResolvedValueOnce(usernameRes());
+
+    const res = await GET(
+      makeReq({ code: "c", state: "valid-nonce:camp-abc-123" }),
+    );
+
+    const body = await res.text();
+    expect(body).toContain("campaigns/camp-abc-123");
+  });
+
+  // ── Token exchange failures ───────────────────────────────────────────
+
+  it("redirects instagram_failed when short token exchange fails", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    mockAxiosPost.mockRejectedValueOnce(new Error("bad code"));
+    const res = await GET(makeReq({ code: "c", state: "valid-nonce" }));
+    expect(await res.text()).toContain("instagram_failed");
+  });
+
+  it("redirects instagram_failed when long token exchange fails", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    mockAxiosPost.mockResolvedValueOnce(shortTokenRes());
+    mockAxiosGet.mockRejectedValueOnce(new Error("expired"));
+    const res = await GET(makeReq({ code: "c", state: "valid-nonce" }));
+    expect(await res.text()).toContain("instagram_failed");
+  });
+
+  it("redirects instagram_failed when username fetch fails", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    mockAxiosPost.mockResolvedValueOnce(shortTokenRes());
+    mockAxiosGet
+      .mockResolvedValueOnce(longTokenRes())
+      .mockRejectedValueOnce(new Error("not found"));
+    const res = await GET(makeReq({ code: "c", state: "valid-nonce" }));
+    expect(await res.text()).toContain("instagram_failed");
+  });
+
+  // ── Sensitive data hygiene ────────────────────────────────────────────
+
+  it("does not log client_secret or access_token in error logging", async () => {
+    const consoleErrorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
+
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+
+    const axiosErr = new Error("Axios request failed") as Error & {
+      isAxiosError: boolean;
+      response: { status: number; data: unknown };
+      config: {
+        url: string;
+        method: string;
+        params: Record<string, string>;
+      };
+    };
+    axiosErr.isAxiosError = true;
+    axiosErr.response = {
+      status: 400,
+      data: { error_message: "bad code" },
+    };
+    axiosErr.config = {
+      url: "https://api.instagram.com/oauth/access_token",
+      method: "post",
+      params: {
+        client_secret: "SUPER_SECRET",
+        code: "auth-code",
+        client_id: "app-id",
+      },
+    };
+
+    mockAxiosPost.mockRejectedValueOnce(axiosErr);
+
+    await GET(makeReq({ code: "c", state: "valid-nonce" }));
+
+    const allErrorLogs = consoleErrorSpy.mock.calls
+      .map((args) => JSON.stringify(args))
+      .join(" ");
+    expect(allErrorLogs).not.toContain("SUPER_SECRET");
+
+    consoleErrorSpy.mockRestore();
+  });
+});

@@ -1,0 +1,298 @@
+/**
+ * Stress tests — Pay cycle scale.
+ *
+ * closePayCycle loops through all PayCycleEntry rows and does 2 DB calls per
+ * entry (findFirst + create) on top of the calculatePayCycleEntries scan.
+ *
+ * At 500 creators this is 500 * 2 = 1000 DB calls from closePayCycle alone,
+ * plus N from calculatePayCycleEntries. We measure JS execution time only
+ * (Prisma is mocked) — this catches O(n²) regressions in our business logic.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const store = vi.hoisted(() => ({
+  payCycles: new Map<string, any>(),
+  payCycleEntries: new Map<string, any>(), // key: `${payCycleId}:${creatorId}`
+  payments: new Map<string, any>(),
+  scheduledPosts: new Map<string, any>(),
+  payoutInfos: new Map<string, any>(),
+  seq: 0,
+}));
+
+vi.mock("@/lib/prisma", () => {
+  const prisma = {
+    payCycle: {
+      findUnique: vi.fn(async ({ where, include }: any) => {
+        const pc = store.payCycles.get(where.id);
+        if (!pc) return null;
+        if (!include) return pc;
+        return {
+          ...pc,
+          campaign: {
+            paymentPerVideo: pc.paymentPerVideo ?? 50,
+            basePayMinViews: pc.basePayMinViews ?? 0,
+            viewBonuses: pc.viewBonuses ?? [],
+            viewBonusMode: pc.viewBonusMode ?? "ADD",
+          },
+        };
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        const pc = store.payCycles.get(where.id);
+        if (!pc) throw new Error("Not found");
+        const next = { ...pc, ...data };
+        store.payCycles.set(where.id, next);
+        return next;
+      }),
+    },
+    platformPost: {
+      // Empty findMany → every post uses campaign rate (legacy fallback),
+      // matching these stress tests' pre-snapshot assumptions.
+      findMany: vi.fn(async () => []),
+    },
+    payCycleEntry: {
+      upsert: vi.fn(async ({ where, update, create }: any) => {
+        const key = `${where.payCycleId_creatorId.payCycleId}:${where.payCycleId_creatorId.creatorId}`;
+        if (store.payCycleEntries.has(key)) {
+          const existing = store.payCycleEntries.get(key);
+          const next = { ...existing, ...update };
+          store.payCycleEntries.set(key, next);
+          return next;
+        }
+        const rec = { ...create, id: `entry-${++store.seq}` };
+        store.payCycleEntries.set(key, rec);
+        return rec;
+      }),
+      findMany: vi.fn(async ({ where }: any) => {
+        return [...store.payCycleEntries.values()].filter(
+          (e) => e.payCycleId === where.payCycleId,
+        );
+      }),
+    },
+    scheduledPost: {
+      findMany: vi.fn(async ({ where }: any) => {
+        return [...store.scheduledPosts.values()].filter(
+          (p) =>
+            p.campaignId === where.campaignId && p.status === "PUBLISHED",
+        );
+      }),
+    },
+    creatorPayoutInfo: {
+      findUnique: vi.fn(async ({ where }: any) => {
+        const key = `${where.creatorId_brandId.creatorId}:${where.creatorId_brandId.brandId}`;
+        return store.payoutInfos.get(key) ?? null;
+      }),
+    },
+    payment: {
+      findFirst: vi.fn(async ({ where }: any) => {
+        // closePayCycle now gates idempotency on (payCycleId, creatorId)
+        // instead of amount — see lib/pay-cycle-service.ts. Match the new
+        // contract so re-running the cycle finds existing payments.
+        return (
+          [...store.payments.values()].find(
+            (p) =>
+              p.payCycleId === where.payCycleId &&
+              p.creatorId === where.creatorId &&
+              where.status.in.includes(p.status),
+          ) ?? null
+        );
+      }),
+      update: vi.fn(async ({ where, data }: any) => {
+        const existing = store.payments.get(where.id);
+        if (!existing) throw new Error("Payment not found");
+        const updated = { ...existing, ...data };
+        store.payments.set(where.id, updated);
+        return updated;
+      }),
+      create: vi.fn(async ({ data }: any) => {
+        const id = `payment-${++store.seq}`;
+        const rec = {
+          ...data,
+          id,
+          createdAt: new Date(),
+        };
+        store.payments.set(id, rec);
+        return rec;
+      }),
+    },
+  };
+  return { prisma };
+});
+
+const { closePayCycle, calculatePayCycleEntries } = await import(
+  "@/lib/pay-cycle-service"
+);
+
+function seedPayCycleWithEntries(creatorCount: number) {
+  const payCycleId = "cycle-1";
+  store.payCycles.set(payCycleId, {
+    id: payCycleId,
+    brandId: "brand-1",
+    campaignId: "camp-1",
+    frequency: "WEEKLY",
+    periodStart: new Date("2026-01-01"),
+    periodEnd: new Date("2026-01-08"),
+    status: "OPEN",
+    paymentPerVideo: 50,
+    basePayMinViews: 0,
+    viewBonuses: [],
+    viewBonusMode: "ADD",
+  });
+
+  // Seed pre-calculated entries so closePayCycle just materialises Payments
+  for (let i = 0; i < creatorCount; i += 1) {
+    const key = `${payCycleId}:creator-${i}`;
+    store.payCycleEntries.set(key, {
+      id: `entry-${i}`,
+      payCycleId,
+      creatorId: `creator-${i}`,
+      videoCount: 1,
+      totalViews: 1000,
+      basePay: 50,
+      bonusPay: 0,
+      totalPay: 50,
+    });
+    store.payoutInfos.set(`creator-${i}:brand-1`, {
+      creatorId: `creator-${i}`,
+      brandId: "brand-1",
+      method: "PAYPAL",
+    });
+  }
+
+  return payCycleId;
+}
+
+function seedPostsForCalculate(creatorCount: number, postsPerCreator: number) {
+  store.payCycles.set("cycle-calc", {
+    id: "cycle-calc",
+    brandId: "brand-1",
+    campaignId: "camp-calc",
+    frequency: "WEEKLY",
+    periodStart: new Date("2026-01-01"),
+    periodEnd: new Date("2026-01-08"),
+    status: "OPEN",
+    paymentPerVideo: 50,
+    basePayMinViews: 500,
+    viewBonuses: [
+      { views: 10_000, bonus: 100 },
+      { views: 100_000, bonus: 500 },
+    ],
+    viewBonusMode: "ADD",
+  });
+
+  let seq = 0;
+  for (let c = 0; c < creatorCount; c += 1) {
+    for (let p = 0; p < postsPerCreator; p += 1) {
+      const id = `post-${seq++}`;
+      store.scheduledPosts.set(id, {
+        id,
+        userId: `creator-${c}`,
+        campaignId: "camp-calc",
+        status: "PUBLISHED",
+        targets: [{ viewCount: 1_000 }],
+      });
+    }
+  }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  store.payCycles.clear();
+  store.payCycleEntries.clear();
+  store.payments.clear();
+  store.scheduledPosts.clear();
+  store.payoutInfos.clear();
+  store.seq = 0;
+});
+
+// ─── Tests ──────────────────────────────────────────────────────────────────
+
+describe("Stress: closePayCycle", () => {
+  it("500 creators: closes in <5s wall-clock, creates exactly 500 Payments", async () => {
+    const payCycleId = seedPayCycleWithEntries(500);
+
+    const t0 = Date.now();
+    await closePayCycle(payCycleId);
+    const elapsed = Date.now() - t0;
+
+    expect(elapsed).toBeLessThan(5000);
+    expect(store.payments.size).toBe(500);
+
+    // All payments are PENDING and PAYPAL (from seeded payoutInfos)
+    const payments = [...store.payments.values()];
+    expect(payments.every((p) => p.status === "PENDING")).toBe(true);
+    expect(payments.every((p) => p.method === "PAYPAL")).toBe(true);
+
+    // PayCycle status is CLOSED
+    expect(store.payCycles.get(payCycleId)!.status).toBe("CLOSED");
+  });
+
+  it("500 creators: re-closing is idempotent — no duplicate Payments", async () => {
+    const payCycleId = seedPayCycleWithEntries(500);
+
+    await closePayCycle(payCycleId);
+    expect(store.payments.size).toBe(500);
+
+    // Second close should throw because status is no longer OPEN
+    // (closePayCycle guards against this).
+    await expect(closePayCycle(payCycleId)).rejects.toThrow(
+      /pay cycle is not open/i,
+    );
+
+    // Payment count unchanged
+    expect(store.payments.size).toBe(500);
+  });
+
+  it("500 creators: re-running with status forced back to OPEN still doesn't duplicate Payments", async () => {
+    const payCycleId = seedPayCycleWithEntries(500);
+
+    await closePayCycle(payCycleId);
+    expect(store.payments.size).toBe(500);
+
+    // Simulate an accidental re-open (operator error) — should still dedupe
+    // via the findFirst check inside closePayCycle.
+    const pc = store.payCycles.get(payCycleId)!;
+    store.payCycles.set(payCycleId, { ...pc, status: "OPEN", closedAt: null });
+
+    await closePayCycle(payCycleId);
+
+    // Still 500 — the findFirst inside the loop should catch existing PENDING
+    expect(store.payments.size).toBe(500);
+  });
+});
+
+describe("Stress: calculatePayCycleEntries", () => {
+  it("500 creators x 10 posts each (5000 posts) — completes in <3s", async () => {
+    seedPostsForCalculate(500, 10);
+
+    const t0 = Date.now();
+    await calculatePayCycleEntries("cycle-calc");
+    const elapsed = Date.now() - t0;
+
+    expect(elapsed).toBeLessThan(3000);
+    expect(store.payCycleEntries.size).toBe(500);
+
+    // Each creator should have 10 videos, 10k views, $500 base + $100 bonus (>= 10k tier)
+    const sample = [...store.payCycleEntries.values()][0];
+    expect(sample.videoCount).toBe(10);
+    expect(sample.totalViews).toBe(10_000);
+    expect(sample.basePay).toBe(500);
+    expect(sample.bonusPay).toBe(100);
+    expect(sample.totalPay).toBe(600);
+  });
+
+  it("10 creators x 1000 posts each (10000 posts) — no O(n²) regression", async () => {
+    seedPostsForCalculate(10, 1000);
+
+    const t0 = Date.now();
+    await calculatePayCycleEntries("cycle-calc");
+    const elapsed = Date.now() - t0;
+
+    // Should be linear in post count. 10k posts ~ tens of ms in pure JS.
+    expect(elapsed).toBeLessThan(3000);
+    expect(store.payCycleEntries.size).toBe(10);
+
+    const sample = [...store.payCycleEntries.values()][0];
+    expect(sample.videoCount).toBe(1000);
+    expect(sample.totalViews).toBe(1_000_000);
+  });
+});

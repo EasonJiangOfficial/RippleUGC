@@ -1,0 +1,300 @@
+/**
+ * Integration tests for POST /api/brand/payments/[id]/payout/wise.
+ *
+ * Mocks auth, Prisma, `@/lib/encrypt`, `@/lib/notification-service`, and the
+ * `sendWisePayout` function directly so the route logic can be exercised in
+ * isolation.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+// ── Hoisted mocks ──────────────────────────────────────────────────────────
+
+const mockRequireBrandSession = vi.hoisted(() => vi.fn());
+
+const mockPrisma = vi.hoisted(() => {
+  const tx = {
+    payment: { update: vi.fn() },
+    paymentTransaction: { upsert: vi.fn() },
+  };
+  return {
+    __tx: tx,
+    payment: {
+      findFirst: vi.fn(),
+      updateMany: vi.fn(async () => ({ count: 1 })),
+    },
+    creatorPayoutInfo: { findUnique: vi.fn() },
+    $transaction: vi.fn(async (fn: (db: typeof tx) => Promise<void>) => {
+      await fn(tx);
+    }),
+  };
+});
+
+const mockDecrypt = vi.hoisted(() => vi.fn());
+const mockCreateNotification = vi.hoisted(() => vi.fn(async () => {}));
+const mockSendWisePayout = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: () => mockRequireBrandSession(),
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: mockPrisma,
+}));
+
+vi.mock("@/lib/encrypt", () => ({
+  decrypt: mockDecrypt,
+  encrypt: vi.fn((v: string) => v),
+}));
+
+vi.mock("@/lib/notification-service", () => ({
+  createNotification: mockCreateNotification,
+}));
+
+vi.mock("@/lib/payout/wise-payouts", () => ({
+  sendWisePayout: mockSendWisePayout,
+}));
+
+// ── Import under test ──────────────────────────────────────────────────────
+import { POST } from "@/app/api/brand/payments/[id]/payout/wise/route";
+import { NextRequest, NextResponse } from "next/server";
+
+function makeRequest(): NextRequest {
+  return new NextRequest("http://localhost/api/brand/payments/pay-1/payout/wise", {
+    method: "POST",
+  });
+}
+
+function makeParams(id: string) {
+  return { params: Promise.resolve({ id }) };
+}
+
+function successSession(brandId = "brand-1") {
+  return {
+    userId: brandId,
+    brandId,
+    teamRole: "OWNER" as const,
+    error: null,
+  };
+}
+
+function validPayment(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "pay-1",
+    brandId: "brand-1",
+    creatorId: "creator-1",
+    status: "APPROVED",
+    amount: 150,
+    currency: "USD",
+    creator: {
+      id: "creator-1",
+      name: "Jane Creator",
+      email: "jane@example.com",
+    },
+    ...overrides,
+  };
+}
+
+function validPayoutInfo(overrides: Record<string, unknown> = {}) {
+  return {
+    creatorId: "creator-1",
+    brandId: "brand-1",
+    method: "WISE",
+    details: "encrypted-payload",
+    ...overrides,
+  };
+}
+
+// ── Tests ──────────────────────────────────────────────────────────────────
+
+describe("POST /api/brand/payments/[id]/payout/wise", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockDecrypt.mockImplementation(() =>
+      JSON.stringify({ wiseEmail: "jane@example.com" }),
+    );
+  });
+
+  it("returns 401 when unauthenticated", async () => {
+    mockRequireBrandSession.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 403 when authenticated user is not a brand", async () => {
+    mockRequireBrandSession.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(403);
+  });
+
+  it("returns 404 when the payment is not found", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(null);
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 404 when the payment belongs to a different brand", async () => {
+    // The findFirst query includes { brandId } — so a payment owned by another
+    // brand will return null → 404.
+    mockRequireBrandSession.mockResolvedValue(successSession("brand-1"));
+    mockPrisma.payment.findFirst.mockResolvedValue(null);
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 409 when payment is already CONFIRMED (not payable)", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(
+      validPayment({ status: "CONFIRMED" }),
+    );
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    // Implementation returns 409 Conflict for non-PENDING/APPROVED statuses.
+    // (The task described 400, but the code uses 409 — we lock in actual
+    // behavior so regressions surface.)
+    expect(res.status).toBe(409);
+  });
+
+  it("returns 400 when creator has no CreatorPayoutInfo", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(null);
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 400 when creator's method is PAYPAL (wrong provider)", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(
+      validPayoutInfo({ method: "PAYPAL" }),
+    );
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 400 when wiseEmail is missing from decrypted details", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockDecrypt.mockImplementation(() => JSON.stringify({}));
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+
+    expect(res.status).toBe(400);
+  });
+
+  it("happy path: Payment SENT, provider=WISE, providerPayoutId set, creator notified", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({
+      ok: true,
+      transferId: 5555,
+      quoteId: "quote-1",
+      recipientId: 777,
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body).toEqual(
+      expect.objectContaining({
+        ok: true,
+        paymentId: "pay-1",
+        status: "SENT",
+        transferId: 5555,
+      }),
+    );
+
+    // Atomic claim flips status to SENT first (outside the $transaction)
+    expect(mockPrisma.payment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "pay-1" }),
+        data: expect.objectContaining({ status: "SENT", provider: "WISE" }),
+      }),
+    );
+
+    // Then the transaction attaches providerPayoutId (status already set)
+    expect(mockPrisma.__tx.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "pay-1" },
+        data: expect.objectContaining({
+          providerPayoutId: "5555",
+        }),
+      }),
+    );
+
+    // Transaction log upserted
+    expect(mockPrisma.__tx.paymentTransaction.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { paymentId: "pay-1" },
+      }),
+    );
+
+    // Creator notified
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "creator-1",
+        type: "PAYMENT_SENT",
+      }),
+    );
+  });
+
+  it("502 with FAILED status when sendWisePayout returns ok=false; brand notified", async () => {
+    mockRequireBrandSession.mockResolvedValue(successSession());
+    mockPrisma.payment.findFirst.mockResolvedValue(validPayment());
+    mockPrisma.creatorPayoutInfo.findUnique.mockResolvedValue(validPayoutInfo());
+    mockSendWisePayout.mockResolvedValue({
+      ok: false,
+      error: "Insufficient balance",
+    });
+
+    const res = await POST(makeRequest(), makeParams("pay-1"));
+    const body = await res.json();
+
+    expect(res.status).toBe(502);
+    expect(body.error).toBe("Insufficient balance");
+
+    expect(mockPrisma.__tx.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "FAILED",
+          provider: "WISE",
+          failureReason: "Insufficient balance",
+        }),
+      }),
+    );
+
+    expect(mockCreateNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "brand-1",
+        type: "PAYMENT_FAILED",
+      }),
+    );
+  });
+});

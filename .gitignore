@@ -152,9 +152,4 @@ CLAUDE.local.md
 .claude/skills/*
 !.claude/skills/ugc-portfolio-maker/
 
-# Test files (not needed in deployment)
-__tests__/
-**/__tests__/
-*.test.ts
-*.test.tsx
 RippleUGC/
