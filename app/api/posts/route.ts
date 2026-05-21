@@ -15,6 +15,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
 import { createNotification } from "@/lib/notification-service";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
+import { toNumOrNull } from "@/lib/money";
 
 const createSchema = z.object({
   videoId: z.string().min(1),
@@ -428,7 +429,18 @@ export async function POST(req: NextRequest) {
     console.error("[posts] Failed to enqueue jobs (post was still created):", queueErr);
   }
 
-  return NextResponse.json(post, { status: 201 });
+  // `campaign.paymentPerVideo` is a Decimal money column — serialize it to a
+  // plain number so it doesn't JSON-stringify to a quoted string (audit P1-8).
+  const serializedPost = post.campaign
+    ? {
+        ...post,
+        campaign: {
+          ...post.campaign,
+          paymentPerVideo: toNumOrNull(post.campaign.paymentPerVideo),
+        },
+      }
+    : post;
+  return NextResponse.json(serializedPost, { status: 201 });
   } catch (err: unknown) {
     console.error("[posts] POST error:", err);
     return NextResponse.json(

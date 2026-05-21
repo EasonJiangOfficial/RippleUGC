@@ -46,3 +46,15 @@ export function toNumOrNull(value: MaybeDecimal): number | null {
 export function toDecimal(value: number | string | Prisma.Decimal): Prisma.Decimal {
   return new Prisma.Decimal(value);
 }
+
+/**
+ * Round a plain-number money value to whole cents.
+ *
+ * When money is collapsed to JS numbers for display-side aggregation (e.g.
+ * the finances dashboard sums earnings with `+`/`reduce`), binary float drift
+ * can surface values like `0.30000000000000004`. Apply this at the boundary
+ * before returning summary totals so the UI shows clean cent-precise numbers.
+ */
+export function roundCents(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}

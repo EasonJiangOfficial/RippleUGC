@@ -8,6 +8,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canCreateCampaign, incrementCampaignUsage } from "@/lib/plan";
 import { requireNonEmptyString } from "@/lib/guards";
+import { toNumOrNull } from "@/lib/money";
 
 const createSchema = z.object({
   name: z.string().min(1).max(80),
@@ -66,7 +67,11 @@ export async function GET(_req: NextRequest) {
     },
   });
 
-  return NextResponse.json(campaigns);
+  // paymentPerVideo is a Decimal money column — a raw Decimal JSON-stringifies
+  // to a quoted string and breaks clients that expect a number (audit P1-8).
+  return NextResponse.json(
+    campaigns.map((c) => ({ ...c, paymentPerVideo: toNumOrNull(c.paymentPerVideo) })),
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -119,5 +124,9 @@ export async function POST(req: NextRequest) {
   });
 
   await incrementCampaignUsage(userId!);
-  return NextResponse.json(campaign, { status: 201 });
+  // Serialize the Decimal paymentPerVideo to a plain number (audit P1-8).
+  return NextResponse.json(
+    { ...campaign, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo) },
+    { status: 201 },
+  );
 }

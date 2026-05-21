@@ -18,7 +18,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { toNum, toNumOrNull } from "@/lib/money";
+import { toNum, toNumOrNull, roundCents } from "@/lib/money";
 import { startOfMonth } from "date-fns";
 
 interface ViewBonus {
@@ -60,7 +60,10 @@ function calculateEarnings(
   }
 
   const bonus = matchedTier.bonus;
-  const total = bonusMode === "ADD" ? base + bonus : Math.max(base, bonus);
+  // `base + bonus` is plain-number money math — round to cents so a single
+  // earning never carries float drift into the per-row / summary totals.
+  const total =
+    bonusMode === "ADD" ? roundCents(base + bonus) : Math.max(base, bonus);
   return {
     base,
     bonus,
@@ -476,14 +479,19 @@ export async function GET(req: NextRequest) {
     (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime()
   );
 
-  // Summary calculations
-  const totalEarned = earnings.reduce((s, e) => s + e.totalEarned, 0);
+  // Summary calculations. Earnings are plain numbers here (collapsed from
+  // Decimal at the read boundary), so `reduce` accumulates binary-float
+  // drift — round each aggregate to whole cents before returning so the UI
+  // never shows values like `$0.30000000000000004` (audit codex review).
+  const totalEarned = roundCents(earnings.reduce((s, e) => s + e.totalEarned, 0));
   const thisMonthStart = startOfMonth(new Date());
-  const thisMonth = earnings
-    .filter((e) => new Date(e.postedAt) >= thisMonthStart)
-    .reduce((s, e) => s + e.totalEarned, 0);
+  const thisMonth = roundCents(
+    earnings
+      .filter((e) => new Date(e.postedAt) >= thisMonthStart)
+      .reduce((s, e) => s + e.totalEarned, 0),
+  );
   const totalVideos = earnings.length;
-  const avgPerVideo = totalVideos > 0 ? totalEarned / totalVideos : 0;
+  const avgPerVideo = totalVideos > 0 ? roundCents(totalEarned / totalVideos) : 0;
 
   return NextResponse.json({
     summary: { totalEarned, thisMonth, avgPerVideo, totalVideos },
