@@ -100,6 +100,25 @@ export interface ScrapeJobData {
   creatorId: string;
 }
 
+// ─── Example-video queue (lightweight single-video metadata fetch) ──────────
+// Runs on the Railway worker — fetches one trending-format example video's
+// metadata + thumbnail from a pasted post URL. Separate from scrapeQueue:
+// no full-profile scrape, just oEmbed → yt-dlp for a single video.
+
+export const exampleVideoQueue = new Queue("fetch-example-video", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 2,
+    backoff: { type: "fixed", delay: 5000 },
+    removeOnComplete: { count: 200 },
+    removeOnFail: { count: 200 },
+  },
+});
+
+export interface ExampleVideoJobData {
+  exampleVideoId: string;
+}
+
 // ─── Drive watch queue ──────────────────────────────────────────────────────
 
 export const driveWatchQueue = new Queue("drive-watch", {
