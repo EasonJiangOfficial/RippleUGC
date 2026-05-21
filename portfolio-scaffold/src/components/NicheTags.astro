@@ -1,0 +1,38 @@
+---
+/**
+ * NicheTags — a pill cloud of the creator's content niches.
+ *
+ * SKILL CONTRACT (fixed props):
+ *   niches  — brief.form.niches (string[])
+ *   heading — section eyebrow
+ */
+import Reveal from "./Reveal.tsx";
+
+interface Props {
+  niches: string[];
+  heading?: string;
+}
+
+const { niches, heading = "What I make content about" } = Astro.props;
+---
+
+{
+  niches.length > 0 && (
+    <section class="section bg-bg" aria-label="Content niches">
+      <div class="container-page">
+        <Reveal client:visible direction="up">
+          <p class="mb-6 text-sm font-semibold uppercase tracking-widest text-primary">
+            {heading}
+          </p>
+          <ul class="flex flex-wrap gap-3">
+            {niches.map((niche) => (
+              <li class="rounded-badge border border-border bg-surface px-5 py-2 text-base font-medium text-text transition hover:border-accent hover:text-accent">
+                {niche}
+              </li>
+            ))}
+          </ul>
+        </Reveal>
+      </div>
+    </section>
+  )
+}

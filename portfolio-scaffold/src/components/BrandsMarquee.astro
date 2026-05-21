@@ -1,0 +1,75 @@
+---
+/**
+ * BrandsMarquee — an infinite-scrolling strip of brand logos / names.
+ *
+ * Uses the CSS `marquee` keyframe from `tailwind.config.ts`. The list is
+ * duplicated once so the loop is seamless (translateX(-50%)).
+ *
+ * SKILL CONTRACT (fixed props):
+ *   brands  — { name, logo?, websiteUrl? }[]
+ *             `logo` is a public path; when absent the brand name is shown
+ *             as a styled text chip.
+ *   heading — section eyebrow
+ */
+interface BrandItem {
+  name: string;
+  /** Public path to a logo asset, or null → render the name as text. */
+  logo?: string | null;
+  websiteUrl?: string | null;
+}
+
+interface Props {
+  brands: BrandItem[];
+  heading?: string;
+}
+
+const { brands, heading = "Brands I've worked with" } = Astro.props;
+// Duplicate for a seamless loop.
+const loop = [...brands, ...brands];
+---
+
+{
+  brands.length > 0 && (
+    <section class="section bg-bg" aria-label="Brand collaborations">
+      <div class="container-page">
+        <p class="mb-8 text-center text-sm font-semibold uppercase tracking-widest text-primary">
+          {heading}
+        </p>
+      </div>
+
+      <div
+        class="group relative flex overflow-hidden"
+        style="mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);"
+      >
+        <div class="flex shrink-0 animate-marquee items-center gap-12 pr-12 group-hover:[animation-play-state:paused]">
+          {loop.map((brand) => {
+            const inner = brand.logo ? (
+              <img
+                src={brand.logo}
+                alt={brand.name}
+                class="h-10 w-auto object-contain opacity-70 transition hover:opacity-100"
+                loading="lazy"
+              />
+            ) : (
+              <span class="whitespace-nowrap font-display text-xl font-semibold text-muted transition hover:text-text">
+                {brand.name}
+              </span>
+            );
+            return brand.websiteUrl ? (
+              <a
+                href={brand.websiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="flex items-center"
+              >
+                {inner}
+              </a>
+            ) : (
+              <div class="flex items-center">{inner}</div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  )
+}

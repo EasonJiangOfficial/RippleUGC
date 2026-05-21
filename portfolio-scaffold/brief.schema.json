@@ -1,0 +1,211 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://rippleugc.com/schemas/portfolio-brief.json",
+  "title": "PortfolioBrief",
+  "description": "The brief.json contract produced by worker/portfolio.ts (lib/portfolio/brief.ts) and consumed by the /ugc-portfolio-maker skill. Mirrors lib/portfolio/schema.ts. The skill MUST validate brief.json against this schema before generating.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "portfolioId",
+    "slug",
+    "briefVersion",
+    "feedback",
+    "form",
+    "assets",
+    "trial"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "portfolioId": { "type": "string", "minLength": 1 },
+    "slug": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 40,
+      "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+    },
+    "briefVersion": { "type": "integer", "minimum": 1 },
+    "feedback": {
+      "description": "Set ONLY on regeneration runs. When non-null the skill applies ONLY this feedback to the previously generated site.",
+      "type": ["string", "null"],
+      "maxLength": 2000
+    },
+    "form": { "$ref": "#/definitions/PortfolioForm" },
+    "assets": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/BriefAsset" }
+    },
+    "trial": { "$ref": "#/definitions/TrialInfo" }
+  },
+  "definitions": {
+    "PortfolioForm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["email", "displayName", "preferredSlug", "niches", "handles"],
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "preferredSlug": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
+        },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "bio": { "type": "string", "maxLength": 1200 },
+        "location": { "type": "string", "maxLength": 120 },
+        "niches": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "type": "string", "minLength": 1, "maxLength": 48 }
+        },
+        "handles": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": { "$ref": "#/definitions/SocialHandle" }
+        },
+        "metrics": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "$ref": "#/definitions/Metric" }
+        },
+        "exampleVideoUrls": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "maxLength": 512,
+            "pattern": "tiktok\\.com|instagram\\.com|youtube\\.com|youtu\\.be"
+          }
+        },
+        "brands": {
+          "type": "array",
+          "maxItems": 30,
+          "items": { "$ref": "#/definitions/PortfolioBrandRef" }
+        },
+        "aesthetic": { "$ref": "#/definitions/Aesthetic" },
+        "contactEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "calendarUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+      }
+    },
+    "SocialHandle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "handle"],
+      "properties": {
+        "platform": {
+          "type": "string",
+          "enum": ["TIKTOK", "INSTAGRAM", "YOUTUBE", "OTHER"]
+        },
+        "handle": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "url": { "type": "string", "format": "uri", "maxLength": 512 },
+        "followers": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        }
+      }
+    },
+    "Metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "value"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "value": { "type": "string", "minLength": 1, "maxLength": 40 }
+      }
+    },
+    "PortfolioBrandRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "brandId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "websiteUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+      }
+    },
+    "Aesthetic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["vibe"],
+      "properties": {
+        "vibe": {
+          "type": "string",
+          "enum": [
+            "MINIMAL",
+            "BOLD_EDITORIAL",
+            "PLAYFUL",
+            "LUXURY",
+            "DARK_MODE",
+            "VIBRANT"
+          ]
+        },
+        "primaryColor": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"
+        },
+        "accentColor": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$"
+        },
+        "notes": { "type": "string", "maxLength": 800 }
+      }
+    },
+    "BriefAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "localFile",
+        "signedUrl",
+        "mimeType",
+        "caption",
+        "sortOrder"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "PROFILE_PIC",
+            "LIFESTYLE",
+            "METRIC_SCREENSHOT",
+            "VIRAL_SCREENSHOT",
+            "BRAND_LOGO",
+            "HERO_BG"
+          ]
+        },
+        "localFile": {
+          "description": "Filename inside assets/ the worker downloaded the asset to.",
+          "type": "string",
+          "minLength": 1
+        },
+        "signedUrl": {
+          "description": "Short-lived signed URL. Prefer localFile for the static build.",
+          "type": "string"
+        },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "caption": { "type": ["string", "null"], "maxLength": 280 },
+        "sortOrder": { "type": "integer" }
+      }
+    },
+    "TrialInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trialEndsAt", "isPaid"],
+      "properties": {
+        "trialEndsAt": {
+          "description": "ISO 8601 datetime, or null when the portfolio is already paid.",
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "isPaid": { "type": "boolean" }
+      }
+    }
+  }
+}

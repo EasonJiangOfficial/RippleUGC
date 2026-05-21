@@ -1,0 +1,77 @@
+/**
+ * Design tokens for a generated UGC creator portfolio.
+ *
+ * THIS FILE IS THE SKILL'S PRIMARY CUSTOMIZATION SURFACE.
+ * The /ugc-portfolio-maker skill rewrites the values in `:root` (and the
+ * `[data-theme="dark"]` block) per creator, derived from `brief.json`
+ * (`form.aesthetic.vibe`, `primaryColor`, `accentColor`).
+ *
+ * Rules for the skill:
+ *  - Only change VALUES, never variable NAMES — `tailwind.config.ts` and every
+ *    component depend on these exact names.
+ *  - Colors are space-separated RGB triplets (NOT hex) so Tailwind's
+ *    `<alpha-value>` opacity modifier works (e.g. `bg-primary/80`).
+ *  - Convert brief hex colors to "R G B" triplets when writing them here.
+ *  - Keep contrast accessible: text on bg ≥ 4.5:1, primary-fg on primary ≥ 4.5:1.
+ */
+
+:root {
+  /* ── Color palette (space-separated RGB triplets) ── */
+  --color-bg: 255 255 255;
+  --color-surface: 250 250 250;
+  --color-surface-alt: 244 244 245;
+  --color-text: 24 24 27;
+  --color-muted: 113 113 122;
+  --color-border: 228 228 231;
+  --color-primary: 79 70 229; /* indigo-600 — replaced from brief.primaryColor */
+  --color-primary-fg: 255 255 255;
+  --color-accent: 236 72 153; /* pink-500 — replaced from brief.accentColor */
+  --color-accent-fg: 255 255 255;
+
+  /* ── Typography ── */
+  --font-display: "Inter", "Inter Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter", "Inter Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", monospace;
+
+  /* ── Radii ── */
+  --radius-card: 1.25rem;
+  --radius-button: 0.75rem;
+  --radius-badge: 9999px;
+
+  /* ── Shadows / elevation ── */
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.06);
+  --shadow-elevated: 0 12px 40px rgb(0 0 0 / 0.12);
+
+  /* ── Layout ── */
+  --max-content: 72rem;
+}
+
+/**
+ * Dark vibe override. The skill applies `data-theme="dark"` on <html> in
+ * Base.astro when `form.aesthetic.vibe === "DARK_MODE"`, and may also tune
+ * these triplets for other vibes.
+ */
+[data-theme="dark"] {
+  --color-bg: 9 9 11;
+  --color-surface: 24 24 27;
+  --color-surface-alt: 39 39 42;
+  --color-text: 244 244 245;
+  --color-muted: 161 161 170;
+  --color-border: 39 39 42;
+  --color-primary: 129 140 248;
+  --color-primary-fg: 9 9 11;
+  --color-accent: 244 114 182;
+  --color-accent-fg: 9 9 11;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 24px rgb(0 0 0 / 0.5);
+  --shadow-elevated: 0 12px 40px rgb(0 0 0 / 0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

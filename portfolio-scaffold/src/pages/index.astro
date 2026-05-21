@@ -1,0 +1,106 @@
+---
+/**
+ * index.astro — the single page of the generated portfolio.
+ *
+ * This is the REFERENCE COMPOSITION the /ugc-portfolio-maker skill starts
+ * from. The skill:
+ *   - Reads the brief via `loadBrief()` (after replacing brief.sample.json).
+ *   - Re-orders / drops sections to suit the creator's content and vibe.
+ *   - Resolves asset public paths (assets copied into `public/assets/`).
+ *   - Never edits the component files themselves — only this composition,
+ *     `tokens.css`, `tailwind.config.ts`, and section copy / props.
+ *
+ * Every section component already self-hides when its data is empty, so the
+ * skill can leave them in or take them out freely.
+ */
+import Base from "../layouts/Base.astro";
+import TrialCountdownBanner from "../components/TrialCountdownBanner.astro";
+import Hero from "../components/Hero.astro";
+import NicheTags from "../components/NicheTags.astro";
+import MetricsBand from "../components/MetricsBand.astro";
+import VideoGrid from "../components/VideoGrid.astro";
+import ViralShowcase from "../components/ViralShowcase.astro";
+import BrandsMarquee from "../components/BrandsMarquee.astro";
+import About from "../components/About.astro";
+import ContactCTA from "../components/ContactCTA.astro";
+import Footer from "../components/Footer.astro";
+
+import { loadBrief } from "../lib/brief";
+import { assetsByKind, firstAsset, publicAssetPath } from "../lib/assets";
+
+const brief = loadBrief();
+const { form, trial, assets } = brief;
+
+// ── Resolve asset public paths ──────────────────────────────────────────────
+const profilePic = firstAsset(assets, "PROFILE_PIC");
+const heroBg = firstAsset(assets, "HERO_BG");
+const lifestylePhotos = assetsByKind(assets, "LIFESTYLE").map(publicAssetPath);
+
+const viralItems = assetsByKind(assets, "VIRAL_SCREENSHOT").map((a) => ({
+  src: publicAssetPath(a),
+  caption: a.caption,
+}));
+
+const brandLogos = new Map(
+  assetsByKind(assets, "BRAND_LOGO").map((a) => [a.caption ?? a.id, a]),
+);
+const brandItems = form.brands.map((b) => {
+  const logoAsset = brandLogos.get(b.name);
+  return {
+    name: b.name,
+    logo: logoAsset ? publicAssetPath(logoAsset) : null,
+    websiteUrl: b.websiteUrl ?? null,
+  };
+});
+
+const contactEmail = form.contactEmail ?? form.email;
+const description =
+  form.tagline ??
+  form.bio?.slice(0, 155) ??
+  `${form.displayName} — UGC creator portfolio.`;
+---
+
+<Base
+  title={`${form.displayName} — UGC Creator`}
+  description={description}
+  vibe={form.aesthetic.vibe}
+  ogImage={profilePic ? publicAssetPath(profilePic) : undefined}
+>
+  <TrialCountdownBanner
+    trialEndsAt={trial.trialEndsAt}
+    isPaid={trial.isPaid}
+  />
+
+  <Hero
+    displayName={form.displayName}
+    tagline={form.tagline}
+    location={form.location}
+    profilePic={profilePic ? publicAssetPath(profilePic) : null}
+    heroBg={heroBg ? publicAssetPath(heroBg) : null}
+  />
+
+  <NicheTags niches={form.niches} />
+
+  <MetricsBand metrics={form.metrics} />
+
+  <VideoGrid urls={form.exampleVideoUrls} />
+
+  <ViralShowcase items={viralItems} />
+
+  <BrandsMarquee brands={brandItems} />
+
+  <About
+    displayName={form.displayName}
+    bio={form.bio}
+    photos={lifestylePhotos}
+  />
+
+  <ContactCTA
+    displayName={form.displayName}
+    email={contactEmail}
+    calendarUrl={form.calendarUrl}
+    handles={form.handles}
+  />
+
+  <Footer displayName={form.displayName} handles={form.handles} />
+</Base>

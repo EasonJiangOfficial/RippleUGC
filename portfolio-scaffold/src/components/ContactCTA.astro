@@ -1,0 +1,96 @@
+---
+/**
+ * ContactCTA — the closing call-to-action.
+ *
+ * Surfaces the creator's contact email, an optional booking-calendar link,
+ * and their social handles so a brand can reach out immediately.
+ *
+ * SKILL CONTRACT (fixed props):
+ *   displayName  — brief.form.displayName
+ *   email        — brief.form.contactEmail ?? brief.form.email
+ *   calendarUrl  — brief.form.calendarUrl
+ *   handles      — brief.form.handles ({ platform, handle, url }[])
+ *   headline     — CTA headline (skill may rewrite into on-brand copy)
+ */
+import Reveal from "./Reveal.tsx";
+import type { SocialHandle } from "../lib/types";
+
+interface Props {
+  displayName: string;
+  email: string;
+  calendarUrl?: string;
+  handles?: SocialHandle[];
+  headline?: string;
+}
+
+const {
+  displayName,
+  email,
+  calendarUrl,
+  handles = [],
+  headline = "Let's create something that converts",
+} = Astro.props;
+
+/** Lowercase, human label for a platform. */
+const platformLabel: Record<SocialHandle["platform"], string> = {
+  TIKTOK: "TikTok",
+  INSTAGRAM: "Instagram",
+  YOUTUBE: "YouTube",
+  OTHER: "Link",
+};
+---
+
+<section id="contact" class="section bg-primary text-primary-fg">
+  <div class="container-page">
+    <Reveal client:visible direction="up">
+      <div class="flex flex-col items-center text-center">
+        <h2 class="max-w-3xl font-display text-4xl font-bold tracking-tight sm:text-5xl">
+          {headline}
+        </h2>
+        <p class="mt-4 max-w-xl text-lg text-primary-fg/80">
+          Available for UGC, paid partnerships and brand campaigns.
+        </p>
+
+        <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+          <a
+            href={`mailto:${email}`}
+            class="rounded-button bg-primary-fg px-6 py-3 font-semibold text-primary shadow-elevated transition hover:opacity-90"
+          >
+            Email {displayName.split(" ")[0]}
+          </a>
+          {
+            calendarUrl && (
+              <a
+                href={calendarUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="rounded-button border border-primary-fg/40 px-6 py-3 font-semibold text-primary-fg transition hover:bg-primary-fg/10"
+              >
+                Book a call
+              </a>
+            )
+          }
+        </div>
+
+        {
+          handles.length > 0 && (
+            <ul class="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm font-medium text-primary-fg/80">
+              {handles.map((h) => (
+                <li>
+                  <a
+                    href={h.url ?? "#"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="underline-offset-4 transition hover:text-primary-fg hover:underline"
+                  >
+                    {platformLabel[h.platform]} {h.handle}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </div>
+    </Reveal>
+  </div>
+</section>

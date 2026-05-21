@@ -1,0 +1,28 @@
+{
+  "name": "portfolio-scaffold",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Astro + Tailwind + Framer Motion base component kit for AI-generated UGC creator portfolios. Consumed by the /ugc-portfolio-maker skill.",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check": "astro check"
+  },
+  "dependencies": {
+    "@astrojs/react": "^4.2.0",
+    "@astrojs/tailwind": "^6.0.0",
+    "astro": "^5.4.0",
+    "framer-motion": "^11.18.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwindcss": "^3.4.17"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.4",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,77 @@
+---
+/**
+ * VideoGrid — a responsive grid of embedded example videos.
+ *
+ * Each URL from `brief.form.exampleVideoUrls` is converted to a platform
+ * embed via `lib/embeds.ts`. TikTok / Instagram / YouTube get an official
+ * `<iframe>`; unrecognized URLs fall back to a tappable link card so the
+ * static build never breaks on an odd URL.
+ *
+ * SKILL CONTRACT (fixed props):
+ *   urls    — brief.form.exampleVideoUrls (string[])
+ *   heading — section title
+ */
+import { toEmbeds } from "../lib/embeds";
+import Reveal from "./Reveal.tsx";
+
+interface Props {
+  urls: string[];
+  heading?: string;
+}
+
+const { urls, heading = "Featured work" } = Astro.props;
+const embeds = toEmbeds(urls);
+---
+
+{
+  embeds.length > 0 && (
+    <section id="work" class="section bg-bg" aria-label="Featured videos">
+      <div class="container-page">
+        <Reveal client:visible direction="up">
+          <h2 class="mb-10 font-display text-3xl font-bold tracking-tight text-text sm:text-4xl">
+            {heading}
+          </h2>
+        </Reveal>
+
+        <div class="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {embeds.map((embed, i) => (
+            <Reveal client:visible direction="up" delay={i * 0.06}>
+              <div
+                class:list={[
+                  "overflow-hidden rounded-card border border-border bg-surface shadow-card",
+                  embed.orientation === "vertical"
+                    ? "aspect-[9/16]"
+                    : "aspect-video",
+                ]}
+              >
+                {embed.embedUrl ? (
+                  <iframe
+                    src={embed.embedUrl}
+                    title={embed.label}
+                    loading="lazy"
+                    class="h-full w-full border-0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowfullscreen
+                  />
+                ) : (
+                  <a
+                    href={embed.originalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center transition hover:bg-surface-alt"
+                  >
+                    <span class="text-3xl" aria-hidden="true">
+                      ▶
+                    </span>
+                    <span class="font-semibold text-text">{embed.label}</span>
+                    <span class="text-sm text-muted">Tap to watch</span>
+                  </a>
+                )}
+              </div>
+            </Reveal>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
