@@ -238,8 +238,15 @@ export default function CreatePostPage() {
 
   // ─── Drive campaign derived data ──────────────────────────────────────────
   const driveCampaign = campaigns.find((c) => c.id === driveCampaignId);
+  // YouTube is excluded from Drive Watch: every YouTube upload requires
+  // per-post settings (title, privacy, category, and an explicit COPPA
+  // made-for-kids choice) that the Drive Watch flow has no UI to collect.
+  // Without them the worker throws at publish time, so don't let users
+  // select YouTube accounts for automated Drive posting.
   const driveCampaignAccounts = (driveCampaign?.connectedAccounts ?? []).filter(
-    (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()
+    (a) =>
+      a.platform !== "YOUTUBE" &&
+      (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date())
   );
   const dailyTarget = driveCampaign?.dailyVideos ?? 3;
 

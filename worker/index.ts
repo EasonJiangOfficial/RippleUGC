@@ -352,9 +352,16 @@ const worker = new Worker<PublishJobData>(
             "TikTok target missing required privacy_level — post was created before the compliant flow shipped, please reschedule.",
           );
         }
-        if (account.platform === "YOUTUBE" && !target.youtubePrivacy) {
+        // YouTube needs privacy + an explicit COPPA made-for-kids choice.
+        // The posts API writes all four youtube* fields together, so a row
+        // missing either is a legacy/malformed row — fail loudly rather
+        // than silently default made-for-kids to false (a compliance gap).
+        if (
+          account.platform === "YOUTUBE" &&
+          (!target.youtubePrivacy || target.youtubeMadeForKids === null)
+        ) {
           throw new Error(
-            "YouTube target missing required settings — post was created before the YouTube flow shipped, please reschedule.",
+            "YouTube target missing required settings (visibility + made-for-kids) — post was created before the YouTube flow shipped, please reschedule.",
           );
         }
         const result = await publishForAccount(accountForPublish, {
@@ -386,8 +393,9 @@ const worker = new Worker<PublishJobData>(
                       | "unlisted"
                       | "private") ?? "public",
                   categoryId: target.youtubeCategoryId ?? "22",
-                  // madeForKids is non-null for every post created through
-                  // the compliant flow; default false only for legacy rows.
+                  // Guaranteed non-null by the guard above (legacy/malformed
+                  // rows already threw). The `?? false` only satisfies the
+                  // boolean | null type — it is never reached at runtime.
                   madeForKids: target.youtubeMadeForKids ?? false,
                 }
               : undefined,
