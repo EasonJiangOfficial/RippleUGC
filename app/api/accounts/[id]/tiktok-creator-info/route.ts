@@ -59,6 +59,25 @@ export async function GET(
       { status: 404 },
     );
   }
+
+  // POST_FOR_ME accounts: PFM holds the real TikTok token — we only store
+  // a placeholder, so a direct TikTok creator_info call would 401 ("access
+  // token invalid"). PFM's posting API also collapses TikTok's four-level
+  // privacy enum to public/private, so return a synthetic payload with
+  // just those two options instead of calling TikTok.
+  if (account.provider === "POST_FOR_ME") {
+    return NextResponse.json({
+      creatorAvatarUrl: account.profilePictureUrl ?? null,
+      creatorUsername: account.username,
+      creatorNickname: account.displayName ?? account.username,
+      privacyLevelOptions: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"],
+      commentDisabled: false,
+      duetDisabled: false,
+      stitchDisabled: false,
+      maxVideoPostDurationSec: null,
+    });
+  }
+
   if (!account.accessToken) {
     return NextResponse.json(
       { error: "Account is not authenticated — please reconnect" },
