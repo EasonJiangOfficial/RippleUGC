@@ -17,6 +17,24 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
+// ── Mock next/server's `after` ─────────────────────────────────────────────
+// The route schedules background work via `after()`, which throws when
+// invoked outside a real request scope (as in this unit test). Replace it
+// with a synchronous no-op runner so the happy path completes; the
+// background side-effects it would schedule are already mocked below.
+vi.mock("next/server", async () => {
+  const actual =
+    await vi.importActual<typeof import("next/server")>("next/server");
+  return {
+    ...actual,
+    after: (cb: unknown) => {
+      if (typeof cb === "function") {
+        Promise.resolve((cb as () => unknown)()).catch(() => {});
+      }
+    },
+  };
+});
+
 // ── Mock requireSession ────────────────────────────────────────────────────
 const mockRequireSession = vi.fn();
 vi.mock("@/lib/session", () => ({
@@ -60,6 +78,11 @@ vi.mock("@/lib/matching/migrate-links", () => ({
 }));
 vi.mock("@/lib/brand-inspiration", () => ({
   syncBrandInspirationForCreator: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/connected-account/dedupe", () => ({
+  dedupeConnectedAccounts: vi
+    .fn()
+    .mockResolvedValue({ removedAccountIds: [], rePointed: 0 }),
 }));
 
 // ── Mock axios ─────────────────────────────────────────────────────────────
@@ -140,7 +163,17 @@ function usernameRes(username = "myuser") {
 }
 
 function sessionOk(userId = "test-user-1") {
-  return { userId, error: null };
+  // The direct IG callback is reviewer-only (see isReviewer guard in the
+  // route): USER/ADMIN are routed to the Post-for-Me callback at OAuth-start
+  // time. A valid session reaching this route therefore carries the
+  // REVIEWER adminRole.
+  return {
+    session: {
+      user: { id: userId, email: null, adminRole: "REVIEWER" },
+    },
+    userId,
+    error: null,
+  };
 }
 
 function sessionUnauthorized() {
