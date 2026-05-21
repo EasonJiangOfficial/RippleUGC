@@ -1,0 +1,32 @@
+---
+/**
+ * TrialCountdownBanner — Astro wrapper around the TrialBanner React island.
+ *
+ * Reads the trial-end date baked into the brief and shows a sticky countdown
+ * bar. Auto-hides when the portfolio is paid, has no trial, or the trial has
+ * already expired (all handled inside TrialBanner.tsx).
+ *
+ * SKILL CONTRACT (fixed props):
+ *   trialEndsAt — brief.trial.trialEndsAt (ISO string | null)
+ *   isPaid      — brief.trial.isPaid
+ *   upgradeUrl  — where "Keep this site live" points
+ *
+ * Place this as the FIRST child inside <main> so it sticks to the top.
+ */
+import TrialBanner from "./TrialBanner.tsx";
+
+interface Props {
+  trialEndsAt: string | null;
+  isPaid: boolean;
+  upgradeUrl?: string;
+}
+
+const { trialEndsAt, isPaid, upgradeUrl } = Astro.props;
+---
+
+<TrialBanner
+  client:load
+  trialEndsAt={trialEndsAt}
+  isPaid={isPaid}
+  upgradeUrl={upgradeUrl}
+/>

@@ -1,0 +1,107 @@
+---
+/**
+ * Hero — the above-the-fold introduction.
+ *
+ * Shows the creator's name, tagline, location and primary CTA, with an
+ * optional profile photo and hero background image.
+ *
+ * SKILL CONTRACT (fixed props):
+ *   displayName  — brief.form.displayName
+ *   tagline      — brief.form.tagline
+ *   location     — brief.form.location
+ *   profilePic   — public path of the PROFILE_PIC asset, or null
+ *   heroBg       — public path of the HERO_BG asset, or null
+ *   ctaLabel/ctaHref — primary call to action
+ * The skill restyles via tokens.css + utility classes; it does not change
+ * the prop list.
+ */
+import Reveal from "./Reveal.tsx";
+
+interface Props {
+  displayName: string;
+  tagline?: string;
+  location?: string;
+  profilePic?: string | null;
+  heroBg?: string | null;
+  ctaLabel?: string;
+  ctaHref?: string;
+}
+
+const {
+  displayName,
+  tagline,
+  location,
+  profilePic = null,
+  heroBg = null,
+  ctaLabel = "Work with me",
+  ctaHref = "#contact",
+} = Astro.props;
+---
+
+<section class="relative overflow-hidden bg-bg">
+  {
+    heroBg && (
+      <div class="absolute inset-0 -z-10">
+        <img
+          src={heroBg}
+          alt=""
+          aria-hidden="true"
+          class="h-full w-full object-cover"
+          loading="eager"
+        />
+        <div class="absolute inset-0 bg-bg/70" />
+      </div>
+    )
+  }
+
+  <div class="container-page flex min-h-[78vh] flex-col justify-center py-24">
+    <Reveal client:visible direction="up">
+      <div class="flex flex-col items-start gap-6">
+        {
+          profilePic && (
+            <img
+              src={profilePic}
+              alt={`Portrait of ${displayName}`}
+              class="h-24 w-24 rounded-badge object-cover shadow-card ring-2 ring-border"
+              loading="eager"
+            />
+          )
+        }
+
+        {
+          location && (
+            <span class="inline-flex items-center gap-1.5 rounded-badge bg-surface-alt px-3 py-1 text-sm font-medium text-muted">
+              <span aria-hidden="true">📍</span>
+              {location}
+            </span>
+          )
+        }
+
+        <h1 class="max-w-4xl font-display text-5xl font-bold leading-[1.05] tracking-tight text-text sm:text-7xl">
+          {displayName}
+        </h1>
+
+        {
+          tagline && (
+            <p class="max-w-2xl text-lg text-muted sm:text-2xl">{tagline}</p>
+          )
+        }
+
+        <div class="mt-2 flex flex-wrap gap-3">
+          <a
+            href={ctaHref}
+            class="rounded-button bg-primary px-6 py-3 font-semibold text-primary-fg shadow-card transition hover:opacity-90"
+          >
+            {ctaLabel}
+          </a>
+          <a
+            href="#work"
+            class="rounded-button border border-border px-6 py-3 font-semibold text-text transition hover:bg-surface"
+          >
+            See my work
+          </a>
+        </div>
+      </div>
+    </Reveal>
+  </div>
+</section>
