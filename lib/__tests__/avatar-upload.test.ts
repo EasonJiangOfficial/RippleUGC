@@ -106,19 +106,19 @@ describe("Avatar upload — file size validation", () => {
 
 describe("Avatar upload — storage path construction", () => {
   it("always produces profile.jpg for JPEG content type", () => {
-    const contentType = "image/jpeg";
+    const contentType: string = "image/jpeg";
     const ext = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1];
     expect(ext).toBe("jpg");
   });
 
   it("produces profile.png for PNG content type", () => {
-    const contentType = "image/png";
+    const contentType: string = "image/png";
     const ext = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1];
     expect(ext).toBe("png");
   });
 
   it("produces profile.webp for WebP content type", () => {
-    const contentType = "image/webp";
+    const contentType: string = "image/webp";
     const ext = contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1];
     expect(ext).toBe("webp");
   });

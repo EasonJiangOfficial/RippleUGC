@@ -274,17 +274,17 @@ describe("Pay Cycle — Multiple View Bonus Tiers", () => {
 describe("Pay Cycle — Close Status Guard", () => {
   it("already-closed cycle should be rejected (status check)", () => {
     // Extracted logic: closePayCycle checks status !== "OPEN"
-    const payCycleStatus = "CLOSED";
+    const payCycleStatus: string = "CLOSED";
     expect(payCycleStatus !== "OPEN").toBe(true);
   });
 
   it("open cycle should be allowed", () => {
-    const payCycleStatus = "OPEN";
+    const payCycleStatus: string = "OPEN";
     expect(payCycleStatus === "OPEN").toBe(true);
   });
 
   it("PENDING cycle should be rejected", () => {
-    const payCycleStatus = "PENDING";
+    const payCycleStatus: string = "PENDING";
     expect(payCycleStatus !== "OPEN").toBe(true);
   });
 });

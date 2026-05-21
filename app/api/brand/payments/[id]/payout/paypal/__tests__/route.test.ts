@@ -20,7 +20,7 @@ const mockPrisma = vi.hoisted(() => ({
   payment: {
     findUnique: vi.fn(),
     update: vi.fn(),
-    updateMany: vi.fn(async () => ({ count: 1 })),
+    updateMany: vi.fn(async (_args?: unknown) => ({ count: 1 })),
   },
   creatorPayoutInfo: {
     findUnique: vi.fn(),
