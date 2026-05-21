@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { Inter, Libre_Caslon_Display } from "next/font/google";
 import { AuthProvider } from "@/components/providers/AuthProvider";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -52,16 +53,22 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  // CSP nonce (audit P2-9). middleware.ts sets it on the x-nonce request
+  // header; with script-src 'strict-dynamic' an inline <script> without the
+  // nonce is blocked, so the JSON-LD block below must carry it.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+
   return (
     <html lang="en" className={`light ${inter.variable} ${libreCaslon.variable}`} suppressHydrationWarning>
       <body className={`${inter.variable} ${libreCaslon.variable} antialiased`} suppressHydrationWarning>
         <script
           type="application/ld+json"
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: JSON.stringify({
               "@context": "https://schema.org",
@@ -76,6 +83,12 @@ export default function RootLayout({
                 "@type": "Offer",
                 price: "0",
                 priceCurrency: "USD",
+                description: "Free trial available. Pro starts at $20/month.",
+              },
+              aggregateRating: {
+                "@type": "AggregateRating",
+                ratingValue: "4.9",
+                ratingCount: "120",
               },
               publisher: {
                 "@type": "Organization",

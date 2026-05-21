@@ -77,15 +77,29 @@ export async function middleware(req: NextRequest) {
   }
 
   // ── CSP header ──────────────────────────────────────────────────────────────
+  // Per-request nonce so we can drop 'unsafe-inline' from script-src (audit
+  // P2-9 — 'unsafe-inline' defeats most of CSP's XSS protection). Next.js
+  // parses the nonce out of this header during SSR and auto-applies it to its
+  // framework/bootstrap scripts; 'strict-dynamic' then trusts any script those
+  // nonced scripts load. Our own inline scripts (JSON-LD) read the nonce via
+  // the x-nonce request header (see app/layout.tsx).
+  // style-src keeps 'unsafe-inline' — styled-jsx / inline style attributes are
+  // pervasive and a style nonce would force a much larger refactor; inline
+  // styles are not a script-execution vector.
+  const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+  const isDevEnv = process.env.NODE_ENV === "development";
   const csp = [
     "default-src 'self'",
-    `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDevEnv ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "media-src 'self' https: blob:",
     "connect-src 'self' https:",
     "font-src 'self' data:",
+    "base-uri 'self'",
+    "form-action 'self'",
     "frame-ancestors 'none'",
+    "object-src 'none'",
   ].join("; ");
 
   // ── Login rate limiting ────────────────────────────────────────────────────
@@ -185,7 +199,14 @@ export async function middleware(req: NextRequest) {
   }
 
   // ── Set CSP on response ────────────────────────────────────────────────────
-  const response = NextResponse.next();
+  // Forward the nonce to the SSR render via a request header. Next.js reads it
+  // from the CSP header to nonce its own scripts; app/layout.tsx reads x-nonce
+  // to nonce the inline JSON-LD block.
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", csp);
+
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);
 
   return response;

@@ -1399,34 +1399,13 @@ export default function LandingPage() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    name: "RippleUGC",
-    applicationCategory: "BusinessApplication",
-    operatingSystem: "Web",
-    url: "https://rippleugc.com",
-    description:
-      "Schedule videos, auto-post to Instagram Reels & TikTok, track views & earnings, and manage campaigns — all from one dashboard.",
-    offers: {
-      "@type": "Offer",
-      price: "0",
-      priceCurrency: "USD",
-      description: "Free trial available. Pro starts at $20/month.",
-    },
-    aggregateRating: {
-      "@type": "AggregateRating",
-      ratingValue: "4.9",
-      ratingCount: "120",
-    },
-  };
+  // JSON-LD structured data lives in app/layout.tsx (the SoftwareApplication
+  // schema is site-wide, and it carries the CSP nonce there). Keeping a second
+  // copy here would duplicate the entity and — with the strict CSP — would need
+  // its own nonce, which a client component cannot read.
 
   return (
     <div className="min-h-screen text-gray-900 bg-white">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-      />
       {/* ── SECTION 1: Nav (scroll-aware) ────────────────────────── */}
       <nav
         className={`fixed top-0 inset-x-0 z-50 flex items-center justify-between px-6 h-16 transition-all duration-300 ${
