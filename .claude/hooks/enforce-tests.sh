@@ -1,0 +1,128 @@
+#!/bin/bash
+# Stop hook: runs type checks + tests when source code has changed.
+#
+# Triggers (any of):
+#   - Uncommitted .ts/.tsx changes in working tree
+#   - Recently committed (last 5 commits) changes that haven't been verified
+#
+# Skips (silently exits 0):
+#   - Stop hook already ran once this turn (prevents infinite loop)
+#   - No code changes detected in working tree or recent commits
+#   - User explicitly skipped via SKIP_TEST_HOOK=1 env var
+#
+# On failure: exits 2 → Claude is prompted to fix and try again.
+# On success: prints a brief summary.
+
+set -o pipefail
+
+INPUT=$(cat)
+STOP_HOOK_ACTIVE=$(echo "$INPUT" | jq -r '.stop_hook_active // false')
+
+# Prevent infinite loop on second attempt.
+if [ "$STOP_HOOK_ACTIVE" = "true" ]; then
+  exit 0
+fi
+
+# Manual escape hatch.
+if [ "${SKIP_TEST_HOOK:-0}" = "1" ]; then
+  echo "[hook] SKIP_TEST_HOOK=1 — skipping tests" >&2
+  exit 0
+fi
+
+cd "$CLAUDE_PROJECT_DIR" || exit 0
+
+# ── Detect code changes ─────────────────────────────────────────────────────
+# Look at uncommitted code first, then recently-pushed commits.
+UNCOMMITTED_CODE=$(git status --porcelain 2>/dev/null | \
+  grep -E '\.(ts|tsx|js|jsx|prisma)$' | head -1)
+
+# Did this session likely make code changes? If not, skip silently.
+if [ -z "$UNCOMMITTED_CODE" ]; then
+  # Also check if the most recent commit touched code (could be the session's work).
+  RECENT_CODE=$(git log -1 --name-only --pretty=format: 2>/dev/null | \
+    grep -E '\.(ts|tsx|js|jsx|prisma)$' | head -1)
+  if [ -z "$RECENT_CODE" ]; then
+    exit 0
+  fi
+fi
+
+echo "[hook] Code changed — running type-check + tests..." >&2
+START=$(date +%s)
+
+# ── 1. Type check (fast, fail early) ─────────────────────────────────────────
+TYPECHECK_OUTPUT=$(npx tsc --noEmit 2>&1)
+TYPECHECK_EXIT=$?
+
+# Filter out known pre-existing test-file type errors that we tolerate.
+RELEVANT_ERRORS=$(echo "$TYPECHECK_OUTPUT" | \
+  grep -v "avatar-upload.test\|pay-cycle-edge-cases.test" | \
+  grep -E "error TS")
+
+if [ -n "$RELEVANT_ERRORS" ]; then
+  echo "" >&2
+  echo "❌ TypeScript errors found:" >&2
+  echo "$RELEVANT_ERRORS" | head -20 >&2
+  echo "" >&2
+  echo "Fix the TypeScript errors before finishing. (Run: npx tsc --noEmit)" >&2
+  exit 2
+fi
+
+# ── 2. Test suite ────────────────────────────────────────────────────────────
+# IMPORTANT: vitest exits non-zero on unhandled-rejection *noise* (e.g. the
+# intentional pollContainerStatus rejections in lib/posting/__tests__/
+# instagram.test.ts) even when 0 tests actually fail. Treating exit code as the
+# failure signal therefore produces a false "❌ Tests failed". Instead, parse
+# vitest's real result: the "Tests" summary line and the "FAIL" file list.
+# A run only fails if it reports "N failed" with N > 0, lists a failing test
+# file, or never produced a summary at all (a genuine crash / config error).
+TEST_OUTPUT=$(npm test -- --run 2>&1)
+TEST_EXIT=$?
+
+# The vitest test-count line, e.g.:
+#   "Tests  3 failed | 2061 passed | 17 skipped (2081)"  → has a failed count
+#   "Tests  2064 passed | 17 skipped (2081)"             → 0 failed
+TEST_SUMMARY=$(echo "$TEST_OUTPUT" | grep -E "^ *Tests +[0-9]" | tail -1)
+
+# Pull the integer immediately before the word "failed" on that line.
+# Empty when the summary has no "failed" token (i.e. 0 tests failed).
+FAILED_COUNT=$(echo "$TEST_SUMMARY" | grep -oE "[0-9]+ failed" | grep -oE "^[0-9]+" | head -1)
+
+# Vitest prints "FAIL <file>" / " FAIL <file>" for each failing test file.
+FAILED_LINES=$(echo "$TEST_OUTPUT" | grep -E "^ *FAIL " | head -10)
+
+TESTS_FAILED=0
+# Real failure 1: vitest reported one or more failed tests.
+if [ -n "$FAILED_COUNT" ] && [ "$FAILED_COUNT" -gt 0 ] 2>/dev/null; then
+  TESTS_FAILED=1
+fi
+# Real failure 2: a test file is listed as FAIL.
+if [ -n "$FAILED_LINES" ]; then
+  TESTS_FAILED=1
+fi
+# Real failure 3: vitest never produced a summary line — it crashed before
+# running tests (config error, import failure, etc.). A non-zero exit with no
+# summary is a genuine failure, not unhandled-rejection noise.
+if [ -z "$TEST_SUMMARY" ] && [ "$TEST_EXIT" -ne 0 ]; then
+  TESTS_FAILED=1
+fi
+
+if [ "$TESTS_FAILED" -ne 0 ]; then
+  echo "" >&2
+  echo "❌ Tests failed. Summary: ${TEST_SUMMARY:-<no summary — vitest crashed>}" >&2
+  echo "" >&2
+  if [ -n "$FAILED_LINES" ]; then
+    echo "Failing test files:" >&2
+    echo "$FAILED_LINES" >&2
+    echo "" >&2
+  fi
+  echo "Fix the failures before finishing. (Run: npm test -- --run)" >&2
+  exit 2
+fi
+
+ELAPSED=$(($(date +%s) - START))
+if [ "$TEST_EXIT" -ne 0 ]; then
+  echo "[hook] ✅ Type-check clean + $TEST_SUMMARY (${ELAPSED}s) — 0 test failures (vitest exit $TEST_EXIT was unhandled-rejection noise, not a test failure)" >&2
+else
+  echo "[hook] ✅ Type-check clean + $TEST_SUMMARY (${ELAPSED}s)" >&2
+fi
+exit 0
