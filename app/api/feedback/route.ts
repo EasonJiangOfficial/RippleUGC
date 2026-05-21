@@ -12,7 +12,13 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+// Lazy init — instantiating Resend at module load throws "Missing API key"
+// when RESEND_API_KEY is absent (e.g. during `next build`), failing the build.
+let _resend: Resend | null = null;
+function getResend(): Resend {
+  if (!_resend) _resend = new Resend(process.env.RESEND_API_KEY);
+  return _resend;
+}
 const fromAddress =
   process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
 
@@ -110,7 +116,7 @@ export async function POST(req: NextRequest) {
   });
 
   // Send email notification (non-blocking — don't fail the request if email fails)
-  resend.emails
+  getResend().emails
     .send({
       from: fromAddress,
       to: fromAddress,

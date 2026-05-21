@@ -10,7 +10,13 @@ const contactSchema = z.object({
   message: z.string().min(1, "Message is required").max(5000),
 });
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+// Lazy init — instantiating Resend at module load throws "Missing API key"
+// when RESEND_API_KEY is absent (e.g. during `next build`), failing the build.
+let _resend: Resend | null = null;
+function getResend(): Resend {
+  if (!_resend) _resend = new Resend(process.env.RESEND_API_KEY);
+  return _resend;
+}
 const fromAddress =
   process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
 
@@ -31,7 +37,7 @@ export async function POST(req: Request) {
     }
     const { name, email, company, message } = parsed.data;
 
-    await resend.emails.send({
+    await getResend().emails.send({
       from: fromAddress,
       to: SALES_EMAIL,
       replyTo: email,

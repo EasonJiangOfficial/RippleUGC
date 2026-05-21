@@ -1,4 +1,5 @@
 import { Queue } from "bullmq";
+import type { AskRetrievalContext } from "@/lib/inspiration/ask";
 
 // Use parsed URL options to avoid ioredis version conflicts with BullMQ's bundled copy
 function getRedisConnection() {
@@ -159,6 +160,32 @@ export const trendEnrichQueue = new Queue("trend-enrich", {
 export interface TrendEnrichJobData {
   /** Max videos to enrich in this batch. Defaults applied in the worker. */
   batchSize?: number;
+}
+
+// ─── Inspiration Ask queue (Inspiration Creators v2) ────────────────────────
+// The Claude Code CLI cannot run in a Vercel serverless function, so the Ask
+// RAG chat is async. POST /api/inspiration/ask does the pgvector retrieval,
+// creates a pending TrendAskQuery row, and enqueues a job here. The Railway
+// worker (worker/inspiration-ask.ts) shells out to `claude -p` headlessly
+// (subscription auth — no metered API spend) and writes the answer back.
+
+export const inspirationAskQueue = new Queue("inspiration-ask", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 2,
+    backoff: { type: "exponential", delay: 15_000 },
+    removeOnComplete: { count: 100 },
+    removeOnFail: { count: 200 },
+  },
+});
+
+export interface InspirationAskJobData {
+  /** The TrendAskQuery row to write the answer back to. */
+  askQueryId: string;
+  /** The user's research question. */
+  question: string;
+  /** Retrieved grounding context (top-K videos) — built by the API route. */
+  context: AskRetrievalContext;
 }
 
 // ─── Drive watch queue ──────────────────────────────────────────────────────

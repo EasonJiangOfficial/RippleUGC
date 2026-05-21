@@ -13,7 +13,7 @@
 | Warmup recording | engagement page | Behind engagement page gate |
 | Inspiration scraper | campaign page, post creation slideout | `pointer-events-none grayscale opacity-50/60` |
 | Inspiration Creators page | `/inspiration` | Whole page greyed + upgrade CTA; all `/api/inspiration/*` routes use `requireProUser()` |
-| Inspiration Ask (RAG chat) | `/inspiration` AskPanel | Behind `/inspiration` gate; `/api/inspiration/ask` uses `requireProUser()` |
+| Inspiration Ask (RAG chat) | `/inspiration` AskPanel | Behind `/inspiration` gate; async — `POST /api/inspiration/ask` + `GET /api/inspiration/ask/[id]` both use `requireProUser()` (GET is also owner-only) |
 | Inspiration semantic search | `/inspiration` | Behind page gate; `/api/inspiration/search` uses `requireProUser()` |
 | Trending Now feed | `/inspiration` | Behind page gate; `/api/inspiration/trending` uses `requireProUser()` |
 | Discord/Slack feedback | campaign page, post creation slideout | `pointer-events-none grayscale opacity-50/60`, toggle shows "(Pro)" |
@@ -50,3 +50,16 @@ useEffect(() => {
     .catch(() => {});
 }, []);
 ```
+
+## Inspiration Creators v2 — External Service Keys
+The Inspiration feature (Pro-gated above) depends on these env vars. None are
+hard requirements — each step degrades gracefully when its key is absent:
+
+| Env var | Powers | If missing |
+|---------|--------|-----------|
+| `DEEPGRAM_API_KEY` | Trend-video transcription (Deepgram `nova-3`) | Enrichment skips transcription — caption-only enrichment |
+| `OPENAI_API_KEY` | `text-embedding-3-small` embeddings ONLY (semantic search + RAG retrieval) | Enrichment skips embeddings; `/api/inspiration/search` + `/ask` return 503 |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Ask RAG chat — `worker/inspiration-ask.ts` shells out to the `claude` CLI headlessly (subscription auth, no metered spend) | Ask jobs fail; the `TrendAskQuery` row flips to `failed` and the UI shows an error |
+
+Format classification is a pure keyword heuristic (`lib/inspiration/classify.ts`)
+— no API key, no cost. `ANTHROPIC_API_KEY` is no longer used by Inspiration.

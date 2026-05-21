@@ -1,10 +1,14 @@
 /**
- * OpenAI helpers for the Inspiration Creators v2 pipeline — embeddings
- * (text-embedding-3-small, 1536-dim) and Whisper transcription.
+ * OpenAI helper for the Inspiration Creators v2 pipeline — embeddings only
+ * (text-embedding-3-small, 1536-dim).
+ *
+ * Transcription has moved to Deepgram (`lib/inspiration/deepgram.ts`); this
+ * file is now purely the embedding provider for semantic search + RAG
+ * retrieval.
  *
  * Implemented with plain `fetch` against the REST API rather than adding the
  * `openai` SDK — keeps the dependency surface small (the project already does
- * this for other vendors). Node 22's native fetch / FormData / Blob are used.
+ * this for other vendors).
  *
  * Every function fails gracefully when OPENAI_API_KEY is missing: callers in
  * the enrichment worker treat a null return as "skip this step".
@@ -12,7 +16,6 @@
 
 export const EMBEDDING_MODEL = "text-embedding-3-small";
 export const EMBEDDING_DIMENSIONS = 1536;
-const WHISPER_MODEL = "whisper-1";
 const OPENAI_BASE = "https://api.openai.com/v1";
 
 /** True when an OpenAI key is configured. */
@@ -66,73 +69,4 @@ export async function embedText(text: string): Promise<number[] | null> {
     );
   }
   return vector;
-}
-
-/**
- * Transcribe a remote video/audio URL via Whisper. Downloads the media first
- * (Whisper needs a file upload, not a URL), then posts it as multipart form.
- *
- * Returns the transcript text, or `null` when there's no API key, no media
- * URL, the download fails, or the file is too large. Never throws on a
- * recoverable problem — enrichment is best-effort.
- */
-export async function transcribeFromUrl(
-  mediaUrl: string | null | undefined,
-): Promise<string | null> {
-  const key = apiKey();
-  if (!key || !mediaUrl) return null;
-
-  let mediaBlob: Blob;
-  try {
-    const mediaRes = await fetch(mediaUrl, {
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; RippleUGC/1.0)" },
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!mediaRes.ok) {
-      console.warn(`[openai] media download failed: ${mediaRes.status}`);
-      return null;
-    }
-    const buf = Buffer.from(await mediaRes.arrayBuffer());
-    // Whisper's hard limit is 25MB. Skip oversized media rather than 413.
-    if (buf.length === 0 || buf.length > 25 * 1024 * 1024) {
-      console.warn(`[openai] media skipped (size=${buf.length} bytes)`);
-      return null;
-    }
-    mediaBlob = new Blob([buf], { type: "video/mp4" });
-  } catch (err) {
-    console.warn(
-      "[openai] media download error:",
-      err instanceof Error ? err.message : String(err),
-    );
-    return null;
-  }
-
-  try {
-    const form = new FormData();
-    form.append("file", mediaBlob, "clip.mp4");
-    form.append("model", WHISPER_MODEL);
-    form.append("response_format", "text");
-
-    const res = await fetch(`${OPENAI_BASE}/audio/transcriptions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}` },
-      body: form,
-      signal: AbortSignal.timeout(120_000),
-    });
-
-    if (!res.ok) {
-      const detail = await res.text().catch(() => "");
-      console.warn(`[openai] whisper ${res.status}: ${detail.slice(0, 200)}`);
-      return null;
-    }
-
-    const text = (await res.text()).trim();
-    return text || null;
-  } catch (err) {
-    console.warn(
-      "[openai] whisper error:",
-      err instanceof Error ? err.message : String(err),
-    );
-    return null;
-  }
 }

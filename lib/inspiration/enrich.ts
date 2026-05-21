@@ -2,11 +2,11 @@
  * Enrichment — layer 3 of the LightReel-style pipeline.
  *
  * For each un-enriched TrendVideo:
- *   1. Transcribe the media via Whisper (skipped gracefully if no media/key).
+ *   1. Transcribe the media via Deepgram (skipped gracefully if no media/key).
  *   2. Extract the `hook` — the opening line (first sentence of the
  *      transcript, falling back to the first line of the caption).
- *   3. LLM-classify a short `format` label (falls back to a heuristic).
- *   4. Embed `caption + transcript + hook` into a pgvector column.
+ *   3. Classify a short `format` label via a keyword heuristic.
+ *   4. Embed `caption + transcript + hook` into a pgvector column (OpenAI).
  *
  * `enrichTrendVideo` is the orchestrator the worker calls. The pure helpers
  * (`extractHook`, `buildEmbeddingInput`, `heuristicFormat`) are exported for
@@ -14,7 +14,8 @@
  */
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
-import { embedText, transcribeFromUrl, hasOpenAIKey } from "./openai";
+import { embedText, hasOpenAIKey } from "./openai";
+import { transcribeFromUrl } from "./deepgram";
 import { classifyFormat } from "./classify";
 
 // ─── Hook extraction (pure) ─────────────────────────────────────────────────
@@ -102,9 +103,9 @@ export interface EnrichResult {
 
 /**
  * Enrich one TrendVideo. Each step degrades gracefully:
- *  - no media/key → transcript stays null, hook from caption.
- *  - classifier fails → heuristic format.
- *  - no key → embedding skipped (search just won't find this video).
+ *  - no media / no Deepgram key → transcript stays null, hook from caption.
+ *  - format classification is a pure heuristic — never fails.
+ *  - no OpenAI key → embedding skipped (search just won't find this video).
  *
  * Always sets `enrichedAt` so the worker doesn't re-pick the same video,
  * unless there is genuinely nothing to do (no caption and no media).
@@ -139,7 +140,8 @@ export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResu
     };
   }
 
-  // 1. Transcribe (reuse an existing transcript if a prior run got one).
+  // 1. Transcribe via Deepgram (reuse an existing transcript if a prior run
+  //    got one). Skipped gracefully when DEEPGRAM_API_KEY is absent.
   let transcript = video.transcript;
   if (!transcript && video.mediaUrl) {
     transcript = await transcribeFromUrl(video.mediaUrl);
@@ -148,7 +150,7 @@ export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResu
   // 2. Hook.
   const hook = extractHook(transcript, video.caption);
 
-  // 3. Format classification.
+  // 3. Format classification (pure keyword heuristic).
   const format = await classifyFormat({
     hook,
     caption: video.caption,

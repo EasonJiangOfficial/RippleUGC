@@ -39,9 +39,11 @@ import type { ServiceName } from "@/lib/worker-heartbeat";
 // Side-effect import — registers the fetch-example-video BullMQ worker.
 import "./example-video";
 // Side-effect imports — Inspiration Creators v2: continuous trend ingestion +
-// enrichment workers (each registers its own repeatable scheduler job).
+// enrichment workers (each registers its own repeatable scheduler job), and
+// the async Ask RAG worker (shells out to the Claude Code CLI).
 import "./trend-ingest";
 import "./trend-enrich";
+import "./inspiration-ask";
 
 /** Helper to record a service heartbeat after a cron/job run. */
 async function heartbeat(

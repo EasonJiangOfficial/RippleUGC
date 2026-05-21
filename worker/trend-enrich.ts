@@ -5,10 +5,11 @@
  * NULL) and runs each through the transcribe → hook → classify → embed
  * pipeline in `lib/inspiration/enrich.ts`.
  *
- * Enrichment is best-effort and degrades gracefully: missing OPENAI_API_KEY
- * skips transcription + embedding, missing ANTHROPIC_API_KEY falls back to the
- * heuristic format classifier. If no OpenAI key is configured at all the
- * worker still runs (hook + heuristic format), just without embeddings.
+ * Enrichment is best-effort and degrades gracefully: missing DEEPGRAM_API_KEY
+ * skips transcription, missing OPENAI_API_KEY skips embeddings, and format
+ * classification is a pure keyword heuristic (always available, no key). If no
+ * keys are configured at all the worker still runs (caption-only hook +
+ * heuristic format), just without transcripts or embeddings.
  *
  * Runs on the Railway worker via a side-effect import from worker/index.ts.
  */

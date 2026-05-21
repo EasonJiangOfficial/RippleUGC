@@ -3,11 +3,11 @@
  * a trend video (e.g. "Day in the life", "POV hook", "Product unboxing",
  * "Talking head review").
  *
- * Primary path: a single cheap Claude call constrained to a known label set.
- * Fallback: a keyword heuristic over the hook/caption — used when there is no
- * Anthropic key or the LLM call fails, so enrichment never blocks on it.
+ * Pure keyword heuristic over the hook/caption/transcript — no LLM, no I/O,
+ * no cost. Classification runs once per ingested video, which is far too
+ * high-volume to spend a Claude subscription quota on; the heuristic is the
+ * sole path.
  */
-import { callClaude, hasAnthropicKey } from "./anthropic";
 
 /** The canonical UGC format vocabulary the classifier picks from. */
 export const KNOWN_FORMATS = [
@@ -34,9 +34,9 @@ export interface ClassifyInput {
 }
 
 /**
- * Heuristic format classifier — pure, keyword-based, no I/O. Used as the
- * fallback when the LLM is unavailable. Returns a KNOWN_FORMATS label or
- * `null` if nothing matches confidently.
+ * Heuristic format classifier — pure, keyword-based, no I/O. Returns a
+ * KNOWN_FORMATS label, or `null` only when there is genuinely no content to
+ * classify.
  */
 export function heuristicFormat(input: ClassifyInput): string | null {
   const haystack = [input.hook, input.caption, input.transcript]
@@ -67,7 +67,7 @@ export function heuristicFormat(input: ClassifyInput): string | null {
   return "Voiceover demo"; // generic default when there is content but no cue
 }
 
-/** Normalise an LLM answer onto the KNOWN_FORMATS set (case-insensitive). */
+/** Normalise a raw label string onto the KNOWN_FORMATS set (case-insensitive). */
 export function normalizeFormatLabel(raw: string): string | null {
   const cleaned = raw.trim().replace(/^["'`]+|["'`.]+$/g, "").trim();
   if (!cleaned) return null;
@@ -78,48 +78,12 @@ export function normalizeFormatLabel(raw: string): string | null {
 }
 
 /**
- * Classify a video's format. Tries Claude first (constrained to KNOWN_FORMATS),
- * falls back to the heuristic on any failure. Returns `null` only when there
- * is genuinely no content to classify.
+ * Classify a video's format. Pure heuristic — returns a KNOWN_FORMATS label,
+ * or `null` only when there is genuinely no content to classify.
+ *
+ * Async-shaped for API stability with callers that `await` it (the previous
+ * implementation did a network LLM call); no I/O happens here.
  */
 export async function classifyFormat(input: ClassifyInput): Promise<string | null> {
-  const hasContent = Boolean(
-    input.hook?.trim() || input.caption?.trim() || input.transcript?.trim(),
-  );
-  if (!hasContent) return null;
-
-  if (!hasAnthropicKey()) return heuristicFormat(input);
-
-  try {
-    const formatList = KNOWN_FORMATS.map((f) => `- ${f}`).join("\n");
-    const result = await callClaude({
-      maxTokens: 20,
-      system: [
-        {
-          type: "text",
-          text:
-            "You classify short-form UGC videos into one content format. " +
-            "Reply with EXACTLY ONE label from this list, nothing else:\n" +
-            formatList,
-          cache_control: { type: "ephemeral" },
-        },
-      ],
-      messages: [
-        {
-          role: "user",
-          content:
-            `Hook: ${input.hook ?? "(none)"}\n` +
-            `Caption: ${(input.caption ?? "(none)").slice(0, 600)}\n` +
-            `Transcript: ${(input.transcript ?? "(none)").slice(0, 1500)}`,
-        },
-      ],
-    });
-    return normalizeFormatLabel(result.text) ?? heuristicFormat(input);
-  } catch (err) {
-    console.warn(
-      "[classify] LLM classification failed, using heuristic:",
-      err instanceof Error ? err.message : String(err),
-    );
-    return heuristicFormat(input);
-  }
+  return heuristicFormat(input);
 }
