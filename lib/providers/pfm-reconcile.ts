@@ -45,6 +45,7 @@ interface PfmSocialAccount {
 const PLATFORM_SLUG_TO_ENUM: Record<string, Platform> = {
   instagram: "INSTAGRAM",
   tiktok: "TIKTOK",
+  youtube: "YOUTUBE",
 };
 
 export interface ReconciledRow {

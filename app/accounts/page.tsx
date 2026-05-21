@@ -81,12 +81,14 @@ export default function AccountsPage() {
   // spinner while the account binds; syncingAccountIds → a loading bar on
   // each account's post count while its feed scrapes.
   const [connectingPlatform, setConnectingPlatform] = useState<
-    "INSTAGRAM" | "TIKTOK" | null
+    "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | null
   >(null);
   const [syncingAccountIds, setSyncingAccountIds] = useState<Set<string>>(
     new Set(),
   );
-  const pendingPlatformRef = useRef<"instagram" | "tiktok" | null>(null);
+  const pendingPlatformRef = useRef<"instagram" | "tiktok" | "youtube" | null>(
+    null,
+  );
   const pollingActiveRef = useRef(false);
 
   const toast = useToast();
@@ -129,8 +131,8 @@ export default function AccountsPage() {
       toast.error("YouTube authorization was denied.");
     } else if (error === "youtube_failed") {
       toast.error(`YouTube connection failed: ${detail ? decodeURIComponent(detail) : "Unknown error"}`);
-    } else if (error === "youtube_coming_soon") {
-      toast.error("YouTube posting is coming soon — not yet available.");
+    } else if (error === "youtube_no_channel") {
+      toast.error("No YouTube channel found for that Google account.");
     } else if (success === "instagram") {
       toast.success("Instagram connected successfully!");
     } else if (success === "youtube") {
@@ -273,7 +275,7 @@ export default function AccountsPage() {
   };
 
   // Begin a Connect popup, recording the platform for the focus fallback.
-  const startConnect = (platform: "instagram" | "tiktok") => {
+  const startConnect = (platform: "instagram" | "tiktok" | "youtube") => {
     pendingPlatformRef.current = platform;
     openOAuthPopup(`/api/oauth/${platform}`);
   };
@@ -282,8 +284,8 @@ export default function AccountsPage() {
   // refetching while its feed scrapes — account + posts appear with no
   // manual refresh.
   const runConnectPolling = async (platformRaw: string) => {
-    const P = platformRaw.toUpperCase() as "INSTAGRAM" | "TIKTOK";
-    if (P !== "INSTAGRAM" && P !== "TIKTOK") return;
+    const P = platformRaw.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+    if (P !== "INSTAGRAM" && P !== "TIKTOK" && P !== "YOUTUBE") return;
     if (pollingActiveRef.current) return;
     pollingActiveRef.current = true;
     setConnectingPlatform(P);
@@ -498,20 +500,11 @@ export default function AccountsPage() {
           </button>
           <button
             data-tutorial="connect-youtube"
-            className="relative inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[#FF0000]/40 text-white/80 cursor-not-allowed opacity-60"
-            disabled
-            aria-disabled="true"
-            title="YouTube posting is coming soon"
-            onClick={(e) => {
-              e.preventDefault();
-              toast.info("YouTube posting is coming soon — not yet available.");
-            }}
+            className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-[#FF0000] hover:bg-[#cc0000] text-white shadow-md shadow-red-500/25 hover:shadow-lg hover:shadow-red-500/30 transition-all duration-200"
+            onClick={() => startConnect("youtube")}
           >
             <YouTubeIcon className="mr-2 h-4 w-4" />
             Connect YouTube
-            <span className="ml-2 px-1.5 py-0.5 rounded-md bg-white/20 text-[10px] font-semibold uppercase tracking-wide">
-              Coming soon
-            </span>
           </button>
         </div>
       </div>
@@ -523,7 +516,13 @@ export default function AccountsPage() {
           <GlassCard className="h-full flex flex-col items-center justify-center py-12 gap-3">
             <Spinner size="md" />
             <p className="text-sm text-themed-muted">
-              Connecting {connectingPlatform === "INSTAGRAM" ? "Instagram" : "TikTok"} account…
+              Connecting{" "}
+              {connectingPlatform === "INSTAGRAM"
+                ? "Instagram"
+                : connectingPlatform === "TIKTOK"
+                  ? "TikTok"
+                  : "YouTube"}{" "}
+              account…
             </p>
           </GlassCard>
         )}
@@ -826,7 +825,8 @@ export default function AccountsPage() {
                         startConnect(
                           account.platform.toLowerCase() as
                             | "instagram"
-                            | "tiktok",
+                            | "tiktok"
+                            | "youtube",
                         )
                       }
                     >

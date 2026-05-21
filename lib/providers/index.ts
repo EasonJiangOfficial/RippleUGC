@@ -21,7 +21,12 @@ export { getProvider, resolveProviderForNewConnection } from "./registry";
 
 function castProviderName(account: ConnectedAccount): ProviderName {
   const p = account.provider as ProviderName;
-  if (p === "META_DIRECT" || p === "TIKTOK_DIRECT" || p === "POST_FOR_ME") {
+  if (
+    p === "META_DIRECT" ||
+    p === "TIKTOK_DIRECT" ||
+    p === "YOUTUBE_DIRECT" ||
+    p === "POST_FOR_ME"
+  ) {
     return p;
   }
   // Unknown provider value in DB — default to direct so admin tooling

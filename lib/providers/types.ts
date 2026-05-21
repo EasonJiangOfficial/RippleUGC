@@ -19,7 +19,12 @@ import type { ConnectedAccount, Platform } from "@prisma/client";
 export type ProviderName =
   | "META_DIRECT"
   | "TIKTOK_DIRECT"
+  | "YOUTUBE_DIRECT"
   | "POST_FOR_ME";
+
+/** YouTube privacy values — match the YouTube Data API `privacyStatus` enum
+ *  and Post for Me's `privacy_status` enum exactly. */
+export type YouTubePrivacy = "public" | "unlisted" | "private";
 
 export interface PublishOptions {
   videoUrl: string;
@@ -36,6 +41,15 @@ export interface PublishOptions {
     allowStitch: boolean;
     isBrandOrganic: boolean;
     isBrandedContent: boolean;
+  };
+  /** Required for YouTube, ignored for other platforms. */
+  youtube?: {
+    title: string;
+    privacyStatus: YouTubePrivacy;
+    /** YouTube videoCategory id (direct path only — PFM has no category field). */
+    categoryId: string;
+    /** COPPA self-declared made-for-kids flag — must be explicit, no default. */
+    madeForKids: boolean;
   };
 }
 

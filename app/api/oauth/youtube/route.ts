@@ -1,32 +1,83 @@
 /**
  * GET /api/oauth/youtube?campaignId=xxx
- * campaignId is optional — if provided the new account will be assigned to that campaign.
+ * campaignId is optional — if provided the new account is assigned to that
+ * campaign.
  *
- * Reuses the existing Google OAuth client (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)
- * already configured for NextAuth + Google Drive.
+ * Provider-routed YouTube connect (mirrors the Instagram/TikTok start routes):
+ *   - Reviewer (adminRole === "REVIEWER") → YOUTUBE_DIRECT. Keeps the direct
+ *     Google OAuth flow (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET) — the same
+ *     client already configured for NextAuth + Google Drive.
+ *   - Everyone else (USER + ADMIN) → POST_FOR_ME. We hand off to PFM's hosted
+ *     OAuth so the project's 10k-units/day YouTube Data API quota isn't burned
+ *     by the whole user base.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { storeOAuthNonce } from "@/lib/oauth-state";
-import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import {
+  getProvider,
+  resolveProviderForNewConnection,
+} from "@/lib/providers/registry";
+import { setPfmReturnCookie } from "@/lib/oauth-pfm-return";
 import crypto from "crypto";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 
-export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
+export async function GET(req: NextRequest): Promise<NextResponse> {
+  const { session, userId, error } = await requireSession();
   if (error) return error;
 
-  if (!YOUTUBE_ENABLED) {
-    return NextResponse.redirect(
-      `${process.env.NEXTAUTH_URL}/accounts?error=youtube_coming_soon`,
-    );
-  }
+  const adminRole = (session?.user as { adminRole?: string } | undefined)
+    ?.adminRole;
+  const email = session?.user?.email ?? null;
 
   const { searchParams } = new URL(req.url);
-  const campaignId = searchParams.get("campaignId") ?? "";
+  const campaignId = searchParams.get("campaignId") || null;
 
-  // Generate nonce and store in Redis for CSRF verification on callback
+  const providerName = resolveProviderForNewConnection({
+    adminRole,
+    email,
+    platform: "YOUTUBE",
+  });
+
+  // Non-reviewers route through Post for Me's hosted OAuth.
+  if (providerName === "POST_FOR_ME") {
+    try {
+      const provider = await getProvider(providerName);
+      const url = await provider.buildAuthRedirectUrl({
+        userId: userId!,
+        platform: "YOUTUBE",
+        campaignId,
+        returnUrl: campaignId ? `/campaigns/${campaignId}` : "/accounts",
+      });
+      console.log(
+        `[oauth/youtube] routing to provider=${providerName} user=${userId}`,
+      );
+      const res = NextResponse.redirect(url);
+      // PFM Quickstart ignores per-request redirect overrides, so the
+      // callback gets no query params — stash the return destination in a
+      // cookie it can read instead.
+      setPfmReturnCookie(res, { platform: "YOUTUBE", campaignId });
+      return res;
+    } catch (err: unknown) {
+      console.error(
+        `[oauth/youtube] provider=${providerName} init failed:`,
+        err instanceof Error ? err.message : err,
+      );
+      return NextResponse.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Failed to initiate YouTube OAuth",
+        },
+        { status: 500 },
+      );
+    }
+  }
+
+  // Reviewer → direct Google OAuth for the YouTube Data API.
+  // Generate nonce and store in Redis for CSRF verification on callback.
   const nonce = crypto.randomUUID();
   await storeOAuthNonce(userId!, nonce);
   const state = campaignId ? `${nonce}:${campaignId}` : nonce;
@@ -47,5 +98,6 @@ export async function GET(req: NextRequest) {
     state,
   });
 
+  console.log(`[oauth/youtube] routing to provider=YOUTUBE_DIRECT user=${userId}`);
   return NextResponse.redirect(`${GOOGLE_AUTH_URL}?${params.toString()}`);
 }
