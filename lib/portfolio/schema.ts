@@ -54,6 +54,7 @@ export const PORTFOLIO_LIMITS = {
   maxExampleVideoUrls: 12,
   maxBrands: 30,
   maxLifestylePhotos: 12,
+  maxTestimonials: 8,
   feedbackMaxChars: 2000,
 } as const;
 
@@ -136,6 +137,33 @@ const videoUrlSchema = httpUrlSchema().refine((u) => {
   return VIDEO_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
 }, "Must be a TikTok, Instagram or YouTube URL");
 
+/**
+ * A featured-work video. Every UGC portfolio researched labels each showcase
+ * video with the brand it was made for and its organic view count — that
+ * metadata is what makes the showcase a credibility proof, not just a reel.
+ * `brand` and `viewCount` are optional so a bare link still works.
+ */
+const featuredVideoSchema = z.object({
+  url: videoUrlSchema,
+  /** Brand/client the video was made for, e.g. "TurboAI". */
+  brand: z.string().trim().max(80).optional(),
+  /** Display view count kept verbatim, e.g. "880k+" or "1.2M". */
+  viewCount: z.string().trim().max(32).optional(),
+});
+export type FeaturedVideo = z.infer<typeof featuredVideoSchema>;
+
+/**
+ * A brand testimonial — a short quote attributed to a real contact at a brand
+ * the creator worked with. `title` carries the role + company, e.g.
+ * "Head of Growth @ SynqAI".
+ */
+const testimonialSchema = z.object({
+  quote: z.string().trim().min(1).max(600),
+  name: z.string().trim().min(1).max(80),
+  title: z.string().trim().max(120).optional(),
+});
+export type Testimonial = z.infer<typeof testimonialSchema>;
+
 // ─── Slug ────────────────────────────────────────────────────────────────────
 
 export const slugSchema = z
@@ -196,16 +224,22 @@ export const PortfolioFormSchema = z.object({
     .max(PORTFOLIO_LIMITS.maxViralScreenshots)
     .default([]),
 
-  // Step 7 — example videos
-  exampleVideoUrls: z
-    .array(videoUrlSchema)
+  // Step 7 — featured videos (each with optional brand + view count)
+  featuredVideos: z
+    .array(featuredVideoSchema)
     .max(PORTFOLIO_LIMITS.maxExampleVideoUrls)
     .default([]),
 
   // Step 8 — brands
   brands: z.array(brandSchema).max(PORTFOLIO_LIMITS.maxBrands).default([]),
 
-  // Step 9 — hero & aesthetic
+  // Step 9 — testimonials
+  testimonials: z
+    .array(testimonialSchema)
+    .max(PORTFOLIO_LIMITS.maxTestimonials)
+    .default([]),
+
+  // Step 10 — hero & aesthetic
   aesthetic: z
     .object({
       vibe: z

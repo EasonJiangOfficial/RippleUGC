@@ -1,9 +1,10 @@
 /**
  * URL → embed helper.
  *
- * Turns a TikTok / Instagram / YouTube video URL (the strings in
- * `brief.form.exampleVideoUrls`) into an embeddable iframe descriptor. The
- * VideoGrid component renders the result.
+ * Turns a TikTok / Instagram / YouTube video URL (from
+ * `brief.form.featuredVideos[].url`) into an embeddable iframe descriptor.
+ * `toFeaturedEmbeds` additionally threads through each video's brand and view
+ * count. The VideoGrid component renders the result.
  *
  * Static-site safe: pure functions, no network, no runtime deps. All embeds
  * use each platform's official `<iframe>` embed endpoint so nothing depends on
@@ -113,4 +114,34 @@ export function toEmbed(url: string): VideoEmbed {
 /** Map a list of raw URLs to embed descriptors, dropping empty strings. */
 export function toEmbeds(urls: readonly string[]): VideoEmbed[] {
   return urls.filter((u) => u.trim().length > 0).map(toEmbed);
+}
+
+import type { FeaturedVideo } from "./types";
+
+/**
+ * A `VideoEmbed` enriched with the brand + view-count metadata that the
+ * VideoGrid renders as a caption strip under each video. This is what makes
+ * the work showcase read as credibility proof, not just a reel.
+ */
+export interface FeaturedEmbed extends VideoEmbed {
+  /** Brand/client the video was made for, or null. */
+  brand: string | null;
+  /** Display view count (verbatim), or null. */
+  viewCount: string | null;
+}
+
+/**
+ * Map `brief.form.featuredVideos` to enriched embed descriptors, dropping
+ * entries with an empty URL. Brand / viewCount pass through untouched.
+ */
+export function toFeaturedEmbeds(
+  videos: readonly FeaturedVideo[],
+): FeaturedEmbed[] {
+  return videos
+    .filter((v) => v.url.trim().length > 0)
+    .map((v) => ({
+      ...toEmbed(v.url),
+      brand: v.brand?.trim() ? v.brand.trim() : null,
+      viewCount: v.viewCount?.trim() ? v.viewCount.trim() : null,
+    }));
 }
