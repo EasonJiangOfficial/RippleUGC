@@ -55,6 +55,7 @@ interface ViewBonus {
 interface PostPaySnapshot {
   // Decimal money columns (audit P1-8) — converted to plain numbers below.
   readonly paymentPerVideoSnapshot: Prisma.Decimal | null;
+  readonly basePayMinViewsSnapshot: number;
   readonly viewBonusesSnapshot: unknown;
   readonly viewBonusModeSnapshot: string;
   readonly manualEarningsOverride: Prisma.Decimal | null;
@@ -62,6 +63,7 @@ interface PostPaySnapshot {
 
 interface CampaignPayFallback {
   readonly paymentPerVideo: Prisma.Decimal | null;
+  readonly basePayMinViews: number;
   readonly viewBonuses: unknown;
   readonly viewBonusMode: string;
 }
@@ -76,6 +78,7 @@ function resolveRate(
   campaign: CampaignPayFallback | null
 ): {
   paymentPerVideo: number | null;
+  basePayMinViews: number;
   viewBonuses: ViewBonus[] | null;
   viewBonusMode: string;
 } {
@@ -86,6 +89,7 @@ function resolveRate(
     if (s.paymentPerVideoSnapshot !== null || bonuses !== null) {
       return {
         paymentPerVideo: toNumOrNull(s.paymentPerVideoSnapshot),
+        basePayMinViews: s.basePayMinViewsSnapshot,
         viewBonuses: bonuses,
         viewBonusMode: s.viewBonusModeSnapshot,
       };
@@ -93,10 +97,16 @@ function resolveRate(
   }
 
   if (!campaign) {
-    return { paymentPerVideo: null, viewBonuses: null, viewBonusMode: "REPLACE" };
+    return {
+      paymentPerVideo: null,
+      basePayMinViews: 0,
+      viewBonuses: null,
+      viewBonusMode: "REPLACE",
+    };
   }
   return {
     paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
+    basePayMinViews: campaign.basePayMinViews,
     viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? null,
     viewBonusMode: campaign.viewBonusMode,
   };
@@ -114,10 +124,17 @@ function pickOverride(snapshots: readonly PostPaySnapshot[]): number | null {
 function calcRevenue(
   totalViews: number,
   paymentPerVideo: number | null,
+  basePayMinViews: number,
   viewBonuses: ViewBonus[] | null,
   bonusMode: string = "REPLACE"
 ): { readonly base: number; readonly bonus: number; readonly total: number } {
-  const base = paymentPerVideo ?? 0;
+  // Base pay only applies once the post clears the campaign's view minimum.
+  // A just-published post with ~0 views earns $0 base until it reaches
+  // basePayMinViews (0 = no minimum). Without this gate a brand-new post
+  // showed full base pay (e.g. $35) the instant it went live.
+  const rawBase = paymentPerVideo ?? 0;
+  const base =
+    basePayMinViews > 0 && totalViews < basePayMinViews ? 0 : rawBase;
   let bonus = 0;
   if (viewBonuses && viewBonuses.length > 0) {
     // viewBonuses sorted by views asc — pick the highest tier the post qualifies for
@@ -142,6 +159,7 @@ function computePayout(
   const { base, bonus, total } = calcRevenue(
     totalViews,
     rate.paymentPerVideo,
+    rate.basePayMinViews,
     rate.viewBonuses,
     rate.viewBonusMode
   );
@@ -166,6 +184,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
           name: true,
           color: true,
           paymentPerVideo: true,
+          basePayMinViews: true,
           viewBonuses: true,
           viewBonusMode: true,
         },
@@ -222,6 +241,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
           commentCount: true,
           mediaUrl: true,
           paymentPerVideoSnapshot: true,
+          basePayMinViewsSnapshot: true,
           viewBonusesSnapshot: true,
           viewBonusModeSnapshot: true,
           manualEarningsOverride: true,
@@ -322,6 +342,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               commentCount: true,
               postedAt: true,
               paymentPerVideoSnapshot: true,
+              basePayMinViewsSnapshot: true,
               viewBonusesSnapshot: true,
               viewBonusModeSnapshot: true,
               manualEarningsOverride: true,
@@ -336,6 +357,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
                       name: true,
                       color: true,
                       paymentPerVideo: true,
+                      basePayMinViews: true,
                       viewBonuses: true,
                       viewBonusMode: true,
                     },
@@ -419,6 +441,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       commentCount: true,
       postedAt: true,
       paymentPerVideoSnapshot: true,
+      basePayMinViewsSnapshot: true,
       viewBonusesSnapshot: true,
       viewBonusModeSnapshot: true,
       manualEarningsOverride: true,
@@ -434,6 +457,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
               name: true,
               color: true,
               paymentPerVideo: true,
+              basePayMinViews: true,
               viewBonuses: true,
               viewBonusMode: true,
             },

@@ -942,7 +942,9 @@ export default function CampaignDetailPage() {
       const { pay, tier } = calcPay([igViews, ttViews], payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews ?? 0);
       return { video, igViews, ttViews, totalViews: video.totalViews, pay, total: pay, tier };
     });
-  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode]);
+    // basePayMinViews must be a dependency — calcPay gates base pay on it, so
+    // a campaign rate edit that changes the view minimum has to recompute.
+  }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews]);
   const grandTotal = revenueByVideo.reduce((s, r) => s + r.total, 0);
 
   // Group videos by tier for the earnings breakdown summary

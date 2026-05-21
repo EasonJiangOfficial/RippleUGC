@@ -420,6 +420,53 @@ describe("GET /api/finances", () => {
     expect(earning.totalEarned).toBe(50);
   });
 
+  // ── basePayMinViews gate ──────────────────────────────────────────────────
+
+  it("base pay is $0 when viewCount is below basePayMinViews", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ paymentPerVideo: 35 }),
+    ]);
+    // Just-published post: 0 views, snapshot min-views is 1000.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({
+        paymentPerVideoSnapshot: 35,
+        basePayMinViewsSnapshot: 1000,
+        viewBonusesSnapshot: null,
+        viewCount: 0,
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    const body = await res.json();
+
+    expect(body.earnings).toHaveLength(1);
+    // Below the 1000-view minimum → $0 base, not the $35 full rate.
+    expect(body.earnings[0].basePay).toBe(0);
+    expect(body.earnings[0].totalEarned).toBe(0);
+  });
+
+  it("base pay applies in full once viewCount reaches basePayMinViews", async () => {
+    authedSession();
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      makeCampaign({ paymentPerVideo: 35 }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      makePlatformPost({
+        paymentPerVideoSnapshot: 35,
+        basePayMinViewsSnapshot: 1000,
+        viewBonusesSnapshot: null,
+        viewCount: 1000, // exactly at the minimum
+      }),
+    ]);
+
+    const res = await GET(getRequest());
+    const body = await res.json();
+
+    expect(body.earnings[0].basePay).toBe(35);
+    expect(body.earnings[0].totalEarned).toBe(35);
+  });
+
   // ── Summary calculations ──────────────────────────────────────────────────
 
   it("summary.totalEarned is the sum of all earnings", async () => {
