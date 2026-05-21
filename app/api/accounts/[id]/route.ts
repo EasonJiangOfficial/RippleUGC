@@ -188,11 +188,16 @@ export async function DELETE(
 
     await tx.connectedAccount.delete({ where: { id } });
 
+    // Dissolve any UnifiedVideo left with fewer than 2 links. A group
+    // with 1 link isn't unifying anything across platforms — worse, the
+    // surviving post keeps a non-null unifiedVideoLink, which the matcher
+    // treats as "already grouped" and skips. Deleting the dead group
+    // frees that post to be re-matched when the other side reconnects.
     for (const uvId of unifiedVideoIds) {
       const remaining = await tx.unifiedVideoLink.count({
         where: { unifiedVideoId: uvId },
       });
-      if (remaining === 0) {
+      if (remaining < 2) {
         await tx.unifiedVideo.delete({ where: { id: uvId } }).catch(() => {});
       }
     }

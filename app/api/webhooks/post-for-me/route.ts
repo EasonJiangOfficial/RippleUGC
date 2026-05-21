@@ -1,0 +1,165 @@
+/**
+ * POST /api/webhooks/post-for-me
+ *
+ * Post for Me webhook receiver. PFM sends a POST with `{ event_type, data }`
+ * whenever a subscribed event fires. We act on `social.account.created` /
+ * `social.account.updated` to bind the new account into our DB instantly,
+ * instead of waiting for the next /accounts-page poll (which is what made
+ * freshly-connected accounts take a while to appear).
+ *
+ * Setup:
+ *   1. Deploy this route.
+ *   2. Register the webhook:
+ *        POST_FOR_ME_API_KEY=pfm_live_xxx npx tsx scripts/register-pfm-webhook.ts
+ *   3. Set the printed secret as POST_FOR_ME_WEBHOOK_SECRET in env, redeploy.
+ *
+ * Security: PFM includes the secret in the `Post-For-Me-Webhook-Secret`
+ * header on every call — we reject anything that doesn't match.
+ */
+import { NextRequest, NextResponse, after } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { encrypt } from "@/lib/encrypt";
+import { matchQueue } from "@/lib/queue";
+import { postForMeProvider } from "@/lib/providers/post-for-me";
+import type { Platform } from "@prisma/client";
+
+const PLATFORM_SLUG_TO_ENUM: Record<string, Platform> = {
+  instagram: "INSTAGRAM",
+  tiktok: "TIKTOK",
+};
+
+interface PfmWebhookBody {
+  event_type?: string;
+  data?: {
+    id?: string;
+    platform?: string;
+    username?: string | null;
+    user_id?: string | null;
+    profile_photo_url?: string | null;
+    external_id?: string | null;
+    status?: "connected" | "disconnected";
+  };
+}
+
+export async function POST(req: NextRequest) {
+  const secret = process.env.POST_FOR_ME_WEBHOOK_SECRET;
+  if (!secret) {
+    console.error("[pfm-webhook] POST_FOR_ME_WEBHOOK_SECRET not configured");
+    return NextResponse.json({ error: "Not configured" }, { status: 503 });
+  }
+
+  // PFM includes the shared secret in this header on every webhook call.
+  const provided = req.headers.get("post-for-me-webhook-secret");
+  if (!provided || provided !== secret) {
+    return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
+  }
+
+  let body: PfmWebhookBody;
+  try {
+    body = (await req.json()) as PfmWebhookBody;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  const eventType = body.event_type ?? "";
+  // We only act on account-lifecycle events for instant binding. Other
+  // events (post.*) are acked so PFM stops retrying.
+  if (
+    eventType !== "social.account.created" &&
+    eventType !== "social.account.updated"
+  ) {
+    return NextResponse.json({ ok: true, ignored: eventType });
+  }
+
+  const sa = body.data ?? {};
+  // We set external_id = our userId when generating the PFM auth URL
+  // (see lib/providers/post-for-me.ts), so this resolves the owner.
+  const userId = sa.external_id ?? null;
+  const platform = sa.platform
+    ? PLATFORM_SLUG_TO_ENUM[sa.platform]
+    : undefined;
+
+  if (!userId || !platform || !sa.id) {
+    return NextResponse.json({ ok: true, skipped: "missing fields" });
+  }
+
+  // A disconnected event shouldn't (re)create or revive a row.
+  if (sa.status === "disconnected") {
+    return NextResponse.json({ ok: true, skipped: "disconnected" });
+  }
+
+  // external_id could be stale — verify the user still exists.
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true },
+  });
+  if (!user) {
+    return NextResponse.json({ ok: true, skipped: "unknown user" });
+  }
+
+  const platformUserId = sa.user_id ?? sa.id;
+  const placeholderToken = encrypt(`pfm:${sa.id}`);
+
+  const account = await prisma.connectedAccount.upsert({
+    where: {
+      userId_platform_platformUserId: { userId, platform, platformUserId },
+    },
+    create: {
+      userId,
+      platform,
+      platformUserId,
+      provider: "POST_FOR_ME",
+      providerAccountId: sa.id,
+      username: sa.username ?? sa.id.slice(0, 16),
+      profilePictureUrl: sa.profile_photo_url ?? null,
+      accessToken: placeholderToken,
+      refreshToken: null,
+      // POST_FOR_ME accounts: PFM refreshes the underlying token itself,
+      // so our tokenExpiresAt stays null (storing PFM's would falsely
+      // read "expired" within hours for TikTok's 24h token).
+      tokenExpiresAt: null,
+    },
+    update: {
+      provider: "POST_FOR_ME",
+      providerAccountId: sa.id,
+      // Don't clobber a manual TikTok @handle override — PFM ships
+      // TikTok's display_name in `username`, not the real handle.
+      ...(platform === "TIKTOK"
+        ? {}
+        : { username: sa.username ?? sa.id.slice(0, 16) }),
+      profilePictureUrl: sa.profile_photo_url ?? null,
+      accessToken: placeholderToken,
+      tokenExpiresAt: null,
+      disconnectedAt: null,
+    },
+  });
+
+  // Pull the feed + run matching in the background so we ack PFM fast.
+  after(async () => {
+    try {
+      await postForMeProvider.syncPosts(account, { force: true });
+    } catch (err) {
+      console.error(
+        `[pfm-webhook] feed sync failed for ${account.id}:`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+    try {
+      await matchQueue.add(
+        "match-after-webhook",
+        { userId },
+        { jobId: `match-pfm-webhook-${userId}-${Date.now()}` },
+      );
+    } catch (err) {
+      console.error(
+        "[pfm-webhook] match enqueue failed:",
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  });
+
+  console.log(
+    `[pfm-webhook] ${eventType} → bound ${platform} account ${account.id} for user ${userId}`,
+  );
+  return NextResponse.json({ ok: true });
+}

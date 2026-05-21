@@ -1,11 +1,11 @@
 /**
  * Unified cross-platform video matching.
  *
- * Two posts from different accounts are the same video when:
- *   1. Posted within TIME_WINDOW_MINUTES of each other, AND
- *   2. At least ONE of these signals matches:
- *      a. Caption similarity (normalized text comparison)
- *      b. Thumbnail dHash (Hamming distance ≤ threshold)
+ * Two posts from different accounts are the same video when AT LEAST ONE
+ * of these signals matches — a true three-way OR, none is a hard gate:
+ *   1. Caption similarity (normalized text comparison)
+ *   2. Thumbnail dHash (Hamming distance ≤ threshold)
+ *   3. Posted within TIME_WINDOW_MINUTES of each other
  *
  * This runs inline during sync/refresh (works in serverless).
  * The dHash comparison uses pre-computed hashes from PlatformPostHash
@@ -15,18 +15,14 @@ import { prisma } from "@/lib/prisma";
 import { hammingDistance, MATCH_THRESHOLD } from "./utils";
 
 /**
- * Posts must be within 10 minutes of each other.
+ * Time-proximity signal window: posts within this many minutes of each
+ * other count as a same-video signal on their own.
  *
- * Posted-at proximity is now itself a sufficient signal (not just a
- * filter). For a creator who cross-posts the same video to IG + TikTok
- * within minutes, identical timing on different platforms is unambiguous
- * same-video intent — captions and thumbnails routinely differ but the
- * post is the same.
- *
- * The score function still prefers the closest-time pair when more than
- * one candidate is within the window, so two genuinely different videos
- * posted ~9 min apart on each platform still get matched to their true
- * counterparts (whichever pair has the smaller minutesDiff wins).
+ * This is NOT a hard filter. A pair that matches on caption or thumbnail
+ * is still paired even when posted hours apart (a creator who cross-posts
+ * the same video to IG + TikTok at different times of day). Time only
+ * contributes as (a) one of the three OR signals and (b) a score bonus
+ * that breaks ties toward the closest-posted pair when captions collide.
  */
 const TIME_WINDOW_MINUTES = 10;
 
@@ -93,7 +89,8 @@ function captionsMatch(a: string, b: string): boolean {
 /**
  * Run unified matching for all un-grouped video PlatformPosts of a user.
  *
- * Criteria: within 20 min AND (caption match OR thumbnail hash match).
+ * Criteria: caption match OR thumbnail hash match OR posted within
+ * TIME_WINDOW_MINUTES — a true three-way OR, no hard time gate.
  */
 export async function matchByCaption(userId: string): Promise<MatchResult> {
   // Load all un-grouped video PlatformPosts
@@ -134,45 +131,47 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     hashValue: p.hash?.hashFailed === false ? (p.hash?.hashValue ?? "") : "",
   }));
 
-  let groupsCreated = 0;
-  let linksCreated = 0;
-  const matched = new Set<string>();
+  // ── Phase 1: score EVERY viable cross-platform candidate pair ──
+  //
+  // We score every pair up front instead of greedily taking each post's
+  // first decent match. That matters: if IG video X could pair with TT
+  // video Y1 (3/3 signals) OR TT video Y2 (1/3 signals), a per-post
+  // greedy pass might lock X↔Y2 first just because Y2 was processed
+  // earlier. Scoring globally and assigning strongest-first guarantees
+  // the 3/3 pair wins.
+  interface Candidate {
+    a: (typeof enriched)[number];
+    b: (typeof enriched)[number];
+    score: number;
+    hitCount: number;
+    captionHit: boolean;
+    hashHit: boolean;
+    timeHit: boolean;
+    minutesDiff: number;
+  }
+  const candidates: Candidate[] = [];
 
   for (let i = 0; i < enriched.length; i++) {
-    if (matched.has(enriched[i].id)) continue;
     const a = enriched[i];
-
-    // Find the best match from a DIFFERENT platform (not same platform as a)
-    let bestMatch: (typeof enriched)[number] | null = null;
-    let bestScore = -1;
-
     for (let j = i + 1; j < enriched.length; j++) {
-      if (matched.has(enriched[j].id)) continue;
       const b = enriched[j];
 
-      // Must be different accounts (cross-platform dedup)
+      // Must be different accounts AND different platforms — a unified
+      // group is always exactly 1 IG + 1 TikTok.
       if (a.connectedAccountId === b.connectedAccountId) continue;
-
-      // Must be different platforms — groups must be 1 IG + 1 TT
       if (a.connectedAccount.platform === b.connectedAccount.platform) continue;
 
-      // Must be within TIME_WINDOW_MINUTES
-      const minutesDiff =
-        Math.abs(a.postedAt.getTime() - b.postedAt.getTime()) / (1000 * 60);
-      if (minutesDiff > TIME_WINDOW_MINUTES) continue;
-
-      // Check exclusion
+      // Respect manual unmatch decisions.
       const pairKey =
         a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
       if (excludedPairs.has(pairKey)) continue;
 
-      // Three OR-signals; pass through the gate if ANY hits.
+      // Three OR-signals — pass the gate if ANY hits. Time is NOT a hard
+      // pre-filter: a pair matching on caption or thumbnail is paired
+      // even when posted hours apart.
       //   1. Caption Jaccard match (≥ CAPTION_SIMILARITY_THRESHOLD)
       //   2. Thumbnail dHash within MATCH_THRESHOLD
-      //   3. Posted within TIME_WINDOW_MINUTES — for a creator who
-      //      cross-posts the same video to IG + TikTok within 10 min,
-      //      identical timing on different platforms is itself a
-      //      same-video signal even when captions/thumbnails diverge.
+      //   3. Posted within TIME_WINDOW_MINUTES of each other
       const captionHit = captionsMatch(a.normalizedCaption, b.normalizedCaption);
 
       let hashHit = false;
@@ -181,57 +180,82 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
         hashHit = dist <= MATCH_THRESHOLD;
       }
 
-      // Time-proximity signal: always true here since we already filtered
-      // by TIME_WINDOW_MINUTES above. Kept explicit so the gate reads
-      // as a true three-way OR rather than "fall-through".
-      const timeHit = true;
+      const minutesDiff =
+        Math.abs(a.postedAt.getTime() - b.postedAt.getTime()) / (1000 * 60);
+      const timeHit = minutesDiff <= TIME_WINDOW_MINUTES;
 
       if (!captionHit && !hashHit && !timeHit) continue;
 
-      // Score: hash+caption > hash-only > caption-only > time-only.
-      // Closer time always boosts the score so two genuinely different
-      // videos posted ~9 min apart still match to their true pair
-      // (the closer-time pair wins).
-      const score =
-        (captionHit ? 1 : 0) +
-        (hashHit ? 2 : 0) +
-        (1 - minutesDiff / TIME_WINDOW_MINUTES);
-      if (score > bestScore) {
-        bestScore = score;
-        bestMatch = b;
-      }
-    }
+      // TIERED score. The COUNT of signals hit dominates (×10), so a pair
+      // matching 2 or 3 signals ALWAYS beats a pair matching only 1 —
+      // "more conditions matching is most definitely the right pair."
+      //
+      // `quality` is < 1, so it only breaks ties *within* the same hit
+      // count: thumbnail hash weighs most (strongest signal), then
+      // closeness in time, then caption. When several candidates share
+      // the same caption, this is what disambiguates them.
+      const hitCount =
+        (captionHit ? 1 : 0) + (hashHit ? 1 : 0) + (timeHit ? 1 : 0);
+      const timeProximity = Math.max(
+        0,
+        1 - minutesDiff / TIME_WINDOW_MINUTES,
+      );
+      const quality =
+        (hashHit ? 0.5 : 0) +
+        timeProximity * 0.3 +
+        (captionHit ? 0.1 : 0);
+      const score = hitCount * 10 + quality;
 
-    if (!bestMatch) continue;
-
-    const b = bestMatch;
-    const minutesDiff =
-      Math.abs(a.postedAt.getTime() - b.postedAt.getTime()) / (1000 * 60);
-    const captionHit = captionsMatch(a.normalizedCaption, b.normalizedCaption);
-    let hashHit = false;
-    if (a.hashValue && b.hashValue) {
-      hashHit = hammingDistance(a.hashValue, b.hashValue) <= MATCH_THRESHOLD;
+      candidates.push({
+        a,
+        b,
+        score,
+        hitCount,
+        captionHit,
+        hashHit,
+        timeHit,
+        minutesDiff,
+      });
     }
+  }
+
+  // ── Phase 2: assign strongest pairs first ──
+  // Sort all candidate pairs by score descending, then walk the list —
+  // the first time a post appears it's claimed by its strongest pair and
+  // can't be re-used. A 3/3 pair is always created before any weaker
+  // pair that shares one of its posts.
+  candidates.sort((x, y) => y.score - x.score);
+
+  let groupsCreated = 0;
+  let linksCreated = 0;
+  const matched = new Set<string>();
+
+  for (const cand of candidates) {
+    if (matched.has(cand.a.id) || matched.has(cand.b.id)) continue;
+    matched.add(cand.a.id);
+    matched.add(cand.b.id);
 
     console.log(
-      `[Matching] Paired ${a.connectedAccount.platform}:${a.id} ↔ ${b.connectedAccount.platform}:${b.id}` +
-        ` (${minutesDiff.toFixed(0)}min apart, caption=${captionHit}, hash=${hashHit})`
+      `[Matching] Paired ${cand.a.connectedAccount.platform}:${cand.a.id} ↔ ` +
+        `${cand.b.connectedAccount.platform}:${cand.b.id} ` +
+        `(${cand.hitCount}/3 signals — caption=${cand.captionHit}, ` +
+        `hash=${cand.hashHit}, time=${cand.timeHit}, ` +
+        `${cand.minutesDiff.toFixed(0)}min apart)`,
     );
-
-    const group = [a, b];
-    matched.add(a.id);
-    matched.add(b.id);
 
     await prisma.unifiedVideo.create({
       data: {
         userId,
         links: {
-          create: group.map((p) => ({ platformPostId: p.id })),
+          create: [
+            { platformPostId: cand.a.id },
+            { platformPostId: cand.b.id },
+          ],
         },
       },
     });
     groupsCreated++;
-    linksCreated += group.length;
+    linksCreated += 2;
   }
 
   console.log(
