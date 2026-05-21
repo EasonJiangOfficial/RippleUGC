@@ -35,7 +35,7 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         select: {
           id: true,
           connectedAccountId: true,
-          connectedAccount: { select: { platform: true } },
+          connectedAccount: { select: { platform: true, campaignId: true } },
           unifiedVideoLink: {
             select: {
               id: true,
@@ -81,6 +81,16 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
         a.platformPost.connectedAccount.platform ===
         b.platformPost.connectedAccount.platform
       ) {
+        continue;
+      }
+
+      // Skip cross-campaign pairs. A UnifiedVideo only ever holds posts
+      // from the SAME campaign — posts from different campaigns (or with
+      // a null campaignId on either side) must never group, even if their
+      // thumbnail hashes happen to collide.
+      const campA = a.platformPost.connectedAccount.campaignId;
+      const campB = b.platformPost.connectedAccount.campaignId;
+      if (campA === null || campA !== campB) {
         continue;
       }
 

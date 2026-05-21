@@ -60,17 +60,34 @@ export async function linkFromScheduledPosts(
       },
       select: {
         id: true,
-        connectedAccount: { select: { platform: true } },
+        connectedAccount: { select: { platform: true, campaignId: true } },
         unifiedVideoLink: { select: { unifiedVideoId: true } },
       },
     });
+
+    // A UnifiedVideo only ever holds posts from the SAME campaign. Drop
+    // posts whose account has a null campaignId, then group by campaignId
+    // and keep the largest single-campaign cohort. Posts published under
+    // different campaigns must never land in the same group.
+    const byCampaign = new Map<string, (typeof allPlatformPosts)[number][]>();
+    for (const p of allPlatformPosts) {
+      const campaignId = p.connectedAccount.campaignId;
+      if (campaignId === null) continue;
+      const bucket = byCampaign.get(campaignId);
+      if (bucket) bucket.push(p);
+      else byCampaign.set(campaignId, [p]);
+    }
+    let sameCampaignPosts: (typeof allPlatformPosts)[number][] = [];
+    for (const bucket of byCampaign.values()) {
+      if (bucket.length > sameCampaignPosts.length) sameCampaignPosts = bucket;
+    }
 
     // Take at most one post per platform — a UnifiedVideo holds one
     // Instagram + one TikTok + one YouTube post (max 3). A video the
     // user published to ANY 2+ platforms (IG+TikTok, IG+YouTube,
     // TikTok+YouTube, or all three) should be grouped.
     const byPlatform = new Map<string, (typeof allPlatformPosts)[number]>();
-    for (const p of allPlatformPosts) {
+    for (const p of sameCampaignPosts) {
       const platform = p.connectedAccount.platform;
       if (!byPlatform.has(platform)) byPlatform.set(platform, p);
     }

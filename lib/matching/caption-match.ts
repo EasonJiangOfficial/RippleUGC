@@ -88,6 +88,22 @@ function captionsMatch(a: string, b: string): boolean {
 }
 
 /**
+ * Whether two posts may be grouped at all, based on their owning campaign.
+ *
+ * Posts only ever belong to the same UnifiedVideo when they were posted
+ * under the SAME campaign. Two posts from different campaigns (or with a
+ * null campaignId on either side) must NEVER group — otherwise a liftoff
+ * campaign's YouTube video can be matched into a Phrasly campaign's group
+ * purely on a time/caption coincidence.
+ */
+function sameCampaign(
+  a: { campaignId: string | null },
+  b: { campaignId: string | null },
+): boolean {
+  return a.campaignId !== null && a.campaignId === b.campaignId;
+}
+
+/**
  * Score the 3-OR match signals between two posts.
  *
  * `score` ranks pairs: the signal COUNT dominates (×10) so any 2-signal
@@ -95,6 +111,10 @@ function captionsMatch(a: string, b: string): boolean {
  * same count (thumbnail hash weighs most, then time, then caption).
  *
  * Mirrors the inline scoring in phase 1 — shared by the phase 3 backfill.
+ *
+ * Phase-3 backfill additionally requires `requireCaptionOrHash`: a
+ * time-only signal must NEVER backfill a post into an existing group
+ * (a coincidental same-minute post caused a cross-campaign false match).
  */
 interface SignalScore {
   matched: boolean;
@@ -105,6 +125,7 @@ interface SignalScore {
 function scoreSignals(
   a: { normalizedCaption: string; hashValue: string; postedAt: Date },
   b: { normalizedCaption: string; hashValue: string; postedAt: Date },
+  requireCaptionOrHash = false,
 ): SignalScore {
   const captionHit = captionsMatch(a.normalizedCaption, b.normalizedCaption);
 
@@ -118,6 +139,12 @@ function scoreSignals(
   const timeHit = minutesDiff <= TIME_WINDOW_MINUTES;
 
   if (!captionHit && !hashHit && !timeHit) {
+    return { matched: false, score: 0, hitCount: 0 };
+  }
+
+  // Phase-3 backfill: time alone is too weak a signal to merge a post into
+  // an already-persisted group. Require caption or hash to corroborate it.
+  if (requireCaptionOrHash && !captionHit && !hashHit) {
     return { matched: false, score: 0, hitCount: 0 };
   }
 
@@ -154,7 +181,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       caption: true,
       postedAt: true,
       connectedAccountId: true,
-      connectedAccount: { select: { platform: true } },
+      connectedAccount: { select: { platform: true, campaignId: true } },
       hash: { select: { hashValue: true, hashFailed: true } },
     },
     orderBy: { postedAt: "desc" },
@@ -209,6 +236,11 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       // group holds at most one post per platform (IG + TikTok + YouTube).
       if (a.connectedAccountId === b.connectedAccountId) continue;
       if (a.connectedAccount.platform === b.connectedAccount.platform) continue;
+
+      // Must belong to the SAME campaign. Posts from different campaigns
+      // (or with a null campaignId) are never the same unified video — a
+      // time/caption coincidence must not cross campaign boundaries.
+      if (!sameCampaign(a.connectedAccount, b.connectedAccount)) continue;
 
       // Respect manual unmatch decisions.
       const pairKey =
@@ -401,7 +433,9 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
                 id: true,
                 caption: true,
                 postedAt: true,
-                connectedAccount: { select: { platform: true } },
+                connectedAccount: {
+                  select: { platform: true, campaignId: true },
+                },
                 hash: { select: { hashValue: true, hashFailed: true } },
               },
             },
@@ -440,15 +474,25 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
             excluded = true;
             break;
           }
+          // The post must belong to the SAME campaign as the group member.
+          // Different campaigns (or a null campaignId) can never group.
+          if (!sameCampaign(post.connectedAccount, member.connectedAccount)) {
+            continue;
+          }
           const memberHash =
             member.hash?.hashFailed === false
               ? (member.hash?.hashValue ?? "")
               : "";
-          const signals = scoreSignals(post, {
-            normalizedCaption: normalizeCaption(member.caption),
-            hashValue: memberHash,
-            postedAt: member.postedAt,
-          });
+          // Backfill requires caption OR hash — never a time-only signal.
+          const signals = scoreSignals(
+            post,
+            {
+              normalizedCaption: normalizeCaption(member.caption),
+              hashValue: memberHash,
+              postedAt: member.postedAt,
+            },
+            true,
+          );
           if (signals.matched && signals.score > bestScore) {
             bestScore = signals.score;
           }

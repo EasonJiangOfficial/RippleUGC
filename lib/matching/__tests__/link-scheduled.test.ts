@@ -26,6 +26,17 @@ interface PlatformPostSeed {
   platformPostId: string;
   platform: Platform;
   linkedGroupId: string | null;
+  /**
+   * Campaign of the post's account. Defaults to a shared
+   * "campaign-default" so legacy tests keep grouping — posts only ever
+   * group within ONE campaign.
+   */
+  campaignId?: string | null;
+}
+
+/** Resolve a seed's campaign: explicit null stays null; undefined → default. */
+function campaignOf(p: PlatformPostSeed): string | null {
+  return p.campaignId === undefined ? "campaign-default" : p.campaignId;
 }
 
 const store = vi.hoisted(() => ({
@@ -63,7 +74,10 @@ vi.mock("@/lib/prisma", () => {
           )
           .map((p) => ({
             id: p.id,
-            connectedAccount: { platform: p.platform },
+            connectedAccount: {
+              platform: p.platform,
+              campaignId: campaignOf(p),
+            },
             unifiedVideoLink: p.linkedGroupId
               ? { unifiedVideoId: p.linkedGroupId }
               : null,
@@ -291,5 +305,68 @@ describe("linkFromScheduledPosts", () => {
     expect(result.groupsCreated).toBe(0);
     expect(result.linksCreated).toBe(0);
     expect(store.addedLinks).toHaveLength(0);
+  });
+});
+
+describe("linkFromScheduledPosts — same-campaign constraint", () => {
+  it("groups an IG + TikTok cross-post from the SAME campaign", async () => {
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null, campaignId: "camp-x" },
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: null, campaignId: "camp-x" },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(1);
+  });
+
+  it("does NOT group posts whose accounts belong to DIFFERENT campaigns", async () => {
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null, campaignId: "phrasly" },
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: null, campaignId: "liftoff" },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(0);
+    expect(result.linksCreated).toBe(0);
+  });
+
+  it("does NOT group posts whose accounts have a null campaignId", async () => {
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null, campaignId: null },
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: null, campaignId: null },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(0);
   });
 });

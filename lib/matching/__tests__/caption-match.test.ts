@@ -21,6 +21,18 @@ interface PostSeed {
   postedAt: Date;
   hashValue?: string;
   hashFailed?: boolean;
+  /**
+   * Campaign the post's account belongs to. Defaults to a shared
+   * "campaign-default" so legacy tests (which never set it) keep
+   * grouping — posts only ever group within ONE campaign.
+   */
+  campaignId?: string | null;
+}
+
+/** A pre-existing UnifiedVideo, used to exercise the phase-3 backfill. */
+interface ExistingGroupSeed {
+  id: string;
+  members: PostSeed[];
 }
 
 interface CreatedGroup {
@@ -29,25 +41,39 @@ interface CreatedGroup {
   postIds: string[];
 }
 
+/** Resolve a post's campaign: explicit null stays null; undefined → default. */
+function campaignOf(p: PostSeed): string | null {
+  return p.campaignId === undefined ? "campaign-default" : p.campaignId;
+}
+
 const store = vi.hoisted(() => ({
   userId: "user-1",
   posts: [] as PostSeed[],
   exclusions: [] as { platformPostIdA: string; platformPostIdB: string }[],
+  existingGroups: [] as ExistingGroupSeed[],
   groups: [] as CreatedGroup[],
+  /** Phase-3 backfill links: { groupId, platformPostId }. */
+  backfilled: [] as { groupId: string; platformPostId: string }[],
   seq: 0,
 }));
 
 vi.mock("@/lib/prisma", () => {
+  const campaignFor = (p: PostSeed): string | null =>
+    p.campaignId === undefined ? "campaign-default" : p.campaignId;
+
   const prisma = {
     platformPost: {
-      findMany: async ({ where }: any = {}) => {
+      findMany: async () => {
         // Mirror matchByCaption's query: video posts of a user with no link.
         return store.posts.map((p) => ({
           id: p.id,
           caption: p.caption,
           postedAt: p.postedAt,
           connectedAccountId: p.accountId,
-          connectedAccount: { platform: p.platform },
+          connectedAccount: {
+            platform: p.platform,
+            campaignId: campaignFor(p),
+          },
           hash:
             p.hashValue !== undefined || p.hashFailed !== undefined
               ? {
@@ -74,6 +100,38 @@ vi.mock("@/lib/prisma", () => {
         store.groups.push({ id, userId: data.userId, postIds });
         return { id };
       },
+      findMany: async () =>
+        // Mirror the phase-3 query: existing UnifiedVideos with their links.
+        store.existingGroups.map((g) => ({
+          id: g.id,
+          links: g.members.map((m) => ({
+            platformPost: {
+              id: m.id,
+              caption: m.caption,
+              postedAt: m.postedAt,
+              connectedAccount: {
+                platform: m.platform,
+                campaignId: campaignFor(m),
+              },
+              hash:
+                m.hashValue !== undefined || m.hashFailed !== undefined
+                  ? {
+                      hashValue: m.hashValue ?? "",
+                      hashFailed: m.hashFailed ?? false,
+                    }
+                  : null,
+            },
+          })),
+        })),
+    },
+    unifiedVideoLink: {
+      create: async ({ data }: any) => {
+        store.backfilled.push({
+          groupId: data.unifiedVideoId,
+          platformPostId: data.platformPostId,
+        });
+        return { id: `uvl-${++store.seq}` };
+      },
     },
   };
   return { prisma };
@@ -88,7 +146,9 @@ const HASH_B = "0000000000000000"; // distance 64 from HASH_A (no hit)
 function resetStore() {
   store.posts = [];
   store.exclusions = [];
+  store.existingGroups = [];
   store.groups = [];
+  store.backfilled = [];
   store.seq = 0;
 }
 
@@ -389,5 +449,158 @@ describe("matchByCaption — 3-way cross-platform grouping", () => {
     expect(groupOf("ig-b")!.postIds.sort()).toEqual(["ig-b", "yt-b"]);
     // The two videos are in different groups.
     expect(groupOf("ig-a")!.id).not.toBe(groupOf("ig-b")!.id);
+  });
+});
+
+describe("matchByCaption — same-campaign constraint", () => {
+  it("groups two posts from the SAME campaign", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "same campaign workout clip", postedAt: t, campaignId: "camp-x" },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "same campaign workout clip", postedAt: t, campaignId: "camp-x" },
+    ];
+
+    const result = await matchByCaption(store.userId);
+
+    expect(result.groupsCreated).toBe(1);
+    expect(store.groups[0].postIds.sort()).toEqual(["ig", "tt"]);
+  });
+
+  it("NEVER groups posts from DIFFERENT campaigns, even with identical caption + same time", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    // The exact false-match scenario: a liftoff YouTube video and a
+    // Phrasly IG video posted the same minute with the same caption.
+    store.posts = [
+      { id: "ig-phrasly", platform: "INSTAGRAM", accountId: "a-ig", caption: "check out this awesome tool", postedAt: t, campaignId: "phrasly" },
+      { id: "yt-liftoff", platform: "YOUTUBE", accountId: "a-yt", caption: "check out this awesome tool", postedAt: t, campaignId: "liftoff" },
+    ];
+
+    const result = await matchByCaption(store.userId);
+
+    expect(result.groupsCreated).toBe(0);
+    expect(store.groups).toHaveLength(0);
+  });
+
+  it("NEVER groups posts from different campaigns even when thumbnail hashes are identical", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "campaign one caption", postedAt: t, hashValue: HASH_A, hashFailed: false, campaignId: "camp-a" },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "campaign two caption", postedAt: t, hashValue: HASH_A, hashFailed: false, campaignId: "camp-b" },
+    ];
+
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("NEVER groups posts when EITHER campaignId is null", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "null campaign caption text", postedAt: t, campaignId: null },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "null campaign caption text", postedAt: t, campaignId: "camp-x" },
+    ];
+
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("NEVER groups posts when BOTH campaignIds are null", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "both null campaign caption", postedAt: t, campaignId: null },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "both null campaign caption", postedAt: t, campaignId: null },
+    ];
+
+    const result = await matchByCaption(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+});
+
+describe("matchByCaption — phase-3 backfill constraints", () => {
+  it("backfills a new-platform post into a same-campaign group on a caption match", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    // An existing IG+TikTok group; a YouTube post for the same video is
+    // still unlinked and shares the caption + campaign.
+    store.existingGroups = [
+      {
+        id: "uv-existing",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "the shared backfill caption", postedAt: t, campaignId: "camp-x" },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "the shared backfill caption", postedAt: t, campaignId: "camp-x" },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: "the shared backfill caption", postedAt: t, campaignId: "camp-x" },
+    ];
+
+    await matchByCaption(store.userId);
+
+    expect(store.backfilled).toHaveLength(1);
+    expect(store.backfilled[0]).toEqual({
+      groupId: "uv-existing",
+      platformPostId: "yt",
+    });
+  });
+
+  it("phase-3 backfill REJECTS a time-only match (no caption, no hash)", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    // The unlinked YouTube post is posted in the same minute as the
+    // group members but shares NO caption words and has no hash. Under
+    // the old time-only rule this falsely backfilled; it must not now.
+    store.existingGroups = [
+      {
+        id: "uv-existing",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "alpha bravo charlie group", postedAt: t, campaignId: "camp-x" },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "alpha bravo charlie group", postedAt: t, campaignId: "camp-x" },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: "delta echo foxtrot golf", postedAt: t, campaignId: "camp-x" },
+    ];
+
+    await matchByCaption(store.userId);
+
+    // Time-only is no longer enough to backfill — nothing linked.
+    expect(store.backfilled).toHaveLength(0);
+  });
+
+  it("phase-3 backfill REJECTS a post from a different campaign even on a caption match", async () => {
+    const t = new Date("2026-01-01T12:00:00Z");
+    store.existingGroups = [
+      {
+        id: "uv-existing",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "cross campaign backfill caption", postedAt: t, campaignId: "phrasly" },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "cross campaign backfill caption", postedAt: t, campaignId: "phrasly" },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: "cross campaign backfill caption", postedAt: t, campaignId: "liftoff" },
+    ];
+
+    await matchByCaption(store.userId);
+    expect(store.backfilled).toHaveLength(0);
+  });
+
+  it("phase-3 backfill still accepts a hash-corroborated match across far-apart times", async () => {
+    store.existingGroups = [
+      {
+        id: "uv-existing",
+        members: [
+          { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "one", postedAt: new Date("2026-01-01T12:00:00Z"), hashValue: HASH_A, hashFailed: false, campaignId: "camp-x" },
+          { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "two", postedAt: new Date("2026-01-01T12:00:00Z"), hashValue: HASH_A, hashFailed: false, campaignId: "camp-x" },
+        ],
+      },
+    ];
+    store.posts = [
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: "three", postedAt: new Date("2026-03-01T12:00:00Z"), hashValue: HASH_A, hashFailed: false, campaignId: "camp-x" },
+    ];
+
+    await matchByCaption(store.userId);
+    expect(store.backfilled).toHaveLength(1);
+    expect(store.backfilled[0].platformPostId).toBe("yt");
   });
 });

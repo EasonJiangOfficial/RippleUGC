@@ -21,6 +21,17 @@ interface HashSeed {
   hashValue: string;
   platform: Platform;
   accountId: string;
+  /**
+   * Campaign of the post's account. Defaults to a shared
+   * "campaign-default" so legacy tests keep grouping — posts only ever
+   * group within ONE campaign.
+   */
+  campaignId?: string | null;
+}
+
+/** Resolve a seed's campaign: explicit null stays null; undefined → default. */
+function campaignOf(h: HashSeed): string | null {
+  return h.campaignId === undefined ? "campaign-default" : h.campaignId;
 }
 
 const store = vi.hoisted(() => ({
@@ -43,7 +54,10 @@ vi.mock("@/lib/prisma", () => {
           platformPost: {
             id: h.platformPostId,
             connectedAccountId: h.accountId,
-            connectedAccount: { platform: h.platform },
+            connectedAccount: {
+              platform: h.platform,
+              campaignId: campaignOf(h),
+            },
             unifiedVideoLink:
               store.links.find((l) => l.platformPostId === h.platformPostId) ??
               null,
@@ -269,5 +283,54 @@ describe("matchByHash", () => {
     for (const platforms of byGroup.values()) {
       expect(new Set(platforms).size).toBe(platforms.length);
     }
+  });
+});
+
+describe("matchByHash — same-campaign constraint", () => {
+  it("groups an IG + TikTok pair from the SAME campaign", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "camp-x" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(1);
+  });
+
+  it("does NOT group posts from DIFFERENT campaigns even with identical hashes", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "phrasly" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "liftoff" },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+    expect(result.linksCreated).toBe(0);
+  });
+
+  it("does NOT group posts when EITHER campaignId is null", async () => {
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: null },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "camp-x" },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.groupsCreated).toBe(0);
+  });
+
+  it("does NOT add a free cross-campaign post into an existing group", async () => {
+    // ig sits alone in g1 (campaign phrasly); tt hash-matches but belongs
+    // to a different campaign — it must not be added.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig", campaignId: "phrasly" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt", campaignId: "liftoff" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+    ];
+
+    const result = await matchByHash(store.userId);
+    expect(result.linksCreated).toBe(0);
+    expect(store.links.some((l) => l.platformPostId === "tt")).toBe(false);
   });
 });
