@@ -16,8 +16,8 @@ import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { requireDefined } from "@/lib/guards";
 import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { isReviewer } from "@/lib/feature-flags";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
-import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const YOUTUBE_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels";
@@ -31,12 +31,24 @@ interface YouTubeChannel {
 }
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  const { session, userId, error } = await requireSession();
   if (error) return error;
 
-  if (!YOUTUBE_ENABLED) {
+  // Defense in depth: only reviewers reach this direct callback. USER and
+  // ADMIN are routed to Post for Me's hosted OAuth (see /api/oauth/youtube),
+  // so a non-reviewer here means a tampered or stale redirect — reject it
+  // before the token exchange so it can't bind a YOUTUBE_DIRECT account and
+  // burn the project's shared YouTube Data API quota.
+  const adminRole = (session?.user as { adminRole?: string } | undefined)
+    ?.adminRole;
+  const email = session?.user?.email ?? null;
+  if (!isReviewer(adminRole)) {
+    console.warn(
+      "[youtube/callback] non-reviewer landed on direct callback; redirecting",
+      { userId, email },
+    );
     return popupCloseOrRedirect(
-      `${process.env.NEXTAUTH_URL}/accounts?error=youtube_coming_soon`,
+      `${process.env.NEXTAUTH_URL}/accounts?error=provider_mismatch`,
       "youtube",
       false,
     );
@@ -156,6 +168,10 @@ export async function GET(req: NextRequest) {
         platform: "YOUTUBE",
         platformUserId: channelId,
         username,
+        // This direct callback only fires for reviewers (USER/ADMIN route
+        // through PFM). Lock the row to YOUTUBE_DIRECT so the provider
+        // abstraction routes publish + sync to the YouTube Data API.
+        provider: "YOUTUBE_DIRECT",
         accessToken: encryptedAccessToken,
         refreshToken: encryptedRefreshToken,
         tokenExpiresAt: dayjs().add(expiresIn, "second").toDate(),
@@ -163,6 +179,7 @@ export async function GET(req: NextRequest) {
       },
       update: {
         username,
+        provider: "YOUTUBE_DIRECT",
         accessToken: encryptedAccessToken,
         // Only overwrite refresh token if we got a new one (Google may omit on subsequent connects)
         ...(encryptedRefreshToken ? { refreshToken: encryptedRefreshToken } : {}),

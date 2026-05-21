@@ -361,6 +361,17 @@ model PostTarget {
   tiktokIsBrandOrganic   Boolean @default(false) // "Your brand"  → "Promotional content" label
   tiktokIsBrandedContent Boolean @default(false) // "Branded content" → "Paid partnership" label
 
+  // ─── YouTube per-post settings ─────────────────────────────────────────
+  // Required by both publish paths (PFM for USER/ADMIN, direct YouTube Data
+  // API for reviewers). Optional in DB but validated at creation for YOUTUBE
+  // targets: title required, madeForKids must be explicit (COPPA).
+  // Privacy: public | unlisted | private. categoryId is direct-path only
+  // (PFM has no category field).
+  youtubeTitle        String?
+  youtubePrivacy      String?
+  youtubeCategoryId   String?
+  youtubeMadeForKids  Boolean?
+
   scheduledPost    ScheduledPost    @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
   connectedAccount ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
 

@@ -70,7 +70,8 @@ function wordSimilarity(a: string, b: string): number {
 
 /**
  * Check if two captions are similar enough to be the same video.
- * Uses exact match, containment, and fuzzy word-overlap (Jaccard ≥ 0.4).
+ * Uses exact match, containment, and fuzzy word-overlap
+ * (Jaccard ≥ CAPTION_SIMILARITY_THRESHOLD).
  */
 function captionsMatch(a: string, b: string): boolean {
   if (!a || !b) return false;
@@ -157,7 +158,7 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       const b = enriched[j];
 
       // Must be different accounts AND different platforms — a unified
-      // group is always exactly 1 IG + 1 TikTok.
+      // group holds at most one post per platform (IG + TikTok + YouTube).
       if (a.connectedAccountId === b.connectedAccountId) continue;
       if (a.connectedAccount.platform === b.connectedAccount.platform) continue;
 
@@ -219,43 +220,113 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
     }
   }
 
-  // ── Phase 2: assign strongest pairs first ──
-  // Sort all candidate pairs by score descending, then walk the list —
-  // the first time a post appears it's claimed by its strongest pair and
-  // can't be re-used. A 3/3 pair is always created before any weaker
-  // pair that shares one of its posts.
+  // ── Phase 2: group-accumulation, strongest pairs first ──
+  //
+  // A UnifiedVideo now holds UP TO 3 posts — one Instagram + one TikTok +
+  // one YouTube. We can't just claim each post into one pair anymore;
+  // instead we accumulate posts into groups:
+  //
+  //   - Sort candidate pairs by score descending.
+  //   - For each pair, look at the two posts' current group membership:
+  //       • neither grouped → start a new group with both.
+  //       • one grouped     → add the free post to that group ONLY if its
+  //         platform isn't already represented (one-per-platform cap).
+  //       • both grouped (different groups) → merge the two groups ONLY if
+  //         their platform sets are disjoint and the union stays ≤ 3.
+  //       • both in the SAME group → nothing to do.
+  //
+  // Transitivity tradeoff: if IG↔TT and IG↔YT both match, all three merge
+  // into one group via IG even if TT↔YT was never directly compared. The
+  // one-per-platform cap bounds every group at 3 posts, and processing
+  // strongest-first anchors the group around the most-confident pairs.
   candidates.sort((x, y) => y.score - x.score);
 
-  let groupsCreated = 0;
-  let linksCreated = 0;
-  const matched = new Set<string>();
+  const groupOfPost = new Map<string, number>();
+  interface Group {
+    postIds: Set<string>;
+    platforms: Set<string>;
+  }
+  const groups = new Map<number, Group>();
+  let nextGroupId = 0;
 
   for (const cand of candidates) {
-    if (matched.has(cand.a.id) || matched.has(cand.b.id)) continue;
-    matched.add(cand.a.id);
-    matched.add(cand.b.id);
+    const aPlatform = cand.a.connectedAccount.platform;
+    const bPlatform = cand.b.connectedAccount.platform;
+    const gA = groupOfPost.get(cand.a.id);
+    const gB = groupOfPost.get(cand.b.id);
+
+    if (gA === undefined && gB === undefined) {
+      // Neither grouped → new group with both posts.
+      const id = nextGroupId++;
+      groups.set(id, {
+        postIds: new Set([cand.a.id, cand.b.id]),
+        platforms: new Set([aPlatform, bPlatform]),
+      });
+      groupOfPost.set(cand.a.id, id);
+      groupOfPost.set(cand.b.id, id);
+    } else if (gA !== undefined && gB === undefined) {
+      // a is grouped, b is free → add b only if its platform is open.
+      const group = groups.get(gA)!;
+      if (!group.platforms.has(bPlatform)) {
+        group.postIds.add(cand.b.id);
+        group.platforms.add(bPlatform);
+        groupOfPost.set(cand.b.id, gA);
+      }
+    } else if (gA === undefined && gB !== undefined) {
+      // b is grouped, a is free → add a only if its platform is open.
+      const group = groups.get(gB)!;
+      if (!group.platforms.has(aPlatform)) {
+        group.postIds.add(cand.a.id);
+        group.platforms.add(aPlatform);
+        groupOfPost.set(cand.a.id, gB);
+      }
+    } else if (gA !== undefined && gB !== undefined && gA !== gB) {
+      // Both grouped in different groups → merge only if platform sets
+      // are disjoint (no collision) and the union stays within 3.
+      const groupA = groups.get(gA)!;
+      const groupB = groups.get(gB)!;
+      let disjoint = true;
+      for (const p of groupB.platforms) {
+        if (groupA.platforms.has(p)) {
+          disjoint = false;
+          break;
+        }
+      }
+      if (disjoint && groupA.platforms.size + groupB.platforms.size <= 3) {
+        for (const id of groupB.postIds) {
+          groupA.postIds.add(id);
+          groupOfPost.set(id, gA);
+        }
+        for (const p of groupB.platforms) groupA.platforms.add(p);
+        groups.delete(gB);
+      }
+    }
+    // gA === gB → already in the same group, nothing to do.
+  }
+
+  // ── Persist: one UnifiedVideo per group with ≥ 2 posts (drop singletons). ──
+  let groupsCreated = 0;
+  let linksCreated = 0;
+
+  for (const group of groups.values()) {
+    if (group.postIds.size < 2) continue; // singletons aren't unified videos
+    const postIds = Array.from(group.postIds);
 
     console.log(
-      `[Matching] Paired ${cand.a.connectedAccount.platform}:${cand.a.id} ↔ ` +
-        `${cand.b.connectedAccount.platform}:${cand.b.id} ` +
-        `(${cand.hitCount}/3 signals — caption=${cand.captionHit}, ` +
-        `hash=${cand.hashHit}, time=${cand.timeHit}, ` +
-        `${cand.minutesDiff.toFixed(0)}min apart)`,
+      `[Matching] Grouped ${postIds.length} posts across ` +
+        `[${Array.from(group.platforms).join(", ")}]: ${postIds.join(", ")}`,
     );
 
     await prisma.unifiedVideo.create({
       data: {
         userId,
         links: {
-          create: [
-            { platformPostId: cand.a.id },
-            { platformPostId: cand.b.id },
-          ],
+          create: postIds.map((platformPostId) => ({ platformPostId })),
         },
       },
     });
     groupsCreated++;
-    linksCreated += 2;
+    linksCreated += postIds.length;
   }
 
   console.log(

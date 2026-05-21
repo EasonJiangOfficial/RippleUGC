@@ -14,7 +14,7 @@ import { notifyNewPost, resolveMessagingSourceCampaignId } from "@/lib/messaging
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
 import { createNotification } from "@/lib/notification-service";
-import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import dayjs from "dayjs";
 
 const createSchema = z.object({
@@ -63,6 +63,26 @@ const createSchema = z.object({
         disclosureEnabled: z.boolean(),
         isBrandOrganic: z.boolean(),
         isBrandedContent: z.boolean(),
+      }),
+    )
+    .optional(),
+  // Per-account YouTube settings keyed by connectedAccountId. Required for
+  // every YOUTUBE accountId in `accountIds` — validated below. `madeForKids`
+  // has no default: COPPA requires an explicit user choice.
+  youtubeSettings: z
+    .record(
+      z.string(),
+      z.object({
+        title: z.string().trim().min(1, "Title is required").max(100),
+        privacy: z.enum(["public", "unlisted", "private"]),
+        // Must be one of the curated videoCategory ids — rejecting unknown
+        // ids here keeps a crafted request from scheduling a post that only
+        // fails later inside the worker / YouTube Data API call.
+        categoryId: z
+          .string()
+          .min(1)
+          .refine(isValidYouTubeCategoryId, "Unknown YouTube category"),
+        madeForKids: z.boolean(),
       }),
     )
     .optional(),
@@ -126,13 +146,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: `${missingIds.length} account(s) not found — they may have been disconnected. Please re-select your accounts.` },
       { status: 404 }
-    );
-  }
-
-  if (!YOUTUBE_ENABLED && accounts.some((a) => a.platform === "YOUTUBE")) {
-    return NextResponse.json(
-      { error: "YouTube posting is coming soon. Please remove YouTube accounts from this post." },
-      { status: 400 }
     );
   }
 
@@ -254,6 +267,24 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // YouTube compliance: every YOUTUBE target must have per-account
+  // settings (title + privacy + category + an explicit made-for-kids
+  // choice). madeForKids has no default — COPPA requires the user to
+  // pick. The UI sends the per-account settings keyed by accountId.
+  const youtubeAccounts = accounts.filter((a) => a.platform === "YOUTUBE");
+  const youtubeSettingsMap = parsed.data.youtubeSettings ?? {};
+  for (const a of youtubeAccounts) {
+    const s = youtubeSettingsMap[a.id];
+    if (!s) {
+      return NextResponse.json(
+        {
+          error: `YouTube account ${a.username} requires a title, visibility, category, and a made-for-kids choice — please review the YouTube section in the planner.`,
+        },
+        { status: 400 },
+      );
+    }
+  }
+
   // Brand campaigns with requireApproval always start as PENDING_APPROVAL
   const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
@@ -273,6 +304,8 @@ export async function POST(req: NextRequest) {
         create: accounts.map((a) => {
           const tiktok =
             a.platform === "TIKTOK" ? tiktokSettingsMap[a.id] : null;
+          const youtube =
+            a.platform === "YOUTUBE" ? youtubeSettingsMap[a.id] : null;
           return {
             connectedAccountId: a.id,
             status: initialStatus,
@@ -284,6 +317,14 @@ export async function POST(req: NextRequest) {
                   tiktokAllowStitch: tiktok.allowStitch,
                   tiktokIsBrandOrganic: tiktok.isBrandOrganic,
                   tiktokIsBrandedContent: tiktok.isBrandedContent,
+                }
+              : {}),
+            ...(youtube
+              ? {
+                  youtubeTitle: youtube.title,
+                  youtubePrivacy: youtube.privacy,
+                  youtubeCategoryId: youtube.categoryId,
+                  youtubeMadeForKids: youtube.madeForKids,
                 }
               : {}),
           };

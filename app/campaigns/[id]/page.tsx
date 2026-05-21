@@ -45,6 +45,7 @@ import {
   Hash,
   StickyNote,
   Sparkles,
+  Youtube,
 } from "lucide-react";
 import {
   AreaChart,
@@ -446,7 +447,9 @@ export default function CampaignDetailPage() {
   const oauthPendingRef = useRef(false);
   // Platform the user is currently connecting (set on Connect click) — the
   // focus fallback uses it since it doesn't get a platform from an event.
-  const pendingPlatformRef = useRef<"instagram" | "tiktok" | null>(null);
+  const pendingPlatformRef = useRef<"instagram" | "tiktok" | "youtube" | null>(
+    null,
+  );
   // Guards the post-connect polling loop against concurrent runs (the
   // message + storage + focus signals can all fire for one connect).
   const pollingActiveRef = useRef(false);
@@ -454,15 +457,15 @@ export default function CampaignDetailPage() {
   // Connect-flow UI state: which platform is mid-connect (spinner) and
   // which is mid-post-sync (loading bar on the post counter).
   const [connectingPlatform, setConnectingPlatform] = useState<
-    "INSTAGRAM" | "TIKTOK" | null
+    "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | null
   >(null);
   const [syncingPlatform, setSyncingPlatform] = useState<
-    "INSTAGRAM" | "TIKTOK" | null
+    "INSTAGRAM" | "TIKTOK" | "YOUTUBE" | null
   >(null);
 
   // Begin a Connect button's OAuth popup, recording the platform so the
   // focus-fallback knows what was being connected.
-  const startConnect = (platform: "instagram" | "tiktok") => {
+  const startConnect = (platform: "instagram" | "tiktok" | "youtube") => {
     oauthPendingRef.current = true;
     pendingPlatformRef.current = platform;
     openOAuthPopup(`/api/oauth/${platform}?campaignId=${id}`);
@@ -472,8 +475,8 @@ export default function CampaignDetailPage() {
   // refetching campaign data while its feed scrapes — so the account and
   // its posts appear WITHOUT a manual page refresh.
   const runConnectPolling = async (platformRaw: string) => {
-    const P = platformRaw.toUpperCase() as "INSTAGRAM" | "TIKTOK";
-    if (P !== "INSTAGRAM" && P !== "TIKTOK") return;
+    const P = platformRaw.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+    if (P !== "INSTAGRAM" && P !== "TIKTOK" && P !== "YOUTUBE") return;
     if (pollingActiveRef.current) return;
     pollingActiveRef.current = true;
     setConnectingPlatform(P);
@@ -511,9 +514,13 @@ export default function CampaignDetailPage() {
   useEffect(() => {
     const onOAuthComplete = (platform: string) => {
       oauthPendingRef.current = false;
-      toast.success(
-        `${platform === "instagram" ? "Instagram" : "TikTok"} account connected!`,
-      );
+      const label =
+        platform === "instagram"
+          ? "Instagram"
+          : platform === "youtube"
+            ? "YouTube"
+            : "TikTok";
+      toast.success(`${label} account connected!`);
       // runConnectPolling does the reconcile + poll-until-synced so the
       // account and its posts appear without a manual refresh.
       void runConnectPolling(platform);
@@ -921,6 +928,7 @@ export default function CampaignDetailPage() {
 
   const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
   const tiktokAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
+  const youtubeAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
 
   const filteredPosts = posts.filter((post) => {
     if (platformFilter === "ALL") return true;
@@ -1555,7 +1563,7 @@ export default function CampaignDetailPage() {
           </button>
         </div>
       )}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4" data-tutorial="campaign-accounts">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-4">
@@ -1728,6 +1736,65 @@ export default function CampaignDetailPage() {
             count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "TIKTOK").length}
             platformLabel="TikTok"
             syncing={syncingPlatform === "TIKTOK"}
+          />
+        </GlassCard>
+
+        {/* YouTube — no Auto Warmup (YouTube uses an API-only flow, no
+            browser bot, so warmup never applies). */}
+        <GlassCard className="p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-red-600/15 border border-themed">
+                <Youtube className="w-5 h-5 text-red-500" />
+              </div>
+              <h3 className="font-semibold text-themed">YouTube</h3>
+            </div>
+            <button onClick={() => startConnect("youtube")} className="flex items-center gap-1.5 text-xs text-red-400 hover:text-red-300 transition-colors border border-red-500/20 hover:border-red-500/40 rounded-lg px-2.5 py-1.5">
+              <Plus className="w-3.5 h-3.5" />
+              Connect
+            </button>
+          </div>
+          {connectingPlatform === "YOUTUBE" && <ConnectingRow />}
+          {youtubeAccounts.length === 0 && connectingPlatform !== "YOUTUBE" ? (
+            <div className="py-5 text-center border border-dashed border-themed rounded-xl">
+              <p className="text-sm text-themed-dim">No YouTube accounts linked</p>
+              <button onClick={() => startConnect("youtube")} className="mt-2 text-xs text-red-400 hover:text-red-300 transition-colors">Connect YouTube →</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {youtubeAccounts.map((a) => {
+                const expired = a.tokenExpired || (a.tokenExpiresAt ? dayjs(a.tokenExpiresAt).isBefore(dayjs()) : false);
+                return (
+                  <div key={a.id} className="p-3 rounded-xl surface-secondary border border-themed space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-1.5 h-1.5 rounded-full ${expired ? "bg-red-400" : "bg-emerald-400"}`} />
+                        <span className="text-sm text-themed-muted">{a.username}</span>
+                        {expired && <div className="flex items-center gap-1 text-xs text-red-400"><ShieldAlert className="w-3 h-3" />Expired</div>}
+                      </div>
+                      {expired ? (
+                        <button
+                          onClick={() => startConnect("youtube")}
+                          className="flex items-center gap-1 text-xs text-red-400 hover:text-red-300 transition-colors"
+                          title="Reconnect account"
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                        </button>
+                      ) : (
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} className="text-themed-dim hover:text-red-400 transition-colors disabled:opacity-50">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <PlatformPostCount
+            count={campaignVideos.flatMap((v) => v.posts).filter((p) => p.platform.toUpperCase() === "YOUTUBE").length}
+            platformLabel="YouTube"
+            syncing={syncingPlatform === "YOUTUBE"}
           />
         </GlassCard>
       </div>

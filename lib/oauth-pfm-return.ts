@@ -21,10 +21,16 @@ const COOKIE = "pfm_return";
 const MAX_AGE_SECONDS = 900; // 15 min — ample for an OAuth round-trip
 
 export interface PfmReturn {
-  platform: "INSTAGRAM" | "TIKTOK";
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
   /** Campaign the connect was started from, or null for the /accounts page. */
   campaignId: string | null;
 }
+
+const VALID_PFM_RETURN_PLATFORMS: ReadonlyArray<PfmReturn["platform"]> = [
+  "INSTAGRAM",
+  "TIKTOK",
+  "YOUTUBE",
+];
 
 export function setPfmReturnCookie(res: NextResponse, data: PfmReturn): void {
   res.cookies.set(COOKIE, JSON.stringify(data), {
@@ -42,7 +48,8 @@ export function readPfmReturnCookie(req: NextRequest): PfmReturn | null {
   try {
     const parsed = JSON.parse(raw) as Partial<PfmReturn>;
     if (
-      (parsed.platform === "INSTAGRAM" || parsed.platform === "TIKTOK") &&
+      parsed.platform !== undefined &&
+      VALID_PFM_RETURN_PLATFORMS.includes(parsed.platform) &&
       (parsed.campaignId === null || typeof parsed.campaignId === "string")
     ) {
       return { platform: parsed.platform, campaignId: parsed.campaignId };

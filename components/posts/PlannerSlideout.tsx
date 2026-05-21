@@ -40,7 +40,12 @@ import {
   type TikTokSettings,
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
-import { YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import {
+  YouTubePostSettings,
+  DEFAULT_YOUTUBE_SETTINGS,
+  isYouTubeSettingsValid,
+  type YouTubeSettings,
+} from "@/components/posts/YouTubePostSettings";
 import { useSession } from "next-auth/react";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -297,6 +302,13 @@ export function PlannerSlideout({
   const [tiktokSettingsByAccount, setTiktokSettingsByAccount] = useState<
     Record<string, TikTokSettings>
   >({});
+  // Per-YouTube-account settings keyed by connectedAccountId. Required for
+  // every selected YouTube account — title + privacy + category + an
+  // explicit made-for-kids choice (COPPA, no default). Filled via the
+  // YouTubePostSettings component below.
+  const [youtubeSettingsByAccount, setYoutubeSettingsByAccount] = useState<
+    Record<string, YouTubeSettings>
+  >({});
   const hasMessagingConnected = (campaignMessagingIntegrations?.length ?? 0) > 0;
 
   // Brand-campaign lock: when the active campaign belongs to a brand program
@@ -404,7 +416,6 @@ export function PlannerSlideout({
   // ─── Filter valid accounts ──────────────────────────────────────────────────
 
   const validAccounts = campaignAccounts.filter((a) => {
-    if (!YOUTUBE_ENABLED && a.platform === "YOUTUBE") return false;
     if (!a.tokenExpiresAt) return true;
     return new Date(a.tokenExpiresAt) > new Date();
   });
@@ -819,6 +830,13 @@ export function PlannerSlideout({
         delete copy[id];
         return copy;
       });
+      // Drop YouTube settings for an account that's no longer selected
+      setYoutubeSettingsByAccount((prev) => {
+        if (!(id in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[id];
+        return copy;
+      });
     } else {
       next.add(id);
       // Seed default settings if it's a TikTok account
@@ -826,6 +844,19 @@ export function PlannerSlideout({
       if (acc?.platform === "TIKTOK") {
         setTiktokSettingsByAccount((prev) =>
           id in prev ? prev : { ...prev, [id]: { ...DEFAULT_TIKTOK_SETTINGS } },
+        );
+      }
+      // Seed default settings if it's a YouTube account — prefill the
+      // title from the caption's first line so the user rarely retypes it.
+      if (acc?.platform === "YOUTUBE") {
+        const prefillTitle = description.split("\n")[0]?.trim().slice(0, 100) ?? "";
+        setYoutubeSettingsByAccount((prev) =>
+          id in prev
+            ? prev
+            : {
+                ...prev,
+                [id]: { ...DEFAULT_YOUTUBE_SETTINGS, title: prefillTitle },
+              },
         );
       }
     }
@@ -895,6 +926,23 @@ export function PlannerSlideout({
       if (!s || !isTikTokSettingsValid(s)) {
         return toast.error(
           `TikTok @${acc?.username ?? id}: please pick a privacy level for this account.`,
+        );
+      }
+    }
+
+    // YouTube compliance: every selected YouTube account must have a
+    // title, a visibility, a category, and an explicit made-for-kids
+    // choice (COPPA — no default).
+    const youtubeAccountIds = Array.from(selectedAccounts).filter((id) => {
+      const acc = validAccounts.find((a) => a.id === id);
+      return acc?.platform === "YOUTUBE";
+    });
+    for (const id of youtubeAccountIds) {
+      const s = youtubeSettingsByAccount[id];
+      const acc = validAccounts.find((a) => a.id === id);
+      if (!s || !isYouTubeSettingsValid(s)) {
+        return toast.error(
+          `YouTube ${acc?.username ?? id}: add a title and choose whether the video is made for kids.`,
         );
       }
     }
@@ -975,6 +1023,28 @@ export function PlannerSlideout({
           // every TIKTOK accountId has a matching entry.
           ...(tiktokAccountIds.length > 0
             ? { tiktokSettings: tiktokSettingsByAccount }
+            : {}),
+          // Only send youtubeSettings if any YouTube account is selected.
+          // Keyed by connectedAccountId; the backend requires an entry for
+          // every YOUTUBE accountId. madeForKids has been validated to a
+          // non-null boolean above (isYouTubeSettingsValid).
+          ...(youtubeAccountIds.length > 0
+            ? {
+                youtubeSettings: Object.fromEntries(
+                  youtubeAccountIds.map((id) => {
+                    const s = youtubeSettingsByAccount[id];
+                    return [
+                      id,
+                      {
+                        title: s.title.trim(),
+                        privacy: s.privacy,
+                        categoryId: s.categoryId,
+                        madeForKids: s.madeForKids === true,
+                      },
+                    ];
+                  }),
+                ),
+              }
             : {}),
         }),
       });
@@ -2150,6 +2220,30 @@ export function PlannerSlideout({
             />
           ))}
 
+        {/* YouTube per-account settings. One section per selected YouTube
+            account — title, visibility, category, made-for-kids (COPPA). */}
+        {Array.from(selectedAccounts)
+          .map((id) => validAccounts.find((a) => a.id === id))
+          .filter(
+            (a): a is NonNullable<typeof a> => !!a && a.platform === "YOUTUBE",
+          )
+          .map((acc) => (
+            <YouTubePostSettings
+              key={acc.id}
+              accountId={acc.id}
+              username={acc.username}
+              settings={
+                youtubeSettingsByAccount[acc.id] ?? DEFAULT_YOUTUBE_SETTINGS
+              }
+              onChange={(next) =>
+                setYoutubeSettingsByAccount((prev) => ({
+                  ...prev,
+                  [acc.id]: next,
+                }))
+              }
+            />
+          ))}
+
         {/* Feedback toggle — Pro only (greyed out but doesn't block free features) */}
         <div className={`rounded-xl border border-themed surface-secondary p-4 ${!isPro ? "opacity-40" : ""}`}>
           <div className="flex items-center justify-between">
@@ -2326,6 +2420,12 @@ export function PlannerSlideout({
               if (!s || !isTikTokSettingsValid(s)) return true;
               if (tiktokTooLongByAccount[id]) return true;
               return false;
+            }) ||
+            Array.from(selectedAccounts).some((id) => {
+              const acc = validAccounts.find((a) => a.id === id);
+              if (acc?.platform !== "YOUTUBE") return false;
+              const s = youtubeSettingsByAccount[id];
+              return !s || !isYouTubeSettingsValid(s);
             })
           }
         >
