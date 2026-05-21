@@ -58,24 +58,31 @@ utility classes, never by editing component internals.
 
 | Component | Role | Data source |
 | --- | --- | --- |
-| `Hero.astro` | Above-the-fold intro + CTA | `displayName`, `tagline`, `location`, `PROFILE_PIC`, `HERO_BG` |
-| `NicheTags.astro` | Pill cloud of niches | `form.niches` |
-| `MetricsBand.astro` | Animated stat counters | `form.metrics` |
+| `SiteNav.astro` | Sticky frosted nav, anchor links + CTA | `displayName`, anchor links |
+| `Hero.astro` | Asymmetric above-the-fold intro + CTA | `displayName`, `tagline`, `location`, `role`, `PROFILE_PIC`, `HERO_BG` |
+| `NicheTags.astro` | Numbered niche pill row | `form.niches` |
+| `MetricsBand.astro` | Animated stat counters in a divided grid | `form.metrics` |
 | `VideoGrid.astro` | Featured work embeds w/ brand + view count | `form.featuredVideos` |
-| `ViralShowcase.astro` | Screenshot gallery | `VIRAL_SCREENSHOT` assets |
+| `ViralShowcase.astro` | Masonry screenshot gallery | `VIRAL_SCREENSHOT` assets |
+| `BrandBreakdown.astro` | Per-brand partnership ledger (period + stats) | derived from `form.featuredVideos` + `form.brands` |
 | `BrandsMarquee.astro` | Infinite logo strip | `form.brands` + `BRAND_LOGO` assets |
 | `Testimonials.astro` | Brand quote cards | `form.testimonials` |
 | `About.astro` | Bio + lifestyle collage | `form.bio`, `LIFESTYLE` assets |
-| `ContactCTA.astro` | Closing call-to-action | `contactEmail`, `calendarUrl`, `handles` |
+| `ContactCTA.astro` | Full-bleed closing call-to-action | `contactEmail`, `calendarUrl`, `handles` |
 | `TrialCountdownBanner.astro` | Sticky trial countdown bar | `brief.trial` |
 | `Footer.astro` | Footer + attribution | `displayName`, `handles` |
 
+`SectionHeader.astro` is a shared sub-component (eyebrow → display heading →
+lead) used inside every content section — not a standalone section.
+
 React islands (hydrated, the only client JS): `StatCounter.tsx` (animated
 counters), `TrialBanner.tsx` (live countdown, auto-hides when paid/expired),
-`Reveal.tsx` (Framer Motion scroll-in wrapper).
+`Reveal.tsx` (scroll-in wrapper — standalone `Reveal` plus `Reveal.Group` /
+`Reveal.Item` for staggered cascades).
 
 Every section component **self-hides when its data is empty**, so the skill
-can leave sections in or remove them freely.
+can leave sections in or remove them freely. `BrandBreakdown` additionally
+self-hides unless a brand row carries a period or result stats.
 
 ## Key files
 

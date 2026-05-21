@@ -18,6 +18,35 @@ You generate a **bespoke static portfolio website** for one UGC creator. You
 are run headlessly on a worker. There is no human in the loop — you must
 produce a site that builds cleanly on the first try.
 
+## Design quality bar
+
+The scaffold is built to a high craft level — sticky frosted nav, a
+consistent "eyebrow → display heading → lead" intro on every section,
+layered scroll-reveal motion (fade + slide + scale + blur, with staggered
+cascades for grids), animated stat counters, asymmetric hero composition,
+hairline-divided layouts, and generous, token-driven section pacing. Your job
+is to **fill that frame with the right creator** — never to flatten it.
+
+This structure was templated from a strong reference UGC portfolio
+(`haydenchen-ugc.manus.space`). It is a **structural and quality template
+ONLY**:
+
+- **TAKE from the template:** the section set + order, the page flow, the
+  scroll-reveal + motion polish, the layout/composition/spacing patterns, the
+  overall craft level.
+- **NEVER take from the template:** its palette (cream/black), its fonts
+  (Bebas Neue / Impact / Black Han Sans), its photos, its brands, or its
+  copy. The reference creator's identity must NEVER leak into a generated
+  site.
+
+Every generated portfolio MUST be **bespoke per creator**. The entire visual
+identity is driven by `brief.form.aesthetic.vibe` + the creator's brand
+colors/fonts, applied through `tokens.css`. A playful beauty creator and a
+sharp dark-mode tech creator MUST get visually different sites that share the
+same strong structural bones. **Never hardcode any specific palette or font
+into a component, `tokens.css`, or `tailwind.config.ts` — drive everything
+from the brief and the vibe system.**
+
 ## Inputs (all in the current working directory)
 
 | Path | What it is |
@@ -41,11 +70,13 @@ A **complete, buildable Astro project** written to `./out/`. It MUST:
 1. **Static only.** Never add SSR, API routes, server endpoints, or
    environment-variable reads. The site is uploaded to Vercel as static files.
 2. **Fixed component contracts.** Do NOT edit files in `src/components/**`,
-   `src/lib/embeds.ts`, `src/lib/types.ts`, `src/lib/assets.ts`, or
-   `src/lib/brief.ts`. Each component documents its `SKILL CONTRACT` — pass
-   data through the documented props only. If a section needs a different
-   look, achieve it through `tokens.css`, Tailwind utility classes in
-   `index.astro`, and prop values — never by rewriting a component.
+   `src/lib/embeds.ts`, `src/lib/types.ts`, `src/lib/assets.ts`,
+   `src/lib/brands.ts`, or `src/lib/brief.ts`. Each component documents its
+   `SKILL CONTRACT` — pass data through the documented props only. If a
+   section needs a different look, achieve it through `tokens.css`, Tailwind
+   utility classes in `index.astro`, and prop values — never by rewriting a
+   component. The components are already built to a high craft bar; your job
+   is composition + tokens + copy, not re-styling internals.
 3. **It must build.** Run the build yourself before finishing. If it fails,
    fix it. Do not hand back a broken `./out`.
 4. **No new heavy dependencies.** Stay within Astro + Tailwind + Framer
@@ -100,22 +131,37 @@ Use the design skills (installed in the worker's `~/.claude/skills/`):
 
   | # | Section | Component | Holds |
   | --- | --- | --- | --- |
-  | 1 | Hero | `Hero.astro` | Name, role/tagline, location, profile photo, primary CTA |
-  | 2 | Niches | `NicheTags.astro` | Content-niche pills (`form.niches`) |
-  | 3 | Metrics | `MetricsBand.astro` | Headline stat counters (`form.metrics`) |
+  | — | Trial banner | `TrialCountdownBanner.astro` | Sticky preview countdown — FIRST child, always |
+  | — | Nav | `SiteNav.astro` | Sticky frosted nav — wordmark, anchor links, CTA |
+  | 1 | Hero | `Hero.astro` | Name, role eyebrow, tagline, location, portrait, CTA pair, scroll cue |
+  | 2 | Niches | `NicheTags.astro` | Numbered content-niche pills (`form.niches`) |
+  | 3 | Metrics | `MetricsBand.astro` | Animated stat counters in a divided grid (`form.metrics`) |
   | 4 | Featured work | `VideoGrid.astro` | Client/brand videos, each with brand + view count (`form.featuredVideos`) |
   | 5 | Viral moments | `ViralShowcase.astro` | Personal / standout content screenshots (`VIRAL_SCREENSHOT` assets) |
-  | 6 | Trusted by | `BrandsMarquee.astro` | Brand logo / name wall (`form.brands`) |
-  | 7 | Testimonials | `Testimonials.astro` | Quote cards from brand contacts (`form.testimonials`) |
-  | 8 | About | `About.astro` | Bio + lifestyle photo collage |
-  | 9 | Contact | `ContactCTA.astro` | "Work with me" CTA, email, booking link, socials |
-  | 10 | Footer | `Footer.astro` | Name, socials, attribution |
+  | 6 | Brand breakdown | `BrandBreakdown.astro` | Per-brand partnership ledger — period + result stats |
+  | 7 | Trusted by | `BrandsMarquee.astro` | Brand logo / name wall (`form.brands`) |
+  | 8 | Testimonials | `Testimonials.astro` | Quote cards from brand contacts (`form.testimonials`) |
+  | 9 | About | `About.astro` | Bio + lifestyle photo collage |
+  | 10 | Contact | `ContactCTA.astro` | Full-bleed "Work with me" CTA, email, booking link, socials |
+  | 11 | Footer | `Footer.astro` | Name, socials, attribution |
 
+- `SectionHeader.astro` is a **shared building block**, not a standalone
+  section — every content section already renders it internally (eyebrow →
+  display heading → lead). Pass on-brand `eyebrow` / `heading` / `lead` copy
+  through each section's props.
+- `SiteNav.astro` takes a `links` array — pass anchors ONLY for sections that
+  will actually render, so the nav never links to a dropped section.
+- `BrandBreakdown.astro` is a vibe-driven, **self-hiding** section. Its rows
+  are DERIVED — `index.astro` calls `deriveBrandBreakdown()` (in
+  `src/lib/brands.ts`), which groups `form.featuredVideos` by `brand` and
+  rolls up view counts. A creator with no branded, view-counted videos
+  produces zero rows and the section disappears. Never invent brand stats.
 - Order sections to tell the strongest story for THIS creator. Reorder when the
   creator's strengths suggest it (e.g. lead with viral proof / featured work if
   metrics are thin; move Testimonials up directly under Featured work when the
   creator has strong quotes but few brand logos).
-- `TrialCountdownBanner` must stay the FIRST child inside the layout.
+- `TrialCountdownBanner` must stay the FIRST child inside the layout;
+  `SiteNav` must come immediately after it (both are sticky and stack).
 
 ### Step 4 — Rewrite tokens and Tailwind config
 
@@ -123,10 +169,30 @@ Use the design skills (installed in the worker's `~/.claude/skills/`):
   `[data-theme="dark"]` if relevant): colors, fonts, radii, shadows, layout.
   Colors are space-separated RGB triplets — convert brief hex values
   (`#rrggbb`) to `R G B`. Keep contrast accessible (text/bg ≥ 4.5:1).
+- `tokens.css` carries the full identity. Tune ALL of these per vibe — they
+  are why two creators get visually different sites from the same structure:
+  - **Type scale** — `--text-display`, `--text-h2`, `--text-eyebrow`. Push
+    `--text-display` large for `BOLD_EDITORIAL` / `VIBRANT`; pull it back for
+    `MINIMAL` / `LUXURY` so hierarchy comes from weight and color, not just
+    scale.
+  - **Tracking** — `--tracking-display` (negative for editorial, near-zero
+    for MINIMAL), `--tracking-eyebrow` (always wide).
+  - **Pacing** — `--section-py` widens for airy `MINIMAL` / `LUXURY`,
+    tightens slightly for dense `VIBRANT` / `PLAYFUL`.
+  - **Motion** — `--reveal-duration` and `--reveal-distance` drive the whole
+    page's entrance feel: shorter + snappier for `PLAYFUL` / `VIBRANT`,
+    longer + slower for `LUXURY` / `MINIMAL`. The `Reveal` island reads these
+    live.
 - Never rename a CSS variable — `tailwind.config.ts` and every component
   depend on the exact names.
 - Only touch `tailwind.config.ts` inside the marked `skill-customizable`
-  region (extra keyframes/animations). Leave the token bindings alone.
+  region (extra keyframes/animations — `float`, `shimmer`, `pulse-soft`,
+  `scroll-cue` and `marquee` are already provided). Leave the token bindings
+  alone.
+- **NEVER hardcode a literal hex color or a specific font family into a
+  component or `tailwind.config.ts`.** All color/font customization happens
+  through `tokens.css` values. The reference template's cream/black palette
+  and Bebas Neue / Impact fonts must never appear anywhere.
 
 ### Step 5 — Compose the page and write on-brand copy
 
@@ -143,12 +209,22 @@ Use the design skills (installed in the worker's `~/.claude/skills/`):
 
 ### Step 6 — Tune Framer Motion
 
-- Adjust `Reveal` usage (`direction`, `delay`, `distance`) per section for a
-  coherent entrance rhythm.
+- The primary motion lever is the `tokens.css` `--reveal-duration` /
+  `--reveal-distance` pair (see Step 4) — set these first; every section's
+  entrance follows them automatically.
+- `Reveal` supports layered entrances — `direction`, `delay`, `distance`,
+  `scale` (gentle scale-up, e.g. `0.96`), and `blur` (blur-clear, px). Use
+  `blur` on section headers and the hero for a refined feel; reserve it for a
+  few hero moments on `MINIMAL` so it stays quiet.
+- `Reveal.Group` + `Reveal.Item` orchestrate staggered cascades for grids and
+  lists — every grid section already uses them. Tune `stagger` per vibe
+  (faster for `PLAYFUL`/`VIBRANT`, slower for `LUXURY`).
 - Match motion to the vibe: snappy for `PLAYFUL`/`VIBRANT`, slow and eased for
-  `LUXURY`/`MINIMAL`.
+  `LUXURY`/`MINIMAL`. Keep it tasteful — motion supports the content, never
+  competes with it.
 - Respect reduced motion — the components already honor
-  `prefers-reduced-motion`; do not bypass it.
+  `prefers-reduced-motion` (content renders instantly, no transform); do not
+  bypass it.
 
 ### Step 7 — Critique and bolden
 
@@ -188,13 +264,23 @@ specific changes to a previously generated site.
 
 - [ ] `brief.json` validated against `brief.schema.json`.
 - [ ] `./out` is a complete copy of the scaffold with customizations applied.
-- [ ] No files under `src/components/**` or `src/lib/{embeds,types,assets,brief}.ts` were edited.
-- [ ] Sections composed in order: Hero → Niches → Metrics → Featured work →
-      Viral moments → Trusted by → Testimonials → About → Contact → Footer
-      (reordered only when the creator's strengths warrant it).
+- [ ] No files under `src/components/**` or
+      `src/lib/{embeds,types,assets,brands,brief}.ts` were edited.
+- [ ] Sections composed in order: Nav → Hero → Niches → Metrics →
+      Featured work → Viral moments → Brand breakdown → Trusted by →
+      Testimonials → About → Contact → Footer (reordered only when the
+      creator's strengths warrant it).
+- [ ] `SiteNav` `links` point only to sections that actually render.
 - [ ] `VideoGrid` fed `form.featuredVideos` (URL + brand + view count per video).
+- [ ] `BrandBreakdown` fed `deriveBrandBreakdown(...)` output; section self-hides
+      when no brand row carries real detail — no invented stats.
 - [ ] `Testimonials` fed `form.testimonials`; section dropped when empty.
-- [ ] `tokens.css` values rewritten per the brief; variable names unchanged.
+- [ ] On-brand `eyebrow` / `heading` / `lead` copy passed to every section.
+- [ ] `tokens.css` values rewritten per the brief (palette, fonts, type scale,
+      tracking, pacing, motion); variable names unchanged.
+- [ ] NO literal hex color or specific font family hardcoded in any component
+      or `tailwind.config.ts` — and none of the reference template's
+      palette/fonts anywhere.
 - [ ] Used assets copied into `public/assets/` with matching filenames.
 - [ ] `src/data/brief.sample.json` replaced with the real brief.
 - [ ] On-brand copy applied via props only.
