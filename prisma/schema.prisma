@@ -1184,3 +1184,157 @@ model PaymentTransaction {
 
   @@index([provider, providerPayoutId])
 }
+
+// ─── UGC Portfolio Maker (Feature B) ─────────────────────────────────────────
+//
+// A public, no-login tool that AI-generates a bespoke portfolio website for a
+// UGC creator, deploys it to its own Vercel project on a {slug}.rippleugc.com
+// subdomain, and monetizes via a $50 one-time Stripe payment after a 3-day
+// free preview. Identity is sessionless — email magic links only.
+
+enum PortfolioStatus {
+  PENDING           // submitted, queued for generation
+  GENERATING        // worker is building the site
+  LIVE_TRIAL        // deployed, in the 3-day free preview window
+  PAID              // permanent — $50 paid
+  GENERATION_FAILED // build/deploy failed
+  TAKEN_DOWN        // trial expired unpaid — alias removed, data kept 30 days
+  DELETED           // hard-deleted (row kept only briefly as a tombstone)
+}
+
+enum PortfolioJobType {
+  INITIAL
+  REGENERATION
+}
+
+model Portfolio {
+  id                      String          @id @default(cuid())
+  slug                    String          @unique // url-safe identifier, also the subdomain label
+  email                   String
+  status                  PortfolioStatus @default(PENDING)
+  formData                Json            // full validated PortfolioFormSchema brief
+  briefVersion            Int             @default(1)
+
+  // Deployment
+  vercelProjectId         String?
+  vercelDeploymentUrl     String?
+  subdomain               String?         @unique // e.g. "jane.rippleugc.com"
+  customDomain            String?         @unique
+  customDomainVerified    Boolean         @default(false)
+
+  // Generation diagnostics
+  generationError         String?         @db.Text
+  generationLogs          Json?
+
+  // Billing
+  stripeCheckoutSessionId String?         @unique
+  stripePaymentIntentId   String?         @unique
+  paidAt                  DateTime?
+
+  // Lifecycle
+  trialStartedAt          DateTime?
+  trialEndsAt             DateTime?
+  takenDownAt             DateTime?
+  purgeAfter              DateTime?       // hard-delete deadline once taken down
+
+  // Regeneration
+  regenerationCount       Int             @default(0)
+  regenLimit              Int             @default(5)
+
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+
+  assets                  PortfolioAsset[]
+  magicLinks              PortfolioMagicLink[]
+  jobs                    PortfolioJob[]
+
+  @@index([status])
+  @@index([email])
+  @@index([trialEndsAt])
+  @@index([purgeAfter])
+}
+
+enum PortfolioAssetKind {
+  PROFILE_PIC
+  LIFESTYLE
+  METRIC_SCREENSHOT
+  VIRAL_SCREENSHOT
+  BRAND_LOGO
+  HERO_BG
+}
+
+model PortfolioAsset {
+  id          String             @id @default(cuid())
+  portfolioId String
+  kind        PortfolioAssetKind
+  storagePath String             @unique // S3 key under "portfolio-assets/"
+  mimeType    String
+  sizeBytes   Int
+  width       Int?
+  height      Int?
+  caption     String?
+  sortOrder   Int                @default(0)
+  createdAt   DateTime           @default(now())
+
+  portfolio   Portfolio          @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+
+  @@index([portfolioId])
+}
+
+// Admin-managed brand-logo library — starts empty. Unknown brands trigger a
+// creator-side logo upload (stored as a PortfolioAsset BRAND_LOGO instead).
+model PortfolioBrand {
+  id         String   @id @default(cuid())
+  name       String   @unique
+  slug       String   @unique
+  logoPath   String   // S3 key
+  websiteUrl String?
+  active     Boolean  @default(true)
+  sortOrder  Int      @default(0)
+  createdBy  String?  // admin user id
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([active])
+}
+
+enum PortfolioMagicLinkPurpose {
+  STATUS  // view the portfolio status page
+  MANAGE  // mutate — checkout, regenerate, custom domain
+}
+
+model PortfolioMagicLink {
+  id          String                    @id @default(cuid())
+  portfolioId String
+  email       String
+  tokenHash   String                    @unique // sha256 of the raw token
+  purpose     PortfolioMagicLinkPurpose @default(MANAGE)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  lastUsedAt  DateTime?
+  createdAt   DateTime                  @default(now())
+
+  portfolio   Portfolio                 @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+
+  @@index([portfolioId])
+  @@index([email])
+}
+
+model PortfolioJob {
+  id           String           @id @default(cuid())
+  portfolioId  String
+  type         PortfolioJobType
+  bullJobId    String?          // BullMQ job id — stale-job guard
+  status       String           @default("QUEUED") // QUEUED | RUNNING | SUCCEEDED | FAILED
+  feedback     String?          @db.Text // regeneration feedback
+  startedAt    DateTime?
+  finishedAt   DateTime?
+  errorMessage String?          @db.Text
+  durationMs   Int?
+  createdAt    DateTime         @default(now())
+
+  portfolio    Portfolio        @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+
+  @@index([portfolioId])
+  @@index([status])
+}

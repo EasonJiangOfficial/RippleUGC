@@ -1,0 +1,167 @@
+/**
+ * POST /api/portfolio/submit
+ *
+ * Public, no-auth. Validates the full portfolio brief, allocates a unique
+ * subdomain slug, persists the `Portfolio` + its `PortfolioAsset` rows + an
+ * INITIAL `PortfolioJob`, emails a magic link, and enqueues generation.
+ *
+ * Rate-limited per IP and per email. Returns `{ portfolioId }` only — the
+ * creator manages the portfolio via the emailed magic link, never an id.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { getClientIp } from "@/lib/rate-limit";
+import {
+  PortfolioFormSchema,
+  collectAssetRefs,
+} from "@/lib/portfolio/schema";
+import { allocateSlug } from "@/lib/portfolio/slug";
+import { createMagicLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
+import { sendMagicLinkEmail } from "@/lib/portfolio/email";
+import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
+import {
+  limitSubmitByIp,
+  limitSubmitByEmail,
+} from "@/lib/portfolio/rate-limit";
+import { subdomainFor } from "@/lib/portfolio/vercel";
+
+/** Aggregate cap on declared upload bytes for a single submission (250 MB). */
+const MAX_TOTAL_UPLOAD_BYTES = 250 * 1024 * 1024;
+
+export async function POST(req: NextRequest) {
+  const ip = getClientIp(req);
+
+  const ipLimit = await limitSubmitByIp(ip);
+  if (!ipLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many submissions from this network. Try again later." },
+      { status: 429 },
+    );
+  }
+
+  const body = await req.json().catch(() => null);
+  const parsed = PortfolioFormSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      {
+        error: "Some details need fixing",
+        fieldErrors: parsed.error.flatten().fieldErrors,
+      },
+      { status: 400 },
+    );
+  }
+  const form = parsed.data;
+
+  // Cap the total declared upload size for one submission. Per-asset size is
+  // capped in the schema (25 MB), but the form allows many assets — bound the
+  // aggregate so a single submission can't reference gigabytes of S3 objects.
+  const assetRefs = collectAssetRefs(form);
+  const totalBytes = assetRefs.reduce((sum, { ref }) => sum + ref.sizeBytes, 0);
+  if (totalBytes > MAX_TOTAL_UPLOAD_BYTES) {
+    return NextResponse.json(
+      { error: "Your uploads are too large in total. Please remove some." },
+      { status: 413 },
+    );
+  }
+
+  const emailLimit = await limitSubmitByEmail(form.email);
+  if (!emailLimit.allowed) {
+    return NextResponse.json(
+      { error: "You've created several portfolios recently. Try again later." },
+      { status: 429 },
+    );
+  }
+
+  try {
+
+    // Persist Portfolio + assets + INITIAL job atomically. `allocateSlug` is
+    // check-then-insert, so two concurrent submits with the same preferred
+    // slug can both pass the existence check and then collide on the unique
+    // `slug`/`subdomain` index. Retry on that collision (Prisma P2002) — each
+    // retry re-allocates, picking the next free suffix.
+    let portfolio: Awaited<ReturnType<typeof prisma.portfolio.create>> | null =
+      null;
+    let jobId = "";
+    let slug = "";
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      slug = await allocateSlug(form.preferredSlug);
+      try {
+        const result = await prisma.$transaction(async (tx) => {
+          const created = await tx.portfolio.create({
+            data: {
+              slug,
+              email: form.email.toLowerCase(),
+              status: "PENDING",
+              formData: form,
+              subdomain: subdomainFor(slug),
+              assets: {
+                create: assetRefs.map(({ kind, ref }, idx) => ({
+                  kind,
+                  storagePath: ref.storagePath,
+                  mimeType: ref.mimeType,
+                  sizeBytes: ref.sizeBytes,
+                  caption: ref.caption ?? null,
+                  sortOrder: idx,
+                })),
+              },
+            },
+          });
+          const job = await tx.portfolioJob.create({
+            data: {
+              portfolioId: created.id,
+              type: "INITIAL",
+              status: "QUEUED",
+            },
+          });
+          return { portfolio: created, jobId: job.id };
+        });
+        portfolio = result.portfolio;
+        jobId = result.jobId;
+        break;
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code;
+        if (code === "P2002" && attempt < 4) continue; // slug race — retry
+        throw err;
+      }
+    }
+    if (!portfolio) {
+      throw new Error("Could not allocate a unique slug after retries");
+    }
+
+    // Magic link (best-effort email).
+    const link = await createMagicLink({
+      portfolioId: portfolio.id,
+      email: form.email,
+      purpose: "MANAGE",
+    });
+    await sendMagicLinkEmail({
+      to: form.email,
+      displayName: form.displayName,
+      statusUrl: buildStatusUrl(link.rawToken),
+    });
+
+    // Enqueue generation and record the BullMQ job id for the stale-job guard.
+    try {
+      const bullJobId = await enqueuePortfolioJob({
+        portfolioId: portfolio.id,
+        jobId,
+        type: "INITIAL",
+      });
+      await prisma.portfolioJob.update({
+        where: { id: jobId },
+        data: { bullJobId },
+      });
+    } catch (err) {
+      // Redis down — keep the row PENDING so an admin can re-enqueue.
+      console.error("[portfolio/submit] enqueue failed:", err);
+    }
+
+    return NextResponse.json({ portfolioId: portfolio.id, slug });
+  } catch (err) {
+    console.error("[portfolio/submit] failed:", err);
+    return NextResponse.json(
+      { error: "Could not create your portfolio. Please try again." },
+      { status: 500 },
+    );
+  }
+}

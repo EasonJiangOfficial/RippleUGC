@@ -1,0 +1,60 @@
+---
+/**
+ * ViralShowcase — a screenshot gallery of viral / standout content.
+ *
+ * Renders VIRAL_SCREENSHOT (and optionally METRIC_SCREENSHOT) assets in a
+ * masonry-style grid. Each item shows its caption when present.
+ *
+ * SKILL CONTRACT (fixed props):
+ *   items   — { src, caption }[]  (public paths + captions, skill-resolved)
+ *   heading — section title
+ */
+import Reveal from "./Reveal.tsx";
+
+interface ShowcaseItem {
+  /** Public path to the screenshot (e.g. /assets/viral_screenshot-xxx.jpg). */
+  src: string;
+  caption?: string | null;
+}
+
+interface Props {
+  items: ShowcaseItem[];
+  heading?: string;
+}
+
+const { items, heading = "Viral moments" } = Astro.props;
+---
+
+{
+  items.length > 0 && (
+    <section class="section bg-surface" aria-label="Viral content gallery">
+      <div class="container-page">
+        <Reveal client:visible direction="up">
+          <h2 class="mb-10 font-display text-3xl font-bold tracking-tight text-text sm:text-4xl">
+            {heading}
+          </h2>
+        </Reveal>
+
+        <div class="columns-2 gap-5 md:columns-3 lg:columns-4">
+          {items.map((item, i) => (
+            <Reveal client:visible direction="up" delay={(i % 4) * 0.05}>
+              <figure class="mb-5 break-inside-avoid overflow-hidden rounded-card border border-border bg-bg shadow-card">
+                <img
+                  src={item.src}
+                  alt={item.caption ?? "Viral content screenshot"}
+                  loading="lazy"
+                  class="w-full"
+                />
+                {item.caption && (
+                  <figcaption class="px-4 py-3 text-sm text-muted">
+                    {item.caption}
+                  </figcaption>
+                )}
+              </figure>
+            </Reveal>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}

@@ -1,0 +1,75 @@
+---
+/**
+ * Base layout — the HTML shell every portfolio page uses.
+ *
+ * Responsibilities:
+ *  - <head>: title, meta description, Open Graph / Twitter cards, favicon.
+ *  - Applies `data-theme="dark"` when the creator's vibe is DARK_MODE.
+ *  - Loads the global stylesheet (tokens + Tailwind).
+ *
+ * SKILL CONTRACT: the skill may edit the meta values and the `themeFor` map,
+ * but should keep the structural shell intact.
+ */
+import "../styles/global.css";
+import type { AestheticVibe } from "../lib/types";
+
+interface Props {
+  title: string;
+  description: string;
+  /** Creator vibe — drives the dark-theme toggle. */
+  vibe: AestheticVibe;
+  /** Absolute or root-relative URL of the social-share image, if any. */
+  ogImage?: string;
+  /** Canonical site URL (the creator's subdomain). */
+  siteUrl?: string;
+}
+
+const {
+  title,
+  description,
+  vibe,
+  ogImage,
+  siteUrl = Astro.site?.toString() ?? "",
+} = Astro.props;
+
+/** Dark vibes get the dark token set; everything else uses light. */
+const isDark = vibe === "DARK_MODE";
+---
+
+<!doctype html>
+<html lang="en" data-theme={isDark ? "dark" : "light"}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="generator" content={Astro.generator} />
+
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    {siteUrl && <link rel="canonical" href={siteUrl} />}
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="profile" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    {siteUrl && <meta property="og:url" content={siteUrl} />}
+    {ogImage && <meta property="og:image" content={ogImage} />}
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content={ogImage ? "summary_large_image" : "summary"} />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    {ogImage && <meta name="twitter:image" content={ogImage} />}
+  </head>
+  <body>
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-button focus:bg-primary focus:px-4 focus:py-2 focus:text-primary-fg"
+    >
+      Skip to content
+    </a>
+    <main id="main">
+      <slot />
+    </main>
+  </body>
+</html>

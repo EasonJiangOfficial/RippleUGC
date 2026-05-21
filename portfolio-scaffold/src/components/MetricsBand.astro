@@ -1,0 +1,42 @@
+---
+/**
+ * MetricsBand — a horizontal band of animated stat counters.
+ *
+ * Each metric counts up from zero when it scrolls into view (see
+ * StatCounter.tsx). Renders nothing when there are no metrics.
+ *
+ * SKILL CONTRACT (fixed props):
+ *   metrics — brief.form.metrics  ({ label, value }[])
+ *   eyebrow — optional small heading above the band
+ */
+import StatCounter from "./StatCounter.tsx";
+import type { Metric } from "../lib/types";
+
+interface Props {
+  metrics: Metric[];
+  eyebrow?: string;
+}
+
+const { metrics, eyebrow = "By the numbers" } = Astro.props;
+---
+
+{
+  metrics.length > 0 && (
+    <section class="section bg-surface" aria-label="Performance metrics">
+      <div class="container-page">
+        <p class="mb-8 text-sm font-semibold uppercase tracking-widest text-primary">
+          {eyebrow}
+        </p>
+        <div class="grid grid-cols-2 gap-8 sm:grid-cols-4 sm:gap-6">
+          {metrics.map((metric) => (
+            <StatCounter
+              client:visible
+              label={metric.label}
+              value={metric.value}
+            />
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}

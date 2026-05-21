@@ -1,0 +1,12 @@
+# Astro build output + caches
+dist/
+.astro/
+
+# Dependencies
+node_modules/
+
+# Logs / env
+npm-debug.log*
+.env
+.env.local
+.DS_Store

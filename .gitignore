@@ -141,9 +141,16 @@ vite.config.ts.timestamp-*
 .vercel
 
 # Claude Code config (private, per-developer)
-.claude/
+# Ignore .claude/ contents but keep the dir traversable so the exception below
+# can re-include the shipped portfolio-maker skill.
+.claude/*
 CLAUDE.local.md
 .claude/settings.local.json
+# Exception: the portfolio-maker skill is a shipped project deliverable —
+# the portfolio generation worker invokes /ugc-portfolio-maker.
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/ugc-portfolio-maker/
 
 # Test files (not needed in deployment)
 __tests__/

@@ -1,0 +1,747 @@
+/**
+ * Portfolio Generation Worker — runs as a separate Railway service.
+ *
+ * Processes "generate-portfolio" jobs:
+ *   1. Load Portfolio + Job, run the stale-job guard.
+ *   2. Build brief.json (form + 2h signed asset URLs) into a temp workdir.
+ *   3. Copy the base scaffold, download assets.
+ *   4. Run the Claude Code CLI headless ( /ugc-portfolio-maker ) — auth via a
+ *      baked-in subscription credential, NOT ANTHROPIC_API_KEY (no token cost).
+ *   5. `npm install && npm run build` → static dist/.
+ *   6. Deploy to Vercel as the portfolio's own project, alias the subdomain.
+ *   7. Portfolio → LIVE_TRIAL (+ 3-day trial window).
+ *
+ * Also runs the hourly lifecycle cron: take down expired trials, hard-delete
+ * purged portfolios, send 24h reminders.
+ *
+ * Start with: npx tsx worker/portfolio.ts
+ *
+ * Required env (worker service):
+ *  - REDIS_URL, DATABASE_URL, DIRECT_URL
+ *  - AWS_* / S3_BUCKET_NAME              (asset download + purge)
+ *  - VERCEL_TOKEN, VERCEL_TEAM_ID, PORTFOLIO_BASE_DOMAIN
+ *  - CLAUDE_CREDENTIALS_JSON             (subscription auth — written to
+ *                                         ~/.claude/.credentials.json on boot)
+ *  - RESEND_API_KEY, RESEND_FROM
+ *  - PORTFOLIO_MAX_GENERATIONS_PER_DAY   (optional cap)
+ *  - PORTFOLIO_API_FALLBACK=1            (optional — allow ANTHROPIC_API_KEY)
+ */
+import "dotenv/config";
+import { execSync, spawnSync } from "child_process";
+import {
+  existsSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+  cpSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "fs";
+import { homedir, tmpdir } from "os";
+import path from "path";
+import { Worker, Job } from "bullmq";
+import cron from "node-cron";
+import { prisma } from "@/lib/prisma";
+import { buildBrief } from "@/lib/portfolio/brief";
+import {
+  PORTFOLIO_QUEUE_NAME,
+  type PortfolioJobData,
+} from "@/lib/portfolio/queue";
+import {
+  createPortfolioProject,
+  deployStaticSite,
+  addProjectDomain,
+  removeProjectDomain,
+  deleteProject,
+  subdomainFor,
+  type StaticFile,
+} from "@/lib/portfolio/vercel";
+import {
+  markLiveTrial,
+  recordTakeDown,
+  deletePortfolioRow,
+  shouldTakeDown,
+  shouldPurge,
+  shouldSendReminder,
+  trialMsRemaining,
+} from "@/lib/portfolio/lifecycle";
+import { reserveDailyGenerationSlot } from "@/lib/portfolio/rate-limit";
+import {
+  sendPortfolioLiveEmail,
+  sendGenerationFailedEmail,
+  sendAdminFailureAlert,
+  sendTrialReminderEmail,
+  sendTakenDownEmail,
+} from "@/lib/portfolio/email";
+import { createMagicLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
+import { deleteStorageObject } from "@/lib/storage";
+
+// ─── Constants ───────────────────────────────────────────────────────────────
+
+/** Hard timeout for the Claude CLI run. */
+const CLI_TIMEOUT_MS = 12 * 60 * 1000;
+/** Hard timeout for `npm install` + `npm run build`. */
+const BUILD_TIMEOUT_MS = 8 * 60 * 1000;
+/** Repo-relative path to the base scaffold. */
+const SCAFFOLD_DIR = path.resolve(process.cwd(), "portfolio-scaffold");
+/** Per-asset download timeout. */
+const ASSET_DOWNLOAD_TIMEOUT_MS = 60 * 1000;
+/** Per-asset download size cap (matches the 25 MB upload cap, with slack). */
+const ASSET_MAX_BYTES = 30 * 1024 * 1024;
+/** Caps on the generated `dist/` so a runaway build can't OOM the worker. */
+const DIST_MAX_FILES = 2000;
+const DIST_MAX_FILE_BYTES = 25 * 1024 * 1024;
+const DIST_MAX_TOTAL_BYTES = 150 * 1024 * 1024;
+
+/**
+ * Redact anything that looks like a secret from untrusted child-process
+ * output before it is persisted (DB / emails / logs). The generated build can
+ * run arbitrary npm scripts; their stdout/stderr must never carry env values
+ * verbatim into `portfolio.generationError` or an admin alert.
+ */
+function redactSecrets(text: string): string {
+  let out = text;
+  // Mask the literal values of every env var that looks sensitive.
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!value || value.length < 6) continue;
+    if (!/(KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|DATABASE_URL|REDIS_URL|DSN)/i.test(key)) {
+      continue;
+    }
+    out = out.split(value).join(`[redacted:${key}]`);
+  }
+  // Generic key-shaped strings (AWS keys, bearer tokens, long hex/base64).
+  out = out
+    .replace(/AKIA[0-9A-Z]{16}/g, "[redacted]")
+    .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "[redacted]");
+  return out;
+}
+
+// ─── Boot: install CLIs + write subscription credentials ─────────────────────
+
+/** Install a CLI by name if not already on PATH. Best-effort. */
+function ensureCli(name: string, npmPackage: string): void {
+  try {
+    execSync(`which ${name}`, { stdio: "ignore" });
+    console.log(`[portfolio-worker] ${name} found`);
+  } catch {
+    console.log(`[portfolio-worker] Installing ${npmPackage}...`);
+    try {
+      execSync(`npm install -g ${npmPackage}`, { stdio: "inherit" });
+      console.log(`[portfolio-worker] ${name} installed ✓`);
+    } catch (e) {
+      console.warn(`[portfolio-worker] Failed to install ${name}:`, e);
+    }
+  }
+}
+
+/**
+ * Write the Claude subscription credential to ~/.claude/.credentials.json so
+ * the CLI authenticates against the subscription (no metered API spend).
+ * Intentionally NOT setting ANTHROPIC_API_KEY.
+ */
+function writeClaudeCredentials(): void {
+  const json = process.env.CLAUDE_CREDENTIALS_JSON;
+  if (!json) {
+    console.warn(
+      "[portfolio-worker] CLAUDE_CREDENTIALS_JSON not set — generation will fail until configured",
+    );
+    return;
+  }
+  try {
+    const claudeDir = path.join(homedir(), ".claude");
+    if (!existsSync(claudeDir)) mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(path.join(claudeDir, ".credentials.json"), json, {
+      mode: 0o600,
+    });
+    console.log("[portfolio-worker] Claude credentials written ✓");
+  } catch (e) {
+    console.error("[portfolio-worker] Failed to write Claude credentials:", e);
+  }
+}
+
+ensureCli("claude", "@anthropic-ai/claude-code");
+ensureCli("vercel", "vercel");
+writeClaudeCredentials();
+
+// ─── Redis connection ────────────────────────────────────────────────────────
+
+function getRedisConnection() {
+  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
+  const parsed = new URL(url);
+  return {
+    host: parsed.hostname,
+    port: parseInt(parsed.port) || 6379,
+    password: parsed.password || undefined,
+    username: parsed.username || undefined,
+    tls: parsed.protocol === "rediss:" ? {} : undefined,
+    maxRetriesPerRequest: null as null,
+  };
+}
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+/**
+ * Recursively collect every file in a directory as { relativePath, buffer }.
+ *
+ * The `dist/` is produced by an LLM-generated build, so it is untrusted: a
+ * runaway build could emit thousands of files or a multi-GB asset and OOM the
+ * worker. Enforce file-count / per-file / total-bytes caps while walking.
+ */
+function collectStaticFiles(rootDir: string): StaticFile[] {
+  const out: StaticFile[] = [];
+  let totalBytes = 0;
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const abs = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(abs);
+      } else if (entry.isFile()) {
+        if (out.length >= DIST_MAX_FILES) {
+          throw new Error(`dist/ exceeds the ${DIST_MAX_FILES}-file limit`);
+        }
+        const size = statSync(abs).size;
+        if (size > DIST_MAX_FILE_BYTES) {
+          throw new Error(
+            `dist/ file ${path.relative(rootDir, abs)} exceeds the per-file size limit`,
+          );
+        }
+        totalBytes += size;
+        if (totalBytes > DIST_MAX_TOTAL_BYTES) {
+          throw new Error("dist/ exceeds the total size limit");
+        }
+        out.push({
+          file: path.relative(rootDir, abs).split(path.sep).join("/"),
+          data: readFileSync(abs),
+        });
+      }
+    }
+  };
+  walk(rootDir);
+  return out;
+}
+
+/**
+ * Download a signed URL to a local file, with a hard timeout and a byte cap.
+ * `dest` is verified to stay inside `boundary` — defense in depth against a
+ * traversal-shaped `localFile` ever reaching here.
+ */
+async function downloadTo(
+  url: string,
+  dest: string,
+  boundary: string,
+): Promise<void> {
+  const resolvedDest = path.resolve(dest);
+  const root = path.resolve(boundary) + path.sep;
+  if (!resolvedDest.startsWith(root)) {
+    throw new Error("asset destination escapes the assets directory");
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(),
+    ASSET_DOWNLOAD_TIMEOUT_MS,
+  );
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error(`asset download failed: ${res.status}`);
+
+    const declared = Number(res.headers.get("content-length") ?? "0");
+    if (declared > ASSET_MAX_BYTES) {
+      throw new Error("asset exceeds the size limit");
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > ASSET_MAX_BYTES) {
+      throw new Error("asset exceeds the size limit");
+    }
+    writeFileSync(resolvedDest, buf);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Run a shell command in a directory with a timeout. Throws on failure. */
+function runIn(
+  command: string,
+  args: string[],
+  cwd: string,
+  timeoutMs: number,
+): string {
+  const result = spawnSync(command, args, {
+    cwd,
+    timeout: timeoutMs,
+    encoding: "utf8",
+    env: { ...process.env },
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    // Redact: this message is persisted to the DB + emailed to the admin, and
+    // a hostile generated build script could print env values to stderr.
+    const tail = redactSecrets(
+      result.stderr || result.stdout || "",
+    ).slice(-2000);
+    throw new Error(`${command} exited ${result.status}: ${tail}`);
+  }
+  return result.stdout ?? "";
+}
+
+/** Detect a Claude-CLI rate-limit signal in its output. */
+function isRateLimited(output: string): boolean {
+  return /rate.?limit|429|usage limit|too many requests/i.test(output);
+}
+
+// ─── Generation pipeline ─────────────────────────────────────────────────────
+
+interface GenerationOutcome {
+  vercelProjectId: string;
+  deploymentUrl: string;
+  subdomain: string;
+}
+
+async function generatePortfolio(
+  data: PortfolioJobData,
+): Promise<GenerationOutcome> {
+  const { portfolioId, jobId } = data;
+
+  // 1. Load + stale-job guard.
+  const portfolio = await prisma.portfolio.findUnique({
+    where: { id: portfolioId },
+    include: { assets: true },
+  });
+  if (!portfolio) throw new Error(`Portfolio ${portfolioId} not found`);
+  if (portfolio.status === "DELETED") {
+    throw new Error(`Portfolio ${portfolioId} is deleted — skipping`);
+  }
+
+  const jobRow = await prisma.portfolioJob.findUnique({ where: { id: jobId } });
+  if (!jobRow) throw new Error(`PortfolioJob ${jobId} not found`);
+  if (jobRow.status === "SUCCEEDED") {
+    throw new Error(`Job ${jobId} already succeeded — stale job, skipping`);
+  }
+
+  // 2. Daily generation cap (operational protection).
+  const slotOk = await reserveDailyGenerationSlot();
+  if (!slotOk) {
+    throw new Error("Daily generation cap reached — job will retry later");
+  }
+
+  await prisma.portfolioJob.update({
+    where: { id: jobId },
+    data: { status: "RUNNING", startedAt: new Date() },
+  });
+  await prisma.portfolio.update({
+    where: { id: portfolioId },
+    data: { status: "GENERATING" },
+  });
+
+  const workdir = path.join(tmpdir(), `portfolio-${portfolioId}-${Date.now()}`);
+  try {
+    // 3. Copy scaffold + write brief + assets.
+    if (!existsSync(SCAFFOLD_DIR)) {
+      throw new Error(`Base scaffold not found at ${SCAFFOLD_DIR}`);
+    }
+    mkdirSync(workdir, { recursive: true });
+    cpSync(SCAFFOLD_DIR, workdir, {
+      recursive: true,
+      filter: (src) =>
+        !src.includes("node_modules") && !src.includes(`${path.sep}dist`),
+    });
+
+    const adminBrandIds = (
+      portfolio.formData as { brands?: { brandId?: string }[] } | null
+    )?.brands
+      ?.map((b) => b.brandId)
+      .filter((x): x is string => Boolean(x)) ?? [];
+    // Only resolve brand ids that point at an *active* admin-library brand —
+    // `formData.brands[].brandId` is public input; an arbitrary id must never
+    // pull an inactive/internal brand's name + logo into the generated site.
+    const adminBrands = adminBrandIds.length
+      ? await prisma.portfolioBrand.findMany({
+          where: { id: { in: adminBrandIds }, active: true },
+          select: { id: true, name: true, logoPath: true },
+        })
+      : [];
+
+    const brief = await buildBrief({
+      portfolio,
+      assets: portfolio.assets,
+      adminBrands,
+      feedback: jobRow.feedback,
+    });
+
+    const assetsDir = path.join(workdir, "assets");
+    mkdirSync(assetsDir, { recursive: true });
+    await Promise.all(
+      brief.assets.map((a) =>
+        downloadTo(
+          a.signedUrl,
+          path.join(assetsDir, path.basename(a.localFile)),
+          assetsDir,
+        ).catch((e) =>
+          console.warn(`[portfolio-worker] asset ${a.id} skipped:`, e),
+        ),
+      ),
+    );
+    // Write a sanitized brief for the skill: assets are already downloaded to
+    // ./assets, so blank out the short-lived signed S3 URLs — the skill only
+    // needs `localFile`, and a leaked signed URL could otherwise be copied
+    // into the published static site. The `signedUrl` key is kept (the
+    // scaffold's brief.schema.json requires it) but carries no live URL.
+    const sanitizedBrief = {
+      ...brief,
+      assets: brief.assets.map((a) => ({ ...a, signedUrl: "" })),
+    };
+    writeFileSync(
+      path.join(workdir, "brief.json"),
+      JSON.stringify(sanitizedBrief, null, 2),
+    );
+
+    // 4. Run the Claude Code CLI headless against the skill.
+    const prompt =
+      "Run /ugc-portfolio-maker against ./brief.json and ./assets, " +
+      "output the finished static site source into ./out";
+    const cli = spawnSync(
+      "claude",
+      ["-p", prompt, "--permission-mode", "acceptEdits"],
+      {
+        cwd: workdir,
+        timeout: CLI_TIMEOUT_MS,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          // Force subscription auth — strip any inherited API key unless the
+          // explicit metered-API fallback flag is set.
+          ...(process.env.PORTFOLIO_API_FALLBACK === "1"
+            ? {}
+            : { ANTHROPIC_API_KEY: "" }),
+        },
+        maxBuffer: 32 * 1024 * 1024,
+      },
+    );
+    const cliOutput = `${cli.stdout ?? ""}\n${cli.stderr ?? ""}`;
+    if (cli.error || cli.status !== 0) {
+      if (isRateLimited(cliOutput)) {
+        throw new Error("Claude CLI rate-limited — job will back off and retry");
+      }
+      // Redact: the CLI output can echo env values that this message is later
+      // persisted to (portfolio.generationError) and emailed to the admin.
+      throw new Error(
+        `Claude CLI failed (${cli.status}): ${redactSecrets(cliOutput).slice(-2000)}`,
+      );
+    }
+
+    // 5. Build the generated site.
+    const siteDir = path.join(workdir, "out");
+    if (!existsSync(siteDir)) {
+      throw new Error("Skill did not produce an ./out directory");
+    }
+    // `--ignore-scripts`: the generated `out/package.json` is LLM-authored
+    // from untrusted public input — never let dependency install hooks
+    // (preinstall/postinstall) run with the worker's production secrets.
+    runIn(
+      "npm",
+      ["install", "--no-audit", "--no-fund", "--ignore-scripts"],
+      siteDir,
+      BUILD_TIMEOUT_MS,
+    );
+    runIn("npm", ["run", "build"], siteDir, BUILD_TIMEOUT_MS);
+
+    const distDir = path.join(siteDir, "dist");
+    if (!existsSync(distDir) || !statSync(distDir).isDirectory()) {
+      throw new Error("Generated site build produced no dist/ output");
+    }
+    const files = collectStaticFiles(distDir);
+    if (files.length === 0) throw new Error("dist/ is empty");
+
+    // 6. Deploy to Vercel — reuse the project on regenerations.
+    let vercelProjectId = portfolio.vercelProjectId;
+    if (!vercelProjectId) {
+      const project = await createPortfolioProject(portfolio.slug);
+      vercelProjectId = project.id;
+      // Persist the project id immediately. If a later step (deploy / domain)
+      // fails and the job retries, the retry must REUSE this project instead
+      // of creating a second orphaned Vercel project on every attempt.
+      await prisma.portfolio.update({
+        where: { id: portfolioId },
+        data: { vercelProjectId },
+      });
+    }
+    const deployment = await deployStaticSite({
+      projectName: `pf-${portfolio.slug}`,
+      files,
+    });
+    const subdomain = subdomainFor(portfolio.slug);
+    try {
+      await addProjectDomain(vercelProjectId, subdomain);
+    } catch (e) {
+      // A "domain already attached" error is expected on a regeneration (the
+      // project keeps its domain). On an INITIAL run a genuine failure means
+      // the site would be unreachable — surface it so the job retries.
+      const msg = e instanceof Error ? e.message : String(e);
+      const alreadyAttached = /409|already|exists|in use/i.test(msg);
+      if (!alreadyAttached) {
+        console.warn("[portfolio-worker] addProjectDomain failed:", msg);
+        throw new Error(`Could not attach subdomain ${subdomain}: ${msg}`);
+      }
+      console.log(
+        `[portfolio-worker] subdomain ${subdomain} already attached — ok`,
+      );
+    }
+
+    return {
+      vercelProjectId,
+      deploymentUrl: `https://${deployment.url}`,
+      subdomain,
+    };
+  } finally {
+    // Always clean the temp workdir.
+    try {
+      rmSync(workdir, { recursive: true, force: true });
+    } catch {
+      /* ignore cleanup failures */
+    }
+  }
+}
+
+// ─── Worker ──────────────────────────────────────────────────────────────────
+
+const portfolioWorker = new Worker<PortfolioJobData>(
+  PORTFOLIO_QUEUE_NAME,
+  async (job: Job<PortfolioJobData>) => {
+    const startedAt = Date.now();
+    const { portfolioId, jobId } = job.data;
+    console.log(`[portfolio-worker] generating ${portfolioId} (job ${jobId})`);
+
+    try {
+      const outcome = await generatePortfolio(job.data);
+
+      await prisma.portfolio.update({
+        where: { id: portfolioId },
+        data: {
+          vercelProjectId: outcome.vercelProjectId,
+          vercelDeploymentUrl: outcome.deploymentUrl,
+          subdomain: outcome.subdomain,
+        },
+      });
+      await markLiveTrial(portfolioId);
+      await prisma.portfolioJob.update({
+        where: { id: jobId },
+        data: {
+          status: "SUCCEEDED",
+          finishedAt: new Date(),
+          durationMs: Date.now() - startedAt,
+        },
+      });
+
+      // Notify the creator (best-effort).
+      const portfolio = await prisma.portfolio.findUnique({
+        where: { id: portfolioId },
+      });
+      if (portfolio?.trialEndsAt) {
+        const displayName =
+          (portfolio.formData as { displayName?: string } | null)
+            ?.displayName ?? "there";
+        const link = await createMagicLink({
+          portfolioId,
+          email: portfolio.email,
+          purpose: "MANAGE",
+        });
+        await sendPortfolioLiveEmail({
+          to: portfolio.email,
+          displayName,
+          liveUrl: `https://${portfolio.subdomain}`,
+          statusUrl: buildStatusUrl(link.rawToken),
+          trialEndsAt: portfolio.trialEndsAt,
+        });
+      }
+      console.log(`[portfolio-worker] ${portfolioId} live ✓`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[portfolio-worker] ${portfolioId} failed:`, message);
+
+      await prisma.portfolioJob
+        .update({
+          where: { id: jobId },
+          data: {
+            status: "FAILED",
+            finishedAt: new Date(),
+            errorMessage: message.slice(0, 4000),
+            durationMs: Date.now() - startedAt,
+          },
+        })
+        .catch(() => {});
+
+      // Only flip the portfolio to FAILED on the final attempt.
+      const isFinalAttempt =
+        job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+      if (isFinalAttempt) {
+        await prisma.portfolio
+          .update({
+            where: { id: portfolioId },
+            data: {
+              status: "GENERATION_FAILED",
+              generationError: message.slice(0, 4000),
+            },
+          })
+          .catch(() => {});
+
+        const portfolio = await prisma.portfolio.findUnique({
+          where: { id: portfolioId },
+        });
+        if (portfolio) {
+          const displayName =
+            (portfolio.formData as { displayName?: string } | null)
+              ?.displayName ?? "there";
+          const link = await createMagicLink({
+            portfolioId,
+            email: portfolio.email,
+            purpose: "MANAGE",
+          });
+          await sendGenerationFailedEmail({
+            to: portfolio.email,
+            displayName,
+            statusUrl: buildStatusUrl(link.rawToken),
+          });
+          await sendAdminFailureAlert({
+            portfolioId,
+            slug: portfolio.slug,
+            error: message,
+          });
+        }
+      }
+      throw err; // let BullMQ handle retry/backoff
+    }
+  },
+  {
+    connection: getRedisConnection(),
+    concurrency: 1, // generation is heavy — never run two at once
+    lockDuration: 20 * 60 * 1000, // 20-min lock — covers CLI + build + deploy
+  },
+);
+
+portfolioWorker.on("failed", (job, err) => {
+  console.error(`[portfolio-worker] job ${job?.id} failed:`, err.message);
+});
+portfolioWorker.on("completed", (job) => {
+  console.log(`[portfolio-worker] job ${job.id} completed`);
+});
+
+// ─── Lifecycle cron (hourly) ─────────────────────────────────────────────────
+
+async function runLifecycleSweep(): Promise<void> {
+  const now = new Date();
+
+  // 1. Take down expired trials.
+  const expiring = await prisma.portfolio.findMany({
+    where: { status: "LIVE_TRIAL", trialEndsAt: { lte: now } },
+    take: 100,
+  });
+  for (const portfolio of expiring) {
+    if (!shouldTakeDown(portfolio, now)) continue;
+    try {
+      if (portfolio.vercelProjectId && portfolio.subdomain) {
+        await removeProjectDomain(
+          portfolio.vercelProjectId,
+          portfolio.subdomain,
+        ).catch((e) =>
+          console.warn("[portfolio-worker] removeProjectDomain:", e),
+        );
+      }
+      await recordTakeDown(portfolio.id);
+      const displayName =
+        (portfolio.formData as { displayName?: string } | null)
+          ?.displayName ?? "there";
+      const link = await createMagicLink({
+        portfolioId: portfolio.id,
+        email: portfolio.email,
+        purpose: "MANAGE",
+      });
+      await sendTakenDownEmail({
+        to: portfolio.email,
+        displayName,
+        statusUrl: buildStatusUrl(link.rawToken),
+      });
+      console.log(`[portfolio-worker] took down ${portfolio.id}`);
+    } catch (e) {
+      console.error(`[portfolio-worker] take-down failed ${portfolio.id}:`, e);
+    }
+  }
+
+  // 2. 24h reminders for soon-to-expire trials.
+  const reminderWindow = await prisma.portfolio.findMany({
+    where: {
+      status: "LIVE_TRIAL",
+      trialEndsAt: {
+        gt: now,
+        lte: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      },
+    },
+    take: 100,
+  });
+  for (const portfolio of reminderWindow) {
+    if (!shouldSendReminder(portfolio, now)) continue;
+    try {
+      const displayName =
+        (portfolio.formData as { displayName?: string } | null)
+          ?.displayName ?? "there";
+      const link = await createMagicLink({
+        portfolioId: portfolio.id,
+        email: portfolio.email,
+        purpose: "MANAGE",
+      });
+      await sendTrialReminderEmail({
+        to: portfolio.email,
+        displayName,
+        statusUrl: buildStatusUrl(link.rawToken),
+        hoursLeft: trialMsRemaining(portfolio, now) / (60 * 60 * 1000),
+      });
+    } catch (e) {
+      console.error(`[portfolio-worker] reminder failed ${portfolio.id}:`, e);
+    }
+  }
+
+  // 3. Hard-delete purged portfolios.
+  const purgeable = await prisma.portfolio.findMany({
+    where: {
+      status: { in: ["TAKEN_DOWN", "DELETED"] },
+      purgeAfter: { lte: now },
+    },
+    include: { assets: true },
+    take: 50,
+  });
+  for (const portfolio of purgeable) {
+    if (portfolio.status === "TAKEN_DOWN" && !shouldPurge(portfolio, now)) {
+      continue;
+    }
+    try {
+      // Delete the Vercel project.
+      if (portfolio.vercelProjectId) {
+        await deleteProject(portfolio.vercelProjectId).catch((e) =>
+          console.warn("[portfolio-worker] deleteProject:", e),
+        );
+      }
+      // Delete S3 assets.
+      for (const asset of portfolio.assets) {
+        await deleteStorageObject(asset.storagePath).catch((e) =>
+          console.warn("[portfolio-worker] deleteStorageObject:", e),
+        );
+      }
+      // Hard-delete the row (cascades assets/jobs/links).
+      await deletePortfolioRow(portfolio.id);
+      console.log(`[portfolio-worker] purged ${portfolio.id}`);
+    } catch (e) {
+      console.error(`[portfolio-worker] purge failed ${portfolio.id}:`, e);
+    }
+  }
+}
+
+cron.schedule("0 * * * *", () => {
+  runLifecycleSweep().catch((e) =>
+    console.error("[portfolio-worker] lifecycle sweep error:", e),
+  );
+});
+
+console.log(
+  "[portfolio-worker] Ready — listening for generate-portfolio jobs + hourly lifecycle cron",
+);
