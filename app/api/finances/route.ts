@@ -211,9 +211,13 @@ export async function GET(req: NextRequest) {
     basePay: number;
     bonus: number;
     totalEarned: number;
+    /** Campaign-computed pay, ignoring any override or ignore flag. */
+    computedAmount: number;
     excluded: boolean;
     tier: string | null;
     isManualOverride: boolean;
+    /** Raw override dollar amount, or null when none is set. */
+    paymentOverride: number | null;
     scheduledPostId: string | null;
     targets: {
       platform: string;
@@ -297,6 +301,16 @@ export async function GET(req: NextRequest) {
 
     const excluded = posts.some((p) => p.excludeFromEarnings);
 
+    // Always compute the campaign-default earning so the UI can show what
+    // the post would pay if the override were cleared.
+    const computed = calculateEarnings(
+      snapshot.paymentPerVideo,
+      posts.map((p) => p.viewCount),
+      snapshot.viewBonuses,
+      snapshot.viewBonusMode,
+      snapshot.basePayMinViews
+    );
+
     let basePay = 0;
     let bonus = 0;
     let totalEarned = 0;
@@ -311,18 +325,10 @@ export async function GET(req: NextRequest) {
       tier = "Manual";
       isManualOverride = true;
     } else {
-      const perPlatformViews = posts.map((p) => p.viewCount);
-      const earning = calculateEarnings(
-        snapshot.paymentPerVideo,
-        perPlatformViews,
-        snapshot.viewBonuses,
-        snapshot.viewBonusMode,
-        snapshot.basePayMinViews
-      );
-      basePay = earning.base;
-      bonus = earning.bonus;
-      totalEarned = excluded ? 0 : earning.total;
-      tier = earning.tier;
+      basePay = computed.base;
+      bonus = computed.bonus;
+      totalEarned = excluded ? 0 : computed.total;
+      tier = computed.tier;
     }
 
     earnings.push({
@@ -336,9 +342,11 @@ export async function GET(req: NextRequest) {
       basePay,
       bonus,
       totalEarned,
+      computedAmount: computed.total,
       excluded,
       tier,
       isManualOverride,
+      paymentOverride: override,
       scheduledPostId: null,
       targets: posts.map((p) => ({
         platform: p.connectedAccount.platform,
@@ -365,6 +373,15 @@ export async function GET(req: NextRequest) {
       continue;
     }
 
+    // Campaign-default earning, regardless of override / ignore flag.
+    const computed = calculateEarnings(
+      snapshot.paymentPerVideo,
+      [post.viewCount],
+      snapshot.viewBonuses,
+      snapshot.viewBonusMode,
+      snapshot.basePayMinViews
+    );
+
     let basePay = 0;
     let bonus = 0;
     let totalEarned = 0;
@@ -378,17 +395,10 @@ export async function GET(req: NextRequest) {
       tier = "Manual";
       isManualOverride = true;
     } else {
-      const earning = calculateEarnings(
-        snapshot.paymentPerVideo,
-        [post.viewCount],
-        snapshot.viewBonuses,
-        snapshot.viewBonusMode,
-        snapshot.basePayMinViews
-      );
-      basePay = earning.base;
-      bonus = earning.bonus;
-      totalEarned = post.excludeFromEarnings ? 0 : earning.total;
-      tier = earning.tier;
+      basePay = computed.base;
+      bonus = computed.bonus;
+      totalEarned = post.excludeFromEarnings ? 0 : computed.total;
+      tier = computed.tier;
     }
 
     earnings.push({
@@ -402,9 +412,11 @@ export async function GET(req: NextRequest) {
       basePay,
       bonus,
       totalEarned,
+      computedAmount: computed.total,
       excluded: post.excludeFromEarnings,
       tier,
       isManualOverride,
+      paymentOverride: override,
       scheduledPostId: null,
       targets: [
         {
