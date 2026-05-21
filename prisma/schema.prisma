@@ -22,6 +22,12 @@ enum Plan {
   ADMIN
 }
 
+// Account type — distinct from UserRole (which gates admin tooling).
+enum AccountRole {
+  CREATOR
+  BRAND
+}
+
 model User {
   id            String    @id @default(cuid())
   email         String    @unique
@@ -61,7 +67,7 @@ model User {
   adminRole      UserRole  @default(USER)
 
   // Brand fields (only used when role == BRAND)
-  role           String    @default("CREATOR") // CREATOR | BRAND
+  role           AccountRole @default(CREATOR)
   brandName      String?
   brandLogo      String?   // Supabase Storage path
   brandColors    Json?     // { primary: "#hex", secondary: "#hex" }

@@ -194,8 +194,10 @@ export async function POST(req: NextRequest) {
     console.error("[brand/invites] Failed to send invite email:", emailErr);
   }
 
-  // If the invitee already has a creator account, also drop an in-app notification
-  if (existingUser && existingUser.role !== "BRAND") {
+  // If the invitee already has a creator account, also drop an in-app
+  // notification. The `role === "BRAND"` case already returned 400 above, so
+  // any surviving existingUser here is necessarily a creator.
+  if (existingUser) {
     await createNotification({
       userId: existingUser.id,
       type: "BRAND_INVITE",
