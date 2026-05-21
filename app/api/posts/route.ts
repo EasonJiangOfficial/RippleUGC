@@ -14,6 +14,7 @@ import { notifyNewPost, resolveMessagingSourceCampaignId } from "@/lib/messaging
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
 import { createNotification } from "@/lib/notification-service";
+import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import dayjs from "dayjs";
 
 const createSchema = z.object({
@@ -74,7 +75,13 @@ const createSchema = z.object({
       z.object({
         title: z.string().trim().min(1, "Title is required").max(100),
         privacy: z.enum(["public", "unlisted", "private"]),
-        categoryId: z.string().min(1),
+        // Must be one of the curated videoCategory ids — rejecting unknown
+        // ids here keeps a crafted request from scheduling a post that only
+        // fails later inside the worker / YouTube Data API call.
+        categoryId: z
+          .string()
+          .min(1)
+          .refine(isValidYouTubeCategoryId, "Unknown YouTube category"),
         madeForKids: z.boolean(),
       }),
     )

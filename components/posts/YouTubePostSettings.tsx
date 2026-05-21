@@ -13,6 +13,14 @@
  */
 "use client";
 
+import {
+  YOUTUBE_CATEGORIES,
+  DEFAULT_YOUTUBE_CATEGORY_ID,
+} from "@/lib/youtube/categories";
+
+// Re-export so existing importers of this component keep working.
+export { YOUTUBE_CATEGORIES };
+
 const TITLE_MAX_LEN = 100;
 
 export type YouTubePrivacy = "public" | "unlisted" | "private";
@@ -22,24 +30,6 @@ const PRIVACY_LABEL: Record<YouTubePrivacy, string> = {
   unlisted: "Unlisted",
   private: "Private",
 };
-
-/**
- * Curated subset of YouTube videoCategory ids. The full list has 30+
- * entries; these cover what UGC creators realistically pick. Ids are the
- * stable YouTube Data API videoCategory ids.
- */
-export const YOUTUBE_CATEGORIES: ReadonlyArray<{ id: string; label: string }> = [
-  { id: "22", label: "People & Blogs" },
-  { id: "24", label: "Entertainment" },
-  { id: "23", label: "Comedy" },
-  { id: "26", label: "Howto & Style" },
-  { id: "10", label: "Music" },
-  { id: "20", label: "Gaming" },
-  { id: "17", label: "Sports" },
-  { id: "28", label: "Science & Technology" },
-  { id: "27", label: "Education" },
-  { id: "1", label: "Film & Animation" },
-];
 
 export interface YouTubeSettings {
   /** Video title (≤ 100 chars). */
@@ -56,7 +46,7 @@ export interface YouTubeSettings {
 export const DEFAULT_YOUTUBE_SETTINGS: YouTubeSettings = {
   title: "",
   privacy: "public",
-  categoryId: "22", // People & Blogs
+  categoryId: DEFAULT_YOUTUBE_CATEGORY_ID, // People & Blogs
   madeForKids: null, // COPPA — user MUST choose explicitly
 };
 
