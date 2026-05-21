@@ -829,7 +829,10 @@ model Payment {
   id               String    @id @default(cuid())
   brandId          String
   creatorId        String
-  campaignId       String
+  // Nullable so deleting a campaign preserves payout history (audit codex
+  // review): a Payment is a financial record and must outlive its campaign.
+  // Always set at creation time — only nulled when the campaign is deleted.
+  campaignId       String?
   payCycleId       String?   // FK to PayCycle when this payment was created by closePayCycle. Null for ad-hoc / legacy payments.
   amount           Decimal   @db.Decimal(12, 2) // money column — Decimal, never Float (audit P1-8)
   currency         String    @default("USD")
@@ -846,7 +849,7 @@ model Payment {
 
   brand        User                 @relation("BrandPayments", fields: [brandId], references: [id])
   creator      User                 @relation("CreatorPayments", fields: [creatorId], references: [id])
-  campaign     Campaign             @relation(fields: [campaignId], references: [id])
+  campaign     Campaign?            @relation(fields: [campaignId], references: [id], onDelete: SetNull)
   payCycle     PayCycle?            @relation(fields: [payCycleId], references: [id], onDelete: SetNull)
   transaction  PaymentTransaction?
 
@@ -1446,19 +1449,68 @@ model PortfolioAsset {
 
 // Admin-managed brand-logo library — starts empty. Unknown brands trigger a
 // creator-side logo upload (stored as a PortfolioAsset BRAND_LOGO instead).
+// Where a brand-library row came from. ADMIN rows are curated by the team;
+// USER_SUBMITTED rows are auto-ingested when a creator uploads a custom logo
+// for a brand not yet in the library — the admin reviews/approves/dedupes them.
+enum PortfolioBrandSource {
+  ADMIN
+  USER_SUBMITTED
+}
+
+// Review state for a brand-library row. USER_SUBMITTED rows start PENDING and
+// only become pickable in the creator form once APPROVED. ADMIN rows are
+// created APPROVED.
+enum PortfolioBrandStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 model PortfolioBrand {
-  id         String   @id @default(cuid())
-  name       String   @unique
-  slug       String   @unique
-  logoPath   String   // S3 key
+  id         String               @id @default(cuid())
+  name       String               @unique
+  slug       String               @unique
+  logoPath   String               // S3 key
   websiteUrl String?
-  active     Boolean  @default(true)
-  sortOrder  Int      @default(0)
-  createdBy  String?  // admin user id
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  active     Boolean              @default(true)
+  sortOrder  Int                  @default(0)
+  createdBy  String?              // admin user id
+
+  // Provenance + moderation — additive (defaults keep existing rows valid).
+  source     PortfolioBrandSource @default(ADMIN)
+  status     PortfolioBrandStatus @default(APPROVED)
+  // When a USER_SUBMITTED duplicate is merged into a canonical brand, this
+  // points at the kept row. The merged row is marked REJECTED + inactive.
+  mergedIntoId String?
+  // Optional back-reference to the portfolio that first submitted this brand.
+  submittedByPortfolioId String?
+
+  createdAt  DateTime             @default(now())
+  updatedAt  DateTime             @updatedAt
 
   @@index([active])
+  @@index([source, status])
+}
+
+// ─── Portfolio Maker admin config (single row, additive) ─────────────────────
+// Separate from SiteSettings so the Portfolio Builder admin dashboard owns its
+// own config surface. Single row, id = "default".
+model PortfolioSettings {
+  id                    String   @id @default("default")
+  // Pricing — money column, Decimal(12,2).
+  priceUsd              Decimal  @default(50) @db.Decimal(12, 2)
+  // Free-trial preview window length, in days.
+  trialPreviewDays      Int      @default(3)
+  // Master switch — when false, new generation submissions are refused.
+  generationEnabled     Boolean  @default(true)
+  // Allow the metered ANTHROPIC_API_KEY fallback in the generation worker.
+  apiFallbackEnabled    Boolean  @default(false)
+  // Per-run / per-day operational caps.
+  maxGenerationsPerDay  Int      @default(25)
+  // Self-serve regeneration cap applied to NEW portfolios (admin regen is
+  // always unlimited and bypasses this).
+  defaultRegenLimit     Int      @default(5)
+  updatedAt             DateTime @updatedAt
 }
 
 enum PortfolioMagicLinkPurpose {
