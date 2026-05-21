@@ -11,6 +11,7 @@ import { getPublicUrl } from "@/lib/storage";
 import { publishForAccount } from "@/lib/providers";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { trackPublishedPost } from "@/lib/sync/track-published-post";
+import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -213,6 +214,23 @@ export async function POST(
         where: { id: postId },
         data: { status: "PUBLISHED" },
       });
+    }
+
+    // Auto-link cross-platform PlatformPosts that originated from this same
+    // ScheduledPost — mirrors the worker's post-publish linking. Without it,
+    // a video whose IG target published in the worker and whose TikTok
+    // target only succeeded here via retry would stay two standalone posts
+    // (double-counted in earnings) until a later match/refresh path. Now
+    // that trackPublishedPost mints the PlatformPost rows at publish time,
+    // the rows exist and linking can run immediately. Guarded at 2+
+    // published targets — a single-platform post has nothing to unify.
+    const publishedTargets = await prisma.postTarget.count({
+      where: { scheduledPostId: postId, status: "PUBLISHED" },
+    });
+    if (publishedTargets >= 2) {
+      await linkFromScheduledPosts(userId!, postId).catch((e) =>
+        console.error("[retry-target] Failed to auto-link published posts:", e),
+      );
     }
 
     return NextResponse.json({ ok: true, platformPostId });

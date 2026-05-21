@@ -74,6 +74,33 @@ export async function trackPublishedPost(
 
   const paySnapshot = await loadCampaignPaySnapshot(connectedAccountId);
 
+  // A feed sync may have created the row first. If it did, check whether it
+  // recorded a pay snapshot — the YouTube feed sync's create path does NOT
+  // write the *Snapshot fields, so a YouTube row created by sync has a null
+  // snapshot. In that case backfill the publish-time snapshot here so
+  // earnings stay locked to the publish-time rate instead of silently
+  // recomputing at the campaign's current rate.
+  const existing = await prisma.platformPost.findUnique({
+    where: {
+      connectedAccountId_platformPostId: {
+        connectedAccountId,
+        platformPostId,
+      },
+    },
+    select: { paymentPerVideoSnapshot: true, viewBonusesSnapshot: true },
+  });
+  const existingHasSnapshot =
+    existing !== null &&
+    (existing.paymentPerVideoSnapshot !== null ||
+      existing.viewBonusesSnapshot !== null);
+
+  const snapshotFields = {
+    paymentPerVideoSnapshot: paySnapshot.paymentPerVideoSnapshot,
+    basePayMinViewsSnapshot: paySnapshot.basePayMinViewsSnapshot,
+    viewBonusesSnapshot: paySnapshot.viewBonusesSnapshot,
+    viewBonusModeSnapshot: paySnapshot.viewBonusModeSnapshot,
+  };
+
   const row = await prisma.platformPost.upsert({
     where: {
       connectedAccountId_platformPostId: {
@@ -96,17 +123,16 @@ export async function trackPublishedPost(
       postedAt: postedAt ?? new Date(),
       scheduledPostTargetId: postTargetId,
       // Pay-rate snapshot — CREATE only, locked at publish time.
-      paymentPerVideoSnapshot: paySnapshot.paymentPerVideoSnapshot,
-      basePayMinViewsSnapshot: paySnapshot.basePayMinViewsSnapshot,
-      viewBonusesSnapshot: paySnapshot.viewBonusesSnapshot,
-      viewBonusModeSnapshot: paySnapshot.viewBonusModeSnapshot,
+      ...snapshotFields,
     },
     update: {
       // The row already exists (an earlier feed sync beat us, or this is a
-      // retry). Only backfill the originating target link — never touch
-      // metrics, caption, mediaUrl, or the pay snapshot, which are owned by
-      // the feed sync and may already hold richer data.
+      // retry). Backfill the originating target link, and — only when the
+      // existing row has NO snapshot — backfill the publish-time pay
+      // snapshot. Never touch metrics / caption / mediaUrl (owned by the
+      // feed sync) and never overwrite an existing snapshot.
       scheduledPostTargetId: postTargetId,
+      ...(existingHasSnapshot ? {} : snapshotFields),
     },
   });
 

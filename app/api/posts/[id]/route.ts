@@ -273,16 +273,27 @@ export async function GET(_req: NextRequest, { params }: Params) {
     };
   });
 
-  // Compute total views across all targets
+  // Compute total views across all targets — shown in the UI as the
+  // post's combined reach.
   const totalViews = enrichedTargets.reduce(
     (sum, t) => sum + (t.metrics?.viewCount ?? t.viewCount ?? 0),
+    0
+  );
+
+  // Per-platform view counts qualify the post for base pay + bonus tiers
+  // using the HIGHEST single-platform count — never the cross-platform sum.
+  // This matches the finances route and the campaign Revenue panel's
+  // calcPay: two targets at 600 views each must NOT clear a 1000-view
+  // minimum just because 600 + 600 = 1200.
+  const bestPlatformViews = enrichedTargets.reduce(
+    (max, t) => Math.max(max, t.metrics?.viewCount ?? t.viewCount ?? 0),
     0
   );
 
   // Revenue: prefer per-post snapshot (locked at sync time), fall back to
   // campaign current values for legacy posts. Manual override wins outright.
   const revenue = post.campaign
-    ? computePayout(totalViews, platformPosts, post.campaign)
+    ? computePayout(bestPlatformViews, platformPosts, post.campaign)
     : null;
 
   // Use public S3 URL for video preview (no presigning overhead)

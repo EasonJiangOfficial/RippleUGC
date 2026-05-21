@@ -16,12 +16,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
 
 const mockPlatformPostUpsert = vi.fn();
+const mockPlatformPostFindUnique = vi.fn();
 const mockConnectedAccountFindUnique = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
+      findUnique: (...args: unknown[]) =>
+        mockPlatformPostFindUnique(...args),
     },
     connectedAccount: {
       findUnique: (...args: unknown[]) =>
@@ -36,6 +39,9 @@ describe("trackPublishedPost", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockPlatformPostUpsert.mockResolvedValue({ id: "pp-1" });
+    // Default: no pre-existing PlatformPost row (the publish path wins the
+    // race) — the CREATE branch runs.
+    mockPlatformPostFindUnique.mockResolvedValue(null);
     // Account with a campaign → snapshot has real values.
     mockConnectedAccountFindUnique.mockResolvedValue({
       campaign: {
@@ -135,7 +141,13 @@ describe("trackPublishedPost", () => {
     );
   });
 
-  it("UPDATE branch only backfills the target link, never metrics", async () => {
+  it("UPDATE branch backfills only the target link when the existing row already has a snapshot", async () => {
+    // Feed sync (IG/TikTok/PFM) created the row first WITH a snapshot.
+    mockPlatformPostFindUnique.mockResolvedValueOnce({
+      paymentPerVideoSnapshot: new Prisma.Decimal("20.00"),
+      viewBonusesSnapshot: null,
+    });
+
     await trackPublishedPost({
       postTargetId: "tgt-9",
       connectedAccountId: "acc-1",
@@ -146,10 +158,39 @@ describe("trackPublishedPost", () => {
     });
 
     const { update } = mockPlatformPostUpsert.mock.calls[0][0];
+    // Existing row already has a snapshot → only the link is backfilled,
+    // metrics/caption/mediaUrl untouched, snapshot NOT overwritten.
     expect(update).toEqual({ scheduledPostTargetId: "tgt-9" });
     expect(update).not.toHaveProperty("viewCount");
     expect(update).not.toHaveProperty("caption");
     expect(update).not.toHaveProperty("paymentPerVideoSnapshot");
+  });
+
+  it("UPDATE branch backfills the pay snapshot when the existing row has none (YouTube sync race)", async () => {
+    // The YouTube feed sync's create path writes NO snapshot fields, so a
+    // row it created first has a null snapshot. trackPublishedPost must
+    // backfill the publish-time snapshot so earnings stay locked.
+    mockPlatformPostFindUnique.mockResolvedValueOnce({
+      paymentPerVideoSnapshot: null,
+      viewBonusesSnapshot: null,
+    });
+
+    await trackPublishedPost({
+      postTargetId: "tgt-9",
+      connectedAccountId: "acc-1",
+      platform: "YOUTUBE",
+      platformPostId: "yt-1",
+      caption: "x",
+    });
+
+    const { update } = mockPlatformPostUpsert.mock.calls[0][0];
+    expect(update.scheduledPostTargetId).toBe("tgt-9");
+    expect(update.paymentPerVideoSnapshot.toString()).toBe("35");
+    expect(update.basePayMinViewsSnapshot).toBe(1000);
+    expect(update.viewBonusModeSnapshot).toBe("REPLACE");
+    // Still never touches metrics.
+    expect(update).not.toHaveProperty("viewCount");
+    expect(update).not.toHaveProperty("caption");
   });
 
   it("returns the upserted PlatformPost row id", async () => {
