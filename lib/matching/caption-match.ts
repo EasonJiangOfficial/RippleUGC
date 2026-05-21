@@ -70,7 +70,8 @@ function wordSimilarity(a: string, b: string): number {
 
 /**
  * Check if two captions are similar enough to be the same video.
- * Uses exact match, containment, and fuzzy word-overlap (Jaccard ≥ 0.4).
+ * Uses exact match, containment, and fuzzy word-overlap
+ * (Jaccard ≥ CAPTION_SIMILARITY_THRESHOLD).
  */
 function captionsMatch(a: string, b: string): boolean {
   if (!a || !b) return false;

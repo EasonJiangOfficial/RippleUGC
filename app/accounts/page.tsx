@@ -44,7 +44,7 @@ interface ConnectedAccount {
   platform: string;
   username: string;
   platformUserId: string;
-  provider: "META_DIRECT" | "TIKTOK_DIRECT" | "POST_FOR_ME";
+  provider: "META_DIRECT" | "TIKTOK_DIRECT" | "YOUTUBE_DIRECT" | "POST_FOR_ME";
   tokenExpiresAt: string | null;
   createdAt: string;
   tokenExpired: boolean;
