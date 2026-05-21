@@ -20,7 +20,7 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { timingSafeEqual } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
-import { matchQueue } from "@/lib/queue";
+import { matchQueue, matchJobId } from "@/lib/queue";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import type { Platform } from "@prisma/client";
 
@@ -198,12 +198,13 @@ async function handleAccountEvent(
       );
     }
     try {
-      // Stable per-user jobId (scenarios P1-1) so repeated webhooks for the
-      // same user collapse into one pending match job instead of stacking.
+      // Per-user bucketed jobId (scenarios P1-1) so repeated webhooks for the
+      // same user within a minute collapse into one match job — while a later
+      // webhook, after that job has finished, still enqueues a fresh one.
       await matchQueue.add(
         "match-after-webhook",
         { userId },
-        { jobId: `match-user-${userId}` },
+        { jobId: matchJobId(userId) },
       );
     } catch (err) {
       console.error(

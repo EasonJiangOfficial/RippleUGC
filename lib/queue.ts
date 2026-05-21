@@ -54,6 +54,24 @@ export interface MatchJobData {
   force?: boolean; // re-hash even if hash exists
 }
 
+/**
+ * Build a per-user match job id that collapses a burst of triggers into one
+ * job WITHOUT permanently blocking later triggers.
+ *
+ * BullMQ treats `add()` with an existing jobId as a no-op — and a completed
+ * job stays in the `removeOnComplete` retention set (50 jobs) long after it
+ * ran. A purely static `match-user-${userId}` id therefore silently drops
+ * every later trigger for that user until 50 newer match jobs evict the
+ * stale completed row (audit codex review). Appending a coarse 60-second
+ * time bucket keeps burst-dedup (multiple webhooks within the same minute
+ * collapse) while guaranteeing a trigger that arrives after the previous
+ * job finished still enqueues.
+ */
+export function matchJobId(userId: string): string {
+  const bucket = Math.floor(Date.now() / 60_000);
+  return `match-user-${userId}-${bucket}`;
+}
+
 // ─── Warmup queue ────────────────────────────────────────────────────────────
 
 export const warmupQueue = new Queue("warmup-session", {

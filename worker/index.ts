@@ -553,11 +553,11 @@ const worker = new Worker<PublishJobData>(
       );
       if (hasPfmTarget) {
         try {
-          const { matchQueue } = await import("@/lib/queue");
+          const { matchQueue, matchJobId } = await import("@/lib/queue");
           await matchQueue.add(
             "match-after-publish",
             { userId: post.userId },
-            { jobId: `match-user-${post.userId}` },
+            { jobId: matchJobId(post.userId) },
           );
         } catch (e) {
           console.error("[worker] Failed to enqueue post-publish match job:", e);

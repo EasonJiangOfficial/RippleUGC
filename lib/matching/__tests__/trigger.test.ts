@@ -48,6 +48,7 @@ vi.mock("@/lib/queue", () => ({
       return { id: "job-1" };
     },
   },
+  matchJobId: (userId: string) => `match-user-${userId}-bucket`,
 }));
 
 import { triggerMatchIfCampaignCrossPlatform } from "@/lib/matching/trigger";

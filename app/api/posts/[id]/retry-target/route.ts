@@ -64,6 +64,33 @@ export async function POST(
     return NextResponse.json({ error: "Account is disconnected. Reconnect first." }, { status: 400 });
   }
 
+  // Platform-config validation runs BEFORE the atomic claim. If it ran
+  // after, a FAILED target that fails validation would be stranded in
+  // PUBLISHING (the worker treats PUBLISHING targets as in-flight and skips
+  // them). Validating first means an early 400 leaves the target FAILED.
+  if (account.platform === "TIKTOK" && !target.tiktokPrivacyLevel) {
+    return NextResponse.json(
+      {
+        error:
+          "This TikTok target was scheduled before the compliant flow shipped — please cancel and re-schedule the post.",
+      },
+      { status: 400 },
+    );
+  }
+  // YouTube needs privacy + an explicit COPPA made-for-kids choice.
+  if (
+    account.platform === "YOUTUBE" &&
+    (!target.youtubePrivacy || target.youtubeMadeForKids === null)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "This YouTube target was scheduled before the YouTube flow shipped — please cancel and re-schedule the post.",
+      },
+      { status: 400 },
+    );
+  }
+
   // For a FAILED target, claim atomically (FAILED → PUBLISHING) so a
   // double-click can't double-call the platform API. For a stuck PUBLISHING
   // target this is already a manual recovery override — the user explicitly
@@ -97,29 +124,6 @@ export async function POST(
     const finalCaption = post.hashtags
       ? `${post.description}\n\n${post.hashtags}`
       : post.description;
-
-    if (account.platform === "TIKTOK" && !target.tiktokPrivacyLevel) {
-      return NextResponse.json(
-        {
-          error:
-            "This TikTok target was scheduled before the compliant flow shipped — please cancel and re-schedule the post.",
-        },
-        { status: 400 },
-      );
-    }
-    // YouTube needs privacy + an explicit COPPA made-for-kids choice.
-    if (
-      account.platform === "YOUTUBE" &&
-      (!target.youtubePrivacy || target.youtubeMadeForKids === null)
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "This YouTube target was scheduled before the YouTube flow shipped — please cancel and re-schedule the post.",
-        },
-        { status: 400 },
-      );
-    }
 
     const result = await publishForAccount(account, {
       videoUrl,

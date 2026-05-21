@@ -27,7 +27,7 @@ import { after } from "next/server";
 import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
-import { matchQueue } from "@/lib/queue";
+import { matchQueue, matchJobId } from "@/lib/queue";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import type { ConnectedAccount, Platform } from "@prisma/client";
 
@@ -232,7 +232,7 @@ export async function reconcilePfmAccounts(args: {
         await matchQueue.add(
           "match-after-oauth",
           { userId },
-          { jobId: `match-user-${userId}` },
+          { jobId: matchJobId(userId) },
         );
       } catch (err) {
         console.error(

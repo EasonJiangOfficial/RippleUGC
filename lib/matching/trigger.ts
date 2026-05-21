@@ -12,7 +12,7 @@
  * That's fine: matching is idempotent.
  */
 import { prisma } from "@/lib/prisma";
-import { matchQueue } from "@/lib/queue";
+import { matchQueue, matchJobId } from "@/lib/queue";
 import type { Platform } from "@prisma/client";
 
 /** Platforms the cross-platform matcher groups across. */
@@ -51,15 +51,15 @@ export async function triggerMatchIfCampaignCrossPlatform(
       return;
     }
 
-    // Stable per-user jobId (scenarios P1-1). Without this, every attach /
-    // OAuth callback / dashboard load enqueued a NEW match job (jobId carried
-    // Date.now()), so BullMQ never deduplicated them and each redundant job
-    // re-ran the O(n²) hash scan. A stable id collapses a pending/active
-    // match for the same user into one.
+    // Per-user bucketed jobId (scenarios P1-1). Without dedup, every attach /
+    // OAuth callback / dashboard load enqueued a NEW match job and each
+    // redundant job re-ran the O(n²) hash scan. `matchJobId` collapses a
+    // burst within the same minute into one job while still letting a later
+    // trigger through once the prior job has finished.
     await matchQueue.add(
       "match-after-attach",
       { userId },
-      { jobId: `match-user-${userId}` },
+      { jobId: matchJobId(userId) },
     );
   } catch (err) {
     console.error(
