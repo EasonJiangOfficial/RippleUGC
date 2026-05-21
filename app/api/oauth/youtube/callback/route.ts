@@ -200,7 +200,7 @@ export async function GET(req: NextRequest) {
           return matchQueue.add(
             "match-after-oauth",
             { userId: userId! },
-            { jobId: `match-oauth-${userId}-${Date.now()}` },
+            { jobId: `match-user-${userId}` },
           );
         })
         .catch((err) =>

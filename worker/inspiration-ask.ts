@@ -21,18 +21,8 @@ import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { inspirationAskQueue, type InspirationAskJobData } from "@/lib/queue";
 import { buildAskSystemPrompt, buildAskUserPrompt } from "@/lib/inspiration/ask";
+import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
-function getRedisConnection() {
-  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-  const parsed = new URL(url);
-  return {
-    host: parsed.hostname,
-    port: Number(parsed.port) || 6379,
-    password: parsed.password || undefined,
-    tls: parsed.protocol === "rediss:" ? {} : undefined,
-    maxRetriesPerRequest: null as null,
-  };
-}
 
 /** Hard timeout for one Claude CLI run — a grounded RAG answer is quick. */
 const CLI_TIMEOUT_MS = 3 * 60 * 1000;

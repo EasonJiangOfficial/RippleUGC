@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import type { PayCycle } from "@prisma/client";
+import { Prisma, type PayCycle } from "@prisma/client";
 import { addWeeks } from "date-fns";
 
 interface ViewBonus {
@@ -180,7 +180,18 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     postsByCreator.set(post.userId, existing);
   }
 
-  let totalAmount = 0;
+  // Delete stale PayCycleEntry rows (architecture P0-3 / P1-9): if a post was
+  // unpublished or moved out of the period since the last calculation, its
+  // creator may no longer be in `postsByCreator`. Without this, the old entry
+  // survives and closePayCycle still materialises a Payment for it. Keep only
+  // entries for creators in the freshly-recomputed set.
+  const activeCreatorIds = Array.from(postsByCreator.keys());
+  await prisma.payCycleEntry.deleteMany({
+    where: {
+      payCycleId,
+      creatorId: { notIn: activeCreatorIds.length > 0 ? activeCreatorIds : ["__none__"] },
+    },
+  });
 
   for (const [creatorId, creatorPosts] of postsByCreator) {
     let videoCount = 0;
@@ -243,8 +254,6 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     const bonusPay = calcBonusPay;
     const totalPay = calcTotalPay + overrideSum;
 
-    totalAmount += totalPay;
-
     await prisma.payCycleEntry.upsert({
       where: { payCycleId_creatorId: { payCycleId, creatorId } },
       update: {
@@ -266,9 +275,17 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     });
   }
 
+  // Recompute totalAmount from the PERSISTED entry set (architecture P1-9),
+  // not the in-memory `totalAmount` accumulator. After the stale-row deletion
+  // above, the persisted set is the source of truth — the brand-facing
+  // payCycle.totalAmount must equal the sum of what closePayCycle will pay.
+  const persisted = await prisma.payCycleEntry.aggregate({
+    where: { payCycleId },
+    _sum: { totalPay: true },
+  });
   await prisma.payCycle.update({
     where: { id: payCycleId },
-    data: { totalAmount },
+    data: { totalAmount: persisted._sum.totalPay ?? 0 },
   });
 }
 
@@ -328,18 +345,47 @@ export async function closePayCycle(payCycleId: string): Promise<PayCycle> {
       continue;
     }
 
-    await prisma.payment.create({
-      data: {
-        brandId: payCycle.brandId,
-        creatorId: entry.creatorId,
-        campaignId: payCycle.campaignId,
-        payCycleId,
-        amount: entry.totalPay,
-        currency: "USD",
-        method,
-        status: "PENDING",
-      },
-    });
+    try {
+      await prisma.payment.create({
+        data: {
+          brandId: payCycle.brandId,
+          creatorId: entry.creatorId,
+          campaignId: payCycle.campaignId,
+          payCycleId,
+          amount: entry.totalPay,
+          currency: "USD",
+          method,
+          status: "PENDING",
+        },
+      });
+    } catch (err) {
+      // P2002 = a concurrent close (or retry) already inserted the Payment
+      // for this (payCycleId, creatorId). The partial unique index added in
+      // migration 20260521_pay_cycle_money_safety makes this race a no-op
+      // instead of a duplicate-money bug (architecture P0-3). Re-read and
+      // reconcile the amount if it drifted, then move on.
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2002"
+      ) {
+        const dup = await prisma.payment.findFirst({
+          where: { payCycleId, creatorId: entry.creatorId },
+          select: { id: true, amount: true, status: true },
+        });
+        if (
+          dup &&
+          dup.amount !== entry.totalPay &&
+          (dup.status === "PENDING" || dup.status === "APPROVED")
+        ) {
+          await prisma.payment.update({
+            where: { id: dup.id },
+            data: { amount: entry.totalPay },
+          });
+        }
+        continue;
+      }
+      throw err;
+    }
   }
 
   return prisma.payCycle.update({
@@ -400,12 +446,26 @@ export async function autoCreatePayCycles(): Promise<void> {
         continue;
     }
 
-    await createPayCycle({
-      campaignId: campaign.id,
-      brandId: campaign.brandId,
-      frequency: campaign.payCycleFrequency as "WEEKLY" | "BIWEEKLY" | "MONTHLY",
-      periodStart,
-      periodEnd,
-    });
+    try {
+      await createPayCycle({
+        campaignId: campaign.id,
+        brandId: campaign.brandId,
+        frequency: campaign.payCycleFrequency as "WEEKLY" | "BIWEEKLY" | "MONTHLY",
+        periodStart,
+        periodEnd,
+      });
+    } catch (err) {
+      // P2002 on the (campaignId, periodStart) unique index added in
+      // 20260521_pay_cycle_money_safety — another scheduler run (or the
+      // multi-instance cron) already created this cycle (architecture
+      // P1-10). Skip silently; the cycle exists, which is the goal.
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2002"
+      ) {
+        continue;
+      }
+      throw err;
+    }
   }
 }

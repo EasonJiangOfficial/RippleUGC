@@ -76,6 +76,7 @@ import {
 } from "@/lib/portfolio/email";
 import { createMagicLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
 import { deleteStorageObject } from "@/lib/storage";
+import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -158,18 +159,6 @@ checkClaudeAuth();
 
 // ─── Redis connection ────────────────────────────────────────────────────────
 
-function getRedisConnection() {
-  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-  const parsed = new URL(url);
-  return {
-    host: parsed.hostname,
-    port: parseInt(parsed.port) || 6379,
-    password: parsed.password || undefined,
-    username: parsed.username || undefined,
-    tls: parsed.protocol === "rediss:" ? {} : undefined,
-    maxRetriesPerRequest: null as null,
-  };
-}
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 

@@ -56,7 +56,13 @@ vi.mock("@/lib/prisma", () => {
           userId: uv.userId,
           links: uv.linkPlatforms.map((p, i) => ({
             id: `l-${uv.id}-${i}`,
-            platformPost: { platform: p },
+            // Audit P0-2: the manual-link route now reads the group's
+            // campaign from each link's connectedAccount. All test fixtures
+            // share campaign "camp-1" so the same-campaign rule passes.
+            platformPost: {
+              platform: p,
+              connectedAccount: { campaignId: "camp-1" },
+            },
           })),
         };
       },
@@ -65,7 +71,14 @@ vi.mock("@/lib/prisma", () => {
       findUnique: async ({ where }: any) => {
         const p = store.posts.find((x) => x.id === where.id);
         return p
-          ? { id: p.id, platform: p.platform, connectedAccount: { userId: p.userId } }
+          ? {
+              id: p.id,
+              platform: p.platform,
+              connectedAccount: {
+                userId: p.userId,
+                campaignId: "camp-1",
+              },
+            }
           : null;
       },
     },

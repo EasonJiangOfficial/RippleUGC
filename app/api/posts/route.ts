@@ -135,16 +135,20 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Video not found" }, { status: 404 });
   }
 
-  // Verify all account IDs belong to the user
+  // Verify all account IDs belong to the user AND are still connected.
+  // GET /api/accounts filters `disconnectedAt: null`, so without this filter
+  // the planner and the create-check disagree: a post could be scheduled to
+  // an account disconnected in another tab, then silently CANCELLED by the
+  // worker with the user none the wiser (scenarios P0-4).
   const accounts = await prisma.connectedAccount.findMany({
-    where: { id: { in: accountIds }, userId: userId! },
+    where: { id: { in: accountIds }, userId: userId!, disconnectedAt: null },
   });
   if (accounts.length !== accountIds.length) {
     const foundIds = new Set(accounts.map((a) => a.id));
     const missingIds = accountIds.filter((id) => !foundIds.has(id));
-    console.warn(`[posts] Missing account IDs: ${missingIds.join(", ")}`);
+    console.warn(`[posts] Missing/disconnected account IDs: ${missingIds.join(", ")}`);
     return NextResponse.json(
-      { error: `${missingIds.length} account(s) not found — they may have been disconnected. Please re-select your accounts.` },
+      { error: `${missingIds.length} account(s) are no longer connected — they may have been disconnected. Please re-select your accounts.` },
       { status: 404 }
     );
   }

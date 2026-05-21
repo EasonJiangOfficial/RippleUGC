@@ -18,6 +18,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireProUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { inspirationAskQueue } from "@/lib/queue";
 import type { InspirationAskJobData } from "@/lib/queue";
 import {
@@ -34,6 +35,21 @@ const askSchema = z.object({
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireProUser();
   if (error) return error;
+
+  // Per-user rate limit (scenarios P0-6). Each Ask shells out to the Claude
+  // CLI on the worker + runs pgvector retrieval — the free 7-day Pro trial is
+  // NOT an abuse boundary (trials are unlimited to create), so cap regardless
+  // of plan. 10/hour is generous for genuine research use.
+  const rl = await checkRateLimit(`inspiration-ask:${userId}`, {
+    maxRequests: 10,
+    windowSec: 3600,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "You've reached the hourly limit for Ask. Please try again later." },
+      { status: 429 },
+    );
+  }
 
   let body: unknown;
   try {

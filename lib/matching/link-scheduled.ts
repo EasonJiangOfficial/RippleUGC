@@ -13,18 +13,25 @@ interface LinkResult {
 }
 
 /**
- * For all published ScheduledPosts belonging to a user, find PostTargets
- * that have a platformPostId, locate the corresponding PlatformPosts,
- * and group them into a UnifiedVideo.
+ * Group cross-platform PlatformPosts that originated from the same
+ * ScheduledPost into a UnifiedVideo.
+ *
+ * Pass `scheduledPostId` to process just one post — the worker does this
+ * after a publish so it doesn't re-scan the user's entire history on every
+ * publish (scenarios P1-10, an N+1 over all published posts). Omit it to
+ * process every published post for the user (used by the daily cron).
  */
 export async function linkFromScheduledPosts(
-  userId: string
+  userId: string,
+  scheduledPostId?: string,
 ): Promise<LinkResult> {
-  // Find all published scheduled posts with 2+ targets that have platformPostIds
+  // Find published scheduled posts with targets that have platformPostIds.
+  // Scoped to one post when `scheduledPostId` is given.
   const scheduledPosts = await prisma.scheduledPost.findMany({
     where: {
       userId,
-      status: "PUBLISHED",
+      ...(scheduledPostId ? { id: scheduledPostId } : {}),
+      status: { in: ["PUBLISHED", "PARTIALLY_PUBLISHED"] },
       targets: {
         some: {
           platformPostId: { not: null },

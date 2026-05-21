@@ -297,8 +297,10 @@ const updateUserSchema = z.object({
   // the posting-gate bypass in canPostForUser(). Flipping plan does NOT
   // change adminRole. Self-demotion is allowed (we don't block the caller
   // from demoting their own row) — the caller can run the seed script if
-  // they lock themselves out.
-  adminRole: z.enum(["USER", "ADMIN"]).optional(),
+  // they lock themselves out. REVIEWER must be settable here (cross-feature
+  // P1-3): the entire direct-provider routing depends on it, and there was
+  // previously no way to grant or revoke it via the panel.
+  adminRole: z.enum(["USER", "ADMIN", "REVIEWER"]).optional(),
   onboardingCompleted: z.boolean().optional(),
   trialDays: z.number().int().min(0).max(365).optional(),
 }).refine(
@@ -308,6 +310,12 @@ const updateUserSchema = z.object({
     data.onboardingCompleted !== undefined ||
     data.trialDays !== undefined,
   { message: "At least one field to update must be provided" },
+).refine(
+  // `plan` and `trialDays` both write `updateData.plan` — sending both made
+  // `trialDays` silently clobber an explicit `plan` (cross-feature P1-2).
+  // Reject the ambiguous combination so the admin's intent is never guessed.
+  (data) => !(data.plan !== undefined && data.trialDays !== undefined),
+  { message: "Set either `plan` or `trialDays`, not both — they conflict." },
 );
 
 export async function PATCH(req: NextRequest) {

@@ -1,17 +1,6 @@
 import { Queue } from "bullmq";
 import type { AskRetrievalContext } from "@/lib/inspiration/ask";
-
-// Use parsed URL options to avoid ioredis version conflicts with BullMQ's bundled copy
-function getRedisConnection() {
-  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-  const parsed = new URL(url);
-  return {
-    host: parsed.hostname,
-    port: Number(parsed.port) || 6379,
-    password: parsed.password || undefined,
-    tls: parsed.protocol === "rediss:" ? {} : undefined,
-  };
-}
+import { getRedisConnection } from "@/lib/redis-connection";
 
 export const postQueue = new Queue("publish-post", {
   connection: getRedisConnection(),

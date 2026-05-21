@@ -47,15 +47,17 @@ export async function checkRateLimit(
     const now = Date.now();
     const windowStart = now - windowSec * 1000;
 
-    // Atomic pipeline: remove expired entries, count current, add new entry, set TTL
-    const pipeline = client.pipeline();
-    pipeline.zremrangebyscore(redisKey, 0, windowStart);
-    pipeline.zcard(redisKey);
-    pipeline.zadd(redisKey, now, `${now}:${Math.random()}`);
-    pipeline.expire(redisKey, windowSec);
-
-    const results = await pipeline.exec();
-    const count = (results?.[1]?.[1] as number) ?? 0;
+    // Prune expired entries and read the live count FIRST (architecture
+    // P1-5). The old pipeline `zadd`'d the request before reading the
+    // count, so a DENIED request still added an entry — under a sustained
+    // flood the window never drained and a client stayed locked out far
+    // longer than `windowSec` (a self-DoS amplifier on the login path).
+    // Now: count first, only record the request when it is allowed.
+    const prune = client.pipeline();
+    prune.zremrangebyscore(redisKey, 0, windowStart);
+    prune.zcard(redisKey);
+    const pruneResults = await prune.exec();
+    const count = (pruneResults?.[1]?.[1] as number) ?? 0;
 
     if (count >= maxRequests) {
       // Get the oldest entry in the window to calculate retry time
@@ -68,6 +70,12 @@ export async function checkRateLimit(
         retryAfterSec: Math.max(1, retryAfterSec),
       };
     }
+
+    // Allowed — record this request and refresh the key TTL.
+    const record = client.pipeline();
+    record.zadd(redisKey, now, `${now}:${Math.random()}`);
+    record.expire(redisKey, windowSec);
+    await record.exec();
 
     return {
       allowed: true,
@@ -85,14 +93,18 @@ export async function checkRateLimit(
 }
 
 /**
- * Get the client IP from a request.
- * Prefers x-real-ip (set by reverse proxy, cannot be spoofed by clients),
- * falls back to first entry in x-forwarded-for.
+ * Get the client IP from a request, for security-sensitive rate limiting.
+ *
+ * Only trusts `x-real-ip` — Vercel (and any standard reverse proxy) sets it
+ * to the real client IP and overwrites any client-supplied value. We do NOT
+ * fall back to `x-forwarded-for` (scenarios P2-2): a client can forge that
+ * header and rotate it to defeat IP-keyed limits (register, portfolio
+ * submit, contact). When `x-real-ip` is absent the request did not pass
+ * through the trusted proxy — bucket it as "unknown" rather than trust
+ * attacker-controlled input.
  */
 export function getClientIp(req: Request): string {
   const realIp = req.headers.get("x-real-ip");
-  if (realIp) return realIp;
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
+  if (realIp) return realIp.trim();
   return "unknown";
 }

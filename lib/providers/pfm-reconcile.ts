@@ -29,7 +29,7 @@ import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { matchQueue } from "@/lib/queue";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
-import type { Platform } from "@prisma/client";
+import type { ConnectedAccount, Platform } from "@prisma/client";
 
 interface PfmSocialAccount {
   id: string;
@@ -101,6 +101,9 @@ export async function reconcilePfmAccounts(args: {
   const pfmAccounts = res.data?.data ?? [];
   const created: ReconciledRow[] = [];
   const updated: ReconciledRow[] = [];
+  // Accounts whose feed must be synced after the response — collected so the
+  // match job runs only AFTER every sync resolves (cross-feature P1-5).
+  const accountsToSync: ConnectedAccount[] = [];
 
   for (const sa of pfmAccounts) {
     const platform = PLATFORM_SLUG_TO_ENUM[sa.platform];
@@ -183,28 +186,53 @@ export async function reconcilePfmAccounts(args: {
     if (existing) updated.push(row);
     else created.push(row);
 
-    // Fire-and-forget feed sync (force=true backfills the whole feed).
-    after(async () => {
-      try {
-        await postForMeProvider.syncPosts(account, { force: true });
-      } catch (err) {
-        console.error(
-          `[pfm-reconcile] feed sync failed for ${account.id}:`,
-          err instanceof Error ? err.message : String(err),
-        );
-      }
-    });
+    accountsToSync.push(account);
   }
 
-  // One match job for the user after all syncs are scheduled — groups the
-  // same video posted to IG + TikTok into one UnifiedVideo.
-  if (created.length + updated.length > 0) {
+  // Heal disconnects (cross-feature P2-3). The PFM list call above filters
+  // `status: "connected"`, so an account disconnected on PFM's side simply
+  // isn't in the response — without this, the stale local row stays
+  // `disconnectedAt: null` forever and the matcher/worker keep treating it
+  // as live. Mark any active POST_FOR_ME row whose providerAccountId is not
+  // in the returned connected set as disconnected.
+  const connectedProviderIds = pfmAccounts
+    .map((sa) => sa.id)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+  await prisma.connectedAccount.updateMany({
+    where: {
+      userId,
+      provider: "POST_FOR_ME",
+      disconnectedAt: null,
+      providerAccountId: { notIn: connectedProviderIds.length > 0 ? connectedProviderIds : ["__none__"] },
+    },
+    data: { disconnectedAt: new Date() },
+  });
+
+  // Sync every account's feed, THEN enqueue the match job — in a single
+  // `after()` with sequential awaits (cross-feature P1-5). Previously each
+  // sync and the match enqueue were separate `after()` callbacks, which are
+  // unordered: the matcher could run against PlatformPost rows the feed sync
+  // hadn't written yet, so a freshly connected 2nd platform wasn't grouped
+  // on the first pass.
+  if (accountsToSync.length > 0) {
     after(async () => {
+      await Promise.allSettled(
+        accountsToSync.map(async (account) => {
+          try {
+            await postForMeProvider.syncPosts(account, { force: true });
+          } catch (err) {
+            console.error(
+              `[pfm-reconcile] feed sync failed for ${account.id}:`,
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+        }),
+      );
       try {
         await matchQueue.add(
           "match-after-oauth",
           { userId },
-          { jobId: `match-pfm-${userId}-${Date.now()}` },
+          { jobId: `match-user-${userId}` },
         );
       } catch (err) {
         console.error(

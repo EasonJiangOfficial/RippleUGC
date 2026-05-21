@@ -193,12 +193,20 @@ export async function POST(req: NextRequest) {
 
       case "customer.subscription.updated": {
         const subscription = event.data.object as Stripe.Subscription;
-        if (["canceled", "unpaid", "past_due"].includes(subscription.status)) {
+        // `past_due` is a DUNNING state — Stripe is still retrying the card.
+        // Downgrading here (architecture P1-12 / scenarios P1-9) instantly
+        // drops a paying customer to FREE on the FIRST failed retry, before
+        // Stripe's recovery window even runs. Keep Pro through `past_due`;
+        // downgrade only once dunning is exhausted (`unpaid`/`canceled`) or
+        // the subscription is deleted.
+        if (["canceled", "unpaid"].includes(subscription.status)) {
           await deactivatePro(subscription.customer as string);
         } else if (subscription.status === "active" || subscription.status === "trialing") {
           // activatePro stores planExpiresAt from cancel_at when cancel_at_period_end is true
           await activatePro(subscription.customer as string, subscription);
         }
+        // `past_due` (and other transient states) intentionally fall through —
+        // no plan change while dunning is in progress.
         break;
       }
 

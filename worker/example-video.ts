@@ -13,17 +13,8 @@ import { prisma } from "@/lib/prisma";
 import { fetchSingleVideo } from "@/lib/scrape/fetch-single-video";
 import { uploadBuffer, getPublicUrl } from "@/lib/storage";
 import type { ExampleVideoJobData } from "@/lib/queue";
+import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
-function getRedisConnection() {
-  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-  const parsed = new URL(url);
-  return {
-    host: parsed.hostname,
-    port: Number(parsed.port) || 6379,
-    password: parsed.password || undefined,
-    tls: parsed.protocol === "rediss:" ? {} : undefined,
-  };
-}
 
 /**
  * Download a thumbnail and mirror it to S3. Returns the durable public URL,

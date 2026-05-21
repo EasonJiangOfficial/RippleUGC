@@ -44,6 +44,12 @@ vi.mock("@/lib/prisma", () => ({
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
     },
+    // loadCampaignPaySnapshot (audit P0-1) reads the account's campaign at
+    // sync time. No campaign here → null snapshot, falls back to campaign
+    // rate downstream (the pre-audit behavior for accounts with no campaign).
+    connectedAccount: {
+      findUnique: async () => ({ campaign: null }),
+    },
   },
 }));
 

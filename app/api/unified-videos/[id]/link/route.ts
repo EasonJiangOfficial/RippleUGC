@@ -37,13 +37,19 @@ export async function POST(
   const body = parsed.data;
 
   // Verify the unified video belongs to the user and load its current
-  // links (we need their platforms to enforce the one-per-platform cap).
+  // links (we need their platforms to enforce the one-per-platform cap,
+  // and their campaign to enforce the same-campaign rule).
   const uv = await prisma.unifiedVideo.findUnique({
     where: { id },
     include: {
       links: {
         include: {
-          platformPost: { select: { platform: true } },
+          platformPost: {
+            select: {
+              platform: true,
+              connectedAccount: { select: { campaignId: true } },
+            },
+          },
         },
       },
     },
@@ -55,13 +61,45 @@ export async function POST(
   // Verify the PlatformPost belongs to the user
   const platformPost = await prisma.platformPost.findUnique({
     where: { id: body.platformPostId },
-    include: { connectedAccount: { select: { userId: true } } },
+    include: {
+      connectedAccount: { select: { userId: true, campaignId: true } },
+    },
   });
   if (!platformPost || platformPost.connectedAccount.userId !== userId) {
     return NextResponse.json(
       { error: "Platform post not found" },
       { status: 404 }
     );
+  }
+
+  // Same-campaign rule (cross-feature P0-2). Every automatic matcher
+  // enforces that a UnifiedVideo only ever holds posts from the SAME
+  // campaign — finances/route.ts resolves the whole group's campaign from
+  // posts[0] and applies one campaign's pay rate to every member. The
+  // manual link path must mirror this or it corrupts cross-campaign
+  // earnings. A null campaignId never groups (matches link-scheduled.ts).
+  const groupCampaignId =
+    uv.links[0]?.platformPost.connectedAccount.campaignId ?? null;
+  const incomingCampaignId = platformPost.connectedAccount.campaignId;
+  if (uv.links.length > 0) {
+    if (incomingCampaignId === null || groupCampaignId === null) {
+      return NextResponse.json(
+        {
+          error:
+            "Posts without a campaign can't be linked into a group — assign the account to a campaign first.",
+        },
+        { status: 409 },
+      );
+    }
+    if (incomingCampaignId !== groupCampaignId) {
+      return NextResponse.json(
+        {
+          error:
+            "This post belongs to a different campaign than the group — a unified video can only hold posts from one campaign.",
+        },
+        { status: 409 },
+      );
+    }
   }
 
   // Check if already linked somewhere

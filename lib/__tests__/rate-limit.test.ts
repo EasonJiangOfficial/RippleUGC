@@ -110,20 +110,23 @@ describe.skip("checkRateLimit", () => {
 });
 
 describe("getClientIp", () => {
-  it("extracts IP from x-forwarded-for header", async () => {
-    const { getClientIp } = await freshImport();
-    const req = new Request("http://localhost", {
-      headers: { "x-forwarded-for": "1.2.3.4, 5.6.7.8" },
-    });
-    expect(getClientIp(req)).toBe("1.2.3.4");
-  });
-
-  it("falls back to x-real-ip", async () => {
+  // Audit scenarios P2-2: getClientIp must only trust `x-real-ip` (set by
+  // the trusted reverse proxy). `x-forwarded-for` is client-controllable and
+  // must NOT be used for security-sensitive rate-limit keys.
+  it("uses x-real-ip", async () => {
     const { getClientIp } = await freshImport();
     const req = new Request("http://localhost", {
       headers: { "x-real-ip": "10.0.0.1" },
     });
     expect(getClientIp(req)).toBe("10.0.0.1");
+  });
+
+  it("does NOT trust x-forwarded-for — returns 'unknown' when it is the only header", async () => {
+    const { getClientIp } = await freshImport();
+    const req = new Request("http://localhost", {
+      headers: { "x-forwarded-for": "1.2.3.4, 5.6.7.8" },
+    });
+    expect(getClientIp(req)).toBe("unknown");
   });
 
   it("returns 'unknown' when no IP headers present", async () => {
@@ -132,11 +135,14 @@ describe("getClientIp", () => {
     expect(getClientIp(req)).toBe("unknown");
   });
 
-  it("trims whitespace from x-forwarded-for", async () => {
+  it("x-real-ip wins even when a forged x-forwarded-for is also present", async () => {
     const { getClientIp } = await freshImport();
     const req = new Request("http://localhost", {
-      headers: { "x-forwarded-for": "  9.8.7.6  , 1.2.3.4" },
+      headers: {
+        "x-real-ip": "10.0.0.1",
+        "x-forwarded-for": "9.8.7.6",
+      },
     });
-    expect(getClientIp(req)).toBe("9.8.7.6");
+    expect(getClientIp(req)).toBe("10.0.0.1");
   });
 });

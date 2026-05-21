@@ -217,10 +217,18 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
     return;
   }
 
+  // Admin-override PRO/ADMIN (stripeSubscriptionId === "admin-override")
+  // is not backed by a real Stripe subscription — never sync it.
+  if (user.stripeSubscriptionId === "admin-override") return;
+
   if (!user.stripeCustomerId) return;
 
-  // If DB already shows PRO with a subscription, nothing to sync
-  if (user.plan === "PRO" && user.stripeSubscriptionId) return;
+  // If DB already shows PRO with a real subscription, re-verify it against
+  // Stripe rather than early-returning (scenarios P0-2). If a renewal failed
+  // and dunning was exhausted, or a `subscription.deleted` webhook was
+  // missed, the DB stays PRO forever — this lazy check on the next request
+  // catches it. The `active`-list query below already downgrades when no
+  // active subscription is found.
 
   try {
     const subscriptions = await stripe.subscriptions.list({
@@ -246,7 +254,26 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
         },
       });
     } else if (user.plan === "PRO") {
-      // No active subscription but DB says PRO — downgrade
+      // No `active` subscription, but DB says PRO. Before downgrading, check
+      // for a `past_due` / `trialing` subscription — those are dunning/grace
+      // states (scenarios P1-9): Stripe is still trying to collect, so keep
+      // Pro. Only downgrade when the subscription is genuinely gone
+      // (canceled / unpaid / incomplete_expired / no subscription at all).
+      const graceSubs = await stripe.subscriptions.list({
+        customer: user.stripeCustomerId,
+        status: "past_due",
+        limit: 1,
+      });
+      const trialingSubs = await stripe.subscriptions.list({
+        customer: user.stripeCustomerId,
+        status: "trialing",
+        limit: 1,
+      });
+      if (graceSubs.data.length > 0 || trialingSubs.data.length > 0) {
+        return; // still in a billing grace window — keep Pro
+      }
+
+      // Dunning exhausted (or subscription deleted) — downgrade.
       await prisma.user.update({
         where: { id: userId },
         data: {

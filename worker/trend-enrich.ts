@@ -18,17 +18,8 @@ import { prisma } from "@/lib/prisma";
 import { trendEnrichQueue, type TrendEnrichJobData } from "@/lib/queue";
 import { enrichTrendVideo } from "@/lib/inspiration/enrich";
 import { hasOpenAIKey } from "@/lib/inspiration/openai";
+import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
-function getRedisConnection() {
-  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-  const parsed = new URL(url);
-  return {
-    host: parsed.hostname,
-    port: Number(parsed.port) || 6379,
-    password: parsed.password || undefined,
-    tls: parsed.protocol === "rediss:" ? {} : undefined,
-  };
-}
 
 /** How often the repeatable enrichment job ticks (default every 15 min). */
 const ENRICH_INTERVAL_MS =

@@ -35,6 +35,11 @@ vi.mock("@/lib/inspiration/ask", () => ({
   ASK_NO_RESULTS_ANSWER: "no data answer",
 }));
 vi.mock("@/lib/inspiration/search", () => ({ MissingOpenAIKeyError }));
+// Audit P0-6: the route now applies a per-user rate limit. Stub it to always
+// allow so these tests exercise the route logic, not the limiter.
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: async () => ({ allowed: true, remaining: 9, retryAfterSec: 0 }),
+}));
 
 import { POST } from "@/app/api/inspiration/ask/route";
 

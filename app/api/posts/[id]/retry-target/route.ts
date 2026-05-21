@@ -56,11 +56,18 @@ export async function POST(
     return NextResponse.json({ error: "Account is disconnected. Reconnect first." }, { status: 400 });
   }
 
-  // Mark as publishing
-  await prisma.postTarget.update({
-    where: { id: targetId },
+  // Atomic claim: flip FAILED → PUBLISHING in one statement so a double-click
+  // (or the worker concurrently retrying) can't both call the platform API.
+  const claim = await prisma.postTarget.updateMany({
+    where: { id: targetId, status: "FAILED" },
     data: { status: "PUBLISHING" },
   });
+  if (claim.count === 0) {
+    return NextResponse.json(
+      { error: "This target is already being retried." },
+      { status: 409 },
+    );
+  }
 
   // Log
   await prisma.postLog.create({

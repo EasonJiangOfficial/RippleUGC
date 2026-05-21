@@ -29,9 +29,13 @@ export async function triggerMatchIfCampaignCrossPlatform(
   campaignId: string,
 ): Promise<void> {
   try {
+    // Scope by userId too (cross-feature P2-1) so the function is
+    // self-contained: a future caller that doesn't pre-verify campaign
+    // ownership can't drive a match enqueue off another user's campaign.
     const accounts = await prisma.connectedAccount.findMany({
       where: {
         campaignId,
+        userId,
         disconnectedAt: null,
         platform: { in: MATCHABLE_PLATFORMS },
       },
@@ -47,10 +51,15 @@ export async function triggerMatchIfCampaignCrossPlatform(
       return;
     }
 
+    // Stable per-user jobId (scenarios P1-1). Without this, every attach /
+    // OAuth callback / dashboard load enqueued a NEW match job (jobId carried
+    // Date.now()), so BullMQ never deduplicated them and each redundant job
+    // re-ran the O(n²) hash scan. A stable id collapses a pending/active
+    // match for the same user into one.
     await matchQueue.add(
       "match-after-attach",
       { userId },
-      { jobId: `match-attach-${userId}-${Date.now()}` },
+      { jobId: `match-user-${userId}` },
     );
   } catch (err) {
     console.error(

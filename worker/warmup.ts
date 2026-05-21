@@ -34,6 +34,7 @@ import { uploadBuffer, getPublicUrl } from "@/lib/storage";
 import { runWarmup } from "@/lib/engagement/warmup-bot";
 import { getFingerprint, buildFingerprintInitScript } from "@/lib/engagement/fingerprint";
 import type { WarmupJobData } from "@/lib/queue";
+import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
 // ─── Browser driver selection ────────────────────────────────────────────────
 //
@@ -68,16 +69,6 @@ const USE_REAL_CHROME = process.env.WARMUP_USE_REAL_CHROME === "true";
 
 // ─── Redis connection ────────────────────────────────────────────────────────
 
-function getRedisConnection() {
-  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-  const parsed = new URL(url);
-  return {
-    host: parsed.hostname,
-    port: Number(parsed.port) || 6379,
-    password: parsed.password || undefined,
-    tls: parsed.protocol === "rediss:" ? {} : undefined,
-  };
-}
 
 // ─── Shared browser ──────────────────────────────────────────────────────────
 

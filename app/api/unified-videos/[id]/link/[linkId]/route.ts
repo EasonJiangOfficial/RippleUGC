@@ -45,8 +45,10 @@ export async function DELETE(
           ? [linkToRemove.platformPostId, otherPostId]
           : [otherPostId, linkToRemove.platformPostId];
       return prisma.matchExclusion.upsert({
+        // Unique is now scoped to userId (architecture P1-7).
         where: {
-          platformPostIdA_platformPostIdB: {
+          userId_platformPostIdA_platformPostIdB: {
+            userId: userId!,
             platformPostIdA: a,
             platformPostIdB: b,
           },

@@ -13,17 +13,8 @@ import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { trendIngestQueue, type TrendIngestJobData } from "@/lib/queue";
 import { ingestNiche } from "@/lib/inspiration/ingest";
+import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
-function getRedisConnection() {
-  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-  const parsed = new URL(url);
-  return {
-    host: parsed.hostname,
-    port: Number(parsed.port) || 6379,
-    password: parsed.password || undefined,
-    tls: parsed.protocol === "rediss:" ? {} : undefined,
-  };
-}
 
 /** How often the repeatable fan-out job ticks (default hourly). */
 const INGEST_INTERVAL_MS =

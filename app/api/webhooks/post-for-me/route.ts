@@ -17,11 +17,25 @@
  * header on every call — we reject anything that doesn't match.
  */
 import { NextRequest, NextResponse, after } from "next/server";
+import { timingSafeEqual } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { matchQueue } from "@/lib/queue";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import type { Platform } from "@prisma/client";
+
+/**
+ * Constant-time string compare for the webhook shared secret. A plain `!==`
+ * is a timing oracle — an attacker can recover the secret byte-by-byte from
+ * response-time differences. Lengths are compared first (timingSafeEqual
+ * throws on mismatched buffer lengths); the length leak is acceptable.
+ */
+function secretsMatch(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
 
 const PLATFORM_SLUG_TO_ENUM: Record<string, Platform> = {
   instagram: "INSTAGRAM",
@@ -50,8 +64,9 @@ export async function POST(req: NextRequest) {
   }
 
   // PFM includes the shared secret in this header on every webhook call.
+  // Constant-time compare (scenarios P0-5) so the header isn't a timing oracle.
   const provided = req.headers.get("post-for-me-webhook-secret");
-  if (!provided || provided !== secret) {
+  if (!provided || !secretsMatch(provided, secret)) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
   }
 
@@ -84,9 +99,20 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, skipped: "missing fields" });
   }
 
-  // A disconnected event shouldn't (re)create or revive a row.
+  // A disconnected event shouldn't (re)create or revive a row — but it MUST
+  // mark an existing local row disconnected (cross-feature P1-4). Without
+  // this, after a user revokes a social account on PFM's side RippleUGC
+  // still treats it as live: the matcher includes its posts, the worker
+  // tries to publish to it, and campaign UIs show it as connected.
   if (sa.status === "disconnected") {
-    return NextResponse.json({ ok: true, skipped: "disconnected" });
+    const updated = await prisma.connectedAccount.updateMany({
+      where: { providerAccountId: sa.id, provider: "POST_FOR_ME", disconnectedAt: null },
+      data: { disconnectedAt: new Date() },
+    });
+    console.log(
+      `[pfm-webhook] disconnected ${platform} account ${sa.id} for user ${userId} — ${updated.count} row(s) marked`,
+    );
+    return NextResponse.json({ ok: true, disconnected: updated.count });
   }
 
   // external_id could be stale — verify the user still exists.
@@ -146,10 +172,12 @@ export async function POST(req: NextRequest) {
       );
     }
     try {
+      // Stable per-user jobId (scenarios P1-1) so repeated webhooks for the
+      // same user collapse into one pending match job instead of stacking.
       await matchQueue.add(
         "match-after-webhook",
         { userId },
-        { jobId: `match-pfm-webhook-${userId}-${Date.now()}` },
+        { jobId: `match-user-${userId}` },
       );
     } catch (err) {
       console.error(

@@ -7,19 +7,7 @@
  * pipeline.
  */
 import { Queue } from "bullmq";
-
-/** Parsed Redis connection — mirrors `lib/queue.ts` to avoid ioredis conflicts. */
-function getRedisConnection() {
-  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-  const parsed = new URL(url);
-  return {
-    host: parsed.hostname,
-    port: Number(parsed.port) || 6379,
-    password: parsed.password || undefined,
-    username: parsed.username || undefined,
-    tls: parsed.protocol === "rediss:" ? {} : undefined,
-  };
-}
+import { getRedisConnection } from "@/lib/redis-connection";
 
 export const PORTFOLIO_QUEUE_NAME = "generate-portfolio";
 

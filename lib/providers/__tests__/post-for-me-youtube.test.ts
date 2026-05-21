@@ -42,6 +42,10 @@ vi.mock("@/lib/prisma", () => ({
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
     },
+    // loadCampaignPaySnapshot (audit P0-1) — no campaign in these fixtures.
+    connectedAccount: {
+      findUnique: async () => ({ campaign: null }),
+    },
   },
 }));
 

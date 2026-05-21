@@ -20,6 +20,10 @@ import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh"
 import { sendFailureEmail, sendTokenExpiryEmail, sendTrialExpiryEmail } from "@/lib/notifications";
 import type { PublishJobData, EngagementJobData, MatchJobData } from "@/lib/queue";
 import { postQueue, driveWatchQueue } from "@/lib/queue";
+// Shared Redis connection (architecture P2-1). getWorkerConnection() sets
+// `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
+// from this file's old local copy.
+import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { canUploadVideo } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
@@ -67,16 +71,6 @@ async function heartbeat(
   }
 }
 
-function getRedisConnection() {
-  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-  const parsed = new URL(url);
-  return {
-    host: parsed.hostname,
-    port: Number(parsed.port) || 6379,
-    password: parsed.password || undefined,
-    tls: parsed.protocol === "rediss:" ? {} : undefined,
-  };
-}
 
 // ─── Publish worker ──────────────────────────────────────────────────────────
 
@@ -91,7 +85,10 @@ const worker = new Worker<PublishJobData>(
       include: {
         video: true,
         targets: { include: { connectedAccount: true } },
-        user: { select: { email: true } },
+        // adminRole is needed to enforce provider eligibility at publish
+        // time — a demoted reviewer must not keep publishing through a
+        // direct (unapproved) Meta/TikTok/YouTube app (cross-feature P0-3).
+        user: { select: { email: true, adminRole: true } },
       },
     });
 
@@ -232,10 +229,25 @@ const worker = new Worker<PublishJobData>(
       }
     }
 
-    await prisma.scheduledPost.update({
-      where: { id: scheduledPostId },
+    // Atomic claim (architecture P0-1 / scenarios P0-1): flip the post to
+    // PUBLISHING only from a not-yet-finished state, gated on publishJobId.
+    // If `count === 0` another worker/retry already claimed (or finished)
+    // this post — bail rather than racing a second set of provider calls.
+    const claim = await prisma.scheduledPost.updateMany({
+      where: {
+        id: scheduledPostId,
+        publishJobId: post.publishJobId,
+        status: { in: ["SCHEDULED", "PUBLISHING"] },
+      },
       data: { status: "PUBLISHING" },
     });
+    if (claim.count === 0) {
+      await log(
+        "WARN",
+        "Could not claim post for publishing — another worker or a newer job already owns it. Aborting.",
+      );
+      return;
+    }
     publishPostEvent(scheduledPostId, { status: "PUBLISHING" });
 
     // 2. Verify video still exists before publishing
@@ -293,11 +305,19 @@ const worker = new Worker<PublishJobData>(
       : post.description;
 
     let anyFailed = false;
+    // Count targets that are PUBLISHED at the end of this run — including
+    // ones already published by a prior attempt (the `continue` below) — so
+    // the final post status can distinguish a clean publish, a total
+    // failure, and a partial publish (scenarios P1-2).
+    let publishedCount = 0;
 
     // 3. Publish to each target account
     for (let i = 0; i < post.targets.length; i++) {
       const target = post.targets[i];
-      if (target.status === "PUBLISHED") continue; // already done (retry scenario)
+      if (target.status === "PUBLISHED") {
+        publishedCount++;
+        continue; // already done (retry scenario)
+      }
 
       const account = target.connectedAccount;
 
@@ -344,6 +364,48 @@ const worker = new Worker<PublishJobData>(
           ? account
           : { ...account, accessToken: currentToken };
       const label = `${account.platform} @${account.username}`;
+
+      // Atomic per-target claim (architecture P0-1 / scenarios P0-1).
+      // Move SCHEDULED|FAILED → PUBLISHING in one statement. A target that
+      // is already PUBLISHING was claimed by a prior attempt that may have
+      // posted upstream before crashing — re-posting it would create a
+      // duplicate live video, so we skip it and surface that for review
+      // rather than guess. PUBLISHED is filtered earlier in the loop.
+      const targetClaim = await prisma.postTarget.updateMany({
+        where: { id: target.id, status: { in: ["SCHEDULED", "FAILED"] } },
+        data: { status: "PUBLISHING" },
+      });
+      if (targetClaim.count === 0) {
+        await log(
+          "WARN",
+          `[${i + 1}/${post.targets.length}] ${label} is already in-flight (PUBLISHING) — skipping to avoid a duplicate post. Verify on-platform and use retry-target if it did not publish.`,
+        );
+        anyFailed = true;
+        continue;
+      }
+
+      // Provider-eligibility guard (cross-feature P0-3). DIRECT providers
+      // (META_DIRECT / TIKTOK_DIRECT / YOUTUBE_DIRECT) publish through our
+      // OWN platform apps — only approved for reviewer accounts during App
+      // Review. If a user connected accounts as a REVIEWER and was later
+      // demoted to USER, those rows still carry a direct provider. Refuse
+      // to publish through them rather than risk getting the apps flagged.
+      const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
+      if (
+        DIRECT_PROVIDERS.includes(account.provider) &&
+        post.user.adminRole !== "REVIEWER"
+      ) {
+        anyFailed = true;
+        await prisma.postTarget.update({
+          where: { id: target.id },
+          data: { status: "FAILED" },
+        });
+        await log(
+          "ERROR",
+          `[${i + 1}/${post.targets.length}] ${label}: this account is on a direct provider but is no longer reviewer-eligible — please disconnect and reconnect it to re-route through Post for Me.`,
+        );
+        continue;
+      }
 
       await log("INFO", `[${i + 1}/${post.targets.length}] Publishing to ${label}...`);
 
@@ -419,6 +481,7 @@ const worker = new Worker<PublishJobData>(
           },
         });
 
+        publishedCount++;
         await log("INFO", `[${i + 1}/${post.targets.length}] Published to ${label} — post ID: ${platformPostId}`);
       } catch (err: unknown) {
         anyFailed = true;
@@ -439,8 +502,17 @@ const worker = new Worker<PublishJobData>(
       }
     }
 
-    // 4. Update overall post status
-    const finalStatus = anyFailed ? "FAILED" : "PUBLISHED";
+    // 4. Update overall post status (scenarios P1-2).
+    //   - some targets live + some failed → PARTIALLY_PUBLISHED (the user
+    //     retries only the failed target, never re-posts the live one)
+    //   - every target failed → FAILED
+    //   - every target live   → PUBLISHED
+    const finalStatus: "PUBLISHED" | "PARTIALLY_PUBLISHED" | "FAILED" =
+      !anyFailed
+        ? "PUBLISHED"
+        : publishedCount > 0
+          ? "PARTIALLY_PUBLISHED"
+          : "FAILED";
     await prisma.scheduledPost.update({
       where: { id: scheduledPostId },
       data: { status: finalStatus },
@@ -450,15 +522,43 @@ const worker = new Worker<PublishJobData>(
     await log(
       anyFailed ? "ERROR" : "INFO",
       anyFailed
-        ? "Completed with errors — some targets failed"
+        ? `Completed with errors — ${publishedCount}/${post.targets.length} target(s) published, the rest failed`
         : `All ${post.targets.length} target(s) published successfully`
     );
 
-    // Auto-link PlatformPosts from this multi-target publish
-    if (finalStatus === "PUBLISHED" && post.targets.length >= 2) {
-      await linkFromScheduledPosts(post.userId).catch((e) =>
+    // Auto-link PlatformPosts from this multi-target publish. A partial
+    // publish still links the targets that did go live (scenarios P1-2).
+    // Scoped to THIS post (scenarios P1-10) so we don't re-scan the user's
+    // entire published history on every publish.
+    if (
+      (finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED") &&
+      publishedCount >= 2
+    ) {
+      await linkFromScheduledPosts(post.userId, scheduledPostId).catch((e) =>
         console.error("[worker] Failed to auto-link published posts:", e)
       );
+
+      // For PFM accounts the PlatformPost rows are only created when the PFM
+      // feed sync pulls them — which has NOT run at publish time, so the
+      // linkFromScheduledPosts call above silently links nothing for PFM
+      // targets (cross-feature P1-7). Enqueue a match job: the match worker
+      // syncs feeds first, so the posts get unified once the feed surfaces
+      // them instead of waiting for the next daily cron.
+      const hasPfmTarget = post.targets.some(
+        (t) => t.connectedAccount.provider === "POST_FOR_ME",
+      );
+      if (hasPfmTarget) {
+        try {
+          const { matchQueue } = await import("@/lib/queue");
+          await matchQueue.add(
+            "match-after-publish",
+            { userId: post.userId },
+            { jobId: `match-user-${post.userId}` },
+          );
+        } catch (e) {
+          console.error("[worker] Failed to enqueue post-publish match job:", e);
+        }
+      }
     }
 
     // 5. Send failure email if any target failed
@@ -718,6 +818,66 @@ cron.schedule("0 9 * * *", async () => {
 });
 
 // ─── Trial expiry email alerts — runs daily at 09:30 ────────────────────────
+
+// ─── Trial-expiry downgrade cron (scenarios P1-4) ───────────────────────────
+// Every signup gets plan: "PRO" + a 7-day trialEndsAt. Nothing downgrades an
+// EXPIRED trial except syncPlanFromStripe, which only runs lazily on certain
+// requests — so background jobs, queued matches, and drive-watch auto-posting
+// keep operating as Pro for an expired trial, and the trial-expiry email cron
+// (which filters plan: "FREE") never even reaches these users. This daily
+// cron downgrades PRO users whose trial lapsed and who have no real Stripe
+// subscription, mirroring syncPlanFromStripe's effects. Runs at 09:00, BEFORE
+// the 09:30 email cron so the email cron sees correct FREE state.
+cron.schedule("0 9 * * *", async () => {
+  console.log("[cron] Downgrading expired trials...");
+  try {
+    const now = new Date();
+    const expired = await prisma.user.findMany({
+      where: {
+        plan: "PRO",
+        // No real subscription. "admin-override" is a sentinel set by the
+        // admin panel for manually-granted PRO/ADMIN — never downgrade it.
+        OR: [
+          { stripeSubscriptionId: null },
+          { stripeSubscriptionId: "admin-override" },
+        ],
+        trialEndsAt: { lt: now },
+      },
+      select: { id: true },
+    });
+
+    if (expired.length === 0) {
+      console.log("[cron] No expired trials to downgrade");
+    } else {
+      // Exclude admin-override rows from the actual downgrade — the OR above
+      // also catches them via stripeSubscriptionId, but admin-override PRO is
+      // intentional and must survive. Re-filter precisely.
+      const toDowngrade = await prisma.user.findMany({
+        where: {
+          id: { in: expired.map((u) => u.id) },
+          plan: "PRO",
+          stripeSubscriptionId: null,
+          trialEndsAt: { lt: now },
+        },
+        select: { id: true },
+      });
+      const ids = toDowngrade.map((u) => u.id);
+      if (ids.length > 0) {
+        await prisma.user.updateMany({
+          where: { id: { in: ids } },
+          data: { plan: "FREE" },
+        });
+        await prisma.connectedAccount.updateMany({
+          where: { userId: { in: ids } },
+          data: { autoWarmup: false },
+        });
+      }
+      console.log(`[cron] Downgraded ${ids.length} expired trial(s) to FREE`);
+    }
+  } catch (err) {
+    console.error("[cron] Trial downgrade error:", err);
+  }
+});
 
 cron.schedule("30 9 * * *", async () => {
   console.log("[cron] Checking for expiring trials...");

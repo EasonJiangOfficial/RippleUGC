@@ -37,6 +37,7 @@
 import axios, { isAxiosError } from "axios";
 import type { ConnectedAccount, Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import type {
   PostingProvider,
   PublishOptions,
@@ -359,6 +360,15 @@ export const postForMeProvider: PostingProvider = {
     let synced = 0;
     let errors = 0;
 
+    // Load the campaign pay snapshot ONCE per account (cross-feature P0-1).
+    // The direct IG/TikTok syncs snapshot the campaign pay rate onto each
+    // PlatformPost at CREATE time so a later rate change can't retroactively
+    // rewrite historical earnings. PFM syncPosts previously skipped this
+    // entirely — every PFM-synced post had a null snapshot and silently
+    // recomputed at the campaign's CURRENT rate. Write the four *Snapshot
+    // fields on CREATE only (never on update), matching the IG behavior.
+    const paySnapshot = await loadCampaignPaySnapshot(account.id);
+
     for (const item of feed) {
       try {
         const platformPostId = item.platform_post_id;
@@ -399,6 +409,11 @@ export const postForMeProvider: PostingProvider = {
             shareCount: metrics.shareCount,
             savedCount: metrics.savedCount,
             postedAt,
+            // Pay-rate snapshot — CREATE only (cross-feature P0-1).
+            paymentPerVideoSnapshot: paySnapshot.paymentPerVideoSnapshot,
+            basePayMinViewsSnapshot: paySnapshot.basePayMinViewsSnapshot,
+            viewBonusesSnapshot: paySnapshot.viewBonusesSnapshot,
+            viewBonusModeSnapshot: paySnapshot.viewBonusModeSnapshot,
           },
           update: {
             caption: item.caption ?? null,

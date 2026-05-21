@@ -13,6 +13,10 @@ const mockPrisma = vi.hoisted(() => ({
   },
   payCycleEntry: {
     upsert: vi.fn(),
+    // Added by the 2026-05-21 audit pass: stale-entry deletion (P0-3/P1-9)
+    // and totalAmount recomputed from the persisted set (P1-9).
+    deleteMany: vi.fn(),
+    aggregate: vi.fn(),
   },
   scheduledPost: {
     findMany: vi.fn(),
@@ -93,7 +97,26 @@ function makePostWithPlatform(
 describe("calculatePayCycleEntries", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockPrisma.payCycleEntry.upsert.mockResolvedValue({});
+    // Record every upserted entry so the aggregate mock can sum the same
+    // totalPay values the production code persists (audit P1-9: totalAmount
+    // is now recomputed from the PERSISTED entry set, not an in-memory
+    // accumulator). This keeps the totalAmount assertions meaningful.
+    const upsertedTotals = new Map<string, number>();
+    mockPrisma.payCycleEntry.upsert.mockImplementation(
+      async (args: { create?: { creatorId?: string; totalPay?: number } }) => {
+        const c = args.create;
+        if (c?.creatorId !== undefined) {
+          upsertedTotals.set(c.creatorId, c.totalPay ?? 0);
+        }
+        return {};
+      },
+    );
+    mockPrisma.payCycleEntry.deleteMany.mockResolvedValue({ count: 0 });
+    mockPrisma.payCycleEntry.aggregate.mockImplementation(async () => {
+      let sum = 0;
+      for (const v of upsertedTotals.values()) sum += v;
+      return { _sum: { totalPay: sum } };
+    });
     mockPrisma.payCycle.update.mockResolvedValue({});
     // Default: no platform-post snapshot rows (falls back to campaign rate)
     mockPrisma.platformPost.findMany.mockResolvedValue([]);

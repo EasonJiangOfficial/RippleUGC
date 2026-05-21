@@ -119,6 +119,7 @@ model Account {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([provider, providerAccountId])
+  @@index([userId])
 }
 
 model Session {
@@ -128,6 +129,8 @@ model Session {
   expires      DateTime
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model VerificationToken {
@@ -190,6 +193,7 @@ model Campaign {
   brandInvites             BrandInvite[]
 
   @@unique([userId, name])
+  @@index([brandId])
 }
 
 // ─── Connected Social Accounts ───────────────────────────────────────────────
@@ -262,6 +266,7 @@ model ConnectedAccount {
 
   @@unique([userId, platform, platformUserId])
   @@index([userId, disconnectedAt])
+  @@index([campaignId])
 }
 
 // ─── Videos ───────────────────────────────────────────────────────────────────
@@ -292,6 +297,7 @@ enum PostStatus {
   SCHEDULED
   PUBLISHING
   PUBLISHED
+  PARTIALLY_PUBLISHED
   FAILED
   CANCELLED
   REJECTED
@@ -336,8 +342,10 @@ model ScheduledPost {
 
   @@index([userId])
   @@index([campaignId])
+  @@index([videoId])
   @@index([scheduledAt])
   @@index([status])
+  @@index([status, scheduledAt])
 }
 
 model PostTarget {
@@ -377,6 +385,7 @@ model PostTarget {
   connectedAccount ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
 
   @@unique([scheduledPostId, connectedAccountId])
+  @@index([connectedAccountId])
 }
 
 // ─── Post Logs ────────────────────────────────────────────────────────────────
@@ -427,6 +436,9 @@ model EngagementSession {
   connectedAccount ConnectedAccount  @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
   scheduledPost    ScheduledPost?    @relation(fields: [scheduledPostId], references: [id], onDelete: SetNull)
   actions          EngagementAction[]
+
+  @@index([connectedAccountId])
+  @@index([scheduledPostId])
 }
 
 enum EngagementActionType {
@@ -447,6 +459,8 @@ model EngagementAction {
   createdAt DateTime             @default(now())
 
   session EngagementSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
 }
 
 // ─── Site Settings (admin-configurable, single row) ─────────────────────────
@@ -594,6 +608,7 @@ model InspirationSource {
   videos         InspirationVideo[]
 
   @@unique([campaignId, publicCreatorId])
+  @@index([publicCreatorId])
 }
 
 // Legacy model — will be removed after migration to PublicCreatorVideo
@@ -807,11 +822,15 @@ model Payment {
   payCycle     PayCycle?            @relation(fields: [payCycleId], references: [id], onDelete: SetNull)
   transaction  PaymentTransaction?
 
-  // No DB-level unique on (payCycleId, creatorId) — existing legacy rows have
-  // payCycleId=NULL with possible creator duplicates, and Postgres NULL=NULL
-  // semantics would conflict. The app-level idempotency check in
-  // closePayCycle prevents duplicates for new payments.
+  // A PARTIAL unique index on (payCycleId, creatorId) WHERE payCycleId IS NOT
+  // NULL is created via raw SQL migration (20260521_pay_cycle_money_safety) —
+  // Prisma cannot express partial uniques. It blocks duplicate pay-cycle
+  // Payment rows at the DB level; legacy NULL-payCycleId rows are unaffected.
   @@index([payCycleId])
+  @@index([brandId])
+  @@index([creatorId])
+  @@index([campaignId])
+  @@index([status, createdAt])
 }
 
 // ─── Unified Videos (cross-platform video deduplication) ────────────────────
@@ -866,7 +885,11 @@ model MatchExclusion {
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([platformPostIdA, platformPostIdB])
+  // Scoped to userId — exclusions are per-user. (A,B) are stored in canonical
+  // sorted order by lib/matching/match.ts pairKey, so (A,B)+(B,A) dupes can't
+  // arise. Widening the unique with userId only relaxes it — no existing row
+  // can conflict.
+  @@unique([userId, platformPostIdA, platformPostIdB])
   @@index([userId])
 }
 
@@ -979,6 +1002,8 @@ model DriveWatchFolder {
 
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model ApprovalRecord {
@@ -994,6 +1019,8 @@ model ApprovalRecord {
   createdAt       DateTime          @default(now())
 
   scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
+
+  @@index([scheduledPostId])
 }
 
 // ─── User Feedback (help widget submissions) ────────────────────────────────
@@ -1063,6 +1090,7 @@ model BrandTeamMember {
 
   @@unique([brandId, userId])
   @@index([brandId])
+  @@index([userId])
 }
 
 // ─── Pay Cycles (recurring payout periods) ──────────────────────────────────
@@ -1088,6 +1116,7 @@ model PayCycle {
   @@index([campaignId])
   @@index([brandId])
   @@index([status])
+  @@unique([campaignId, periodStart])
 }
 
 model PayCycleEntry {
@@ -1105,6 +1134,7 @@ model PayCycleEntry {
   creator  User     @relation("CreatorPayCycleEntries", fields: [creatorId], references: [id])
 
   @@unique([payCycleId, creatorId])
+  @@index([creatorId])
 }
 
 // ─── Campaign Documents (content briefs, onboarding files) ──────────────────
@@ -1123,6 +1153,7 @@ model CampaignDocument {
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
   @@index([campaignId])
+  @@index([uploadedBy])
 }
 
 // ─── Post Comments (brand pre-publish review feedback) ──────────────────────
@@ -1138,6 +1169,7 @@ model PostComment {
   author        User          @relation("PostComments", fields: [authorId], references: [id], onDelete: Cascade)
 
   @@index([scheduledPostId])
+  @@index([authorId])
 }
 
 // ─── Brand Invites (email invitations to creators) ──────────────────────────
@@ -1158,8 +1190,10 @@ model BrandInvite {
   brand    User     @relation("BrandInvitesCreated", fields: [brandId], references: [id], onDelete: Cascade)
 
   @@index([brandId])
+  @@index([campaignId])
   @@index([email])
   @@index([status])
+  @@index([status, expiresAt])
 }
 
 // ─── Notifications (in-app notification center) ─────────────────────────────
@@ -1337,6 +1371,7 @@ model Portfolio {
   @@index([email])
   @@index([trialEndsAt])
   @@index([purgeAfter])
+  @@index([status, trialEndsAt])
 }
 
 enum PortfolioAssetKind {
@@ -1422,4 +1457,5 @@ model PortfolioJob {
 
   @@index([portfolioId])
   @@index([status])
+  @@index([status, createdAt])
 }

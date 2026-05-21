@@ -29,13 +29,15 @@ function castProviderName(account: ConnectedAccount): ProviderName {
   ) {
     return p;
   }
-  // Unknown provider value in DB — default to direct so admin tooling
-  // never bricks. The publish layer will surface platform mismatch errors
-  // if anyone tries to actually use a misconfigured row.
-  console.warn(
-    `[providers] account ${account.id} has unknown provider "${account.provider}"; defaulting to META_DIRECT`,
+  // Fail CLOSED (architecture/cross-feature P1-1). An unknown/corrupt
+  // provider value used to default to META_DIRECT — but this drives real
+  // posting: for a non-reviewer that means publishing through an unapproved
+  // direct Meta app, and for a TikTok/YouTube account it posts to the wrong
+  // platform's API entirely. Never guess a provider for a row that posts —
+  // throw so the publish layer surfaces "reconnect this account".
+  throw new Error(
+    `Account ${account.id} has an unrecognized provider "${account.provider}" — please disconnect and reconnect this account.`,
   );
-  return "META_DIRECT";
 }
 
 export async function getProviderForAccount(

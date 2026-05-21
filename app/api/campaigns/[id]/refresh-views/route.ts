@@ -147,7 +147,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
       await matchQueue.add(
         "match-after-refresh",
         { userId: userId! },
-        { jobId: `match-refresh-${userId}-${Date.now()}` },
+        { jobId: `match-user-${userId}` },
       );
     } catch (err) {
       console.error("[Campaign Refresh] match enqueue failed:", err);

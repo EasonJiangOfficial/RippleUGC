@@ -14,6 +14,7 @@ import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import type { ScrapeJobData } from "@/lib/queue";
+import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
 // Install yt-dlp binary if not already present (needed for TikTok scraping)
 try {
@@ -38,18 +39,6 @@ try {
 
 // ─── Redis connection ────────────────────────────────────────────────────────
 
-function getRedisConnection() {
-  const url = process.env.REDIS_URL ?? "redis://localhost:6379";
-  const parsed = new URL(url);
-  return {
-    host: parsed.hostname,
-    port: parseInt(parsed.port),
-    password: parsed.password || undefined,
-    username: parsed.username || undefined,
-    tls: parsed.protocol === "rediss:" ? {} : undefined,
-    maxRetriesPerRequest: null as null,
-  };
-}
 
 // ─── Worker ──────────────────────────────────────────────────────────────────
 
