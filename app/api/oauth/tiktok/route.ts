@@ -15,6 +15,7 @@ import {
   getProvider,
   resolveProviderForNewConnection,
 } from "@/lib/providers/registry";
+import { setPfmReturnCookie } from "@/lib/oauth-pfm-return";
 
 export async function GET(req: NextRequest) {
   const { session, userId, error } = await requireSession();
@@ -44,7 +45,14 @@ export async function GET(req: NextRequest) {
     console.log(
       `[oauth/tiktok] routing to provider=${providerName} user=${userId}`,
     );
-    return NextResponse.redirect(url);
+    const res = NextResponse.redirect(url);
+    // PFM Quickstart ignores per-request redirect overrides, so the
+    // callback gets no query params — stash the return destination in a
+    // cookie it can read instead.
+    if (providerName === "POST_FOR_ME") {
+      setPfmReturnCookie(res, { platform: "TIKTOK", campaignId });
+    }
+    return res;
   } catch (err: unknown) {
     console.error(
       `[oauth/tiktok] provider=${providerName} init failed:`,

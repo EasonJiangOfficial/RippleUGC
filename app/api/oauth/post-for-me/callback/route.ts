@@ -17,6 +17,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
+import { readPfmReturnCookie } from "@/lib/oauth-pfm-return";
 import {
   findRecentSocialAccount,
   postForMeProvider,
@@ -32,10 +33,16 @@ export async function GET(req: NextRequest) {
   if (error) return error;
 
   const { searchParams } = new URL(req.url);
-  const platformParam = searchParams.get("platform")?.toUpperCase() as
+  // On a PFM Quickstart project the dashboard's static Project Redirect
+  // URL carries NO query params, so platform + campaign come from the
+  // `pfm_return` cookie set at OAuth-start time. Query params still take
+  // precedence if present (non-Quickstart / future-proofing).
+  const cookie = readPfmReturnCookie(req);
+  const platformParam = (searchParams.get("platform")?.toUpperCase() as
     | Platform
-    | undefined;
-  const campaignId = searchParams.get("campaignId") || null;
+    | undefined) ?? cookie?.platform;
+  const campaignId =
+    searchParams.get("campaignId") || cookie?.campaignId || null;
   const returnUrlBase = searchParams.get("returnUrl") || "/accounts";
   const nextAuthUrl = process.env.NEXTAUTH_URL?.replace(/\/+$/, "") ?? "";
 

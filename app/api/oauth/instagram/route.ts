@@ -21,6 +21,7 @@ import {
   getProvider,
   resolveProviderForNewConnection,
 } from "@/lib/providers/registry";
+import { setPfmReturnCookie } from "@/lib/oauth-pfm-return";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const { session, userId, error } = await requireSession();
@@ -50,7 +51,14 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     console.log(
       `[oauth/instagram] routing to provider=${providerName} user=${userId}`,
     );
-    return NextResponse.redirect(url);
+    const res = NextResponse.redirect(url);
+    // PFM Quickstart ignores per-request redirect overrides, so the
+    // callback gets no query params — stash the return destination in a
+    // cookie it can read instead.
+    if (providerName === "POST_FOR_ME") {
+      setPfmReturnCookie(res, { platform: "INSTAGRAM", campaignId });
+    }
+    return res;
   } catch (err: unknown) {
     console.error(
       `[oauth/instagram] provider=${providerName} init failed:`,

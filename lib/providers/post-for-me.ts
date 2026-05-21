@@ -209,12 +209,14 @@ export const postForMeProvider: PostingProvider = {
       // published through Post for Me). Without it, GET feeds is empty.
       permissions: ["posts", "feeds"],
     };
-    // Only send redirect_url_override when explicitly enabled — PFM's
-    // spec note: "This override will not work when using our system
-    // credentials." With their credentials (Quickstart) it can return
-    // 400 if the URL isn't whitelisted in the PFM dashboard. Set
-    // POST_FOR_ME_USE_REDIRECT_OVERRIDE=true once you've whitelisted
-    // your callback URL.
+    // redirect_url_override is intentionally NOT sent by default: PFM
+    // Quickstart projects reject it outright with HTTP 400 ("Redirect URL
+    // Override is not allowed for Quickstart Projects"). On Quickstart the
+    // user always lands on the dashboard's static Project Redirect URL
+    // (→ /api/oauth/post-for-me/callback), and that callback recovers the
+    // platform + campaign from the `pfm_return` cookie set at OAuth-start
+    // (see lib/oauth-pfm-return.ts). The env flag is left only for a
+    // future non-Quickstart project where the override IS permitted.
     if (process.env.POST_FOR_ME_USE_REDIRECT_OVERRIDE === "true") {
       body.redirect_url_override = callbackUrl.toString();
     }
