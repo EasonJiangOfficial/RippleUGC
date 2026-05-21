@@ -1103,6 +1103,12 @@ model BrandTeamMember {
 
 // ─── Pay Cycles (recurring payout periods) ──────────────────────────────────
 
+enum PayCycleStatus {
+  OPEN
+  CLOSED
+  PAID
+}
+
 model PayCycle {
   id          String    @id @default(cuid())
   campaignId  String
@@ -1110,7 +1116,7 @@ model PayCycle {
   frequency   String    // WEEKLY | BIWEEKLY | MONTHLY
   periodStart DateTime
   periodEnd   DateTime
-  status      String    @default("OPEN") // OPEN | CLOSED | PAID
+  status      PayCycleStatus @default(OPEN)
   totalAmount Decimal   @default(0) @db.Decimal(12, 2) // money column (audit P1-8)
   closedAt    DateTime?
   paidAt      DateTime?
