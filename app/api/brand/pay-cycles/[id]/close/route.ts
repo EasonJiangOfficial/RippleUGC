@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { closePayCycle } from "@/lib/pay-cycle-service";
+import { toNum } from "@/lib/money";
 
 export async function POST(
   _req: NextRequest,
@@ -31,7 +32,17 @@ export async function POST(
 
   try {
     const closed = await closePayCycle(id);
-    return NextResponse.json(closed);
+    // Serialize Decimal money columns to plain numbers (audit P1-8).
+    return NextResponse.json({
+      ...closed,
+      totalAmount: toNum(closed.totalAmount),
+      entries: closed.entries.map((e) => ({
+        ...e,
+        basePay: toNum(e.basePay),
+        bonusPay: toNum(e.bonusPay),
+        totalPay: toNum(e.totalPay),
+      })),
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to close pay cycle";
     return NextResponse.json({ error: message }, { status: 500 });

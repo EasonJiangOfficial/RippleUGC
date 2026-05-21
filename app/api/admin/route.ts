@@ -7,6 +7,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { toNum } from "@/lib/money";
 import dayjs from "dayjs";
 import { requireAdmin } from "@/lib/admin-auth";
 import { cancelStripeSubscription } from "@/lib/plan";
@@ -281,8 +282,8 @@ export async function GET(_req: NextRequest) {
         total: totalPayments,
         sent: sentPayments,
         pending: pendingPayments,
-        totalVolume: totalPaymentVolume._sum.amount ?? 0,
-        sentVolume: sentPaymentVolume._sum.amount ?? 0,
+        totalVolume: toNum(totalPaymentVolume._sum.amount),
+        sentVolume: toNum(sentPaymentVolume._sum.amount),
       },
     },
   });

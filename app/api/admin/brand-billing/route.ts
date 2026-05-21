@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { toNum } from "@/lib/money";
 
 /**
  * GET /api/admin/brand-billing — list all brands with billing info
@@ -45,7 +46,7 @@ export async function GET() {
 
   return NextResponse.json({
     brands: brandsWithSeats,
-    brandSeatPriceUsd: settings?.brandSeatPriceUsd ?? 0,
+    brandSeatPriceUsd: toNum(settings?.brandSeatPriceUsd),
     brandCalendlyUrl: settings?.brandCalendlyUrl ?? null,
   });
 }

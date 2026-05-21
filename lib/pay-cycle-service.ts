@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { Prisma, type PayCycle } from "@prisma/client";
 import { addWeeks } from "date-fns";
+import { toNum } from "@/lib/money";
 
 interface ViewBonus {
   views: number;
@@ -47,7 +48,9 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
   // PostTargets have no linked PlatformPost (and thus no snapshot). Each
   // post / target normally carries its own snapshot from sync time.
   const { campaign } = payCycle;
-  const fallbackPaymentPerVideo = campaign.paymentPerVideo ?? 0;
+  // campaign.paymentPerVideo is a Decimal column — collapse to a plain number
+  // for the per-video rate (a single rate; accumulation below uses Decimal).
+  const fallbackPaymentPerVideo = toNum(campaign.paymentPerVideo);
   const fallbackBasePayMinViews = campaign.basePayMinViews;
   const fallbackViewBonuses = (campaign.viewBonuses as ViewBonus[] | null) ?? [];
   const fallbackViewBonusMode = campaign.viewBonusMode;
@@ -144,7 +147,8 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
         || (bonuses !== null && bonuses.length > 0);
       if (hasSnapshot) {
         return {
-          paymentPerVideo: row.paymentPerVideoSnapshot ?? 0,
+          // Decimal snapshot column → plain number for this single rate.
+          paymentPerVideo: toNum(row.paymentPerVideoSnapshot),
           basePayMinViews: row.basePayMinViewsSnapshot,
           viewBonuses: bonuses ?? [],
           viewBonusMode: row.viewBonusModeSnapshot,
@@ -163,9 +167,10 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
    * Compute the manual-override total for a single post (or null if the
    * post has no override). When a post has any override set on any of its
    * platform-post rows, we use that value as the total pay for the post —
-   * bypassing base + bonus calc.
+   * bypassing base + bonus calc. Returns a Prisma.Decimal — manualEarnings-
+   * Override is a Decimal money column (audit P1-8).
    */
-  function pickPostOverride(post: typeof posts[number]): number | null {
+  function pickPostOverride(post: typeof posts[number]): Prisma.Decimal | null {
     for (const target of post.targets) {
       if (target.platformPostId === null) continue;
       const row = platformPostMap.get(`${target.connectedAccountId}:${target.platformPostId}`);
@@ -202,8 +207,11 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     let videoCount = 0;
     let qualifiedVideoCount = 0;
     let totalViews = 0;
-    let overrideSum = 0;
-    let basePaySum = 0; // accumulated per-post base pay (each post at its own snapshot rate)
+    // Money accumulators are Prisma.Decimal — exact, no float drift (audit
+    // P1-8). overrideSum is the sum of manual per-post overrides; basePaySum
+    // is accumulated per-post base pay (each post at its own snapshot rate).
+    let overrideSum = new Prisma.Decimal(0);
+    let basePaySum = new Prisma.Decimal(0);
     // Track the highest-rate viewBonuses seen for the cycle's bonus tier — bonus
     // is computed once per creator on aggregated views, but the tier table
     // comes from the most recent post's snapshot to reflect the latest deal.
@@ -220,7 +228,7 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
 
       const override = pickPostOverride(post);
       if (override !== null) {
-        overrideSum += override;
+        overrideSum = overrideSum.plus(override);
         continue;
       }
 
@@ -229,7 +237,7 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
       const postRate = resolvePostRate(post);
       if (postViews >= postRate.basePayMinViews) {
         qualifiedVideoCount += 1;
-        basePaySum += postRate.paymentPerVideo;
+        basePaySum = basePaySum.plus(postRate.paymentPerVideo);
       }
       // Use the most recent post's bonus table for the cycle's bonus tier
       // (creators are typically on a single bonus structure at any moment).
@@ -239,25 +247,25 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
 
     // Bonus tier matches on aggregated views. Override posts still contribute
     // views to the aggregate but their pay is the override (no double counting).
-    let calcBonusPay = 0;
+    let calcBonusPay = new Prisma.Decimal(0);
     const sortedBonuses = [...bonusTiers].sort((a, b) => b.views - a.views);
     for (const tier of sortedBonuses) {
       if (totalViews >= tier.views) {
-        calcBonusPay = tier.bonus;
+        calcBonusPay = new Prisma.Decimal(tier.bonus);
         break;
       }
     }
 
-    let calcTotalPay: number;
+    let calcTotalPay: Prisma.Decimal;
     if (bonusMode === "REPLACE") {
-      calcTotalPay = Math.max(basePaySum, calcBonusPay);
+      calcTotalPay = Prisma.Decimal.max(basePaySum, calcBonusPay);
     } else {
-      calcTotalPay = basePaySum + calcBonusPay;
+      calcTotalPay = basePaySum.plus(calcBonusPay);
     }
 
-    const basePay = basePaySum + overrideSum;
+    const basePay = basePaySum.plus(overrideSum);
     const bonusPay = calcBonusPay;
-    const totalPay = calcTotalPay + overrideSum;
+    const totalPay = calcTotalPay.plus(overrideSum);
 
     await prisma.payCycleEntry.upsert({
       where: { payCycleId_creatorId: { payCycleId, creatorId } },
@@ -294,7 +302,15 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
   });
 }
 
-export async function closePayCycle(payCycleId: string): Promise<PayCycle> {
+type ClosedPayCycle = Prisma.PayCycleGetPayload<{
+  include: {
+    entries: { include: { creator: { select: { name: true; image: true } } } };
+  };
+}>;
+
+export async function closePayCycle(
+  payCycleId: string,
+): Promise<ClosedPayCycle> {
   const payCycle = await prisma.payCycle.findUnique({
     where: { id: payCycleId },
   });
@@ -314,7 +330,8 @@ export async function closePayCycle(payCycleId: string): Promise<PayCycle> {
   });
 
   for (const entry of entries) {
-    if (entry.totalPay <= 0) continue;
+    // entry.totalPay is a Prisma.Decimal — use Decimal comparison, not `<=`.
+    if (entry.totalPay.lte(0)) continue;
 
     const info = await prisma.creatorPayoutInfo.findUnique({
       where: {
@@ -341,7 +358,10 @@ export async function closePayCycle(payCycleId: string): Promise<PayCycle> {
       select: { id: true, amount: true },
     });
     if (existing) {
-      if (existing.amount !== entry.totalPay) {
+      // Both amounts are Prisma.Decimal — `.equals()` is an exact value
+      // compare. The old `!==` was a reference compare on Float values and
+      // could spuriously fire / miss (audit P1-8).
+      if (!existing.amount.equals(entry.totalPay)) {
         await prisma.payment.update({
           where: { id: existing.id },
           data: { amount: entry.totalPay },
@@ -379,7 +399,7 @@ export async function closePayCycle(payCycleId: string): Promise<PayCycle> {
         });
         if (
           dup &&
-          dup.amount !== entry.totalPay &&
+          !dup.amount.equals(entry.totalPay) &&
           (dup.status === "PENDING" || dup.status === "APPROVED")
         ) {
           await prisma.payment.update({

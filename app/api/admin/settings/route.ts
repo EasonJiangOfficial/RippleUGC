@@ -7,6 +7,7 @@ import { z } from "zod";
 import { getSiteSettings, invalidateSettingsCache } from "@/lib/site-settings";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
+import { toNum } from "@/lib/money";
 
 const patchSchema = z.object({
   prePostScrollMin: z.number().int().min(1).max(60).optional(),
@@ -34,7 +35,11 @@ export async function GET(_req: NextRequest) {
   if (error) return error;
 
   const settings = await getSiteSettings();
-  return NextResponse.json(settings);
+  // brandSeatPriceUsd is a Decimal money column — serialize (audit P1-8).
+  return NextResponse.json({
+    ...settings,
+    brandSeatPriceUsd: toNum(settings.brandSeatPriceUsd),
+  });
 }
 
 // ─── PATCH ───────────────────────────────────────────────────────────────────
@@ -61,5 +66,9 @@ export async function PATCH(req: NextRequest) {
 
   invalidateSettingsCache();
 
-  return NextResponse.json(updated);
+  // brandSeatPriceUsd is a Decimal money column — serialize (audit P1-8).
+  return NextResponse.json({
+    ...updated,
+    brandSeatPriceUsd: toNum(updated.brandSeatPriceUsd),
+  });
 }

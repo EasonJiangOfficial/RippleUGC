@@ -7,6 +7,7 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
+import { toNum, toNumOrNull } from "@/lib/money";
 
 const viewBonusSchema = z.object({
   views: z.number().min(0),
@@ -78,12 +79,15 @@ async function buildCampaignResponse(campaignId: string, brandId: string) {
 
   if (!campaign) return null;
 
+  // Serialize Decimal money columns (campaign.paymentPerVideo, the payment
+  // aggregate) to plain numbers (audit P1-8).
   return {
     ...campaign,
+    paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     creatorCount,
     publishedPostCount,
     totalViews: viewAgg._sum.viewCount ?? 0,
-    totalPaid: paidAgg._sum.amount ?? 0,
+    totalPaid: toNum(paidAgg._sum.amount),
   };
 }
 

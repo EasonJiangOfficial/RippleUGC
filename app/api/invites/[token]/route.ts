@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl } from "@/lib/storage";
+import { toNumOrNull } from "@/lib/money";
 
 async function resolveBrandLogo(stored: string | null): Promise<string | null> {
   if (!stored) return null;
@@ -78,7 +79,7 @@ export async function GET(
             id: invite.campaign.id,
             name: invite.campaign.name,
             description: invite.campaign.description,
-            paymentPerVideo: invite.campaign.paymentPerVideo,
+            paymentPerVideo: toNumOrNull(invite.campaign.paymentPerVideo),
             viewBonuses: invite.campaign.viewBonuses,
             inviteCode: invite.campaign.inviteCode,
           }

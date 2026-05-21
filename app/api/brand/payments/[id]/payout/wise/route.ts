@@ -16,6 +16,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
+import { toNum } from "@/lib/money";
 import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
 import { sendWisePayout } from "@/lib/payout/wise-payouts";
@@ -134,7 +135,7 @@ export async function POST(
     recipientEmail: wiseEmail,
     recipientWiseLink: details?.wisePaymentLink,
     recipientName,
-    amount: payment.amount,
+    amount: toNum(payment.amount),
     currency: "USD",
   });
 

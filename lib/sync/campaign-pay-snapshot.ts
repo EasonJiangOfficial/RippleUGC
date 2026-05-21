@@ -21,7 +21,9 @@ interface ViewBonus {
 }
 
 export interface CampaignPaySnapshot {
-  paymentPerVideoSnapshot: number | null;
+  // Decimal column — copied straight through from Campaign.paymentPerVideo
+  // (also a Decimal). No float round-trip (audit P1-8).
+  paymentPerVideoSnapshot: Prisma.Decimal | null;
   basePayMinViewsSnapshot: number;
   viewBonusesSnapshot: Prisma.InputJsonValue | typeof Prisma.JsonNull;
   viewBonusModeSnapshot: string;

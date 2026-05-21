@@ -4,8 +4,10 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { toNum } from "@/lib/money";
 
 const PAYMENT_METHODS = ["PAYPAL", "WISE", "GUSTO", "WIRE"] as const;
 
@@ -44,23 +46,41 @@ export async function GET(_req: NextRequest) {
     },
   });
 
-  const summary = payments.reduce(
+  // p.amount is a Decimal money column (audit P1-8). Accumulate the summary
+  // totals with Decimal arithmetic — summing the toNum()'d JS floats would
+  // reintroduce the rounding drift the migration exists to kill — then
+  // serialize each total to a plain number once at the boundary.
+  const totals = payments.reduce(
     (acc, p) => {
       if (p.status === "CONFIRMED" || p.status === "SENT") {
-        return { ...acc, totalPaid: acc.totalPaid + p.amount };
+        return { ...acc, totalPaid: acc.totalPaid.plus(p.amount) };
       }
       if (p.status === "PENDING" || p.status === "APPROVED") {
-        return { ...acc, totalPending: acc.totalPending + p.amount };
+        return { ...acc, totalPending: acc.totalPending.plus(p.amount) };
       }
       if (p.status === "FAILED") {
-        return { ...acc, totalFailed: acc.totalFailed + p.amount };
+        return { ...acc, totalFailed: acc.totalFailed.plus(p.amount) };
       }
       return acc;
     },
-    { totalPaid: 0, totalPending: 0, totalFailed: 0 }
+    {
+      totalPaid: new Prisma.Decimal(0),
+      totalPending: new Prisma.Decimal(0),
+      totalFailed: new Prisma.Decimal(0),
+    },
   );
+  const summary = {
+    totalPaid: toNum(totals.totalPaid),
+    totalPending: toNum(totals.totalPending),
+    totalFailed: toNum(totals.totalFailed),
+  };
 
-  return NextResponse.json({ payments, summary });
+  const serializedPayments = payments.map((p) => ({
+    ...p,
+    amount: toNum(p.amount),
+  }));
+
+  return NextResponse.json({ payments: serializedPayments, summary });
 }
 
 // ─── POST ────────────────────────────────────────────────────────────────────
@@ -140,5 +160,9 @@ export async function POST(req: NextRequest) {
     },
   });
 
-  return NextResponse.json({ payment }, { status: 201 });
+  // Serialize the Decimal `amount` to a plain number (audit P1-8).
+  return NextResponse.json(
+    { payment: { ...payment, amount: toNum(payment.amount) } },
+    { status: 201 },
+  );
 }

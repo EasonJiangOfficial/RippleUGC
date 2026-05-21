@@ -9,6 +9,7 @@ import dayjs from "dayjs";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
+import { toNumOrNull } from "@/lib/money";
 
 
 const viewBonusTierSchema = z.object({
@@ -96,9 +97,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
     };
   });
 
-  // Compute cookie status fields for connected accounts
+  // Compute cookie status fields for connected accounts. paymentPerVideo is a
+  // Decimal money column — serialize to a plain number (audit P1-8).
   const enrichedCampaign = {
     ...campaign,
+    paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     scheduledPosts: postsWithThumbnails,
     connectedAccounts: campaign.connectedAccounts.map((a) => ({
       ...a,
@@ -186,7 +189,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       data: updateData,
       include: { connectedAccounts: true },
     });
-    return NextResponse.json(updated);
+    // Serialize the Decimal paymentPerVideo to a plain number (audit P1-8).
+    return NextResponse.json({
+      ...updated,
+      paymentPerVideo: toNumOrNull(updated.paymentPerVideo),
+    });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Update failed";
     console.error("[Campaign PATCH] Update failed:", msg);

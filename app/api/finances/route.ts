@@ -18,6 +18,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { toNum, toNumOrNull } from "@/lib/money";
 import dayjs from "dayjs";
 
 interface ViewBonus {
@@ -125,7 +126,8 @@ export async function GET(req: NextRequest) {
       accountToCampaign.set(acc.id, {
         id: c.id,
         name: c.name,
-        paymentPerVideo: c.paymentPerVideo,
+        // paymentPerVideo is a Decimal money column — collapse at the boundary.
+        paymentPerVideo: toNumOrNull(c.paymentPerVideo),
         basePayMinViews: c.basePayMinViews,
         viewBonuses: bonuses,
         viewBonusMode: c.viewBonusMode,
@@ -249,7 +251,8 @@ export async function GET(req: NextRequest) {
 
     if (hasSnapshot) {
       return {
-        paymentPerVideo: post.paymentPerVideoSnapshot ?? 0,
+        // paymentPerVideoSnapshot is a Decimal money column (audit P1-8).
+        paymentPerVideo: toNum(post.paymentPerVideoSnapshot),
         basePayMinViews: post.basePayMinViewsSnapshot,
         viewBonuses: snapshotBonuses ?? [],
         viewBonusMode: post.viewBonusModeSnapshot,
@@ -273,7 +276,8 @@ export async function GET(req: NextRequest) {
   function pickGroupOverride(posts: Post[]): number | null {
     for (const p of posts) {
       if (p.manualEarningsOverride !== null && p.manualEarningsOverride !== undefined) {
-        return p.manualEarningsOverride;
+        // manualEarningsOverride is a Decimal money column (audit P1-8).
+        return toNumOrNull(p.manualEarningsOverride);
       }
     }
     return null;

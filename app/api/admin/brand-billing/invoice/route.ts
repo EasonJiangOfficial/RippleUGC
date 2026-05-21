@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/admin-auth";
 import { prisma } from "@/lib/prisma";
+import { toNum } from "@/lib/money";
 import { getStripe } from "@/lib/stripe";
 
 const invoiceSchema = z.object({
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest) {
     select: { brandSeatPriceUsd: true },
   });
 
-  const pricePerSeat = settings?.brandSeatPriceUsd ?? 0;
+  const pricePerSeat = toNum(settings?.brandSeatPriceUsd);
   const amountCents = Math.round(seatCount * pricePerSeat * 100);
 
   if (amountCents <= 0) {

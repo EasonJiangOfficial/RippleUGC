@@ -3,6 +3,33 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createPayCycle } from "@/lib/pay-cycle-service";
+import { toNum } from "@/lib/money";
+
+/**
+ * Serialize a PayCycle (optionally with entries) — Decimal money columns
+ * become plain numbers so the JSON response is client-safe (audit P1-8).
+ */
+function serializePayCycle<
+  T extends {
+    totalAmount: unknown;
+    entries?: { basePay: unknown; bonusPay: unknown; totalPay: unknown }[];
+  },
+>(pc: T) {
+  return {
+    ...pc,
+    totalAmount: toNum(pc.totalAmount as Parameters<typeof toNum>[0]),
+    ...(pc.entries
+      ? {
+          entries: pc.entries.map((e) => ({
+            ...e,
+            basePay: toNum(e.basePay as Parameters<typeof toNum>[0]),
+            bonusPay: toNum(e.bonusPay as Parameters<typeof toNum>[0]),
+            totalPay: toNum(e.totalPay as Parameters<typeof toNum>[0]),
+          })),
+        }
+      : {}),
+  };
+}
 
 const createSchema = z.object({
   campaignId: z.string().min(1),
@@ -45,7 +72,7 @@ export async function GET(req: NextRequest) {
     orderBy: { periodEnd: "desc" },
   });
 
-  return NextResponse.json(payCycles);
+  return NextResponse.json(payCycles.map(serializePayCycle));
 }
 
 export async function POST(req: NextRequest) {
@@ -105,5 +132,5 @@ export async function POST(req: NextRequest) {
     periodEnd,
   });
 
-  return NextResponse.json(payCycle, { status: 201 });
+  return NextResponse.json(serializePayCycle(payCycle), { status: 201 });
 }

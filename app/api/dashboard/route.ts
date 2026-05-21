@@ -8,6 +8,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { toNum } from "@/lib/money";
 import { syncPostsForAccount } from "@/lib/providers";
 import { getSiteSettings } from "@/lib/site-settings";
 import { matchQueue } from "@/lib/queue";
@@ -226,7 +227,8 @@ export async function GET(_req: NextRequest) {
     const bonuses = (campaign.viewBonuses as { views: number; bonus: number }[] | null) ?? [];
     for (const acc of campaign.connectedAccounts) {
       accountToCampaign.set(acc.id, {
-        paymentPerVideo: campaign.paymentPerVideo ?? 0,
+        // paymentPerVideo is a Decimal money column — collapse at the boundary.
+        paymentPerVideo: toNum(campaign.paymentPerVideo),
         basePayMinViews: campaign.basePayMinViews,
         viewBonuses: bonuses,
         viewBonusMode: (campaign.viewBonusMode as string) ?? "REPLACE",

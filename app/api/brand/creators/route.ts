@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { toNum } from "@/lib/money";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 
@@ -142,7 +143,7 @@ export async function GET(_req: NextRequest) {
 
   const paidByCreator = new Map<string, number>();
   for (const entry of paidAggs) {
-    paidByCreator.set(entry.creatorId, entry._sum.amount ?? 0);
+    paidByCreator.set(entry.creatorId, toNum(entry._sum.amount));
   }
 
   const resolvedImages = await Promise.all(

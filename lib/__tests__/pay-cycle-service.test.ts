@@ -31,8 +31,20 @@ vi.mock("@/lib/prisma", () => ({
 }));
 
 import { calculatePayCycleEntries } from "@/lib/pay-cycle-service";
+import { Prisma } from "@prisma/client";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
+
+/**
+ * Money columns are Prisma.Decimal (audit P1-8). calculatePayCycleEntries
+ * writes Decimal values into PayCycleEntry — `money()` collapses a Decimal
+ * (or a plain number, for robustness) to a JS number for assertions.
+ */
+function money(value: unknown): number {
+  if (value instanceof Prisma.Decimal) return value.toNumber();
+  if (typeof value === "number") return value;
+  throw new Error(`Expected a Decimal or number, got ${typeof value}`);
+}
 
 function makeCampaign(overrides: Record<string, unknown> = {}) {
   return {
@@ -100,21 +112,22 @@ describe("calculatePayCycleEntries", () => {
     // Record every upserted entry so the aggregate mock can sum the same
     // totalPay values the production code persists (audit P1-9: totalAmount
     // is now recomputed from the PERSISTED entry set, not an in-memory
-    // accumulator). This keeps the totalAmount assertions meaningful.
-    const upsertedTotals = new Map<string, number>();
+    // accumulator). totalPay values are Prisma.Decimal (audit P1-8) — the
+    // aggregate sums them with Decimal arithmetic, mirroring Postgres SUM().
+    const upsertedTotals = new Map<string, Prisma.Decimal>();
     mockPrisma.payCycleEntry.upsert.mockImplementation(
-      async (args: { create?: { creatorId?: string; totalPay?: number } }) => {
+      async (args: { create?: { creatorId?: string; totalPay?: unknown } }) => {
         const c = args.create;
         if (c?.creatorId !== undefined) {
-          upsertedTotals.set(c.creatorId, c.totalPay ?? 0);
+          upsertedTotals.set(c.creatorId, new Prisma.Decimal(money(c.totalPay ?? 0)));
         }
         return {};
       },
     );
     mockPrisma.payCycleEntry.deleteMany.mockResolvedValue({ count: 0 });
     mockPrisma.payCycleEntry.aggregate.mockImplementation(async () => {
-      let sum = 0;
-      for (const v of upsertedTotals.values()) sum += v;
+      let sum = new Prisma.Decimal(0);
+      for (const v of upsertedTotals.values()) sum = sum.plus(v);
       return { _sum: { totalPay: sum } };
     });
     mockPrisma.payCycle.update.mockResolvedValue({});
@@ -138,9 +151,9 @@ describe("calculatePayCycleEntries", () => {
     await calculatePayCycleEntries("pc-1");
 
     expect(mockPrisma.payCycleEntry.upsert).not.toHaveBeenCalled();
-    expect(mockPrisma.payCycle.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { totalAmount: 0 } })
-    );
+    // totalAmount is written as a Prisma.Decimal (audit P1-8).
+    const updateArg = mockPrisma.payCycle.update.mock.calls[0][0];
+    expect(money(updateArg.data.totalAmount)).toBe(0);
   });
 
   it("calculates base pay only when no view bonuses configured", async () => {
@@ -155,9 +168,9 @@ describe("calculatePayCycleEntries", () => {
 
     expect(mockPrisma.payCycleEntry.upsert).toHaveBeenCalledOnce();
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
-    expect(upsertCall.create.basePay).toBe(100); // 50 * 2 videos
-    expect(upsertCall.create.bonusPay).toBe(0);
-    expect(upsertCall.create.totalPay).toBe(100);
+    expect(money(upsertCall.create.basePay)).toBe(100); // 50 * 2 videos
+    expect(money(upsertCall.create.bonusPay)).toBe(0);
+    expect(money(upsertCall.create.totalPay)).toBe(100);
     expect(upsertCall.create.videoCount).toBe(2);
     expect(upsertCall.create.totalViews).toBe(300);
   });
@@ -181,9 +194,9 @@ describe("calculatePayCycleEntries", () => {
 
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
     // basePay = 25 * 1 = 25, bonusPay = 200 (5000 tier), REPLACE → max(25, 200) = 200
-    expect(upsertCall.create.basePay).toBe(25);
-    expect(upsertCall.create.bonusPay).toBe(200);
-    expect(upsertCall.create.totalPay).toBe(200);
+    expect(money(upsertCall.create.basePay)).toBe(25);
+    expect(money(upsertCall.create.bonusPay)).toBe(200);
+    expect(money(upsertCall.create.totalPay)).toBe(200);
   });
 
   it("REPLACE mode — basePay wins when higher than bonus", async () => {
@@ -202,7 +215,7 @@ describe("calculatePayCycleEntries", () => {
 
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
     // basePay = 100 * 2 = 200, bonusPay = 30 (500 tier), max(200, 30) = 200
-    expect(upsertCall.create.totalPay).toBe(200);
+    expect(money(upsertCall.create.totalPay)).toBe(200);
   });
 
   it("uses view bonus ADD mode — basePay + bonus", async () => {
@@ -223,9 +236,9 @@ describe("calculatePayCycleEntries", () => {
 
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
     // basePay = 25, bonusPay = 200, ADD → 25 + 200 = 225
-    expect(upsertCall.create.basePay).toBe(25);
-    expect(upsertCall.create.bonusPay).toBe(200);
-    expect(upsertCall.create.totalPay).toBe(225);
+    expect(money(upsertCall.create.basePay)).toBe(25);
+    expect(money(upsertCall.create.bonusPay)).toBe(200);
+    expect(money(upsertCall.create.totalPay)).toBe(225);
   });
 
   it("videos below basePayMinViews do not earn base pay", async () => {
@@ -243,7 +256,7 @@ describe("calculatePayCycleEntries", () => {
 
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
     // Only 1 qualified video earns base pay
-    expect(upsertCall.create.basePay).toBe(50); // 50 * 1 qualified
+    expect(money(upsertCall.create.basePay)).toBe(50); // 50 * 1 qualified
     expect(upsertCall.create.videoCount).toBe(2); // total still 2
     expect(upsertCall.create.totalViews).toBe(700); // 100 + 600
   });
@@ -272,15 +285,14 @@ describe("calculatePayCycleEntries", () => {
         (c[0] as { create: { creatorId: string } }).create.creatorId === "creator-2"
     )![0] as { create: { basePay: number; totalViews: number; videoCount: number } };
 
-    expect(c1.create.basePay).toBe(60); // 30 * 2
+    expect(money(c1.create.basePay)).toBe(60); // 30 * 2
     expect(c1.create.totalViews).toBe(800);
-    expect(c2.create.basePay).toBe(30); // 30 * 1
+    expect(money(c2.create.basePay)).toBe(30); // 30 * 1
     expect(c2.create.totalViews).toBe(1000);
 
-    // totalAmount = 60 + 30 = 90
-    expect(mockPrisma.payCycle.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { totalAmount: 90 } })
-    );
+    // totalAmount = 60 + 30 = 90 (written as a Prisma.Decimal, audit P1-8)
+    const updateArg = mockPrisma.payCycle.update.mock.calls[0][0];
+    expect(money(updateArg.data.totalAmount)).toBe(90);
   });
 
   it("selects highest matching bonus tier (sorted desc, first match wins)", async () => {
@@ -303,7 +315,7 @@ describe("calculatePayCycleEntries", () => {
     await calculatePayCycleEntries("pc-1");
 
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
-    expect(upsertCall.create.bonusPay).toBe(50); // 1000 tier, not 100 tier
+    expect(money(upsertCall.create.bonusPay)).toBe(50); // 1000 tier, not 100 tier
   });
 
   it("handles unsorted bonus tiers correctly", async () => {
@@ -325,7 +337,7 @@ describe("calculatePayCycleEntries", () => {
 
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
     // Should still pick 1000 tier (sorted internally)
-    expect(upsertCall.create.bonusPay).toBe(50);
+    expect(money(upsertCall.create.bonusPay)).toBe(50);
   });
 
   it("no bonus when views below all tiers", async () => {
@@ -345,8 +357,8 @@ describe("calculatePayCycleEntries", () => {
     await calculatePayCycleEntries("pc-1");
 
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
-    expect(upsertCall.create.bonusPay).toBe(0);
-    expect(upsertCall.create.totalPay).toBe(10);
+    expect(money(upsertCall.create.bonusPay)).toBe(0);
+    expect(money(upsertCall.create.totalPay)).toBe(10);
   });
 
   it("aggregates views across targets within a post", async () => {
@@ -399,8 +411,8 @@ describe("calculatePayCycleEntries", () => {
 
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
     // Should use snapshot $5, not campaign $10
-    expect(upsertCall.create.basePay).toBe(5);
-    expect(upsertCall.create.totalPay).toBe(5);
+    expect(money(upsertCall.create.basePay)).toBe(5);
+    expect(money(upsertCall.create.totalPay)).toBe(5);
   });
 
   it("snapshot with view bonuses overrides current campaign bonus tiers", async () => {
@@ -433,9 +445,9 @@ describe("calculatePayCycleEntries", () => {
 
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
     // basePay = 20, bonus = 100 (5000 tier), ADD → 20 + 100 = 120
-    expect(upsertCall.create.basePay).toBe(20);
-    expect(upsertCall.create.bonusPay).toBe(100);
-    expect(upsertCall.create.totalPay).toBe(120);
+    expect(money(upsertCall.create.basePay)).toBe(20);
+    expect(money(upsertCall.create.bonusPay)).toBe(100);
+    expect(money(upsertCall.create.totalPay)).toBe(120);
   });
 
   it("manualEarningsOverride on a post bypasses base+bonus calc for that post", async () => {
@@ -469,7 +481,7 @@ describe("calculatePayCycleEntries", () => {
     // Regular post: $10 (campaign rate, no snapshot — falls back)
     // basePay in upsert = calcBasePay + overrideSum = 10 + 99 = 109
     // totalPay = calcTotalPay + overrideSum = 10 + 99 = 109
-    expect(upsertCall.create.totalPay).toBe(109);
+    expect(money(upsertCall.create.totalPay)).toBe(109);
   });
 
   it("manualEarningsOverride of null clears override — post uses rate calc", async () => {
@@ -496,6 +508,6 @@ describe("calculatePayCycleEntries", () => {
 
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
     // No override — uses snapshot rate $15
-    expect(upsertCall.create.totalPay).toBe(15);
+    expect(money(upsertCall.create.totalPay)).toBe(15);
   });
 });

@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { toNum } from "@/lib/money";
 
 const PAYMENT_STATUSES = [
   "PENDING",
@@ -93,5 +94,6 @@ export async function PATCH(
     },
   });
 
-  return NextResponse.json(updated);
+  // Serialize the Decimal `amount` to a plain number (audit P1-8).
+  return NextResponse.json({ ...updated, amount: toNum(updated.amount) });
 }

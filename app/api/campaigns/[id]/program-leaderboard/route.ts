@@ -11,6 +11,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
+import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 
 type View = "creators" | "videos";
@@ -179,10 +181,14 @@ export async function GET(
       });
     }
 
-    // Aggregate paid amounts per creator
-    const paidByCreator = new Map<string, number>();
+    // Aggregate paid amounts per creator. p.amount is a Decimal money column
+    // (audit P1-8) — accumulate with Decimal arithmetic, serialize on read.
+    const paidByCreator = new Map<string, Prisma.Decimal>();
     for (const p of payments) {
-      paidByCreator.set(p.creatorId, (paidByCreator.get(p.creatorId) ?? 0) + p.amount);
+      paidByCreator.set(
+        p.creatorId,
+        (paidByCreator.get(p.creatorId) ?? new Prisma.Decimal(0)).plus(p.amount),
+      );
     }
 
     const resolvedImages = await Promise.all(
@@ -206,7 +212,7 @@ export async function GET(
           image: resolvedImages[idx],
           videoCount: stats.videoCount,
           totalViews: stats.totalViews,
-          totalPaid: paidByCreator.get(m.creatorId) ?? 0,
+          totalPaid: toNum(paidByCreator.get(m.creatorId)),
           joinedAt: m.joinedAt.toISOString(),
           handles: Array.from(handlesMap.values()),
           accountCount: handlesMap.size,

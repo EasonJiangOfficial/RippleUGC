@@ -165,7 +165,10 @@ model Campaign {
   notes            String? @db.Text
 
   // Revenue tracking
-  paymentPerVideo  Float?  // base payment per video posted
+  // Money column — Decimal(12,2), never Float (audit P1-8). Prisma returns a
+  // Prisma.Decimal; do arithmetic with .plus()/.minus()/etc. and serialize
+  // with .toNumber() at API boundaries.
+  paymentPerVideo  Decimal? @db.Decimal(12, 2) // base payment per video posted
   basePayMinViews  Int     @default(0) // minimum views required to earn base pay (0 = no minimum)
   viewBonuses      Json?   // [{views: number, bonus: number}] sorted by views asc
   viewBonusMode    String  @default("REPLACE") // REPLACE = bonus replaces base pay, ADD = bonus adds onto base pay
@@ -486,8 +489,8 @@ model SiteSettings {
   // Admin cost overrides — JSON map of service name → { monthlyCost, usage, plan }
   costOverrides       Json     @default("{}")
 
-  // Brand billing
-  brandSeatPriceUsd   Float    @default(49)    // per-seat monthly price for brands
+  // Brand billing — money column, Decimal(12,2) (audit P1-8)
+  brandSeatPriceUsd   Decimal  @default(49) @db.Decimal(12, 2) // per-seat monthly price for brands
   brandCalendlyUrl    String?                  // Calendly link for brand demo booking
 
   updatedAt           DateTime @updatedAt
@@ -519,14 +522,15 @@ model PlatformPost {
   // Pay rate snapshot — copied from the linked campaign at sync time.
   // Locks each video to the rate active when it was first synced;
   // later edits to Campaign.paymentPerVideo only affect newly-synced posts.
-  paymentPerVideoSnapshot   Float?
+  // Money column — Decimal(12,2) (audit P1-8).
+  paymentPerVideoSnapshot   Decimal? @db.Decimal(12, 2)
   basePayMinViewsSnapshot   Int     @default(0)
-  viewBonusesSnapshot       Json?   // [{views: number, bonus: number}]
+  viewBonusesSnapshot       Json?   // [{views: number, bonus: number}] — inner bonus numbers stay JSON
   viewBonusModeSnapshot     String  @default("REPLACE")
 
   // Manual creator override — when non-null, this is the truth for finances.
-  // Bypasses all base pay / bonus calc.
-  manualEarningsOverride    Float?
+  // Bypasses all base pay / bonus calc. Money column — Decimal(12,2) (audit P1-8).
+  manualEarningsOverride    Decimal? @db.Decimal(12, 2)
 
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
@@ -803,7 +807,7 @@ model Payment {
   creatorId        String
   campaignId       String
   payCycleId       String?   // FK to PayCycle when this payment was created by closePayCycle. Null for ad-hoc / legacy payments.
-  amount           Float
+  amount           Decimal   @db.Decimal(12, 2) // money column — Decimal, never Float (audit P1-8)
   currency         String    @default("USD")
   method           String    // PAYPAL | WISE | GUSTO | WIRE
   provider         String?   // PAYPAL | WISE | MANUAL — chosen at payout-trigger time
@@ -1103,7 +1107,7 @@ model PayCycle {
   periodStart DateTime
   periodEnd   DateTime
   status      String    @default("OPEN") // OPEN | CLOSED | PAID
-  totalAmount Float     @default(0)
+  totalAmount Decimal   @default(0) @db.Decimal(12, 2) // money column (audit P1-8)
   closedAt    DateTime?
   paidAt      DateTime?
   createdAt   DateTime  @default(now())
@@ -1125,9 +1129,10 @@ model PayCycleEntry {
   creatorId  String
   videoCount Int      @default(0)
   totalViews Int      @default(0)
-  basePay    Float    @default(0)
-  bonusPay   Float    @default(0)
-  totalPay   Float    @default(0)
+  // Money columns — Decimal(12,2), never Float (audit P1-8).
+  basePay    Decimal  @default(0) @db.Decimal(12, 2)
+  bonusPay   Decimal  @default(0) @db.Decimal(12, 2)
+  totalPay   Decimal  @default(0) @db.Decimal(12, 2)
   createdAt  DateTime @default(now())
 
   payCycle PayCycle @relation(fields: [payCycleId], references: [id], onDelete: Cascade)

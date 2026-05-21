@@ -5,11 +5,13 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { postQueue, engagementQueue } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
+import { toNumOrNull } from "@/lib/money";
 
 const patchSchema = z.object({
   description: z.string().min(1).max(2200).optional(),
@@ -51,14 +53,15 @@ interface ViewBonus {
 }
 
 interface PostPaySnapshot {
-  readonly paymentPerVideoSnapshot: number | null;
+  // Decimal money columns (audit P1-8) — converted to plain numbers below.
+  readonly paymentPerVideoSnapshot: Prisma.Decimal | null;
   readonly viewBonusesSnapshot: unknown;
   readonly viewBonusModeSnapshot: string;
-  readonly manualEarningsOverride: number | null;
+  readonly manualEarningsOverride: Prisma.Decimal | null;
 }
 
 interface CampaignPayFallback {
-  readonly paymentPerVideo: number | null;
+  readonly paymentPerVideo: Prisma.Decimal | null;
   readonly viewBonuses: unknown;
   readonly viewBonusMode: string;
 }
@@ -76,12 +79,13 @@ function resolveRate(
   viewBonuses: ViewBonus[] | null;
   viewBonusMode: string;
 } {
-  // Prefer the first post that has a real snapshot.
+  // Prefer the first post that has a real snapshot. Decimal money columns
+  // are converted to plain numbers here at the boundary (audit P1-8).
   for (const s of snapshots) {
     const bonuses = (s.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
     if (s.paymentPerVideoSnapshot !== null || bonuses !== null) {
       return {
-        paymentPerVideo: s.paymentPerVideoSnapshot,
+        paymentPerVideo: toNumOrNull(s.paymentPerVideoSnapshot),
         viewBonuses: bonuses,
         viewBonusMode: s.viewBonusModeSnapshot,
       };
@@ -92,7 +96,7 @@ function resolveRate(
     return { paymentPerVideo: null, viewBonuses: null, viewBonusMode: "REPLACE" };
   }
   return {
-    paymentPerVideo: campaign.paymentPerVideo,
+    paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? null,
     viewBonusMode: campaign.viewBonusMode,
   };
@@ -101,7 +105,7 @@ function resolveRate(
 function pickOverride(snapshots: readonly PostPaySnapshot[]): number | null {
   for (const s of snapshots) {
     if (s.manualEarningsOverride !== null && s.manualEarningsOverride !== undefined) {
-      return s.manualEarningsOverride;
+      return toNumOrNull(s.manualEarningsOverride);
     }
   }
   return null;
@@ -278,6 +282,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   return NextResponse.json({
     ...post,
+    // post.campaign.paymentPerVideo is a Decimal money column — serialize
+    // it so the client receives a plain number, not a quoted string (P1-8).
+    campaign: post.campaign
+      ? {
+          ...post.campaign,
+          paymentPerVideo: toNumOrNull(post.campaign.paymentPerVideo),
+        }
+      : post.campaign,
     video: safeVideo,
     targets: enrichedTargets,
     totalViews,
@@ -377,7 +389,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       scheduledAt: firstPost.postedAt.toISOString(),
       createdAt: firstPost.postedAt.toISOString(),
       video: null,
-      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: campaign.paymentPerVideo, viewBonuses: campaign.viewBonuses } : null,
+      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo), viewBonuses: campaign.viewBonuses } : null,
       targets,
       logs: [],
       totalViews,
@@ -465,7 +477,7 @@ async function handlePlatformPostFallback(id: string, userId: string) {
       scheduledAt: platformPost.postedAt.toISOString(),
       createdAt: platformPost.postedAt.toISOString(),
       video: null,
-      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: campaign.paymentPerVideo, viewBonuses: campaign.viewBonuses } : null,
+      campaign: campaign ? { id: campaign.id, name: campaign.name, color: campaign.color, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo), viewBonuses: campaign.viewBonuses } : null,
       targets,
       logs: [],
       totalViews: platformPost.viewCount,

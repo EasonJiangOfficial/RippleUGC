@@ -7,6 +7,7 @@ import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { autoAddBrandCreatorsAsInspirationSources } from "@/lib/brand-inspiration";
+import { toNumOrNull } from "@/lib/money";
 
 const schema = z.object({
   inviteCode: z.string().min(1),
@@ -70,7 +71,8 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       message: `Campaign "${campaign.name}" linked to ${campaign.brand?.brandName ?? "brand"}`,
-      campaign: updated,
+      // Serialize the Decimal paymentPerVideo to a plain number (audit P1-8).
+      campaign: { ...updated, paymentPerVideo: toNumOrNull(updated.paymentPerVideo) },
     });
   }
 
@@ -97,6 +99,7 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     message: `Joined "${campaign.name}" by ${campaign.brand?.brandName ?? "brand"}`,
-    campaign: newCampaign,
+    // Serialize the Decimal paymentPerVideo to a plain number (audit P1-8).
+    campaign: { ...newCampaign, paymentPerVideo: toNumOrNull(newCampaign.paymentPerVideo) },
   }, { status: 201 });
 }

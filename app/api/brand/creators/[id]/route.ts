@@ -5,6 +5,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
+import { toNum } from "@/lib/money";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import {
@@ -170,7 +172,7 @@ export async function GET(
     },
     _sum: { amount: true },
   });
-  const totalPaid = allPaymentsAgg._sum.amount ?? 0;
+  const totalPaid = toNum(allPaymentsAgg._sum.amount);
 
   const platformSet = new Set(connectedAccounts.map((a) => a.platform));
 
@@ -199,12 +201,16 @@ export async function GET(
     else if (pp.platform === "TIKTOK") viewsPerPlatform.tiktok += pp.viewCount;
   }
 
-  // Earnings per month (last 12 months)
-  const earningsByMonth = new Map<string, number>();
+  // Earnings per month (last 12 months). p.amount is a Decimal money column
+  // (audit P1-8) — accumulate with Decimal arithmetic, serialize per month.
+  const earningsByMonth = new Map<string, Prisma.Decimal>();
   for (const p of payments) {
     const when = p.confirmedAt ?? p.sentAt ?? p.createdAt;
     const key = toMonthKey(when);
-    earningsByMonth.set(key, (earningsByMonth.get(key) ?? 0) + p.amount);
+    earningsByMonth.set(
+      key,
+      (earningsByMonth.get(key) ?? new Prisma.Decimal(0)).plus(p.amount),
+    );
   }
   const earningsPerMonth: EarningsEntry[] = [];
   const monthCursor = new Date(twelveMonthsAgo);
@@ -212,7 +218,10 @@ export async function GET(
   monthCursor.setUTCHours(0, 0, 0, 0);
   while (monthCursor <= now) {
     const key = toMonthKey(monthCursor);
-    earningsPerMonth.push({ month: key, earnings: earningsByMonth.get(key) ?? 0 });
+    earningsPerMonth.push({
+      month: key,
+      earnings: toNum(earningsByMonth.get(key)),
+    });
     monthCursor.setUTCMonth(monthCursor.getUTCMonth() + 1);
   }
 

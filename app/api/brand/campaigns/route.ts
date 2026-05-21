@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { toNumOrNull } from "@/lib/money";
 import { createId } from "@paralleldrive/cuid2";
 
 const createSchema = z.object({
@@ -75,6 +76,8 @@ export async function GET(_req: NextRequest) {
 
     return {
       ...campaignFields,
+      // paymentPerVideo is a Decimal money column — serialize (audit P1-8).
+      paymentPerVideo: toNumOrNull(campaignFields.paymentPerVideo),
       creatorCount: distinctCreatorIds.size,
       publishedPostCount: campaign.scheduledPosts.length,
       totalViews,
@@ -145,7 +148,8 @@ export async function POST(req: NextRequest) {
   });
 
   return NextResponse.json(
-    { ...campaign, inviteCode },
+    // paymentPerVideo is a Decimal money column — serialize (audit P1-8).
+    { ...campaign, paymentPerVideo: toNumOrNull(campaign.paymentPerVideo), inviteCode },
     { status: 201 }
   );
 }

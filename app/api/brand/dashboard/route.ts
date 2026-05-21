@@ -5,8 +5,10 @@
  * - Recent creator activity feed
  */
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { toNum } from "@/lib/money";
 
 interface ViewBonusRule {
   views: number;
@@ -289,20 +291,21 @@ export async function GET(_req: NextRequest) {
     });
   }
 
-  // Build payment breakdown per creator
+  // Build payment breakdown per creator. payment.amount is a Decimal money
+  // column (audit P1-8) — accumulate with Decimal arithmetic, serialize once.
   const creatorPaymentMap = new Map<
     string,
-    { paid: number; pending: number }
+    { paid: Prisma.Decimal; pending: Prisma.Decimal }
   >();
   for (const payment of allPayments) {
     const existing = creatorPaymentMap.get(payment.creatorId) ?? {
-      paid: 0,
-      pending: 0,
+      paid: new Prisma.Decimal(0),
+      pending: new Prisma.Decimal(0),
     };
     if (payment.status === "SENT" || payment.status === "CONFIRMED") {
       creatorPaymentMap.set(payment.creatorId, {
         ...existing,
-        paid: existing.paid + payment.amount,
+        paid: existing.paid.plus(payment.amount),
       });
     } else if (
       payment.status === "PENDING" ||
@@ -310,7 +313,7 @@ export async function GET(_req: NextRequest) {
     ) {
       creatorPaymentMap.set(payment.creatorId, {
         ...existing,
-        pending: existing.pending + payment.amount,
+        pending: existing.pending.plus(payment.amount),
       });
     }
   }
@@ -319,8 +322,8 @@ export async function GET(_req: NextRequest) {
     creatorMap.entries()
   ).map(([creatorId, stats]) => {
     const payments = creatorPaymentMap.get(creatorId) ?? {
-      paid: 0,
-      pending: 0,
+      paid: new Prisma.Decimal(0),
+      pending: new Prisma.Decimal(0),
     };
     return {
       creatorId,
@@ -331,9 +334,9 @@ export async function GET(_req: NextRequest) {
         stats.videosPosted > 0
           ? Math.round(stats.totalViews / stats.videosPosted)
           : 0,
-      totalEarnings: payments.paid + payments.pending,
-      pendingPayment: payments.pending,
-      paidAmount: payments.paid,
+      totalEarnings: toNum(payments.paid.plus(payments.pending)),
+      pendingPayment: toNum(payments.pending),
+      paidAmount: toNum(payments.paid),
     };
   });
 
@@ -374,15 +377,25 @@ export async function GET(_req: NextRequest) {
     if (point) point.views += t.viewCount ?? 0;
   }
 
-  // Bucket payments
+  // Bucket payments. p.amount is a Decimal money column (audit P1-8) —
+  // accumulate each day's total with Decimal arithmetic in a side map, then
+  // serialize to a plain number once when finalising the series.
+  const paymentAmountByDay = new Map<string, Prisma.Decimal>();
   for (const p of paymentsForSeries) {
     if (!p.sentAt) continue;
     const key = toDateKey(p.sentAt);
     const point = seriesMap.get(key);
     if (point) {
       point.paymentCount += 1;
-      point.paymentAmount += p.amount;
+      paymentAmountByDay.set(
+        key,
+        (paymentAmountByDay.get(key) ?? new Prisma.Decimal(0)).plus(p.amount),
+      );
     }
+  }
+  for (const [key, total] of paymentAmountByDay) {
+    const point = seriesMap.get(key);
+    if (point) point.paymentAmount = toNum(total);
   }
 
   // Bucket engagements (post comments as a proxy)
@@ -399,8 +412,8 @@ export async function GET(_req: NextRequest) {
     totalCreators: brandMembers.length,
     totalVideosPosted: publishedPostCount,
     totalViews: viewAggregation._sum.viewCount ?? 0,
-    totalSpent: spentPayments._sum.amount ?? 0,
-    pendingPayments: pendingPaymentAgg._sum.amount ?? 0,
+    totalSpent: toNum(spentPayments._sum.amount),
+    pendingPayments: toNum(pendingPaymentAgg._sum.amount),
     campaignCount: brandCampaigns.length,
     creatorPerformance,
     recentActivity,

@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import crypto from "crypto";
 import { prisma } from "@/lib/prisma";
+import { toNumOrNull } from "@/lib/money";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { sendBrandInviteEmail } from "@/lib/brand-invite-email";
 import { createNotification } from "@/lib/notification-service";
@@ -187,7 +188,7 @@ export async function POST(req: NextRequest) {
       inviteCode: campaign.inviteCode ?? "",
       acceptUrl,
       expiresAt,
-      paymentPerVideo: campaign.paymentPerVideo ?? null,
+      paymentPerVideo: toNumOrNull(campaign.paymentPerVideo),
     });
   } catch (emailErr) {
     console.error("[brand/invites] Failed to send invite email:", emailErr);

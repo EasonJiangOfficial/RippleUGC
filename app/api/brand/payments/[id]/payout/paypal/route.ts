@@ -19,6 +19,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
+import { toNum } from "@/lib/money";
 import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
 import { sendPayPalPayout } from "@/lib/payout/paypal-payouts";
@@ -125,7 +126,7 @@ export async function POST(
   const result = await sendPayPalPayout(brandId!, {
     paymentId: payment.id,
     recipientEmail: paypalEmail,
-    amount: payment.amount,
+    amount: toNum(payment.amount),
     currency: "USD",
     note: `Payout for ${campaignName}`,
     emailSubject: "You got paid!",
