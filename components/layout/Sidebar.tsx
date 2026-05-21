@@ -23,6 +23,7 @@ import {
   CheckSquare,
   Users,
   UserCog,
+  Wrench,
 } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
@@ -36,6 +37,7 @@ const creatorNavigation = [
   { name: "Accounts", href: "/accounts", icon: Share2 },
   { name: "Finances", href: "/finances", icon: DollarSign },
   { name: "Engagement", href: "/engagement", icon: Zap },
+  { name: "Tools", href: "/tools", icon: Wrench },
 ];
 
 const brandNavigation = [

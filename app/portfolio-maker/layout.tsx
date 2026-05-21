@@ -18,9 +18,9 @@ export default function PortfolioMakerLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return (
-    <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
-      {children}
-    </div>
-  );
+  // No min-h-screen / background wrapper here: this route is a hybrid page.
+  // Anonymous visitors get the global background from <body>; authenticated
+  // creators render inside the app shell (AppLayout), which already supplies
+  // the page chrome. A fixed-height wrapper would double up in the latter.
+  return <div className="text-[var(--foreground)]">{children}</div>;
 }
