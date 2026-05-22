@@ -61,10 +61,11 @@ function isRateLimited(output: string): boolean {
  * @throws on a non-zero exit, an empty answer, or a rate-limit signal.
  */
 function runClaude(systemPrompt: string, userPrompt: string): string {
-  // Force subscription auth: DELETE `ANTHROPIC_API_KEY` from the child env.
-  // Setting it to "" makes Claude Code's SDK "resolve" the empty string as
-  // the credential and fail with `"Resolved credential object is not valid"`
-  // before falling through to `CLAUDE_CODE_OAUTH_TOKEN`.
+  // Force subscription auth: DELETE `ANTHROPIC_API_KEY` from the child env
+  // so the SDK falls through to `CLAUDE_CODE_OAUTH_TOKEN`. (The similarly
+  // worded `"Resolved credential object is not valid"` AWS SDK error is
+  // unrelated and originates in lib/storage.ts when AWS_* env vars are
+  // missing — see lib/claude/child-env.ts for context.)
   const cli = spawnSync(
     "claude",
     ["-p", userPrompt, "--append-system-prompt", systemPrompt],

@@ -158,6 +158,37 @@ function checkClaudeAuth(): void {
   console.log("[portfolio-worker] Claude Code OAuth token present ✓");
 }
 
+/**
+ * Validate the AWS env vars at boot — fail fast.
+ *
+ * Without this, missing/empty AWS credentials surface inside the AWS SDK at
+ * S3 presign time (during `buildBrief()`) with the cryptic message
+ * `"Resolved credential object is not valid"` — emitted by
+ * `@smithy/signature-v4`'s `validateResolvedCredentials`. That has been
+ * mistaken for a Claude Code auth failure before. We throw at startup so
+ * the portfolio worker process refuses to consume jobs it cannot finish;
+ * Railway will surface the crash with the missing env list in plain text
+ * instead of every job rotating through the queue and failing customers.
+ */
+function requireAwsConfig(): void {
+  const missing: string[] = [];
+  if (!process.env.AWS_ACCESS_KEY_ID?.trim()) missing.push("AWS_ACCESS_KEY_ID");
+  if (!process.env.AWS_SECRET_ACCESS_KEY?.trim()) {
+    missing.push("AWS_SECRET_ACCESS_KEY");
+  }
+  if (!process.env.S3_BUCKET_NAME?.trim()) missing.push("S3_BUCKET_NAME");
+  if (missing.length > 0) {
+    throw new Error(
+      `[portfolio-worker] Missing required AWS env vars: ${missing.join(", ")}. ` +
+        "Configure these on the Railway portfolio-worker service before starting.",
+    );
+  }
+  console.log("[portfolio-worker] AWS S3 credentials present ✓");
+}
+
+// Validate config BEFORE doing any installation work — fail fast on a
+// misconfigured deploy so Railway shows the missing-env error directly.
+requireAwsConfig();
 ensureCli("claude", "@anthropic-ai/claude-code");
 ensureCli("vercel", "vercel");
 checkClaudeAuth();
@@ -399,10 +430,12 @@ async function generatePortfolio(
       "Run /ugc-portfolio-maker against ./brief.json and ./assets, " +
       "output the finished static site source into ./out";
     // Force subscription auth by DELETING `ANTHROPIC_API_KEY` from the child
-    // env when fallback is off — setting it to "" makes Claude Code's SDK
-    // "resolve" the empty string as the credential and fail with
-    // `"Resolved credential object is not valid"` before ever falling through
-    // to `CLAUDE_CODE_OAUTH_TOKEN`. See lib/claude/child-env.ts.
+    // env when fallback is off, and strip an empty/whitespace inherited
+    // value so it can't shadow `CLAUDE_CODE_OAUTH_TOKEN`. See
+    // lib/claude/child-env.ts. (Note: the AWS SDK emits a similarly-worded
+    // `"Resolved credential object is not valid"` error when AWS_* env vars
+    // are unset — that is unrelated to Claude auth and is caught earlier by
+    // the S3 client in lib/storage.ts.)
     const cli = spawnSync(
       "claude",
       ["-p", prompt, "--permission-mode", "acceptEdits"],
