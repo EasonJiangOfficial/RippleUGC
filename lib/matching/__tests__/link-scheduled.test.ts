@@ -470,6 +470,74 @@ describe("linkFromScheduledPosts — manual-unmatch exclusions", () => {
     expect(result.linksCreated).toBe(0);
     expect(store.addedLinks).toHaveLength(0);
   });
+
+  it("largestExclusionFreeSubset tie-break is deterministic regardless of DB row order", async () => {
+    // With a single exclusion {pp-b, pp-c}, the two size-2 exclusion-free
+    // subsets {pp-a,pp-b} and {pp-a,pp-c} tie. The chosen subset must be the
+    // SAME no matter what order Postgres returns the rows in — the fix sorts
+    // by post id before subset enumeration, so {pp-a,pp-b} always wins
+    // ("pp-a" < "pp-b" < "pp-c").
+    const buildPosts = (order: PlatformPostSeed[]) => order;
+    const exclusion = [
+      { platformPostIdA: "pp-b", platformPostIdB: "pp-c" },
+    ];
+    const ppA: PlatformPostSeed = { id: "pp-a", connectedAccountId: "acc-a", platformPostId: "a-media", platform: "INSTAGRAM", linkedGroupId: null };
+    const ppB: PlatformPostSeed = { id: "pp-b", connectedAccountId: "acc-b", platformPostId: "b-media", platform: "TIKTOK", linkedGroupId: null };
+    const ppC: PlatformPostSeed = { id: "pp-c", connectedAccountId: "acc-c", platformPostId: "c-media", platform: "YOUTUBE", linkedGroupId: null };
+    const targets = [
+      { connectedAccountId: "acc-a", platformPostId: "a-media" },
+      { connectedAccountId: "acc-b", platformPostId: "b-media" },
+      { connectedAccountId: "acc-c", platformPostId: "c-media" },
+    ];
+
+    const results: string[][] = [];
+    for (const order of [
+      [ppA, ppB, ppC],
+      [ppC, ppB, ppA],
+      [ppB, ppC, ppA],
+    ]) {
+      resetStore();
+      store.scheduled = [{ id: "sp1", videoId: "v1", targets }];
+      store.platformPosts = buildPosts(order);
+      store.exclusions = exclusion;
+      const result = await linkFromScheduledPosts(store.userId);
+      expect(result.groupsCreated).toBe(1);
+      results.push(store.createdGroups[0].postIds.sort());
+    }
+    // Every permutation produced the SAME 2-post group.
+    expect(results[0]).toEqual(["pp-a", "pp-b"]);
+    expect(results[1]).toEqual(results[0]);
+    expect(results[2]).toEqual(results[0]);
+  });
+
+  it("largestExclusionFreeSubset returns a single post (no group) when ALL pairs are excluded", async () => {
+    // Every pair of the 3-post scheduled cohort is manually unmatched. No
+    // exclusion-free subset of size ≥2 exists → no group is created.
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-a", platformPostId: "a-media" },
+          { connectedAccountId: "acc-b", platformPostId: "b-media" },
+          { connectedAccountId: "acc-c", platformPostId: "c-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-a", connectedAccountId: "acc-a", platformPostId: "a-media", platform: "INSTAGRAM", linkedGroupId: null },
+      { id: "pp-b", connectedAccountId: "acc-b", platformPostId: "b-media", platform: "TIKTOK", linkedGroupId: null },
+      { id: "pp-c", connectedAccountId: "acc-c", platformPostId: "c-media", platform: "YOUTUBE", linkedGroupId: null },
+    ];
+    store.exclusions = [
+      { platformPostIdA: "pp-a", platformPostIdB: "pp-b" },
+      { platformPostIdA: "pp-a", platformPostIdB: "pp-c" },
+      { platformPostIdA: "pp-b", platformPostIdB: "pp-c" },
+    ];
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(0);
+    expect(store.createdGroups).toHaveLength(0);
+  });
 });
 
 describe("linkFromScheduledPosts — same-campaign constraint", () => {
