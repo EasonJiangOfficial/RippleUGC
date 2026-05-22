@@ -1,7 +1,15 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Instagram, Eye, Loader2, Link2, Link2Off, X } from "lucide-react";
+import {
+  Instagram,
+  Eye,
+  Loader2,
+  Link2,
+  Link2Off,
+  X,
+  Plus,
+} from "lucide-react";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Spinner } from "@/components/ui/Spinner";
@@ -141,7 +149,11 @@ export function ManualMatchPanel({
 
   // ── Matched tab state ──
   const [matchedGroups, setMatchedGroups] = useState<MatchedGroup[]>([]);
-  const [unlinkingGroupId, setUnlinkingGroupId] = useState<string | null>(null);
+  // The link currently being removed (per-post unmatch), keyed by linkId so
+  // only the clicked post's control shows a spinner.
+  const [unlinkingLinkId, setUnlinkingLinkId] = useState<string | null>(null);
+  // The placeholder slot whose picker is open: `${groupId}:${platform}`.
+  const [pickerSlot, setPickerSlot] = useState<string | null>(null);
 
   // ── Unmatched tab state ──
   const [unmatchedPosts, setUnmatchedPosts] = useState<UnmatchedPost[]>([]);
@@ -185,59 +197,62 @@ export function ManualMatchPanel({
     }
   }, [open, fetchAll]);
 
-  // ── Unmatch a group ──
-  async function handleUnmatch(group: MatchedGroup) {
-    if (!confirm("Unmatch this group? The videos won't be auto-matched again."))
-      return;
+  // ── Unmatch ONE post from a group ──
+  // Removes a single post, not the whole group. The DELETE route writes a
+  // MatchExclusion between the removed post and each remaining member, then
+  // keeps the group alive if 2+ posts remain (a match needs ≥2). A 2-post
+  // group therefore dissolves when either post is removed.
+  async function handleRemovePost(group: MatchedGroup, post: MatchedPairPost) {
+    const isLastPair = group.platformPosts.length <= 2;
+    const message = isLastPair
+      ? "Remove this post? Only one post would remain, so the whole match is dissolved. The videos won't be auto-matched again."
+      : "Remove this post from the match? The rest stay matched and it won't be auto-matched back in.";
+    if (!confirm(message)) return;
 
-    setUnlinkingGroupId(group.id);
+    setUnlinkingLinkId(post.linkId);
     try {
-      // Dissolve the whole group. Each DELETE removes one link AND writes a
-      // MatchExclusion between the removed post and every remaining post, so
-      // the auto-matcher can never re-link them. The backend deletes the
-      // UnifiedVideo once it drops below 2 links:
-      //   • 2-post group → 1st DELETE dissolves it; the 2nd 404s (group gone).
-      //   • 3-post group → 1st DELETE leaves a 2-post group; the 2nd
-      //     dissolves it; the 3rd 404s.
-      // A 404 means the group is already gone — stop, it's fully unmatched.
-      // We must still iterate every link so EVERY pairwise exclusion is
-      // recorded (a 3-post group needs all 3 pairs excluded).
-      let dissolved = false;
-      for (const post of group.platformPosts) {
-        const res = await fetch(
-          `/api/unified-videos/${group.id}/link/${post.linkId}`,
-          { method: "DELETE" },
-        );
-        if (res.status === 404) {
-          dissolved = true;
-          break; // group already dissolved by an earlier DELETE
-        }
-        if (!res.ok) {
-          const body = await res.json().catch(() => null);
-          throw new Error(body?.error ?? "Failed to unmatch");
-        }
+      const res = await fetch(
+        `/api/unified-videos/${group.id}/link/${post.linkId}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) {
         const body = await res.json().catch(() => null);
-        if (body?.groupRemoved) {
-          dissolved = true;
-          break;
-        }
+        throw new Error(body?.error ?? "Failed to remove post");
       }
-      if (!dissolved) {
-        // Defensive: a >3-post group should be impossible, but never leave
-        // a partially-unmatched group silently behind.
-        throw new Error("Group could not be fully unmatched");
-      }
-      toast.success("Unmatched");
+      const body = await res.json().catch(() => null);
+      toast.success(body?.groupRemoved ? "Match dissolved" : "Post removed");
       // Refresh the panel's own lists, then refresh the campaign WITHOUT
-      // closing the panel so the user can unmatch more groups.
+      // closing the panel so the user can keep editing matches.
       await fetchAll();
       (onChanged ?? onMatched)();
     } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to unmatch");
-      // Re-sync after a partial failure so the UI reflects server truth.
+      toast.error(err instanceof Error ? err.message : "Failed to remove post");
+      // Re-sync after a failure so the UI reflects server truth.
       await fetchAll();
     } finally {
-      setUnlinkingGroupId(null);
+      setUnlinkingLinkId(null);
+    }
+  }
+
+  // ── Add a post to an existing group (fills a missing-platform slot) ──
+  async function handleAddToGroup(groupId: string, platformPostId: string) {
+    try {
+      const res = await fetch(`/api/unified-videos/${groupId}/link`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ platformPostId }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.error ?? "Failed to add to match");
+      }
+      toast.success("Added to match");
+      setPickerSlot(null);
+      await fetchAll();
+      (onChanged ?? onMatched)();
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to add to match");
+      await fetchAll();
     }
   }
 
@@ -378,8 +393,12 @@ export function ManualMatchPanel({
       ) : tab === "matched" ? (
         <MatchedTab
           groups={matchedGroups}
-          unlinkingGroupId={unlinkingGroupId}
-          onUnmatch={handleUnmatch}
+          campaignId={campaignId}
+          unlinkingLinkId={unlinkingLinkId}
+          pickerSlot={pickerSlot}
+          onRemovePost={handleRemovePost}
+          onOpenPicker={setPickerSlot}
+          onAddToGroup={handleAddToGroup}
         />
       ) : (
         <UnmatchedTab
@@ -404,12 +423,20 @@ export function ManualMatchPanel({
 
 function MatchedTab({
   groups,
-  unlinkingGroupId,
-  onUnmatch,
+  campaignId,
+  unlinkingLinkId,
+  pickerSlot,
+  onRemovePost,
+  onOpenPicker,
+  onAddToGroup,
 }: {
   groups: MatchedGroup[];
-  unlinkingGroupId: string | null;
-  onUnmatch: (group: MatchedGroup) => void;
+  campaignId: string;
+  unlinkingLinkId: string | null;
+  pickerSlot: string | null;
+  onRemovePost: (group: MatchedGroup, post: MatchedPairPost) => void;
+  onOpenPicker: (slot: string | null) => void;
+  onAddToGroup: (groupId: string, platformPostId: string) => Promise<void>;
 }) {
   if (groups.length === 0) {
     return (
@@ -423,10 +450,12 @@ function MatchedTab({
 
   return (
     <div className="space-y-3">
-      <p className="text-xs text-themed-dim mb-2">Click a group to unmatch it</p>
+      <p className="text-xs text-themed-dim mb-2">
+        Remove a post to unmatch just that platform — the rest stay matched.
+        Click an empty slot to add a missing platform.
+      </p>
       {groups.map((group, i) => {
         const c = MATCH_COLORS[i % MATCH_COLORS.length];
-        const isUnlinking = unlinkingGroupId === group.id;
         // Render every post in the group (1 IG + 1 TikTok + 1 YouTube at
         // most), ordered consistently. A 3-platform video shows 3 cards.
         const posts = [...group.platformPosts].sort(
@@ -434,50 +463,246 @@ function MatchedTab({
             PLATFORM_ORDER.indexOf(a.platform.toUpperCase() as MatchPlatform) -
             PLATFORM_ORDER.indexOf(b.platform.toUpperCase() as MatchPlatform),
         );
+        const presentPlatforms = new Set(
+          posts.map((p) => p.platform.toUpperCase()),
+        );
+        // Platforms NOT yet in this group — each gets an empty placeholder
+        // slot so the user can add the missing platform to the match.
+        const missingPlatforms = PLATFORM_ORDER.filter(
+          (pl) => !presentPlatforms.has(pl),
+        );
 
         return (
-          <button
+          <div
             key={group.id}
-            type="button"
-            disabled={isUnlinking}
-            onClick={() => onUnmatch(group)}
-            className={`w-full rounded-xl border-2 ${c.border} ${c.bg} p-3 transition-all hover:opacity-80 disabled:opacity-50 text-left`}
+            className={`w-full rounded-xl border-2 ${c.border} ${c.bg} p-3`}
           >
-            <div className="flex items-center gap-2">
-              <div className={`w-3 h-3 rounded-full ${c.dot} shrink-0`} />
-              {posts.map((post, idx) => (
-                <div key={post.linkId} className="flex items-center gap-2 flex-1 min-w-0">
-                  {idx > 0 && (
-                    <span className="text-themed-dim text-xs shrink-0">&harr;</span>
-                  )}
-                  <Thumbnail url={post.mediaUrl} size={44} />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1">
-                      <PlatformIcon platform={post.platform} />
-                      <span className="text-xs font-medium text-themed truncate">
-                        @{post.username}
-                      </span>
-                    </div>
-                    {post.caption && (
-                      <p className="text-[10px] text-themed/50 truncate">
-                        {truncate(post.caption, 38)}
-                      </p>
-                    )}
-                    <span className="text-[10px] text-themed/40">
-                      {fmtCount(post.viewCount)} views
-                    </span>
-                  </div>
+            {(() => {
+              // While ANY post in this group is being removed, lock every
+              // remove control in the group — concurrent DELETEs in one
+              // group could race the exclusion writes / group dissolution.
+              const groupBusy = posts.some(
+                (p) => unlinkingLinkId === p.linkId,
+              );
+              return (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className={`w-3 h-3 rounded-full ${c.dot} shrink-0`} />
+                  {posts.map((post) => (
+                    <MatchedPostCard
+                      key={post.linkId}
+                      post={post}
+                      removing={unlinkingLinkId === post.linkId}
+                      disabled={groupBusy}
+                      onRemove={() => onRemovePost(group, post)}
+                    />
+                  ))}
+                  {missingPlatforms.map((platform) => {
+                    const slotKey = `${group.id}:${platform}`;
+                    return (
+                      <PlaceholderSlot
+                        key={slotKey}
+                        platform={platform}
+                        open={pickerSlot === slotKey}
+                        campaignId={campaignId}
+                        groupId={group.id}
+                        onOpen={() => onOpenPicker(slotKey)}
+                        onClose={() => onOpenPicker(null)}
+                        onPick={(postId) => onAddToGroup(group.id, postId)}
+                      />
+                    );
+                  })}
                 </div>
-              ))}
-              {isUnlinking ? (
-                <Loader2 className="w-4 h-4 animate-spin text-red-400 shrink-0" />
-              ) : (
-                <Link2Off className="w-4 h-4 text-red-400/50 shrink-0" />
-              )}
-            </div>
-          </button>
+              );
+            })()}
+          </div>
         );
       })}
+    </div>
+  );
+}
+
+// ─── Matched post card (one post in a group, with a remove control) ─────────
+
+function MatchedPostCard({
+  post,
+  removing,
+  disabled,
+  onRemove,
+}: {
+  post: MatchedPairPost;
+  removing: boolean;
+  /** True while a sibling post in the same group is being removed. */
+  disabled: boolean;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="relative flex items-center gap-2 min-w-[160px] flex-1 rounded-lg border border-themed bg-white/60 dark:bg-white/5 p-2 pr-7">
+      <Thumbnail url={post.mediaUrl} size={40} />
+      <div className="min-w-0">
+        <div className="flex items-center gap-1">
+          <PlatformIcon platform={post.platform} />
+          <span className="text-xs font-medium text-themed truncate">
+            @{post.username}
+          </span>
+        </div>
+        {post.caption && (
+          <p className="text-[10px] text-themed/50 truncate">
+            {truncate(post.caption, 32)}
+          </p>
+        )}
+        <span className="text-[10px] text-themed/40">
+          {fmtCount(post.viewCount)} views
+        </span>
+      </div>
+      <button
+        type="button"
+        disabled={removing || disabled}
+        onClick={onRemove}
+        title="Remove this post from the match"
+        aria-label={`Remove ${post.platform} post from match`}
+        className="absolute top-1 right-1 inline-flex items-center justify-center w-5 h-5 rounded-md text-themed/40 hover:text-red-500 hover:bg-red-500/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+      >
+        {removing ? (
+          <Loader2 className="w-3 h-3 animate-spin" />
+        ) : (
+          <X className="w-3 h-3" />
+        )}
+      </button>
+    </div>
+  );
+}
+
+// ─── Placeholder slot for a missing platform + its picker ───────────────────
+
+function PlaceholderSlot({
+  platform,
+  open,
+  campaignId,
+  groupId,
+  onOpen,
+  onClose,
+  onPick,
+}: {
+  platform: MatchPlatform;
+  open: boolean;
+  campaignId: string;
+  groupId: string;
+  onOpen: () => void;
+  onClose: () => void;
+  onPick: (postId: string) => Promise<void>;
+}) {
+  const toast = useToast();
+  const [loading, setLoading] = useState(false);
+  const [options, setOptions] = useState<UnmatchedPost[]>([]);
+  const [adding, setAdding] = useState<string | null>(null);
+
+  // Load this platform's unmatched posts (scoped to the campaign) when the
+  // picker opens. MatchExclusion is honored server-side on the add request,
+  // so an excluded video that surfaces here is still safely rejected.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setLoading(true);
+    fetch(
+      `/api/unified-videos/unmatched?campaignId=${encodeURIComponent(
+        campaignId,
+      )}&platform=${platform}&limit=100`,
+    )
+      .then((res) => (res.ok ? res.json() : Promise.reject(res)))
+      .then((data) => {
+        if (!cancelled) setOptions(data.items ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) toast.error("Failed to load videos");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, campaignId, platform, toast, groupId]);
+
+  return (
+    <div className="relative flex-1 min-w-[160px]">
+      <button
+        type="button"
+        onClick={open ? onClose : onOpen}
+        title={`Add a ${PLATFORM_LABEL[platform]} video to this match`}
+        className="w-full flex items-center gap-2 rounded-lg border border-dashed border-themed/60 bg-white/30 dark:bg-white/[0.03] p-2 hover:border-blue-500/50 hover:bg-blue-500/5 transition-colors"
+      >
+        <div className="w-10 h-10 rounded-md flex items-center justify-center bg-black/5 dark:bg-white/5 shrink-0">
+          <Plus className="w-4 h-4 text-themed/40" />
+        </div>
+        <div className="flex items-center gap-1 min-w-0">
+          <PlatformIcon platform={platform} />
+          <span className="text-[11px] text-themed/50 truncate">
+            Add {PLATFORM_LABEL[platform]}
+          </span>
+        </div>
+      </button>
+
+      {open && (
+        <div className="absolute z-20 mt-1 left-0 right-0 max-h-72 overflow-y-auto rounded-lg border border-themed bg-white dark:bg-zinc-900 shadow-lg p-2 space-y-1.5">
+          <div className="flex items-center justify-between px-1 pb-1">
+            <span className="text-[11px] font-medium text-themed-dim">
+              Pick a {PLATFORM_LABEL[platform]} video
+            </span>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close picker"
+              className="p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+          {loading ? (
+            <div className="flex justify-center py-6">
+              <Loader2 className="w-4 h-4 animate-spin text-themed/40" />
+            </div>
+          ) : options.length === 0 ? (
+            <p className="text-[11px] text-themed/40 text-center py-6">
+              No unmatched {PLATFORM_LABEL[platform]} videos
+            </p>
+          ) : (
+            options.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={adding !== null}
+                onClick={async () => {
+                  setAdding(opt.id);
+                  // onPick refreshes the panel — on success it unmounts this
+                  // component; on failure it stays mounted, so clear `adding`
+                  // afterwards or every option stays permanently disabled.
+                  try {
+                    await onPick(opt.id);
+                  } finally {
+                    setAdding(null);
+                  }
+                }}
+                className="w-full flex items-center gap-2 rounded-md border border-themed p-1.5 text-left hover:border-blue-500/40 hover:bg-blue-500/5 disabled:opacity-50 transition-colors"
+              >
+                <Thumbnail url={opt.mediaUrl} size={36} />
+                <div className="min-w-0 flex-1">
+                  <span className="text-[11px] font-medium text-themed truncate block">
+                    @{opt.username}
+                  </span>
+                  {opt.caption && (
+                    <p className="text-[10px] text-themed/50 truncate">
+                      {truncate(opt.caption, 36)}
+                    </p>
+                  )}
+                </div>
+                {adding === opt.id && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500 shrink-0" />
+                )}
+              </button>
+            ))
+          )}
+        </div>
+      )}
     </div>
   );
 }

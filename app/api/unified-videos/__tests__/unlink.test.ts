@@ -1,11 +1,16 @@
 /**
- * Tests for DELETE /api/unified-videos/[id]/link/[linkId] — unlinking a
- * post from a unified group.
+ * Tests for DELETE /api/unified-videos/[id]/link/[linkId] — per-post unmatch.
+ *
+ * The Match panel removes ONE post at a time (not the whole group): each
+ * post in a matched group has its own remove control.
  *
  * Behavior under test:
- *  - removing a link from a 3-post group leaves a valid 2-post group;
- *  - removing a link from a 2-post group dissolves the whole group;
- *  - MatchExclusion rows are written so the matcher won't re-link;
+ *  - removing a link from a 3-post group leaves a valid 2-post group, and
+ *    the other two posts stay matched;
+ *  - removing a link from a 2-post group dissolves the whole group (a match
+ *    needs ≥2 posts);
+ *  - MatchExclusion rows are written ONLY between the removed post and each
+ *    remaining member — remaining members keep no exclusion between them;
  *  - ownership is enforced.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -193,7 +198,33 @@ describe("DELETE /api/unified-videos/[id]/link/[linkId]", () => {
     expect(pairs).toEqual(["p1:p2", "p1:p3"]);
   });
 
-  it("fully dissolving a 3-post group (the UI's per-link DELETE loop) records ALL 3 pairwise exclusions", async () => {
+  it("per-post unmatch of a 3-way group writes NO exclusion between the two remaining members", async () => {
+    // Unmatch ONLY the YouTube post (p3) from an IG(p1)+TikTok(p2)+YT(p3)
+    // group. p1 and p2 must STAY matched — so the only exclusions written
+    // are p3↔p1 and p3↔p2. There must be no p1↔p2 exclusion, or the pair
+    // the user kept would be barred from auto-matching later.
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        links: [
+          { id: "l1", platformPostId: "p1" },
+          { id: "l2", platformPostId: "p2" },
+          { id: "l3", platformPostId: "p3" },
+        ],
+      },
+    ];
+    const res = await DELETE(makeReq(), ctx("uv1", "l3"));
+    const body = await res.json();
+    // Group stays alive as a 2-post IG+TikTok match.
+    expect(body.groupRemoved).toBe(false);
+    expect(store.deletedGroups).toHaveLength(0);
+    const pairs = store.exclusions.map((e) => `${e.a}:${e.b}`).sort();
+    expect(pairs).toEqual(["p1:p3", "p2:p3"]);
+    expect(pairs).not.toContain("p1:p2");
+  });
+
+  it("fully dissolving a 3-post group via three per-post unmatches records ALL 3 pairwise exclusions", async () => {
     // The Match panel dissolves a group by DELETE-ing each link in turn.
     // After the whole sequence, every pair in the original group must be
     // excluded so the auto-matcher can never reconstruct it — directly OR
