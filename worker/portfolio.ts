@@ -71,6 +71,7 @@ import {
 } from "@/lib/portfolio/lifecycle";
 import { reserveDailyGenerationSlot } from "@/lib/portfolio/rate-limit";
 import { getPortfolioSettings } from "@/lib/portfolio/settings";
+import { buildClaudeChildEnv } from "@/lib/claude/child-env";
 import {
   sendPortfolioLiveEmail,
   sendGenerationFailedEmail,
@@ -397,6 +398,11 @@ async function generatePortfolio(
     const prompt =
       "Run /ugc-portfolio-maker against ./brief.json and ./assets, " +
       "output the finished static site source into ./out";
+    // Force subscription auth by DELETING `ANTHROPIC_API_KEY` from the child
+    // env when fallback is off — setting it to "" makes Claude Code's SDK
+    // "resolve" the empty string as the credential and fail with
+    // `"Resolved credential object is not valid"` before ever falling through
+    // to `CLAUDE_CODE_OAUTH_TOKEN`. See lib/claude/child-env.ts.
     const cli = spawnSync(
       "claude",
       ["-p", prompt, "--permission-mode", "acceptEdits"],
@@ -404,12 +410,7 @@ async function generatePortfolio(
         cwd: workdir,
         timeout: CLI_TIMEOUT_MS,
         encoding: "utf8",
-        env: {
-          ...process.env,
-          // Force subscription auth — strip any inherited API key unless the
-          // metered-API fallback is explicitly enabled.
-          ...(apiFallbackOn ? {} : { ANTHROPIC_API_KEY: "" }),
-        },
+        env: buildClaudeChildEnv(process.env, apiFallbackOn),
         maxBuffer: 32 * 1024 * 1024,
       },
     );
