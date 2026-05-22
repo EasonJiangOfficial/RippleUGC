@@ -6,10 +6,22 @@ import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
+import {
+  emptySelection,
+  selectPost,
+  removeCommitted,
+  removeFromDraft,
+  draftPostIds,
+  committedPostIds,
+  isDraftComplete,
+  finalizeMatches,
+  pendingMatchCount,
+  selectionFromMatches,
+  type MatchSelection,
+  type MatchPlatform,
+} from "@/lib/matching/match-draft";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
-
-type MatchPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
 interface UnmatchedPost {
   id: string;
@@ -37,12 +49,6 @@ interface MatchedPairPost {
 interface MatchedGroup {
   id: string;
   platformPosts: MatchedPairPost[];
-}
-
-/** A user-selected manual pair — two posts from DIFFERENT platforms. */
-interface MatchPair {
-  aId: string;
-  bId: string;
 }
 
 interface ManualMatchPanelProps {
@@ -86,7 +92,7 @@ function PlatformIcon({
 
 // ─── Colors ─────────────────────────────────────────────────────────────────
 
-const PAIR_COLORS = [
+const MATCH_COLORS = [
   { border: "border-blue-500", bg: "bg-blue-500/15", ring: "ring-blue-500/30", dot: "bg-blue-500" },
   { border: "border-emerald-500", bg: "bg-emerald-500/15", ring: "ring-emerald-500/30", dot: "bg-emerald-500" },
   { border: "border-amber-500", bg: "bg-amber-500/15", ring: "ring-amber-500/30", dot: "bg-amber-500" },
@@ -107,6 +113,15 @@ function fmtCount(n: number): string {
 
 function truncate(text: string, maxLen: number): string {
   return text.length <= maxLen ? text : text.slice(0, maxLen) + "...";
+}
+
+/** Visual style for a card based on the current selection. */
+interface PostStyle {
+  border: string;
+  bg: string;
+  ring: string;
+  dotColor: string;
+  label: string;
 }
 
 // ─── Main Component ─────────────────────────────────────────────────────────
@@ -130,8 +145,10 @@ export function ManualMatchPanel({
 
   // ── Unmatched tab state ──
   const [unmatchedPosts, setUnmatchedPosts] = useState<UnmatchedPost[]>([]);
-  const [pairs, setPairs] = useState<MatchPair[]>([]);
-  const [pendingId, setPendingId] = useState<string | null>(null);
+  // The whole manual-selection state machine lives in `selection` — a draft
+  // (one post per platform) plus the matches committed so far. Each match
+  // becomes ONE UnifiedVideo group of 2 OR 3 posts (never pairwise links).
+  const [selection, setSelection] = useState<MatchSelection>(emptySelection);
   const [matching, setMatching] = useState(false);
 
   // ── Fetch data ──
@@ -162,8 +179,7 @@ export function ManualMatchPanel({
 
   useEffect(() => {
     if (open) {
-      setPairs([]);
-      setPendingId(null);
+      setSelection(emptySelection());
       setTab("matched");
       fetchAll();
     }
@@ -226,89 +242,93 @@ export function ManualMatchPanel({
   }
 
   // ── Match selection logic ──
-  const pairedIds = new Set(pairs.flatMap((p) => [p.aId, p.bId]));
-
-  const postToPairIndex = new Map<string, number>();
-  pairs.forEach((pair, i) => {
-    postToPairIndex.set(pair.aId, i);
-    postToPairIndex.set(pair.bId, i);
-  });
+  // All the selection rules (empty-slot add, 2→3 completion, already-filled
+  // platform → commit + new draft, one-per-platform) live in the pure
+  // `selectPost` state machine — see lib/matching/match-draft.ts.
+  const lockedIds = committedPostIds(selection.committed);
+  const draftIds = new Set(draftPostIds(selection.draft));
 
   function handleSelect(postId: string) {
-    if (pairedIds.has(postId)) return;
-
-    if (!pendingId) {
-      setPendingId(postId);
-      return;
-    }
-    if (pendingId === postId) {
-      setPendingId(null);
-      return;
-    }
-
-    const pendingPost = unmatchedPosts.find((p) => p.id === pendingId);
-    const clickedPost = unmatchedPosts.find((p) => p.id === postId);
-    if (!pendingPost || !clickedPost) {
-      setPendingId(postId);
-      return;
-    }
-    // A group holds at most one post per platform — the two must differ.
-    if (pendingPost.platform === clickedPost.platform) {
-      toast.error("Pick two posts from different platforms");
-      setPendingId(postId);
-      return;
-    }
-
-    setPairs((prev) => [...prev, { aId: pendingId, bId: postId }]);
-    setPendingId(null);
+    const post = unmatchedPosts.find((p) => p.id === postId);
+    if (!post) return;
+    setSelection((prev) => selectPost(prev, post));
   }
 
-  function removePair(index: number) {
-    setPairs((prev) => prev.filter((_, i) => i !== index));
+  function getPostStyle(postId: string): PostStyle | null {
+    // A post locked into a committed match — color by its match index.
+    const committedIndex = selection.committed.findIndex((m) =>
+      m.postIds.includes(postId),
+    );
+    if (committedIndex !== -1) {
+      const c = MATCH_COLORS[committedIndex % MATCH_COLORS.length];
+      return {
+        border: c.border,
+        bg: c.bg,
+        ring: c.ring,
+        dotColor: c.dot,
+        label: `Match ${committedIndex + 1}`,
+      };
+    }
+    // A post in the in-progress draft — always the next free color.
+    if (draftIds.has(postId)) {
+      const draftColorIndex = selection.committed.length % MATCH_COLORS.length;
+      const c = MATCH_COLORS[draftColorIndex];
+      return {
+        border: c.border,
+        bg: c.bg,
+        ring: c.ring,
+        dotColor: c.dot,
+        label: isDraftComplete(selection.draft) ? "Ready" : "Selecting...",
+      };
+    }
+    return null;
   }
 
   async function handleMatchAll() {
-    if (pairs.length === 0) return;
+    // Every committed match plus the in-progress draft (if it spans ≥2
+    // platforms). Each entry becomes ONE UnifiedVideo group.
+    const matches = finalizeMatches(selection);
+    if (matches.length === 0) return;
+
     setMatching(true);
     let succeeded = 0;
-    let failed = 0;
+    // Matches whose POST failed — kept selected so the user can retry them
+    // instead of silently losing the selection on a 409 / 429 / network error.
+    const failedMatches: typeof matches = [];
 
-    for (const pair of pairs) {
+    for (const match of matches) {
       try {
         const res = await fetch("/api/unified-videos/create", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ platformPostIds: [pair.aId, pair.bId] }),
+          // Send ALL post ids for this match (2 or 3) so the backend
+          // creates a single group — never separate pairwise links.
+          body: JSON.stringify({ platformPostIds: match.postIds }),
         });
         if (!res.ok) throw new Error("Failed");
         succeeded++;
       } catch {
-        failed++;
+        failedMatches.push(match);
       }
     }
 
     setMatching(false);
-    if (failed === 0) {
-      toast.success(`Matched ${succeeded} pair${succeeded !== 1 ? "s" : ""}!`);
-    } else {
-      toast.error(`${succeeded} matched, ${failed} failed`);
+    if (failedMatches.length === 0) {
+      // Full success — clear the selection, refresh, and close the panel.
+      toast.success(
+        `Matched ${succeeded} group${succeeded !== 1 ? "s" : ""}!`,
+      );
+      setSelection(emptySelection());
+      await fetchAll();
+      onMatched();
+      return;
     }
-    setPairs([]);
-    setPendingId(null);
+    // Partial failure — keep the failed matches selected so they aren't lost,
+    // refresh the lists, and do NOT close the panel.
+    toast.error(`${succeeded} matched, ${failedMatches.length} failed`);
+    setSelection(selectionFromMatches(failedMatches));
     await fetchAll();
-    onMatched();
-  }
-
-  function getPostStyle(postId: string) {
-    const pairIndex = postToPairIndex.get(postId);
-    if (pairIndex !== undefined) {
-      const c = PAIR_COLORS[pairIndex % PAIR_COLORS.length];
-      return { border: c.border, bg: c.bg, ring: c.ring, dotColor: c.dot, label: `Pair ${pairIndex + 1}` };
-    }
-    if (pendingId === postId) {
-      return { border: "border-blue-500", bg: "bg-blue-500/10", ring: "ring-blue-500/30", dotColor: "bg-blue-500", label: "Selecting..." };
-    }
-    return null;
+    onChanged?.();
   }
 
   // ── Render ──
@@ -365,13 +385,14 @@ export function ManualMatchPanel({
         <UnmatchedTab
           unmatchedByPlatform={unmatchedByPlatform}
           unmatchedTotal={unmatchedPosts.length}
-          pairs={pairs}
-          pairedIds={pairedIds}
+          selection={selection}
+          lockedIds={lockedIds}
           matching={matching}
           unmatchedPosts={unmatchedPosts}
           getPostStyle={getPostStyle}
           onSelect={handleSelect}
-          onRemovePair={removePair}
+          onRemoveCommitted={(i) => setSelection((p) => removeCommitted(p, i))}
+          onRemoveDraftSlot={(pl) => setSelection((p) => removeFromDraft(p, pl))}
           onMatchAll={handleMatchAll}
         />
       )}
@@ -404,7 +425,7 @@ function MatchedTab({
     <div className="space-y-3">
       <p className="text-xs text-themed-dim mb-2">Click a group to unmatch it</p>
       {groups.map((group, i) => {
-        const c = PAIR_COLORS[i % PAIR_COLORS.length];
+        const c = MATCH_COLORS[i % MATCH_COLORS.length];
         const isUnlinking = unlinkingGroupId === group.id;
         // Render every post in the group (1 IG + 1 TikTok + 1 YouTube at
         // most), ordered consistently. A 3-platform video shows 3 cards.
@@ -466,24 +487,26 @@ function MatchedTab({
 function UnmatchedTab({
   unmatchedByPlatform,
   unmatchedTotal,
-  pairs,
-  pairedIds,
+  selection,
+  lockedIds,
   matching,
   unmatchedPosts,
   getPostStyle,
   onSelect,
-  onRemovePair,
+  onRemoveCommitted,
+  onRemoveDraftSlot,
   onMatchAll,
 }: {
   unmatchedByPlatform: Record<MatchPlatform, UnmatchedPost[]>;
   unmatchedTotal: number;
-  pairs: MatchPair[];
-  pairedIds: Set<string>;
+  selection: MatchSelection;
+  lockedIds: Set<string>;
   matching: boolean;
   unmatchedPosts: UnmatchedPost[];
-  getPostStyle: (id: string) => { border: string; bg: string; ring: string; dotColor: string; label: string } | null;
+  getPostStyle: (id: string) => PostStyle | null;
   onSelect: (id: string) => void;
-  onRemovePair: (index: number) => void;
+  onRemoveCommitted: (index: number) => void;
+  onRemoveDraftSlot: (platform: MatchPlatform) => void;
   onMatchAll: () => void;
 }) {
   // "All matched" only when there are genuinely zero unmatched posts — not
@@ -497,37 +520,102 @@ function UnmatchedTab({
     );
   }
 
+  const findPost = (id: string) => unmatchedPosts.find((p) => p.id === id);
+  const draftPlatforms = PLATFORM_ORDER.filter(
+    (pl) => selection.draft[pl] !== undefined,
+  );
+  const draftReady = isDraftComplete(selection.draft);
+  const totalMatches = pendingMatchCount(selection);
+
   return (
     <div className="flex flex-col h-full">
       <p className="text-xs text-themed-dim mb-4">
-        Click two posts from different platforms to pair them. Repeat for
-        multiple pairs.
+        Click cards to build a match — one video per platform (2 or 3
+        platforms). Click another card on a platform you already picked to
+        finish that match and start the next one.
       </p>
 
-      {/* Pending pairs summary */}
-      {pairs.length > 0 && (
-        <div className="mb-4 space-y-1.5">
+      {/* Committed matches summary */}
+      {selection.committed.length > 0 && (
+        <div className="mb-3 space-y-1.5">
           <p className="text-xs font-medium text-themed-dim">
-            {pairs.length} pair{pairs.length !== 1 ? "s" : ""} ready
+            {selection.committed.length} match
+            {selection.committed.length !== 1 ? "es" : ""} ready
           </p>
-          {pairs.map((pair, i) => {
-            const a = unmatchedPosts.find((p) => p.id === pair.aId);
-            const b = unmatchedPosts.find((p) => p.id === pair.bId);
-            const c = PAIR_COLORS[i % PAIR_COLORS.length];
+          {selection.committed.map((match, i) => {
+            const c = MATCH_COLORS[i % MATCH_COLORS.length];
             return (
-              <div key={i} className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border ${c.border} ${c.bg} text-xs`}>
-                <div className={`w-2 h-2 rounded-full ${c.dot}`} />
-                {a && <PlatformIcon platform={a.platform} />}
-                <span className="text-themed truncate max-w-[90px]">@{a?.username ?? "?"}</span>
-                <span className="text-themed-dim mx-1">&harr;</span>
-                {b && <PlatformIcon platform={b.platform} />}
-                <span className="text-themed truncate max-w-[90px]">@{b?.username ?? "?"}</span>
-                <button type="button" onClick={() => onRemovePair(i)} className="ml-auto p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors">
+              <div
+                key={i}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border ${c.border} ${c.bg} text-xs`}
+              >
+                <div className={`w-2 h-2 rounded-full ${c.dot} shrink-0`} />
+                {match.postIds.map((id, idx) => {
+                  const post = findPost(id);
+                  return (
+                    <span key={id} className="flex items-center gap-1 min-w-0">
+                      {idx > 0 && (
+                        <span className="text-themed-dim mx-0.5">&harr;</span>
+                      )}
+                      {post && <PlatformIcon platform={post.platform} />}
+                      <span className="text-themed truncate max-w-[80px]">
+                        @{post?.username ?? "?"}
+                      </span>
+                    </span>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => onRemoveCommitted(i)}
+                  className="ml-auto p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors shrink-0"
+                  aria-label="Remove match"
+                >
                   <X className="w-3 h-3" />
                 </button>
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* In-progress draft */}
+      {draftPlatforms.length > 0 && (
+        <div className="mb-4">
+          <p className="text-xs font-medium text-themed-dim mb-1.5">
+            Building match {selection.committed.length + 1}
+            {draftReady ? " — ready" : " — pick one more platform"}
+          </p>
+          <div
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border border-dashed text-xs ${
+              draftReady
+                ? `${MATCH_COLORS[selection.committed.length % MATCH_COLORS.length].border} ${MATCH_COLORS[selection.committed.length % MATCH_COLORS.length].bg}`
+                : "border-themed bg-white/40 dark:bg-white/5"
+            }`}
+          >
+            {draftPlatforms.map((pl, idx) => {
+              const id = selection.draft[pl];
+              const post = id ? findPost(id) : undefined;
+              return (
+                <span key={pl} className="flex items-center gap-1 min-w-0">
+                  {idx > 0 && (
+                    <span className="text-themed-dim mx-0.5">&harr;</span>
+                  )}
+                  <PlatformIcon platform={pl} />
+                  <span className="text-themed truncate max-w-[80px]">
+                    @{post?.username ?? "?"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveDraftSlot(pl)}
+                    className="p-0.5 rounded text-themed-dim hover:text-red-500 transition-colors shrink-0"
+                    aria-label={`Remove ${PLATFORM_LABEL[pl]} from draft`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -555,7 +643,9 @@ function UnmatchedTab({
                       key={post.id}
                       post={post}
                       style={getPostStyle(post.id)}
-                      disabled={pairedIds.has(post.id)}
+                      // Only committed posts are locked; draft posts stay
+                      // clickable so the user can toggle them off.
+                      disabled={lockedIds.has(post.id)}
                       onSelect={() => onSelect(post.id)}
                     />
                   ))}
@@ -571,13 +661,19 @@ function UnmatchedTab({
         <button
           type="button"
           onClick={onMatchAll}
-          disabled={pairs.length === 0 || matching}
+          disabled={totalMatches === 0 || matching}
           className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           {matching ? (
-            <><Loader2 className="w-4 h-4 animate-spin" /> Matching {pairs.length} pair{pairs.length !== 1 ? "s" : ""}...</>
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" /> Matching{" "}
+              {totalMatches} group{totalMatches !== 1 ? "s" : ""}...
+            </>
           ) : (
-            <><Link2 className="w-4 h-4" /> Match {pairs.length} Pair{pairs.length !== 1 ? "s" : ""}</>
+            <>
+              <Link2 className="w-4 h-4" /> Match {totalMatches} Group
+              {totalMatches !== 1 ? "s" : ""}
+            </>
           )}
         </button>
       </div>
@@ -607,7 +703,7 @@ function Thumbnail({ url, size = 48 }: { url: string | null; size?: number }) {
 
 interface PostCardProps {
   post: UnmatchedPost;
-  style: { border: string; bg: string; ring: string; dotColor: string; label: string } | null;
+  style: PostStyle | null;
   disabled: boolean;
   onSelect: () => void;
 }
