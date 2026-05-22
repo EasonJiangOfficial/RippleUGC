@@ -329,6 +329,39 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
   const groups = new Map<number, Group>();
   let nextGroupId = 0;
 
+  /**
+   * Whether `postId` has a MatchExclusion against ANY member of `group`.
+   *
+   * A manual unmatch records an exclusion ONLY for the directly-unmatched
+   * pair. But Phase-2 merges groups transitively (IG↔TT plus TT↔YT pulls
+   * IG and YT into one group even though IG↔YT was never compared). Without
+   * this check, an exclusion the user set on IG↔YT would be silently
+   * defeated the moment a third post bridges them — the unmatched pair
+   * lands back in the same UnifiedVideo. Honor exclusions transitively so a
+   * manual unmatch is permanent.
+   */
+  function postExcludedFromGroup(postId: string, group: Group): boolean {
+    for (const memberId of group.postIds) {
+      const key =
+        postId < memberId
+          ? `${postId}:${memberId}`
+          : `${memberId}:${postId}`;
+      if (excludedPairs.has(key)) return true;
+    }
+    return false;
+  }
+
+  /** Whether any member of `groupA` is excluded against any member of `groupB`. */
+  function groupsHaveExclusion(groupA: Group, groupB: Group): boolean {
+    for (const idA of groupA.postIds) {
+      for (const idB of groupB.postIds) {
+        const key = idA < idB ? `${idA}:${idB}` : `${idB}:${idA}`;
+        if (excludedPairs.has(key)) return true;
+      }
+    }
+    return false;
+  }
+
   for (const cand of candidates) {
     const aPlatform = cand.a.connectedAccount.platform;
     const bPlatform = cand.b.connectedAccount.platform;
@@ -345,24 +378,33 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       groupOfPost.set(cand.a.id, id);
       groupOfPost.set(cand.b.id, id);
     } else if (gA !== undefined && gB === undefined) {
-      // a is grouped, b is free → add b only if its platform is open.
+      // a is grouped, b is free → add b only if its platform is open AND it
+      // has no manual-unmatch exclusion against any current member.
       const group = groups.get(gA)!;
-      if (!group.platforms.has(bPlatform)) {
+      if (
+        !group.platforms.has(bPlatform) &&
+        !postExcludedFromGroup(cand.b.id, group)
+      ) {
         group.postIds.add(cand.b.id);
         group.platforms.add(bPlatform);
         groupOfPost.set(cand.b.id, gA);
       }
     } else if (gA === undefined && gB !== undefined) {
-      // b is grouped, a is free → add a only if its platform is open.
+      // b is grouped, a is free → add a only if its platform is open AND it
+      // has no manual-unmatch exclusion against any current member.
       const group = groups.get(gB)!;
-      if (!group.platforms.has(aPlatform)) {
+      if (
+        !group.platforms.has(aPlatform) &&
+        !postExcludedFromGroup(cand.a.id, group)
+      ) {
         group.postIds.add(cand.a.id);
         group.platforms.add(aPlatform);
         groupOfPost.set(cand.a.id, gB);
       }
     } else if (gA !== undefined && gB !== undefined && gA !== gB) {
       // Both grouped in different groups → merge only if platform sets
-      // are disjoint (no collision) and the union stays within 3.
+      // are disjoint (no collision), the union stays within 3, and no
+      // cross-group pair carries a manual-unmatch exclusion.
       const groupA = groups.get(gA)!;
       const groupB = groups.get(gB)!;
       let disjoint = true;
@@ -372,7 +414,11 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
           break;
         }
       }
-      if (disjoint && groupA.platforms.size + groupB.platforms.size <= 3) {
+      if (
+        disjoint &&
+        groupA.platforms.size + groupB.platforms.size <= 3 &&
+        !groupsHaveExclusion(groupA, groupB)
+      ) {
         for (const id of groupB.postIds) {
           groupA.postIds.add(id);
           groupOfPost.set(id, gA);

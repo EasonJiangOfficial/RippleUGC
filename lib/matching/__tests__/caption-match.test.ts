@@ -379,7 +379,7 @@ describe("matchByCaption — 3-way cross-platform grouping", () => {
     expect(result.groupsCreated).toBe(0);
   });
 
-  it("an exclusion on IG↔YT still allows IG↔TT and TT↔YT, capping the group at the allowed pair", async () => {
+  it("honors an IG↔YT exclusion transitively — TT bridges them but they never co-group", async () => {
     const t = new Date("2026-01-01T12:00:00Z");
     store.posts = [
       { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "everyone shares this caption", postedAt: t },
@@ -390,10 +390,39 @@ describe("matchByCaption — 3-way cross-platform grouping", () => {
 
     await matchByCaption(store.userId);
 
-    // IG↔TT and TT↔YT both still match, so all three transitively merge via TT.
-    // The exclusion only blocks the *direct* IG↔YT comparison.
+    // The user manually unmatched IG↔YT. IG↔TT and TT↔YT still match, but a
+    // transitive merge would silently put IG and YT back together — that
+    // would defeat the unmatch. The matcher must honor the exclusion
+    // transitively: the strongest pair forms a group, then the post that
+    // is excluded against a current member is refused. Exactly one of YT
+    // or IG joins the IG/TT/YT trio; the excluded pair never co-groups.
     expect(store.groups).toHaveLength(1);
-    expect(store.groups[0].postIds.sort()).toEqual(["ig", "tt", "yt"]);
+    const grouped = store.groups[0].postIds;
+    expect(grouped).toContain("tt");
+    expect(grouped).toHaveLength(2);
+    // IG and YT are NEVER in the same group.
+    expect(grouped.includes("ig") && grouped.includes("yt")).toBe(false);
+  });
+
+  it("a manually-unmatched 2-post pair stays apart even when a 3rd platform shares the caption", async () => {
+    // Regression for the core unmatch bug: a user unmatched IG↔TT (so the
+    // group dissolved and an exclusion was written). On the NEXT match run a
+    // YouTube post with the same caption must not act as a bridge that
+    // re-merges IG and TT into one UnifiedVideo.
+    const t = new Date("2026-01-01T12:00:00Z");
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", accountId: "a-ig", caption: "the unmatched shared caption", postedAt: t },
+      { id: "tt", platform: "TIKTOK", accountId: "a-tt", caption: "the unmatched shared caption", postedAt: t },
+      { id: "yt", platform: "YOUTUBE", accountId: "a-yt", caption: "the unmatched shared caption", postedAt: t },
+    ];
+    store.exclusions = [{ platformPostIdA: "ig", platformPostIdB: "tt" }];
+
+    await matchByCaption(store.userId);
+
+    // IG and TT must never share a group — the exclusion is permanent.
+    for (const g of store.groups) {
+      expect(g.postIds.includes("ig") && g.postIds.includes("tt")).toBe(false);
+    }
   });
 
   it("strongest-first: a 3-signal IG/TT pair wins over a competing 1-signal pair", async () => {

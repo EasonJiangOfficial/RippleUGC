@@ -124,16 +124,25 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
 
       // One in a group, the other free → add the free post to that group,
       // but only if (a) the group isn't already full (max 3 — one post per
-      // IG / TikTok / YouTube) and (b) the free post's platform isn't
-      // already represented. Without the platform check a free IG post
-      // could be added to a group that already has an IG post (e.g. via
-      // matching the group's YouTube member), producing two Instagrams.
+      // IG / TikTok / YouTube), (b) the free post's platform isn't already
+      // represented, and (c) the free post has no manual-unmatch exclusion
+      // against ANY current member. Without the platform check a free IG
+      // post could be added to a group that already has an IG post (e.g.
+      // via matching the group's YouTube member), producing two Instagrams.
+      // Without the exclusion check, a post the user manually unmatched
+      // from a group member would silently re-join via a different member.
       if (linkA && !linkB) {
         const canAdd = await groupAcceptsPlatform(
           linkA.unifiedVideoId,
           b.platformPost.connectedAccount.platform,
         );
         if (!canAdd) continue;
+        const blocked = await groupHasExclusion(
+          linkA.unifiedVideoId,
+          b.platformPostId,
+          excludedPairs,
+        );
+        if (blocked) continue;
         await addToGroup(linkA.unifiedVideoId, b.platformPostId);
         b.platformPost.unifiedVideoLink = {
           id: "",
@@ -150,6 +159,12 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
           a.platformPost.connectedAccount.platform,
         );
         if (!canAdd) continue;
+        const blocked = await groupHasExclusion(
+          linkB.unifiedVideoId,
+          a.platformPostId,
+          excludedPairs,
+        );
+        if (blocked) continue;
         await addToGroup(linkB.unifiedVideoId, a.platformPostId);
         a.platformPost.unifiedVideoLink = {
           id: "",
@@ -244,4 +259,31 @@ async function addToGroup(
       platformPostId,
     },
   });
+}
+
+/**
+ * Whether `platformPostId` carries a manual-unmatch MatchExclusion against
+ * ANY current member of `groupId`.
+ *
+ * The pairwise scan only ever checks the DIRECT pair (a, b) against the
+ * exclusion set. But adding a free post to an existing group joins it to
+ * EVERY member of that group — including members it was never directly
+ * compared with. If the user manually unmatched the free post from one of
+ * those other members, re-adding it here would silently undo that decision.
+ * This check makes a manual unmatch permanent regardless of which member
+ * the post happens to hash-match against.
+ */
+async function groupHasExclusion(
+  groupId: string,
+  platformPostId: string,
+  excludedPairs: Set<string>
+): Promise<boolean> {
+  if (excludedPairs.size === 0) return false;
+  const links = await prisma.unifiedVideoLink.findMany({
+    where: { unifiedVideoId: groupId },
+    select: { platformPostId: true },
+  });
+  return links.some((l) =>
+    excludedPairs.has(pairKey(platformPostId, l.platformPostId))
+  );
 }

@@ -71,8 +71,10 @@ vi.mock("@/lib/prisma", () => {
       count: async ({ where }: any) =>
         store.links.filter((l) => l.unifiedVideoId === where.unifiedVideoId)
           .length,
-      // groupAcceptsPlatform() queries the group's links with the
-      // platform of each linked post selected.
+      // Two callers query a group's links: groupAcceptsPlatform() selects
+      // each linked post's platform; groupHasExclusion() selects each
+      // link's platformPostId. Return both shapes — Prisma `select` would
+      // narrow, but a test double can safely over-return.
       findMany: async ({ where }: any) =>
         store.links
           .filter((l) => l.unifiedVideoId === where.unifiedVideoId)
@@ -80,7 +82,10 @@ vi.mock("@/lib/prisma", () => {
             const seed = store.hashes.find(
               (h) => h.platformPostId === l.platformPostId,
             );
-            return { platformPost: { platform: seed?.platform ?? "INSTAGRAM" } };
+            return {
+              platformPostId: l.platformPostId,
+              platformPost: { platform: seed?.platform ?? "INSTAGRAM" },
+            };
           }),
       create: async ({ data }: any) => {
         const row: LinkRow = {
@@ -251,6 +256,30 @@ describe("matchByHash", () => {
       .map((l) => l.platformPostId)
       .sort();
     expect(g1Posts).toEqual(["ig", "tt", "yt"]);
+  });
+
+  it("does not add a free post to a group when it is excluded against a NON-matching member", async () => {
+    // Transitive-exclusion regression: g1 holds IG + YT. A free TikTok post
+    // hash-matches IG, but the user manually unmatched that TikTok from YT.
+    // The direct IG↔TT pair carries no exclusion, yet adding TT to g1 would
+    // co-group it with YT — silently undoing the unmatch. It must be refused.
+    store.hashes = [
+      { platformPostId: "ig", hashValue: SAME, platform: "INSTAGRAM", accountId: "a-ig" },
+      { platformPostId: "yt", hashValue: FAR, platform: "YOUTUBE", accountId: "a-yt" },
+      { platformPostId: "tt", hashValue: SAME, platform: "TIKTOK", accountId: "a-tt" },
+    ];
+    store.links = [
+      { id: "L0", unifiedVideoId: "g1", platformPostId: "ig", manualOverride: false },
+      { id: "L1", unifiedVideoId: "g1", platformPostId: "yt", manualOverride: false },
+    ];
+    // User unmatched TT from YT.
+    store.exclusions = [{ platformPostIdA: "tt", platformPostIdB: "yt" }];
+
+    const result = await matchByHash(store.userId);
+
+    // TT must NOT join g1 — it would re-group with the YT it was unmatched from.
+    expect(result.linksCreated).toBe(0);
+    expect(store.links.some((l) => l.platformPostId === "tt")).toBe(false);
   });
 
   it("never adds a same-platform post into a group that already has that platform", async () => {
