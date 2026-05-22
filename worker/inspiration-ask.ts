@@ -22,6 +22,7 @@ import { prisma } from "@/lib/prisma";
 import { inspirationAskQueue, type InspirationAskJobData } from "@/lib/queue";
 import { buildAskSystemPrompt, buildAskUserPrompt } from "@/lib/inspiration/ask";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { buildClaudeChildEnv } from "@/lib/claude/child-env";
 
 
 /** Hard timeout for one Claude CLI run — a grounded RAG answer is quick. */
@@ -60,17 +61,17 @@ function isRateLimited(output: string): boolean {
  * @throws on a non-zero exit, an empty answer, or a rate-limit signal.
  */
 function runClaude(systemPrompt: string, userPrompt: string): string {
+  // Force subscription auth: DELETE `ANTHROPIC_API_KEY` from the child env.
+  // Setting it to "" makes Claude Code's SDK "resolve" the empty string as
+  // the credential and fail with `"Resolved credential object is not valid"`
+  // before falling through to `CLAUDE_CODE_OAUTH_TOKEN`.
   const cli = spawnSync(
     "claude",
     ["-p", userPrompt, "--append-system-prompt", systemPrompt],
     {
       timeout: CLI_TIMEOUT_MS,
       encoding: "utf8",
-      env: {
-        ...process.env,
-        // Force subscription auth — never let an inherited API key meter spend.
-        ANTHROPIC_API_KEY: "",
-      },
+      env: buildClaudeChildEnv(process.env, false),
       maxBuffer: 16 * 1024 * 1024,
     },
   );
