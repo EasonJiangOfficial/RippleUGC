@@ -99,6 +99,15 @@ vi.mock("@/lib/prisma", () => {
         const p = store.posts.find((x) => x.id === where.platformPostId);
         return p?.linked ? { id: `existing-${p.id}` } : null;
       },
+      // The transactional re-check loads the group's CURRENT links.
+      findMany: async ({ where }: any) => {
+        const uv = store.uvs.find((u) => u.id === where.unifiedVideoId);
+        if (!uv) return [];
+        return uv.linkPlatforms.map((p, i) => ({
+          platformPostId: uv.linkPostIds?.[i] ?? `member-${uv.id}-${i}`,
+          platformPost: { platform: p },
+        }));
+      },
       create: async ({ data }: any) => {
         store.createdLinks.push({
           unifiedVideoId: data.unifiedVideoId,
@@ -122,6 +131,17 @@ vi.mock("@/lib/prisma", () => {
       },
     },
   };
+  // The route runs its final invariant re-check + link insert inside a
+  // callback transaction. tx exposes the same surface the route touches.
+  (prisma as any).$transaction = async (fn: any) =>
+    fn({
+      unifiedVideoLink: {
+        findMany: prisma.unifiedVideoLink.findMany,
+        findUnique: prisma.unifiedVideoLink.findUnique,
+        create: prisma.unifiedVideoLink.create,
+      },
+      matchExclusion: { findFirst: prisma.matchExclusion.findFirst },
+    });
   return { prisma };
 });
 

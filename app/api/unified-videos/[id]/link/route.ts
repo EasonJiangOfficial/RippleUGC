@@ -10,6 +10,9 @@ const schema = z.object({
   platformPostId: z.string().min(1),
 });
 
+/** Thrown inside the link transaction to surface a 409 to the caller. */
+class LinkConflict extends Error {}
+
 export async function POST(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -169,13 +172,76 @@ export async function POST(
     );
   }
 
-  const link = await prisma.unifiedVideoLink.create({
-    data: {
-      unifiedVideoId: id,
-      platformPostId: body.platformPostId,
-      manualOverride: true,
-    },
-  });
+  // Re-verify the group invariants INSIDE a transaction and insert the
+  // link atomically. The checks above produce friendly 4xx errors, but
+  // they read a snapshot — a concurrent unmatch (writes an exclusion +
+  // possibly dissolves the group) or another link request can invalidate
+  // them between the read and the insert. Re-checking inside the same
+  // transaction makes the link a no-go the moment any invariant breaks.
+  let link;
+  try {
+    link = await prisma.$transaction(async (tx) => {
+      // The group may have been dissolved by a concurrent unmatch.
+      const currentLinks = await tx.unifiedVideoLink.findMany({
+        where: { unifiedVideoId: id },
+        select: {
+          platformPostId: true,
+          platformPost: { select: { platform: true } },
+        },
+      });
+      // Re-check: post not claimed elsewhere since the snapshot.
+      const claimed = await tx.unifiedVideoLink.findUnique({
+        where: { platformPostId: body.platformPostId },
+        select: { id: true },
+      });
+      if (claimed) {
+        throw new LinkConflict("This post is already linked to a group");
+      }
+      // Re-check exclusions against the CURRENT member set.
+      if (currentLinks.length > 0) {
+        const pairs = currentLinks.map((l) => {
+          const [a, b] =
+            body.platformPostId < l.platformPostId
+              ? [body.platformPostId, l.platformPostId]
+              : [l.platformPostId, body.platformPostId];
+          return { platformPostIdA: a, platformPostIdB: b };
+        });
+        const freshExclusion = await tx.matchExclusion.findFirst({
+          where: { userId: userId!, OR: pairs },
+        });
+        if (freshExclusion) {
+          throw new LinkConflict(
+            "This post was manually unmatched from this group — it can't be re-added.",
+          );
+        }
+      }
+      // Re-check one-per-platform + max-3.
+      if (
+        currentLinks.some(
+          (l) => l.platformPost.platform === platformPost.platform,
+        )
+      ) {
+        throw new LinkConflict(
+          "This group already has a post from that platform — one post per platform",
+        );
+      }
+      if (currentLinks.length >= 3) {
+        throw new LinkConflict("A unified video can hold at most 3 posts");
+      }
+      return tx.unifiedVideoLink.create({
+        data: {
+          unifiedVideoId: id,
+          platformPostId: body.platformPostId,
+          manualOverride: true,
+        },
+      });
+    });
+  } catch (err) {
+    if (err instanceof LinkConflict) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    throw err;
+  }
 
   return NextResponse.json(link, { status: 201 });
 }
