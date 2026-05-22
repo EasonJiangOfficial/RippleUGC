@@ -19,18 +19,44 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
+/**
+ * Validate the AWS credential env vars before constructing the S3 client.
+ *
+ * Without this, missing/empty values are passed straight through to the AWS
+ * SDK and surface inside `@smithy/signature-v4` as the cryptic error
+ * `"Resolved credential object is not valid"` (see
+ * `node_modules/@smithy/signature-v4/dist-cjs/index.js`'s
+ * `validateResolvedCredentials`). That message offers no hint that AWS env
+ * vars are misconfigured — operators have repeatedly mistaken it for an
+ * upstream auth bug (e.g. Claude Code SDK auth), so we fail fast here with
+ * a self-describing message instead.
+ */
+function requireAwsCredentials(): { accessKeyId: string; secretAccessKey: string } {
+  const accessKeyId = process.env.AWS_ACCESS_KEY_ID;
+  const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
+  if (typeof accessKeyId !== "string" || accessKeyId.trim().length === 0) {
+    throw new Error(
+      "AWS_ACCESS_KEY_ID env var is not configured (required for S3 access)",
+    );
+  }
+  if (typeof secretAccessKey !== "string" || secretAccessKey.trim().length === 0) {
+    throw new Error(
+      "AWS_SECRET_ACCESS_KEY env var is not configured (required for S3 access)",
+    );
+  }
+  return { accessKeyId, secretAccessKey };
+}
+
 function getS3Client(): S3Client {
+  const credentials = requireAwsCredentials();
   return new S3Client({
     region: process.env.AWS_REGION ?? "us-east-1",
-    credentials: {
-      accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
-      secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
-    },
+    credentials,
   });
 }
 
 function getBucket(): string {
-  const bucket = process.env.S3_BUCKET_NAME;
+  const bucket = process.env.S3_BUCKET_NAME?.trim();
   if (!bucket) throw new Error("S3_BUCKET_NAME env var is not configured");
   return bucket;
 }

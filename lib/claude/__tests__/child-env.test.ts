@@ -1,19 +1,22 @@
 /**
  * Regression tests for the Claude CLI child-env builder.
  *
- * Background — the bug this guards against:
- *   Both `worker/portfolio.ts` and `worker/inspiration-ask.ts` previously
- *   spawned the `claude` CLI with `ANTHROPIC_API_KEY: ""` in its env when
- *   subscription auth was wanted. Claude Code's SDK auth resolver inspects
- *   `ANTHROPIC_API_KEY` first and treats it as "set" even when the value is
- *   an empty string, "resolves" the empty string as the credential, then
- *   fails fast with `"Resolved credential object is not valid"`. The OAuth
- *   subscription token (`CLAUDE_CODE_OAUTH_TOKEN`) was never reached.
+ * Background:
+ *   `worker/portfolio.ts` and `worker/inspiration-ask.ts` spawn the `claude`
+ *   CLI for headless skill execution. They want subscription auth via
+ *   `CLAUDE_CODE_OAUTH_TOKEN`, so `ANTHROPIC_API_KEY` must be ABSENT from
+ *   the child env — not present-but-empty — to make the SDK fall through.
  *
- *   Fix: delete the key from the spawned env (so the variable is absent, not
- *   empty) when fallback is off. Tests below pin the exact contract:
+ *   Tests pin the exact contract:
  *     apiFallbackOn === false  →  childEnv has NO ANTHROPIC_API_KEY property.
- *     apiFallbackOn === true   →  childEnv preserves it from the source env.
+ *     apiFallbackOn === true   →  childEnv preserves it from the source env
+ *                                  (only if non-empty / non-whitespace).
+ *
+ *   Historical note: the `"Resolved credential object is not valid"` error
+ *   string was once attributed to this code path. It actually originates
+ *   from the AWS SDK (`@smithy/signature-v4`) in `lib/storage.ts` when AWS
+ *   credentials are missing — covered by
+ *   `lib/__tests__/storage-aws-credentials.test.ts`.
  */
 import { describe, it, expect } from "vitest";
 import { buildClaudeChildEnv } from "../child-env";
@@ -99,9 +102,8 @@ describe("buildClaudeChildEnv", () => {
   });
 
   it("STRIPS an empty-string ANTHROPIC_API_KEY even when apiFallbackOn is true", () => {
-    // Defensive: if fallback is enabled but the inherited key is `""` we'd
-    // hit the exact same SDK failure (`"Resolved credential object is not
-    // valid"`) — strip it so the SDK falls through to the OAuth token.
+    // Defensive: an empty/whitespace inherited key would confuse downstream
+    // auth resolution — strip it so the SDK falls through to the OAuth token.
     const source = env({
       ANTHROPIC_API_KEY: "",
       CLAUDE_CODE_OAUTH_TOKEN: "oauth-token",
