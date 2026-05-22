@@ -113,6 +113,40 @@ export async function POST(
     );
   }
 
+  // Honor manual-unmatch exclusions. A user who removed this post from the
+  // group (or removed any current member against it) recorded a
+  // MatchExclusion pair — re-adding it here must respect that, exactly as
+  // the auto-matchers do. The pair is stored canonically sorted, so build
+  // the same sorted key for every (incoming, member) combination.
+  if (uv.links.length > 0) {
+    const memberPostIds = uv.links.map((l) => l.platformPostId);
+    const pairs = memberPostIds.map((memberId) => {
+      const [a, b] =
+        body.platformPostId < memberId
+          ? [body.platformPostId, memberId]
+          : [memberId, body.platformPostId];
+      return { a, b };
+    });
+    const exclusion = await prisma.matchExclusion.findFirst({
+      where: {
+        userId: userId!,
+        OR: pairs.map((p) => ({
+          platformPostIdA: p.a,
+          platformPostIdB: p.b,
+        })),
+      },
+    });
+    if (exclusion) {
+      return NextResponse.json(
+        {
+          error:
+            "This post was manually unmatched from this group — it can't be re-added.",
+        },
+        { status: 409 }
+      );
+    }
+  }
+
   // A unified group holds at most one post per platform — reject a post
   // whose platform is already represented in the group, and reject a 4th
   // post (only IG + TikTok + YouTube can ever co-exist).

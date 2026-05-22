@@ -5,6 +5,7 @@
  * useful for the UI to show "orphan" posts for manual linking.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { Platform } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 
@@ -22,6 +23,15 @@ export async function GET(req: NextRequest) {
   // not every account the user owns (e.g. an unattached account whose
   // campaignId is null must never leak into another campaign's panel).
   const campaignId = searchParams.get("campaignId");
+  // Optional platform filter — the missing-platform picker passes the one
+  // platform it needs (e.g. YOUTUBE) so it only fetches relevant posts.
+  const rawPlatform = searchParams.get("platform")?.toUpperCase();
+  const platform: Platform | undefined =
+    rawPlatform === "INSTAGRAM" ||
+    rawPlatform === "TIKTOK" ||
+    rawPlatform === "YOUTUBE"
+      ? (rawPlatform as Platform)
+      : undefined;
 
   const where = {
     connectedAccount: {
@@ -30,6 +40,7 @@ export async function GET(req: NextRequest) {
     },
     mediaType: { in: VIDEO_TYPES },
     unifiedVideoLink: null,
+    ...(platform ? { platform } : {}),
   };
 
   const [total, posts] = await Promise.all([

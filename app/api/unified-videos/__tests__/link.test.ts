@@ -5,6 +5,9 @@
  * 2nd TikTok could be added to a group that already had one, breaking the
  * one-post-per-platform invariant. It must reject platform collisions and
  * never let a group exceed 3 posts.
+ *
+ * It also honors MatchExclusion: a post the user manually unmatched from a
+ * group can't be re-added to it via the missing-platform picker.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -15,6 +18,9 @@ interface UvRow {
   id: string;
   userId: string;
   linkPlatforms: Platform[];
+  // Post ids of the group's links, parallel to linkPlatforms. Lets a test
+  // assert MatchExclusion lookups against concrete member ids.
+  linkPostIds?: string[];
 }
 interface PostRow {
   id: string;
@@ -28,6 +34,9 @@ const store = vi.hoisted(() => ({
   posts: [] as PostRow[],
   sessionUserId: "user-1" as string | null,
   createdLinks: [] as { unifiedVideoId: string; platformPostId: string }[],
+  // Canonical-sorted excluded pairs ("a:b") — the route's exclusion check
+  // builds the same key, so a match here blocks the add with a 409.
+  exclusions: [] as { a: string; b: string }[],
 }));
 
 vi.mock("@/lib/session", () => ({
@@ -56,6 +65,9 @@ vi.mock("@/lib/prisma", () => {
           userId: uv.userId,
           links: uv.linkPlatforms.map((p, i) => ({
             id: `l-${uv.id}-${i}`,
+            // The manual-link + exclusion checks read each link's
+            // platformPostId — default to a stable synthetic id.
+            platformPostId: uv.linkPostIds?.[i] ?? `member-${uv.id}-${i}`,
             // Audit P0-2: the manual-link route now reads the group's
             // campaign from each link's connectedAccount. All test fixtures
             // share campaign "camp-1" so the same-campaign rule passes.
@@ -95,6 +107,20 @@ vi.mock("@/lib/prisma", () => {
         return { id: "new-link", ...data };
       },
     },
+    matchExclusion: {
+      // The route calls findFirst with { userId, OR: [{A,B}, ...] }. Return
+      // the first stored exclusion whose canonical pair matches any clause.
+      findFirst: async ({ where }: any) => {
+        const clauses: { platformPostIdA: string; platformPostIdB: string }[] =
+          where.OR ?? [];
+        const hit = store.exclusions.find((e) =>
+          clauses.some(
+            (c) => c.platformPostIdA === e.a && c.platformPostIdB === e.b,
+          ),
+        );
+        return hit ? { id: "excl", ...hit } : null;
+      },
+    },
   };
   return { prisma };
 });
@@ -117,6 +143,7 @@ function resetStore() {
   store.posts = [];
   store.sessionUserId = "user-1";
   store.createdLinks = [];
+  store.exclusions = [];
 }
 
 beforeEach(resetStore);
@@ -180,5 +207,51 @@ describe("POST /api/unified-videos/[id]/link", () => {
     store.posts = [{ id: "tt", platform: "TIKTOK", userId: "user-2", linked: false }];
     const res = await POST(makeReq({ platformPostId: "tt" }), ctx("uv1"));
     expect(res.status).toBe(404);
+  });
+
+  it("returns 409 when the post was manually unmatched from this group", async () => {
+    // IG+TikTok group; member ids ig1/tt1. The user previously removed a
+    // YouTube post yt1 from this group → MatchExclusion yt1↔ig1, yt1↔tt1.
+    // Re-adding yt1 via the missing-platform picker must be rejected.
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM", "TIKTOK"],
+        linkPostIds: ["ig1", "tt1"],
+      },
+    ];
+    store.posts = [
+      { id: "yt1", platform: "YOUTUBE", userId: "user-1", linked: false },
+    ];
+    // Canonically sorted: "ig1" < "yt1", "tt1" < "yt1".
+    store.exclusions = [
+      { a: "ig1", b: "yt1" },
+      { a: "tt1", b: "yt1" },
+    ];
+    const res = await POST(makeReq({ platformPostId: "yt1" }), ctx("uv1"));
+    expect(res.status).toBe(409);
+    expect(store.createdLinks).toHaveLength(0);
+  });
+
+  it("allows adding a post with no exclusion against the group's members", async () => {
+    // Same group, but the only exclusion is against an UNRELATED post.
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM", "TIKTOK"],
+        linkPostIds: ["ig1", "tt1"],
+      },
+    ];
+    store.posts = [
+      { id: "yt1", platform: "YOUTUBE", userId: "user-1", linked: false },
+    ];
+    store.exclusions = [{ a: "other1", b: "other2" }];
+    const res = await POST(makeReq({ platformPostId: "yt1" }), ctx("uv1"));
+    expect(res.status).toBe(201);
+    expect(store.createdLinks).toEqual([
+      { unifiedVideoId: "uv1", platformPostId: "yt1" },
+    ]);
   });
 });

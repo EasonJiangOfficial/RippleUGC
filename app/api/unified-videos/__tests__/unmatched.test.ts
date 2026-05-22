@@ -52,6 +52,9 @@ function applyWhere(p: PostRow, where: any): boolean {
   if (where.mediaType?.in && !where.mediaType.in.includes(p.mediaType))
     return false;
   if (where.unifiedVideoLink === null && p.linked) return false;
+  // Optional platform filter — the missing-platform picker passes one.
+  if (where.platform !== undefined && p.platform !== where.platform)
+    return false;
   return true;
 }
 
@@ -178,5 +181,38 @@ describe("GET /api/unified-videos/unmatched", () => {
     const res = await GET(makeReq("?campaignId=c1"));
     const body = await res.json();
     expect(body.items.map((i: any) => i.id)).toEqual(["mine"]);
+  });
+
+  it("filters to a single platform when the platform query param is set", async () => {
+    // The missing-platform picker requests one platform's unmatched posts.
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "a" },
+      { id: "tt", platform: "TIKTOK", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "b" },
+      { id: "yt", platform: "YOUTUBE", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "c" },
+    ];
+    const res = await GET(makeReq("?campaignId=c1&platform=YOUTUBE"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.items.map((i: any) => i.id)).toEqual(["yt"]);
+  });
+
+  it("accepts a lowercase platform query param", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "a" },
+      { id: "tt", platform: "TIKTOK", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "b" },
+    ];
+    const res = await GET(makeReq("?campaignId=c1&platform=tiktok"));
+    const body = await res.json();
+    expect(body.items.map((i: any) => i.id)).toEqual(["tt"]);
+  });
+
+  it("ignores an invalid platform query param (returns all platforms)", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "a" },
+      { id: "tt", platform: "TIKTOK", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "b" },
+    ];
+    const res = await GET(makeReq("?campaignId=c1&platform=MYSPACE"));
+    const body = await res.json();
+    expect(body.total).toBe(2);
   });
 });
