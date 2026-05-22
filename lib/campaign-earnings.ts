@@ -1,0 +1,74 @@
+/**
+ * Campaign earnings calculation.
+ *
+ * Pure, platform-agnostic helpers for computing creator pay from a matched
+ * video's per-platform view counts. Earnings are driven by the video's
+ * actual platform members (Instagram / TikTok / YouTube) — never a
+ * hardcoded 2-platform list.
+ */
+
+export interface ViewBonusTier {
+  views: number;
+  bonus: number;
+}
+
+/** How a matched bonus tier combines with base pay. */
+export type BonusMode = "REPLACE" | "ADD";
+
+/** A platform post contributing views to a video, as far as pay is concerned. */
+export interface EarningsVideoPost {
+  platform: string;
+  viewCount: number;
+}
+
+/**
+ * Sums view counts per platform across a video's members.
+ *
+ * Platform keys are upper-cased so casing differences ("youtube" vs
+ * "YOUTUBE") don't split a platform into two buckets. The returned values
+ * are what `calcPay` tier-matches on — every connected platform must be
+ * represented, including YouTube.
+ */
+export function viewsByPlatform(
+  posts: ReadonlyArray<EarningsVideoPost>,
+): Record<string, number> {
+  return posts.reduce<Record<string, number>>((acc, p) => {
+    const key = p.platform.toUpperCase();
+    acc[key] = (acc[key] ?? 0) + p.viewCount;
+    return acc;
+  }, {});
+}
+
+/**
+ * Returns the applicable pay for a video.
+ *
+ * Tier matching uses the highest single-platform view total (not the
+ * aggregate across platforms) so a video is rewarded for its best
+ * performing platform. `perPlatformViews` should come from
+ * `Object.values(viewsByPlatform(posts))`.
+ */
+export function calcPay(
+  perPlatformViews: ReadonlyArray<number>,
+  basePayPerVideo: number,
+  tiers: ReadonlyArray<ViewBonusTier>,
+  bonusMode: BonusMode = "REPLACE",
+  basePayMinViews: number = 0,
+): { pay: number; tier: ViewBonusTier | null } {
+  const bestViews = Math.max(0, ...perPlatformViews);
+  // Base pay requires minimum views (0 = no minimum).
+  const basePay =
+    basePayMinViews > 0 && bestViews < basePayMinViews ? 0 : basePayPerVideo;
+  const sorted = [...tiers].sort((a, b) => a.views - b.views);
+  let matchedTier: ViewBonusTier | null = null;
+  for (const tier of sorted) {
+    if (bestViews >= tier.views) {
+      matchedTier = tier;
+    }
+  }
+  const pay = matchedTier
+    ? bonusMode === "ADD"
+      ? basePay + matchedTier.bonus
+      : Math.max(basePay, matchedTier.bonus)
+    : basePay;
+  return { pay, tier: matchedTier };
+}

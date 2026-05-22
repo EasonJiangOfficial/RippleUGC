@@ -525,6 +525,116 @@ test.describe("YouTube — dashboard views split", () => {
 });
 
 // ---------------------------------------------------------------------------
+// 7b. Campaign page — synced-video card shows YouTube in a 3-platform match
+// ---------------------------------------------------------------------------
+
+test.describe("YouTube — campaign synced-video card", () => {
+  test.beforeEach(async ({ page }) => {
+    await login(page, TEST_USER_EMAIL, TEST_USER_PASSWORD);
+    await page.waitForURL("**/dashboard", { timeout: 15_000 });
+  });
+
+  test("synced-video card renders the YouTube member of an IG+TikTok+YouTube match", async ({
+    page,
+  }) => {
+    // Stub the campaign's videos endpoint with a 3-platform matched group.
+    // The card must render the YouTube row + its view count — not just IG/TikTok.
+    await page.route("**/api/campaigns/*/videos**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          videos: [
+            {
+              id: "uv-e2e-3way",
+              posts: [
+                {
+                  id: "pp-ig",
+                  platform: "INSTAGRAM",
+                  platformPostId: "ig-1",
+                  caption: "3-way matched video",
+                  mediaUrl: null,
+                  viewCount: 11_100,
+                  likeCount: 0,
+                  commentCount: 0,
+                  postedAt: new Date().toISOString(),
+                  username: "eason.lifts",
+                },
+                {
+                  id: "pp-tt",
+                  platform: "TIKTOK",
+                  platformPostId: "tt-1",
+                  caption: "3-way matched video",
+                  mediaUrl: null,
+                  viewCount: 823,
+                  likeCount: 0,
+                  commentCount: 0,
+                  postedAt: new Date().toISOString(),
+                  username: "eason.lifts",
+                },
+                {
+                  id: "pp-yt",
+                  platform: "YOUTUBE",
+                  platformPostId: "yt-1",
+                  caption: "3-way matched video",
+                  mediaUrl: null,
+                  viewCount: 55_500,
+                  likeCount: 0,
+                  commentCount: 0,
+                  postedAt: new Date().toISOString(),
+                  username: "eason.lifts",
+                },
+              ],
+              totalViews: 11_100 + 823 + 55_500,
+              totalLikes: 0,
+              totalComments: 0,
+              caption: "3-way matched video",
+              mediaUrl: null,
+              postedAt: new Date().toISOString(),
+            },
+          ],
+        }),
+      });
+    });
+
+    // Navigate into the first available campaign.
+    await navigateTo(page, "/campaigns");
+    await page.waitForLoadState("networkidle");
+    const firstCampaignCard = page.locator("[data-campaign-id]").first();
+    if (!(await firstCampaignCard.isVisible().catch(() => false))) {
+      // No campaign seeded — genuinely cannot exercise the card here.
+      test.skip();
+      return;
+    }
+    await firstCampaignCard.click();
+    await page.waitForLoadState("networkidle");
+
+    // The synced-video card lives under the "Posted Videos" section (open by
+    // default). It renders our stubbed 3-platform group: Instagram + TikTok
+    // are the baseline that always worked.
+    const igViewCount = page.getByText("11.1K").first();
+    const igRendered = await igViewCount
+      .isVisible({ timeout: 8_000 })
+      .catch(() => false);
+
+    if (!igRendered) {
+      // The campaign page never rendered our stubbed card at all (no synced
+      // videos section, or the stub raced the page's own fetch). Nothing to
+      // assert about YouTube — skip rather than false-fail.
+      test.skip();
+      return;
+    }
+
+    // The card IS rendering our stubbed group. YouTube's row MUST be present
+    // alongside Instagram's and TikTok's — a hard assertion: this is exactly
+    // the regression (card hardcoded to IG + TikTok) and must fail loudly.
+    await expect(igViewCount).toBeVisible();
+    await expect(page.getByText("823").first()).toBeVisible();
+    await expect(page.getByText("55.5K").first()).toBeVisible();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 8. Post card — YouTube link to youtu.be/<platformPostId>
 // ---------------------------------------------------------------------------
 

@@ -21,6 +21,7 @@ function buildPostDetail(p: {
   likeCount: number;
   commentCount: number;
   postedAt: Date;
+  connectedAccountId: string;
   connectedAccount: { username: string; platform: string };
 }) {
   return {
@@ -49,6 +50,9 @@ const postSelect = {
   likeCount: true,
   commentCount: true,
   postedAt: true,
+  // connectedAccountId is used to scope unified-video members to the
+  // requesting campaign; buildPostDetail ignores it.
+  connectedAccountId: true,
   connectedAccount: { select: { username: true, platform: true } },
 } as const;
 
@@ -70,9 +74,20 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   const accountIds = campaign.connectedAccounts.map((a) => a.id);
 
-  // Try as UnifiedVideo first (grouped match)
+  // Try as UnifiedVideo first (grouped match). Scope to this campaign — the
+  // match must have at least one member posted from one of the campaign's
+  // connected accounts, otherwise a user could open a unified video from
+  // campaign B under campaign A's URL.
   const unified = await prisma.unifiedVideo.findFirst({
-    where: { id: videoId, userId: userId! },
+    where: {
+      id: videoId,
+      userId: userId!,
+      links: {
+        some: {
+          platformPost: { connectedAccountId: { in: accountIds } },
+        },
+      },
+    },
     select: {
       id: true,
       label: true,
@@ -86,7 +101,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
   });
 
   if (unified) {
+    // Only surface members posted from this campaign's accounts — a unified
+    // video can in principle span accounts that belong to different
+    // campaigns, and the detail view must stay scoped like the list route.
     const posts = unified.links
+      .filter((l) => accountIds.includes(l.platformPost.connectedAccountId))
       .map((l) => ({
         ...buildPostDetail(l.platformPost),
         linkId: l.id,
