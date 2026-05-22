@@ -50,7 +50,14 @@ interface ManualMatchPanelProps {
   /** Scopes the matched / unmatched lists to this campaign's accounts. */
   campaignId: string;
   onClose: () => void;
+  /** Fired after a batch match — closes the panel and refreshes the campaign. */
   onMatched: () => void;
+  /**
+   * Fired after a unmatch — refreshes the campaign's data WITHOUT closing the
+   * panel, so the user can unmatch several groups in one sitting. Optional:
+   * falls back to onMatched when not provided.
+   */
+  onChanged?: () => void;
 }
 
 // ─── Platform display ───────────────────────────────────────────────────────
@@ -106,7 +113,13 @@ function truncate(text: string, maxLen: number): string {
 
 type Tab = "matched" | "unmatched";
 
-export function ManualMatchPanel({ open, campaignId, onClose, onMatched }: ManualMatchPanelProps) {
+export function ManualMatchPanel({
+  open,
+  campaignId,
+  onClose,
+  onMatched,
+  onChanged,
+}: ManualMatchPanelProps) {
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("matched");
   const [loading, setLoading] = useState(false);
@@ -163,25 +176,50 @@ export function ManualMatchPanel({ open, campaignId, onClose, onMatched }: Manua
 
     setUnlinkingGroupId(group.id);
     try {
-      // Delete the first link — the backend dissolves the group once it
-      // drops below 2 links. For a 3-post group, removing one link leaves
-      // a valid 2-post group, so delete every link to fully dissolve it.
+      // Dissolve the whole group. Each DELETE removes one link AND writes a
+      // MatchExclusion between the removed post and every remaining post, so
+      // the auto-matcher can never re-link them. The backend deletes the
+      // UnifiedVideo once it drops below 2 links:
+      //   • 2-post group → 1st DELETE dissolves it; the 2nd 404s (group gone).
+      //   • 3-post group → 1st DELETE leaves a 2-post group; the 2nd
+      //     dissolves it; the 3rd 404s.
+      // A 404 means the group is already gone — stop, it's fully unmatched.
+      // We must still iterate every link so EVERY pairwise exclusion is
+      // recorded (a 3-post group needs all 3 pairs excluded).
+      let dissolved = false;
       for (const post of group.platformPosts) {
         const res = await fetch(
           `/api/unified-videos/${group.id}/link/${post.linkId}`,
           { method: "DELETE" },
         );
-        if (!res.ok && res.status !== 404) {
+        if (res.status === 404) {
+          dissolved = true;
+          break; // group already dissolved by an earlier DELETE
+        }
+        if (!res.ok) {
           const body = await res.json().catch(() => null);
           throw new Error(body?.error ?? "Failed to unmatch");
         }
-        if (res.status === 404) break; // group already dissolved
+        const body = await res.json().catch(() => null);
+        if (body?.groupRemoved) {
+          dissolved = true;
+          break;
+        }
+      }
+      if (!dissolved) {
+        // Defensive: a >3-post group should be impossible, but never leave
+        // a partially-unmatched group silently behind.
+        throw new Error("Group could not be fully unmatched");
       }
       toast.success("Unmatched");
+      // Refresh the panel's own lists, then refresh the campaign WITHOUT
+      // closing the panel so the user can unmatch more groups.
       await fetchAll();
-      onMatched();
+      (onChanged ?? onMatched)();
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : "Failed to unmatch");
+      // Re-sync after a partial failure so the UI reflects server truth.
+      await fetchAll();
     } finally {
       setUnlinkingGroupId(null);
     }

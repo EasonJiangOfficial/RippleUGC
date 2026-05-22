@@ -2139,6 +2139,11 @@ export default function CampaignDetailPage() {
           setMatchPanelOpen(false);
           fetchCampaign();
         }}
+        onChanged={() => {
+          // Unmatch — refresh campaign data but keep the panel open so the
+          // user can unmatch several groups in one session.
+          fetchCampaign();
+        }}
       />
 
     </div>

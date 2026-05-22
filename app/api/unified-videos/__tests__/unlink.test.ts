@@ -60,6 +60,12 @@ vi.mock("@/lib/prisma", () => {
     unifiedVideoLink: {
       delete: async ({ where }: any) => {
         store.deletedLinks.push(where.id);
+        // Mirror a real DB: remove the link row so a follow-up DELETE in
+        // the same group (the UI dissolves a 3-post group with 3 calls)
+        // sees the updated link set.
+        for (const uv of store.uvs) {
+          uv.links = uv.links.filter((l) => l.id !== where.id);
+        }
         return {};
       },
     },
@@ -185,5 +191,38 @@ describe("DELETE /api/unified-videos/[id]/link/[linkId]", () => {
     expect(store.exclusions).toHaveLength(2);
     const pairs = store.exclusions.map((e) => `${e.a}:${e.b}`).sort();
     expect(pairs).toEqual(["p1:p2", "p1:p3"]);
+  });
+
+  it("fully dissolving a 3-post group (the UI's per-link DELETE loop) records ALL 3 pairwise exclusions", async () => {
+    // The Match panel dissolves a group by DELETE-ing each link in turn.
+    // After the whole sequence, every pair in the original group must be
+    // excluded so the auto-matcher can never reconstruct it — directly OR
+    // transitively via a shared third post.
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        links: [
+          { id: "l1", platformPostId: "p1" },
+          { id: "l2", platformPostId: "p2" },
+          { id: "l3", platformPostId: "p3" },
+        ],
+      },
+    ];
+
+    // DELETE l1 → leaves {p2, p3}; writes p1↔p2, p1↔p3.
+    const r1 = await DELETE(makeReq(), ctx("uv1", "l1"));
+    expect((await r1.json()).groupRemoved).toBe(false);
+    // DELETE l2 → leaves {p3}; group dissolved; writes p2↔p3.
+    const r2 = await DELETE(makeReq(), ctx("uv1", "l2"));
+    expect((await r2.json()).groupRemoved).toBe(true);
+    // DELETE l3 → group already gone → 404 (loop stops here).
+    const r3 = await DELETE(makeReq(), ctx("uv1", "l3"));
+    expect(r3.status).toBe(404);
+
+    // All three pairs of the original 3-post group are now excluded.
+    const pairs = store.exclusions.map((e) => `${e.a}:${e.b}`).sort();
+    expect(pairs).toEqual(["p1:p2", "p1:p3", "p2:p3"]);
+    expect(store.deletedGroups).toEqual(["uv1"]);
   });
 });
