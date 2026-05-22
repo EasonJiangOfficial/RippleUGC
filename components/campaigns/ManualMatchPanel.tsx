@@ -621,8 +621,9 @@ function PlaceholderSlot({
   const [adding, setAdding] = useState<string | null>(null);
 
   // Load this platform's unmatched posts (scoped to the campaign) when the
-  // picker opens. MatchExclusion is honored server-side on the add request,
-  // so an excluded video that surfaces here is still safely rejected.
+  // picker opens. Every unmatched video on the platform is offered — a
+  // deliberate manual add intentionally OVERRIDES any prior manual-unmatch
+  // exclusion (the server clears the exclusion rows on the add request).
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
