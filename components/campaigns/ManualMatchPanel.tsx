@@ -164,7 +164,10 @@ export function ManualMatchPanel({
   const [matching, setMatching] = useState(false);
 
   // ── Fetch data ──
-  const fetchAll = useCallback(async () => {
+  // Returns the freshly-fetched unmatched posts (or null on failure) so a
+  // caller can reconcile selection state against server truth without
+  // racing the async `setUnmatchedPosts`.
+  const fetchAll = useCallback(async (): Promise<UnmatchedPost[] | null> => {
     setLoading(true);
     try {
       // Scope both lists to this campaign so an unattached account's
@@ -178,12 +181,16 @@ export function ManualMatchPanel({
         const data = await matchedRes.json();
         setMatchedGroups(data.items ?? []);
       }
+      let freshUnmatched: UnmatchedPost[] | null = null;
       if (unmatchedRes.ok) {
         const data = await unmatchedRes.json();
-        setUnmatchedPosts(data.items ?? []);
+        freshUnmatched = (data.items ?? []) as UnmatchedPost[];
+        setUnmatchedPosts(freshUnmatched);
       }
+      return freshUnmatched;
     } catch {
       toast.error("Failed to load videos");
+      return null;
     } finally {
       setLoading(false);
     }
@@ -341,9 +348,26 @@ export function ManualMatchPanel({
     // Partial failure — keep the failed matches selected so they aren't lost,
     // refresh the lists, and do NOT close the panel.
     toast.error(`${succeeded} matched, ${failedMatches.length} failed`);
-    setSelection(selectionFromMatches(failedMatches));
-    await fetchAll();
-    onChanged?.();
+    const freshUnmatched = await fetchAll();
+    // Reconcile the failed matches against the refreshed unmatched set: a
+    // "failure" may actually have committed server-side (ambiguous network
+    // error) or had a post claimed by another tab. Drop any match whose
+    // posts are no longer all unmatched — restoring those would leave
+    // ghost "@?" rows the user can only ever 409 on. Only keep matches
+    // whose every post is still genuinely unmatched.
+    if (freshUnmatched) {
+      const stillUnmatched = new Set(freshUnmatched.map((p) => p.id));
+      const retryable = failedMatches.filter((m) =>
+        m.postIds.every((id) => stillUnmatched.has(id)),
+      );
+      setSelection(selectionFromMatches(retryable));
+    } else {
+      // Refresh itself failed — keep the failed matches so nothing is lost.
+      setSelection(selectionFromMatches(failedMatches));
+    }
+    // Mirror add/remove: fall back to onMatched so the campaign view still
+    // refreshes when the optional onChanged handler isn't supplied.
+    (onChanged ?? onMatched)();
   }
 
   // ── Render ──
