@@ -20,6 +20,11 @@ import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard"
 
 import { useToast } from "@/lib/toast-context";
 import { openOAuthPopup } from "@/lib/oauth-popup";
+import {
+  calcPay,
+  viewsByPlatform,
+  type ViewBonusTier,
+} from "@/lib/campaign-earnings";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -61,11 +66,6 @@ import { format, isBefore, isSameDay, subDays } from "date-fns";
 type SortOption = "recent" | "upcoming" | "oldest";
 type PlatformFilter = "ALL" | "instagram" | "tiktok";
 type TimeRange = "7d" | "30d" | "90d";
-
-interface ViewBonusTier {
-  views: number;
-  bonus: number;
-}
 
 interface PostTarget {
   id: string;
@@ -147,6 +147,25 @@ const TikTokIcon = ({ className }: { className?: string }) => (
   </svg>
 );
 
+/**
+ * Platform icon for a synced/matched video post. Handles all 3 platforms —
+ * a YouTube post must NOT fall through to the TikTok icon.
+ */
+function VideoPostPlatformIcon({
+  platform,
+  className,
+}: {
+  platform: string;
+  className?: string;
+}) {
+  const p = platform.toUpperCase();
+  if (p === "INSTAGRAM")
+    return <Instagram className={`${className ?? ""} text-blue-400`} />;
+  if (p === "YOUTUBE")
+    return <Youtube className={`${className ?? ""} text-red-500`} />;
+  return <TikTokIcon className={className} />;
+}
+
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
@@ -187,22 +206,6 @@ function buildPlaceholderData() {
     instagram: Math.round(Math.sin(i / 4) * 1.5 + 2),
     tiktok: Math.round(Math.cos(i / 3.5) * 1.2 + 1.8),
   }));
-}
-
-/** Returns the applicable pay for a video — uses the highest single-platform view count for tier matching */
-function calcPay(perPlatformViews: number[], basePayPerVideo: number, tiers: ViewBonusTier[], bonusMode: string = "REPLACE", basePayMinViews: number = 0): { pay: number; tier: ViewBonusTier | null } {
-  const bestViews = Math.max(0, ...perPlatformViews);
-  // Base pay requires minimum views (0 = no minimum)
-  const basePay = basePayMinViews > 0 && bestViews < basePayMinViews ? 0 : basePayPerVideo;
-  const sorted = [...tiers].sort((a, b) => a.views - b.views);
-  let matchedTier: ViewBonusTier | null = null;
-  for (const tier of sorted) {
-    if (bestViews >= tier.views) { matchedTier = tier; }
-  }
-  const pay = matchedTier
-    ? (bonusMode === "ADD" ? basePay + matchedTier.bonus : Math.max(basePay, matchedTier.bonus))
-    : basePay;
-  return { pay, tier: matchedTier };
 }
 
 function fmt(n: number) {
@@ -934,13 +937,15 @@ export default function CampaignDetailPage() {
   // Revenue calculations — must be before early returns to satisfy Rules of Hooks
   const payPerVideo = campaign?.paymentPerVideo ?? 0;
   const bonusTiers = (campaign?.viewBonuses ?? []) as ViewBonusTier[];
-  const bonusMode = campaign?.viewBonusMode ?? "REPLACE";
+  const bonusMode = campaign?.viewBonusMode === "ADD" ? "ADD" : "REPLACE";
   const revenueByVideo = useMemo(() => {
     return campaignVideos.map((video) => {
-      const igViews = video.posts.filter((p) => p.platform === "INSTAGRAM").reduce((s, p) => s + p.viewCount, 0);
-      const ttViews = video.posts.filter((p) => p.platform === "TIKTOK").reduce((s, p) => s + p.viewCount, 0);
-      const { pay, tier } = calcPay([igViews, ttViews], payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews ?? 0);
-      return { video, igViews, ttViews, totalViews: video.totalViews, pay, total: pay, tier };
+      // Sum views per platform across all members (Instagram / TikTok /
+      // YouTube). calcPay tier-matches on the best single-platform total,
+      // so every connected platform must be represented here.
+      const perPlatformViews = Object.values(viewsByPlatform(video.posts));
+      const { pay, tier } = calcPay(perPlatformViews, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews ?? 0);
+      return { video, perPlatformViews, totalViews: video.totalViews, pay, total: pay, tier };
     });
     // basePayMinViews must be a dependency — calcPay gates base pay on it, so
     // a campaign rate edit that changes the view minimum has to recompute.
@@ -1942,8 +1947,6 @@ export default function CampaignDetailPage() {
                   sortedVideos
                     .slice((videosPage - 1) * 5, videosPage * 5)
                     .map((video, i) => {
-                    const igPost = video.posts.find((p) => p.platform === "INSTAGRAM");
-                    const ttPost = video.posts.find((p) => p.platform === "TIKTOK");
                     return (
                       <motion.div
                         key={video.id}
@@ -1983,24 +1986,24 @@ export default function CampaignDetailPage() {
                             </div>
 
                             <div className="flex items-center gap-4 flex-wrap">
-                              {igPost && (
-                                <div className="flex items-center gap-1 text-xs text-themed-muted">
-                                  <Instagram className="w-3.5 h-3.5 text-blue-400" />
-                                  <span>@{igPost.username}</span>
+                              {/* Per-platform stats — driven by the video's
+                                  actual members (Instagram / TikTok / YouTube),
+                                  never a hardcoded 2-platform list. */}
+                              {video.posts.map((post) => (
+                                <div
+                                  key={post.id}
+                                  className="flex items-center gap-1 text-xs text-themed-muted"
+                                >
+                                  <VideoPostPlatformIcon
+                                    platform={post.platform}
+                                    className="w-3.5 h-3.5"
+                                  />
+                                  <span>@{post.username}</span>
                                   <span className="text-themed-dim ml-1 flex items-center gap-0.5">
-                                    <Eye className="w-3 h-3" />{formatCount(igPost.viewCount)}
+                                    <Eye className="w-3 h-3" />{formatCount(post.viewCount)}
                                   </span>
                                 </div>
-                              )}
-                              {ttPost && (
-                                <div className="flex items-center gap-1 text-xs text-themed-muted">
-                                  <TikTokIcon className="w-3 h-3 text-themed-muted" />
-                                  <span>@{ttPost.username}</span>
-                                  <span className="text-themed-dim ml-1 flex items-center gap-0.5">
-                                    <Eye className="w-3 h-3" />{formatCount(ttPost.viewCount)}
-                                  </span>
-                                </div>
-                              )}
+                              ))}
                               {video.totalViews > 0 && (
                                 <div className="flex items-center gap-1 text-xs text-emerald-400/80 ml-auto">
                                   <TrendingUp className="w-3.5 h-3.5" />

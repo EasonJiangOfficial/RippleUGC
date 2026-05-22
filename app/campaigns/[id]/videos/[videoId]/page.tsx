@@ -9,6 +9,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { motion } from "framer-motion";
 import { format } from "date-fns";
 import { UnlinkButton } from "@/components/campaigns/UnlinkButton";
+import { getPlatformPostUrl, platformStyles } from "@/lib/platform-display";
 import {
   ArrowLeft,
   Eye,
@@ -17,6 +18,7 @@ import {
   CalendarDays,
   Video,
   Instagram,
+  Youtube,
   Link2,
   ExternalLink,
 } from "lucide-react";
@@ -65,9 +67,17 @@ const TikTokIcon = ({ className }: { className?: string }) => (
   </svg>
 );
 
+/**
+ * Platform icon for a posted video. Handles all 3 platforms — a YouTube
+ * post must NOT fall through to the TikTok icon.
+ */
 function PlatformIcon({ platform, className }: { platform: string; className?: string }) {
-  if (platform === "INSTAGRAM" || platform === "instagram") {
+  const p = platform.toUpperCase();
+  if (p === "INSTAGRAM") {
     return <Instagram className={className} />;
+  }
+  if (p === "YOUTUBE") {
+    return <Youtube className={className} />;
   }
   return <TikTokIcon className={className} />;
 }
@@ -78,16 +88,6 @@ function fmtNumber(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return n.toLocaleString();
-}
-
-function getPlatformPostUrl(platform: string, platformPostId: string, username: string): string | null {
-  if (platform === "INSTAGRAM" || platform === "instagram") {
-    return `https://www.instagram.com/reel/${platformPostId}/`;
-  }
-  if (platform === "TIKTOK" || platform === "tiktok") {
-    return `https://www.tiktok.com/@${username}/video/${platformPostId}`;
-  }
-  return null;
 }
 
 // ─── Main Component ─────────────────────────────────────────────────────────
@@ -232,6 +232,7 @@ export default function PostedVideoDetailPage() {
         <div className="space-y-3">
           {video.posts.map((post) => {
             const externalUrl = getPlatformPostUrl(post.platform, post.platformPostId, post.username);
+            const styles = platformStyles(post.platform);
 
             return (
               <motion.div
@@ -242,16 +243,10 @@ export default function PostedVideoDetailPage() {
                 <div className="flex items-center gap-4 p-4 rounded-xl surface-secondary border border-themed">
                   {/* Platform icon + username */}
                   <div className="flex items-center gap-2.5 min-w-[160px]">
-                    <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${
-                      post.platform === "INSTAGRAM"
-                        ? "bg-blue-500/10 border border-blue-500/20"
-                        : "bg-white/10 border border-white/20"
-                    }`}>
+                    <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${styles.badgeClass}`}>
                       <PlatformIcon
                         platform={post.platform}
-                        className={`w-4 h-4 ${
-                          post.platform === "INSTAGRAM" ? "text-blue-400" : "text-themed-muted"
-                        }`}
+                        className={`w-4 h-4 ${styles.iconClass}`}
                       />
                     </div>
                     <div>
@@ -328,7 +323,7 @@ export default function PostedVideoDetailPage() {
                 <div className="flex items-center gap-2 mb-2">
                   <PlatformIcon
                     platform={post.platform}
-                    className={`w-3.5 h-3.5 ${post.platform === "INSTAGRAM" ? "text-blue-400" : "text-themed-muted"}`}
+                    className={`w-3.5 h-3.5 ${platformStyles(post.platform).iconClass}`}
                   />
                   <span className="text-xs font-medium text-themed-muted">@{post.username}</span>
                 </div>
