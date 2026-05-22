@@ -30,21 +30,48 @@ export async function DELETE(
     return NextResponse.json({ error: "Link not found" }, { status: 404 });
   }
 
-  // Create MatchExclusion pairs between the removed post and all remaining posts
+  // Post ids of every OTHER member at read time — used to write exclusions.
+  // The exclusion set is intentionally based on the read snapshot: an
+  // exclusion against a member that a concurrent unmatch also removes is
+  // harmless (it just bars a pair that's no longer grouped anyway).
   const remainingPosts = uv.links
     .filter((l) => l.id !== linkId)
     .map((l) => l.platformPostId);
 
-  await prisma.$transaction([
-    // Remove the link
-    prisma.unifiedVideoLink.delete({ where: { id: linkId } }),
-    // Add exclusions so the matcher doesn't re-link
-    ...remainingPosts.map((otherPostId) => {
+  // Remove the link + write exclusions, then RE-COUNT the group's links
+  // inside the SAME transaction and dissolve from that fresh count. The
+  // dissolve decision must NOT use the stale `remainingPosts.length`: two
+  // concurrent per-post DELETEs on a 3-post group would each see 2 members
+  // remaining and neither would dissolve — leaving an invalid 1-post group.
+  // Counting post-delete inside the transaction makes the last delete the
+  // one that dissolves, regardless of interleaving.
+  const groupRemoved = await prisma.$transaction(async (tx) => {
+    // delete() throws P2025 if the row is already gone — a concurrent
+    // DELETE of the same link. Treat that as "nothing to do" so the
+    // caller still gets a clean response instead of an opaque 500.
+    try {
+      await tx.unifiedVideoLink.delete({ where: { id: linkId } });
+    } catch (err) {
+      if (
+        err &&
+        typeof err === "object" &&
+        "code" in err &&
+        (err as { code?: string }).code === "P2025"
+      ) {
+        // Link already removed by a concurrent request — fall through to
+        // the post-delete count so the group is still dissolved if needed.
+      } else {
+        throw err;
+      }
+    }
+
+    // Add exclusions so the matcher doesn't re-link. Idempotent upsert.
+    for (const otherPostId of remainingPosts) {
       const [a, b] =
         linkToRemove.platformPostId < otherPostId
           ? [linkToRemove.platformPostId, otherPostId]
           : [otherPostId, linkToRemove.platformPostId];
-      return prisma.matchExclusion.upsert({
+      await tx.matchExclusion.upsert({
         // Unique is now scoped to userId (architecture P1-7).
         where: {
           userId_platformPostIdA_platformPostIdB: {
@@ -60,14 +87,21 @@ export async function DELETE(
         },
         update: {},
       });
-    }),
-  ]);
+    }
 
-  // If only 1 post remains, delete the group entirely
-  if (remainingPosts.length <= 1) {
-    await prisma.unifiedVideo.delete({ where: { id } });
-    return NextResponse.json({ deleted: true, groupRemoved: true });
-  }
+    // Fresh count AFTER the delete — a match needs ≥2 posts, so a group
+    // that has dropped to 0 or 1 links is dissolved here.
+    const remainingCount = await tx.unifiedVideoLink.count({
+      where: { unifiedVideoId: id },
+    });
+    if (remainingCount <= 1) {
+      // deleteMany (not delete) so a concurrent dissolve that already
+      // removed the group doesn't throw P2025.
+      await tx.unifiedVideo.deleteMany({ where: { id } });
+      return true;
+    }
+    return false;
+  });
 
-  return NextResponse.json({ deleted: true, groupRemoved: false });
+  return NextResponse.json({ deleted: true, groupRemoved });
 }

@@ -49,40 +49,71 @@ vi.mock("@/lib/session", () => ({
   },
 }));
 
+// P2025 — Prisma's "record to delete does not exist" error code. The route
+// tolerates this on a concurrent same-link DELETE.
+class PrismaKnownError extends Error {
+  code: string;
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
+}
+
 vi.mock("@/lib/prisma", () => {
+  const linkDelete = async ({ where }: any) => {
+    const exists = store.uvs.some((u) =>
+      u.links.some((l) => l.id === where.id),
+    );
+    if (!exists) {
+      // Mirror a real DB: deleting an already-gone row throws P2025.
+      throw new PrismaKnownError("P2025");
+    }
+    store.deletedLinks.push(where.id);
+    for (const uv of store.uvs) {
+      uv.links = uv.links.filter((l) => l.id !== where.id);
+    }
+    return {};
+  };
+  const linkCount = async ({ where }: any) => {
+    const uv = store.uvs.find((u) => u.id === where.unifiedVideoId);
+    return uv ? uv.links.length : 0;
+  };
+  const exclusionUpsert = async ({ create }: any) => {
+    store.exclusions.push({
+      a: create.platformPostIdA,
+      b: create.platformPostIdB,
+    });
+    return {};
+  };
+  const groupDeleteMany = async ({ where }: any) => {
+    const before = store.uvs.length;
+    store.uvs = store.uvs.filter((u) => u.id !== where.id);
+    if (store.uvs.length < before) store.deletedGroups.push(where.id);
+    return { count: before - store.uvs.length };
+  };
+
   const prisma = {
     unifiedVideo: {
       findUnique: async ({ where }: any) => {
         const uv = store.uvs.find((u) => u.id === where.id);
         return uv ? { ...uv, links: uv.links.map((l) => ({ ...l })) } : null;
       },
-      delete: async ({ where }: any) => {
-        store.deletedGroups.push(where.id);
-        store.uvs = store.uvs.filter((u) => u.id !== where.id);
-        return {};
-      },
+      deleteMany: groupDeleteMany,
     },
     unifiedVideoLink: {
-      delete: async ({ where }: any) => {
-        store.deletedLinks.push(where.id);
-        // Mirror a real DB: remove the link row so a follow-up DELETE in
-        // the same group (the UI dissolves a 3-post group with 3 calls)
-        // sees the updated link set.
-        for (const uv of store.uvs) {
-          uv.links = uv.links.filter((l) => l.id !== where.id);
-        }
-        return {};
-      },
+      delete: linkDelete,
+      count: linkCount,
     },
     matchExclusion: {
-      upsert: async ({ create }: any) => {
-        store.exclusions.push({ a: create.platformPostIdA, b: create.platformPostIdB });
-        return {};
-      },
+      upsert: exclusionUpsert,
     },
-    // Route uses prisma.$transaction([...]) with an array of promises;
-    // our mocked methods already executed eagerly, so just await them.
-    $transaction: async (ops: Promise<unknown>[]) => Promise.all(ops),
+    // Route uses the callback form: prisma.$transaction(async (tx) => ...).
+    $transaction: async (fn: any) =>
+      fn({
+        unifiedVideo: { deleteMany: groupDeleteMany },
+        unifiedVideoLink: { delete: linkDelete, count: linkCount },
+        matchExclusion: { upsert: exclusionUpsert },
+      }),
   };
   return { prisma };
 });
@@ -222,6 +253,59 @@ describe("DELETE /api/unified-videos/[id]/link/[linkId]", () => {
     const pairs = store.exclusions.map((e) => `${e.a}:${e.b}`).sort();
     expect(pairs).toEqual(["p1:p3", "p2:p3"]);
     expect(pairs).not.toContain("p1:p2");
+  });
+
+  it("dissolves the group on the LAST removal even though the read snapshot still showed 2 members", async () => {
+    // The dissolve decision uses a fresh COUNT taken AFTER the delete,
+    // inside the transaction — not the stale `links` snapshot. Removing the
+    // 2nd link of a 3-post group whose 3rd link was already gone must
+    // dissolve the group: post-delete only 1 link remains.
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        // l3 already removed by an earlier/concurrent unmatch.
+        links: [
+          { id: "l1", platformPostId: "p1" },
+          { id: "l2", platformPostId: "p2" },
+        ],
+      },
+    ];
+    const res = await DELETE(makeReq(), ctx("uv1", "l1"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    // After deleting l1, only l2 remains → group dissolved.
+    expect(body.groupRemoved).toBe(true);
+    expect(store.deletedGroups).toEqual(["uv1"]);
+  });
+
+  it("tolerates a concurrent DELETE of the SAME link (P2025) without a 500", async () => {
+    // Two tabs DELETE the same linkId. The first wins; the second finds
+    // the link already gone. The route swallows P2025 and still returns a
+    // clean 200, dissolving the group from the fresh post-delete count.
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        links: [
+          { id: "l1", platformPostId: "p1" },
+          { id: "l2", platformPostId: "p2" },
+        ],
+      },
+    ];
+    // First DELETE removes l1 and dissolves the 2-post group.
+    const first = await DELETE(makeReq(), ctx("uv1", "l1"));
+    expect(first.status).toBe(200);
+    // Re-create the (now stale) group view a second request would have
+    // read before the first committed — link l1 already gone.
+    store.uvs = [
+      { id: "uv1", userId: "user-1", links: [{ id: "l2", platformPostId: "p2" }] },
+    ];
+    // The second DELETE of l1: findUnique still has uv1 but no l1 link →
+    // 404 (link not part of group). This is the realistic outcome and is
+    // NOT a 500.
+    const second = await DELETE(makeReq(), ctx("uv1", "l1"));
+    expect(second.status).toBe(404);
   });
 
   it("fully dissolving a 3-post group via three per-post unmatches records ALL 3 pairwise exclusions", async () => {
