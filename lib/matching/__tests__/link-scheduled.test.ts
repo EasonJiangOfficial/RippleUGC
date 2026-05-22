@@ -43,6 +43,9 @@ const store = vi.hoisted(() => ({
   userId: "user-1",
   scheduled: [] as ScheduledSeed[],
   platformPosts: [] as PlatformPostSeed[],
+  exclusions: [] as { platformPostIdA: string; platformPostIdB: string }[],
+  /** Links of existing groups, keyed for the unifiedVideoLink.findMany mock. */
+  existingLinks: [] as { unifiedVideoId: string; platformPostId: string }[],
   createdGroups: [] as { userId: string; videoId: string | null; postIds: string[] }[],
   addedLinks: [] as { unifiedVideoId: string; platformPostId: string }[],
   seq: 0,
@@ -95,7 +98,19 @@ vi.mock("@/lib/prisma", () => {
         return { id };
       },
     },
+    matchExclusion: {
+      findMany: async () =>
+        store.exclusions.map((e) => ({
+          platformPostIdA: e.platformPostIdA,
+          platformPostIdB: e.platformPostIdB,
+        })),
+    },
     unifiedVideoLink: {
+      // groupHasExclusion()-style lookup: members of an existing group.
+      findMany: async ({ where }: any) =>
+        store.existingLinks
+          .filter((l) => l.unifiedVideoId === where.unifiedVideoId)
+          .map((l) => ({ platformPostId: l.platformPostId })),
       createMany: async ({ data }: any) => {
         for (const row of data) {
           store.addedLinks.push({
@@ -115,6 +130,8 @@ import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 function resetStore() {
   store.scheduled = [];
   store.platformPosts = [];
+  store.exclusions = [];
+  store.existingLinks = [];
   store.createdGroups = [];
   store.addedLinks = [];
   store.seq = 0;
@@ -303,6 +320,153 @@ describe("linkFromScheduledPosts", () => {
 
     const result = await linkFromScheduledPosts(store.userId);
     expect(result.groupsCreated).toBe(0);
+    expect(result.linksCreated).toBe(0);
+    expect(store.addedLinks).toHaveLength(0);
+  });
+});
+
+describe("linkFromScheduledPosts — manual-unmatch exclusions", () => {
+  it("does NOT re-create a new group for a pair the user manually unmatched", async () => {
+    // The pair came from the same ScheduledPost, but the user unmatched it.
+    // A later scheduled-link pass must respect that — no group is recreated.
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null },
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: null },
+    ];
+    store.exclusions = [{ platformPostIdA: "pp-ig", platformPostIdB: "pp-tt" }];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(0);
+    expect(result.linksCreated).toBe(0);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("excludes only the unmatched pair in a 3-platform scheduled post, keeping the rest", async () => {
+    // IG↔TT was unmatched. YT still matches both — but a new group must not
+    // co-group IG and TT. The largest exclusion-free subset is a 2-post
+    // group: {IG, YT} or {TT, YT}, never the IG/TT pair together.
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+          { connectedAccountId: "acc-yt", platformPostId: "yt-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null },
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: null },
+      { id: "pp-yt", connectedAccountId: "acc-yt", platformPostId: "yt-media", platform: "YOUTUBE", linkedGroupId: null },
+    ];
+    store.exclusions = [{ platformPostIdA: "pp-ig", platformPostIdB: "pp-tt" }];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    const grouped = store.createdGroups[0].postIds;
+    expect(grouped).toContain("pp-yt");
+    expect(grouped).toHaveLength(2);
+    // IG and TT are never co-grouped.
+    expect(grouped.includes("pp-ig") && grouped.includes("pp-tt")).toBe(false);
+  });
+
+  it("picks the optimal exclusion-free subset for chained exclusions {A,B} + {B,C}", async () => {
+    // IG↔TT and TT↔YT are both unmatched, but IG↔YT is fine. A naive greedy
+    // pass in the wrong order would keep only TT and discard the valid
+    // {IG, YT} pair. The exhaustive subset search must keep {IG, YT}.
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-tt", platformPostId: "tt-media" },
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-yt", platformPostId: "yt-media" },
+        ],
+      },
+    ];
+    // TT is listed first so a left-to-right greedy pass would lock onto it.
+    store.platformPosts = [
+      { id: "pp-tt", connectedAccountId: "acc-tt", platformPostId: "tt-media", platform: "TIKTOK", linkedGroupId: null },
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: null },
+      { id: "pp-yt", connectedAccountId: "acc-yt", platformPostId: "yt-media", platform: "YOUTUBE", linkedGroupId: null },
+    ];
+    store.exclusions = [
+      { platformPostIdA: "pp-ig", platformPostIdB: "pp-tt" },
+      { platformPostIdA: "pp-tt", platformPostIdB: "pp-yt" },
+    ];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    expect(result.groupsCreated).toBe(1);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["pp-ig", "pp-yt"]);
+  });
+
+  it("does NOT add two mutually-unmatched posts into the same existing group", async () => {
+    // g-existing holds pp-c. pp-a and pp-b are both free and from the same
+    // scheduled post, but the user unmatched pp-a from pp-b. Only one of
+    // them may join g-existing — the excluded pair must never co-group.
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-a", platformPostId: "a-media" },
+          { connectedAccountId: "acc-b", platformPostId: "b-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-a", connectedAccountId: "acc-a", platformPostId: "a-media", platform: "INSTAGRAM", linkedGroupId: null },
+      { id: "pp-b", connectedAccountId: "acc-b", platformPostId: "b-media", platform: "TIKTOK", linkedGroupId: null },
+    ];
+    // A 3rd, already-grouped post forces the existing-group branch.
+    store.scheduled[0].targets.push({ connectedAccountId: "acc-c", platformPostId: "c-media" });
+    store.platformPosts.push({ id: "pp-c", connectedAccountId: "acc-c", platformPostId: "c-media", platform: "YOUTUBE", linkedGroupId: "g-existing" });
+    store.existingLinks = [{ unifiedVideoId: "g-existing", platformPostId: "pp-c" }];
+    store.exclusions = [{ platformPostIdA: "pp-a", platformPostIdB: "pp-b" }];
+
+    const result = await linkFromScheduledPosts(store.userId);
+    // Only ONE of pp-a / pp-b joins — never both.
+    expect(result.linksCreated).toBe(1);
+    expect(store.addedLinks).toHaveLength(1);
+    expect(["pp-a", "pp-b"]).toContain(store.addedLinks[0].platformPostId);
+  });
+
+  it("does NOT add an unlinked post to an existing group it was unmatched from", async () => {
+    // pp-ig is in g-existing; pp-yt is free and from the same scheduled post,
+    // but the user manually unmatched pp-yt from pp-ig. It must not re-join.
+    store.scheduled = [
+      {
+        id: "sp1",
+        videoId: "v1",
+        targets: [
+          { connectedAccountId: "acc-ig", platformPostId: "ig-media" },
+          { connectedAccountId: "acc-yt", platformPostId: "yt-media" },
+        ],
+      },
+    ];
+    store.platformPosts = [
+      { id: "pp-ig", connectedAccountId: "acc-ig", platformPostId: "ig-media", platform: "INSTAGRAM", linkedGroupId: "g-existing" },
+      { id: "pp-yt", connectedAccountId: "acc-yt", platformPostId: "yt-media", platform: "YOUTUBE", linkedGroupId: null },
+    ];
+    store.existingLinks = [
+      { unifiedVideoId: "g-existing", platformPostId: "pp-ig" },
+    ];
+    store.exclusions = [{ platformPostIdA: "pp-ig", platformPostIdB: "pp-yt" }];
+
+    const result = await linkFromScheduledPosts(store.userId);
     expect(result.linksCreated).toBe(0);
     expect(store.addedLinks).toHaveLength(0);
   });
