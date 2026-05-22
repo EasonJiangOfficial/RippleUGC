@@ -14,6 +14,7 @@ import {
   MessageSquare,
   Building2,
   Sparkles,
+  LayoutTemplate,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -30,6 +31,7 @@ import AdminCostsTab from "./components/AdminCostsTab";
 import AdminFeedbackTab from "./components/AdminFeedbackTab";
 import AdminBrandBillingTab from "./components/AdminBrandBillingTab";
 import AdminInspirationTab from "./components/AdminInspirationTab";
+import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -46,7 +48,7 @@ export default function AdminPage() {
   const [settingsForm, setSettingsForm] = useState<SiteSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [activeTab, setActiveTab] = useState<"stats" | "settings" | "manage" | "debug" | "costs" | "feedback" | "brand-billing" | "inspiration-content">("stats");
+  const [activeTab, setActiveTab] = useState<"stats" | "settings" | "manage" | "debug" | "costs" | "feedback" | "brand-billing" | "inspiration-content" | "portfolio-builder">("stats");
 
   // Usage tracker
   const [usageData, setUsageData] = useState<UsageData | null>(null);
@@ -626,7 +628,7 @@ export default function AdminPage() {
           </div>
 
           {/* Tab switcher */}
-          <div className="flex gap-1 surface-secondary rounded-xl p-1">
+          <div className="flex flex-wrap gap-1 surface-secondary rounded-xl p-1">
             <button
               onClick={() => setActiveTab("stats")}
               className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
@@ -720,6 +722,17 @@ export default function AdminPage() {
               <Sparkles className="w-4 h-4 inline mr-1.5" />
               Inspiration
             </button>
+            <button
+              onClick={() => setActiveTab("portfolio-builder")}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                activeTab === "portfolio-builder"
+                  ? "bg-blue-600/20 text-blue-400"
+                  : "text-themed-muted hover:text-themed"
+              }`}
+            >
+              <LayoutTemplate className="w-4 h-4 inline mr-1.5" />
+              Portfolio Builder
+            </button>
           </div>
         </div>
 
@@ -795,6 +808,8 @@ export default function AdminPage() {
             <AdminBrandBillingTab />
           ) : activeTab === "inspiration-content" ? (
             <AdminInspirationTab />
+          ) : activeTab === "portfolio-builder" ? (
+            <AdminPortfolioBuilderTab />
           ) : null}
         </AnimatePresence>
       </div>
