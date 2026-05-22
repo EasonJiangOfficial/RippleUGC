@@ -298,4 +298,89 @@ describe("removeCommitted", () => {
     expect(removeCommitted(s, 5)).toBe(s);
     expect(removeCommitted(s, -1)).toBe(s);
   });
+
+  it("removing the first of two committed matches keeps the second and the draft", () => {
+    // Build: commit {ig1,tt1}, commit {ig2,tt2}, leave {ig3} in draft.
+    let s = selectPost(emptySelection(), ig("ig1"));
+    s = selectPost(s, tt("tt1"));
+    s = selectPost(s, ig("ig2")); // commit {ig1,tt1}, draft={ig2}
+    s = selectPost(s, tt("tt2"));
+    s = selectPost(s, ig("ig3")); // commit {ig2,tt2}, draft={ig3}
+    expect(s.committed).toHaveLength(2);
+    s = removeCommitted(s, 0);
+    // The second committed match survives and the draft is untouched.
+    expect(s.committed).toEqual([{ postIds: ["ig2", "tt2"] }]);
+    expect(s.draft).toEqual({ INSTAGRAM: "ig3" });
+  });
+});
+
+describe("selectPost — multi-match workflow (end to end)", () => {
+  it("builds 3 committed matches plus a ready draft, finalizing to 4 groups", () => {
+    let s = emptySelection();
+    // Match 1: ig1+tt1
+    s = selectPost(s, ig("ig1"));
+    s = selectPost(s, tt("tt1"));
+    // Click ig2 → commits match 1, draft={ig2}
+    s = selectPost(s, ig("ig2"));
+    s = selectPost(s, tt("tt2"));
+    // Click ig3 → commits match 2, draft={ig3}
+    s = selectPost(s, ig("ig3"));
+    s = selectPost(s, tt("tt3"));
+    s = selectPost(s, yt("yt3")); // 2→3 completion stays in draft 3
+    // Click ig4 → commits the 3-post match 3, draft={ig4}
+    s = selectPost(s, ig("ig4"));
+    s = selectPost(s, tt("tt4")); // draft 4 ready
+    expect(s.committed).toHaveLength(3);
+    expect(s.committed[2].postIds.sort()).toEqual(["ig3", "tt3", "yt3"]);
+    const finals = finalizeMatches(s);
+    expect(finals).toHaveLength(4);
+    expect(finals[3].postIds.sort()).toEqual(["ig4", "tt4"]);
+  });
+});
+
+describe("selectPost — toggle-off then reselect", () => {
+  it("toggling a draft post off and clicking a different post on that platform re-fills the slot", () => {
+    let s = selectPost(emptySelection(), ig("ig1"));
+    s = selectPost(s, ig("ig1")); // toggle off — draft empty
+    expect(s.draft).toEqual({});
+    s = selectPost(s, ig("ig2")); // empty slot again → fills with ig2
+    expect(s.draft).toEqual({ INSTAGRAM: "ig2" });
+    expect(s.committed).toEqual([]);
+  });
+
+  it("toggling off the only complete-pair member makes the draft incomplete again", () => {
+    let s = selectPost(emptySelection(), ig("ig1"));
+    s = selectPost(s, tt("tt1"));
+    expect(isDraftComplete(s.draft)).toBe(true);
+    s = selectPost(s, tt("tt1")); // toggle TikTok off
+    expect(isDraftComplete(s.draft)).toBe(false);
+    expect(finalizeMatches(s)).toEqual([]);
+  });
+});
+
+describe("selectPost — committed posts stay immutable", () => {
+  it("clicking any post already locked into a committed match is a pure no-op", () => {
+    let s = selectPost(emptySelection(), ig("ig1"));
+    s = selectPost(s, tt("tt1"));
+    s = selectPost(s, ig("ig2")); // commit {ig1,tt1}
+    const before = s;
+    // ig1 and tt1 are now locked — clicking either returns the SAME state.
+    expect(selectPost(s, ig("ig1"))).toBe(before);
+    expect(selectPost(s, tt("tt1"))).toBe(before);
+  });
+});
+
+describe("selectionFromMatches — restore a 3-post match", () => {
+  it("round-trips a mixed 2-post and 3-post match set", () => {
+    const matches = [
+      { postIds: ["ig1", "tt1", "yt1"] },
+      { postIds: ["ig2", "tt2"] },
+    ];
+    const s = selectionFromMatches(matches);
+    expect(s.draft).toEqual({});
+    expect(s.committed).toEqual(matches);
+    // finalize gives back exactly the input (draft is empty).
+    expect(finalizeMatches(s)).toEqual(matches);
+    expect(pendingMatchCount(s)).toBe(2);
+  });
 });
