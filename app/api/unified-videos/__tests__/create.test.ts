@@ -11,8 +11,12 @@
  *  - no post is already in a group;
  *  - all posts belong to the SAME, non-null campaign (cross-campaign
  *    leakage guard — a UnifiedVideo only ever holds one campaign's posts);
- *  - no requested pair carries a manual-unmatch MatchExclusion;
  *  - a final transactional re-check that no post was claimed concurrently.
+ *
+ * A deliberate manual match is NOT blocked by a prior manual-unmatch
+ * MatchExclusion — the user explicitly changed their mind. Instead, the
+ * create transaction DELETES any MatchExclusion rows between the grouped
+ * posts so the auto-matchers stop treating them as "must stay apart".
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -31,7 +35,9 @@ const store = vi.hoisted(() => ({
   posts: [] as PostRow[],
   sessionUserId: "user-1" as string | null,
   rateAllowed: true,
-  // Canonical-sorted excluded pairs ("a:b").
+  // Canonical-sorted excluded pairs ("a:b"). A deliberate manual match
+  // CLEARS any of these whose pair is fully inside the request, instead of
+  // being blocked by them.
   exclusions: [] as { a: string; b: string }[],
   // Post ids claimed by a group at transaction time — simulates a
   // concurrent link/match that grabbed a post after the pre-checks.
@@ -80,17 +86,6 @@ vi.mock("@/lib/prisma", () => {
             unifiedVideoLink: p.linked ? { id: `link-${p.id}` } : null,
           })),
     },
-    matchExclusion: {
-      findFirst: async ({ where }: any) => {
-        const wanted = new Set(
-          (where.OR ?? []).map((o: any) =>
-            keyOf(o.platformPostIdA, o.platformPostIdB),
-          ),
-        );
-        const hit = store.exclusions.find((e) => wanted.has(keyOf(e.a, e.b)));
-        return hit ? { id: "ex" } : null;
-      },
-    },
     $transaction: async (fn: any) => {
       const tx = {
         unifiedVideoLink: {
@@ -98,6 +93,23 @@ vi.mock("@/lib/prisma", () => {
             store.txClaimedPostIds
               .filter((id) => where.platformPostId.in.includes(id))
               .map((id) => ({ id: `claimed-${id}` })),
+        },
+        // The create transaction CLEARS exclusions between the grouped
+        // posts — remove every stored exclusion whose canonical pair
+        // matches one of the OR clauses.
+        matchExclusion: {
+          deleteMany: async ({ where }: any) => {
+            const wanted = new Set(
+              (where.OR ?? []).map((o: any) =>
+                keyOf(o.platformPostIdA, o.platformPostIdB),
+              ),
+            );
+            const before = store.exclusions.length;
+            store.exclusions = store.exclusions.filter(
+              (e) => !wanted.has(keyOf(e.a, e.b)),
+            );
+            return { count: before - store.exclusions.length };
+          },
         },
         unifiedVideo: {
           create: async ({ data }: any) => {
@@ -290,35 +302,52 @@ describe("POST /api/unified-videos/create", () => {
     expect(store.createdGroups).toHaveLength(0);
   });
 
-  // ── Manual-unmatch exclusion guard ──
+  // ── Manual-unmatch exclusion: a deliberate manual match CLEARS it ──
 
-  it("returns 409 when the requested pair was manually unmatched", async () => {
+  it("re-matches a previously-unmatched pair and clears the exclusion", async () => {
+    // The user once manually unmatched ig+tt (recording a MatchExclusion).
+    // Re-selecting them and clicking match must SUCCEED — the user changed
+    // their mind — and the create transaction must DELETE that exclusion so
+    // the auto-matchers stop treating the pair as "must stay apart".
     store.posts = [
       { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: "c1", linked: false },
       { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: "c1", linked: false },
     ];
     store.exclusions = [{ a: "ig", b: "tt" }];
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
-    expect(res.status).toBe(409);
-    expect(store.createdGroups).toHaveLength(0);
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["ig", "tt"]);
+    // The exclusion between the grouped posts is gone.
+    expect(store.exclusions).toHaveLength(0);
   });
 
-  it("returns 409 in a 3-post request when ANY pair carries an exclusion", async () => {
-    // ig+yt was manually unmatched — the whole 3-post create is rejected,
-    // not silently downgraded to a 2-post {ig,tt} group.
+  it("clears every relevant exclusion in a 3-post re-match", async () => {
+    // All three pairs (ig+tt, ig+yt, tt+yt) were manually unmatched.
+    // Re-matching all three must succeed and remove EVERY one of those
+    // exclusion rows — never silently downgrade to a 2-post group.
     store.posts = [
       { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: "c1", linked: false },
       { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: "c1", linked: false },
       { id: "yt", platform: "YOUTUBE", userId: "user-1", campaignId: "c1", linked: false },
     ];
-    store.exclusions = [{ a: "ig", b: "yt" }];
+    // Canonically sorted pairs across the full grouped set.
+    store.exclusions = [
+      { a: "ig", b: "tt" },
+      { a: "ig", b: "yt" },
+      { a: "tt", b: "yt" },
+    ];
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt", "yt"] }));
-    expect(res.status).toBe(409);
-    expect(store.createdGroups).toHaveLength(0);
+    expect(res.status).toBe(201);
+    expect(store.createdGroups).toHaveLength(1);
+    expect(store.createdGroups[0].postIds.sort()).toEqual(["ig", "tt", "yt"]);
+    // Every pair-combination exclusion is cleared.
+    expect(store.exclusions).toHaveLength(0);
   });
 
-  it("still creates the group when an UNRELATED pair is excluded", async () => {
-    // An exclusion on two posts that aren't both in the request is ignored.
+  it("leaves an UNRELATED exclusion intact when creating the group", async () => {
+    // An exclusion on two posts that aren't both in the request must NOT be
+    // deleted — only pairs fully inside the grouped set are cleared.
     store.posts = [
       { id: "ig", platform: "INSTAGRAM", userId: "user-1", campaignId: "c1", linked: false },
       { id: "tt", platform: "TIKTOK", userId: "user-1", campaignId: "c1", linked: false },
@@ -327,6 +356,8 @@ describe("POST /api/unified-videos/create", () => {
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }));
     expect(res.status).toBe(201);
     expect(store.createdGroups).toHaveLength(1);
+    // ig↔other-post was not part of the grouped set — it survives.
+    expect(store.exclusions).toEqual([{ a: "ig", b: "other-post" }]);
   });
 
   // ── Concurrent-claim guard (transactional re-check) ──

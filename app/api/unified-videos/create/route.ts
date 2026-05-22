@@ -131,10 +131,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Honor manual-unmatch exclusions. A user who manually unmatched any pair
-  // of these posts recorded a MatchExclusion — re-grouping them here (e.g.
-  // straight from the unmatched tab) must respect that decision, exactly as
-  // every auto-matcher does. Pairs are stored canonically sorted.
+  // Build the canonically-sorted pairs for every post combination in the
+  // request. MatchExclusion rows for these pairs (written by a previous
+  // manual unmatch) are CLEARED below: a deliberate manual match overrides
+  // a prior unmatch decision — the user explicitly changed their mind. The
+  // exclusion only ever existed to stop the AUTO-matchers from re-linking;
+  // it must never block an explicit manual action.
   const requestedPairs: { a: string; b: string }[] = [];
   for (let i = 0; i < posts.length; i++) {
     for (let j = i + 1; j < posts.length; j++) {
@@ -144,24 +146,6 @@ export async function POST(req: NextRequest) {
           : [posts[j].id, posts[i].id];
       requestedPairs.push({ a, b });
     }
-  }
-  const exclusion = await prisma.matchExclusion.findFirst({
-    where: {
-      userId: userId!,
-      OR: requestedPairs.map((p) => ({
-        platformPostIdA: p.a,
-        platformPostIdB: p.b,
-      })),
-    },
-  });
-  if (exclusion) {
-    return NextResponse.json(
-      {
-        error:
-          "One or more of these posts were manually unmatched — they can't be re-grouped.",
-      },
-      { status: 409 }
-    );
   }
 
   // Create the unified video with all links in a transaction. The post set
@@ -180,6 +164,21 @@ export async function POST(req: NextRequest) {
         throw new ConflictError(
           "One or more posts are already linked to a group",
         );
+      }
+      // Clear any manual-unmatch exclusions between the posts being grouped.
+      // The user is now deliberately matching them, which supersedes any
+      // earlier unmatch — leaving the rows would let the auto-matchers keep
+      // treating this (now manually-grouped) pair as "must stay apart".
+      if (requestedPairs.length > 0) {
+        await tx.matchExclusion.deleteMany({
+          where: {
+            userId: userId!,
+            OR: requestedPairs.map((p) => ({
+              platformPostIdA: p.a,
+              platformPostIdB: p.b,
+            })),
+          },
+        });
       }
       return tx.unifiedVideo.create({
         data: {

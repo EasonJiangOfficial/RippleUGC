@@ -116,40 +116,6 @@ export async function POST(
     );
   }
 
-  // Honor manual-unmatch exclusions. A user who removed this post from the
-  // group (or removed any current member against it) recorded a
-  // MatchExclusion pair — re-adding it here must respect that, exactly as
-  // the auto-matchers do. The pair is stored canonically sorted, so build
-  // the same sorted key for every (incoming, member) combination.
-  if (uv.links.length > 0) {
-    const memberPostIds = uv.links.map((l) => l.platformPostId);
-    const pairs = memberPostIds.map((memberId) => {
-      const [a, b] =
-        body.platformPostId < memberId
-          ? [body.platformPostId, memberId]
-          : [memberId, body.platformPostId];
-      return { a, b };
-    });
-    const exclusion = await prisma.matchExclusion.findFirst({
-      where: {
-        userId: userId!,
-        OR: pairs.map((p) => ({
-          platformPostIdA: p.a,
-          platformPostIdB: p.b,
-        })),
-      },
-    });
-    if (exclusion) {
-      return NextResponse.json(
-        {
-          error:
-            "This post was manually unmatched from this group — it can't be re-added.",
-        },
-        { status: 409 }
-      );
-    }
-  }
-
   // A unified group holds at most one post per platform — reject a post
   // whose platform is already represented in the group, and reject a 4th
   // post (only IG + TikTok + YouTube can ever co-exist).
@@ -197,24 +163,6 @@ export async function POST(
       if (claimed) {
         throw new LinkConflict("This post is already linked to a group");
       }
-      // Re-check exclusions against the CURRENT member set.
-      if (currentLinks.length > 0) {
-        const pairs = currentLinks.map((l) => {
-          const [a, b] =
-            body.platformPostId < l.platformPostId
-              ? [body.platformPostId, l.platformPostId]
-              : [l.platformPostId, body.platformPostId];
-          return { platformPostIdA: a, platformPostIdB: b };
-        });
-        const freshExclusion = await tx.matchExclusion.findFirst({
-          where: { userId: userId!, OR: pairs },
-        });
-        if (freshExclusion) {
-          throw new LinkConflict(
-            "This post was manually unmatched from this group — it can't be re-added.",
-          );
-        }
-      }
       // Re-check one-per-platform + max-3.
       if (
         currentLinks.some(
@@ -227,6 +175,27 @@ export async function POST(
       }
       if (currentLinks.length >= 3) {
         throw new LinkConflict("A unified video can hold at most 3 posts");
+      }
+      // All invariants hold — clear any manual-unmatch exclusions between the
+      // incoming post and the group's CURRENT members. Adding the post
+      // manually is a deliberate decision that supersedes a prior unmatch —
+      // leaving the rows would let the auto-matchers keep treating this
+      // now-grouped pair as "must stay apart". The exclusion check only ever
+      // belonged on the auto-matchers, never on an explicit manual action.
+      // This runs AFTER the conflict checks so a rejected add never deletes
+      // an exclusion (and on a real Prisma tx a later throw rolls it back
+      // anyway). Pairs are canonically sorted.
+      if (currentLinks.length > 0) {
+        const pairs = currentLinks.map((l) => {
+          const [a, b] =
+            body.platformPostId < l.platformPostId
+              ? [body.platformPostId, l.platformPostId]
+              : [l.platformPostId, body.platformPostId];
+          return { platformPostIdA: a, platformPostIdB: b };
+        });
+        await tx.matchExclusion.deleteMany({
+          where: { userId: userId!, OR: pairs },
+        });
       }
       return tx.unifiedVideoLink.create({
         data: {

@@ -6,8 +6,10 @@
  * one-post-per-platform invariant. It must reject platform collisions and
  * never let a group exceed 3 posts.
  *
- * It also honors MatchExclusion: a post the user manually unmatched from a
- * group can't be re-added to it via the missing-platform picker.
+ * A deliberate manual add is NOT blocked by a prior manual-unmatch
+ * MatchExclusion — the user explicitly changed their mind. Instead, the
+ * link transaction DELETES any MatchExclusion rows between the added post
+ * and the group's members, so the auto-matchers stop keeping them apart.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -34,10 +36,15 @@ const store = vi.hoisted(() => ({
   posts: [] as PostRow[],
   sessionUserId: "user-1" as string | null,
   createdLinks: [] as { unifiedVideoId: string; platformPostId: string }[],
-  // Canonical-sorted excluded pairs ("a:b") — the route's exclusion check
-  // builds the same key, so a match here blocks the add with a 409.
+  // Canonical-sorted excluded pairs ("a:b"). A deliberate manual add CLEARS
+  // any of these between the added post and the group's members, instead of
+  // being blocked by them.
   exclusions: [] as { a: string; b: string }[],
 }));
+
+function keyOf(a: string, b: string): string {
+  return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
 
 vi.mock("@/lib/session", () => ({
   requireSession: async () => {
@@ -117,17 +124,20 @@ vi.mock("@/lib/prisma", () => {
       },
     },
     matchExclusion: {
-      // The route calls findFirst with { userId, OR: [{A,B}, ...] }. Return
-      // the first stored exclusion whose canonical pair matches any clause.
-      findFirst: async ({ where }: any) => {
-        const clauses: { platformPostIdA: string; platformPostIdB: string }[] =
-          where.OR ?? [];
-        const hit = store.exclusions.find((e) =>
-          clauses.some(
-            (c) => c.platformPostIdA === e.a && c.platformPostIdB === e.b,
+      // The link transaction CLEARS exclusions between the added post and
+      // the group's members — remove every stored exclusion whose canonical
+      // pair matches one of the OR clauses.
+      deleteMany: async ({ where }: any) => {
+        const wanted = new Set(
+          (where.OR ?? []).map((o: any) =>
+            keyOf(o.platformPostIdA, o.platformPostIdB),
           ),
         );
-        return hit ? { id: "excl", ...hit } : null;
+        const before = store.exclusions.length;
+        store.exclusions = store.exclusions.filter(
+          (e) => !wanted.has(keyOf(e.a, e.b)),
+        );
+        return { count: before - store.exclusions.length };
       },
     },
   };
@@ -140,7 +150,7 @@ vi.mock("@/lib/prisma", () => {
         findUnique: prisma.unifiedVideoLink.findUnique,
         create: prisma.unifiedVideoLink.create,
       },
-      matchExclusion: { findFirst: prisma.matchExclusion.findFirst },
+      matchExclusion: { deleteMany: prisma.matchExclusion.deleteMany },
     });
   return { prisma };
 });
@@ -229,10 +239,12 @@ describe("POST /api/unified-videos/[id]/link", () => {
     expect(res.status).toBe(404);
   });
 
-  it("returns 409 when the post was manually unmatched from this group", async () => {
+  it("re-adds a post that was manually unmatched and clears the exclusions", async () => {
     // IG+TikTok group; member ids ig1/tt1. The user previously removed a
     // YouTube post yt1 from this group → MatchExclusion yt1↔ig1, yt1↔tt1.
-    // Re-adding yt1 via the missing-platform picker must be rejected.
+    // Re-adding yt1 via the missing-platform picker is a deliberate action:
+    // it must SUCCEED and DELETE both exclusions so the auto-matchers stop
+    // keeping yt1 apart from this group.
     store.uvs = [
       {
         id: "uv1",
@@ -250,12 +262,46 @@ describe("POST /api/unified-videos/[id]/link", () => {
       { a: "tt1", b: "yt1" },
     ];
     const res = await POST(makeReq({ platformPostId: "yt1" }), ctx("uv1"));
-    expect(res.status).toBe(409);
-    expect(store.createdLinks).toHaveLength(0);
+    expect(res.status).toBe(201);
+    expect(store.createdLinks).toEqual([
+      { unifiedVideoId: "uv1", platformPostId: "yt1" },
+    ]);
+    // Both yt1↔member exclusions are gone.
+    expect(store.exclusions).toHaveLength(0);
   });
 
-  it("allows adding a post with no exclusion against the group's members", async () => {
-    // Same group, but the only exclusion is against an UNRELATED post.
+  it("does NOT clear exclusions when the add is rejected (platform collision)", async () => {
+    // The group already has a TikTok post, so adding a 2nd TikTok is
+    // rejected. The exclusion cleanup runs only AFTER the invariant
+    // re-checks pass — a rejected add must leave every exclusion intact.
+    store.uvs = [
+      {
+        id: "uv1",
+        userId: "user-1",
+        linkPlatforms: ["INSTAGRAM", "TIKTOK"],
+        linkPostIds: ["ig1", "tt1"],
+      },
+    ];
+    store.posts = [
+      { id: "tt2", platform: "TIKTOK", userId: "user-1", linked: false },
+    ];
+    store.exclusions = [
+      { a: "ig1", b: "tt2" },
+      { a: "tt1", b: "tt2" },
+    ];
+    const res = await POST(makeReq({ platformPostId: "tt2" }), ctx("uv1"));
+    expect(res.status).toBe(409);
+    expect(store.createdLinks).toHaveLength(0);
+    // No link was created — the exclusions must be untouched.
+    expect(store.exclusions).toEqual([
+      { a: "ig1", b: "tt2" },
+      { a: "tt1", b: "tt2" },
+    ]);
+  });
+
+  it("leaves an UNRELATED exclusion intact when adding a post", async () => {
+    // Same group, but the only exclusion is against an UNRELATED post — it
+    // does not involve the added post and a member, so it must survive.
     store.uvs = [
       {
         id: "uv1",
@@ -273,5 +319,7 @@ describe("POST /api/unified-videos/[id]/link", () => {
     expect(store.createdLinks).toEqual([
       { unifiedVideoId: "uv1", platformPostId: "yt1" },
     ]);
+    // other1↔other2 was untouched.
+    expect(store.exclusions).toEqual([{ a: "other1", b: "other2" }]);
   });
 });
