@@ -21,6 +21,9 @@ const schema = z.object({
     }),
 });
 
+/** Thrown inside the create transaction to surface a 409 to the caller. */
+class ConflictError extends Error {}
+
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
@@ -57,7 +60,7 @@ export async function POST(req: NextRequest) {
   const posts = await prisma.platformPost.findMany({
     where: { id: { in: body.platformPostIds } },
     include: {
-      connectedAccount: { select: { userId: true } },
+      connectedAccount: { select: { userId: true, campaignId: true } },
       unifiedVideoLink: { select: { id: true } },
     },
   });
@@ -100,23 +103,103 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Create the unified video with both links in a transaction
-  const group = await prisma.$transaction(async (tx) => {
-    const unifiedVideo = await tx.unifiedVideo.create({
-      data: {
-        userId,
-        links: {
-          create: posts.map((post) => ({
-            platformPostId: post.id,
-            manualOverride: true,
-          })),
-        },
+  // Same-campaign rule. A UnifiedVideo only ever holds posts from ONE
+  // campaign — finances/route.ts resolves the whole group's campaign from
+  // posts[0] and applies one campaign's pay rate to every member. Without
+  // this check the manual-create path could co-group cross-campaign posts
+  // (the auto-matchers in match.ts / caption-match.ts / link-scheduled.ts
+  // all enforce it). A null campaignId never groups.
+  const campaignIds = new Set(
+    posts.map((p) => p.connectedAccount.campaignId),
+  );
+  if (campaignIds.has(null)) {
+    return NextResponse.json(
+      {
+        error:
+          "Posts without a campaign can't be grouped — assign the account to a campaign first.",
       },
-      include: { links: true },
-    });
+      { status: 409 }
+    );
+  }
+  if (campaignIds.size !== 1) {
+    return NextResponse.json(
+      {
+        error:
+          "All posts must belong to the same campaign — a unified video can only hold posts from one campaign.",
+      },
+      { status: 409 }
+    );
+  }
 
-    return unifiedVideo;
+  // Honor manual-unmatch exclusions. A user who manually unmatched any pair
+  // of these posts recorded a MatchExclusion — re-grouping them here (e.g.
+  // straight from the unmatched tab) must respect that decision, exactly as
+  // every auto-matcher does. Pairs are stored canonically sorted.
+  const requestedPairs: { a: string; b: string }[] = [];
+  for (let i = 0; i < posts.length; i++) {
+    for (let j = i + 1; j < posts.length; j++) {
+      const [a, b] =
+        posts[i].id < posts[j].id
+          ? [posts[i].id, posts[j].id]
+          : [posts[j].id, posts[i].id];
+      requestedPairs.push({ a, b });
+    }
+  }
+  const exclusion = await prisma.matchExclusion.findFirst({
+    where: {
+      userId: userId!,
+      OR: requestedPairs.map((p) => ({
+        platformPostIdA: p.a,
+        platformPostIdB: p.b,
+      })),
+    },
   });
+  if (exclusion) {
+    return NextResponse.json(
+      {
+        error:
+          "One or more of these posts were manually unmatched — they can't be re-grouped.",
+      },
+      { status: 409 }
+    );
+  }
+
+  // Create the unified video with all links in a transaction. The post set
+  // is re-verified inside the transaction so a concurrent link/match that
+  // claims one of these posts between the checks above and the write can't
+  // produce a post in two groups (UnifiedVideoLink.platformPostId is @unique
+  // — a concurrent claim would otherwise surface as an opaque 500).
+  let group;
+  try {
+    group = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.unifiedVideoLink.findMany({
+        where: { platformPostId: { in: body.platformPostIds } },
+        select: { id: true },
+      });
+      if (claimed.length > 0) {
+        throw new ConflictError(
+          "One or more posts are already linked to a group",
+        );
+      }
+      return tx.unifiedVideo.create({
+        data: {
+          userId,
+          links: {
+            create: posts.map((post) => ({
+              platformPostId: post.id,
+              manualOverride: true,
+            })),
+          },
+        },
+        include: { links: true },
+      });
+    });
+  } catch (err) {
+    if (err instanceof ConflictError) {
+      return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    throw err;
+  }
 
   return NextResponse.json(group, { status: 201 });
 }
