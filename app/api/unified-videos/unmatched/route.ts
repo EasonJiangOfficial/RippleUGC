@@ -25,13 +25,25 @@ export async function GET(req: NextRequest) {
   const campaignId = searchParams.get("campaignId");
   // Optional platform filter — the missing-platform picker passes the one
   // platform it needs (e.g. YOUTUBE) so it only fetches relevant posts.
+  // An INVALID platform value is rejected with a 400 rather than silently
+  // ignored: ignoring it would widen the result from one platform to ALL
+  // platforms, so the placeholder picker would fail open on bad input.
   const rawPlatform = searchParams.get("platform")?.toUpperCase();
-  const platform: Platform | undefined =
-    rawPlatform === "INSTAGRAM" ||
-    rawPlatform === "TIKTOK" ||
-    rawPlatform === "YOUTUBE"
-      ? (rawPlatform as Platform)
-      : undefined;
+  let platform: Platform | undefined;
+  if (rawPlatform !== undefined) {
+    if (
+      rawPlatform === "INSTAGRAM" ||
+      rawPlatform === "TIKTOK" ||
+      rawPlatform === "YOUTUBE"
+    ) {
+      platform = rawPlatform as Platform;
+    } else {
+      return NextResponse.json(
+        { error: "Invalid platform filter" },
+        { status: 400 },
+      );
+    }
+  }
 
   const where = {
     connectedAccount: {

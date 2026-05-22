@@ -206,13 +206,24 @@ describe("GET /api/unified-videos/unmatched", () => {
     expect(body.items.map((i: any) => i.id)).toEqual(["tt"]);
   });
 
-  it("ignores an invalid platform query param (returns all platforms)", async () => {
+  it("rejects an invalid platform query param with 400 (fails closed, not open)", async () => {
+    // An invalid platform must NOT be silently ignored — ignoring it would
+    // widen the result from one platform to ALL, so the placeholder picker
+    // would fail open and offer e.g. Instagram posts for a YouTube slot.
     store.posts = [
       { id: "ig", platform: "INSTAGRAM", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "a" },
       { id: "tt", platform: "TIKTOK", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "b" },
     ];
     const res = await GET(makeReq("?campaignId=c1&platform=MYSPACE"));
-    const body = await res.json();
-    expect(body.total).toBe(2);
+    expect(res.status).toBe(400);
+  });
+
+  it("rejects an empty platform query param with 400", async () => {
+    store.posts = [
+      { id: "ig", platform: "INSTAGRAM", mediaType: "VIDEO", userId: "user-1", campaignId: "c1", linked: false, username: "a" },
+    ];
+    const res = await GET(makeReq("?campaignId=c1&platform="));
+    // An explicitly-present but empty platform param is invalid input.
+    expect(res.status).toBe(400);
   });
 });
