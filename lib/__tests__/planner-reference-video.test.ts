@@ -300,6 +300,22 @@ describe("extractYouTubeId", () => {
     expect(extractYouTubeId("not a url")).toBeNull();
     expect(extractYouTubeId("https://other.com/watch?v=abc")).toBeNull();
   });
+
+  it("rejects spoofed hostnames containing 'youtube.com' substrings (codex-review-1)", () => {
+    expect(
+      extractYouTubeId("https://evil.example/youtube.com/watch?v=dQw4w9WgXcQ"),
+    ).toBeNull();
+    expect(
+      extractYouTubeId("https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ"),
+    ).toBeNull();
+    expect(
+      extractYouTubeId("https://fakeyoutube.com/watch?v=dQw4w9WgXcQ"),
+    ).toBeNull();
+    // youtu.be must be exact too — youtu.be.evil.example is not allowed.
+    expect(
+      extractYouTubeId("https://youtu.be.evil.example/dQw4w9WgXcQ"),
+    ).toBeNull();
+  });
 });
 
 // ─── extractTikTokId ───────────────────────────────────────────────────────
@@ -319,6 +335,18 @@ describe("extractTikTokId", () => {
 
   it("returns null for non-tiktok URLs", () => {
     expect(extractTikTokId("https://example.com/video/1")).toBeNull();
+  });
+
+  it("rejects spoofed hostnames containing 'tiktok.com' substrings (codex-review-1)", () => {
+    expect(
+      extractTikTokId("https://evil.example/tiktok.com/@u/video/123"),
+    ).toBeNull();
+    expect(
+      extractTikTokId("https://tiktok.com.evil.example/@u/video/123"),
+    ).toBeNull();
+    expect(
+      extractTikTokId("https://faketiktok.com/@u/video/123"),
+    ).toBeNull();
   });
 });
 
@@ -415,6 +443,67 @@ describe("deriveEmbed", () => {
   it("falls back to thumbnail when the platform is YouTube but the URL is unparseable", () => {
     expect(
       deriveEmbed({ platform: "youtube", videoUrl: "not a url" }),
+    ).toEqual({ kind: "thumbnail-fallback" });
+  });
+
+  it("rejects non-http(s) protocols entirely (codex-review-1)", () => {
+    expect(
+      deriveEmbed({ platform: null, videoUrl: "javascript:alert(1)" }),
+    ).toEqual({ kind: "thumbnail-fallback" });
+    expect(
+      deriveEmbed({ platform: null, videoUrl: "data:text/html,<script>1</script>" }),
+    ).toEqual({ kind: "thumbnail-fallback" });
+    expect(
+      deriveEmbed({ platform: null, videoUrl: "file:///etc/passwd" }),
+    ).toEqual({ kind: "thumbnail-fallback" });
+  });
+
+  it("rejects spoofed Instagram URLs whose hostname contains 'instagram.com' as a substring (codex-review-1)", () => {
+    // Attacker-controlled origin with /instagram.com/reel/<id> in the path.
+    expect(
+      deriveEmbed({
+        platform: "instagram",
+        videoUrl: "https://evil.example/instagram.com/reel/abc123",
+      }),
+    ).toEqual({ kind: "thumbnail-fallback" });
+    // Hostname with instagram.com as a label suffix on attacker domain.
+    expect(
+      deriveEmbed({
+        platform: "instagram",
+        videoUrl: "https://instagram.com.evil.example/reel/abc123",
+      }),
+    ).toEqual({ kind: "thumbnail-fallback" });
+    // Pre-fixed fake brand.
+    expect(
+      deriveEmbed({
+        platform: "instagram",
+        videoUrl: "https://fakeinstagram.com/reel/abc123",
+      }),
+    ).toEqual({ kind: "thumbnail-fallback" });
+  });
+
+  it("strips query strings and extra path noise from the Instagram canonical (codex-review-1)", () => {
+    const out = deriveEmbed({
+      platform: "instagram",
+      videoUrl: "https://www.instagram.com/reel/abc123/?igsh=xyz#frag",
+    });
+    // The path-only regex requires exact /(reel|p)/<id>/?$ — extra /?igsh=…
+    // becomes a query string after URL parsing so the path is bare.
+    expect(out.kind).toBe("instagram");
+    if (out.kind === "instagram") {
+      expect(out.embedUrl).toBe(
+        "https://www.instagram.com/reel/abc123/embed/",
+      );
+    }
+  });
+
+  it("ignores Instagram URLs whose path has extra segments after the id", () => {
+    // /reel/<id>/somethingelse should not match the strict regex.
+    expect(
+      deriveEmbed({
+        platform: "instagram",
+        videoUrl: "https://www.instagram.com/reel/abc123/extra",
+      }),
     ).toEqual({ kind: "thumbnail-fallback" });
   });
 });
