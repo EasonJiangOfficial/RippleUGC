@@ -17,22 +17,35 @@ import { getSiteSettings } from "@/lib/site-settings";
 import { syncPostsForAccount } from "@/lib/providers";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { matchQueue } from "@/lib/queue";
-import { isSameDay } from "date-fns";
+import { isSameUtcDay } from "@/lib/date-utc";
+import { claimDailyRefresh } from "@/lib/refresh-cap";
 
 type Params = { params: Promise<{ id: string }> };
 
-async function getRefreshStatus(user: {
-  plan: string;
-  dashboardRefreshCount: number;
-  dashboardRefreshDate: Date | null;
-}) {
+async function getRefreshStatus(
+  user: {
+    plan: string;
+    dashboardRefreshCount: number;
+    dashboardRefreshDate: Date | null;
+  },
+  // Caller passes a single `now` so the UTC-day comparison here and the row
+  // stamp on `prisma.user.update*` cannot land on opposite sides of 00:00
+  // UTC. Otherwise a request mid-rollover could read yesterday's counter
+  // but write tomorrow's date — silently consuming the new day's quota.
+  now: Date = new Date(),
+) {
   const settings = await getSiteSettings();
   const plan = (user.plan ?? "FREE") as string;
   const maxRefreshes =
     (plan === "PRO" || plan === "ADMIN") ? settings.maxProRefreshes : settings.maxFreeRefreshes;
+  // UTC-anchored day boundary — matches /api/dashboard so a date rollover at
+  // 00:00 UTC resets the counter consistently across both refresh entry
+  // points. The previous `isSameDay` (date-fns) used the server's local TZ,
+  // which drifted from /api/dashboard's UTC comparison and could leave the
+  // counter "stuck" past midnight UTC when the server ran in a non-UTC TZ.
   const isToday =
-    user.dashboardRefreshDate &&
-    isSameDay(user.dashboardRefreshDate, new Date());
+    user.dashboardRefreshDate !== null &&
+    isSameUtcDay(user.dashboardRefreshDate, now);
   const usedToday = isToday ? user.dashboardRefreshCount : 0;
   return { plan, maxRefreshes, usedToday, isToday };
 }
@@ -68,7 +81,10 @@ export async function POST(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  const { maxRefreshes, usedToday, isToday } = await getRefreshStatus(user);
+  // Capture `now` ONCE — drives both the UTC-day check below and the
+  // atomic claim's row stamp. See `getRefreshStatus` for why this matters.
+  const now = new Date();
+  const { maxRefreshes, usedToday, isToday } = await getRefreshStatus(user, now);
 
   if (user.plan !== "ADMIN" && usedToday >= maxRefreshes) {
     return NextResponse.json(
@@ -81,6 +97,34 @@ export async function POST(_req: NextRequest, { params }: Params) {
         maxRefreshes,
       },
       { status: 429 }
+    );
+  }
+
+  // Atomically claim the refresh slot BEFORE running the expensive
+  // syncPostsForAccount loop. The previous flow ran the sync first and
+  // incremented after — parallel requests could all observe
+  // `usedToday < cap`, all run the full sync (hitting paid APIs), and
+  // then over-count. The helper issues mutually-exclusive updateMany
+  // writes so concurrent UTC-rollover requests can't both reset to 1 and
+  // silently consume one shared slot (codex round-2 finding).
+  const { claimed, count: postClaimCount } = await claimDailyRefresh(
+    prisma.user,
+    userId!,
+    user.plan,
+    maxRefreshes,
+    now,
+  );
+  if (!claimed) {
+    return NextResponse.json(
+      {
+        error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
+          user.plan === "FREE" ? "Upgrade to Pro for more daily refreshes." : ""
+        }`,
+        refreshesUsed: maxRefreshes,
+        refreshesRemaining: 0,
+        maxRefreshes,
+      },
+      { status: 429 },
     );
   }
 
@@ -153,20 +197,15 @@ export async function POST(_req: NextRequest, { params }: Params) {
     }
   }
 
-  // Increment the shared user-level refresh counter
-  await prisma.user.update({
-    where: { id: userId! },
-    data: {
-      dashboardRefreshCount: isToday ? { increment: 1 } : 1,
-      dashboardRefreshDate: new Date(),
-    },
-  });
-
-  const newUsed = usedToday + 1;
+  // Counter was already atomically incremented in the claim above — no
+  // second update needed (and a second update would race with /api/dashboard
+  // running in parallel). Use the post-claim count from the helper for
+  // the response; falls back to the optimistic estimate if undefined.
+  const newUsed = postClaimCount ?? usedToday + 1;
 
   return NextResponse.json({
     refreshesUsed: newUsed,
-    refreshesRemaining: maxRefreshes - newUsed,
+    refreshesRemaining: Math.max(0, maxRefreshes - newUsed),
     maxRefreshes,
     synced: totalSynced,
     syncErrors,

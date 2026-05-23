@@ -32,7 +32,10 @@ export const PLAN_LIMITS = {
   pro: {
     dailyUploads: 30,
     campaigns: 5,
-    dailyRefreshes: 10,
+    // Pro daily view-refresh cap. Mirrors `SiteSettings.maxProRefreshes`
+    // (default 3 — see prisma/schema.prisma + the 20260523_pro_refresh_cap_3
+    // migration). Update both together if this number ever changes.
+    dailyRefreshes: 3,
   },
 } as const;
 

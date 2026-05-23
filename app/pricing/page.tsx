@@ -227,7 +227,7 @@ export default function PricingPage() {
             {[
               "30 video uploads per day",
               "5 campaigns",
-              "10 view refreshes per day",
+              "3 view refreshes per day",
               "Google Drive batch upload",
               "Post planner templates",
               "Video inspiration scraper",

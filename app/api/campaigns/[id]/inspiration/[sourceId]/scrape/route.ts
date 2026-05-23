@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
+import { isSameUtcDay } from "@/lib/date-utc";
 
 type Params = { params: Promise<{ id: string; sourceId: string }> };
 
@@ -27,10 +28,14 @@ export async function POST(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
-  // Rate limit: max 3 refreshes per day per campaign
+  // Rate limit: max 3 refreshes per day per campaign.
+  // UTC-anchored day comparison so the reset boundary is consistent across
+  // server timezones — `toDateString()` resolved in the runtime's local TZ
+  // and could drift relative to the other refresh counters that already use
+  // `isSameUtcDay`.
   const isToday =
-    campaign.viewsRefreshDate &&
-    new Date(campaign.viewsRefreshDate).toDateString() === new Date().toDateString();
+    campaign.viewsRefreshDate !== null &&
+    isSameUtcDay(campaign.viewsRefreshDate, new Date());
   const refreshCount = isToday ? campaign.viewsRefreshCount : 0;
   if (refreshCount >= 3) {
     return NextResponse.json(
