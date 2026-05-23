@@ -38,6 +38,57 @@ const MEDIA_FIELDS = [
 ].join(",");
 
 /**
+ * Coerce an IG response field to a finite non-negative count.
+ *
+ * IG payloads can return numeric strings ("12345"), `null`, `undefined`,
+ * or the literal "N/A" for legacy fields the platform never backfilled.
+ * `Number("N/A")` and `Number(undefined)` both yield `NaN`, which Prisma
+ * silently coerces to 0 on int writes — making "no data" indistinguishable
+ * from a real zero count downstream. Funnel every count through this
+ * helper so the mapper is the single source of truth for what counts as a
+ * valid count.
+ */
+function toFiniteCount(v: unknown): number {
+  // Share the same validation predicate as `firstFiniteCount` so single-
+  // field paths cannot silently turn `true` into `1`, an empty string into
+  // 0, etc. (codex round-2 low finding).
+  if (v == null) return 0;
+  if (typeof v === "boolean") return 0;
+  if (typeof v === "string" && v.trim() === "") return 0;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+/**
+ * Pick the first candidate that coerces to a finite non-negative number.
+ *
+ * Using a `??` chain like `video_play_count ?? play_count ?? ...` is unsafe
+ * for IG payloads: `??` only short-circuits on null/undefined, so an
+ * upstream field set to the literal string "N/A" or "" would be *selected*
+ * by the chain and then collapse to 0 in {@link toFiniteCount}, even when
+ * a valid lower-priority field is present. This helper walks the list
+ * left-to-right and returns the first value that is itself a finite
+ * non-negative number — falling through "N/A"/null/undefined to the next
+ * candidate. Returns 0 only when every candidate is unusable.
+ */
+function firstFiniteCount(...candidates: unknown[]): number {
+  for (const c of candidates) {
+    // Skip the values that `Number(...)` quietly turns into a "valid" zero
+    // (or, in the case of `true`, a 1) and would otherwise be selected as
+    // the chain's winner ahead of a real lower-priority field:
+    //   - null / undefined            (field absent)
+    //   - blank or whitespace string  (IG often returns "" / "   ")
+    //   - booleans                    (Number(false)===0, Number(true)===1)
+    if (c == null) continue;
+    if (typeof c === "boolean") continue;
+    if (typeof c === "string" && c.trim() === "") continue;
+    const n = Number(c);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return 0;
+}
+
+/**
  * Scrape Instagram videos using Instagram's public web API.
  * Free, no API key needed. Works for public profiles.
  * Falls back to RapidAPI if this fails (e.g., rate limited).
@@ -278,14 +329,25 @@ async function fetchUserFeedViaGraphql(
         thumbnailUrl: (n.thumbnail_src as string | undefined) ?? (n.display_url as string | undefined) ?? null,
         mediaUrl: (n.video_url as string | undefined) ?? null,
         postUrl: `https://www.instagram.com/reel/${shortcode}/`,
-        viewCount: Number(n.video_view_count ?? 0),
-        likeCount: Number(
-          (n.edge_liked_by as Record<string, unknown> | undefined)?.count ??
-            (n.edge_media_preview_like as Record<string, unknown> | undefined)?.count ??
-            0,
+        // IG Reels expose plays via `video_play_count` / `play_count` on the
+        // GraphQL timeline node. `video_view_count` is the legacy IGTV field
+        // and IG returns it as null for modern Reels — DB query confirmed
+        // 100% of the IG zero-view rows on the Inspiration page came from
+        // this mapper hitting that legacy null. Prefer Reel-play fields
+        // first, fall back to legacy fields, then 0. `toFiniteCount` guards
+        // against NaN-from-strings ("N/A") being persisted as 0s silently.
+        viewCount: firstFiniteCount(
+          n.video_play_count,
+          n.play_count,
+          n.video_view_count,
+          n.view_count,
         ),
-        commentCount: Number(
-          (n.edge_media_to_comment as Record<string, unknown> | undefined)?.count ?? 0,
+        likeCount: firstFiniteCount(
+          (n.edge_liked_by as Record<string, unknown> | undefined)?.count,
+          (n.edge_media_preview_like as Record<string, unknown> | undefined)?.count,
+        ),
+        commentCount: toFiniteCount(
+          (n.edge_media_to_comment as Record<string, unknown> | undefined)?.count,
         ),
         postedAt: new Date((Number(n.taken_at_timestamp) ?? 0) * 1000),
       });
@@ -333,9 +395,22 @@ function parseWebApiResponse(user: any, cleanUsername: string): ParsedStage1 {
       thumbnailUrl: node.thumbnail_src ?? node.display_url ?? null,
       mediaUrl: node.video_url ?? null,
       postUrl: `https://www.instagram.com/reel/${node.shortcode}/`,
-      viewCount: Number(node.video_view_count ?? 0),
-      likeCount: Number(node.edge_liked_by?.count ?? node.edge_media_preview_like?.count ?? 0),
-      commentCount: Number(node.edge_media_to_comment?.count ?? 0),
+      // Same Reel play-vs-legacy field-order rationale as the GraphQL
+      // pagination mapper above. This is stage-1 of the free-web scraper
+      // (web_profile_info endpoint), which produces the FIRST ~12 posts
+      // every IG creator refresh sees — getting this wrong leaves the
+      // visible top-of-feed posts at viewCount=0.
+      viewCount: firstFiniteCount(
+        node.video_play_count,
+        node.play_count,
+        node.video_view_count,
+        node.view_count,
+      ),
+      likeCount: firstFiniteCount(
+        node.edge_liked_by?.count,
+        node.edge_media_preview_like?.count,
+      ),
+      commentCount: toFiniteCount(node.edge_media_to_comment?.count),
       postedAt: new Date((Number(node.taken_at_timestamp) ?? 0) * 1000),
     });
   }
@@ -447,11 +522,13 @@ export async function scrapeInstagramViaRapidApi(
         if (code) return `https://www.instagram.com/reel/${code}/`;
         return `https://www.instagram.com/reel/${media.pk ?? media.id}/`;
       })(),
-      viewCount: Number(
-        media.video_play_count ?? media.play_count ?? media.view_count ?? 0,
+      viewCount: firstFiniteCount(
+        media.video_play_count,
+        media.play_count,
+        media.view_count,
       ),
-      likeCount: Number(media.like_count ?? 0),
-      commentCount: Number(media.comment_count ?? 0),
+      likeCount: toFiniteCount(media.like_count),
+      commentCount: toFiniteCount(media.comment_count),
       postedAt,
     });
 
@@ -631,24 +708,23 @@ export async function fetchInstagramPostViaRapidApi(
     (typeof media.thumbnail === "string" ? media.thumbnail : null) ??
     (typeof media.thumbnail_src === "string" ? media.thumbnail_src : null);
 
-  // Normalize counts up-front: any non-finite value (NaN, "N/A", undefined)
-  // collapses to 0 so the "no usable fields" check below works correctly.
-  const toCount = (v: unknown): number => {
-    const n = Number(v ?? 0);
-    return Number.isFinite(n) ? n : 0;
-  };
-  const viewCount = toCount(
-    media.video_play_count ?? media.play_count ?? media.view_count,
+  // Pick the first finite candidate per count — same rationale as the
+  // creator-posts mapper above. A bare `??` chain would stop at "N/A" /
+  // "" and silently zero out a row that has a valid lower-priority count.
+  const viewCount = firstFiniteCount(
+    media.video_play_count,
+    media.play_count,
+    media.view_count,
   );
-  const likeCount = toCount(
-    (media.edge_media_preview_like as Record<string, unknown> | undefined)?.count ??
-      (media.edge_liked_by as Record<string, unknown> | undefined)?.count ??
-      media.like_count,
+  const likeCount = firstFiniteCount(
+    (media.edge_media_preview_like as Record<string, unknown> | undefined)?.count,
+    (media.edge_liked_by as Record<string, unknown> | undefined)?.count,
+    media.like_count,
   );
-  const commentCount = toCount(
-    (media.edge_media_preview_comment as Record<string, unknown> | undefined)?.count ??
-      (media.edge_media_to_comment as Record<string, unknown> | undefined)?.count ??
-      media.comment_count,
+  const commentCount = firstFiniteCount(
+    (media.edge_media_preview_comment as Record<string, unknown> | undefined)?.count,
+    (media.edge_media_to_comment as Record<string, unknown> | undefined)?.count,
+    media.comment_count,
   );
 
   // Timestamp handling — IG typically returns seconds-since-epoch (10 digits
