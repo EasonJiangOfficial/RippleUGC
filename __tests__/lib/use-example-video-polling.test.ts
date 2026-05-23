@@ -17,6 +17,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  DEFAULT_FETCH_TIMEOUT_MS,
   DEFAULT_INTERVAL_MS,
   shouldPoll,
 } from "@/lib/hooks/useExampleVideoPolling";
@@ -24,6 +25,18 @@ import {
 describe("DEFAULT_INTERVAL_MS", () => {
   it("polls every 4 seconds by default", () => {
     expect(DEFAULT_INTERVAL_MS).toBe(4_000);
+  });
+});
+
+describe("DEFAULT_FETCH_TIMEOUT_MS", () => {
+  it("caps a single GET so a hung request can't pin the Live indicator", () => {
+    // 15s is the documented hard timeout used by the AbortController wrap in
+    // `fetchOnce`. If this value drifts, the codex audit P1 fix may not be
+    // protecting the polling loop anymore — review the hook before changing.
+    expect(DEFAULT_FETCH_TIMEOUT_MS).toBe(15_000);
+    // The timeout MUST be larger than the poll interval; otherwise every
+    // poll would race the previous request's abort.
+    expect(DEFAULT_FETCH_TIMEOUT_MS).toBeGreaterThan(DEFAULT_INTERVAL_MS);
   });
 });
 

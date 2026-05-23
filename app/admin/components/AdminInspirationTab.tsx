@@ -628,7 +628,12 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
   // Live snapshot of formats + their example videos. The hook auto-polls
   // every 4s while at least one video is still PENDING, pauses when the tab
   // is hidden, and stops once all videos reach a terminal state.
-  const { formats, loading, isPolling, refetch, applyLocal } =
+  //
+  // `error` is surfaced (codex audit P1): without it, a failed initial GET
+  // would silently leave `formats` empty and the UI would render the
+  // "No trending formats yet — create one above." empty state, which is
+  // indistinguishable from an actual empty list.
+  const { formats, loading, isPolling, error, refetch, applyLocal } =
     useExampleVideoPolling();
 
   const toast = useToast();
@@ -890,6 +895,25 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
 
   return (
     <div className="space-y-4">
+      {/* Error banner — surfaces network/load failures so a failed initial
+          GET doesn't masquerade as an empty list (codex audit P1). */}
+      {error && (
+        <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span className="flex-1">
+            Couldn&apos;t load trending formats: {error}
+          </span>
+          <button
+            onClick={() => {
+              void refetch();
+            }}
+            className="text-red-300 hover:text-red-200 underline"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {editingId === null && (
         <div className="flex items-center gap-3">
           <button
@@ -1026,7 +1050,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
       )}
 
       {/* List */}
-      {formats.length === 0 && editingId === null ? (
+      {formats.length === 0 && editingId === null && !error ? (
         <p className="text-sm text-themed/40 py-6 text-center">
           No trending formats yet — create one above.
         </p>
