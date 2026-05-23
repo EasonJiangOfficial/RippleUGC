@@ -337,6 +337,21 @@ enum ReferenceVideoType {
   PUBLIC_CREATOR_VIDEO
 }
 
+// Creative-production workflow phase — a planner-only label tracking the
+// content-creation lifecycle, INDEPENDENT of the publishing PostStatus
+// enum. Users freely move posts between these phases via the planner
+// dropdown (no transition matrix — any → any). The worker auto-syncs
+// `POSTED` when it flips `status` to PUBLISHED / PARTIALLY_PUBLISHED so
+// the planner reflects the live state without a manual click. POSTED is
+// the only phase the worker writes; everything else is human-only.
+enum CreativePhase {
+  NOT_STARTED
+  FILMING
+  EDITING
+  FEEDBACK
+  POSTED
+}
+
 model ScheduledPost {
   id          String     @id @default(cuid())
   userId      String
@@ -352,11 +367,14 @@ model ScheduledPost {
   rejectionReason String?   @db.Text // brand's reason for rejection
   status          PostStatus @default(SCHEDULED)
 
-  // Content-creation pipeline stage (planner-only, independent of publish
-  // status). User-controlled via the Stages view dropdown.
-  //   NOT_STARTED | FILMING | EDITING | FEEDBACK | POSTED
-  // null = no stage set — falls back to deriving from `status` in UI.
-  pipelineStage   String?
+  // Creative-production phase — drives the planner's section grouping.
+  // Independent of `status` (which drives the worker publishing pipeline).
+  // Users freely move posts between phases via the planner dropdown.
+  // The worker auto-syncs `POSTED` when `status` flips to PUBLISHED or
+  // PARTIALLY_PUBLISHED so the planner reflects the live state without a
+  // manual click. See `lib/planner/creative-phase.ts` for the canonical
+  // enum / ordering / pill styles.
+  creativePhase   CreativePhase @default(NOT_STARTED)
   // URLs of the live post when the user manually flips stage to POSTED
   // (e.g. they posted natively, outside our pipeline). Shape:
   //   { instagram?: string, tiktok?: string }
@@ -392,6 +410,7 @@ model ScheduledPost {
   @@index([scheduledAt])
   @@index([status])
   @@index([status, scheduledAt])
+  @@index([creativePhase])
   @@index([referenceVideoType, referenceVideoId])
 }
 
