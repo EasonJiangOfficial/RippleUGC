@@ -149,6 +149,66 @@ describe("fetchInstagramCreatorPostsViaRapidApi", () => {
     expect(videos).toEqual([]);
   });
 
+  it("skips posts with no usable platformVideoId so they don't collide on the unique constraint", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    mockAxiosPost.mockResolvedValueOnce({
+      data: {
+        posts: [
+          // No pk, no id — must be filtered out (would collide as empty string).
+          {
+            code: "ZZZ",
+            media_type: 2,
+            caption: { text: "orphan" },
+          },
+          // Valid row.
+          {
+            pk: "999",
+            code: "WWW",
+            media_type: 2,
+            caption: { text: "good" },
+            taken_at: 1_700_000_000,
+          },
+        ],
+      },
+    });
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    const videos = await fetchInstagramCreatorPostsViaRapidApi("u");
+    expect(videos).toHaveLength(1);
+    expect(videos[0].platformVideoId).toBe("999");
+  });
+
+  it("handles taken_at_timestamp (GraphQL shape) and millisecond-scale timestamps", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    mockAxiosPost.mockResolvedValueOnce({
+      data: {
+        posts: [
+          // Seconds-scale taken_at_timestamp (GraphQL shape — Apify path used this).
+          {
+            pk: "1",
+            code: "S",
+            media_type: 2,
+            taken_at_timestamp: 1_700_000_000,
+          },
+          // Millisecond-scale (>10^12) — must not be multiplied again.
+          {
+            pk: "2",
+            code: "M",
+            media_type: 2,
+            taken_at: 1_700_000_000_000,
+          },
+        ],
+      },
+    });
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    const videos = await fetchInstagramCreatorPostsViaRapidApi("u");
+    expect(videos[0].postedAt.getTime()).toBe(1_700_000_000 * 1000);
+    expect(videos[1].postedAt.getTime()).toBe(1_700_000_000_000);
+  });
+
   it("delegates to scrapeInstagramViaRapidApi (same backing endpoint)", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
     mockAxiosPost.mockResolvedValue({ data: { posts: [] } });

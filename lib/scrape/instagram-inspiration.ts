@@ -411,26 +411,48 @@ export async function scrapeInstagramViaRapidApi(
       media.edge_media_to_caption?.edges?.[0]?.node?.text ??
       null;
 
+    // Skip rows with no usable platformVideoId — otherwise they'd collide
+    // on the unique (creatorId, platformVideoId) DB constraint as empty
+    // strings. (Pre-existing mapper preferred numeric pk/id; we keep that
+    // ordering so existing rows from prior RapidAPI scrapes stay stable.)
+    const platformVideoId = String(media.pk ?? media.id ?? "");
+    if (!platformVideoId) continue;
+
+    // Robust timestamp handling — IG payloads can return:
+    //   - taken_at (seconds), or
+    //   - taken_at_timestamp (seconds, GraphQL shape), or
+    //   - millisecond-scale values (>10^12) from some endpoints.
+    const rawTakenAt = Number(media.taken_at ?? media.taken_at_timestamp ?? 0);
+    let postedAt = new Date();
+    if (Number.isFinite(rawTakenAt) && rawTakenAt > 0) {
+      const ms = rawTakenAt > 1e12 ? rawTakenAt : rawTakenAt * 1000;
+      const d = new Date(ms);
+      if (!Number.isNaN(d.getTime())) postedAt = d;
+    }
+
     videos.push({
-      platformVideoId: String(media.pk ?? media.id ?? ""),
+      platformVideoId,
       caption: rawCaption,
       thumbnailUrl:
         media.image_versions2?.candidates?.[0]?.url ??
         media.thumbnail_url ??
+        media.display_url ??
         null,
       mediaUrl:
         media.video_versions?.[0]?.url ??
         media.video_url ??
         null,
-      postUrl: media.code
-        ? `https://www.instagram.com/reel/${media.code}/`
-        : `https://www.instagram.com/reel/${media.pk ?? media.id}/`,
-      viewCount: Number(media.play_count ?? media.view_count ?? 0),
+      postUrl: (() => {
+        const code = media.code ?? media.shortcode;
+        if (code) return `https://www.instagram.com/reel/${code}/`;
+        return `https://www.instagram.com/reel/${media.pk ?? media.id}/`;
+      })(),
+      viewCount: Number(
+        media.video_play_count ?? media.play_count ?? media.view_count ?? 0,
+      ),
       likeCount: Number(media.like_count ?? 0),
       commentCount: Number(media.comment_count ?? 0),
-      postedAt: new Date(
-        (Number(media.taken_at ?? 0)) * 1000 || Date.now()
-      ),
+      postedAt,
     });
 
     if (videos.length >= limit) break;
