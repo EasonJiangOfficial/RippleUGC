@@ -200,4 +200,32 @@ describe("scrapeInstagramViaWebApi — stage-1 viewCount field priority", () => 
 
     expect(videos[0].viewCount).toBe(9876);
   });
+
+  it("falls through a poisoned 'N/A' on the highest-priority field to a valid lower-priority count (codex P1)", async () => {
+    // Regression: a bare `?? ?? ??` chain stops at "N/A" because nullish-
+    // coalescing only short-circuits on null/undefined. The mapper must use
+    // a first-finite walker (`firstFiniteCount`) so a poisoned upstream
+    // field does not silently zero out a row that has a valid
+    // lower-priority count.
+    mockAxiosGet.mockResolvedValueOnce(
+      makeWebProfileInfoResponse([
+        makeEdge({
+          id: "reel_na",
+          shortcode: "NA0001",
+          video_play_count: "N/A",
+          play_count: 42_000,
+          edge_liked_by: { count: 100 },
+          edge_media_to_comment: { count: 0 },
+          taken_at_timestamp: 1_700_000_000,
+        }),
+      ]),
+    );
+
+    const { scrapeInstagramViaWebApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const videos = await scrapeInstagramViaWebApi("someone");
+
+    expect(videos[0].viewCount).toBe(42_000);
+  });
 });
