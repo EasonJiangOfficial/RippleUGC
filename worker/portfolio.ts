@@ -79,6 +79,7 @@ import {
 import { reserveDailyGenerationSlot } from "@/lib/portfolio/rate-limit";
 import { getPortfolioSettings } from "@/lib/portfolio/settings";
 import { buildClaudeChildEnv } from "@/lib/claude/child-env";
+import { seedWorkdirSkills } from "@/lib/portfolio/seed-workdir";
 import {
   sendPortfolioLiveEmail,
   sendGenerationFailedEmail,
@@ -105,8 +106,14 @@ import {
 const CLI_TIMEOUT_MS = 12 * 60 * 1000;
 /** Hard timeout for `npm install` + `npm run build`. */
 const BUILD_TIMEOUT_MS = 8 * 60 * 1000;
+/**
+ * Repo root — resolved from `process.cwd()` which is `/app` on Railway and
+ * the project root in local dev. Used to locate both the base scaffold AND
+ * the `.claude/skills/` directory we seed into each generation workdir.
+ */
+const REPO_ROOT = path.resolve(process.cwd());
 /** Repo-relative path to the base scaffold. */
-const SCAFFOLD_DIR = path.resolve(process.cwd(), "portfolio-scaffold");
+const SCAFFOLD_DIR = path.resolve(REPO_ROOT, "portfolio-scaffold");
 /** Per-asset download timeout. */
 const ASSET_DOWNLOAD_TIMEOUT_MS = 60 * 1000;
 /** Per-asset download size cap (matches the 25 MB upload cap, with slack). */
@@ -800,7 +807,26 @@ async function generatePortfolio(
     }
     logger.info(`brief.json written (${brief.assets.length} assets)`);
 
-    // 4. Run the Claude Code CLI headless against the skill.
+    // 4. Seed the workdir with the custom skills the Claude CLI must invoke.
+    //
+    // The CLI resolves skills relative to its `cwd` (and ancestors). Our
+    // workdir lives under `os.tmpdir()` whose ancestors contain no
+    // `.claude/skills/`, so without this step the CLI only sees its
+    // BUILT-IN skills and reports `/ugc-portfolio-maker` as "not in the
+    // list of available skills" — the run finishes cleanly without ever
+    // producing `./out`, which surfaces downstream as an OUT_MISSING
+    // failure with no useful root cause in the log.
+    //
+    // Phase tag is `BRIEF_BUILD` (matches the rest of the pre-CLI setup
+    // phase) so a missing source skill or a disk-full failure here shows
+    // up next to brief.json / asset-download failures in the admin panel.
+    logger.phase("seeding workdir with skill + scaffold");
+    const seedResult = seedWorkdirSkills({ repoRoot: REPO_ROOT, workdir });
+    logger.info(
+      `seeded skills: ${seedResult.seeded.join(", ")} → ${seedResult.destSkillsDir}`,
+    );
+
+    // 5. Run the Claude Code CLI headless against the skill.
     // The metered ANTHROPIC_API_KEY fallback is gated on either the admin
     // `PortfolioSettings.apiFallbackEnabled` toggle OR the legacy
     // PORTFOLIO_API_FALLBACK=1 env var.
@@ -837,7 +863,7 @@ async function generatePortfolio(
     }
     logger.phase("claude CLI exited cleanly — checking ./out");
 
-    // 5. Build the generated site.
+    // 6. Build the generated site.
     const siteDir = path.join(workdir, "out");
     if (!existsSync(siteDir)) {
       const snap = snapshotWorkdir(workdir, (p) =>
@@ -896,7 +922,7 @@ async function generatePortfolio(
     }
     logger.info(`dist/ contains ${files.length} files`);
 
-    // 6. Deploy to Vercel — reuse the project on regenerations.
+    // 7. Deploy to Vercel — reuse the project on regenerations.
     logger.phase("deploying to Vercel");
     let vercelProjectId = portfolio.vercelProjectId;
     if (!vercelProjectId) {
