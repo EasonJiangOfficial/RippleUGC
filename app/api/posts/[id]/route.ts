@@ -12,6 +12,11 @@ import { postQueue, engagementQueue } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNumOrNull } from "@/lib/money";
+import {
+  isValidStatusTransition,
+  explainBlockedTransition,
+  type PostStatus,
+} from "@/lib/posts/status-transitions";
 
 const patchSchema = z.object({
   description: z.string().min(1).max(2200).optional(),
@@ -560,6 +565,30 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, pipelineStage, manualPostUrls } = parsed.data;
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
+  // ─── Status transition validation ────────────────────────────────────────
+  //
+  // The reschedule path overrides nextStatus to SCHEDULED unconditionally
+  // (see the update payload below), so only validate when we're actually
+  // going to honour the caller-supplied status. A no-op (from === to) is
+  // silently ignored downstream by the `nextStatus &&` guard combined with
+  // an explicit check here — the user re-saving the same status shouldn't
+  // 409 their edit of unrelated fields.
+  if (nextStatus && !isReschedule && nextStatus !== post.status) {
+    const from = post.status as PostStatus;
+    const to = nextStatus as PostStatus;
+    if (!isValidStatusTransition(from, to, "user")) {
+      return NextResponse.json(
+        {
+          error: explainBlockedTransition(from, to, "user"),
+          phase: "status-transition",
+          from,
+          to,
+        },
+        { status: 409 },
+      );
+    }
+  }
+
   // Mirror the create-flow buffer logic: posts awaiting approval need 5 min
   // for reviewers; everything else (already-approved SCHEDULED, FAILED reschedule)
   // only needs ~30 sec for the queue to pick up.
@@ -603,8 +632,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // SCHEDULED / PENDING_APPROVAL / CANCELLED so users can't force
       // PUBLISHED etc. Reschedule path still sets SCHEDULED below; it
       // takes precedence over a passed-in status to avoid contradictory
-      // intents on the same request.
-      ...(nextStatus && !isReschedule ? { status: nextStatus } : {}),
+      // intents on the same request. Transition rules are enforced above
+      // by isValidStatusTransition — only a validated forward move
+      // reaches here. No-ops (from === to) are skipped to avoid a
+      // pointless write + SSE fan-out.
+      ...(nextStatus && !isReschedule && nextStatus !== post.status
+        ? { status: nextStatus }
+        : {}),
       // Pipeline stage marker (Stages planner view). Independent of
       // status — purely a content-creation workflow tag.
       ...(pipelineStage !== undefined ? { pipelineStage } : {}),

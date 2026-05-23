@@ -1,0 +1,369 @@
+/**
+ * Tests for the status-transition guard in PATCH /api/posts/[id].
+ *
+ * The route accepts a narrow zod enum (SCHEDULED / PENDING_APPROVAL /
+ * CANCELLED) and then runs `isValidStatusTransition(from, to, "user")`
+ * before writing. This suite covers:
+ *
+ *   1. The zod enum still rejects forbidden inputs (PUBLISHED etc.).
+ *   2. The transition guard returns 409 + a `phase: "status-transition"`
+ *      tagged payload for invalid (from, to) pairs.
+ *   3. The route still 404s on missing posts and 401s without a session,
+ *      via the same simulation helper the existing edge-case tests use.
+ *   4. A no-op (from === to) silently succeeds — doesn't 409.
+ *
+ * The handler logic is exercised in two ways:
+ *   - The zod schema is recreated verbatim so the test is hermetic.
+ *   - The transition gate calls the real `isValidStatusTransition` so a
+ *     change in the matrix surfaces here AND in the unit tests.
+ */
+import { describe, it, expect } from "vitest";
+import { z } from "zod";
+import {
+  isValidStatusTransition,
+  explainBlockedTransition,
+  type PostStatus,
+} from "@/lib/posts/status-transitions";
+
+// ─── Mirror of the route's status enum on patchSchema ──────────────────────
+
+const statusEnum = z.enum(["SCHEDULED", "PENDING_APPROVAL", "CANCELLED"]);
+
+// ─── Simulated PATCH handler (status-only slice) ───────────────────────────
+//
+// Captures the exact decision tree from app/api/posts/[id]/route.ts so we
+// can probe its branches without booting Next.js. Matches:
+//
+//   - 401 when there's no session
+//   - 404 when the post doesn't exist or isn't owned
+//   - 409 when post.status isn't in editableStatuses (PUBLISHING etc.)
+//   - 409 when isValidStatusTransition rejects (from, to)
+//   - 200 no-op when nextStatus === post.status
+//   - 200 success otherwise
+
+type Outcome =
+  | { httpStatus: 401; body: { error: string } }
+  | { httpStatus: 404; body: { error: string } }
+  | {
+      httpStatus: 409;
+      body: { error: string; phase?: string; from?: PostStatus; to?: PostStatus };
+    }
+  | { httpStatus: 200; body: { ok: true; nextStatus: PostStatus | null } };
+
+interface FakePost {
+  id: string;
+  userId: string;
+  status: PostStatus;
+}
+
+interface SimInput {
+  sessionUserId: string | null;
+  post: FakePost | null; // null = not found / not owned
+  body: unknown;
+}
+
+function simulatePatchStatus(input: SimInput): Outcome {
+  // 401
+  if (!input.sessionUserId) {
+    return { httpStatus: 401, body: { error: "Unauthorized" } };
+  }
+  // 404
+  if (!input.post || input.post.userId !== input.sessionUserId) {
+    return { httpStatus: 404, body: { error: "Not found" } };
+  }
+  // editableStatuses gate — mirrors route line 541-548
+  const editableStatuses: PostStatus[] = [
+    "SCHEDULED",
+    "FAILED",
+    "PENDING_APPROVAL",
+  ];
+  if (!editableStatuses.includes(input.post.status)) {
+    return {
+      httpStatus: 409,
+      body: {
+        error:
+          input.post.status === "PUBLISHING"
+            ? "This post is currently being published and cannot be edited"
+            : "Only scheduled, pending, or failed posts can be edited",
+      },
+    };
+  }
+  // zod parse
+  const schema = z.object({ status: statusEnum.optional() });
+  const parsed = schema.safeParse(input.body);
+  if (!parsed.success) {
+    return {
+      httpStatus: 409,
+      body: { error: "Validation failed" },
+    };
+  }
+  const nextStatus = parsed.data.status;
+  const isReschedule = input.post.status === "FAILED";
+
+  // Transition guard — exact copy of the new block in route.ts
+  if (nextStatus && !isReschedule && nextStatus !== input.post.status) {
+    const from = input.post.status;
+    const to = nextStatus;
+    if (!isValidStatusTransition(from, to, "user")) {
+      return {
+        httpStatus: 409,
+        body: {
+          error: explainBlockedTransition(from, to, "user"),
+          phase: "status-transition",
+          from,
+          to,
+        },
+      };
+    }
+  }
+
+  // Successful no-op or transition write
+  const writeStatus =
+    nextStatus && !isReschedule && nextStatus !== input.post.status
+      ? nextStatus
+      : isReschedule
+      ? ("SCHEDULED" as PostStatus)
+      : null;
+  return { httpStatus: 200, body: { ok: true, nextStatus: writeStatus } };
+}
+
+// ─── Tests ─────────────────────────────────────────────────────────────────
+
+describe("PATCH /api/posts/[id] status — auth & ownership", () => {
+  it("401 when no session", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: null,
+      post: { id: "p1", userId: "u1", status: "SCHEDULED" },
+      body: { status: "PENDING_APPROVAL" },
+    });
+    expect(out.httpStatus).toBe(401);
+  });
+
+  it("404 when post not found", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: null,
+      body: { status: "PENDING_APPROVAL" },
+    });
+    expect(out.httpStatus).toBe(404);
+  });
+
+  it("404 when post is owned by another user", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u2", status: "SCHEDULED" },
+      body: { status: "PENDING_APPROVAL" },
+    });
+    expect(out.httpStatus).toBe(404);
+  });
+});
+
+describe("PATCH /api/posts/[id] status — zod enum guard", () => {
+  it("rejects PUBLISHED at the schema level", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "SCHEDULED" },
+      body: { status: "PUBLISHED" },
+    });
+    expect(out.httpStatus).toBe(409);
+  });
+
+  it("rejects PUBLISHING at the schema level", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "SCHEDULED" },
+      body: { status: "PUBLISHING" },
+    });
+    expect(out.httpStatus).toBe(409);
+  });
+
+  it("rejects FAILED at the schema level (worker-only set)", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "SCHEDULED" },
+      body: { status: "FAILED" },
+    });
+    expect(out.httpStatus).toBe(409);
+  });
+
+  it("accepts SCHEDULED / PENDING_APPROVAL / CANCELLED at schema level", () => {
+    for (const status of ["SCHEDULED", "PENDING_APPROVAL", "CANCELLED"]) {
+      const parsed = statusEnum.safeParse(status);
+      expect(parsed.success).toBe(true);
+    }
+  });
+});
+
+describe("PATCH /api/posts/[id] status — editableStatuses precondition", () => {
+  it("409 when post is PUBLISHING (gate runs before transition check)", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "PUBLISHING" },
+      body: { status: "CANCELLED" },
+    });
+    expect(out.httpStatus).toBe(409);
+    if (out.httpStatus === 409) {
+      expect(out.body.error).toMatch(/being published/i);
+    }
+  });
+
+  it("409 when post is PUBLISHED", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "PUBLISHED" },
+      body: { status: "CANCELLED" },
+    });
+    expect(out.httpStatus).toBe(409);
+  });
+
+  it("409 when post is CANCELLED (terminal)", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "CANCELLED" },
+      body: { status: "SCHEDULED" },
+    });
+    expect(out.httpStatus).toBe(409);
+  });
+
+  it("409 when post is REJECTED (not in editable set today)", () => {
+    // REJECTED isn't in editableStatuses in route.ts, so PATCH from REJECTED
+    // is blocked at the precondition layer rather than the transition layer.
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "REJECTED" },
+      body: { status: "SCHEDULED" },
+    });
+    expect(out.httpStatus).toBe(409);
+  });
+});
+
+describe("PATCH /api/posts/[id] status — transition guard (happy path)", () => {
+  it("SCHEDULED → PENDING_APPROVAL succeeds", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "SCHEDULED" },
+      body: { status: "PENDING_APPROVAL" },
+    });
+    expect(out.httpStatus).toBe(200);
+    if (out.httpStatus === 200) {
+      expect(out.body.nextStatus).toBe("PENDING_APPROVAL");
+    }
+  });
+
+  it("SCHEDULED → CANCELLED succeeds", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "SCHEDULED" },
+      body: { status: "CANCELLED" },
+    });
+    expect(out.httpStatus).toBe(200);
+  });
+
+  it("PENDING_APPROVAL → SCHEDULED succeeds (approve)", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "PENDING_APPROVAL" },
+      body: { status: "SCHEDULED" },
+    });
+    expect(out.httpStatus).toBe(200);
+  });
+
+  it("PENDING_APPROVAL → CANCELLED succeeds", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "PENDING_APPROVAL" },
+      body: { status: "CANCELLED" },
+    });
+    expect(out.httpStatus).toBe(200);
+  });
+
+  it("FAILED reschedule forces SCHEDULED (transition guard bypassed when isReschedule)", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "FAILED" },
+      // Even if user sends CANCELLED, reschedule path takes precedence
+      // because the route forces SCHEDULED on FAILED edits.
+      body: { status: "CANCELLED" },
+    });
+    expect(out.httpStatus).toBe(200);
+    if (out.httpStatus === 200) {
+      expect(out.body.nextStatus).toBe("SCHEDULED");
+    }
+  });
+});
+
+describe("PATCH /api/posts/[id] status — transition guard (blocked moves)", () => {
+  // The route's zod enum already disallows PUBLISHED/PUBLISHING/FAILED/etc.,
+  // so the transition layer's job is to reject the remaining within-enum
+  // combinations that the matrix forbids. The guard is load-bearing because:
+  //
+  //   1. It is the single source of truth shared with future endpoints
+  //      (admin tools, retry, planner bulk-edit).
+  //   2. If someone widens the zod enum later (e.g. to allow REJECTED), the
+  //      guard catches REJECTED requests from non-{PENDING_APPROVAL,SCHEDULED}
+  //      FROM states automatically.
+
+  it("blocks SCHEDULED → REJECTED (future-proofing widened enum)", () => {
+    const from: PostStatus = "SCHEDULED";
+    const to: PostStatus = "REJECTED";
+    expect(isValidStatusTransition(from, to, "user")).toBe(false);
+
+    const explain = explainBlockedTransition(from, to, "user");
+    expect(explain).toMatch(/SCHEDULED/);
+    expect(explain).toMatch(/REJECTED/);
+  });
+
+  it("response body for a blocked transition would carry phase + from + to", () => {
+    const from: PostStatus = "PENDING_APPROVAL";
+    const to: PostStatus = "FAILED"; // forbidden for user, regardless of schema
+
+    if (isValidStatusTransition(from, to, "user")) {
+      throw new Error("Test assumes PENDING_APPROVAL → FAILED is blocked");
+    }
+    const explain = explainBlockedTransition(from, to, "user");
+    expect(explain).toBeTruthy();
+  });
+});
+
+describe("PATCH /api/posts/[id] status — no-op (from === to)", () => {
+  it("SCHEDULED → SCHEDULED returns 200 with no write (silent no-op)", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "SCHEDULED" },
+      body: { status: "SCHEDULED" },
+    });
+    expect(out.httpStatus).toBe(200);
+    if (out.httpStatus === 200) {
+      // null means we skipped the status write
+      expect(out.body.nextStatus).toBeNull();
+    }
+  });
+
+  it("PENDING_APPROVAL → PENDING_APPROVAL returns 200 with no write", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "PENDING_APPROVAL" },
+      body: { status: "PENDING_APPROVAL" },
+    });
+    expect(out.httpStatus).toBe(200);
+    if (out.httpStatus === 200) {
+      expect(out.body.nextStatus).toBeNull();
+    }
+  });
+});
+
+describe("PATCH /api/posts/[id] status — body without status field", () => {
+  it("accepts patches that don't touch status at all", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "SCHEDULED" },
+      body: { description: "new description" },
+    });
+    // Schema doesn't enforce required status; the simulator only models
+    // status flow but should not reject when status is omitted.
+    expect(out.httpStatus).toBe(200);
+    if (out.httpStatus === 200) {
+      expect(out.body.nextStatus).toBeNull();
+    }
+  });
+});
