@@ -14,8 +14,12 @@
  *                Worker code must NOT go through the API; this role exists so
  *                future server-side helpers (e.g. retry endpoints) can opt in
  *                to a broader matrix without re-implementing the rules.
- *   - "system" — escape hatch for migrations / one-off scripts. Allows any
- *                transition. Do not use from request-handling code.
+ *   - "system" — UNSAFE ESCAPE HATCH for migrations / one-off scripts. Allows
+ *                any transition (including reverting terminal states). MUST
+ *                NOT be used from request-handling code under any
+ *                circumstances. If you find yourself reaching for "system"
+ *                in an API route, you almost certainly want "worker" or to
+ *                widen the user matrix instead.
  *
  * The enum mirrors `PostStatus` in prisma/schema.prisma:319-328 exactly.
  * No DRAFT state exists — posts begin life as PENDING_APPROVAL or SCHEDULED.

@@ -542,12 +542,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL"];
+  // Statuses the creator can still edit / move out of via this PATCH route.
+  // REJECTED is included so the creator can fix-and-requeue (matrix allows
+  // REJECTED → SCHEDULED / PENDING_APPROVAL).
+  const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL", "REJECTED"];
   if (!editableStatuses.includes(post.status)) {
     return NextResponse.json(
       { error: post.status === "PUBLISHING"
         ? "This post is currently being published and cannot be edited"
-        : "Only scheduled, pending, or failed posts can be edited" },
+        : "Only scheduled, pending, failed, or rejected posts can be edited" },
       { status: 409 }
     );
   }

@@ -7,6 +7,7 @@
  * (`validTransitionsFor`, `explainBlockedTransition`).
  */
 import { describe, it, expect } from "vitest";
+import { PostStatus as PrismaPostStatus } from "@prisma/client";
 import {
   POST_STATUSES,
   isValidStatusTransition,
@@ -66,6 +67,15 @@ describe("status-transitions — POST_STATUSES enum", () => {
   it("has exactly 8 distinct statuses", () => {
     expect(new Set(POST_STATUSES).size).toBe(POST_STATUSES.length);
     expect(POST_STATUSES.length).toBe(8);
+  });
+
+  it("matches the Prisma-generated PostStatus enum (drift guard)", () => {
+    // Compare against the runtime enum object from @prisma/client. If
+    // schema.prisma ever adds/removes/renames a status, this test fails
+    // loudly and forces us to update USER_TRANSITIONS /
+    // WORKER_EXTRA_TRANSITIONS together with the matrix.
+    const prismaValues = Object.values(PrismaPostStatus).sort();
+    expect([...POST_STATUSES].sort()).toEqual(prismaValues);
   });
 });
 

@@ -71,11 +71,14 @@ function simulatePatchStatus(input: SimInput): Outcome {
   if (!input.post || input.post.userId !== input.sessionUserId) {
     return { httpStatus: 404, body: { error: "Not found" } };
   }
-  // editableStatuses gate — mirrors route line 541-548
+  // editableStatuses gate — mirrors route.ts. REJECTED is included so
+  // the creator can resubmit via the matrix (REJECTED → SCHEDULED /
+  // PENDING_APPROVAL).
   const editableStatuses: PostStatus[] = [
     "SCHEDULED",
     "FAILED",
     "PENDING_APPROVAL",
+    "REJECTED",
   ];
   if (!editableStatuses.includes(input.post.status)) {
     return {
@@ -84,7 +87,7 @@ function simulatePatchStatus(input: SimInput): Outcome {
         error:
           input.post.status === "PUBLISHING"
             ? "This post is currently being published and cannot be edited"
-            : "Only scheduled, pending, or failed posts can be edited",
+            : "Only scheduled, pending, failed, or rejected posts can be edited",
       },
     };
   }
@@ -229,15 +232,44 @@ describe("PATCH /api/posts/[id] status — editableStatuses precondition", () =>
     expect(out.httpStatus).toBe(409);
   });
 
-  it("409 when post is REJECTED (not in editable set today)", () => {
-    // REJECTED isn't in editableStatuses in route.ts, so PATCH from REJECTED
-    // is blocked at the precondition layer rather than the transition layer.
+  it("200 when post is REJECTED and creator resubmits to SCHEDULED", () => {
+    // REJECTED is editable so the creator can fix-and-requeue.
     const out = simulatePatchStatus({
       sessionUserId: "u1",
       post: { id: "p1", userId: "u1", status: "REJECTED" },
       body: { status: "SCHEDULED" },
     });
+    expect(out.httpStatus).toBe(200);
+  });
+
+  it("200 when post is REJECTED and creator resubmits to PENDING_APPROVAL", () => {
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "REJECTED" },
+      body: { status: "PENDING_APPROVAL" },
+    });
+    expect(out.httpStatus).toBe(200);
+  });
+
+  it("409 transition-guard when REJECTED → CANCELLED (matrix-blocked, real { phase, from, to } branch)", () => {
+    // REJECTED → CANCELLED is NOT in the user matrix (the planner
+    // intentionally pushes rejected posts back into the queue rather
+    // than letting them sit as ghost-cancelled rows). The zod enum
+    // accepts CANCELLED, so this 409 fires at the transition layer —
+    // confirming the real { phase, from, to } response branch is
+    // reachable in production.
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "REJECTED" },
+      body: { status: "CANCELLED" },
+    });
     expect(out.httpStatus).toBe(409);
+    if (out.httpStatus === 409) {
+      expect(out.body.phase).toBe("status-transition");
+      expect(out.body.from).toBe("REJECTED");
+      expect(out.body.to).toBe("CANCELLED");
+      expect(out.body.error).toBeTruthy();
+    }
   });
 });
 
