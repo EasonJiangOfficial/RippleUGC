@@ -178,7 +178,7 @@ worker service has `TWENTYFIRST_API_KEY` set.
 Pick a direction now so Steps 3–6 (section ordering, tokens, composition,
 motion) all flow from it. The full design-review chain runs in Step 7 — what
 you do here is a lightweight direction-picking pass using two of the same
-skills sequentially (the full parallel four-skill chain happens in Step 7a):
+skills sequentially (the full parallel 3-or-5-skill chain happens in Step 7a):
 
 - Invoke **`/design-taste-frontend`** then **`/ui-ux-pro-max`** to choose a
   concrete direction driven by `brief.form.aesthetic.vibe`:
@@ -196,6 +196,120 @@ skills sequentially (the full parallel four-skill chain happens in Step 7a):
   derive a tasteful pair. Honor any `aesthetic.notes`.
 - Decide a font pairing (display + body) — load via Google Fonts `<link>` in
   `Base.astro`'s `<head>` and set the stacks in `tokens.css`.
+
+### Step 2.5 — Write the design plan (MANDATORY)
+
+**This step is non-optional. You MUST write `<workdir>/plan.md` BEFORE writing
+any code (Steps 3–6). Finishing the run without `plan.md` on disk is a task
+failure — the run is incomplete.** This is the same MUST-language as Step 7's
+design-review chain — treat it the same way.
+
+The plan is the comprehensive design contract for THIS creator's portfolio.
+Every subsequent step reads it as authoritative: composition executes it, the
+Step 7a parallel review subagents evaluate "did the execution match the plan",
+and the final `/critique` gate checks for plan-vs-execution divergence.
+
+Write `<workdir>/plan.md` with EVERY one of the eight sections below. Each
+section is mandatory — do not skip any heading even when a creator has no
+data for it (write "skip — no data" under the heading instead). The headings
+are read by /critique and by the Step 7a subagents to confirm coverage, so
+keep the exact heading text:
+
+```markdown
+# Portfolio Generation Plan
+
+## 1. Creator narrative & brand position
+- One-sentence essence of the creator (who they are in one breath)
+- The story this portfolio tells (the angle — e.g. "a beauty UGC creator who
+  trades volume for taste", "a tech reviewer who is funny on camera")
+- Target audience (brand decision-makers, casting agents, etc. — be specific)
+
+## 2. Design direction (from Step 2)
+- Picked vibe + WHY this matches the creator (not just "the brief says X")
+- Palette decisions: primary / accent / neutral with rationale per choice
+- Typography pairing: display font + body font with rationale (why THIS pair,
+  not the obvious default for the vibe)
+- Spacing/rhythm philosophy: airy vs dense, with rationale
+
+## 3. Sections plan (per content section that will render)
+The plan covers the nine CONTENT sections below. The structural shell
+(`TrialCountdownBanner`, `SiteNav`, `Footer`) is part of the scaffold contract
+and renders the same way on every portfolio — it does NOT belong in the plan
+and is not subject to plan-vs-execution checks. For each of Hero /
+Niches (`NicheTags.astro`) / Metrics (`MetricsBand.astro`) /
+Example UGC (`ExampleUGC.astro`) / Brand breakdown (`BrandBreakdown.astro`) /
+Trusted by (`BrandsMarquee.astro`) / Testimonials (`Testimonials.astro`) /
+About (`About.astro`) / Contact (`ContactCTA.astro`):
+- Will it render? (skip if no data — note explicitly with a one-line reason)
+- Eyebrow / heading / lead copy direction (1 sentence each — actual draft copy,
+  not a placeholder)
+- Specific design moves applied to THIS section (e.g. "Hero: split-grid name +
+  portrait, oversized name 12vw")
+- Per-tile constraints (e.g. "ExampleUGC: 4-col grid desktop, 2-col mobile,
+  tiles max-w-320px, view-count caption + brand chip per tile")
+- Section-specific motion (e.g. "MetricsBand: stat counters animate from 0 on
+  first reveal, no stagger")
+
+## 4. Motion philosophy
+- Reveal direction (up / down / blur — vibe-dependent)
+- Stagger timing per grid type (e.g. 0.06s for video grids, 0.09s for collages,
+  0.04s for marquees)
+- Reveal distance (28px default; 60px for editorial; 80px for overdrive)
+- Frame rate target: **60fps** — all animated properties must be
+  GPU-accelerated (`transform`, `opacity` only; never `top`/`width`/`height`
+  in transitions)
+- Reduced-motion handling: scroll-triggered reveals collapse to instant;
+  counters skip from final state
+
+## 5. Skills to invoke (mirror the vibe table)
+- List the parallel review-skills panel for this vibe (3 or 5 skills — see
+  the vibe table in Step 7a)
+- Which design-refs are referenced from the seeded set (e.g. `stripe`, `wired`
+  for `BOLD_EDITORIAL`) — name the actual files
+- Magic MCP component usage: which Magic UI components (BentoGrid, Marquee,
+  NumberTicker, ShinyText, OrbitingCircles, etc.) appear and WHERE; cap at
+  1–3 components total
+
+## 6. Effects & accent moments
+- 1–3 STATEMENT moments (the things that make the portfolio memorable). E.g.
+  "Hero name uses ShinyText with gradient on first reveal; About lifestyle
+  collage uses scroll-triggered parallax (subtle 0.3 ratio)"
+- Restraint principle: enumerate the moments and JUSTIFY why each is here, not
+  stacked — if you can't justify a moment, drop it
+
+## 7. Anti-goals
+- What this portfolio is NOT (e.g. "NOT a generic SaaS hero with a centered h1
+  and three feature cards")
+- Patterns explicitly avoided (e.g. "no monospace numerals on heading text —
+  clashes with the creator's editorial vibe")
+- Specific cliches dodged for THIS creator (be specific — not "avoid AI slop"
+  but "no purple-blue gradient on the CTA")
+
+## 8. Build verification checklist
+- 375px mobile-width pass: required
+- /critique focus areas (3–5 specific things /critique should pay extra
+  attention to)
+- A11y floor: AA contrast, focus rings, semantic HTML
+- Performance: dist/ files target (typically ≤ 30 KB CSS, ≤ 200 KB JS
+  pre-gzip)
+```
+
+**How the plan is consumed downstream:**
+
+- **Composition (Step 5) executes the plan.** If you diverge from `plan.md`
+  during composition, document the divergence in a `## Divergences` section
+  appended to the bottom of `plan.md` with the reason — never silently drift.
+- **Step 7a parallel review subagents read `<workdir>/plan.md`** as additional
+  context. Each subagent's Task prompt MUST include a reference to `plan.md`
+  so the reviews evaluate "did the execution match the plan?" alongside their
+  own skill lens.
+- **Step 7d `/critique` final gate** adds a check: "did the execution match
+  `plan.md`? If not, was the divergence justified (documented under
+  `## Divergences`) or accidental?" Accidental divergence is a layout
+  violation and triggers the loop-back.
+- **Live log surface.** The plan should be picked up by the worker's live log
+  surface so the operator sees the design contract for this run alongside the
+  per-step progress.
 
 ### Step 3 — Select and order sections
 
@@ -341,6 +455,16 @@ is considered complete. See its checklist additions below.
 > shared brief + tokens. A creator portfolio's value is COHERENT voice + tight
 > stylistic consistency — that must come from one mind, not a fan-out.
 
+**Execute `plan.md` (from Step 2.5).** The plan is the authoritative design
+contract for this run. Compose `index.astro` against it: section order,
+eyebrow / heading / lead copy direction, per-section design moves, statement
+moments, motion philosophy all come from the plan. If you diverge from the
+plan during composition (e.g. dropping a section the plan said would render
+because the assets turned out unusable, swapping a Magic component because
+the props couldn't be honored), document the divergence in a `## Divergences`
+section appended to the bottom of `plan.md` with the reason. Never silently
+drift.
+
 - In `index.astro`, resolve assets with `assetsByKind` / `firstAsset` /
   `publicAssetPath` (already imported) and pass them as props.
 - Copy the brief assets you use into `public/assets/` so Astro emits them into
@@ -374,17 +498,18 @@ is considered complete. See its checklist additions below.
 ### Step 7 — Design-review chain (MANDATORY — PARALLEL FAN-OUT + SEQUENTIAL SYNTHESIS)
 
 The composed page MUST pass through a **read-only parallel review panel** of
-up to four skills, followed by a single synthesis + fix pass, followed by a
+up to five skills, followed by a single synthesis + fix pass, followed by a
 mandatory sequential `/critique` final gate. The applicable review skills
 run in **parallel** via the `Task` tool to cut wall-clock time without
 diluting any single review's context.
 
 Vibe determines the panel size:
 
-- **4 subagents** when `brief.form.aesthetic.vibe` is `BOLD_EDITORIAL`,
-  `VIBRANT`, or `PLAYFUL` (includes `/bolder`).
+- **5 subagents** when `brief.form.aesthetic.vibe` is `BOLD_EDITORIAL`,
+  `VIBRANT`, or `PLAYFUL` (includes `/bolder` AND `/overdrive`).
 - **3 subagents** when the vibe is `MINIMAL`, `LUXURY`, or `DARK_MODE`
-  (`/bolder` is skipped — boldening those vibes breaks them).
+  (`/bolder` AND `/overdrive` are both skipped — pushing those vibes past
+  restraint breaks them).
 
 "All applicable subagents" below means whichever set vibe selects; the
 "single message" + "READ-ONLY" + synthesis rules apply identically to both
@@ -392,15 +517,15 @@ sizes.
 
 This step is non-optional. Skipping any APPLICABLE skill (per the vibe
 table below), calling them in a way that violates the contracts below, or
-self-reviewing in place of them is a task failure. `/bolder` is explicitly
-skip-eligible per its vibe-conditional rule; the other three are always
-applicable. The completion checklist (below) requires a positive
-confirmation that each applicable skill was invoked OR explicitly skipped
-with a `[skill:NOTE]` line.
+self-reviewing in place of them is a task failure. `/bolder` AND `/overdrive`
+are explicitly skip-eligible per their vibe-conditional rules; the other
+three are always applicable. The completion checklist (below) requires a
+positive confirmation that each applicable skill was invoked OR explicitly
+skipped with a `[skill:NOTE]` line.
 
 #### Important: Subagent contracts (READ-ONLY REVIEW — ENFORCED via disallowedTools)
 
-All Step 7a review subagents (3 or 4, vibe-dependent) are **read-only**. They MUST NOT write or
+All Step 7a review subagents (3 or 5, vibe-dependent) are **read-only**. They MUST NOT write or
 edit any files. Each subagent:
 
 - Receives the SAME composed page (`index.astro` + `tokens.css` + any other
@@ -438,24 +563,29 @@ any mutation, and re-run the subagent with an explicit "REPORT ONLY — DO
 NOT EDIT" preamble. Never weaken the `disallowedTools` list to "fix" a
 subagent that wants to write.
 
-#### Step 7a — Parallel fan-out (3 or 4 review subagents, ONE message)
+#### Step 7a — Parallel fan-out (3 or 5 review subagents, ONE message)
 
 You MUST spawn **all applicable review subagents in a single message** using
 the `Task` tool — one `Task` invocation per applicable skill, all in the
 same `<function_calls>` block so they run concurrently. Sequential subagent
 spawning here defeats the purpose; do not chain them.
 
-Applicable subagents per vibe (resolves the `/bolder` conditional cleanly):
+Applicable subagents per vibe (resolves the `/bolder` + `/overdrive`
+conditionals cleanly):
 
 | `brief.form.aesthetic.vibe` | Panel size | Subagents to spawn in one message |
 | --- | --- | --- |
-| `BOLD_EDITORIAL`, `VIBRANT`, `PLAYFUL` | 4 | `/design-taste-frontend`, `/ui-ux-pro-max`, `/bolder`, `/critique` |
-| `MINIMAL`, `LUXURY`, `DARK_MODE` | 3 | `/design-taste-frontend`, `/ui-ux-pro-max`, `/critique` (skip `/bolder`) |
+| `BOLD_EDITORIAL` | 5 | `/design-taste-frontend`, `/ui-ux-pro-max`, `/bolder`, `/overdrive`, `/critique` |
+| `VIBRANT`        | 5 | `/design-taste-frontend`, `/ui-ux-pro-max`, `/bolder`, `/overdrive`, `/critique` |
+| `PLAYFUL`        | 5 | `/design-taste-frontend`, `/ui-ux-pro-max`, `/bolder`, `/overdrive`, `/critique` |
+| `MINIMAL`        | 3 | `/design-taste-frontend`, `/ui-ux-pro-max`, `/critique`                              |
+| `LUXURY`         | 3 | `/design-taste-frontend`, `/ui-ux-pro-max`, `/critique`                              |
+| `DARK_MODE`      | 3 | `/design-taste-frontend`, `/ui-ux-pro-max`, `/critique`                              |
 
 There is no "spawn `/bolder` then ignore its report" middle ground — if the
-vibe excludes `/bolder`, simply do NOT include a `/bolder` `Task` in the
-fan-out message. The 3-subagent fan-out is still a single concurrent
-spawn.
+vibe excludes `/bolder` AND `/overdrive` (the three restrained vibes), simply
+do NOT include `/bolder` or `/overdrive` `Task` invocations in the fan-out
+message. The 3-subagent fan-out is still a single concurrent spawn.
 
 Each `Task` invocation MUST:
 
@@ -468,9 +598,12 @@ Each `Task` invocation MUST:
   Write/Edit/NotebookEdit block does not cover).
 - Pass a prompt that:
   1. Names the single review skill the subagent must apply
-     (`/design-taste-frontend`, `/ui-ux-pro-max`, `/bolder`, or `/critique`).
+     (`/design-taste-frontend`, `/ui-ux-pro-max`, `/bolder`, `/overdrive`,
+     or `/critique`).
   2. Specifies the composed-page input (paths to `index.astro`,
-     `tokens.css`, and any other files changed in Steps 3–6).
+     `tokens.css`, `plan.md`, and any other files changed in Steps 2.5–6).
+     The subagent MUST read `plan.md` and evaluate "did the execution
+     match the plan?" alongside its own skill lens.
   3. Specifies the brief context: `brief.form.aesthetic.vibe`,
      `brief.form.niches`, and a one-line creator summary so the subagent
      has just enough context without re-reading the entire brief.
@@ -498,7 +631,7 @@ Task({
 })
 ```
 
-The applicable subagents (3 or 4 per the table above):
+The applicable subagents (3 or 5 per the table above):
 
 1. **`/design-taste-frontend`** — Architect.
    Audits technical guardrails: spacing scale, type-scale hierarchy,
@@ -518,13 +651,24 @@ The applicable subagents (3 or 4 per the table above):
    the fan-out ONLY when `brief.form.aesthetic.vibe` is one of
    `BOLD_EDITORIAL`, `VIBRANT`, or `PLAYFUL`.** Pushes the design past
    generic-template territory (bigger type, stronger color, more confident
-   layout). On `MINIMAL` / `LUXURY` / `DARK_MODE` do NOT spawn this
-   subagent at all — the fan-out message contains only the other three
-   `Task` invocations. When skipped, emit a `[skill:NOTE] /bolder skipped
-   — vibe is <vibe>` line so the audit trail shows the skip was
-   intentional.
+   layout) WITHIN a tasteful frame. On `MINIMAL` / `LUXURY` / `DARK_MODE`
+   do NOT spawn this subagent at all. When skipped, emit a
+   `[skill:NOTE] /bolder skipped — vibe is <vibe>` line so the audit
+   trail shows the skip was intentional.
 
-4. **`/critique`** — Inspector (first pass).
+4. **`/overdrive`** — Maximalist. **Vibe-conditional — include this
+   `Task` in the fan-out ONLY when `brief.form.aesthetic.vibe` is one of
+   `BOLD_EDITORIAL`, `VIBRANT`, or `PLAYFUL`.** Goes FURTHER than
+   `/bolder` — intentionally breaks the safe-template feel with
+   maximalist display type (8rem+), extreme contrast, layered scroll-
+   driven motion, and 1–3 statement moments. The most opinionated
+   subagent on the panel; lowest contradiction priority (see priority
+   order below). On `MINIMAL` / `LUXURY` / `DARK_MODE` do NOT spawn this
+   subagent at all — its moves contradict those vibes' restraint. When
+   skipped, emit a `[skill:NOTE] /overdrive skipped — vibe is <vibe>`
+   line.
+
+5. **`/critique`** — Inspector (first pass).
    Audits against the `/critique` checklist (below). Returns a score and
    prioritized layout violations.
 
@@ -562,12 +706,14 @@ no audit trail. The retry is once-per-subagent total, not per-failure-mode.
 
 **Contradiction-resolution priority order (verbatim):**
 
-> `/critique` > `/design-taste-frontend` > `/ui-ux-pro-max` > `/bolder`
+> `/critique` > `/design-taste-frontend` > `/ui-ux-pro-max` > `/bolder` > `/overdrive`
 
 When two subagents disagree, the higher-priority skill wins. Rationale:
 `/critique` enforces the non-negotiable layout contract; the architect's
 technical guardrails outrank stylistic flourish; bolder is a flavor pass,
-not a foundation.
+not a foundation; `/overdrive` is the most opinionated reviewer (intentionally
+maximalist) and therefore the lowest priority — its recommendations are
+adopted only when they don't contradict the four higher-priority skills.
 
 When a higher-priority skill has been dropped under the failure-path
 contract above, the next-priority skill that DID return wins by default —
@@ -636,6 +782,17 @@ loop-back:
   - **No embedded social posts.** ExampleUGC tiles are proof IMAGES with
     optional brand chips + view-count sub-captions — never `<iframe>` to
     TikTok / Instagram / YouTube.
+  - **Execution matches `plan.md`.** `/critique` MUST read
+    `<workdir>/plan.md` and confirm the composed page honors the design
+    contract: content section list matches (or every dropped content
+    section is noted in `## Divergences` with a reason), statement
+    moments match, motion philosophy matches, anti-goals are not
+    violated. The structural shell (`TrialCountdownBanner`, `SiteNav`,
+    `Footer`) is part of the scaffold contract, not the plan, and is NOT
+    subject to this check. An UNDOCUMENTED divergence from `plan.md` is
+    a layout violation that triggers the loop-back. A DOCUMENTED
+    divergence (under `## Divergences`) is accepted as long as the
+    reason is sound.
 
 If any check fails, do the one allowed loop-back per Step 7d's
 finding-type routing (grid / typography / spacing / accessibility →
@@ -701,6 +858,17 @@ specific changes to a previously generated site.
 - [ ] `npm install && npm run build` succeeds; `./out/dist/` is non-empty.
 - [ ] Regeneration runs changed only `brief.feedback` items.
 
+**Design plan confirmation** — emit a `[skill:NOTE]` line so the live log
+carries the audit trail:
+
+- [ ] ✅ `plan.md` written to `<workdir>/plan.md` BEFORE Step 3 (Step 2.5)
+      and contains all eight mandatory sections (Creator narrative & brand
+      position; Design direction; Sections plan; Motion philosophy; Skills
+      to invoke; Effects & accent moments; Anti-goals; Build verification
+      checklist).
+- [ ] ✅ Any execution divergence from `plan.md` documented in a
+      `## Divergences` section appended to `plan.md`.
+
 **Design-review chain confirmation** — emit a `[skill:NOTE]` line for each
 of these so the live log carries the audit trail:
 
@@ -709,17 +877,21 @@ of these so the live log carries the audit trail:
       vendored design-refs as constraints.
 - [ ] ✅ `/bolder` ran (Step 7a parallel fan-out) — OR explicitly skipped
       because the vibe is `MINIMAL` / `LUXURY` / `DARK_MODE`.
+- [ ] ✅ `/overdrive` ran (Step 7a parallel fan-out) — OR explicitly
+      skipped because the vibe is `MINIMAL` / `LUXURY` / `DARK_MODE`.
 - [ ] ✅ `/critique` ran (Step 7a parallel fan-out first pass + Step 7d
       sequential final gate) and returned clean — OR one loop-back to
-      `/ui-ux-pro-max` was performed and the second-pass `/critique` was
-      attempted.
-- [ ] ✅ All applicable Step 7a review subagents (3 or 4 per the vibe
+      `/design-taste-frontend` or `/ui-ux-pro-max` (per finding-type
+      routing) was performed and the second-pass `/critique` was
+      attempted. `/critique` MUST also verify execution-vs-`plan.md`
+      alignment as part of the final gate.
+- [ ] ✅ All applicable Step 7a review subagents (3 or 5 per the vibe
       table) were spawned **in a single message** (parallel `Task`
       fan-out), each with a READ-ONLY contract (no file writes), and main
       Claude synthesized their reports using the contradiction-resolution
       priority order
       `/critique` > `/design-taste-frontend` > `/ui-ux-pro-max` >
-      `/bolder`.
+      `/bolder` > `/overdrive`.
 
 **Layout-contract verification** (per Section layout contract above):
 
