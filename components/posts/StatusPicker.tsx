@@ -243,6 +243,16 @@ export function StatusPicker({
     onSelect(status);
   };
 
+  // a11y: action MENU (no selected steady state) — use WAI-ARIA menu
+  // pattern rather than listbox. Focus stays on the trigger and
+  // aria-activedescendant points AT at the highlighted option
+  // (codex-review-2 finding).
+  const menuId = `status-picker-menu-${current}`;
+  const activeStatusId =
+    focusIdx >= 0 && focusIdx < enabledStatuses.length
+      ? `status-picker-opt-${enabledStatuses[focusIdx]}`
+      : undefined;
+
   // ─── Render ──────────────────────────────────────────────────────────────
   const currentPill = STATUS_PILL_STYLES[current];
 
@@ -250,8 +260,11 @@ export function StatusPicker({
     <AnimatePresence>
       <motion.div
         ref={menuRef}
-        role="listbox"
+        id={menuId}
+        role="menu"
         aria-label="Change post status"
+        aria-activedescendant={activeStatusId}
+        tabIndex={-1}
         initial={{ opacity: 0, y: -4, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: -4, scale: 0.98 }}
@@ -281,47 +294,48 @@ export function StatusPicker({
               <div className="px-3 pb-1 text-[10px] uppercase tracking-wider text-themed-dim">
                 {group.label}
               </div>
-              <ul className="px-1">
+              <div role="group" aria-label={group.label} className="px-1">
                 {group.options.map((opt) => {
                   const flatIdx = enabledStatuses.indexOf(opt.status);
                   const isFocused = flatIdx >= 0 && flatIdx === focusIdx;
+                  const optId = `status-picker-opt-${opt.status}`;
                   return (
-                    <li key={opt.status}>
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={opt.current}
-                        aria-disabled={!opt.enabled}
-                        disabled={!opt.enabled}
-                        title={opt.disabledReason}
-                        onClick={() =>
-                          handleOptionClick(opt.status, opt.enabled)
-                        }
-                        onMouseEnter={() => {
-                          if (opt.enabled && flatIdx >= 0) setFocusIdx(flatIdx);
-                        }}
-                        className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left transition-colors ${
-                          opt.enabled
-                            ? isFocused
-                              ? "bg-blue-600/10"
-                              : "hover:bg-black/[0.04] dark:hover:bg-white/[0.04]"
-                            : "cursor-not-allowed"
-                        }`}
-                      >
-                        <StatusPill
-                          status={opt.status}
-                          dimmed={!opt.enabled}
-                        />
-                        {opt.current && (
-                          <span className="text-[10px] text-themed-dim">
-                            current
-                          </span>
-                        )}
-                      </button>
-                    </li>
+                    <button
+                      key={opt.status}
+                      id={optId}
+                      type="button"
+                      role="menuitem"
+                      aria-disabled={!opt.enabled}
+                      disabled={!opt.enabled}
+                      tabIndex={-1}
+                      title={opt.disabledReason}
+                      onClick={() =>
+                        handleOptionClick(opt.status, opt.enabled)
+                      }
+                      onMouseEnter={() => {
+                        if (opt.enabled && flatIdx >= 0) setFocusIdx(flatIdx);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left transition-colors ${
+                        opt.enabled
+                          ? isFocused
+                            ? "bg-blue-600/10"
+                            : "hover:bg-black/[0.04] dark:hover:bg-white/[0.04]"
+                          : "cursor-not-allowed"
+                      }`}
+                    >
+                      <StatusPill
+                        status={opt.status}
+                        dimmed={!opt.enabled}
+                      />
+                      {opt.current && (
+                        <span className="text-[10px] text-themed-dim">
+                          current
+                        </span>
+                      )}
+                    </button>
                   );
                 })}
-              </ul>
+              </div>
             </div>
           ))}
         </div>
@@ -336,8 +350,9 @@ export function StatusPicker({
         type="button"
         onClick={handleTriggerClick}
         onKeyDown={handleTriggerKeyDown}
-        aria-haspopup="listbox"
+        aria-haspopup="menu"
         aria-expanded={isOpen}
+        aria-controls={isOpen ? menuId : undefined}
         disabled={disabled}
         className="inline-flex items-center text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 rounded-md"
       >
