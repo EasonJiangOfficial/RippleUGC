@@ -398,7 +398,7 @@ applicable. The completion checklist (below) requires a positive
 confirmation that each applicable skill was invoked OR explicitly skipped
 with a `[skill:NOTE]` line.
 
-#### Important: Subagent contracts (READ-ONLY REVIEW)
+#### Important: Subagent contracts (READ-ONLY REVIEW — ENFORCED via disallowedTools)
 
 All Step 7a review subagents (3 or 4, vibe-dependent) are **read-only**. They MUST NOT write or
 edit any files. Each subagent:
@@ -412,8 +412,31 @@ edit any files. Each subagent:
   writes, no edits, no scaffold mutations.** The main Claude is the ONLY
   writer in Step 7.
 
-If a subagent attempts to edit files, treat its report as untrusted and
-re-run that subagent with an explicit "REPORT ONLY — DO NOT EDIT" preamble.
+**Mechanical enforcement — `disallowedTools` (CRITICAL, NOT optional).** The
+worker spawns the Claude CLI with `--permission-mode acceptEdits`, which
+subagents inherit by default. Prose-only "be read-only" guidance is
+therefore not enforceable by the runtime — model compliance is the ONLY
+protection unless you pass `disallowedTools` explicitly on every Task
+invocation. You MUST pass the following exact list on every Step 7a Task
+so the runtime hard-refuses any write attempt the subagent makes:
+
+```
+disallowedTools: ["Write", "Edit", "NotebookEdit", "Bash"]
+```
+
+`Bash` is on the list because Bash commands like `sed -i`, `> file`,
+`rm`, `mv`, `tee`, and `cat >` are write primitives the
+Write/Edit/NotebookEdit block does not cover. Step 7a subagents are
+REVIEW-ONLY — they don't need to run shell commands, so blocking Bash
+removes the entire escape hatch instead of relying on post-hoc detection.
+If a future Step 7a workflow genuinely needs read-only shell access
+(e.g. `wc`, `grep`), use `allowedTools` instead of weakening this list.
+
+If — despite this — a subagent's report describes an edit it claims to
+have made, treat the report as untrusted, snapshot the workdir, revert
+any mutation, and re-run the subagent with an explicit "REPORT ONLY — DO
+NOT EDIT" preamble. Never weaken the `disallowedTools` list to "fix" a
+subagent that wants to write.
 
 #### Step 7a — Parallel fan-out (3 or 4 review subagents, ONE message)
 
@@ -437,6 +460,12 @@ spawn.
 Each `Task` invocation MUST:
 
 - Set `subagent_type` to `general-purpose`.
+- Pass `disallowedTools: ["Write", "Edit", "NotebookEdit", "Bash"]` on
+  the Task call itself — see "Subagent contracts" above for the rationale
+  (the worker uses `--permission-mode acceptEdits`, so without this flag
+  the read-only rule is enforceable only by model compliance; `Bash` is
+  included because shell redirects / `sed -i` are write primitives the
+  Write/Edit/NotebookEdit block does not cover).
 - Pass a prompt that:
   1. Names the single review skill the subagent must apply
      (`/design-taste-frontend`, `/ui-ux-pro-max`, `/bolder`, or `/critique`).
@@ -450,6 +479,24 @@ Each `Task` invocation MUST:
   5. Asks for the output in a standard shape: `score` (when the skill
      returns one), `criticalFindings[]`, `recommendedChanges[]`,
      `layoutViolations[]`.
+
+The exact invocation shape (copy this verbatim per subagent — do not omit
+`disallowedTools`):
+
+```
+Task({
+  description: "Review per /<skill-name>",
+  prompt: "...",
+  subagent_type: "general-purpose",
+  // CRITICAL: subagent MUST NOT write any files. The worker runs the
+  // CLI with --permission-mode acceptEdits, which subagents inherit;
+  // disallowedTools is the only way the runtime hard-refuses writes.
+  // Bash is on the list because shell redirects / sed -i / rm / mv
+  // are write primitives the Write/Edit/NotebookEdit block does not
+  // cover. Step 7a is REVIEW-ONLY so blocking Bash costs nothing.
+  disallowedTools: ["Write", "Edit", "NotebookEdit", "Bash"]
+})
+```
 
 The applicable subagents (3 or 4 per the table above):
 
@@ -495,6 +542,24 @@ direction picked in Step 2 (which already ran `/design-taste-frontend` +
 reviews are therefore parallel critiques of a known-direction page, not
 independent green-field designs — they cannot drift apart on fundamentals.
 
+**Failure-path contract (MANDATORY — do NOT silently drop a failed
+skill).** A parallel fan-out can return non-uniformly: one subagent may
+time out, error, or produce a malformed report (missing one of the
+required output fields `criticalFindings[]`, `recommendedChanges[]`,
+`layoutViolations[]`). Apply this contract verbatim:
+
+> If a subagent times out (≥ 5 min wall-time), errors, or returns a
+> malformed report (missing `criticalFindings[]`/`recommendedChanges[]`/
+> `layoutViolations[]`), retry it ONCE. If the retry also fails, treat
+> that skill as "unable to review" — proceed with synthesis using only
+> the successful subagents' reports AND log `[skill:WARN] <skillName>
+> failed to return — synthesis proceeding without it`. Do NOT silently
+> drop a failed skill.
+
+The `[skill:WARN]` line is what makes the failure visible in the live
+admin/creator log — without it, a quietly-dropped reviewer would leave
+no audit trail. The retry is once-per-subagent total, not per-failure-mode.
+
 **Contradiction-resolution priority order (verbatim):**
 
 > `/critique` > `/design-taste-frontend` > `/ui-ux-pro-max` > `/bolder`
@@ -503,6 +568,12 @@ When two subagents disagree, the higher-priority skill wins. Rationale:
 `/critique` enforces the non-negotiable layout contract; the architect's
 technical guardrails outrank stylistic flourish; bolder is a flavor pass,
 not a foundation.
+
+When a higher-priority skill has been dropped under the failure-path
+contract above, the next-priority skill that DID return wins by default —
+do not promote a lower-priority skill's veto to fill the gap, but do not
+treat the missing skill's would-be findings as silently green either
+(the `[skill:WARN]` line records the gap).
 
 #### Step 7c — Apply fixes (ONE sequential pass)
 
@@ -520,9 +591,18 @@ After the fixes are applied, you MUST re-run **`/critique`** sequentially
 as the **MANDATORY final gate**. Cannot be skipped. Has veto power:
 
 - When the final-gate `/critique` returns a score < 8/10 OR raises ANY
-  layout violation, you MUST loop back to `/ui-ux-pro-max` ONCE with the
-  critique findings as additional constraints, apply the resulting fixes,
-  then re-run `/critique` one more time.
+  layout violation, you MUST loop back ONCE with the critique findings
+  as additional constraints, apply the resulting fixes, then re-run
+  `/critique` one more time.
+- **Loop-back routing by FINDING TYPE (route the veto to the skill that
+  owns the failing class — do NOT always route to `/ui-ux-pro-max`):**
+  > If `/critique`'s veto cites grid layout / typography / spacing /
+  > accessibility violations → loop back to `/design-taste-frontend`
+  > (the architect — these are technical-guardrail failures the
+  > architect outranks the designer on, per the priority order). If it
+  > cites composition / visual-hierarchy / vibe alignment → loop back
+  > to `/ui-ux-pro-max` (the designer). If unsure, default to
+  > `/ui-ux-pro-max`.
 - The loop-back is scoped to **LAYOUT FIXES ONLY** — do not redesign the
   page just to chase a higher score on the second loop.
 - You may NOT loop more than once. If the second-pass `/critique` still
@@ -531,8 +611,9 @@ as the **MANDATORY final gate**. Cannot be skipped. Has veto power:
 
 The final-gate `/critique` runs as a normal sequential call (not a `Task`
 subagent) so the main Claude owns the veto decision and the loop-back
-trigger directly. The single allowed loop-back uses `/ui-ux-pro-max`
-sequentially as well — no fan-out on the corrective pass.
+trigger directly. The single allowed loop-back uses `/design-taste-frontend`
+or `/ui-ux-pro-max` sequentially (per the routing above) — no fan-out on
+the corrective pass.
 
 #### `/critique` checklist additions
 
@@ -556,9 +637,12 @@ loop-back:
     optional brand chips + view-count sub-captions — never `<iframe>` to
     TikTok / Instagram / YouTube.
 
-If any check fails, do the one allowed loop-back to `/ui-ux-pro-max` with
-the failing checks listed verbatim, then re-run `/critique`. Stop only
-when `/critique` returns clean or you have already done the loop-back once.
+If any check fails, do the one allowed loop-back per Step 7d's
+finding-type routing (grid / typography / spacing / accessibility →
+`/design-taste-frontend`; composition / visual-hierarchy / vibe →
+`/ui-ux-pro-max`; default `/ui-ux-pro-max`) with the failing checks
+listed verbatim, then re-run `/critique`. Stop only when `/critique`
+returns clean or you have already done the loop-back once.
 
 ### Step 8 — Build and verify (mandatory before finishing)
 

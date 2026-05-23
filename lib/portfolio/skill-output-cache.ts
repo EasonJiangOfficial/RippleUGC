@@ -9,9 +9,10 @@
  * deterministically from the validated brief in worker/portfolio.ts).
  *
  * This module caches the skill's `./out/` directory in S3 keyed by
- * `(portfolioId, briefHash)`:
+ * `(skillSourceHash, portfolioId, briefHash)`:
  *
- *   - {@link skillOutputCacheKey} — `portfolio-cache/<portfolioId>/<briefHash>.tar.gz`
+ *   - {@link skillOutputCacheKey} —
+ *     `portfolio-cache/skill-<skillSourceHash>/<portfolioId>/<briefHash>.tar.gz`
  *   - {@link uploadSkillOutputCache} — best-effort tar+gzip of `./out/` to S3
  *     after a successful CLI run. Failures NEVER fail the job (log + continue).
  *   - {@link downloadSkillOutputCache} — best-effort cache lookup at job
@@ -19,32 +20,51 @@
  *     OR on any failure during download/extract (so the caller falls back
  *     to running the CLI normally).
  *
- * Cache scope: `(portfolioId, briefHash)`. Different portfolios with the
- * same brief don't share a cache row (privacy / isolation across creators).
- * Different briefs on the same portfolio each have their own cache row, so
- * reverting to an older brief still hits cache.
+ * Cache scope: `(skillSourceHash, portfolioId, briefHash)`. Different
+ * portfolios with the same brief don't share a cache row (privacy /
+ * isolation across creators). Different briefs on the same portfolio each
+ * have their own cache row, so reverting to an older brief still hits
+ * cache. **A change to `SKILL.md` shifts every key's `skill-<hash>` prefix
+ * → auto-invalidates ALL prior entries** without an explicit lifecycle
+ * sweep. This closes the "creator regenerates after a skill upgrade and
+ * still gets the old cached output" bug: a different SKILL.md is by
+ * definition a different cache row, so the CLI re-runs.
+ *
+ * `skillSourceHash` is computed ONCE at worker boot (in
+ * `worker/portfolio.ts`) from `.claude/skills/ugc-portfolio-maker/SKILL.md`
+ * and passed in on every call — see {@link computeSkillSourceHash}. The
+ * resolution at boot keeps the cache key stable across the lifetime of a
+ * single worker process (so concurrent jobs in the same deploy hit the
+ * same row).
  *
  * TTL: the bucket is expected to carry a lifecycle rule on the
  * `portfolio-cache/` prefix with a 7-day expiry. This module does NOT set
  * per-object TTL — S3 does not honor per-object expiry on standard storage,
  * and adding a separate lifecycle helper would couple the runtime path to
- * AWS account-level config the worker can't see anyway.
+ * AWS account-level config the worker can't see anyway. Skill bumps make
+ * old keys orphan-eligible immediately; the lifecycle rule still cleans
+ * them up after 7 days so the bucket doesn't grow unbounded.
  *
  * Force-fresh: an admin override (`forceFreshGenerate` on the job data)
- * bypasses {@link downloadSkillOutputCache} entirely so a skill-version
- * bump (which the brief hash alone doesn't capture) can always regenerate.
+ * bypasses {@link downloadSkillOutputCache} entirely. With the skill-hash
+ * prefix in the key, skill-source bumps now auto-invalidate the cache, so
+ * the force-fresh path is reserved for cases where the skill content is
+ * unchanged but the operator still wants a clean re-run (debugging,
+ * deterministic-output check).
  *
  * Pure-ish — owns its own child-process invocations (`tar`) for tar/gzip
  * but delegates S3 I/O to the existing helpers in `lib/storage.ts` so we
  * never write new AWS SDK code in this module.
  */
 import { spawnSync } from "child_process";
+import { createHash } from "crypto";
 import {
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -332,24 +352,211 @@ function verifyExtractedOutDir(outDir: string): {
 }
 
 /**
+ * Length of the `skill-<hash>` prefix segment of the cache key (post-prefix
+ * hex digits). 8 hex chars = 32 bits of entropy — enough that two
+ * unrelated SKILL.md revisions collide at p ≈ 1e-9 even across hundreds of
+ * deploys, while keeping the key short enough to read in an S3 console.
+ * Locked in by tests so a future widening / shortening shows up in the
+ * diff.
+ */
+const SKILL_SOURCE_HASH_LEN = 8;
+
+/**
+ * Resolve a path to the list of files that will be hashed:
+ *   - If the path is a regular file, returns `[{ relKey: basename, abs }]`.
+ *   - If the path is a directory, walks it recursively and returns every
+ *     regular file underneath, each tagged with a `<dirBasename>/<rel>`
+ *     key. Symlinks at the root are refused; symlinks inside the tree
+ *     are skipped. Non-regular entries (block/char/FIFO/socket) are
+ *     skipped.
+ *
+ * The relative key prefix (`<dirBasename>/...`) means a directory rename
+ * shifts the hash even when content is byte-identical — a renamed skill
+ * is a different skill.
+ */
+function listSeededFiles(
+  inputPath: string,
+): Array<{ relKey: string; abs: string }> {
+  let lst;
+  try {
+    lst = lstatSync(inputPath);
+  } catch (e) {
+    throw new Error(
+      `computeSkillSourceHash: cannot lstat ${inputPath}: ${(e as Error).message ?? String(e)}`,
+    );
+  }
+  if (lst.isSymbolicLink()) {
+    throw new Error(
+      `computeSkillSourceHash: refusing symlink at root: ${inputPath}`,
+    );
+  }
+  if (lst.isFile()) {
+    return [{ relKey: path.basename(inputPath), abs: inputPath }];
+  }
+  if (!lst.isDirectory()) {
+    throw new Error(
+      `computeSkillSourceHash: not a file or directory: ${inputPath}`,
+    );
+  }
+  const rootBasename = path.basename(inputPath);
+  const out: Array<{ relKey: string; abs: string }> = [];
+  const walk = (dir: string, relDir: string): void => {
+    const entries = readdirSync(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const abs = path.join(dir, entry.name);
+      let entryLst;
+      try {
+        entryLst = lstatSync(abs);
+      } catch {
+        // Race / unreadable — skip rather than fail the boot hash.
+        continue;
+      }
+      if (entryLst.isSymbolicLink()) {
+        // Nested symlinks are skipped — same rationale as
+        // verifyExtractedOutDir: a symlink could point outside the seed
+        // bundle and silently shift the hash on unrelated repo changes.
+        continue;
+      }
+      const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+      if (entryLst.isDirectory()) {
+        walk(abs, rel);
+      } else if (entryLst.isFile()) {
+        out.push({ relKey: `${rootBasename}/${rel}`, abs });
+      }
+      // Other entry types (block/char/FIFO/socket) are skipped.
+    }
+  };
+  walk(inputPath, "");
+  return out;
+}
+
+/**
+ * Hash one or more skill source files / directories so a skill content
+ * change auto-invalidates every cache entry built against the older
+ * version. The hash is computed ONCE at worker boot from the same trees
+ * `seedWorkdirSkills` will copy into each generation workdir (the
+ * `/ugc-portfolio-maker` entrypoint PLUS every helper skill the
+ * design-review chain calls — `/ui-ux-pro-max`, `/design-taste-frontend`,
+ * `/critique`, `/bolder`).
+ *
+ * The worker passes the FIVE SKILL DIRECTORIES (not just their
+ * `SKILL.md`) so EVERY file the seeder copies into the workdir is part of
+ * the hash — `data/*`, `reference/*`, `scripts/*`, `design-refs/*`, and
+ * any other helper asset. This closes the codex audit round-2 MEDIUM
+ * finding: support-file changes (e.g. `ui-ux-pro-max/data/colors.csv`)
+ * must invalidate cache too, not only `SKILL.md` edits. The unit tests
+ * still cover the single-file mode for ergonomics.
+ *
+ * Determinism contract:
+ *   - Inputs are recursively resolved to a flat file list, then sorted
+ *     alphabetically by relative key (`<dirBasename>/<rel-path>` for
+ *     directory inputs, `<basename>` for file inputs). Sort happens
+ *     AFTER resolution so input order and directory traversal order
+ *     don't affect the hash.
+ *   - Each file contributes `relKey + " " + content + "\0"` to the hash
+ *     stream. The `relKey` carries a directory-basename prefix so a
+ *     rename of a skill directory shifts the hash even if its contents
+ *     are byte-identical.
+ *   - Symlinks inside a hashed directory tree are SKIPPED.
+ *   - Empty input list throws — a hash over nothing would silently
+ *     collapse to the same value across deploys.
+ *
+ * On read failure the caller should treat the boot step as fatal —
+ * running with `unknown` as the hash would silently share a cache row
+ * across every deploy of every skill revision, defeating P1.1.
+ *
+ * Pure: same input → same output. The first `SKILL_SOURCE_HASH_LEN`
+ * lowercase-hex chars of `sha256(...concatenated input...)`.
+ */
+export function computeSkillSourceHash(
+  skillSourcePath: string | readonly string[],
+): string {
+  const inputs = typeof skillSourcePath === "string"
+    ? [skillSourcePath]
+    : [...skillSourcePath];
+  if (inputs.length === 0) {
+    throw new Error(
+      "computeSkillSourceHash: at least one skill source path required",
+    );
+  }
+  // Resolve every input to its flat list of files (file → 1 entry, dir
+  // → walked tree). Then sort all entries by relKey so input ORDER and
+  // directory traversal order don't affect the final hash.
+  const entries: Array<{ relKey: string; abs: string }> = [];
+  for (const p of inputs) {
+    entries.push(...listSeededFiles(p));
+  }
+  if (entries.length === 0) {
+    throw new Error(
+      "computeSkillSourceHash: input resolved to zero files (empty directory tree?)",
+    );
+  }
+  // Sort by relKey, then by absolute path as a deterministic tiebreaker
+  // — two distinct input files can map to the same relKey when both
+  // file-mode inputs share a basename (e.g. two test SKILL.md files in
+  // different tmpdirs). Without the tiebreaker the sort is unstable
+  // across runs.
+  entries.sort((a, b) => {
+    if (a.relKey < b.relKey) return -1;
+    if (a.relKey > b.relKey) return 1;
+    if (a.abs < b.abs) return -1;
+    if (a.abs > b.abs) return 1;
+    return 0;
+  });
+  const h = createHash("sha256");
+  for (const e of entries) {
+    const content = readFileSync(e.abs, "utf8");
+    // relKey + " " + content + "\0" — relKey carries the dir-basename
+    // prefix so renames surface; "\0" is the record separator (forbidden
+    // in valid UTF-8 source so it cannot appear inside `content`).
+    h.update(e.relKey);
+    h.update(" ");
+    h.update(content);
+    // Record separator between files so two adjacent file contents
+    // cannot collide across the boundary.
+    h.update(" ");
+  }
+  return h.digest("hex").slice(0, SKILL_SOURCE_HASH_LEN);
+}
+
+/**
  * Build the S3 key for a cache entry. Pure function — exported and pinned
  * by tests so the on-disk key format cannot drift without a test update.
  *
- * The key carries `<portfolioId>/<briefHash>` so:
+ * The key carries `skill-<skillSourceHash>/<portfolioId>/<briefHash>` so:
+ *   - **A SKILL.md edit auto-invalidates every prior entry** — the
+ *     `skill-<hash>` prefix shifts on every content change, so a creator
+ *     who triggers regenerate after a skill upgrade gets a cache miss and
+ *     re-runs the CLI against the new skill. This is the P1.1 fix: the
+ *     prior key omitted the skill hash entirely, leaving stale cache
+ *     entries servable indefinitely.
  *   - Different portfolios are isolated (one creator's cache cannot bleed
  *     into another's even if they happen to author identical briefs).
  *   - Different briefs on the same portfolio each get their own row.
  *   - A targeted S3 prefix invalidation (e.g. `aws s3 rm
- *     s3://bucket/portfolio-cache/<portfolioId>/ --recursive`) wipes one
- *     portfolio's whole cache without affecting others.
+ *     s3://bucket/portfolio-cache/skill-<hash>/<portfolioId>/ --recursive`)
+ *     wipes one portfolio's whole cache for one skill version without
+ *     affecting others.
  */
 export function skillOutputCacheKey(
+  skillSourceHash: string,
   portfolioId: string,
   briefHash: string,
 ): string {
-  // Strict validation — both inputs flow from internal sources (DB row id
-  // and a sha256 prefix) but defense-in-depth: refuse anything that could
+  // Strict validation — every input flows from internal sources (DB row
+  // id, sha256 prefixes) but defense-in-depth: refuse anything that could
   // smuggle path traversal into the S3 key.
+  //
+  // skillSourceHash must be the lowercase-hex prefix produced by
+  // computeSkillSourceHash. Pinning the exact shape here (rather than a
+  // looser alphanumeric check) catches callers that wire in some other
+  // "version string" by mistake — codex audit LOW finding.
+  const SKILL_HASH_RE = new RegExp(`^[0-9a-f]{${SKILL_SOURCE_HASH_LEN}}$`);
+  if (!SKILL_HASH_RE.test(skillSourceHash)) {
+    throw new Error(
+      `skillOutputCacheKey: skillSourceHash must be ${SKILL_SOURCE_HASH_LEN}-char lowercase hex (got: ${skillSourceHash})`,
+    );
+  }
   if (!/^[A-Za-z0-9_-]+$/.test(portfolioId)) {
     throw new Error(
       `skillOutputCacheKey: portfolioId contains invalid characters`,
@@ -360,10 +567,18 @@ export function skillOutputCacheKey(
       `skillOutputCacheKey: briefHash must be hex/alphanumeric`,
     );
   }
-  return `portfolio-cache/${portfolioId}/${briefHash}.tar.gz`;
+  return `portfolio-cache/skill-${skillSourceHash}/${portfolioId}/${briefHash}.tar.gz`;
 }
 
 export interface UploadSkillOutputCacheOptions {
+  /**
+   * Hex-prefix hash of the SKILL.md source the CLI ran against. Resolved
+   * ONCE at worker boot via {@link computeSkillSourceHash} so every job in
+   * a single worker process writes into the same skill-bucket — and a
+   * deploy that ships a new SKILL.md writes into a different one,
+   * auto-invalidating the prior generation's entries.
+   */
+  skillSourceHash: string;
   portfolioId: string;
   briefHash: string;
   /** Absolute path to the `./out/` directory to cache. */
@@ -388,7 +603,7 @@ export interface UploadSkillOutputCacheOptions {
 export async function uploadSkillOutputCache(
   options: UploadSkillOutputCacheOptions,
 ): Promise<boolean> {
-  const { portfolioId, briefHash, outDir, logger } = options;
+  const { skillSourceHash, portfolioId, briefHash, outDir, logger } = options;
 
   // `outDir` must be a real directory — if the caller passed a missing or
   // non-directory path we silently skip caching (this should be impossible
@@ -420,7 +635,7 @@ export async function uploadSkillOutputCache(
 
   let key: string;
   try {
-    key = skillOutputCacheKey(portfolioId, briefHash);
+    key = skillOutputCacheKey(skillSourceHash, portfolioId, briefHash);
   } catch (e) {
     logger.warn(
       `skill-output cache skipped: ${(e as Error).message ?? String(e)}`,
@@ -516,6 +731,13 @@ export async function uploadSkillOutputCache(
 }
 
 export interface DownloadSkillOutputCacheOptions {
+  /**
+   * Hex-prefix hash of the SKILL.md source the worker booted with. Pinned
+   * by the cache key so a SKILL.md edit auto-invalidates every prior
+   * cache row — a stale entry built against an older skill version
+   * sits in a different bucket and is invisible to the new key.
+   */
+  skillSourceHash: string;
   portfolioId: string;
   briefHash: string;
   /** Absolute path to the directory the cache should be extracted INTO. */
@@ -547,11 +769,11 @@ export interface DownloadSkillOutputCacheOptions {
 export async function downloadSkillOutputCache(
   options: DownloadSkillOutputCacheOptions,
 ): Promise<boolean> {
-  const { portfolioId, briefHash, outDir, logger } = options;
+  const { skillSourceHash, portfolioId, briefHash, outDir, logger } = options;
 
   let key: string;
   try {
-    key = skillOutputCacheKey(portfolioId, briefHash);
+    key = skillOutputCacheKey(skillSourceHash, portfolioId, briefHash);
   } catch (e) {
     logger.warn(
       `skill-output cache lookup skipped: ${(e as Error).message ?? String(e)}`,

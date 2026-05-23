@@ -91,11 +91,13 @@ import {
 import {
   seedWorkdirSkills,
   seedWorkdirProjectSettings,
+  PORTFOLIO_SKILL_NAMES,
 } from "@/lib/portfolio/seed-workdir";
 import { seedDesignRefs } from "@/lib/portfolio/seed-design-refs";
 import { cleanWorkdirRoot } from "@/lib/portfolio/clean-workdir-root";
 import { validateDistDir, validateOutDir } from "@/lib/portfolio/validate-out-dir";
 import {
+  computeSkillSourceHash,
   downloadSkillOutputCache,
   uploadSkillOutputCache,
 } from "@/lib/portfolio/skill-output-cache";
@@ -185,6 +187,28 @@ const BUILD_TIMEOUT_MS = 8 * 60 * 1000;
 const REPO_ROOT = path.resolve(process.cwd());
 /** Repo-relative path to the base scaffold. */
 const SCAFFOLD_DIR = path.resolve(REPO_ROOT, "portfolio-scaffold");
+/**
+ * Absolute paths to every SKILL DIRECTORY the worker hashes into the
+ * cache key — one per skill `seedWorkdirSkills` copies into a generation
+ * workdir. Hashing the whole directory (not just `SKILL.md`) closes the
+ * codex audit round-2 MEDIUM finding: support-file changes
+ * (`data/*`, `reference/*`, `scripts/*`, `design-refs/*`) must also
+ * invalidate cache, since the seeder ships them verbatim into every
+ * generation workdir.
+ *
+ * `computeSkillSourceHash` walks each directory recursively, sorts every
+ * file by repo-relative key, and hashes `<dirBasename>/<rel> " "
+ * <content> NUL` per file — see that function for the determinism
+ * contract.
+ *
+ * Pinned here (rather than computed inside the cache module) so the
+ * worker — which already owns repo-root resolution + the boot/fail-fast
+ * sequence — surfaces a missing-skill failure at startup instead of on
+ * the first job.
+ */
+const PORTFOLIO_SKILL_DIRS = PORTFOLIO_SKILL_NAMES.map((name) =>
+  path.resolve(REPO_ROOT, ".claude/skills", name),
+);
 /** Per-asset download timeout. */
 const ASSET_DOWNLOAD_TIMEOUT_MS = 60 * 1000;
 /** Per-asset download size cap (matches the 25 MB upload cap, with slack). */
@@ -253,6 +277,39 @@ function checkClaudeAuth(): void {
 }
 
 /**
+ * Resolve the SKILL.md source hash ONCE at worker boot — fail fast on a
+ * missing skill source so a misconfigured deploy doesn't silently start
+ * sharing one cache row across every skill revision (the P1.1 bug this
+ * fix exists for).
+ *
+ * Stored at module scope so every job in this worker process uses the
+ * same hash for the lifetime of the deploy. The cache module accepts the
+ * hash on every call, but we resolve it here (not lazily per-job) so:
+ *   - The cost is paid once.
+ *   - A skill-source bump requires a redeploy — there is no live "skill
+ *     reload" that would leave concurrent jobs writing to two different
+ *     cache buckets.
+ *   - The boot log clearly records which skill version this worker
+ *     process is bound to (visible in Railway).
+ */
+function resolveSkillSourceHashOrThrow(): string {
+  try {
+    const hash = computeSkillSourceHash(PORTFOLIO_SKILL_DIRS);
+    console.log(
+      `[portfolio-worker] skill bundle hash: ${hash} (over ${PORTFOLIO_SKILL_DIRS.length} skill directories, content + helpers)`,
+    );
+    return hash;
+  } catch (e) {
+    throw new Error(
+      `[portfolio-worker] Cannot hash skill directories at ${PORTFOLIO_SKILL_DIRS.join(", ")}: ` +
+        `${(e as Error).message ?? String(e)}. ` +
+        "The cache key depends on this hash to auto-invalidate on skill bumps — " +
+        "refusing to start without it.",
+    );
+  }
+}
+
+/**
  * Validate the AWS env vars at boot — fail fast.
  *
  * Without this, missing/empty AWS credentials surface inside the AWS SDK at
@@ -286,6 +343,13 @@ requireAwsConfig();
 ensureCli("claude", "@anthropic-ai/claude-code");
 ensureCli("vercel", "vercel");
 checkClaudeAuth();
+/**
+ * Hash of the SKILL.md the cache key is namespaced by — resolved at boot,
+ * frozen for the worker process's lifetime. A SKILL.md edit lands a new
+ * deploy with a different hash; the cache prefix shifts and ALL stale
+ * entries from the prior skill version become invisible to the new key.
+ */
+const SKILL_SOURCE_HASH = resolveSkillSourceHashOrThrow();
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -1054,14 +1118,18 @@ async function generatePortfolio(
     // 4. Skill-output cache lookup — skip the 10-15 min Claude CLI on retry.
     //
     // The brief is fully validated and its hash is now known. The
-    // `(portfolioId, briefHash)` pair uniquely identifies the work the
-    // Claude CLI would do, so we can short-circuit the expensive step by
-    // restoring a cached `./out/` from S3 if one was stashed by a
-    // previous successful CLI run.
+    // `(skillSourceHash, portfolioId, briefHash)` triple uniquely
+    // identifies the work the Claude CLI would do, so we can short-circuit
+    // the expensive step by restoring a cached `./out/` from S3 if one
+    // was stashed by a previous successful CLI run against the SAME
+    // skill source. The skill-source hash is the codex P1.1 fix —
+    // without it, a SKILL.md edit would still hit stale cache.
     //
     // Admin override: `forceFreshGenerate` on the job data bypasses the
-    // cache lookup entirely. Use this when the SKILL itself has changed
-    // (the brief hash alone doesn't capture skill-version bumps).
+    // cache lookup entirely. After P1.1 a SKILL.md change already
+    // auto-invalidates cache (different hash prefix → different S3
+    // namespace), so this flag is now reserved for same-skill-source
+    // debugging / deterministic-output verification.
     //
     // Best-effort by design: any failure during cache lookup or extract
     // returns `false`, the worker logs a WARN, and we fall through to
@@ -1077,6 +1145,7 @@ async function generatePortfolio(
     const cacheHit = forceFresh
       ? false
       : await downloadSkillOutputCache({
+          skillSourceHash: SKILL_SOURCE_HASH,
           portfolioId,
           briefHash,
           outDir: siteDir,
@@ -1240,6 +1309,7 @@ async function generatePortfolio(
     // lib/portfolio/skill-output-cache.ts.
     if (!cacheHit) {
       await uploadSkillOutputCache({
+        skillSourceHash: SKILL_SOURCE_HASH,
         portfolioId,
         briefHash,
         outDir: siteDir,

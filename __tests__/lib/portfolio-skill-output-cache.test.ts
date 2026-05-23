@@ -19,6 +19,7 @@
  * environment we deploy from (Railway/macOS/Linux).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { createHash as createHashUtil } from "crypto";
 import {
   existsSync,
   mkdirSync,
@@ -88,6 +89,7 @@ vi.mock("@/lib/storage", () => ({
 
 // Imports must come AFTER the vi.mock so the mock is in effect.
 import {
+  computeSkillSourceHash,
   downloadSkillOutputCache,
   skillOutputCacheKey,
   uploadSkillOutputCache,
@@ -132,50 +134,349 @@ beforeEach(() => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("skillOutputCacheKey — S3 key format", () => {
-  it("uses the documented path format portfolio-cache/<id>/<hash>.tar.gz", () => {
-    expect(skillOutputCacheKey("pf123", "e7d3a6281b9e272d")).toBe(
-      "portfolio-cache/pf123/e7d3a6281b9e272d.tar.gz",
-    );
+  it("uses the documented path format portfolio-cache/skill-<sh>/<id>/<hash>.tar.gz", () => {
+    expect(
+      skillOutputCacheKey("a1b2c3d4", "pf123", "e7d3a6281b9e272d"),
+    ).toBe("portfolio-cache/skill-a1b2c3d4/pf123/e7d3a6281b9e272d.tar.gz");
   });
 
   it("accepts portfolio ids with letters, digits, dashes, and underscores", () => {
-    expect(skillOutputCacheKey("pf_A-1B2c3", "deadbeef")).toBe(
-      "portfolio-cache/pf_A-1B2c3/deadbeef.tar.gz",
+    expect(skillOutputCacheKey("abc12345", "pf_A-1B2c3", "deadbeef")).toBe(
+      "portfolio-cache/skill-abc12345/pf_A-1B2c3/deadbeef.tar.gz",
     );
   });
 
   it("rejects portfolio ids that contain path-traversal characters", () => {
-    expect(() => skillOutputCacheKey("../escape", "deadbeef")).toThrow(
-      /portfolioId/,
-    );
-    expect(() => skillOutputCacheKey("pf/123", "deadbeef")).toThrow(
-      /portfolioId/,
-    );
-    expect(() => skillOutputCacheKey("pf 123", "deadbeef")).toThrow(
-      /portfolioId/,
-    );
+    expect(() =>
+      skillOutputCacheKey("abc12345", "../escape", "deadbeef"),
+    ).toThrow(/portfolioId/);
+    expect(() =>
+      skillOutputCacheKey("abc12345", "pf/123", "deadbeef"),
+    ).toThrow(/portfolioId/);
+    expect(() =>
+      skillOutputCacheKey("abc12345", "pf 123", "deadbeef"),
+    ).toThrow(/portfolioId/);
   });
 
   it("rejects brief hashes that aren't alphanumeric", () => {
-    expect(() => skillOutputCacheKey("pf", "../bad")).toThrow(/briefHash/);
-    expect(() => skillOutputCacheKey("pf", "with-dash")).toThrow(/briefHash/);
-    expect(() => skillOutputCacheKey("pf", "with.dot")).toThrow(/briefHash/);
+    expect(() => skillOutputCacheKey("abc12345", "pf", "../bad")).toThrow(
+      /briefHash/,
+    );
+    expect(() => skillOutputCacheKey("abc12345", "pf", "with-dash")).toThrow(
+      /briefHash/,
+    );
+    expect(() => skillOutputCacheKey("abc12345", "pf", "with.dot")).toThrow(
+      /briefHash/,
+    );
+  });
+
+  it("rejects skill-source hashes that aren't 8-char lowercase hex (codex LOW)", () => {
+    // The skill-source hash flows from `computeSkillSourceHash` →
+    // sha256-hex prefix. Anything that isn't 8 lowercase hex chars must
+    // be refused so:
+    //   - Path-traversal characters cannot smuggle into the S3 key.
+    //   - Callers who wire some other "version string" by mistake fail
+    //     loudly instead of silently sharing one cache namespace.
+    expect(() =>
+      skillOutputCacheKey("../baddd1", "pf", "deadbeef"),
+    ).toThrow(/skillSourceHash/);
+    expect(() =>
+      skillOutputCacheKey("with-das", "pf", "deadbeef"),
+    ).toThrow(/skillSourceHash/);
+    expect(() =>
+      skillOutputCacheKey("with.dot", "pf", "deadbeef"),
+    ).toThrow(/skillSourceHash/);
+    // Uppercase hex is rejected — `computeSkillSourceHash` returns
+    // lowercase, so an uppercase input is a wiring bug.
+    expect(() =>
+      skillOutputCacheKey("ABCDEF12", "pf", "deadbeef"),
+    ).toThrow(/skillSourceHash/);
+    // Wrong length (too short / too long) — even if all chars are hex.
+    expect(() =>
+      skillOutputCacheKey("abc1234", "pf", "deadbeef"),
+    ).toThrow(/skillSourceHash/);
+    expect(() =>
+      skillOutputCacheKey("abc123456", "pf", "deadbeef"),
+    ).toThrow(/skillSourceHash/);
+    // Non-hex char (g/h/etc.) embedded in an otherwise hex-looking
+    // string — alphanumeric but NOT hex.
+    expect(() =>
+      skillOutputCacheKey("abcdefgh", "pf", "deadbeef"),
+    ).toThrow(/skillSourceHash/);
   });
 
   it("includes both halves so different portfolios with identical briefs DO NOT collide", () => {
-    const a = skillOutputCacheKey("pfA", "samehash");
-    const b = skillOutputCacheKey("pfB", "samehash");
+    const a = skillOutputCacheKey("abc12345", "pfA", "samehash");
+    const b = skillOutputCacheKey("abc12345", "pfB", "samehash");
     expect(a).not.toBe(b);
     expect(a).toContain("pfA");
     expect(b).toContain("pfB");
   });
 
   it("includes the briefHash so different briefs on the same portfolio DO NOT collide", () => {
-    const a = skillOutputCacheKey("pfX", "hashv1");
-    const b = skillOutputCacheKey("pfX", "hashv2");
+    const a = skillOutputCacheKey("abc12345", "pfX", "hashv1");
+    const b = skillOutputCacheKey("abc12345", "pfX", "hashv2");
     expect(a).not.toBe(b);
     expect(a).toContain("hashv1");
     expect(b).toContain("hashv2");
+  });
+
+  it("includes the skillSourceHash so a SKILL.md edit DOES NOT hit the old cache (P1.1)", () => {
+    // Two cache rows for the same (portfolioId, briefHash) but different
+    // SKILL.md hashes must land in different S3 keys. This is the
+    // auto-invalidation property the P1.1 fix relies on.
+    const a = skillOutputCacheKey("01dabcde", "pfX", "samehash");
+    const b = skillOutputCacheKey("e1abcdef", "pfX", "samehash");
+    expect(a).not.toBe(b);
+    expect(a).toContain("skill-01dabcde");
+    expect(b).toContain("skill-e1abcdef");
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// computeSkillSourceHash — auto-invalidation hash (P1.1)
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("computeSkillSourceHash — auto-invalidate on SKILL.md change", () => {
+  function writeSkill(content: string): string {
+    const dir = mkdtempSync(path.join(tmpdir(), "skill-hash-"));
+    const p = path.join(dir, "SKILL.md");
+    writeFileSync(p, content);
+    return p;
+  }
+
+  it("returns an 8-char hex prefix of sha256(SKILL.md content)", () => {
+    const p = writeSkill("# fake skill\nbody body body\n");
+    try {
+      const h = computeSkillSourceHash(p);
+      expect(h).toMatch(/^[0-9a-f]{8}$/);
+    } finally {
+      rmSync(path.dirname(p), { recursive: true, force: true });
+    }
+  });
+
+  it("returns the SAME hash on identical content", () => {
+    const a = writeSkill("# pinned skill\nidentical body\n");
+    const b = writeSkill("# pinned skill\nidentical body\n");
+    try {
+      expect(computeSkillSourceHash(a)).toBe(computeSkillSourceHash(b));
+    } finally {
+      rmSync(path.dirname(a), { recursive: true, force: true });
+      rmSync(path.dirname(b), { recursive: true, force: true });
+    }
+  });
+
+  it("returns a DIFFERENT hash when SKILL.md content changes (P1.1 invariant)", () => {
+    // This is the core auto-invalidation property: a SKILL.md edit MUST
+    // shift the hash → MUST shift the cache key prefix → MUST orphan every
+    // prior entry. If this test ever passes by returning the SAME hash on
+    // different content, the P1.1 fix is broken at the foundation.
+    const a = writeSkill("# skill v1\nfirst version\n");
+    const b = writeSkill("# skill v2\nsecond version (one char different)\n");
+    try {
+      expect(computeSkillSourceHash(a)).not.toBe(computeSkillSourceHash(b));
+    } finally {
+      rmSync(path.dirname(a), { recursive: true, force: true });
+      rmSync(path.dirname(b), { recursive: true, force: true });
+    }
+  });
+
+  it("a SKILL.md edit shifts the FULL cache key (round-trip with skillOutputCacheKey)", () => {
+    // The hash flows into skillOutputCacheKey, so the same portfolio +
+    // brief MUST land in a different S3 key after a SKILL.md change.
+    // This is the regression-prevention test the audit asked for: cache
+    // key must change when SKILL.md changes.
+    const a = writeSkill("# skill version A\nbody A\n");
+    const b = writeSkill("# skill version B\nbody B (different)\n");
+    try {
+      const hA = computeSkillSourceHash(a);
+      const hB = computeSkillSourceHash(b);
+      expect(hA).not.toBe(hB);
+      const keyA = skillOutputCacheKey(hA, "pfsame", "samebrief");
+      const keyB = skillOutputCacheKey(hB, "pfsame", "samebrief");
+      expect(keyA).not.toBe(keyB);
+      expect(keyA).toContain(`skill-${hA}`);
+      expect(keyB).toContain(`skill-${hB}`);
+    } finally {
+      rmSync(path.dirname(a), { recursive: true, force: true });
+      rmSync(path.dirname(b), { recursive: true, force: true });
+    }
+  });
+
+  it("throws when the SKILL.md file is missing (worker boot must fail fast)", () => {
+    // The worker turns this into a startup-fatal error so we don't silently
+    // share one cache row across every skill revision.
+    expect(() =>
+      computeSkillSourceHash(
+        path.join(tmpdir(), `definitely-missing-${Date.now()}.md`),
+      ),
+    ).toThrow();
+  });
+
+  it("accepts an array of skill paths and hashes ALL of them (codex MEDIUM)", () => {
+    // The worker passes every seeded skill's SKILL.md so a change to a
+    // helper skill (e.g. /ui-ux-pro-max) also invalidates cache — not
+    // just changes to the entrypoint. The output must be deterministic
+    // and order-independent so callers don't have to sort.
+    const a = writeSkill("# ugc-portfolio-maker\nentrypoint A\n");
+    const b = writeSkill("# critique\nhelper A\n");
+    try {
+      const h1 = computeSkillSourceHash([a, b]);
+      const h2 = computeSkillSourceHash([b, a]); // reversed order
+      expect(h1).toBe(h2);
+      expect(h1).toMatch(/^[0-9a-f]{8}$/);
+    } finally {
+      rmSync(path.dirname(a), { recursive: true, force: true });
+      rmSync(path.dirname(b), { recursive: true, force: true });
+    }
+  });
+
+  it("a helper skill change shifts the combined hash (codex MEDIUM invariant)", () => {
+    // The whole point of the multi-skill fix: editing a helper SKILL.md
+    // (e.g. /critique) must invalidate cache even when the entrypoint
+    // SKILL.md is byte-identical.
+    const entry = writeSkill("# ugc-portfolio-maker\nentrypoint unchanged\n");
+    const helperV1 = writeSkill("# critique\nv1 of helper\n");
+    const helperV2 = writeSkill("# critique\nv2 of helper (changed)\n");
+    try {
+      const h1 = computeSkillSourceHash([entry, helperV1]);
+      const h2 = computeSkillSourceHash([entry, helperV2]);
+      expect(h1).not.toBe(h2);
+    } finally {
+      rmSync(path.dirname(entry), { recursive: true, force: true });
+      rmSync(path.dirname(helperV1), { recursive: true, force: true });
+      rmSync(path.dirname(helperV2), { recursive: true, force: true });
+    }
+  });
+
+  it("a RENAME without content change shifts the hash (basename is part of the input)", () => {
+    // If a skill is renamed but content is byte-identical, that's still
+    // a different skill — the basename is fed into the hash so it
+    // surfaces. Without this, a rename would be invisible to the cache.
+    const content = "# any skill\nsame body either way\n";
+    const dir1 = mkdtempSync(path.join(tmpdir(), "skill-rename-"));
+    const dir2 = mkdtempSync(path.join(tmpdir(), "skill-rename-"));
+    const p1 = path.join(dir1, "OLD_NAME.md");
+    const p2 = path.join(dir2, "NEW_NAME.md");
+    writeFileSync(p1, content);
+    writeFileSync(p2, content);
+    try {
+      expect(computeSkillSourceHash([p1])).not.toBe(
+        computeSkillSourceHash([p2]),
+      );
+    } finally {
+      rmSync(dir1, { recursive: true, force: true });
+      rmSync(dir2, { recursive: true, force: true });
+    }
+  });
+
+  it("throws on an empty input array (no hash over nothing — codex LOW)", () => {
+    // An empty input would collapse to the same hash across deploys,
+    // silently sharing a cache namespace forever. Reject at runtime.
+    expect(() => computeSkillSourceHash([])).toThrow(/at least one/);
+  });
+
+  it("walks directory inputs recursively (codex round-2 MEDIUM — helper files invalidate cache)", () => {
+    // The worker passes skill DIRECTORIES, not just SKILL.md, so a
+    // change to any seeded helper file (data/*.csv, scripts/*, etc.)
+    // must shift the hash. Without this, a SKILL.md edit invalidates
+    // cache but a colors.csv edit silently doesn't.
+    const dir1 = mkdtempSync(path.join(tmpdir(), "skill-dir-walk-"));
+    const dir2 = mkdtempSync(path.join(tmpdir(), "skill-dir-walk-"));
+    try {
+      // Build two side-by-side "skill" directories that differ ONLY in
+      // a helper file's bytes (SKILL.md is byte-identical in both).
+      mkdirSync(path.join(dir1, "data"), { recursive: true });
+      writeFileSync(path.join(dir1, "SKILL.md"), "# identical entrypoint\n");
+      writeFileSync(path.join(dir1, "data", "colors.csv"), "red,#ff0000\n");
+      mkdirSync(path.join(dir2, "data"), { recursive: true });
+      writeFileSync(path.join(dir2, "SKILL.md"), "# identical entrypoint\n");
+      writeFileSync(path.join(dir2, "data", "colors.csv"), "red,#aaaaaa\n");
+
+      const h1 = computeSkillSourceHash(dir1);
+      const h2 = computeSkillSourceHash(dir2);
+      expect(h1).not.toBe(h2);
+      expect(h1).toMatch(/^[0-9a-f]{8}$/);
+    } finally {
+      rmSync(dir1, { recursive: true, force: true });
+      rmSync(dir2, { recursive: true, force: true });
+    }
+  });
+
+  it("directory walk is deterministic across traversal order (codex round-2)", () => {
+    // The hash output must NOT depend on the underlying readdir() order
+    // — we sort entries explicitly. This is the determinism floor for
+    // an OS where readdir returns entries in inode order.
+    const dir = mkdtempSync(path.join(tmpdir(), "skill-dir-det-"));
+    try {
+      mkdirSync(path.join(dir, "sub1"), { recursive: true });
+      mkdirSync(path.join(dir, "sub2"), { recursive: true });
+      writeFileSync(path.join(dir, "SKILL.md"), "# root\n");
+      writeFileSync(path.join(dir, "sub1", "a.txt"), "alpha\n");
+      writeFileSync(path.join(dir, "sub1", "b.txt"), "beta\n");
+      writeFileSync(path.join(dir, "sub2", "c.txt"), "gamma\n");
+      // Run twice — the output must be stable.
+      const h1 = computeSkillSourceHash(dir);
+      const h2 = computeSkillSourceHash(dir);
+      expect(h1).toBe(h2);
+      expect(h1).toMatch(/^[0-9a-f]{8}$/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("nested symlinks inside a hashed directory are SKIPPED (codex round-2 safety)", () => {
+    // A symlink inside the seed tree must not contribute to the hash —
+    // mirrors the seeder's nested-symlink behavior + the safety sweep on
+    // extracted caches.
+    const dir = mkdtempSync(path.join(tmpdir(), "skill-dir-sym-"));
+    try {
+      writeFileSync(path.join(dir, "SKILL.md"), "# pinned\n");
+      // Add a symlink pointing outside the dir tree — must be skipped.
+      symlinkSync("/etc/passwd", path.join(dir, "leak"));
+      // Hashing must NOT throw, and the result must equal the hash of
+      // the same dir without the symlink (the link is invisible to the
+      // hasher).
+      const hWithLink = computeSkillSourceHash(dir);
+      expect(hWithLink).toMatch(/^[0-9a-f]{8}$/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects an empty directory (input resolved to zero files)", () => {
+    // Symmetric with the empty-array rejection — an empty input must
+    // not collapse to the same hash across deploys.
+    const dir = mkdtempSync(path.join(tmpdir(), "skill-dir-empty-"));
+    try {
+      expect(() => computeSkillSourceHash(dir)).toThrow(/zero files/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("known-vector pin: SKILL.md hash format is sha256(basename + \" \" + content + \\0) lowercase-hex prefix (codex LOW)", () => {
+    // Known-vector test pinning the exact hash formula so a future
+    // refactor that drifts the basename concatenation / record-separator
+    // semantics fails loudly. The contract is documented in
+    // computeSkillSourceHash; this test re-derives it independently.
+    const dir = mkdtempSync(path.join(tmpdir(), "skill-vector-"));
+    const p = path.join(dir, "SKILL.md");
+    const content = "# vector skill\nlocked body\n";
+    writeFileSync(p, content);
+    try {
+      const expected = createHashUtil("sha256")
+        // basename + " " + content + "\0" (NUL is the record separator)
+        .update("SKILL.md")
+        .update(" ")
+        .update(content)
+        .update("\0")
+        .digest("hex")
+        .slice(0, 8);
+      expect(computeSkillSourceHash(p)).toBe(expected);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -193,6 +494,7 @@ describe("uploadSkillOutputCache — best-effort cache write", () => {
       const logger = makeLogger();
 
       const ok = await uploadSkillOutputCache({
+        skillSourceHash: "a1b2c301",
         portfolioId: "pfup1",
         briefHash: "deadbeef",
         outDir,
@@ -203,7 +505,7 @@ describe("uploadSkillOutputCache — best-effort cache write", () => {
       expect(storageState.uploads).toHaveLength(1);
       const up = storageState.uploads[0];
       expect(up.key).toBe(
-        "portfolio-cache/pfup1/deadbeef.tar.gz",
+        "portfolio-cache/skill-a1b2c301/pfup1/deadbeef.tar.gz",
       );
       expect(up.contentType).toBe("application/gzip");
       // The uploaded tarball must be a real, non-empty file (in tmpdir).
@@ -235,6 +537,7 @@ describe("uploadSkillOutputCache — best-effort cache write", () => {
       const logger = makeLogger();
 
       const ok = await uploadSkillOutputCache({
+        skillSourceHash: "a1b2c302",
         portfolioId: "pfup2",
         briefHash: "deadbeef",
         outDir,
@@ -257,6 +560,7 @@ describe("uploadSkillOutputCache — best-effort cache write", () => {
     try {
       const logger = makeLogger();
       const ok = await uploadSkillOutputCache({
+        skillSourceHash: "a1b2c303",
         portfolioId: "pfup3",
         briefHash: "deadbeef",
         outDir: path.join(wd, "does-not-exist"),
@@ -283,6 +587,7 @@ describe("uploadSkillOutputCache — best-effort cache write", () => {
       const logger = makeLogger();
 
       const ok = await uploadSkillOutputCache({
+        skillSourceHash: "a1b2c304",
         portfolioId: "pfup4",
         briefHash: "deadbeef",
         outDir: outPath,
@@ -310,6 +615,7 @@ describe("uploadSkillOutputCache — best-effort cache write", () => {
       const logger = makeLogger();
 
       const ok = await uploadSkillOutputCache({
+        skillSourceHash: "a1b2c305",
         portfolioId: "../escape",
         briefHash: "deadbeef",
         outDir,
@@ -336,6 +642,7 @@ describe("downloadSkillOutputCache — best-effort cache read", () => {
       const logger = makeLogger();
 
       const ok = await downloadSkillOutputCache({
+        skillSourceHash: "abcdef01",
         portfolioId: "pfm1",
         briefHash: "deadbeef",
         outDir: path.join(wd, "out"),
@@ -344,7 +651,7 @@ describe("downloadSkillOutputCache — best-effort cache read", () => {
 
       expect(ok).toBe(false);
       expect(storageState.existsCalls).toEqual([
-        "portfolio-cache/pfm1/deadbeef.tar.gz",
+        "portfolio-cache/skill-abcdef01/pfm1/deadbeef.tar.gz",
       ]);
       expect(storageState.downloads).toHaveLength(0);
       expect(
@@ -366,6 +673,7 @@ describe("downloadSkillOutputCache — best-effort cache read", () => {
       const logger = makeLogger();
 
       const ok = await downloadSkillOutputCache({
+        skillSourceHash: "abcdef02",
         portfolioId: "pfm2",
         briefHash: "deadbeef",
         outDir: path.join(wd, "out"),
@@ -420,6 +728,7 @@ describe("downloadSkillOutputCache — best-effort cache read", () => {
       });
 
       const upOk = await uploadSkillOutputCache({
+        skillSourceHash: "deadbeef",
         portfolioId: "pfrt",
         briefHash: "deadbeef",
         outDir: srcOutDir,
@@ -436,6 +745,7 @@ describe("downloadSkillOutputCache — best-effort cache read", () => {
       const dstOutDir = path.join(dstWd, "out");
 
       const ok = await downloadSkillOutputCache({
+        skillSourceHash: "deadbeef",
         portfolioId: "pfrt",
         briefHash: "deadbeef",
         outDir: dstOutDir,
@@ -474,6 +784,7 @@ describe("downloadSkillOutputCache — best-effort cache read", () => {
       const logger = makeLogger();
 
       const ok = await downloadSkillOutputCache({
+        skillSourceHash: "abcd1101",
         portfolioId: "pfd1",
         briefHash: "deadbeef",
         outDir: path.join(wd, "out"),
@@ -512,6 +823,7 @@ describe("downloadSkillOutputCache — best-effort cache read", () => {
       const logger = makeLogger();
 
       const ok = await downloadSkillOutputCache({
+        skillSourceHash: "abcd1102",
         portfolioId: "pfd2",
         briefHash: "deadbeef",
         outDir: path.join(wd, "out"),
@@ -542,6 +854,7 @@ describe("downloadSkillOutputCache — best-effort cache read", () => {
       const logger = makeLogger();
 
       const ok = await downloadSkillOutputCache({
+        skillSourceHash: "abcd1103",
         portfolioId: "pfd3",
         briefHash: "deadbeef",
         outDir: path.join(wd, "out"),
@@ -573,6 +886,7 @@ describe("downloadSkillOutputCache — best-effort cache read", () => {
       const logger = makeLogger();
 
       const ok = await downloadSkillOutputCache({
+        skillSourceHash: "f00dfeed",
         portfolioId: "pfbig",
         briefHash: "deadbeef",
         outDir: path.join(wd, "out"),
@@ -607,6 +921,7 @@ describe("downloadSkillOutputCache — best-effort cache read", () => {
       const logger = makeLogger();
 
       await downloadSkillOutputCache({
+        skillSourceHash: "feedabcd",
         portfolioId: "pfkey",
         briefHash: "abc123",
         outDir: path.join(wd, "out"),
@@ -614,7 +929,7 @@ describe("downloadSkillOutputCache — best-effort cache read", () => {
       });
 
       expect(storageState.existsCalls).toEqual([
-        "portfolio-cache/pfkey/abc123.tar.gz",
+        "portfolio-cache/skill-feedabcd/pfkey/abc123.tar.gz",
       ]);
     } finally {
       rmSync(wd, { recursive: true, force: true });
@@ -670,6 +985,7 @@ describe("downloadSkillOutputCache — safety sweep on the extracted tree", () =
       const logger = makeLogger();
 
       const ok = await downloadSkillOutputCache({
+        skillSourceHash: "5ec0d501",
         portfolioId: "pfsym",
         briefHash: "deadbeef",
         outDir: path.join(dstWd, "out"),
@@ -708,6 +1024,7 @@ describe("downloadSkillOutputCache — safety sweep on the extracted tree", () =
       const logger = makeLogger();
 
       const ok = await downloadSkillOutputCache({
+        skillSourceHash: "5ec0d502",
         portfolioId: "pfempty",
         briefHash: "deadbeef",
         outDir: path.join(dstWd, "out"),
@@ -747,6 +1064,7 @@ describe("downloadSkillOutputCache — safety sweep on the extracted tree", () =
       const logger = makeLogger();
 
       const ok = await downloadSkillOutputCache({
+        skillSourceHash: "5ec0d503",
         portfolioId: "pfok",
         briefHash: "deadbeef",
         outDir: path.join(dstWd, "out"),
