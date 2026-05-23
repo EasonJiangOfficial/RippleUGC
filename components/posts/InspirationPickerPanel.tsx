@@ -68,6 +68,14 @@ export interface InspirationPickerPanelProps {
     referenceVideoId: string;
     snapshot: ReferenceVideoSnapshot;
   }) => void;
+  /**
+   * Optional pending-state signal. Called with `pending=true` when an
+   * attach PATCH starts and `pending=false` when it settles (success
+   * OR failure). The parent table uses this to mark the row in a Set
+   * so a concurrently-resolving 15s poll doesn't clobber the newly
+   * attached reference (codex-review-pass-3-2).
+   */
+  readonly onPendingChange?: (postId: string, pending: boolean) => void;
 }
 
 const TABS: ReadonlyArray<{ id: ReferenceVideoTabFilter; label: string }> = [
@@ -86,6 +94,7 @@ export function InspirationPickerPanel({
   open,
   onClose,
   onPicked,
+  onPendingChange,
 }: InspirationPickerPanelProps) {
   const toast = useToast();
 
@@ -248,6 +257,10 @@ export function InspirationPickerPanel({
       submittingKeyRef.current = key;
       setSubmittingKey(key);
       const mySeq = ++submitSeq.current;
+      // Mark the post as having a pending mutation so a stale 15s poll
+      // resolving after our PATCH commits doesn't clobber the newly
+      // attached reference (codex-review-pass-3-2).
+      onPendingChange?.(postId, true);
       try {
         const res = await fetch(
           `/api/posts/${postId}/reference-video`,
@@ -310,9 +323,12 @@ export function InspirationPickerPanel({
           submittingKeyRef.current = null;
           setSubmittingKey(null);
         }
+        // Always clear pending — even on cancellation by a superseding
+        // submit — so the row doesn't get stuck in the merger forever.
+        onPendingChange?.(postId, false);
       }
     },
-    [postId, toast, onPicked],
+    [postId, toast, onPicked, onPendingChange],
   );
 
   // ─── Keyboard navigation ────────────────────────────────────────────────

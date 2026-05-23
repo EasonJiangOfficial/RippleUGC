@@ -223,6 +223,10 @@ export function ReferenceVideoCell({
             open={pickerOpen}
             onClose={() => setPickerOpen(false)}
             onPicked={handlePicked}
+            // Forward the parent's pending tracker so the picker's
+            // attach PATCH is poll-race-protected too
+            // (codex-review-pass-3-2).
+            onPendingChange={onPendingChange}
           />
         )}
       </>
@@ -244,73 +248,76 @@ export function ReferenceVideoCell({
 
   return (
     <>
-      <span
-        // Use a span (not a button) so the × inside can be a real button —
-        // otherwise we'd have a button-in-button a11y violation.
-        role="button"
-        tabIndex={0}
-        onClick={(e) => {
-          // Don't fire when the click bubbles up from the inner × button —
-          // that button has its own click handler and should not also
-          // trigger viewer-open (codex-review-pass-2).
-          if (e.target !== e.currentTarget) return;
-          e.stopPropagation();
-          if (!snapshotMissing) setViewerOpen(true);
-        }}
-        onKeyDown={(e) => {
-          // Same guard: keyboard activation on the inner × bubbles to
-          // this span's onKeyDown. Without `target !== currentTarget`
-          // pressing Enter on the × would also open the viewer instead
-          // of (or in addition to) firing the X's own click handler
-          // (codex-review-pass-2).
-          if (e.target !== e.currentTarget) return;
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
+      {/* Sibling-button layout (codex-pass-3-1):
+       *
+       *   <div>                              ← non-interactive wrapper
+       *     <button>thumb + title</button>   ← opens viewer
+       *     <button>×</button>               ← unlinks
+       *   </div>
+       *
+       * The previous structure was a focusable role=button span that
+       * wrapped both children — but a `target !== currentTarget` guard
+       * meant clicks on the thumb/title (children of the span) didn't
+       * count, so only the empty padding around them was clickable.
+       * Worse, the inner real <button> inside a role=button is a nested
+       * interactive-control a11y violation. Sibling buttons inside a
+       * neutral <div> wrapper solve both at once. */}
+      <div
+        className={`inline-flex items-center gap-1 max-w-[180px] rounded-md bg-black/5 dark:bg-white/5 transition-colors ${
+          snapshotMissing ? "opacity-70" : "hover:bg-black/10 dark:hover:bg-white/10"
+        }`}
+      >
+        <button
+          type="button"
+          // Body button — opens viewer when the snapshot is well-formed.
+          // For malformed/missing snapshots it's aria-disabled and no-op
+          // (the only valid action is removal via the × button).
+          onClick={(e) => {
             e.stopPropagation();
             if (!snapshotMissing) setViewerOpen(true);
+          }}
+          aria-disabled={snapshotMissing ? "true" : undefined}
+          aria-label={
+            snapshotMissing
+              ? `Reference video unavailable: ${title}`
+              : `View reference video: ${title}`
           }
-        }}
-        className={`inline-flex items-center gap-1.5 max-w-[160px] pl-0.5 pr-1 py-0.5 rounded-md bg-black/5 dark:bg-white/5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 ${
-          snapshotMissing
-            ? "cursor-not-allowed opacity-70"
-            : "hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
-        }`}
-        aria-label={
-          snapshotMissing
-            ? "Reference video unavailable — remove it"
-            : `View reference video: ${title}`
-        }
-        aria-disabled={snapshotMissing ? "true" : undefined}
-        title={
-          snapshotMissing
-            ? "This reference video is no longer available. Use × to remove it."
-            : undefined
-        }
-      >
-        <span className="w-5 h-5 rounded overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
-          {thumb ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={thumb}
-              alt=""
-              className="w-full h-full object-cover"
-              loading="lazy"
-            />
-          ) : (
-            <Video className="w-2.5 h-2.5 text-themed-dim" />
-          )}
-        </span>
-        <span className="text-[10px] text-themed-muted truncate">{title}</span>
+          title={
+            snapshotMissing
+              ? "This reference video is no longer available. Use × to remove it."
+              : undefined
+          }
+          className={`flex items-center gap-1.5 pl-0.5 pr-1 py-0.5 rounded-md text-left min-w-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 ${
+            snapshotMissing ? "cursor-not-allowed" : "cursor-pointer"
+          }`}
+        >
+          <span className="w-5 h-5 rounded overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+            {thumb ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={thumb}
+                alt=""
+                className="w-full h-full object-cover"
+                loading="lazy"
+              />
+            ) : (
+              <Video className="w-2.5 h-2.5 text-themed-dim" />
+            )}
+          </span>
+          <span className="text-[10px] text-themed-muted truncate">
+            {title}
+          </span>
+        </button>
         <button
           type="button"
           onClick={handleUnlinkClick}
           disabled={unlinking}
           aria-label="Remove reference video"
-          className="shrink-0 ml-0.5 w-4 h-4 inline-flex items-center justify-center rounded text-themed-dim hover:text-red-600 dark:hover:text-red-400 hover:bg-red-600/10 transition-colors disabled:opacity-40"
+          className="shrink-0 mr-0.5 w-4 h-4 inline-flex items-center justify-center rounded text-themed-dim hover:text-red-600 dark:hover:text-red-400 hover:bg-red-600/10 transition-colors disabled:opacity-40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40"
         >
           <XIcon className="w-3 h-3" />
         </button>
-      </span>
+      </div>
       {viewerOpen && snapshot && (
         <ReferenceVideoViewer
           open={viewerOpen}
