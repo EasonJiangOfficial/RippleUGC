@@ -5,6 +5,8 @@ import {
   Loader2,
   CheckCircle2,
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Globe,
   Sparkles,
@@ -12,6 +14,7 @@ import {
 } from "lucide-react";
 import type { PublicPortfolioView } from "@/lib/portfolio/serialize";
 import { formatTrialRemaining } from "@/lib/portfolio/lifecycle";
+import { LiveLogStream } from "@/components/portfolio/LiveLogStream";
 
 /** Poll interval while a portfolio is still generating. */
 const POLL_MS = 8000;
@@ -166,6 +169,7 @@ function StatusBody({
 
   const generating =
     portfolio.status === "PENDING" || portfolio.status === "GENERATING";
+  const failed = portfolio.status === "GENERATION_FAILED";
 
   return (
     <main className="mx-auto max-w-xl px-6 py-12">
@@ -196,6 +200,18 @@ function StatusBody({
           </div>
         )}
       </div>
+
+      {/* Live Claude Code build log — shown while building or after a failure */}
+      {(generating || failed) && token && (
+        <div className="mt-4 rounded-2xl border border-[var(--input-border)] bg-[var(--surface)] p-5">
+          <BuildLogPanel
+            portfolioId={portfolio.id}
+            token={token}
+            startOpen={generating}
+            failed={failed}
+          />
+        </div>
+      )}
 
       {/* Keep ($50) */}
       {canManage &&
@@ -272,6 +288,155 @@ function StatusBody({
       )}
     </main>
   );
+}
+
+/**
+ * Live build-log panel shown to the creator. While the portfolio is still
+ * generating, the log opens automatically; on failure, it stays collapsed
+ * behind a "show full log" disclosure so the friendly summary leads. The
+ * structured `errorPhase` is rendered as a categorized banner so the user
+ * sees "Generation timed out" instead of a raw stack trace.
+ */
+function BuildLogPanel({
+  portfolioId,
+  token,
+  startOpen,
+  failed,
+}: {
+  portfolioId: string;
+  token: string;
+  startOpen: boolean;
+  failed: boolean;
+}) {
+  const [open, setOpen] = useState(startOpen);
+  const [phase, setPhase] = useState<string | null>(null);
+  const [phaseSummary, setPhaseSummary] = useState<{
+    title: string;
+    body: string;
+  } | null>(null);
+
+  // Lightweight one-shot fetch of the structured error context for the banner
+  // — the LiveLogStream itself polls separately.
+  useEffect(() => {
+    if (!failed) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/portfolio/${portfolioId}/logs?token=${encodeURIComponent(token)}`,
+          { cache: "no-store" },
+        );
+        if (!res.ok) return;
+        const d = (await res.json()) as {
+          job: { errorPhase: string | null } | null;
+        };
+        if (cancelled) return;
+        if (d.job?.errorPhase) {
+          setPhase(d.job.errorPhase);
+          setPhaseSummary(friendlySummaryForPhase(d.job.errorPhase));
+        }
+      } catch {
+        /* ignore — the summary banner is best-effort */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [failed, portfolioId, token]);
+
+  return (
+    <div>
+      {failed && phaseSummary && (
+        <div className="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm">
+          <p className="font-semibold text-red-400">{phaseSummary.title}</p>
+          <p className="mt-0.5 text-[13px] text-[var(--glass-text-muted)]">
+            {phaseSummary.body}
+          </p>
+          {phase && (
+            <p className="mt-1 text-[11px] uppercase tracking-wide text-red-400/70">
+              phase: {phase}
+            </p>
+          )}
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center justify-between rounded-lg bg-[var(--surface-secondary)] px-3 py-2 text-sm font-medium hover:bg-[var(--surface-tertiary)]"
+      >
+        <span>{failed ? "Show full log" : "Live build log"}</span>
+        {open ? (
+          <ChevronUp className="h-4 w-4" />
+        ) : (
+          <ChevronDown className="h-4 w-4" />
+        )}
+      </button>
+      {open && (
+        <div className="mt-3">
+          <LiveLogStream
+            endpoint={`/api/portfolio/${portfolioId}/logs?token=${encodeURIComponent(token)}`}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * User-facing summary per phase. Kept inline (and short) so the public bundle
+ * isn't pulled into the generation worker import graph.
+ */
+function friendlySummaryForPhase(phase: string): {
+  title: string;
+  body: string;
+} {
+  switch (phase) {
+    case "BRIEF_BUILD":
+      return {
+        title: "Preparing your brief",
+        body: "Something went wrong while preparing your portfolio brief. Our team has been notified.",
+      };
+    case "ASSET_SIGNING":
+      return {
+        title: "Asset access failed",
+        body: "We couldn't access one of your uploaded assets. Please re-upload and try again.",
+      };
+    case "CLI_SPAWN":
+      return {
+        title: "Build worker failed to start",
+        body: "Our AI designer couldn't start. We're investigating.",
+      };
+    case "CLI_TIMEOUT":
+      return {
+        title: "Generation timed out",
+        body: "Your portfolio took longer than expected. Retry from your status page.",
+      };
+    case "CLI_NONZERO":
+      return {
+        title: "AI designer hit an error",
+        body: "The AI step exited unexpectedly. Our team has been notified.",
+      };
+    case "OUT_MISSING":
+      return {
+        title: "Skill output missing",
+        body: "The AI designer ran but didn't produce a site directory. Our team has been notified.",
+      };
+    case "BUILD":
+      return {
+        title: "Build failed",
+        body: "Your generated site didn't compile. Our team has been notified.",
+      };
+    case "DEPLOY":
+      return {
+        title: "Deploy failed",
+        body: "Your site built successfully but couldn't be published. Our team is investigating.",
+      };
+    default:
+      return {
+        title: "Generation hit a snag",
+        body: "Something unexpected happened. Our team has been notified.",
+      };
+  }
 }
 
 function StatusHeader({

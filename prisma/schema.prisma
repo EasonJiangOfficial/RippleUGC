@@ -1562,12 +1562,43 @@ model PortfolioJob {
   startedAt    DateTime?
   finishedAt   DateTime?
   errorMessage String?          @db.Text
+  // Structured failure context (additive — see PortfolioJobErrorPhase below).
+  // `errorPhase` categorizes WHERE generation broke; `errorContext` carries
+  // the rich diagnostic payload (exit code, stdout/stderr tails, workdir
+  // snapshot, brief hash, durationMs).
+  errorPhase   String?
+  errorContext Json?
   durationMs   Int?
   createdAt    DateTime         @default(now())
 
   portfolio    Portfolio        @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  logs         PortfolioJobLog[]
 
   @@index([portfolioId])
   @@index([status])
   @@index([status, createdAt])
+}
+
+/**
+ * Real-time log stream from the portfolio generation worker — one row per
+ * line of Claude-CLI stdout/stderr plus phase markers ("preparing workdir",
+ * "spawning claude CLI", "claude exited with code N", etc.). Polled by the
+ * creator status page and the admin Portfolio Detail view.
+ *
+ * Additive table — no relation modifications to existing models beyond the
+ * back-reference on PortfolioJob.
+ */
+model PortfolioJobLog {
+  id              String       @id @default(cuid())
+  portfolioJobId  String
+  timestamp       DateTime     @default(now())
+  /** INFO | WARN | ERROR | STDOUT | STDERR | PHASE */
+  level           String
+  message         String       @db.Text
+
+  job             PortfolioJob @relation(fields: [portfolioJobId], references: [id], onDelete: Cascade)
+
+  @@index([portfolioJobId])
+  @@index([timestamp])
+  @@index([portfolioJobId, timestamp])
 }
