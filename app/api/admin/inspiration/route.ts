@@ -1,18 +1,19 @@
 /**
  * GET    /api/admin/inspiration — stats about public creators
  * POST   /api/admin/inspiration — trigger bulk refresh of all public creators
- * PUT    /api/admin/inspiration — add/upsert a public creator
- * PATCH  /api/admin/inspiration — sync individual creator
+ * PUT    /api/admin/inspiration — add/upsert a public creator (by URL or handle+platform)
+ * PATCH  /api/admin/inspiration — sync individual creator (enqueue rescrape)
  * DELETE /api/admin/inspiration — delete specific creator or clean up broken records
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import {
-  refreshSinglePublicCreator,
-} from "@/lib/scrape/refresh-public-creator";
 import { getSiteSettings } from "@/lib/site-settings";
 import { requireAdmin } from "@/lib/admin-auth";
 import { scrapeQueue } from "@/lib/queue";
+import {
+  addCreatorSchema,
+  addPublicCreator,
+} from "@/lib/inspiration/popular-creators";
 
 // ─── GET — Stats ────────────────────────────────────────────────────────────
 
@@ -76,80 +77,98 @@ export async function GET(_req: NextRequest) {
   });
 }
 
-// ─── PUT — Add/upsert a public creator ──────────────────────────────────────
-
+// ─── PUT — Add/upsert a public creator by URL or handle ────────────────────
+//
+// Accepts either:
+//   { url: "https://www.instagram.com/babblershii/" }
+//   { handle: "babblershii", platform: "INSTAGRAM" }
+//   { handle: "@khaby.lame", platform: "TIKTOK", popularNicheId: "...", markPopular: true }
+//
+// Backwards-compatible: legacy callers that pass { platform, username } are
+// rewritten into { platform, handle } and accepted.
+//
+// Always enqueues a background scrape via scrapeQueue — never blocks on the
+// network so the Vercel function returns immediately. The Railway worker
+// picks the job up and populates videos + lastScrapedAt asynchronously.
 export async function PUT(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
-  const body = await req.json();
-  const { platform, username } = body as {
-    platform?: string;
-    username?: string;
-  };
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
 
-  if (!platform || !username) {
+  // Backwards-compat shim: old admin clients send { platform, username }.
+  if (
+    body &&
+    typeof body === "object" &&
+    !("url" in body) &&
+    !("handle" in body) &&
+    "username" in (body as Record<string, unknown>)
+  ) {
+    const b = body as Record<string, unknown>;
+    body = {
+      handle: b.username,
+      platform: b.platform,
+      popularNicheId: b.popularNicheId,
+      popularRank: b.popularRank,
+      markPopular: b.markPopular,
+    };
+  }
+
+  const parsed = addCreatorSchema.safeParse(body);
+  if (!parsed.success) {
     return NextResponse.json(
-      { error: "platform and username are required" },
-      { status: 400 }
+      { error: parsed.error.flatten().fieldErrors },
+      { status: 400 },
     );
   }
 
-  if (platform !== "INSTAGRAM" && platform !== "TIKTOK") {
-    return NextResponse.json(
-      { error: "platform must be INSTAGRAM or TIKTOK" },
-      { status: 400 }
-    );
+  let result;
+  try {
+    result = await addPublicCreator(parsed.data);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Failed to add creator";
+    if (message === "Niche not found") {
+      return NextResponse.json({ error: message }, { status: 404 });
+    }
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 
-  // Normalize: lowercase, trim, strip leading @
-  const normalizedUsername = username.toLowerCase().trim().replace(/^@/, "");
-
-  if (!normalizedUsername) {
-    return NextResponse.json(
-      { error: "username cannot be empty" },
-      { status: 400 }
-    );
-  }
-
-  // Upsert — create if new, clear errors if re-adding a previously failed creator
-  const creator = await prisma.publicCreator.upsert({
-    where: {
-      platform_username: { platform, username: normalizedUsername },
-    },
-    create: { platform, username: normalizedUsername },
-    update: { scrapeError: null },
-  });
-
-  // Trigger a single-creator refresh (scrape their videos)
-  const refreshResult = await refreshSinglePublicCreator(creator.id);
-
-  // Get the updated video count
-  const videoCount = await prisma.publicCreatorVideo.count({
-    where: { creatorId: creator.id },
-  });
+  // Enqueue an async scrape — the Railway worker picks it up. Use a stable
+  // jobId per (creatorId, minute-bucket) so repeated clicks within the same
+  // minute collapse into one job instead of spamming the queue.
+  const bucket = Math.floor(Date.now() / 60_000);
+  await scrapeQueue.add(
+    `admin-add-${result.creator.id}`,
+    { creatorId: result.creator.id },
+    { jobId: `admin-add-${result.creator.id}-${bucket}` },
+  );
 
   return NextResponse.json({
-    creator: {
-      id: creator.id,
-      platform: creator.platform,
-      username: creator.username,
-      lastScrapedAt: creator.lastScrapedAt,
-      scrapeError: refreshResult.error ?? null,
-      videoCount,
-    },
-    refreshResult,
+    creator: result.creator,
+    alreadyExisted: result.alreadyExisted,
+    queued: true,
   });
 }
 
-// ─── PATCH — Sync individual creator ────────────────────────────────────────
+// ─── PATCH — Sync individual creator (enqueue rescrape) ─────────────────────
 
 export async function PATCH(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
 
-  const body = await req.json();
-  const { creatorId } = body as { creatorId?: string };
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+
+  const { creatorId } = (body ?? {}) as { creatorId?: string };
 
   if (!creatorId) {
     return NextResponse.json(
@@ -160,6 +179,7 @@ export async function PATCH(req: NextRequest) {
 
   const creator = await prisma.publicCreator.findUnique({
     where: { id: creatorId },
+    select: { id: true },
   });
 
   if (!creator) {
@@ -169,9 +189,16 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const result = await refreshSinglePublicCreator(creatorId);
+  // Enqueue instead of running synchronously — avoids Vercel function timeout
+  // for slow scrape backends. The Railway worker handles it in the background.
+  const bucket = Math.floor(Date.now() / 60_000);
+  await scrapeQueue.add(
+    `admin-rescrape-${creatorId}`,
+    { creatorId },
+    { jobId: `admin-rescrape-${creatorId}-${bucket}` },
+  );
 
-  return NextResponse.json({ result });
+  return NextResponse.json({ queued: true, creatorId });
 }
 
 // ─── DELETE — Delete specific creator or clean up broken records ────────────

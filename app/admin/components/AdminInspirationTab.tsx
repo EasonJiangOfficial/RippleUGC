@@ -14,6 +14,7 @@ import {
   Pencil,
   X,
   Check,
+  AlertCircle,
 } from "lucide-react";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -38,6 +39,8 @@ interface AdminCreator {
   popularNicheId: string | null;
   popularRank: number;
   videoCount: number;
+  lastScrapedAt: string | null;
+  scrapeError: string | null;
 }
 
 interface ExampleVideo {
@@ -306,6 +309,15 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [rescrapingId, setRescrapingId] = useState<string | null>(null);
+
+  // Add-creator form state.
+  const [addInput, setAddInput] = useState("");
+  const [addPlatform, setAddPlatform] = useState<
+    "INSTAGRAM" | "TIKTOK" | "YOUTUBE"
+  >("INSTAGRAM");
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
 
   const load = useCallback(async (q: string) => {
     setLoading(true);
@@ -325,6 +337,46 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     load("");
   }, [load]);
 
+  // ── Add a new creator (by URL or @handle + platform) ──
+  const addCreator = async () => {
+    const trimmed = addInput.trim();
+    if (!trimmed) {
+      setAddError("Paste a URL or @handle first.");
+      return;
+    }
+    setAdding(true);
+    setAddError(null);
+    try {
+      const looksLikeUrl =
+        /^https?:\/\//i.test(trimmed) || /\.(com|net|org)/i.test(trimmed);
+      const payload = looksLikeUrl
+        ? { url: trimmed, platform: addPlatform }
+        : { handle: trimmed, platform: addPlatform };
+      const res = await fetch("/api/admin/inspiration", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg =
+          typeof data?.error === "string"
+            ? data.error
+            : "Failed to add creator (check URL/handle and try again).";
+        setAddError(msg);
+        return;
+      }
+      setAddInput("");
+      // Refresh the list so the new row shows up with its scrape status.
+      await load("");
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : "Network error");
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  // ── Update popular flag / niche / rank for an existing creator ──
   const update = async (
     creator: AdminCreator,
     patch: { isPopular?: boolean; popularNicheId?: string | null },
@@ -363,14 +415,102 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
     }
   };
 
+  // ── Enqueue an async rescrape for a single creator ──
+  const rescrape = async (creator: AdminCreator) => {
+    setRescrapingId(creator.id);
+    try {
+      const res = await fetch("/api/admin/inspiration", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ creatorId: creator.id }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        alert(
+          typeof data?.error === "string"
+            ? data.error
+            : "Failed to enqueue rescrape",
+        );
+      }
+    } finally {
+      setRescrapingId(null);
+    }
+  };
+
+  const formatLastScraped = (iso: string | null): string => {
+    if (!iso) return "never scraped";
+    const date = new Date(iso);
+    const diff = Date.now() - date.getTime();
+    if (diff < 60_000) return "just now";
+    if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+    if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+    return `${Math.floor(diff / 86_400_000)}d ago`;
+  };
+
   return (
     <div className="space-y-4">
+      {/* Add creator form — paste any IG/TikTok/YouTube URL or @handle */}
+      <div className="surface-card rounded-xl p-4 space-y-2">
+        <p className="text-xs uppercase tracking-wider text-themed/40">
+          Add a public creator
+        </p>
+        <div className="flex items-center gap-2">
+          <input
+            value={addInput}
+            onChange={(e) => setAddInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && !adding && addCreator()}
+            placeholder="Paste a profile URL or type @handle (e.g. https://instagram.com/babblershii or @khaby.lame)"
+            className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            disabled={adding}
+          />
+          <select
+            value={addPlatform}
+            onChange={(e) =>
+              setAddPlatform(
+                e.target.value as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
+              )
+            }
+            disabled={adding}
+            className="surface-secondary border border-themed rounded-lg px-2 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+            title="Used when only a bare @handle is entered. URLs override this."
+          >
+            <option value="INSTAGRAM">Instagram</option>
+            <option value="TIKTOK">TikTok</option>
+            <option value="YOUTUBE">YouTube</option>
+          </select>
+          <button
+            onClick={addCreator}
+            disabled={adding || !addInput.trim()}
+            className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
+          >
+            {adding ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Plus className="w-4 h-4" />
+            )}
+            Add &amp; scrape
+          </button>
+        </div>
+        {addError && (
+          <p className="flex items-start gap-1.5 text-xs text-red-400">
+            <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+            <span>{addError}</span>
+          </p>
+        )}
+        <p className="text-[11px] text-themed/40">
+          The creator does NOT need a Ripple account. Scraping runs in the
+          background and may take a couple minutes — refresh the list to see
+          updated status.
+        </p>
+      </div>
+
+      {/* Search */}
       <div className="flex items-center gap-2">
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && load(search.trim())}
-          placeholder="Search creators by username…"
+          placeholder="Search existing creators by username…"
           className="flex-1 surface-secondary border border-themed rounded-lg px-3 py-2 text-sm text-themed focus:outline-none focus:ring-2 focus:ring-blue-600/50"
         />
         <button
@@ -378,6 +518,13 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-sm font-medium"
         >
           Search
+        </button>
+        <button
+          onClick={() => load("")}
+          className="surface-secondary border border-themed text-themed-muted px-3 py-2 rounded-lg text-sm"
+          title="Refresh list (e.g. after a scrape finishes)"
+        >
+          <RefreshCw className="w-4 h-4" />
         </button>
       </div>
 
@@ -387,49 +534,73 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         </div>
       ) : creators.length === 0 ? (
         <p className="text-sm text-themed/40 py-6 text-center">
-          No creators found. Add public creators from the Stats tab first.
+          No creators yet. Add one above by URL or @handle.
         </p>
       ) : (
         <div className="space-y-2">
           {creators.map((c) => (
             <div
               key={c.id}
-              className="flex items-center gap-3 surface-card rounded-lg px-3 py-2.5"
+              className="surface-card rounded-lg px-3 py-2.5 space-y-1"
             >
-              <input
-                type="checkbox"
-                checked={c.isPopular}
-                onChange={(e) =>
-                  update(c, { isPopular: e.target.checked })
-                }
-                disabled={busyId === c.id}
-                className="w-4 h-4 accent-blue-600"
-              />
-              <div className="flex-1 min-w-0">
-                <span className="text-sm font-medium text-themed">
-                  @{c.username}
-                </span>
-                <span className="ml-2 text-xs text-themed/40">
-                  {c.platform} · {c.videoCount} videos
-                </span>
+              <div className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  checked={c.isPopular}
+                  onChange={(e) =>
+                    update(c, { isPopular: e.target.checked })
+                  }
+                  disabled={busyId === c.id}
+                  className="w-4 h-4 accent-blue-600"
+                />
+                <div className="flex-1 min-w-0">
+                  <span className="text-sm font-medium text-themed">
+                    @{c.username}
+                  </span>
+                  <span className="ml-2 text-xs text-themed/40">
+                    {c.platform} · {c.videoCount} videos ·{" "}
+                    {formatLastScraped(c.lastScrapedAt)}
+                  </span>
+                </div>
+                <select
+                  value={c.popularNicheId ?? ""}
+                  onChange={(e) =>
+                    update(c, { popularNicheId: e.target.value || null })
+                  }
+                  disabled={!c.isPopular || busyId === c.id}
+                  className="surface-secondary border border-themed rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+                >
+                  <option value="">— niche —</option>
+                  {niches.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={() => rescrape(c)}
+                  disabled={rescrapingId === c.id}
+                  className="text-themed/40 hover:text-blue-400 disabled:opacity-40"
+                  title="Scrape now (enqueues a background job)"
+                >
+                  {rescrapingId === c.id ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-4 h-4" />
+                  )}
+                </button>
+                {busyId === c.id && (
+                  <Loader2 className="w-4 h-4 animate-spin text-themed/40" />
+                )}
               </div>
-              <select
-                value={c.popularNicheId ?? ""}
-                onChange={(e) =>
-                  update(c, { popularNicheId: e.target.value || null })
-                }
-                disabled={!c.isPopular || busyId === c.id}
-                className="surface-secondary border border-themed rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
-              >
-                <option value="">— niche —</option>
-                {niches.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {n.name}
-                  </option>
-                ))}
-              </select>
-              {busyId === c.id && (
-                <Loader2 className="w-4 h-4 animate-spin text-themed/40" />
+              {c.scrapeError && (
+                <p
+                  className="flex items-start gap-1.5 text-[11px] text-red-400 pl-7"
+                  title={c.scrapeError}
+                >
+                  <AlertCircle className="w-3 h-3 mt-0.5 shrink-0" />
+                  <span className="truncate">{c.scrapeError}</span>
+                </p>
               )}
             </div>
           ))}
