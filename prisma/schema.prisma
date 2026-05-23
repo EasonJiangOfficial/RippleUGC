@@ -356,7 +356,13 @@ model ScheduledPost {
   id          String     @id @default(cuid())
   userId      String
   campaignId  String?
-  videoId     String
+  // Nullable to support DRAFT posts created from the planner's "+ Add" rows
+  // BEFORE a video is picked. The publish worker is gated on the publishJobId
+  // (only enqueued via POST /api/posts after a video is attached), so a null
+  // videoId draft never reaches the publish path. POST /api/posts still
+  // requires a non-null videoId; only POST /api/posts/draft creates rows
+  // with videoId = null.
+  videoId     String?
   description  String     @db.Text
   script       String?    @db.Text   // personal script notes (not posted to platforms)
   hashtags     String?    @db.Text
@@ -397,7 +403,10 @@ model ScheduledPost {
 
   user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   campaign Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
-  video    Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  // `video` mirrors the new nullable `videoId` — draft posts created via
+  // POST /api/posts/draft start with no linked video. Cascade still wins
+  // when a video IS attached and that video is later deleted.
+  video    Video?    @relation(fields: [videoId], references: [id], onDelete: Cascade)
   targets             PostTarget[]
   logs                PostLog[]
   engagementSessions  EngagementSession[]
