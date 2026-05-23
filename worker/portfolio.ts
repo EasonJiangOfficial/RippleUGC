@@ -79,6 +79,11 @@ import {
 import { reserveDailyGenerationSlot } from "@/lib/portfolio/rate-limit";
 import { getPortfolioSettings } from "@/lib/portfolio/settings";
 import { buildClaudeChildEnv } from "@/lib/claude/child-env";
+import {
+  createCliHeartbeat,
+  formatTimeoutShort,
+  resolveCliTimeoutMs,
+} from "@/lib/portfolio/cli-runtime";
 import { seedWorkdirSkills } from "@/lib/portfolio/seed-workdir";
 import {
   sendPortfolioLiveEmail,
@@ -104,8 +109,16 @@ import { sanitizeLogEntry } from "@/lib/portfolio/log-sanitize";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-/** Hard timeout for the Claude CLI run. */
-const CLI_TIMEOUT_MS = 12 * 60 * 1000;
+/**
+ * Hard timeout for the Claude CLI run — resolved per-job from the
+ * `CLAUDE_CLI_TIMEOUT_MS` env var by {@link resolveCliTimeoutMs}, with a
+ * 25-minute default. The headless CLI legitimately runs ~10-15 min during
+ * portfolio generation; the older 12-minute ceiling was tripping legitimate
+ * jobs (an earlier successful run took ~10 min from spawn to first stdout,
+ * and natural variance pushed retries over the wire). Invalid env values
+ * (non-numeric, < 60s, > 60min) clamp back to the default with a WARN
+ * emitted through the live JobLogger so the operator notices.
+ */
 /** Hard timeout for `npm install` + `npm run build`. */
 const BUILD_TIMEOUT_MS = 8 * 60 * 1000;
 /**
@@ -505,6 +518,7 @@ async function runClaudeCli(
   workdir: string,
   apiFallbackOn: boolean,
   logger: JobLogger,
+  timeoutMs: number,
 ): Promise<{ stdout: string; stderr: string }> {
   const prompt =
     "Run /ugc-portfolio-maker against ./brief.json and ./assets, " +
@@ -538,14 +552,21 @@ async function runClaudeCli(
       return;
     }
 
+    // Heartbeat: emit an INFO row every minute of silence so the live log
+    // never goes mysteriously quiet during the legitimate 10-15 min Claude
+    // generation window. `touch()` retires the heartbeat permanently the
+    // moment Claude emits the first chunk (touch === stop per spec); the
+    // `error` and `close` handlers also call `stop()` so the timer is
+    // always released. The heartbeat is its own log line via logger.info —
+    // NOT appended to stdoutBuf/stderrBuf so it never contaminates the
+    // GenerationError tails.
+    const heartbeat = createCliHeartbeat({ logger });
     const lineBuffers: Record<"stdout" | "stderr", string> = {
       stdout: "",
       stderr: "",
     };
-    const onChunk = (
-      stream: "stdout" | "stderr",
-      chunk: Buffer,
-    ): void => {
+    const onChunk = (stream: "stdout" | "stderr", chunk: Buffer): void => {
+      heartbeat.touch();
       const text = chunk.toString("utf8");
       if (stream === "stdout") stdoutBuf += text;
       else stderrBuf += text;
@@ -571,10 +592,11 @@ async function runClaudeCli(
     const killTimer = setTimeout(() => {
       timedOut = true;
       killTree(child.pid);
-    }, CLI_TIMEOUT_MS);
+    }, timeoutMs);
 
     child.on("error", (err) => {
       clearTimeout(killTimer);
+      heartbeat.stop();
       reject(
         new GenerationError(
           "CLI_SPAWN",
@@ -590,6 +612,7 @@ async function runClaudeCli(
 
     child.on("close", (code) => {
       clearTimeout(killTimer);
+      heartbeat.stop();
       if (lineBuffers.stdout.trim()) {
         logger.stdout(redactSecrets(lineBuffers.stdout));
       }
@@ -602,7 +625,7 @@ async function runClaudeCli(
         reject(
           new GenerationError(
             "CLI_TIMEOUT",
-            `Claude CLI timed out after ${CLI_TIMEOUT_MS}ms`,
+            `Claude CLI timed out after ${timeoutMs}ms`,
             {
               exitCode: code,
               durationMs,
@@ -835,8 +858,12 @@ async function generatePortfolio(
     const apiFallbackOn =
       settings?.apiFallbackEnabled === true ||
       process.env.PORTFOLIO_API_FALLBACK === "1";
+    // Resolve the timeout per-job so a Railway env tweak picks up on the
+    // next run without a redeploy; invalid values clamp to the default and
+    // emit a WARN via the logger (visible in the live admin/creator feed).
+    const cliTimeoutMs = resolveCliTimeoutMs(process.env, logger);
     logger.phase(
-      `spawning claude CLI (apiFallback=${apiFallbackOn ? "on" : "off"})`,
+      `spawning claude CLI (apiFallback=${apiFallbackOn ? "on" : "off"}, timeout=${formatTimeoutShort(cliTimeoutMs)})`,
     );
     // Force subscription auth by DELETING `ANTHROPIC_API_KEY` from the child
     // env when fallback is off, and strip an empty/whitespace inherited
@@ -846,7 +873,7 @@ async function generatePortfolio(
     // are unset — that is unrelated to Claude auth and is caught earlier by
     // the S3 client in lib/storage.ts.)
     try {
-      await runClaudeCli(workdir, apiFallbackOn, logger);
+      await runClaudeCli(workdir, apiFallbackOn, logger, cliTimeoutMs);
     } catch (e) {
       // Re-throw with workdir snapshot context for OUT_MISSING-style debugging.
       if (isGenerationError(e)) {
