@@ -117,6 +117,23 @@ export async function POST(
     );
   }
 
+  // Status allowlist — never let a user pay for a portfolio that is not in a
+  // payable state. The page-level guard rejects DELETED + PAID up front, but
+  // PENDING / GENERATING / GENERATION_FAILED reach this route through both
+  // the page form AND direct API calls; charging them would let a user pay
+  // for a site that may never publish (refund mess). LIVE_TRIAL is the
+  // happy path; TAKEN_DOWN intentionally also goes through here so a
+  // creator can restore a lapsed site within the 30-day purge window.
+  if (portfolio.status !== "LIVE_TRIAL" && portfolio.status !== "TAKEN_DOWN") {
+    return NextResponse.json(
+      {
+        error:
+          "Your portfolio isn't ready for checkout yet. Please try again once it is live.",
+      },
+      { status: 409 },
+    );
+  }
+
   // Timing-safe email compare. The stored email is always lowercased on
   // submit (lib/portfolio/schema), so case-fold the input and direct
   // length-mismatched comparisons never reach timingSafeEqual.

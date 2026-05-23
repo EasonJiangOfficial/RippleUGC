@@ -282,6 +282,24 @@ describe("POST /api/portfolio/[id]/keep", () => {
     });
   });
 
+  it.each(["PENDING", "GENERATING", "GENERATION_FAILED"] as const)(
+    "returns 409 (not-payable) when the portfolio is %s",
+    async (status) => {
+      portfolioFindUniqueMock.mockResolvedValue({
+        id: PORTFOLIO_ID,
+        email: STORED_EMAIL,
+        status,
+      });
+      const req = makeReq({ email: STORED_EMAIL });
+      const res = await POST(req, makeParams());
+      expect(res.status).toBe(409);
+      // No Stripe session or magic link is minted for a portfolio that
+      // isn't actually live yet — protects against a paid-but-never-built site.
+      expect(createCheckoutMock).not.toHaveBeenCalled();
+      expect(createMagicLinkMock).not.toHaveBeenCalled();
+    },
+  );
+
   it("also works for a TAKEN_DOWN portfolio (restoration flow)", async () => {
     portfolioFindUniqueMock.mockResolvedValue({
       id: PORTFOLIO_ID,

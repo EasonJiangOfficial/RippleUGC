@@ -60,10 +60,13 @@ export default async function KeepLivePage({ params }: PageProps) {
     return <AlreadyPaidShell slug={portfolio.slug} />;
   }
 
-  // The remaining statuses (LIVE_TRIAL, TAKEN_DOWN, GENERATING, PENDING,
-  // GENERATION_FAILED) all flow through the same upgrade form. The API
-  // endpoint enforces the precise status check at session-create time so
-  // the page-level branch stays simple.
+  // LIVE_TRIAL and TAKEN_DOWN are the payable statuses. PENDING,
+  // GENERATING, and GENERATION_FAILED still render the same form because
+  // the creator may have followed an emailed link before the status
+  // settled — the form's POST returns a 409 with friendly copy when the
+  // API status allowlist (LIVE_TRIAL | TAKEN_DOWN only) rejects the
+  // submit. Keeping the form visible means a creator never hits a hard
+  // dead-end here while their portfolio finishes building.
   return (
     <Shell>
       <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-primary)]/10 text-[var(--color-primary)]">
