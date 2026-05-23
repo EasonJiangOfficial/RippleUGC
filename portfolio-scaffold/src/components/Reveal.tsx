@@ -19,7 +19,7 @@
  * file. Reduced-motion is always honored — content renders instantly with no
  * transform when the user opts out.
  */
-import { type ReactNode } from "react";
+import { type CSSProperties, type ReactNode } from "react";
 import { motion, useReducedMotion, type Variants } from "framer-motion";
 
 type Direction = "up" | "down" | "left" | "right" | "none";
@@ -144,6 +144,17 @@ interface GroupProps extends ClassNameProp {
   /** Seconds before the first child enters. */
   delay?: number;
   as?: "div" | "ul" | "section";
+  /**
+   * Inline CSS forwarded onto the rendered element. Use this for layout
+   * properties that can't be expressed via Tailwind utility classes — most
+   * commonly an `auto-fit` grid recipe whose `minmax(...)` upper bound
+   * doesn't exist as a Tailwind class. The scaffold's `ExampleUGC.astro`
+   * relies on this to lock the example-UGC grid to its always-capped
+   * 320px-per-track layout; if the prop weren't forwarded the inline grid
+   * style would silently drop on the floor and the section would fall
+   * back to the single-column default (the exact live bug this fixes).
+   */
+  style?: CSSProperties;
 }
 
 const groupVariants = (stagger: number, delay: number): Variants => ({
@@ -159,19 +170,24 @@ const groupVariants = (stagger: number, delay: number): Variants => ({
  * waterfall rather than snapping in together.
  */
 function Group(props: GroupProps) {
-  const { children, stagger = 0.08, delay = 0, as = "div" } = props;
+  const { children, stagger = 0.08, delay = 0, as = "div", style } = props;
   const className = cx(props);
   const reduceMotion = useReducedMotion();
   const MotionTag = motion[as];
 
   if (reduceMotion) {
     const Tag = as;
-    return <Tag className={className}>{children}</Tag>;
+    return (
+      <Tag className={className} style={style}>
+        {children}
+      </Tag>
+    );
   }
 
   return (
     <MotionTag
       className={className}
+      style={style}
       variants={groupVariants(stagger, delay)}
       initial="hidden"
       whileInView="show"

@@ -155,3 +155,90 @@ describe("SKILL.md — 21st.dev magic MCP", () => {
     expect(skill.toLowerCase()).toContain("do not use");
   });
 });
+
+// ─── Example UGC eyebrow guidance (Bug 2 — stale "Featured Work" label) ──────
+
+describe("SKILL.md — Example UGC eyebrow constraint", () => {
+  it("instructs the eyebrow to signal 'Example UGC' / 'Portfolio Highlights' / 'Top Performers'", () => {
+    // Allowlist examples — at least one must be present so Claude has
+    // concrete on-brand labels to reach for.
+    expect(skill).toMatch(/"Example UGC"|"Portfolio Highlights"|"Top Performers"/);
+  });
+
+  it("explicitly forbids 'Featured Work' as an eyebrow label", () => {
+    // The exact stale label observed in the user's deployed site. The
+    // forbidding clause MUST name it verbatim so Claude can't default to it.
+    expect(skill).toMatch(/DO NOT use [^.]*"Featured Work"/i);
+  });
+
+  it("explicitly forbids 'Brand Campaigns' as an eyebrow label", () => {
+    // Second stale label from a removed section — same blast-radius.
+    expect(skill).toMatch(/"Brand Campaigns"/);
+  });
+
+  it("scopes the eyebrow constraint to ExampleUGC (not a generic instruction)", () => {
+    // The constraint must be attached to ExampleUGC specifically so Claude
+    // applies it when writing the brief's ExampleUGC copy, not buried in a
+    // generic "section copy" guideline that's easy to skim past.
+    const match = skill.match(/Example UGC[\s\S]{0,400}eyebrow[\s\S]{0,600}/i);
+    expect(match, "expected an ExampleUGC-scoped eyebrow guidance block").not.toBeNull();
+    if (match) {
+      expect(match[0]).toMatch(/"Featured Work"|"Brand Campaigns"/);
+    }
+  });
+});
+
+// ─── ExampleUGC layout — always-capped (Bug 1) ───────────────────────────────
+
+describe("SKILL.md — Example UGC layout recipe", () => {
+  it("documents the always-capped 320px grid variant for ExampleUGC", () => {
+    // The section table row for ExampleUGC must reference the capped recipe
+    // so Claude's mental model of the section matches what the component
+    // actually emits — no more `1fr` stretch variant for this section.
+    const sectionTableLine = skill
+      .split("\n")
+      .find((line) => /\| Example UGC \|/.test(line));
+    expect(sectionTableLine, "Example UGC row missing from section table").toBeTruthy();
+    if (sectionTableLine) {
+      expect(sectionTableLine).toContain(
+        "repeat(auto-fit, minmax(min(100%, 240px), 320px))",
+      );
+      expect(sectionTableLine).not.toContain(
+        "minmax(min(100%, 240px), 1fr)",
+      );
+    }
+  });
+
+  it("pins the BentoGrid Magic-MCP swap to the same cap + eyebrow contract", () => {
+    // The Magic `BentoGrid` alternative is invoked at N >= 4 viral
+    // screenshots — exactly the bug-triggering count. Without this
+    // explicit constraint Claude would swap to BentoGrid for Bug 1's
+    // exact scenario (the user's 5 screenshots) and the capped-layout +
+    // eyebrow fixes would be bypassed entirely. The BentoGrid row of the
+    // Magic USE table must name BOTH constraints AND require the per-tile
+    // cap — a container-only `max-width: min(100%, calc(320px * N))`
+    // collapses to 100% on 375px and lets a single-column wrap stretch
+    // the tile to viewport width again.
+    const bentoGridLine = skill
+      .split("\n")
+      .find((line) => /\| `BentoGrid` \|/.test(line));
+    expect(bentoGridLine, "BentoGrid row missing from Magic USE table").toBeTruthy();
+    if (bentoGridLine) {
+      // (a1) The same capped grid recipe must be required verbatim — not a
+      // looser "320px" mention that a container max-width recipe would
+      // also satisfy.
+      expect(bentoGridLine).toContain(
+        "repeat(auto-fit, minmax(min(100%, 240px), 320px))",
+      );
+      // (a2) Per-tile max-width is mandated so a single-column wrap can't
+      // stretch a tile past 320px on 375px.
+      expect(bentoGridLine).toMatch(/max-width:\s*320px/);
+      // (b) eyebrow forbid-list is reiterated on this path.
+      expect(bentoGridLine).toContain('"Featured Work"');
+      expect(bentoGridLine).toContain('"Brand Campaigns"');
+      // (c) explicit fallback to the scaffold when constraints can't be
+      // met — no half-measure BentoGrid implementation is acceptable.
+      expect(bentoGridLine.toLowerCase()).toMatch(/fall ?back|fallback/);
+    }
+  });
+});

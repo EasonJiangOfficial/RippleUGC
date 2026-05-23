@@ -144,7 +144,7 @@ contracts"):
 
 | Component | When | How to integrate |
 | --- | --- | --- |
-| `BentoGrid` | Example UGC section ONLY, when N ≥ 4 viral screenshots and the vibe is `BOLD_EDITORIAL` / `VIBRANT` / `PLAYFUL`. | In `index.astro`, replace the `ExampleUGC` import + usage with the Magic `BentoGrid` for this one section. ExampleUGC.astro stays untouched. |
+| `BentoGrid` | Example UGC section ONLY, when N ≥ 4 viral screenshots and the vibe is `BOLD_EDITORIAL` / `VIBRANT` / `PLAYFUL`. | In `index.astro`, replace the `ExampleUGC` import + usage with the Magic `BentoGrid` for this one section. ExampleUGC.astro stays untouched. **MUST obey the same layout + copy contract as `ExampleUGC`:** (a) Use the EXACT same grid recipe — `grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 320px))` + `justify-content: center` — on the BentoGrid's outer grid container, AND apply `max-width: 320px` to every individual tile so a single-column wrap (375px viewport) never stretches a tile beyond 320px. A container-level `max-width: min(100%, calc(320px * N))` is NOT sufficient on 375px because `min(100%, …) = 100%` and the inner `1fr` track would still expand the tile to viewport width — that is the exact bug this fixes. (b) The section's `eyebrow` MUST be `"Example UGC"` / `"Portfolio Highlights"` / `"Top Performers"` — **DO NOT use `"Featured Work"` or `"Brand Campaigns"`** (stale labels). If you cannot apply BOTH the capped grid recipe AND per-tile `max-width: 320px` via the Magic component's props or a wrapper, FALL BACK to the scaffold `ExampleUGC.astro` — never ship a `BentoGrid` variant that lets any tile render wider than 320px. |
 | `Marquee` | Brand logo wall. | In `index.astro`, swap `BrandsMarquee` for `Marquee` (one section only). |
 | `NumberTicker` | Animated view counts inside MetricsBand. | Pass the rendered `NumberTicker` as the `value` prop child — do NOT edit `MetricsBand.astro`. |
 | `ShinyText` / `GradualSpacing` | Hero display name treatment for `BOLD_EDITORIAL` / `VIBRANT`. | Render inside the `displayName` prop passed to `Hero.astro` — do NOT edit `Hero.astro`. |
@@ -213,7 +213,7 @@ chain, scoped to direction-picking only):
   | 1 | Hero | `Hero.astro` | Name, role eyebrow, tagline, location, portrait, CTA pair, scroll cue |
   | 2 | Niches | `NicheTags.astro` | Numbered content-niche pills (`form.niches`) |
   | 3 | Metrics | `MetricsBand.astro` | Animated stat counters in a divided grid (`form.metrics`) — column count is content-count-aware (2 stats render as a clean 2-col band, NOT a 4-col band with two empty cells) |
-  | 4 | Example UGC | `ExampleUGC.astro` | Best content as proof images (`VIRAL_SCREENSHOT` assets) — each tile shows the screenshot, an optional brand chip, and an optional verbatim view-count sub-caption. **MUST render as a content-count-aware grid (`repeat(auto-fit, minmax(min(100%, 240px), 1fr))` — wraps to 1 column at 375px, fills 4–5 on desktop, NEVER sprawls when N < natural-max). NEVER stack images full-width vertically. NO embedded social posts — proof images only.** |
+  | 4 | Example UGC | `ExampleUGC.astro` | Best content as proof images (`VIRAL_SCREENSHOT` assets) — each tile shows the screenshot, an optional brand chip, and an optional verbatim view-count sub-caption. **MUST render as an always-capped content-count-aware grid (`repeat(auto-fit, minmax(min(100%, 240px), 320px))` with `justify-content: center` — wraps to 1 column ≤320px at 375px, fills 3–4 capped columns on desktop, NEVER lets a tile stretch beyond 320px regardless of item count). NEVER stack images full-width vertically. NO embedded social posts — proof images only.** **`eyebrow` MUST signal content created by you (examples: `"Example UGC"`, `"Portfolio Highlights"`, `"Top Performers"`) — DO NOT use `"Featured Work"` or `"Brand Campaigns"` (stale labels from removed sections).** |
   | 5 | Brand breakdown | `BrandBreakdown.astro` | Per-brand partnership ledger — period + result stats; rows DERIVED by `deriveBrandBreakdown` from viral assets grouped by `brand` |
   | 6 | Trusted by | `BrandsMarquee.astro` | Brand logo / name wall (`form.brands`) |
   | 7 | Testimonials | `Testimonials.astro` | Quote cards from brand contacts (`form.testimonials`) — column count is content-count-aware (1 quote → centered max-width card, 2 → 2-col, 3+ → 3-col) |
@@ -277,6 +277,16 @@ is considered complete. See its checklist additions below.
   section — every content section already renders it internally (eyebrow →
   display heading → lead). Pass on-brand `eyebrow` / `heading` / `lead` copy
   through each section's props.
+- **Example UGC `eyebrow` constraint (MANDATORY).** When passing props to
+  `ExampleUGC` (or writing the brief copy that feeds it), the `eyebrow` MUST
+  be a label that signals **content created by the creator for clients or
+  organic** — examples: `"Example UGC"`, `"Portfolio Highlights"`,
+  `"Top Performers"`, `"Recent Work"`. **DO NOT use `"Featured Work"` or
+  `"Brand Campaigns"`** — those labels are stale (carried over from a
+  removed section) and the user has explicitly flagged them as wrong copy.
+  Use the same on-brand discretion for the `heading` (e.g. `"Example UGC"`,
+  `"What I've been making"`, `"Recent work"`) but NEVER reach for the two
+  forbidden labels above.
 - `SiteNav.astro` takes a `links` array — pass anchors ONLY for sections that
   will actually render, so the nav never links to a dropped section.
 - `BrandBreakdown.astro` is a vibe-driven, **self-hiding** section. Its rows
