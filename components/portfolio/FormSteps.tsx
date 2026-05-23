@@ -1,10 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Check, ImageOff, Link2Off, Plus, Search, Trash2 } from "lucide-react";
 import { AssetUploader } from "@/components/portfolio/AssetUploader";
 import { TextField, TextAreaField, TagInput } from "@/components/portfolio/FormFields";
 import { PORTFOLIO_LIMITS } from "@/lib/portfolio/schema";
+import {
+  attachEntryToLibrary,
+  convertEntryToCustom,
+  filterLibrary,
+  findLibraryMatch,
+  isDuplicateName,
+  isLibraryMatched,
+  libraryBrandToEntry,
+  type LibraryBrand,
+} from "@/lib/portfolio/brand-selector";
 import type { PortfolioDraft } from "@/components/portfolio/usePortfolioDraft";
 
 /**
@@ -376,95 +386,343 @@ export function VideosStep({ draft, update }: StepProps) {
 
 // ─── Step 8: Brands ──────────────────────────────────────────────────────────
 
-interface AdminBrand {
-  id: string;
-  name: string;
-  logoUrl: string;
-}
-
+/**
+ * Brand-library aware picker. Two paths are supported:
+ *
+ *   1. Pick from the admin-managed library — a searchable grid of logo chips
+ *      backed by `GET /api/portfolio/brands`. Selecting a chip locks the entry
+ *      to that `brandId` so the worker uses the vetted admin logo.
+ *
+ *   2. Add a custom brand — the creator types a name and uploads their own
+ *      logo. On submit, the server's auto-ingest creates a USER_SUBMITTED
+ *      PortfolioBrand row that the admin can later approve / dedupe.
+ */
 export function BrandsStep({ draft, update }: StepProps) {
   const brands = draft.brands ?? [];
-  const [library, setLibrary] = useState<AdminBrand[]>([]);
+  const [library, setLibrary] = useState<LibraryBrand[]>([]);
+  const [libraryLoaded, setLibraryLoaded] = useState(false);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
+    let cancelled = false;
     fetch("/api/portfolio/brands")
       .then((r) => (r.ok ? r.json() : { brands: [] }))
-      .then((d: { brands?: AdminBrand[] }) => setLibrary(d.brands ?? []))
-      .catch(() => setLibrary([]));
+      .then((d: { brands?: LibraryBrand[] }) => {
+        if (cancelled) return;
+        setLibrary(d.brands ?? []);
+        setLibraryLoaded(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLibrary([]);
+        setLibraryLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
+  const selectedIds = useMemo(
+    () =>
+      brands
+        .map((b) => b.brandId)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
+    [brands],
+  );
+
+  const filteredLibrary = useMemo(
+    () => filterLibrary(library, query, selectedIds),
+    [library, query, selectedIds],
+  );
+
+  const atCap = brands.length >= PORTFOLIO_LIMITS.maxBrands;
+  const queryDuplicate = isDuplicateName(brands, query);
+
+  const addLibraryBrand = (brand: LibraryBrand): void => {
+    if (atCap) return;
+    if (selectedIds.includes(brand.id)) return;
+    update({ brands: [...brands, libraryBrandToEntry(brand)] });
+    setQuery("");
+  };
+
+  const addCustomBrand = (name: string): void => {
+    if (atCap) return;
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    if (isDuplicateName(brands, trimmed)) return;
+
+    // If the typed name matches a library row exactly, treat it as a library
+    // pick instead of a custom one — that's the whole point of the library.
+    const match = findLibraryMatch(library, trimmed);
+    if (match) {
+      addLibraryBrand(match);
+      return;
+    }
+    update({ brands: [...brands, { name: trimmed }] });
+    setQuery("");
+  };
+
+  const removeBrand = (idx: number): void => {
+    update({ brands: brands.filter((_, i) => i !== idx) });
+  };
+
+  const unlinkBrand = (idx: number): void => {
+    update({
+      brands: brands.map((b, i) =>
+        i === idx ? convertEntryToCustom(b) : b,
+      ),
+    });
+  };
+
+  const updateCustomName = (idx: number, name: string): void => {
+    update({
+      brands: brands.map((b, i) => {
+        if (i !== idx) return b;
+        const match = findLibraryMatch(library, name);
+        // If they typed a library brand's exact name, auto-attach.
+        if (match) return attachEntryToLibrary(b, match);
+        return { ...b, brandId: undefined, name };
+      }),
+    });
+  };
+
+  const updateCustomLogo = (
+    idx: number,
+    logo: NonNullable<PortfolioDraft["brands"]>[number]["customLogo"],
+  ): void => {
+    update({
+      brands: brands.map((b, i) =>
+        i === idx ? { ...b, customLogo: logo } : b,
+      ),
+    });
+  };
+
   return (
-    <div className="space-y-3">
-      <p className="text-sm font-medium">Brands you've worked with (optional)</p>
-      {brands.map((b, idx) => {
-        const matched = library.find((x) => x.id === b.brandId);
-        return (
-          <div key={idx} className="flex items-center gap-2">
-            <input
-              value={b.name}
-              list="pf-brand-list"
-              onChange={(e) => {
-                const name = e.target.value;
-                const lib = library.find((x) => x.name === name);
-                update({
-                  brands: brands.map((x, i) =>
-                    i === idx
-                      ? { ...x, name, brandId: lib?.id }
-                      : x,
-                  ),
-                });
-              }}
-              placeholder="Brand name"
-              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
-            />
-            {matched ? (
-              <span className="text-xs text-[var(--color-success)]">
-                logo in library
-              </span>
-            ) : (
-              <AssetUploader
-                label=""
-                single
-                max={1}
-                value={b.customLogo ? [b.customLogo] : []}
-                onChange={(next) =>
-                  update({
-                    brands: brands.map((x, i) =>
-                      i === idx ? { ...x, customLogo: next[0] } : x,
-                    ),
-                  })
-                }
-              />
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                update({ brands: brands.filter((_, i) => i !== idx) })
+    <div className="space-y-5">
+      <div>
+        <p className="text-sm font-medium">Brands you've worked with</p>
+        <p className="mt-1 text-xs text-[var(--glass-text-muted)]">
+          Search the library to grab a vetted logo, or upload your own — we
+          show whichever you provide on your portfolio.
+        </p>
+      </div>
+
+      {/* ── Search + library picker ─────────────────────────────────────── */}
+      <div>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--glass-text-dim)]" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addCustomBrand(query);
               }
-              className="rounded-lg p-2 text-[var(--glass-text-dim)] hover:text-[var(--color-danger)]"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
+            }}
+            placeholder="Search brands or type a new one…"
+            disabled={atCap}
+            className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] py-2 pl-9 pr-3 text-sm disabled:opacity-50"
+            aria-label="Search brand library"
+          />
+        </div>
+
+        {/* Library chips */}
+        {libraryLoaded && library.length > 0 && (
+          <div className="mt-3">
+            {filteredLibrary.length > 0 ? (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {filteredLibrary.slice(0, 18).map((brand) => (
+                  <button
+                    key={brand.id}
+                    type="button"
+                    onClick={() => addLibraryBrand(brand)}
+                    disabled={atCap}
+                    className="group flex items-center gap-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-2 text-left transition hover:border-[var(--color-primary)] hover:bg-[var(--color-primary)]/5 disabled:cursor-not-allowed disabled:opacity-40"
+                    title={brand.name}
+                  >
+                    <BrandLogo
+                      src={brand.logoUrl}
+                      alt={`${brand.name} logo`}
+                      size={32}
+                    />
+                    <span className="flex-1 truncate text-sm font-medium">
+                      {brand.name}
+                    </span>
+                    <Plus className="h-4 w-4 shrink-0 text-[var(--glass-text-dim)] group-hover:text-[var(--color-primary)]" />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-lg border border-dashed border-[var(--input-border)] bg-[var(--surface)] p-3 text-center text-xs text-[var(--glass-text-muted)]">
+                {query
+                  ? "No matches in the library — press Enter to add it as a custom brand."
+                  : "No more brands in the library."}
+              </div>
+            )}
           </div>
-        );
-      })}
-      <datalist id="pf-brand-list">
-        {library.map((b) => (
-          <option key={b.id} value={b.name} />
-        ))}
-      </datalist>
-      {brands.length < PORTFOLIO_LIMITS.maxBrands && (
-        <button
-          type="button"
-          onClick={() =>
-            update({ brands: [...brands, { name: "" }] })
-          }
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--input-border)] py-2 text-sm text-[var(--glass-text-muted)] hover:border-[var(--color-primary)]"
-        >
-          <Plus className="h-4 w-4" /> Add brand
-        </button>
+        )}
+
+        {/* Empty library — keep the custom-add affordance obvious */}
+        {libraryLoaded && library.length === 0 && (
+          <p className="mt-2 text-xs text-[var(--glass-text-muted)]">
+            The brand library is empty right now — type a name and press Enter
+            to add your own.
+          </p>
+        )}
+
+        {/* Inline "add as custom" CTA when query has no library match */}
+        {query.trim() && !findLibraryMatch(library, query) && (
+          <button
+            type="button"
+            onClick={() => addCustomBrand(query)}
+            disabled={atCap || queryDuplicate}
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--input-border)] py-2 text-sm text-[var(--glass-text-muted)] transition hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4" />
+            {queryDuplicate
+              ? `"${query.trim()}" is already added`
+              : `Add "${query.trim()}" as a custom brand`}
+          </button>
+        )}
+
+        {atCap && (
+          <p className="mt-2 text-xs text-[var(--color-danger)]">
+            You've added the maximum of {PORTFOLIO_LIMITS.maxBrands} brands.
+          </p>
+        )}
+      </div>
+
+      {/* ── Selected brands ─────────────────────────────────────────────── */}
+      {brands.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--glass-text-dim)]">
+            Your brands ({brands.length}/{PORTFOLIO_LIMITS.maxBrands})
+          </p>
+          {brands.map((brand, idx) => {
+            const matched = isLibraryMatched(brand);
+            const libraryEntry = matched
+              ? library.find((x) => x.id === brand.brandId)
+              : null;
+            return (
+              <div
+                key={`${brand.brandId ?? "custom"}-${idx}`}
+                className="rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
+              >
+                {matched ? (
+                  <div className="flex items-center gap-3">
+                    <BrandLogo
+                      src={libraryEntry?.logoUrl ?? null}
+                      alt={`${brand.name} logo`}
+                      size={40}
+                    />
+                    <div className="flex-1">
+                      <p className="text-sm font-medium">{brand.name}</p>
+                      <p className="flex items-center gap-1 text-xs text-[var(--color-success)]">
+                        <Check className="h-3 w-3" /> Logo from library
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => unlinkBrand(idx)}
+                      className="rounded-lg p-2 text-[var(--glass-text-dim)] transition hover:text-[var(--foreground)]"
+                      title="Use a custom logo instead"
+                      aria-label={`Switch ${brand.name} to a custom logo`}
+                    >
+                      <Link2Off className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeBrand(idx)}
+                      className="rounded-lg p-2 text-[var(--glass-text-dim)] transition hover:text-[var(--color-danger)]"
+                      title="Remove"
+                      aria-label={`Remove ${brand.name}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-3">
+                    <AssetUploader
+                      label=""
+                      single
+                      max={1}
+                      value={brand.customLogo ? [brand.customLogo] : []}
+                      onChange={(next) => updateCustomLogo(idx, next[0])}
+                    />
+                    <div className="flex-1 space-y-1">
+                      <input
+                        value={brand.name}
+                        onChange={(e) =>
+                          updateCustomName(idx, e.target.value)
+                        }
+                        placeholder="Brand name"
+                        maxLength={120}
+                        className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+                      />
+                      <p className="text-xs text-[var(--glass-text-muted)]">
+                        Upload a logo or just leave the name — we'll save it as
+                        a new brand.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeBrand(idx)}
+                      className="rounded-lg p-2 text-[var(--glass-text-dim)] transition hover:text-[var(--color-danger)]"
+                      title="Remove"
+                      aria-label={`Remove ${brand.name || "brand"}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Small logo tile — falls back to a placeholder when the storage path doesn't
+ * resolve (e.g. private bucket without a public URL configured) so the picker
+ * never shows a broken-image icon.
+ */
+function BrandLogo({
+  src,
+  alt,
+  size,
+}: {
+  src: string | null;
+  alt: string;
+  size: number;
+}) {
+  const [errored, setErrored] = useState(false);
+  if (!src || errored) {
+    return (
+      <div
+        className="flex shrink-0 items-center justify-center rounded-md bg-[var(--surface-secondary)] text-[var(--glass-text-dim)]"
+        style={{ width: size, height: size }}
+        aria-hidden
+      >
+        <ImageOff className="h-4 w-4" />
+      </div>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- public S3 logo from arbitrary host; next/image would require remotePatterns
+    <img
+      src={src}
+      alt={alt}
+      width={size}
+      height={size}
+      onError={() => setErrored(true)}
+      className="shrink-0 rounded-md bg-white object-contain"
+      style={{ width: size, height: size }}
+    />
   );
 }
 
