@@ -68,6 +68,8 @@ export async function GET(
         status: j.status,
         feedback: j.feedback,
         errorMessage: j.errorMessage,
+        errorPhase: j.errorPhase,
+        errorContext: j.errorContext,
         durationMs: j.durationMs,
         startedAt: j.startedAt?.toISOString() ?? null,
         finishedAt: j.finishedAt?.toISOString() ?? null,

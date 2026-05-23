@@ -54,6 +54,8 @@ export interface PfJob {
   status: string;
   feedback: string | null;
   errorMessage: string | null;
+  errorPhase?: string | null;
+  errorContext?: unknown;
   durationMs: number | null;
   startedAt: string | null;
   finishedAt: string | null;

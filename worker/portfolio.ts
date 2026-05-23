@@ -7,9 +7,15 @@
  *   3. Copy the base scaffold, download assets.
  *   4. Run the Claude Code CLI headless ( /ugc-portfolio-maker ) — auth via a
  *      baked-in subscription credential, NOT ANTHROPIC_API_KEY (no token cost).
+ *      stdout/stderr are STREAMED line-by-line into PortfolioJobLog so the
+ *      creator + admin UIs can show the build live.
  *   5. `npm install && npm run build` → static dist/.
  *   6. Deploy to Vercel as the portfolio's own project, alias the subdomain.
  *   7. Portfolio → LIVE_TRIAL (+ 3-day trial window).
+ *
+ * Every failure path captures a structured `GenerationError` with a phase
+ * tag and a context payload (exit code, tails, workdir snapshot) so the
+ * admin Portfolio Detail view can show the user "why" without re-running.
  *
  * Also runs the hourly lifecycle cron: take down expired trials, hard-delete
  * purged portfolios, send 24h reminders.
@@ -27,7 +33,8 @@
  *  - PORTFOLIO_API_FALLBACK=1            (optional — allow ANTHROPIC_API_KEY)
  */
 import "dotenv/config";
-import { execSync, spawnSync } from "child_process";
+import { createHash } from "crypto";
+import { execSync, spawn } from "child_process";
 import {
   existsSync,
   mkdirSync,
@@ -38,7 +45,7 @@ import {
   readFileSync,
   statSync,
 } from "fs";
-import { homedir, tmpdir } from "os";
+import { tmpdir } from "os";
 import path from "path";
 import { Worker, Job } from "bullmq";
 import cron from "node-cron";
@@ -82,6 +89,15 @@ import {
 import { createMagicLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
 import { deleteStorageObject } from "@/lib/storage";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { createJobLogger, type JobLogger } from "@/lib/portfolio/job-log";
+import {
+  GenerationError,
+  type GenerationErrorContext,
+  type GenerationErrorPhase,
+  isGenerationError,
+  snapshotWorkdir,
+  tail,
+} from "@/lib/portfolio/generation-error";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -193,9 +209,6 @@ ensureCli("claude", "@anthropic-ai/claude-code");
 ensureCli("vercel", "vercel");
 checkClaudeAuth();
 
-// ─── Redis connection ────────────────────────────────────────────────────────
-
-
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /**
@@ -277,35 +290,279 @@ async function downloadTo(
   }
 }
 
-/** Run a shell command in a directory with a timeout. Throws on failure. */
-function runIn(
+/**
+ * Run a shell command in a directory with a timeout, streaming stdout/stderr
+ * into the job logger. Throws `GenerationError(BUILD, ...)` on a non-zero
+ * exit, carrying the redacted output tail in context.
+ *
+ * Replaces the old spawnSync-based runIn: that version's output was only
+ * available after the process finished, and the tail was truncated to 2 KB.
+ */
+async function runInStream(
   command: string,
   args: string[],
   cwd: string,
   timeoutMs: number,
-): string {
-  const result = spawnSync(command, args, {
-    cwd,
-    timeout: timeoutMs,
-    encoding: "utf8",
-    env: { ...process.env },
-    maxBuffer: 32 * 1024 * 1024,
+  logger: JobLogger,
+  phase: GenerationErrorPhase,
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const startedAt = Date.now();
+    let stdoutBuf = "";
+    let stderrBuf = "";
+    const child = spawn(command, args, {
+      cwd,
+      env: { ...process.env },
+    });
+
+    const lineBuffers: Record<"stdout" | "stderr", string> = {
+      stdout: "",
+      stderr: "",
+    };
+    const onChunk = (
+      stream: "stdout" | "stderr",
+      chunk: Buffer,
+    ): void => {
+      const text = chunk.toString("utf8");
+      if (stream === "stdout") stdoutBuf += text;
+      else stderrBuf += text;
+      // Cap retained tail at 64 KB per stream — sufficient for diagnostics
+      // and bounded vs. a chatty build.
+      if (stdoutBuf.length > 64 * 1024) {
+        stdoutBuf = stdoutBuf.slice(-64 * 1024);
+      }
+      if (stderrBuf.length > 64 * 1024) {
+        stderrBuf = stderrBuf.slice(-64 * 1024);
+      }
+      lineBuffers[stream] += text;
+      let nl: number;
+      while ((nl = lineBuffers[stream].indexOf("\n")) !== -1) {
+        const line = lineBuffers[stream].slice(0, nl);
+        lineBuffers[stream] = lineBuffers[stream].slice(nl + 1);
+        const redacted = redactSecrets(line);
+        if (stream === "stdout") logger.stdout(redacted);
+        else logger.stderr(redacted);
+      }
+    };
+    child.stdout.on("data", (c: Buffer) => onChunk("stdout", c));
+    child.stderr.on("data", (c: Buffer) => onChunk("stderr", c));
+
+    let timedOut = false;
+    const killTimer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+
+    child.on("error", (err) => {
+      clearTimeout(killTimer);
+      reject(
+        new GenerationError(phase, `${command} failed to spawn: ${err.message}`, {
+          stdoutTail: tail(redactSecrets(stdoutBuf)),
+          stderrTail: tail(redactSecrets(stderrBuf)),
+          durationMs: Date.now() - startedAt,
+        }),
+      );
+    });
+
+    child.on("close", (code) => {
+      clearTimeout(killTimer);
+      // Flush any trailing partial line.
+      if (lineBuffers.stdout.trim()) {
+        logger.stdout(redactSecrets(lineBuffers.stdout));
+      }
+      if (lineBuffers.stderr.trim()) {
+        logger.stderr(redactSecrets(lineBuffers.stderr));
+      }
+      const durationMs = Date.now() - startedAt;
+      if (timedOut) {
+        reject(
+          new GenerationError(
+            phase,
+            `${command} timed out after ${timeoutMs}ms`,
+            {
+              exitCode: code,
+              durationMs,
+              stdoutTail: tail(redactSecrets(stdoutBuf)),
+              stderrTail: tail(redactSecrets(stderrBuf)),
+            },
+          ),
+        );
+        return;
+      }
+      if (code !== 0) {
+        reject(
+          new GenerationError(
+            phase,
+            `${command} exited ${code}`,
+            {
+              exitCode: code,
+              durationMs,
+              stdoutTail: tail(redactSecrets(stdoutBuf)),
+              stderrTail: tail(redactSecrets(stderrBuf)),
+            },
+          ),
+        );
+        return;
+      }
+      resolve({ stdout: stdoutBuf, stderr: stderrBuf });
+    });
   });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    // Redact: this message is persisted to the DB + emailed to the admin, and
-    // a hostile generated build script could print env values to stderr.
-    const tail = redactSecrets(
-      result.stderr || result.stdout || "",
-    ).slice(-2000);
-    throw new Error(`${command} exited ${result.status}: ${tail}`);
-  }
-  return result.stdout ?? "";
 }
 
 /** Detect a Claude-CLI rate-limit signal in its output. */
 function isRateLimited(output: string): boolean {
   return /rate.?limit|429|usage limit|too many requests/i.test(output);
+}
+
+/**
+ * Spawn the Claude CLI and stream its output. Mirrors `runInStream` but
+ * with Claude-specific exit handling (rate-limit detection, phase split
+ * between CLI_SPAWN / CLI_TIMEOUT / CLI_NONZERO).
+ */
+async function runClaudeCli(
+  workdir: string,
+  apiFallbackOn: boolean,
+  logger: JobLogger,
+): Promise<{ stdout: string; stderr: string }> {
+  const prompt =
+    "Run /ugc-portfolio-maker against ./brief.json and ./assets, " +
+    "output the finished static site source into ./out";
+  return new Promise((resolve, reject) => {
+    const startedAt = Date.now();
+    let stdoutBuf = "";
+    let stderrBuf = "";
+    let timedOut = false;
+
+    let child;
+    try {
+      child = spawn(
+        "claude",
+        ["-p", prompt, "--permission-mode", "acceptEdits"],
+        {
+          cwd: workdir,
+          env: buildClaudeChildEnv(process.env, apiFallbackOn),
+        },
+      );
+    } catch (err) {
+      reject(
+        new GenerationError(
+          "CLI_SPAWN",
+          `Could not spawn claude CLI: ${(err as Error).message ?? String(err)}`,
+          { durationMs: Date.now() - startedAt },
+        ),
+      );
+      return;
+    }
+
+    const lineBuffers: Record<"stdout" | "stderr", string> = {
+      stdout: "",
+      stderr: "",
+    };
+    const onChunk = (
+      stream: "stdout" | "stderr",
+      chunk: Buffer,
+    ): void => {
+      const text = chunk.toString("utf8");
+      if (stream === "stdout") stdoutBuf += text;
+      else stderrBuf += text;
+      if (stdoutBuf.length > 64 * 1024) {
+        stdoutBuf = stdoutBuf.slice(-64 * 1024);
+      }
+      if (stderrBuf.length > 64 * 1024) {
+        stderrBuf = stderrBuf.slice(-64 * 1024);
+      }
+      lineBuffers[stream] += text;
+      let nl: number;
+      while ((nl = lineBuffers[stream].indexOf("\n")) !== -1) {
+        const line = lineBuffers[stream].slice(0, nl);
+        lineBuffers[stream] = lineBuffers[stream].slice(nl + 1);
+        const redacted = redactSecrets(line);
+        if (stream === "stdout") logger.stdout(redacted);
+        else logger.stderr(redacted);
+      }
+    };
+    child.stdout.on("data", (c: Buffer) => onChunk("stdout", c));
+    child.stderr.on("data", (c: Buffer) => onChunk("stderr", c));
+
+    const killTimer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, CLI_TIMEOUT_MS);
+
+    child.on("error", (err) => {
+      clearTimeout(killTimer);
+      reject(
+        new GenerationError(
+          "CLI_SPAWN",
+          `Could not spawn claude CLI: ${err.message}`,
+          {
+            durationMs: Date.now() - startedAt,
+            stdoutTail: tail(redactSecrets(stdoutBuf)),
+            stderrTail: tail(redactSecrets(stderrBuf)),
+          },
+        ),
+      );
+    });
+
+    child.on("close", (code) => {
+      clearTimeout(killTimer);
+      if (lineBuffers.stdout.trim()) {
+        logger.stdout(redactSecrets(lineBuffers.stdout));
+      }
+      if (lineBuffers.stderr.trim()) {
+        logger.stderr(redactSecrets(lineBuffers.stderr));
+      }
+      const durationMs = Date.now() - startedAt;
+      const combined = `${stdoutBuf}\n${stderrBuf}`;
+      if (timedOut) {
+        reject(
+          new GenerationError(
+            "CLI_TIMEOUT",
+            `Claude CLI timed out after ${CLI_TIMEOUT_MS}ms`,
+            {
+              exitCode: code,
+              durationMs,
+              stdoutTail: tail(redactSecrets(stdoutBuf)),
+              stderrTail: tail(redactSecrets(stderrBuf)),
+            },
+          ),
+        );
+        return;
+      }
+      if (code !== 0) {
+        if (isRateLimited(combined)) {
+          reject(
+            new GenerationError(
+              "CLI_NONZERO",
+              "Claude CLI rate-limited — job will back off and retry",
+              {
+                exitCode: code,
+                durationMs,
+                stdoutTail: tail(redactSecrets(stdoutBuf)),
+                stderrTail: tail(redactSecrets(stderrBuf)),
+                notes: "rate-limit",
+              },
+            ),
+          );
+          return;
+        }
+        reject(
+          new GenerationError(
+            "CLI_NONZERO",
+            `Claude CLI exited ${code}`,
+            {
+              exitCode: code,
+              durationMs,
+              stdoutTail: tail(redactSecrets(stdoutBuf)),
+              stderrTail: tail(redactSecrets(stderrBuf)),
+            },
+          ),
+        );
+        return;
+      }
+      resolve({ stdout: stdoutBuf, stderr: stderrBuf });
+    });
+  });
 }
 
 // ─── Generation pipeline ─────────────────────────────────────────────────────
@@ -318,6 +575,7 @@ interface GenerationOutcome {
 
 async function generatePortfolio(
   data: PortfolioJobData,
+  logger: JobLogger,
 ): Promise<GenerationOutcome> {
   const { portfolioId, jobId } = data;
 
@@ -358,10 +616,15 @@ async function generatePortfolio(
   });
 
   const workdir = path.join(tmpdir(), `portfolio-${portfolioId}-${Date.now()}`);
+  let briefHash = "";
   try {
+    logger.phase("preparing workdir");
     // 3. Copy scaffold + write brief + assets.
     if (!existsSync(SCAFFOLD_DIR)) {
-      throw new Error(`Base scaffold not found at ${SCAFFOLD_DIR}`);
+      throw new GenerationError(
+        "BRIEF_BUILD",
+        `Base scaffold not found at ${SCAFFOLD_DIR}`,
+      );
     }
     mkdirSync(workdir, { recursive: true });
     cpSync(SCAFFOLD_DIR, workdir, {
@@ -369,7 +632,9 @@ async function generatePortfolio(
       filter: (src) =>
         !src.includes("node_modules") && !src.includes(`${path.sep}dist`),
     });
+    logger.info(`workdir ready at ${workdir}`);
 
+    logger.phase("resolving admin brand library");
     const adminBrandIds = (
       portfolio.formData as { brands?: { brandId?: string }[] } | null
     )?.brands
@@ -385,12 +650,30 @@ async function generatePortfolio(
         })
       : [];
 
-    const brief = await buildBrief({
-      portfolio,
-      assets: portfolio.assets,
-      adminBrands,
-      feedback: jobRow.feedback,
-    });
+    logger.phase("writing brief + signing assets");
+    let brief;
+    try {
+      brief = await buildBrief({
+        portfolio,
+        assets: portfolio.assets,
+        adminBrands,
+        feedback: jobRow.feedback,
+      });
+    } catch (e) {
+      // S3 presign failure is the typical culprit here ("Resolved credential
+      // object is not valid" when AWS_* are missing).
+      throw new GenerationError(
+        "ASSET_SIGNING",
+        `Failed to sign assets: ${(e as Error).message ?? String(e)}`,
+        { notes: "buildBrief threw" },
+      );
+    }
+
+    briefHash = createHash("sha256")
+      .update(JSON.stringify(brief))
+      .digest("hex")
+      .slice(0, 16);
+    logger.info(`brief hash: ${briefHash}`);
 
     const assetsDir = path.join(workdir, "assets");
     mkdirSync(assetsDir, { recursive: true });
@@ -400,9 +683,11 @@ async function generatePortfolio(
           a.signedUrl,
           path.join(assetsDir, path.basename(a.localFile)),
           assetsDir,
-        ).catch((e) =>
-          console.warn(`[portfolio-worker] asset ${a.id} skipped:`, e),
-        ),
+        ).catch((e) => {
+          // Per-asset failures don't fail the whole job — the original code
+          // intentionally tolerates this. Log so admins can see which one.
+          logger.warn(`asset ${a.id} skipped: ${(e as Error).message ?? String(e)}`);
+        }),
       ),
     );
     // Write a sanitized brief for the skill: assets are already downloaded to
@@ -418,6 +703,7 @@ async function generatePortfolio(
       path.join(workdir, "brief.json"),
       JSON.stringify(sanitizedBrief, null, 2),
     );
+    logger.info(`brief.json written (${brief.assets.length} assets)`);
 
     // 4. Run the Claude Code CLI headless against the skill.
     // The metered ANTHROPIC_API_KEY fallback is gated on either the admin
@@ -426,9 +712,9 @@ async function generatePortfolio(
     const apiFallbackOn =
       settings?.apiFallbackEnabled === true ||
       process.env.PORTFOLIO_API_FALLBACK === "1";
-    const prompt =
-      "Run /ugc-portfolio-maker against ./brief.json and ./assets, " +
-      "output the finished static site source into ./out";
+    logger.phase(
+      `spawning claude CLI (apiFallback=${apiFallbackOn ? "on" : "off"})`,
+    );
     // Force subscription auth by DELETING `ANTHROPIC_API_KEY` from the child
     // env when fallback is off, and strip an empty/whitespace inherited
     // value so it can't shadow `CLAUDE_CODE_OAUTH_TOKEN`. See
@@ -436,56 +722,96 @@ async function generatePortfolio(
     // `"Resolved credential object is not valid"` error when AWS_* env vars
     // are unset — that is unrelated to Claude auth and is caught earlier by
     // the S3 client in lib/storage.ts.)
-    const cli = spawnSync(
-      "claude",
-      ["-p", prompt, "--permission-mode", "acceptEdits"],
-      {
-        cwd: workdir,
-        timeout: CLI_TIMEOUT_MS,
-        encoding: "utf8",
-        env: buildClaudeChildEnv(process.env, apiFallbackOn),
-        maxBuffer: 32 * 1024 * 1024,
-      },
-    );
-    const cliOutput = `${cli.stdout ?? ""}\n${cli.stderr ?? ""}`;
-    if (cli.error || cli.status !== 0) {
-      if (isRateLimited(cliOutput)) {
-        throw new Error("Claude CLI rate-limited — job will back off and retry");
+    try {
+      await runClaudeCli(workdir, apiFallbackOn, logger);
+    } catch (e) {
+      // Re-throw with workdir snapshot context for OUT_MISSING-style debugging.
+      if (isGenerationError(e)) {
+        const snap = snapshotWorkdir(workdir, (p) =>
+          readdirSync(p, { withFileTypes: true })
+            .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+        );
+        throw new GenerationError(e.phase, e.message, {
+          ...e.context,
+          workdirEntries: snap.entries,
+          workdirChecks: snap.checks,
+          briefHash,
+        });
       }
-      // Redact: the CLI output can echo env values that this message is later
-      // persisted to (portfolio.generationError) and emailed to the admin.
-      throw new Error(
-        `Claude CLI failed (${cli.status}): ${redactSecrets(cliOutput).slice(-2000)}`,
-      );
+      throw e;
     }
+    logger.phase("claude CLI exited cleanly — checking ./out");
 
     // 5. Build the generated site.
     const siteDir = path.join(workdir, "out");
     if (!existsSync(siteDir)) {
-      throw new Error("Skill did not produce an ./out directory");
+      const snap = snapshotWorkdir(workdir, (p) =>
+        readdirSync(p, { withFileTypes: true })
+          .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+      );
+      throw new GenerationError(
+        "OUT_MISSING",
+        "Skill did not produce an ./out directory",
+        {
+          workdirEntries: snap.entries,
+          workdirChecks: snap.checks,
+          briefHash,
+          notes:
+            "The skill ran but did not create ./out — check workdirChecks for an alternate output dir.",
+        },
+      );
     }
+    logger.info("./out directory present");
+
     // `--ignore-scripts`: the generated `out/package.json` is LLM-authored
     // from untrusted public input — never let dependency install hooks
     // (preinstall/postinstall) run with the worker's production secrets.
-    runIn(
+    logger.phase("npm install (generated site)");
+    await runInStream(
       "npm",
       ["install", "--no-audit", "--no-fund", "--ignore-scripts"],
       siteDir,
       BUILD_TIMEOUT_MS,
+      logger,
+      "BUILD",
     );
-    runIn("npm", ["run", "build"], siteDir, BUILD_TIMEOUT_MS);
+
+    logger.phase("npm run build (generated site)");
+    await runInStream("npm", ["run", "build"], siteDir, BUILD_TIMEOUT_MS, logger, "BUILD");
 
     const distDir = path.join(siteDir, "dist");
     if (!existsSync(distDir) || !statSync(distDir).isDirectory()) {
-      throw new Error("Generated site build produced no dist/ output");
+      const snap = snapshotWorkdir(siteDir, (p) =>
+        readdirSync(p, { withFileTypes: true })
+          .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+      );
+      throw new GenerationError(
+        "BUILD",
+        "Generated site build produced no dist/ output",
+        {
+          workdirEntries: snap.entries,
+          workdirChecks: snap.checks,
+          briefHash,
+        },
+      );
     }
     const files = collectStaticFiles(distDir);
-    if (files.length === 0) throw new Error("dist/ is empty");
+    if (files.length === 0) {
+      throw new GenerationError("BUILD", "dist/ is empty", { briefHash });
+    }
+    logger.info(`dist/ contains ${files.length} files`);
 
     // 6. Deploy to Vercel — reuse the project on regenerations.
+    logger.phase("deploying to Vercel");
     let vercelProjectId = portfolio.vercelProjectId;
     if (!vercelProjectId) {
-      const project = await createPortfolioProject(portfolio.slug);
+      const project = await createPortfolioProject(portfolio.slug).catch((e) => {
+        throw new GenerationError(
+          "DEPLOY",
+          `createPortfolioProject failed: ${(e as Error).message ?? String(e)}`,
+          { briefHash },
+        );
+      });
       vercelProjectId = project.id;
       // Persist the project id immediately. If a later step (deploy / domain)
       // fails and the job retries, the retry must REUSE this project instead
@@ -498,6 +824,12 @@ async function generatePortfolio(
     const deployment = await deployStaticSite({
       projectName: `pf-${portfolio.slug}`,
       files,
+    }).catch((e) => {
+      throw new GenerationError(
+        "DEPLOY",
+        `deployStaticSite failed: ${(e as Error).message ?? String(e)}`,
+        { briefHash },
+      );
     });
     const subdomain = subdomainFor(portfolio.slug);
     try {
@@ -509,13 +841,16 @@ async function generatePortfolio(
       const msg = e instanceof Error ? e.message : String(e);
       const alreadyAttached = /409|already|exists|in use/i.test(msg);
       if (!alreadyAttached) {
-        console.warn("[portfolio-worker] addProjectDomain failed:", msg);
-        throw new Error(`Could not attach subdomain ${subdomain}: ${msg}`);
+        logger.warn(`addProjectDomain failed: ${msg}`);
+        throw new GenerationError(
+          "DEPLOY",
+          `Could not attach subdomain ${subdomain}: ${msg}`,
+          { briefHash },
+        );
       }
-      console.log(
-        `[portfolio-worker] subdomain ${subdomain} already attached — ok`,
-      );
+      logger.info(`subdomain ${subdomain} already attached — ok`);
     }
+    logger.phase("deploy complete");
 
     return {
       vercelProjectId,
@@ -541,8 +876,11 @@ const portfolioWorker = new Worker<PortfolioJobData>(
     const { portfolioId, jobId } = job.data;
     console.log(`[portfolio-worker] generating ${portfolioId} (job ${jobId})`);
 
+    const logger = createJobLogger(jobId);
+    logger.phase(`job ${jobId} started for portfolio ${portfolioId}`);
+
     try {
-      const outcome = await generatePortfolio(job.data);
+      const outcome = await generatePortfolio(job.data, logger);
 
       await prisma.portfolio.update({
         where: { id: portfolioId },
@@ -561,6 +899,7 @@ const portfolioWorker = new Worker<PortfolioJobData>(
           durationMs: Date.now() - startedAt,
         },
       });
+      logger.phase(`job ${jobId} succeeded`);
 
       // Notify the creator (best-effort).
       const portfolio = await prisma.portfolio.findUnique({
@@ -585,8 +924,19 @@ const portfolioWorker = new Worker<PortfolioJobData>(
       }
       console.log(`[portfolio-worker] ${portfolioId} live ✓`);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[portfolio-worker] ${portfolioId} failed:`, message);
+      const phase: GenerationErrorPhase = isGenerationError(err)
+        ? err.phase
+        : "UNKNOWN";
+      const context: GenerationErrorContext = isGenerationError(err)
+        ? err.context
+        : {};
+      const message =
+        err instanceof Error ? err.message : String(err);
+      console.error(
+        `[portfolio-worker] ${portfolioId} failed (${phase}):`,
+        message,
+      );
+      logger.error(`job ${jobId} failed (${phase}): ${message}`);
 
       await prisma.portfolioJob
         .update({
@@ -595,6 +945,12 @@ const portfolioWorker = new Worker<PortfolioJobData>(
             status: "FAILED",
             finishedAt: new Date(),
             errorMessage: message.slice(0, 4000),
+            errorPhase: phase,
+            errorContext: {
+              ...context,
+              // Always include the duration so the UI can show total wall time.
+              durationMs: context.durationMs ?? Date.now() - startedAt,
+            },
             durationMs: Date.now() - startedAt,
           },
         })
@@ -634,11 +990,14 @@ const portfolioWorker = new Worker<PortfolioJobData>(
           await sendAdminFailureAlert({
             portfolioId,
             slug: portfolio.slug,
-            error: message,
+            error: `[${phase}] ${message}`,
           });
         }
       }
       throw err; // let BullMQ handle retry/backoff
+    } finally {
+      // Always flush + close the logger so the last batch lands.
+      await logger.close();
     }
   },
   {
