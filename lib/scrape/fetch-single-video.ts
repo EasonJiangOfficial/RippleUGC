@@ -1,15 +1,20 @@
 /**
  * Single-video metadata fetch.
  *
- * Given a pasted TikTok / Instagram post URL, parse the platform + video id,
- * then fetch lightweight metadata (caption, thumbnail, counts) via:
- *   1. Platform oEmbed (free, no key, fast — but limited metadata)
- *   2. yt-dlp fallback (rich metadata: view/like/comment counts, postedAt)
+ * Given a pasted TikTok / Instagram / YouTube post URL, parse the platform +
+ * video id, then fetch lightweight metadata (caption, thumbnail, counts):
+ *
+ *   - **Instagram**: RapidAPI (same provider as the v2 trend-ingest) FIRST,
+ *     then oEmbed → yt-dlp fallback. IG's oEmbed is auth-gated and yt-dlp is
+ *     fragile against Meta's bot detection, so RapidAPI is the reliable path.
+ *   - **TikTok / YouTube**: oEmbed FIRST (fast caption + thumbnail), then
+ *     yt-dlp for the full picture (counts + postedAt).
  *
  * Used by the example-video worker — NOT a full-profile scrape. Runs on the
  * Railway worker to avoid Vercel IP blocks.
  */
 import { execFile } from "child_process";
+import { fetchInstagramPostViaRapidApi } from "./instagram-inspiration";
 
 export type VideoPlatform = "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
 
@@ -249,8 +254,13 @@ function fetchViaYtDlp(normalizedUrl: string): Promise<YtDlpResult> {
 // ─── Public API ─────────────────────────────────────────────────────────────
 
 /**
- * Fetch metadata for a single video URL. Tries oEmbed first for a fast
- * caption + thumbnail, then yt-dlp for the full picture (counts, postedAt).
+ * Fetch metadata for a single video URL.
+ *
+ * - **Instagram**: tries the RapidAPI provider first (the same one the v2
+ *   trend-ingest pipeline uses). If `RAPIDAPI_KEY` is missing or the call
+ *   returns nothing usable, falls back to oEmbed → yt-dlp.
+ * - **TikTok / YouTube**: oEmbed for fast caption + thumbnail, plus yt-dlp
+ *   for counts / postedAt. Unchanged from the previous behavior.
  *
  * Throws when the URL is unparseable or all fetch strategies fail — the
  * caller (worker) records the error on the row's `fetchError`.
@@ -260,9 +270,17 @@ export async function fetchSingleVideo(
 ): Promise<SingleVideoMetadata> {
   const parsed = parseVideoUrl(rawUrl);
   if (!parsed) {
-    throw new Error("Unrecognized video URL — paste a TikTok or Instagram link");
+    throw new Error(
+      "Unrecognized video URL — paste a TikTok, Instagram, or YouTube link",
+    );
   }
 
+  // ── Instagram: RapidAPI first, oEmbed/yt-dlp as fallback ──
+  if (parsed.platform === "INSTAGRAM") {
+    return fetchInstagramSingleVideo(parsed);
+  }
+
+  // ── TikTok / YouTube: existing oEmbed + yt-dlp path ──
   const oembed = await fetchViaOEmbed(parsed);
 
   let ytdlp: YtDlpResult | null = null;
@@ -282,6 +300,99 @@ export async function fetchSingleVideo(
 
   return {
     platform: parsed.platform,
+    platformVideoId:
+      ytdlp?.platformVideoId ?? parsed.platformVideoId ?? null,
+    caption: ytdlp?.caption ?? oembed?.caption ?? null,
+    thumbnailUrl: ytdlp?.thumbnailUrl ?? oembed?.thumbnailUrl ?? null,
+    viewCount: ytdlp?.viewCount ?? 0,
+    likeCount: ytdlp?.likeCount ?? 0,
+    commentCount: ytdlp?.commentCount ?? 0,
+    postedAt: ytdlp?.postedAt ?? null,
+  };
+}
+
+/**
+ * Instagram-specific fetch chain.
+ *
+ *   1. RapidAPI single-post endpoint (preferred — reliable, same provider
+ *      the trend-ingest pipeline already uses).
+ *   2. oEmbed (skipped internally — IG oEmbed is auth-gated — but kept for
+ *      consistency with the helper signature).
+ *   3. yt-dlp as last resort (fragile against Meta's bot detection but worth
+ *      a shot when RapidAPI is unavailable or returns nothing).
+ *
+ * Phase logs include "instagram via rapidapi" / "instagram via yt-dlp" so
+ * admin can see which path succeeded or failed from the row's fetchError.
+ */
+async function fetchInstagramSingleVideo(
+  parsed: ParsedVideoUrl,
+): Promise<SingleVideoMetadata> {
+  const hasKey = Boolean(process.env.RAPIDAPI_KEY);
+  if (hasKey) {
+    console.log(
+      `[fetch-single-video] instagram via rapidapi: ${parsed.normalizedUrl}`,
+    );
+    try {
+      const rapid = await fetchInstagramPostViaRapidApi(parsed.normalizedUrl);
+      if (rapid) {
+        console.log(
+          `[fetch-single-video] instagram via rapidapi: OK (${parsed.normalizedUrl})`,
+        );
+        return {
+          platform: "INSTAGRAM",
+          platformVideoId: rapid.platformVideoId ?? parsed.platformVideoId ?? null,
+          caption: rapid.caption,
+          thumbnailUrl: rapid.thumbnailUrl,
+          viewCount: rapid.viewCount,
+          likeCount: rapid.likeCount,
+          commentCount: rapid.commentCount,
+          postedAt: rapid.postedAt,
+        };
+      }
+      console.warn(
+        `[fetch-single-video] instagram via rapidapi: empty result — falling back to oembed/yt-dlp`,
+      );
+    } catch (err) {
+      // fetchInstagramPostViaRapidApi already swallows axios errors and returns
+      // null; this catches any unexpected throw.
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[fetch-single-video] instagram via rapidapi: unexpected error (${msg}) — falling back`,
+      );
+    }
+  } else {
+    console.warn(
+      `[fetch-single-video] instagram: RAPIDAPI_KEY not configured — using oembed/yt-dlp fallback`,
+    );
+  }
+
+  // Fallback path — same chain TikTok/YouTube use.
+  const oembed = await fetchViaOEmbed(parsed);
+  let ytdlp: YtDlpResult | null = null;
+  let ytdlpError: string | null = null;
+  try {
+    console.log(
+      `[fetch-single-video] instagram via yt-dlp: ${parsed.normalizedUrl}`,
+    );
+    ytdlp = await fetchViaYtDlp(parsed.normalizedUrl);
+  } catch (err) {
+    ytdlpError = err instanceof Error ? err.message : String(err);
+    console.warn(
+      `[fetch-single-video] instagram via yt-dlp failed: ${ytdlpError}`,
+    );
+  }
+
+  if (!ytdlp && !oembed) {
+    const reason = hasKey
+      ? "rapidapi returned no data and yt-dlp/oembed failed"
+      : "no RAPIDAPI_KEY configured and yt-dlp/oembed failed";
+    throw new Error(
+      `Could not fetch Instagram video metadata (${reason}${ytdlpError ? `: ${ytdlpError}` : ""})`,
+    );
+  }
+
+  return {
+    platform: "INSTAGRAM",
     platformVideoId:
       ytdlp?.platformVideoId ?? parsed.platformVideoId ?? null,
     caption: ytdlp?.caption ?? oembed?.caption ?? null,

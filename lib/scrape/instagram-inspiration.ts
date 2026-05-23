@@ -441,6 +441,200 @@ export async function scrapeInstagramViaRapidApi(
   return videos;
 }
 
+/** Result shape for a single Instagram post fetched via RapidAPI. */
+export interface RapidApiSinglePostResult {
+  platformVideoId: string | null;
+  caption: string | null;
+  thumbnailUrl: string | null;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: Date | null;
+}
+
+/**
+ * Derive the RapidAPI `type` param from a pasted IG URL.
+ *
+ *   - `/reel/...` or `/reels/...`     → "reel"
+ *   - `/p/...` (regular feed post)    → "post"
+ *   - `/tv/...` (IGTV — long video)   → "post" (treated as a post by IG today)
+ *
+ * Falls back to "reel" when the URL doesn't match — that's the more
+ * permissive option and matches the example-video paths we care about most.
+ */
+function inferInstagramMediaType(input: string): "reel" | "post" {
+  // Bare shortcode (no slash) — caller can't disambiguate; default to reel.
+  if (!input.includes("/")) return "reel";
+  if (/\/reels?\//i.test(input)) return "reel";
+  if (/\/(p|tv)\//i.test(input)) return "post";
+  return "reel";
+}
+
+/**
+ * Fetch a single Instagram post / reel by URL or shortcode via the same
+ * RapidAPI provider (instagram-scraper-stable-api) the trend-ingest pipeline
+ * uses for user-posts. The `get_media_data.php` endpoint accepts either a
+ * full IG post URL or the shortcode and returns IG's GraphQL media node.
+ *
+ * The `type` query param is derived from the URL path (`/reel/` vs `/p/` /
+ * `/tv/`) so regular IG feed posts aren't queried as reels.
+ *
+ * Returns `null` when:
+ *   - `RAPIDAPI_KEY` is not configured (caller should fall back)
+ *   - The API returns an error payload, empty body, or a non-2xx status
+ *
+ * Throws only for unexpected runtime errors (network exception with no
+ * response). All "soft" failures resolve to `null` so the caller can run
+ * the oEmbed / yt-dlp fallback chain without an extra try/catch.
+ */
+export async function fetchInstagramPostViaRapidApi(
+  postUrlOrShortcode: string,
+): Promise<RapidApiSinglePostResult | null> {
+  const rapidApiKey = process.env.RAPIDAPI_KEY;
+  if (!rapidApiKey) return null;
+
+  const mediaType = inferInstagramMediaType(postUrlOrShortcode);
+  console.log(
+    `[IG Single] Fetching ${mediaType} via RapidAPI (stable-api): ${postUrlOrShortcode}`,
+  );
+
+  let res;
+  try {
+    res = await axios.get(
+      "https://instagram-scraper-stable-api.p.rapidapi.com/get_media_data.php",
+      {
+        params: {
+          reel_post_code_or_url: postUrlOrShortcode,
+          type: mediaType,
+        },
+        headers: {
+          "X-RapidAPI-Key": rapidApiKey,
+          "X-RapidAPI-Host": "instagram-scraper-stable-api.p.rapidapi.com",
+        },
+        timeout: 30_000,
+        ...getProxyConfig(),
+      },
+    );
+  } catch (err) {
+    const axErr = isAxiosError(err) ? err : null;
+    const status = axErr?.response?.status;
+    const message =
+      axErr?.response?.data?.message ??
+      (err instanceof Error ? err.message : String(err));
+    console.warn(
+      `[IG Single] RapidAPI request failed (status=${status ?? "n/a"}): ${message}`,
+    );
+    return null;
+  }
+
+  const data: Record<string, unknown> = res.data ?? {};
+  // The endpoint sometimes wraps the media in `data` / `items[0]`.
+  const media: Record<string, unknown> = (
+    (data.data as Record<string, unknown> | undefined) ??
+    (Array.isArray(data.items) ? (data.items[0] as Record<string, unknown>) : undefined) ??
+    data
+  ) as Record<string, unknown>;
+
+  if (!media || typeof media !== "object") {
+    console.warn(`[IG Single] RapidAPI returned empty body for ${postUrlOrShortcode}`);
+    return null;
+  }
+
+  // Surface API-level errors (rate limit, "media not found", etc.) as null.
+  if (typeof media.error === "string" || typeof media.message === "string") {
+    const apiErr = (media.error as string) ?? (media.message as string);
+    console.warn(`[IG Single] RapidAPI returned error payload: ${apiErr}`);
+    return null;
+  }
+
+  const platformVideoId =
+    typeof media.pk === "string" || typeof media.pk === "number"
+      ? String(media.pk)
+      : typeof media.id === "string" || typeof media.id === "number"
+        ? String(media.id)
+        : typeof media.shortcode === "string"
+          ? media.shortcode
+          : null;
+
+  const captionEdges = (media.edge_media_to_caption as Record<string, unknown> | undefined)
+    ?.edges as Array<Record<string, unknown>> | undefined;
+  const captionNode = captionEdges?.[0]?.node as Record<string, unknown> | undefined;
+  const caption =
+    (typeof (media.caption as Record<string, unknown> | undefined)?.text === "string"
+      ? ((media.caption as Record<string, unknown>).text as string)
+      : null) ??
+    (typeof media.caption === "string" ? media.caption : null) ??
+    (typeof captionNode?.text === "string" ? (captionNode.text as string) : null);
+
+  const imageCandidates = (media.image_versions2 as Record<string, unknown> | undefined)
+    ?.candidates as Array<Record<string, unknown>> | undefined;
+  const thumbnailUrl =
+    (typeof media.display_url === "string" ? media.display_url : null) ??
+    (typeof media.thumbnail_url === "string" ? media.thumbnail_url : null) ??
+    (typeof imageCandidates?.[0]?.url === "string" ? (imageCandidates[0].url as string) : null) ??
+    (typeof media.thumbnail === "string" ? media.thumbnail : null);
+
+  // Normalize counts up-front: any non-finite value (NaN, "N/A", undefined)
+  // collapses to 0 so the "no usable fields" check below works correctly.
+  const toCount = (v: unknown): number => {
+    const n = Number(v ?? 0);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const viewCount = toCount(
+    media.video_play_count ?? media.play_count ?? media.view_count,
+  );
+  const likeCount = toCount(
+    (media.edge_media_preview_like as Record<string, unknown> | undefined)?.count ??
+      (media.edge_liked_by as Record<string, unknown> | undefined)?.count ??
+      media.like_count,
+  );
+  const commentCount = toCount(
+    (media.edge_media_preview_comment as Record<string, unknown> | undefined)?.count ??
+      (media.edge_media_to_comment as Record<string, unknown> | undefined)?.count ??
+      media.comment_count,
+  );
+
+  // Timestamp handling — IG typically returns seconds-since-epoch (10 digits
+  // for current dates), but some endpoints occasionally return milliseconds
+  // (13 digits). Guard against NaN/Infinity and pick the right scale.
+  const rawTakenAt = Number(media.taken_at_timestamp ?? media.taken_at ?? 0);
+  let postedAt: Date | null = null;
+  if (Number.isFinite(rawTakenAt) && rawTakenAt > 0) {
+    // > 10^12 means it's already in milliseconds; otherwise multiply by 1000.
+    const ms = rawTakenAt > 1e12 ? rawTakenAt : rawTakenAt * 1000;
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) {
+      postedAt = d;
+    }
+  }
+
+  // If we got literally nothing usable, treat as failure so caller can fall back.
+  if (
+    !platformVideoId &&
+    !caption &&
+    !thumbnailUrl &&
+    viewCount === 0 &&
+    likeCount === 0 &&
+    commentCount === 0 &&
+    !postedAt
+  ) {
+    console.warn(
+      `[IG Single] RapidAPI payload had no usable fields for ${postUrlOrShortcode}`,
+    );
+    return null;
+  }
+
+  return {
+    platformVideoId,
+    caption: caption ?? null,
+    thumbnailUrl: thumbnailUrl ?? null,
+    viewCount,
+    likeCount,
+    commentCount,
+    postedAt,
+  };
+}
+
 /**
  * Scrape Instagram videos using Apify's Instagram Scraper actor.
  * Most reliable method — Apify handles proxy rotation and anti-bot internally.
