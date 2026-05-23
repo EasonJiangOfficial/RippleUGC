@@ -385,6 +385,25 @@ export function extractTikTokId(url: string): string | null {
   }
 }
 
+// ─── Safe anchor href ───────────────────────────────────────────────────────
+
+/**
+ * Return the URL if and only if it's a parseable http(s) URL — otherwise
+ * null. Used by the viewer to gate anchor `href`s. Without this guard a
+ * poisoned snapshot could ship `javascript:alert(1)` to an <a href> tag
+ * and execute on click (codex-review-pass-2).
+ */
+export function safeExternalHref(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    if (u.protocol === "http:" || u.protocol === "https:") return url;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 // ─── Display helpers ────────────────────────────────────────────────────────
 
 /** Friendly truncation for card titles in the cell and grid. */

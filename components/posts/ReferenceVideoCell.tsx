@@ -234,10 +234,20 @@ export function ReferenceVideoCell({ post, onChange }: ReferenceVideoCellProps) 
         role="button"
         tabIndex={0}
         onClick={(e) => {
+          // Don't fire when the click bubbles up from the inner × button —
+          // that button has its own click handler and should not also
+          // trigger viewer-open (codex-review-pass-2).
+          if (e.target !== e.currentTarget) return;
           e.stopPropagation();
           if (!snapshotMissing) setViewerOpen(true);
         }}
         onKeyDown={(e) => {
+          // Same guard: keyboard activation on the inner × bubbles to
+          // this span's onKeyDown. Without `target !== currentTarget`
+          // pressing Enter on the × would also open the viewer instead
+          // of (or in addition to) firing the X's own click handler
+          // (codex-review-pass-2).
+          if (e.target !== e.currentTarget) return;
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             e.stopPropagation();

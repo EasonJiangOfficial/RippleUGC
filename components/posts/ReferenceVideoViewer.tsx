@@ -34,6 +34,7 @@ import { useToast } from "@/lib/toast-context";
 import { ExternalLink, FileText, Trash2 } from "lucide-react";
 import {
   deriveEmbed,
+  safeExternalHref,
   type EmbedKind,
   type ReferenceVideoSnapshot,
   type ReferenceVideoType,
@@ -175,17 +176,23 @@ export function ReferenceVideoViewer({
           </div>
           <div className="flex items-center gap-2 text-xs text-themed-dim">
             <span className="uppercase tracking-wider">{snapshot.platform ?? "—"}</span>
-            {snapshot.videoUrl && (
-              <a
-                href={snapshot.videoUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 underline"
-              >
-                {viewOnLabel(snapshot.platform)}
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            )}
+            {/* Anchors only render for parseable http(s) URLs. A poisoned
+             *  snapshot containing `javascript:alert(1)` would otherwise
+             *  execute on click (codex-review-pass-2). */}
+            {(() => {
+              const href = safeExternalHref(snapshot.videoUrl);
+              return href ? (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 underline"
+                >
+                  {viewOnLabel(snapshot.platform)}
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              ) : null;
+            })()}
           </div>
         </div>
 
@@ -343,17 +350,22 @@ function EmbedFrame({
       ) : (
         <div className="text-themed-dim text-xs">No preview available</div>
       )}
-      {snapshot.videoUrl && (
-        <a
-          href={snapshot.videoUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="absolute bottom-3 right-3 px-3 py-1.5 rounded-lg bg-white/90 text-black text-xs font-medium inline-flex items-center gap-1.5"
-        >
-          {viewOnLabel(snapshot.platform)}
-          <ExternalLink className="w-3 h-3" />
-        </a>
-      )}
+      {(() => {
+        // Same gate as the title-row link — render anchor only for
+        // parseable http(s) URLs (codex-review-pass-2).
+        const href = safeExternalHref(snapshot.videoUrl);
+        return href ? (
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="absolute bottom-3 right-3 px-3 py-1.5 rounded-lg bg-white/90 text-black text-xs font-medium inline-flex items-center gap-1.5"
+          >
+            {viewOnLabel(snapshot.platform)}
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        ) : null;
+      })()}
     </div>
   );
 }
