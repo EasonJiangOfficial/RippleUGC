@@ -24,7 +24,7 @@ import {
   ListVideo,
   CalendarDays,
 } from "lucide-react";
-import { PostPlanner } from "@/components/posts/PostPlanner";
+import { PostPlannerTable } from "@/components/posts/PostPlannerTable";
 import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { BatchDriveModal } from "@/components/posts/BatchDriveModal";
 import { PerformanceGraph } from "@/components/posts/PerformanceGraph";
@@ -190,7 +190,6 @@ export default function CreatePostPage() {
   const [slideoutPostId, setSlideoutPostId] = useState<string | undefined>();
   const [slideoutSlotIndex, setSlideoutSlotIndex] = useState<number>(0);
   const [plannerKey, setPlannerKey] = useState(0);
-  const [draftScanKey, setDraftScanKey] = useState(0);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
 
   // Listen for planner refresh events (e.g., post status changed in slideout)
@@ -611,12 +610,11 @@ export default function CreatePostPage() {
       {/* ─── Performance Graph ─────────────────────────────────────────── */}
       <PerformanceGraph />
 
-      {/* ─── Post Planner (Notion-like blocks) ──────────────────────────── */}
+      {/* ─── Post Planner (Notion-style database table) ─────────────────── */}
       <div data-tutorial="post-planner">
-        <PostPlanner
+        <PostPlannerTable
           refreshKey={plannerKey}
-          draftScanKey={draftScanKey}
-          onBlockClick={(campaignId, date, postId, slotIndex) => {
+          onRowClick={(campaignId, date, postId, slotIndex) => {
             setSlideoutCampaignId(campaignId);
             setSlideoutDate(date);
             setSlideoutPostId(postId);
@@ -636,7 +634,10 @@ export default function CreatePostPage() {
             open={slideoutOpen}
             onClose={() => {
               setSlideoutOpen(false);
-              setDraftScanKey((k) => k + 1);
+              // Bump plannerKey so the table refetches in case a post was
+              // edited but the user dismissed instead of saving (the
+              // ripple:planner-refresh event fires only on explicit changes).
+              setPlannerKey((k) => k + 1);
             }}
             campaignId={campaign?.id ?? ""}
             campaignName={campaign?.name ?? ""}
