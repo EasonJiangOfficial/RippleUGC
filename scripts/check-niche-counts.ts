@@ -5,38 +5,24 @@
  *   PRE  — what the page currently shows (popularCreators + ANY tag kind)
  *   POST — what the page will show after the fix (popularCreators + CURRENT only)
  *
- * Usage: npx tsx scripts/check-niche-counts.ts
+ * Routes through the production `listNiches()` so the values are sourced
+ * from the exact code path the API uses.
+ *
+ * Usage: node --env-file=.env.local node_modules/.bin/tsx scripts/check-niche-counts.ts
  */
+import { listNiches } from "@/lib/inspiration/niches";
 import { prisma } from "@/lib/prisma";
 
 async function main() {
-  const niches = await prisma.niche.findMany({
-    orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-    include: {
-      _count: { select: { popularCreators: true } },
-      trendingFormatNiches: {
-        where: { format: { isPublished: true } },
-        select: { formatId: true, kind: true },
-      },
-    },
-  });
+  const niches = await listNiches();
 
   console.log("=== Niche counts (pre-fix vs post-fix) ===\n");
   for (const n of niches) {
-    const eitherIds = new Set(n.trendingFormatNiches.map((t) => t.formatId));
-    const currentOnlyIds = new Set(
-      n.trendingFormatNiches
-        .filter((t) => t.kind === "CURRENT")
-        .map((t) => t.formatId),
-    );
-    const experimentalIds = new Set(
-      n.trendingFormatNiches
-        .filter((t) => t.kind === "EXPERIMENTAL")
-        .map((t) => t.formatId),
-    );
-    const pc = n._count.popularCreators;
+    const pc = n.popularCreatorCount;
+    const before = pc + n.trendingFormatCount; // combined (PRE behavior)
+    const after = pc + n.currentTrendingFormatCount; // CURRENT-only (POST)
     console.log(
-      `${n.name.padEnd(28)} | popCreators=${pc} | TF_current=${currentOnlyIds.size} | TF_experimental=${experimentalIds.size} | TF_either(PRE)=${eitherIds.size} | TF_currentOnly(POST)=${currentOnlyIds.size} | PRE_pill=${pc + eitherIds.size} | POST_pill=${pc + currentOnlyIds.size}`,
+      `${n.name.padEnd(28)} | popCreators=${pc} | trendingFormat(all)=${n.trendingFormatCount} | trendingFormat(current)=${n.currentTrendingFormatCount} | PRE_pill=${before} | POST_pill=${after}`,
     );
   }
 

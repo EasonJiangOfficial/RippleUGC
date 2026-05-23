@@ -35,8 +35,29 @@ export interface NicheWithCounts {
   slug: string;
   description: string | null;
   sortOrder: number;
+  /**
+   * Admin-curated popular-creator rows whose `popularNicheId === niche.id`.
+   * Note: this counts the FK relation, so it includes rows where the niche
+   * is set even if `isPopular === false`. In practice the service layer
+   * always clears `popularNicheId` when toggling `isPopular` off (see
+   * `setCreatorPopular`), so the value mirrors "popular creators in this
+   * niche" — but the schema does not enforce that invariant.
+   */
   popularCreatorCount: number;
+  /**
+   * Distinct *published* `TrendingFormat` rows tagged to this niche under
+   * ANY kind (CURRENT or EXPERIMENTAL). This is the "total usage" count
+   * used by the admin panel to gauge how heavily a niche is referenced
+   * before renaming or deleting it.
+   */
   trendingFormatCount: number;
+  /**
+   * Distinct *published* `TrendingFormat` rows tagged to this niche with
+   * `kind = CURRENT` only. This is the "default browse" count surfaced on
+   * the public Inspiration page — experimental hypothesis tags are
+   * deliberately excluded so they don't bloat the niche pill badges.
+   */
+  currentTrendingFormatCount: number;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -56,10 +77,34 @@ export function slugifyNiche(name: string): string {
 /**
  * List all niches ordered by sortOrder then name.
  *
- * `trendingFormatCount` is the number of distinct *published* formats tagged
- * with the niche (deduplicated across the CURRENT / EXPERIMENTAL kinds) — the
- * raw `trendingFormatNiches` join-row count would double-count a format tagged
- * both ways and include unpublished drafts.
+ * Two trending-format counts are returned so callers can pick the right one:
+ *
+ *   • `trendingFormatCount` (CURRENT + EXPERIMENTAL) — used by the admin
+ *     panel as the "total usage" indicator before renaming or deleting a
+ *     niche. EXPERIMENTAL tags are real associations the admin authored, so
+ *     they must show up here.
+ *
+ *   • `currentTrendingFormatCount` (CURRENT only) — used by the public
+ *     Inspiration page niche pills. The pill number badge is
+ *     `popularCreatorCount + currentTrendingFormatCount`. EXPERIMENTAL tags
+ *     are admin-side hypothesis tags ("we're testing whether this format
+ *     also fits this niche") and must NOT bloat the default pill counts.
+ *
+ *     Note on visibility (counterfactual B): experimental-niche-tagged
+ *     formats are still returned by `listPublishedTrendingFormats(nicheId)`
+ *     when their niche pill is clicked — they just don't contribute to the
+ *     niche pill's count badge. See
+ *     `lib/inspiration/trending-formats.ts:listPublishedTrendingFormats`.
+ *
+ * Implementation notes:
+ *   - The DB-level `where: { format: { isPublished: true } }` skips
+ *     unpublished drafts for BOTH counts.
+ *   - `new Set(...).size` dedupes — a format tagged for this niche can only
+ *     contribute once even if join rows ever duplicated. The unique
+ *     constraint `@@unique([formatId, nicheId, kind])` allows at most one
+ *     CURRENT row and one EXPERIMENTAL row per (format, niche), so without
+ *     deduping `trendingFormatCount` would double-count any format tagged
+ *     both ways.
  */
 export async function listNiches(): Promise<NicheWithCounts[]> {
   const niches = await prisma.niche.findMany({
@@ -70,22 +115,29 @@ export async function listNiches(): Promise<NicheWithCounts[]> {
       },
       trendingFormatNiches: {
         where: { format: { isPublished: true } },
-        select: { formatId: true },
+        select: { formatId: true, kind: true },
       },
     },
   });
 
-  return niches.map((n) => ({
-    id: n.id,
-    name: n.name,
-    slug: n.slug,
-    description: n.description,
-    sortOrder: n.sortOrder,
-    popularCreatorCount: n._count.popularCreators,
-    trendingFormatCount: new Set(
-      n.trendingFormatNiches.map((t) => t.formatId),
-    ).size,
-  }));
+  return niches.map((n) => {
+    const anyKindIds = new Set(n.trendingFormatNiches.map((t) => t.formatId));
+    const currentOnlyIds = new Set(
+      n.trendingFormatNiches
+        .filter((t) => t.kind === "CURRENT")
+        .map((t) => t.formatId),
+    );
+    return {
+      id: n.id,
+      name: n.name,
+      slug: n.slug,
+      description: n.description,
+      sortOrder: n.sortOrder,
+      popularCreatorCount: n._count.popularCreators,
+      trendingFormatCount: anyKindIds.size,
+      currentTrendingFormatCount: currentOnlyIds.size,
+    };
+  });
 }
 
 // ─── Write ──────────────────────────────────────────────────────────────────
