@@ -1,0 +1,232 @@
+/**
+ * Tests for the reference-video link/unlink helpers — ownership checks,
+ * snapshot construction, missing-row errors, and the unlink path.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { ReferenceVideoType } from "@prisma/client";
+
+interface PostRow {
+  id: string;
+  userId: string;
+  referenceVideoType: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | null;
+  referenceVideoId: string | null;
+  referenceVideoSnapshot: unknown;
+}
+interface TrendVideoRow {
+  id: string;
+  caption: string | null;
+  thumbnailUrl: string | null;
+  mediaUrl: string | null;
+  platform: string;
+  createdAt: Date;
+}
+interface PublicCreatorVideoRow {
+  id: string;
+  caption: string | null;
+  thumbnailUrl: string | null;
+  mediaUrl: string | null;
+  createdAt: Date;
+  creator: { platform: string };
+}
+
+const store = vi.hoisted(() => ({
+  posts: new Map<string, PostRow>(),
+  trendVideos: new Map<string, TrendVideoRow>(),
+  pcVideos: new Map<string, PublicCreatorVideoRow>(),
+}));
+
+vi.mock("@/lib/prisma", () => {
+  const prisma = {
+    scheduledPost: {
+      findFirst: async ({ where }: { where: { id: string; userId: string } }) => {
+        const row = store.posts.get(where.id);
+        if (!row) return null;
+        if (row.userId !== where.userId) return null;
+        return { id: row.id };
+      },
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: Partial<PostRow>;
+      }) => {
+        const row = store.posts.get(where.id);
+        if (!row) throw new Error("not found");
+        const next: PostRow = { ...row, ...data };
+        if (data.referenceVideoSnapshot === undefined) {
+          next.referenceVideoSnapshot = row.referenceVideoSnapshot;
+        }
+        store.posts.set(where.id, next);
+        return next;
+      },
+    },
+    trendVideo: {
+      findUnique: async ({ where }: { where: { id: string } }) => {
+        return store.trendVideos.get(where.id) ?? null;
+      },
+    },
+    publicCreatorVideo: {
+      findUnique: async ({ where }: { where: { id: string } }) => {
+        return store.pcVideos.get(where.id) ?? null;
+      },
+    },
+  };
+  return { prisma };
+});
+
+const {
+  linkReferenceVideo,
+  unlinkReferenceVideo,
+  PostNotFoundError,
+  ReferenceVideoNotFoundError,
+} = await import("@/lib/posts/reference-video");
+
+beforeEach(() => {
+  store.posts.clear();
+  store.trendVideos.clear();
+  store.pcVideos.clear();
+});
+
+describe("linkReferenceVideo", () => {
+  it("links a TrendVideo and writes the snapshot", async () => {
+    store.posts.set("p1", {
+      id: "p1",
+      userId: "u1",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+    });
+    const createdAt = new Date("2026-05-10T12:00:00.000Z");
+    store.trendVideos.set("t1", {
+      id: "t1",
+      caption: "Top 10 hooks",
+      thumbnailUrl: "https://cdn/t1.jpg",
+      mediaUrl: "https://cdn/t1.mp4",
+      platform: "TIKTOK",
+      createdAt,
+    });
+
+    const updated = await linkReferenceVideo(
+      "p1",
+      ReferenceVideoType.TREND_VIDEO,
+      "t1",
+      "u1",
+    );
+
+    expect(updated.referenceVideoType).toBe("TREND_VIDEO");
+    expect(updated.referenceVideoId).toBe("t1");
+    const snap = updated.referenceVideoSnapshot as Record<string, unknown>;
+    expect(snap.title).toBe("Top 10 hooks");
+    expect(snap.thumbnailUrl).toBe("https://cdn/t1.jpg");
+    expect(snap.videoUrl).toBe("https://cdn/t1.mp4");
+    expect(snap.platform).toBe("TIKTOK");
+    expect(snap.createdAt).toBe(createdAt.toISOString());
+  });
+
+  it("links a PublicCreatorVideo and reads platform from the creator", async () => {
+    store.posts.set("p2", {
+      id: "p2",
+      userId: "u1",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+    });
+    const createdAt = new Date("2026-05-11T08:00:00.000Z");
+    store.pcVideos.set("pcv1", {
+      id: "pcv1",
+      caption: "POV moment",
+      thumbnailUrl: "https://cdn/pcv1.jpg",
+      mediaUrl: "https://cdn/pcv1.mp4",
+      createdAt,
+      creator: { platform: "INSTAGRAM" },
+    });
+
+    const updated = await linkReferenceVideo(
+      "p2",
+      ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+      "pcv1",
+      "u1",
+    );
+
+    expect(updated.referenceVideoType).toBe("PUBLIC_CREATOR_VIDEO");
+    const snap = updated.referenceVideoSnapshot as Record<string, unknown>;
+    expect(snap.platform).toBe("INSTAGRAM");
+    expect(snap.title).toBe("POV moment");
+  });
+
+  it("rejects a post owned by a different user (cross-user)", async () => {
+    store.posts.set("p1", {
+      id: "p1",
+      userId: "u1",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+    });
+    store.trendVideos.set("t1", {
+      id: "t1",
+      caption: null,
+      thumbnailUrl: null,
+      mediaUrl: null,
+      platform: "TIKTOK",
+      createdAt: new Date(),
+    });
+
+    await expect(
+      linkReferenceVideo("p1", ReferenceVideoType.TREND_VIDEO, "t1", "u2"),
+    ).rejects.toBeInstanceOf(PostNotFoundError);
+  });
+
+  it("rejects a deleted reference video", async () => {
+    store.posts.set("p1", {
+      id: "p1",
+      userId: "u1",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+    });
+
+    await expect(
+      linkReferenceVideo("p1", ReferenceVideoType.TREND_VIDEO, "missing", "u1"),
+    ).rejects.toBeInstanceOf(ReferenceVideoNotFoundError);
+  });
+
+  it("rejects a missing post", async () => {
+    await expect(
+      linkReferenceVideo("nope", ReferenceVideoType.TREND_VIDEO, "t1", "u1"),
+    ).rejects.toBeInstanceOf(PostNotFoundError);
+  });
+});
+
+describe("unlinkReferenceVideo", () => {
+  it("clears all three fields", async () => {
+    store.posts.set("p1", {
+      id: "p1",
+      userId: "u1",
+      referenceVideoType: "TREND_VIDEO",
+      referenceVideoId: "t1",
+      referenceVideoSnapshot: { title: "snap" },
+    });
+
+    const updated = await unlinkReferenceVideo("p1", "u1");
+    expect(updated.referenceVideoType).toBeNull();
+    expect(updated.referenceVideoId).toBeNull();
+    // Helper sets Prisma.JsonNull — our in-memory mock stores it through;
+    // assert it's not still pointing at the original snapshot.
+    expect(updated.referenceVideoSnapshot).not.toEqual({ title: "snap" });
+  });
+
+  it("rejects unlinking another user's post", async () => {
+    store.posts.set("p1", {
+      id: "p1",
+      userId: "u1",
+      referenceVideoType: "TREND_VIDEO",
+      referenceVideoId: "t1",
+      referenceVideoSnapshot: { title: "snap" },
+    });
+
+    await expect(unlinkReferenceVideo("p1", "u2")).rejects.toBeInstanceOf(
+      PostNotFoundError,
+    );
+  });
+});
