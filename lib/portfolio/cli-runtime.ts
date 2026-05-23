@@ -30,16 +30,25 @@ export interface CliRuntimeLogger {
 }
 
 /**
+ * Decimal-milliseconds regex — accepts `"600000"` or `"6.0e5"` style numbers
+ * but rejects hex (`0x927c0`), octal (`0o2235010`), and binary literals that
+ * `Number()` would otherwise quietly accept. Operators should configure the
+ * timeout in plain decimal milliseconds; anything else is treated as junk.
+ */
+const DECIMAL_MS_RE = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
+
+/**
  * Resolve the effective Claude CLI timeout from the supplied env. Reads
  * `CLAUDE_CLI_TIMEOUT_MS` and clamps invalid or out-of-range values back to
  * {@link DEFAULT_CLI_TIMEOUT_MS}, logging a WARN through `logger` so the
  * operator notices a misconfiguration in the live job feed.
  *
  * Sanitization rules:
- *   - missing / empty / non-numeric → default (no warn — common case)
+ *   - missing / empty → default (no warn — common case)
+ *   - non-decimal-numeric (junk text, hex/octal literals) → default + WARN
  *   - finite number < {@link MIN_CLI_TIMEOUT_MS} → default + WARN
  *   - finite number > {@link MAX_CLI_TIMEOUT_MS} → default + WARN
- *   - otherwise → the parsed integer milliseconds
+ *   - otherwise → the parsed integer milliseconds (fractional values floored)
  */
 export function resolveCliTimeoutMs(
   env: Readonly<Record<string, string | undefined>>,
@@ -49,11 +58,18 @@ export function resolveCliTimeoutMs(
   if (raw === undefined || raw === null) return DEFAULT_CLI_TIMEOUT_MS;
   const trimmed = String(raw).trim();
   if (trimmed.length === 0) return DEFAULT_CLI_TIMEOUT_MS;
-  // Number() accepts both "1500000" and "1.5e6"; reject NaN explicitly.
+  // Reject non-decimal forms (hex / octal / junk text) BEFORE Number()
+  // touches them — otherwise `0x927c0` would parse to 600000 silently.
+  if (!DECIMAL_MS_RE.test(trimmed)) {
+    logger?.warn(
+      `CLAUDE_CLI_TIMEOUT_MS="${trimmed}" is not a decimal number — falling back to ${DEFAULT_CLI_TIMEOUT_MS}ms`,
+    );
+    return DEFAULT_CLI_TIMEOUT_MS;
+  }
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed)) {
     logger?.warn(
-      `CLAUDE_CLI_TIMEOUT_MS="${trimmed}" is not a number — falling back to ${DEFAULT_CLI_TIMEOUT_MS}ms`,
+      `CLAUDE_CLI_TIMEOUT_MS="${trimmed}" is not a finite number — falling back to ${DEFAULT_CLI_TIMEOUT_MS}ms`,
     );
     return DEFAULT_CLI_TIMEOUT_MS;
   }
@@ -98,7 +114,14 @@ function formatElapsed(ms: number): string {
 
 /** Public handle returned by {@link createCliHeartbeat}. */
 export interface CliHeartbeat {
-  /** Mark "we just saw output" — resets the silence clock. */
+  /**
+   * Notify the heartbeat that the child process emitted stdout/stderr.
+   * Per spec the heartbeat stops the moment the CLI starts talking, so
+   * `touch()` is an alias for {@link CliHeartbeat.stop} — once Claude
+   * has output anything, the operator no longer needs the synthetic
+   * "still working" line and the heartbeat is permanently retired.
+   * Idempotent.
+   */
   touch: () => void;
   /** Stop the heartbeat timer permanently. Idempotent. */
   stop: () => void;
@@ -123,14 +146,17 @@ export interface CliHeartbeatOptions {
 /**
  * Create a "still working" heartbeat for a long-running child process.
  *
- * Behaviour:
+ * Behaviour (per spec — see the original job-log gap this addresses):
  *   - Logs `"claude still working — Nm Xs elapsed"` at INFO level every
- *     `intervalMs` *while no `touch()` has been called within the last
- *     `intervalMs`*. The elapsed clock counts from heartbeat creation.
- *   - The moment `touch()` is called, the silence window is reset; the next
- *     heartbeat will only fire if another full `intervalMs` of silence passes.
- *   - `stop()` is idempotent — safe to call from both the close handler and a
- *     `finally` block.
+ *     `intervalMs` while no output has been observed. The elapsed clock
+ *     counts from heartbeat creation.
+ *   - The moment `touch()` is called (CLI started talking) OR `stop()` is
+ *     called (process closed/errored), the heartbeat is permanently
+ *     retired — no further INFO rows are emitted. `touch()` is just an
+ *     alias for `stop()` so the call site at the stdout/stderr handler
+ *     reads naturally.
+ *   - Both `touch()` and `stop()` are idempotent — safe to call from both
+ *     the close handler and a `finally` block.
  *
  * The heartbeat output is its own log line (`logger.info`); callers must NOT
  * append it to a stdout/stderr buffer.
@@ -141,18 +167,11 @@ export function createCliHeartbeat(options: CliHeartbeatOptions): CliHeartbeat {
   const setIv = options.setInterval ?? setInterval;
   const clearIv = options.clearInterval ?? clearInterval;
   const startedAt = now();
-  // The last time we saw activity — initialised to "now" so the first
-  // heartbeat fires exactly `intervalMs` from creation if no output arrives.
-  let lastTouchAt = startedAt;
   let stopped = false;
 
   const timer = setIv(() => {
     if (stopped) return;
     const t = now();
-    if (t - lastTouchAt < intervalMs) {
-      // Output arrived during this tick — quiet window not reached yet.
-      return;
-    }
     options.logger.info(
       `claude still working — ${formatElapsed(t - startedAt)} elapsed`,
     );
@@ -163,15 +182,16 @@ export function createCliHeartbeat(options: CliHeartbeatOptions): CliHeartbeat {
     (timer as { unref: () => void }).unref();
   }
 
+  const stop = (): void => {
+    if (stopped) return;
+    stopped = true;
+    clearIv(timer);
+  };
+
   return {
-    touch: () => {
-      if (stopped) return;
-      lastTouchAt = now();
-    },
-    stop: () => {
-      if (stopped) return;
-      stopped = true;
-      clearIv(timer);
-    },
+    // touch === stop per spec: once the CLI starts talking, the heartbeat
+    // is retired and never resumes, even if Claude goes quiet again later.
+    touch: stop,
+    stop,
   };
 }

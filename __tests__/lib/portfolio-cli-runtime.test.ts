@@ -104,7 +104,7 @@ describe("resolveCliTimeoutMs", () => {
     expect(msg).toMatch(/above.*ceiling/);
   });
 
-  it("falls back to the default + WARN for non-numeric junk", () => {
+  it("falls back to the default + WARN for non-decimal-numeric junk", () => {
     const logger = makeLoggerSpy();
     const out = resolveCliTimeoutMs(
       { CLAUDE_CLI_TIMEOUT_MS: "fifteen-minutes" },
@@ -112,7 +112,20 @@ describe("resolveCliTimeoutMs", () => {
     );
     expect(out).toBe(DEFAULT_CLI_TIMEOUT_MS);
     expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn.mock.calls[0][0]).toMatch(/not a number/);
+    expect(logger.warn.mock.calls[0][0]).toMatch(/not a decimal number/);
+  });
+
+  it("rejects hex / octal / binary literals that Number() would otherwise accept", () => {
+    for (const junk of ["0x927c0", "0o2235010", "0b10010001001111000000"]) {
+      const logger = makeLoggerSpy();
+      const out = resolveCliTimeoutMs(
+        { CLAUDE_CLI_TIMEOUT_MS: junk },
+        logger,
+      );
+      expect(out, `input=${junk}`).toBe(DEFAULT_CLI_TIMEOUT_MS);
+      expect(logger.warn, `input=${junk}`).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls[0][0]).toMatch(/not a decimal number/);
+    }
   });
 
   it("works without a logger (logger is optional)", () => {
@@ -179,7 +192,26 @@ describe("createCliHeartbeat", () => {
     hb.stop();
   });
 
-  it("does NOT emit a heartbeat when touch() arrives within the silence window", () => {
+  it("STOPS the moment touch() arrives — no further heartbeats after the CLI talks", () => {
+    const logger = makeLoggerSpy();
+    const hb = createCliHeartbeat({ logger, intervalMs: 60_000 });
+
+    // Two silent intervals — heartbeat fires twice.
+    vi.advanceTimersByTime(60_000);
+    vi.advanceTimersByTime(60_000);
+    expect(logger.info).toHaveBeenCalledTimes(2);
+
+    // First chunk of stdout arrives → heartbeat is retired permanently.
+    hb.touch();
+
+    // Advance by ten more intervals — STILL only 2 heartbeats total. Even if
+    // Claude goes quiet again later, the operator already saw real output so
+    // the synthetic "still working" line is no longer needed.
+    vi.advanceTimersByTime(60_000 * 10);
+    expect(logger.info).toHaveBeenCalledTimes(2);
+  });
+
+  it("touch() before the first tick prevents the heartbeat from ever firing", () => {
     const logger = makeLoggerSpy();
     const hb = createCliHeartbeat({ logger, intervalMs: 60_000 });
 
@@ -187,42 +219,12 @@ describe("createCliHeartbeat", () => {
     vi.advanceTimersByTime(30_000);
     expect(logger.info).not.toHaveBeenCalled();
 
-    // A chunk of stdout arrives — touch resets the silence clock.
+    // CLI emits its first chunk → heartbeat retired before any ticks.
     hb.touch();
 
-    // Another 30s pass — we hit the t=60s setInterval tick, but only 30s of
-    // silence has passed since the last touch, so the heartbeat is skipped.
-    vi.advanceTimersByTime(30_000);
+    // Advance well past several scheduled ticks — still zero heartbeats.
+    vi.advanceTimersByTime(60_000 * 5);
     expect(logger.info).not.toHaveBeenCalled();
-
-    // Advance to the next setInterval tick at t=120s. 90s have now elapsed
-    // since the last touch (>= 60s silence window) so the heartbeat fires
-    // exactly once.
-    vi.advanceTimersByTime(60_000);
-    expect(logger.info).toHaveBeenCalledTimes(1);
-
-    hb.stop();
-  });
-
-  it("touch() received between ticks suppresses the very next heartbeat", () => {
-    const logger = makeLoggerSpy();
-    const hb = createCliHeartbeat({ logger, intervalMs: 60_000 });
-
-    // First tick at 60s — silent → heartbeat fires.
-    vi.advanceTimersByTime(60_000);
-    expect(logger.info).toHaveBeenCalledTimes(1);
-
-    // 30s of silence then a chunk arrives → next tick at 120s skips.
-    vi.advanceTimersByTime(30_000);
-    hb.touch();
-    vi.advanceTimersByTime(30_000); // total elapsed = 120s, last touch at 90s
-    expect(logger.info).toHaveBeenCalledTimes(1);
-
-    // Subsequent tick at 180s — 90s since the last touch → heartbeat fires.
-    vi.advanceTimersByTime(60_000);
-    expect(logger.info).toHaveBeenCalledTimes(2);
-
-    hb.stop();
   });
 
   it("stop() clears the timer — no more heartbeats after stop", () => {
@@ -239,7 +241,7 @@ describe("createCliHeartbeat", () => {
     expect(logger.info).toHaveBeenCalledTimes(1);
   });
 
-  it("stop() is idempotent", () => {
+  it("stop() is idempotent (close + finally both call it)", () => {
     const logger = makeLoggerSpy();
     const hb = createCliHeartbeat({ logger, intervalMs: 60_000 });
     expect(() => {
@@ -249,13 +251,34 @@ describe("createCliHeartbeat", () => {
     }).not.toThrow();
   });
 
-  it("touch() after stop() is a no-op", () => {
+  it("touch() is idempotent and a no-op after stop()", () => {
     const logger = makeLoggerSpy();
     const hb = createCliHeartbeat({ logger, intervalMs: 60_000 });
     hb.stop();
-    hb.touch();
+    expect(() => {
+      hb.touch();
+      hb.touch();
+    }).not.toThrow();
     vi.advanceTimersByTime(60_000 * 3);
     expect(logger.info).not.toHaveBeenCalled();
+  });
+
+  it("touch() and stop() are interchangeable retirement triggers", () => {
+    // touch first → stop later: both no-ops after the first call.
+    const logA = makeLoggerSpy();
+    const hbA = createCliHeartbeat({ logger: logA, intervalMs: 60_000 });
+    hbA.touch();
+    hbA.stop();
+    vi.advanceTimersByTime(60_000 * 5);
+    expect(logA.info).not.toHaveBeenCalled();
+
+    // stop first → touch later: same result.
+    const logB = makeLoggerSpy();
+    const hbB = createCliHeartbeat({ logger: logB, intervalMs: 60_000 });
+    hbB.stop();
+    hbB.touch();
+    vi.advanceTimersByTime(60_000 * 5);
+    expect(logB.info).not.toHaveBeenCalled();
   });
 
   it("defaults to a 60s heartbeat interval", () => {
