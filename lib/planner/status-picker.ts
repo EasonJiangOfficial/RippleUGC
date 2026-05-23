@@ -122,6 +122,30 @@ const API_BLOCKED: ReadonlySet<PostStatus> = new Set<PostStatus>([
 ]);
 
 /**
+ * Transitions whose PATCH-only realization would leave the post in an
+ * inconsistent state. Codex-review-2 caught these:
+ *
+ *   - PENDING_APPROVAL -> SCHEDULED   skips publish-job enqueue + target
+ *     fan-out (use POST /approve instead).
+ *   - REJECTED -> SCHEDULED           same enqueue gap + needs scheduledAt.
+ *   - FAILED -> SCHEDULED             route requires scheduledAt -> 400.
+ *
+ * Disabled in the picker; user should open the slideout for the full flow.
+ */
+type StatusTransitionKey = `${PostStatus}->${PostStatus}`;
+const PATCH_INSUFFICIENT: ReadonlySet<StatusTransitionKey> =
+  new Set<StatusTransitionKey>([
+    "PENDING_APPROVAL->SCHEDULED",
+    "REJECTED->SCHEDULED",
+    "FAILED->SCHEDULED",
+  ]);
+
+/** True iff (from -> to) needs more than a bare-status PATCH to land safely. */
+export function needsFullEditFlow(from: PostStatus, to: PostStatus): boolean {
+  return PATCH_INSUFFICIENT.has(`${from}->${to}` as StatusTransitionKey);
+}
+
+/**
  * Reason copy. Kept in one place so the picker and any future audit tools
  * agree on the messaging.
  */
@@ -150,6 +174,10 @@ export function disabledReasonFor(
     if (status === "FAILED") {
       return "Worker-controlled";
     }
+  }
+  if (needsFullEditFlow(current, status)) {
+    // Matrix says yes, but a bare PATCH would leave the post inconsistent.
+    return "Open the post to schedule / approve";
   }
   if (!permitted.has(status)) {
     // Matrix says this transition isn't allowed from the current state.
@@ -191,6 +219,7 @@ export function buildPickerOptions(current: PostStatus): StatusOptionGroup[] {
         !isCurrent &&
         !WORKER_CONTROLLED.has(status) &&
         !API_BLOCKED.has(status) &&
+        !needsFullEditFlow(current, status) &&
         permitted.has(status);
       const reason = enabled
         ? undefined
