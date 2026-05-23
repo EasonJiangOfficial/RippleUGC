@@ -78,7 +78,9 @@ function getResendService(overrides: CostOverrides): ServiceCost {
 
 // ─── Editable services (admin can change cost/plan/usage from UI) ───────────
 
-const EDITABLE_SERVICES = new Set(["Railway", "Supabase", "Resend"]);
+// RapidAPI (Instagram scraping) does not expose a usage/billing endpoint,
+// so admins enter the monthly cost manually like the other static rows.
+const EDITABLE_SERVICES = new Set(["Railway", "Supabase", "Resend", "RapidAPI"]);
 
 interface CostOverride {
   monthlyCost?: number;

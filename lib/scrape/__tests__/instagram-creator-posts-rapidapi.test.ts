@@ -1,6 +1,7 @@
 /**
- * Tests for `fetchInstagramCreatorPostsViaRapidApi` — the helper that
- * replaces the previous Apify-based creator-feed scrape.
+ * Tests for `fetchInstagramCreatorPostsViaRapidApi` — the RapidAPI
+ * (instagram-scraper-stable-api) helper used to refresh a creator's
+ * recent posts/reels.
  *
  * Exercises the happy path, the missing-key fallback path, and a network
  * error path. The underlying axios call is mocked so the tests run
@@ -185,7 +186,7 @@ describe("fetchInstagramCreatorPostsViaRapidApi", () => {
     mockAxiosPost.mockResolvedValueOnce({
       data: {
         posts: [
-          // Seconds-scale taken_at_timestamp (GraphQL shape — Apify path used this).
+          // Seconds-scale taken_at_timestamp (GraphQL shape).
           {
             pk: "1",
             code: "S",

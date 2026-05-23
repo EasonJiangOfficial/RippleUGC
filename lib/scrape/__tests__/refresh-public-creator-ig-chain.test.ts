@@ -1,6 +1,6 @@
 /**
- * Tests for the Instagram fallback chain in `refreshPublicCreator`
- * after the Apify -> RapidAPI migration. The chain is now:
+ * Tests for the Instagram fallback chain in `refreshPublicCreator`. The
+ * chain is:
  *
  *   1) free web API
  *   2) RapidAPI (instagram-scraper-stable-api) via
@@ -11,7 +11,7 @@
  *   - The RapidAPI step is actually invoked when the web API throws.
  *   - When `RAPIDAPI_KEY` is missing, the chain skips RapidAPI and the
  *     final error message includes the "no RAPIDAPI_KEY configured" hint.
- *   - The Apify mock is gone — no path reaches it.
+ *   - The chain stops at the web API on the happy path (no fallbacks fire).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -61,7 +61,7 @@ afterEach(() => {
   delete process.env.RAPIDAPI_KEY;
 });
 
-describe("refreshPublicCreator — Instagram fallback chain (Apify -> RapidAPI migration)", () => {
+describe("refreshPublicCreator — Instagram fallback chain", () => {
   const igCreator = {
     id: "c-ig",
     platform: "INSTAGRAM",
@@ -111,7 +111,7 @@ describe("refreshPublicCreator — Instagram fallback chain (Apify -> RapidAPI m
     expect(result.error).toMatch(/no RAPIDAPI_KEY/i);
   });
 
-  it("never calls a (now-removed) Apify path — the Apify mock is intentionally absent", async () => {
+  it("does not invoke any fallback when the web API resolves successfully", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
     findUniqueMock.mockResolvedValueOnce(igCreator);
 
