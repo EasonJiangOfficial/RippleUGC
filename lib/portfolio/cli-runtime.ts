@@ -14,8 +14,16 @@
  *      moment any stdout/stderr chunk arrives; `stop()` clears the timer.
  */
 
-/** Default Claude CLI timeout — 25 minutes. */
-export const DEFAULT_CLI_TIMEOUT_MS = 25 * 60 * 1000;
+/** Default Claude CLI timeout — 40 minutes.
+ *
+ * Bumped from 25min after the design-elevation merge added a mandatory
+ * 4-skill review chain (`/design-taste-frontend` → `/ui-ux-pro-max` →
+ * `/bolder` → `/critique`) that legitimately runs ~25-30min for a complete
+ * portfolio generation. Three back-to-back regens hit the 25min cap at
+ * exactly the timeout boundary, mid-critique. 40min leaves comfortable
+ * headroom without giving up runaway-protection. Capped by
+ * {@link MAX_CLI_TIMEOUT_MS} (60min). */
+export const DEFAULT_CLI_TIMEOUT_MS = 40 * 60 * 1000;
 /** Lower bound for a configured timeout — 60 seconds. */
 export const MIN_CLI_TIMEOUT_MS = 60 * 1000;
 /** Upper bound for a configured timeout — 60 minutes. */
