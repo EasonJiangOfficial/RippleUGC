@@ -28,6 +28,13 @@ export interface UseExampleVideoPollingOptions {
   readonly intervalMs?: number;
   /** Initial enable flag — set false to defer polling until the UI mounts. */
   readonly enabled?: boolean;
+  /**
+   * Hard timeout for a single GET in milliseconds. Default: 15_000ms. Caps
+   * how long a hung request can keep the hook in `loading`/`isPolling=true`
+   * without re-arming. The fetch is aborted via AbortController so the
+   * promise always resolves and `finally` runs.
+   */
+  readonly fetchTimeoutMs?: number;
 }
 
 export interface UseExampleVideoPollingResult {
@@ -52,6 +59,13 @@ export interface UseExampleVideoPollingResult {
  * the "every 4 seconds" guarantee called out in the feature spec.
  */
 export const DEFAULT_INTERVAL_MS = 4_000;
+
+/**
+ * Default hard timeout for a single GET. Picked so a transient hung request
+ * can't pin the "Live" indicator forever (codex audit P1) while still
+ * leaving generous headroom for the admin endpoint's worst-case latency.
+ */
+export const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
 
 /**
  * Aggregate every example video across every format into a single flat list
@@ -87,6 +101,7 @@ export function useExampleVideoPolling(
 ): UseExampleVideoPollingResult {
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
   const enabled = options.enabled ?? true;
+  const fetchTimeoutMs = options.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
 
   const [formats, setFormats] = useState<readonly TrendingFormatView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -114,13 +129,22 @@ export function useExampleVideoPolling(
    * exposed to callers. Guards against parallel in-flight requests by
    * returning the existing promise; this prevents request storms while still
    * letting callers `await` a fresh result.
+   *
+   * Every request is wrapped in an `AbortController` with a hard timeout
+   * (`fetchTimeoutMs`). Without this, a single hung TCP connection would
+   * leave the promise unresolved, no `finally` would run, no `fetchTick`
+   * bump would happen, and the polling loop would silently stall while the
+   * "Live" pulse stayed lit forever (codex audit P1).
    */
   const fetchOnce = useCallback((): Promise<void> => {
     if (inFlightPromiseRef.current) return inFlightPromiseRef.current;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), fetchTimeoutMs);
     const promise = (async () => {
       try {
         const res = await fetch("/api/admin/trending-formats", {
           cache: "no-store",
+          signal: controller.signal,
         });
         if (!res.ok) {
           const msg = `Failed to load trending formats (${res.status})`;
@@ -133,9 +157,15 @@ export function useExampleVideoPolling(
         setError(null);
       } catch (err) {
         if (mountedRef.current) {
-          setError(err instanceof Error ? err.message : "Network error");
+          // Surface aborts as a timeout so the user understands what happened.
+          if (controller.signal.aborted) {
+            setError("Request timed out");
+          } else {
+            setError(err instanceof Error ? err.message : "Network error");
+          }
         }
       } finally {
+        clearTimeout(timeoutId);
         inFlightPromiseRef.current = null;
         if (mountedRef.current) {
           setLoading(false);
@@ -148,7 +178,7 @@ export function useExampleVideoPolling(
     })();
     inFlightPromiseRef.current = promise;
     return promise;
-  }, []);
+  }, [fetchTimeoutMs]);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -202,16 +232,19 @@ export function useExampleVideoPolling(
     // network errors while videos are still PENDING.
   }, [formats, fetchTick, enabled, intervalMs, fetchOnce, clearTimer]);
 
-  // Visibility change: pause when hidden, resume when visible if pending.
+  // Visibility change: pause when hidden, resume when visible.
+  //
+  // On focus-back we ALWAYS refetch, not just when local `formats` had
+  // pending rows. The local snapshot may be stale: another tab/admin could
+  // have added new URLs while this tab was hidden, leaving its local view
+  // with no pending rows yet a server-side scrape in progress. A single
+  // catch-up GET on visibility is cheap and the eventual `setFormats` will
+  // re-arm polling if the new data has any pending rows (codex audit P2).
   useEffect(() => {
     if (typeof document === "undefined") return;
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
-        // Coming back: do an immediate fetch (skips waiting the full interval)
-        // and let the resulting setState trigger re-scheduling.
-        if (hasAnyPending(flattenVideos(formats))) {
-          void fetchOnce();
-        }
+        if (enabled) void fetchOnce();
       } else {
         // Going hidden: drop the timer; the formats-effect will re-fire on
         // return.
@@ -221,7 +254,7 @@ export function useExampleVideoPolling(
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [formats, fetchOnce, clearTimer]);
+  }, [enabled, fetchOnce, clearTimer]);
 
   /**
    * Manual refetch — called after mutations (save/delete/refetch click) where
