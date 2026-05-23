@@ -282,7 +282,7 @@ describe("Polling-vs-pending merge — codex-review-2 race", () => {
     const serverNow = [{ id: "p1", status: "CANCELLED", description: "Hello" }];
     const merged = mergeWithPending(
       serverNow,
-      finalState.posts as { id: string; status: string }[],
+      finalState.posts as unknown as { id: string; status: string }[],
       finalState.pending,
     );
     expect(merged[0].status).toBe("CANCELLED");
