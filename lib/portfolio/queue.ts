@@ -26,6 +26,24 @@ export interface PortfolioJobData {
   /** PortfolioJob row id — the worker uses this for the stale-job guard. */
   jobId: string;
   type: "INITIAL" | "REGENERATION";
+  /**
+   * Optional admin override — when `true`, the worker bypasses the
+   * skill-output cache lookup at job start and re-runs the full Claude CLI
+   * even if a cached `./out/` exists for this `(portfolioId, briefHash)`.
+   *
+   * Why this exists: the cache is keyed by `(portfolioId, briefHash)`, and
+   * the brief hash alone doesn't capture changes to the SKILL itself. If
+   * the `/ugc-portfolio-maker` skill source is updated (template changes,
+   * style fixes, copy tweaks), the cached tarball is now stale but the
+   * brief hash still matches. `forceFreshGenerate` is the operator escape
+   * hatch for those cases — typically toggled on a one-off admin retry to
+   * verify a skill change actually lands.
+   *
+   * Default: `false`. Routes that don't explicitly opt in see the normal
+   * cache-first path. The submit route never sets this — initial briefs
+   * have nothing in cache, so it would be a no-op.
+   */
+  forceFreshGenerate?: boolean;
 }
 
 /**

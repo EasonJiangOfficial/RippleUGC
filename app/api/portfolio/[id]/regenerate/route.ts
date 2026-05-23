@@ -54,6 +54,13 @@ export async function POST(
   }
 
   const body = await req.json().catch(() => null);
+  // Creator self-serve regeneration uses the base feedback schema — NOT
+  // the admin extension. The `forceFreshGenerate` cache bypass is an
+  // operator escape hatch (each invocation costs an additional 10-15 min
+  // of Claude CLI time) and is intentionally NOT exposed to magic-link
+  // creators. Any `forceFreshGenerate` field a creator sends is silently
+  // ignored by `regenerationFeedbackSchema` (zod's default unknown-key
+  // stripping).
   const parsed = regenerationFeedbackSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -123,6 +130,9 @@ export async function POST(
       portfolioId: portfolio.id,
       jobId,
       type: "REGENERATION",
+      // No `forceFreshGenerate` — creator retries always hit cache if
+      // possible. The admin route exposes the cache-bypass override
+      // for skill-source bumps (see admin regenerate route).
     });
     await prisma.portfolioJob.update({
       where: { id: jobId },

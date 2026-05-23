@@ -92,6 +92,10 @@ import { seedWorkdirSkills } from "@/lib/portfolio/seed-workdir";
 import { cleanWorkdirRoot } from "@/lib/portfolio/clean-workdir-root";
 import { validateDistDir, validateOutDir } from "@/lib/portfolio/validate-out-dir";
 import {
+  downloadSkillOutputCache,
+  uploadSkillOutputCache,
+} from "@/lib/portfolio/skill-output-cache";
+import {
   sendPortfolioLiveEmail,
   sendGenerationFailedEmail,
   sendAdminFailureAlert,
@@ -987,8 +991,27 @@ async function generatePortfolio(
       );
     }
 
+    // Write a sanitized brief for the skill: assets are already downloaded to
+    // ./assets, so blank out the short-lived signed S3 URLs — the skill only
+    // needs `localFile`, and a leaked signed URL could otherwise be copied
+    // into the published static site. The `signedUrl` key is kept (the
+    // scaffold's brief.schema.json requires it) but carries no live URL.
+    //
+    // Construct the SANITIZED brief here BEFORE asset download so the
+    // brief hash is computed against it. The raw `brief` contains
+    // freshly-presigned S3 URLs whose query string (X-Amz-Date,
+    // X-Amz-Signature, ...) is REGENERATED on every run — hashing the
+    // raw brief would make the hash non-deterministic and the
+    // skill-output cache would never hit. The sanitized brief blanks
+    // signedUrl to "", so identical inputs produce identical hashes
+    // across retries. See lib/portfolio/skill-output-cache.ts.
+    const sanitizedBrief = {
+      ...brief,
+      assets: brief.assets.map((a) => ({ ...a, signedUrl: "" })),
+    };
+
     briefHash = createHash("sha256")
-      .update(JSON.stringify(brief))
+      .update(JSON.stringify(sanitizedBrief))
       .digest("hex")
       .slice(0, 16);
     logger.info(`brief hash: ${briefHash}`);
@@ -1008,15 +1031,6 @@ async function generatePortfolio(
         }),
       ),
     );
-    // Write a sanitized brief for the skill: assets are already downloaded to
-    // ./assets, so blank out the short-lived signed S3 URLs — the skill only
-    // needs `localFile`, and a leaked signed URL could otherwise be copied
-    // into the published static site. The `signedUrl` key is kept (the
-    // scaffold's brief.schema.json requires it) but carries no live URL.
-    const sanitizedBrief = {
-      ...brief,
-      assets: brief.assets.map((a) => ({ ...a, signedUrl: "" })),
-    };
     try {
       writeFileSync(
         path.join(workdir, "brief.json"),
@@ -1033,68 +1047,102 @@ async function generatePortfolio(
     }
     logger.info(`brief.json written (${brief.assets.length} assets)`);
 
-    // 4. Seed the workdir with the custom skills the Claude CLI must invoke.
+    // 4. Skill-output cache lookup — skip the 10-15 min Claude CLI on retry.
     //
-    // The CLI resolves skills relative to its `cwd` (and ancestors). Our
-    // workdir lives under `os.tmpdir()` whose ancestors contain no
-    // `.claude/skills/`, so without this step the CLI only sees its
-    // BUILT-IN skills and reports `/ugc-portfolio-maker` as "not in the
-    // list of available skills" — the run finishes cleanly without ever
-    // producing `./out`, which surfaces downstream as an OUT_MISSING
-    // failure with no useful root cause in the log.
+    // The brief is fully validated and its hash is now known. The
+    // `(portfolioId, briefHash)` pair uniquely identifies the work the
+    // Claude CLI would do, so we can short-circuit the expensive step by
+    // restoring a cached `./out/` from S3 if one was stashed by a
+    // previous successful CLI run.
     //
-    // Phase tag is `BRIEF_BUILD` (matches the rest of the pre-CLI setup
-    // phase) so a missing source skill or a disk-full failure here shows
-    // up next to brief.json / asset-download failures in the admin panel.
-    logger.phase("seeding workdir with skill + scaffold");
-    const seedResult = seedWorkdirSkills({ repoRoot: REPO_ROOT, workdir });
-    logger.info(
-      `seeded skills: ${seedResult.seeded.join(", ")} → ${seedResult.destSkillsDir}`,
-    );
-
-    // 5. Run the Claude Code CLI headless against the skill.
-    // The metered ANTHROPIC_API_KEY fallback is gated on either the admin
-    // `PortfolioSettings.apiFallbackEnabled` toggle OR the legacy
-    // PORTFOLIO_API_FALLBACK=1 env var.
-    const apiFallbackOn =
-      settings?.apiFallbackEnabled === true ||
-      process.env.PORTFOLIO_API_FALLBACK === "1";
-    // Resolve the timeout per-job so a Railway env tweak picks up on the
-    // next run without a redeploy; invalid values clamp to the default and
-    // emit a WARN via the logger (visible in the live admin/creator feed).
-    const cliTimeoutMs = resolveCliTimeoutMs(process.env, logger);
-    logger.phase(
-      `spawning claude CLI (apiFallback=${apiFallbackOn ? "on" : "off"}, timeout=${formatTimeoutShort(cliTimeoutMs)})`,
-    );
-    // Force subscription auth by DELETING `ANTHROPIC_API_KEY` from the child
-    // env when fallback is off, and strip an empty/whitespace inherited
-    // value so it can't shadow `CLAUDE_CODE_OAUTH_TOKEN`. See
-    // lib/claude/child-env.ts. (Note: the AWS SDK emits a similarly-worded
-    // `"Resolved credential object is not valid"` error when AWS_* env vars
-    // are unset — that is unrelated to Claude auth and is caught earlier by
-    // the S3 client in lib/storage.ts.)
-    try {
-      await runClaudeCli(workdir, apiFallbackOn, logger, cliTimeoutMs);
-    } catch (e) {
-      // Re-throw with workdir snapshot context for OUT_MISSING-style debugging.
-      if (isGenerationError(e)) {
-        const snap = snapshotWorkdir(workdir, (p) =>
-          readdirSync(p, { withFileTypes: true })
-            // LLM-emitted filenames may carry newlines / ANSI escapes — see
-            // lib/portfolio/log-sanitize.ts. Sanitize before they land in
-            // GenerationError.context (admin-readable).
-            .map((d) => sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
-        );
-        throw new GenerationError(e.phase, e.message, {
-          ...e.context,
-          workdirEntries: snap.entries,
-          workdirChecks: snap.checks,
-          briefHash,
-        });
-      }
-      throw e;
+    // Admin override: `forceFreshGenerate` on the job data bypasses the
+    // cache lookup entirely. Use this when the SKILL itself has changed
+    // (the brief hash alone doesn't capture skill-version bumps).
+    //
+    // Best-effort by design: any failure during cache lookup or extract
+    // returns `false`, the worker logs a WARN, and we fall through to
+    // the normal CLI path as if there had been a cache miss. See
+    // lib/portfolio/skill-output-cache.ts for the contract.
+    const siteDir = path.join(workdir, "out");
+    const forceFresh = data.forceFreshGenerate === true;
+    if (forceFresh) {
+      logger.info(
+        "forceFreshGenerate=true — bypassing skill-output cache lookup",
+      );
     }
-    logger.phase("claude CLI exited cleanly — checking ./out");
+    const cacheHit = forceFresh
+      ? false
+      : await downloadSkillOutputCache({
+          portfolioId,
+          briefHash,
+          outDir: siteDir,
+          logger,
+        });
+
+    if (!cacheHit) {
+      // 4a. Seed the workdir with the custom skills the Claude CLI must invoke.
+      //
+      // The CLI resolves skills relative to its `cwd` (and ancestors). Our
+      // workdir lives under `os.tmpdir()` whose ancestors contain no
+      // `.claude/skills/`, so without this step the CLI only sees its
+      // BUILT-IN skills and reports `/ugc-portfolio-maker` as "not in the
+      // list of available skills" — the run finishes cleanly without ever
+      // producing `./out`, which surfaces downstream as an OUT_MISSING
+      // failure with no useful root cause in the log.
+      //
+      // Phase tag is `BRIEF_BUILD` (matches the rest of the pre-CLI setup
+      // phase) so a missing source skill or a disk-full failure here shows
+      // up next to brief.json / asset-download failures in the admin panel.
+      logger.phase("seeding workdir with skill + scaffold");
+      const seedResult = seedWorkdirSkills({ repoRoot: REPO_ROOT, workdir });
+      logger.info(
+        `seeded skills: ${seedResult.seeded.join(", ")} → ${seedResult.destSkillsDir}`,
+      );
+
+      // 5. Run the Claude Code CLI headless against the skill.
+      // The metered ANTHROPIC_API_KEY fallback is gated on either the admin
+      // `PortfolioSettings.apiFallbackEnabled` toggle OR the legacy
+      // PORTFOLIO_API_FALLBACK=1 env var.
+      const apiFallbackOn =
+        settings?.apiFallbackEnabled === true ||
+        process.env.PORTFOLIO_API_FALLBACK === "1";
+      // Resolve the timeout per-job so a Railway env tweak picks up on the
+      // next run without a redeploy; invalid values clamp to the default and
+      // emit a WARN via the logger (visible in the live admin/creator feed).
+      const cliTimeoutMs = resolveCliTimeoutMs(process.env, logger);
+      logger.phase(
+        `spawning claude CLI (apiFallback=${apiFallbackOn ? "on" : "off"}, timeout=${formatTimeoutShort(cliTimeoutMs)})`,
+      );
+      // Force subscription auth by DELETING `ANTHROPIC_API_KEY` from the child
+      // env when fallback is off, and strip an empty/whitespace inherited
+      // value so it can't shadow `CLAUDE_CODE_OAUTH_TOKEN`. See
+      // lib/claude/child-env.ts. (Note: the AWS SDK emits a similarly-worded
+      // `"Resolved credential object is not valid"` error when AWS_* env vars
+      // are unset — that is unrelated to Claude auth and is caught earlier by
+      // the S3 client in lib/storage.ts.)
+      try {
+        await runClaudeCli(workdir, apiFallbackOn, logger, cliTimeoutMs);
+      } catch (e) {
+        // Re-throw with workdir snapshot context for OUT_MISSING-style debugging.
+        if (isGenerationError(e)) {
+          const snap = snapshotWorkdir(workdir, (p) =>
+            readdirSync(p, { withFileTypes: true })
+              // LLM-emitted filenames may carry newlines / ANSI escapes — see
+              // lib/portfolio/log-sanitize.ts. Sanitize before they land in
+              // GenerationError.context (admin-readable).
+              .map((d) => sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
+          );
+          throw new GenerationError(e.phase, e.message, {
+            ...e.context,
+            workdirEntries: snap.entries,
+            workdirChecks: snap.checks,
+            briefHash,
+          });
+        }
+        throw e;
+      }
+      logger.phase("claude CLI exited cleanly — checking ./out");
+    }
 
     // 6. Build the generated site.
     //
@@ -1106,7 +1154,11 @@ async function generatePortfolio(
     // containment under the workdir before either the cleanup step or the
     // build runs. Validation is in lib/portfolio/validate-out-dir.ts so it
     // is unit-testable without booting the worker.
-    const siteDir = path.join(workdir, "out");
+    //
+    // This validation runs on BOTH paths (cache hit + cache miss). On a
+    // cache hit we just extracted into `./out/`, but the tarball is
+    // ultimately user data round-tripped through S3 — we still re-validate
+    // before npm install touches it.
     validateOutDir({
       workdir,
       siteDir,
@@ -1123,6 +1175,25 @@ async function generatePortfolio(
         ),
     });
     logger.info("./out directory present");
+
+    // 6a. Cache the skill output for the NEXT retry.
+    //
+    // Only on the CLI path (cacheHit === false) — re-uploading a tarball
+    // we just downloaded would be wasteful and risk introducing identity
+    // drift if tar's compression isn't deterministic across runs.
+    //
+    // Best-effort: any failure logs a WARN and continues. A failed cache
+    // write must NEVER fail the job — the generation has already succeeded
+    // at this point and the deploy step is still ahead. See
+    // lib/portfolio/skill-output-cache.ts.
+    if (!cacheHit) {
+      await uploadSkillOutputCache({
+        portfolioId,
+        briefHash,
+        outDir: siteDir,
+        logger,
+      });
+    }
 
     // Defensive cleanup of the WORKDIR ROOT before building `./out/`.
     //
