@@ -131,11 +131,38 @@ const exampleVideoWorker = new Worker<ExampleVideoJobData>(
       console.log(`[example-video] ${exampleVideoId} OK (${meta.platform})`);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
-      await prisma.trendingFormatExampleVideo.update({
-        where: { id: exampleVideoId },
-        data: { fetchStatus: "FAILED", fetchError: message },
-      });
-      console.error(`[example-video] ${exampleVideoId} FAILED: ${message}`);
+      // Only persist a terminal FAILED status on the FINAL retry attempt.
+      // The queue is configured with attempts > 1 (see lib/queue.ts), so a
+      // non-final failure must keep the row in PENDING — otherwise the admin
+      // UI's live-status detector sees a transient retry as a terminal
+      // failure, fires a phantom "Failed to scrape" toast, then suppresses
+      // the eventual OK toast (the seen-id de-dupe skips FAILED → OK
+      // because it never passed through PENDING again).
+      const maxAttempts = job.opts.attempts ?? 1;
+      const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
+      if (isFinalAttempt) {
+        await prisma.trendingFormatExampleVideo.update({
+          where: { id: exampleVideoId },
+          data: { fetchStatus: "FAILED", fetchError: message },
+        });
+        console.error(
+          `[example-video] ${exampleVideoId} FAILED (attempt ${job.attemptsMade + 1}/${maxAttempts}): ${message}`,
+        );
+      } else {
+        // Surface the latest error in fetchError so admins watching the row
+        // get diagnostic context, but keep fetchStatus on PENDING so the UI
+        // doesn't toast a false terminal failure. BullMQ will retry.
+        await prisma.trendingFormatExampleVideo.update({
+          where: { id: exampleVideoId },
+          data: {
+            fetchStatus: "PENDING",
+            fetchError: `Attempt ${job.attemptsMade + 1}/${maxAttempts} failed: ${message}`,
+          },
+        });
+        console.warn(
+          `[example-video] ${exampleVideoId} retry-eligible (attempt ${job.attemptsMade + 1}/${maxAttempts}): ${message}`,
+        );
+      }
       throw err;
     }
   },
