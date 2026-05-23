@@ -54,6 +54,12 @@ export interface GenerationErrorContext {
 
 /** Trailing-bytes cap on stdout/stderr captured into the error context. */
 const TAIL_BYTES = 10 * 1024;
+/** Max workdir-entry names captured into errorContext.workdirEntries. */
+const MAX_WORKDIR_ENTRIES = 200;
+/** Per-entry name length cap. */
+const MAX_WORKDIR_ENTRY_LEN = 256;
+/** Free-form notes cap (UTF-8 bytes). */
+const MAX_NOTES_BYTES = 4 * 1024;
 
 export class GenerationError extends Error {
   readonly phase: GenerationErrorPhase;
@@ -67,15 +73,94 @@ export class GenerationError extends Error {
     super(message);
     this.name = "GenerationError";
     this.phase = phase;
-    this.context = context;
+    // Always store a sanitized copy — guards against an oversized JSON payload
+    // breaking the Prisma update on the failure path (where we most need it
+    // to land). See sanitizeGenerationErrorContext for the rules.
+    this.context = sanitizeGenerationErrorContext(context);
   }
 }
 
-/** Slice an output stream to the last TAIL_BYTES characters. */
+/**
+ * Slice an output stream to the last TAIL_BYTES UTF-8 bytes.
+ *
+ * Previous version sliced by JavaScript string length (UTF-16 code units),
+ * which allowed multibyte-heavy output to exceed the intended 10 KB cap.
+ * Byte-aware slicing is precise and also ensures we don't split a multibyte
+ * sequence — we round forward to the next valid UTF-8 start byte after the
+ * cut so the persisted tail is always valid UTF-8.
+ */
 export function tail(text: string | null | undefined): string {
+  return tailBytes(text, TAIL_BYTES);
+}
+
+/**
+ * Internal byte-cap helper — keeps the LAST `maxBytes` UTF-8 bytes of
+ * `text`, cutting only on a code-point boundary. Used by `tail()` (10 KB
+ * cap) and the notes-field truncator (4 KB cap). Exported via tests.
+ */
+function tailBytes(text: string | null | undefined, maxBytes: number): string {
   if (!text) return "";
-  if (text.length <= TAIL_BYTES) return text;
-  return text.slice(-TAIL_BYTES);
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) return text;
+  let start = buf.length - maxBytes;
+  while (start < buf.length && (buf[start] & 0xc0) === 0x80) start++;
+  return buf.subarray(start).toString("utf8");
+}
+
+/**
+ * JSON-safe / size-bounded copy of a GenerationErrorContext. The worker
+ * writes the result into `PortfolioJob.errorContext` (Prisma `Json`), and an
+ * oversized or non-serializable payload would either break the FAILED update
+ * or balloon the admin GET. We strip unknown keys, cap arrays / string
+ * fields, and let downstream callers safely persist without a defensive
+ * try/catch every time.
+ */
+export function sanitizeGenerationErrorContext(
+  ctx: GenerationErrorContext,
+): GenerationErrorContext {
+  const out: GenerationErrorContext = {};
+  if (typeof ctx.exitCode === "number" || ctx.exitCode === null) {
+    out.exitCode = ctx.exitCode ?? null;
+  }
+  if (typeof ctx.durationMs === "number" && Number.isFinite(ctx.durationMs)) {
+    out.durationMs = Math.max(0, Math.floor(ctx.durationMs));
+  }
+  if (typeof ctx.stdoutTail === "string") {
+    out.stdoutTail = tail(ctx.stdoutTail);
+  }
+  if (typeof ctx.stderrTail === "string") {
+    out.stderrTail = tail(ctx.stderrTail);
+  }
+  if (Array.isArray(ctx.workdirEntries)) {
+    const filtered = ctx.workdirEntries
+      .filter((e): e is string => typeof e === "string")
+      .map((e) => (e.length > MAX_WORKDIR_ENTRY_LEN
+        ? e.slice(0, MAX_WORKDIR_ENTRY_LEN) + "…"
+        : e));
+    out.workdirEntries = filtered.slice(0, MAX_WORKDIR_ENTRIES);
+    if (filtered.length > MAX_WORKDIR_ENTRIES) {
+      out.notes = (out.notes ? out.notes + " · " : "") +
+        `workdir-entries truncated (${filtered.length} → ${MAX_WORKDIR_ENTRIES})`;
+    }
+  }
+  if (ctx.workdirChecks && typeof ctx.workdirChecks === "object") {
+    const checks: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(ctx.workdirChecks)) {
+      if (typeof k === "string" && typeof v === "boolean") checks[k] = v;
+    }
+    out.workdirChecks = checks;
+  }
+  if (typeof ctx.briefHash === "string") {
+    out.briefHash = ctx.briefHash.slice(0, 64);
+  }
+  if (typeof ctx.notes === "string") {
+    // Combine any incoming notes with whatever sanitize already wrote, then
+    // byte-cap. Use the byte-aware tail helper so a multibyte-heavy note
+    // can't slip past the 4 KB cap and so we never cut mid-codepoint.
+    const combined = out.notes ? `${out.notes} · ${ctx.notes}` : ctx.notes;
+    out.notes = tailBytes(combined, MAX_NOTES_BYTES);
+  }
+  return out;
 }
 
 /**
@@ -92,6 +177,18 @@ export function snapshotWorkdir(
     entries = workdir && existsSync(workdir) ? readdir(workdir).sort() : [];
   } catch {
     entries = [];
+  }
+  // If the listing exceeds the cap, reserve the last slot for a sentinel
+  // entry so the admin reading `errorContext.workdirEntries` SEES that a
+  // truncation happened. We cap at MAX-1 real entries + 1 sentinel so the
+  // total stays at MAX (avoids the downstream sanitizer's identical cap
+  // re-trimming the sentinel away).
+  if (entries.length > MAX_WORKDIR_ENTRIES) {
+    const originalCount = entries.length;
+    entries = entries.slice(0, MAX_WORKDIR_ENTRIES - 1);
+    entries.push(
+      `…[${originalCount - (MAX_WORKDIR_ENTRIES - 1)} more entries truncated]`,
+    );
   }
   // Known directories an LLM-generated build might use as its output root.
   const candidates = ["out", "dist", "build", "site", "public", "_site"];

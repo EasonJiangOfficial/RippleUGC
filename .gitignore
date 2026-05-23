@@ -1,5 +1,8 @@
 # Logs
-logs
+# Anchored with leading slash — without this, `logs` matches every directory
+# named `logs` anywhere in the tree (including `app/api/**/logs/route.ts`,
+# which silently wiped out the Portfolio log routes from git).
+/logs
 *.log
 npm-debug.log*
 yarn-debug.log*

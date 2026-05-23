@@ -165,6 +165,9 @@ export default function PortfolioDetail({
         </h3>
         <LiveLogStream
           endpoint={`/api/admin/portfolio-builder/portfolios/${data.id}/logs`}
+          // Admin sessions can blip — don't permanently stop polling on a
+          // 401/403; let the page recover once the session refreshes.
+          stopOnAuthFailure={false}
         />
       </GlassCard>
 
@@ -384,6 +387,8 @@ function JobHistoryRow({
           <LiveLogStream
             endpoint={`/api/admin/portfolio-builder/portfolios/${portfolioId}/logs?jobId=${job.id}`}
             alwaysPoll={false}
+            // Admin: don't permanently stop on a transient 401/403.
+            stopOnAuthFailure={false}
           />
         </div>
       )}
