@@ -49,7 +49,13 @@ const MEDIA_FIELDS = [
  * valid count.
  */
 function toFiniteCount(v: unknown): number {
-  const n = Number(v ?? 0);
+  // Share the same validation predicate as `firstFiniteCount` so single-
+  // field paths cannot silently turn `true` into `1`, an empty string into
+  // 0, etc. (codex round-2 low finding).
+  if (v == null) return 0;
+  if (typeof v === "boolean") return 0;
+  if (typeof v === "string" && v.trim() === "") return 0;
+  const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
