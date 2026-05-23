@@ -87,10 +87,8 @@ export function ReferenceVideoCell({ post, onChange }: ReferenceVideoCellProps) 
   const [viewerOpen, setViewerOpen] = useState(false);
   const [unlinking, setUnlinking] = useState(false);
 
-  // Decode the snapshot once per change — fall back to the linked-state
-  // chip rendering "Untitled" if the JSON is malformed (defensive — the
-  // backend writes a strict shape, but old rows or hand-edited DB rows
-  // could still produce garbage).
+  // Decode the snapshot once per change. Returns null when the JSON is
+  // missing / malformed — handled defensively by the linked render below.
   const snapshot = useMemo(
     () => decodeSnapshot(post.referenceVideoSnapshot),
     [post.referenceVideoSnapshot],
@@ -101,59 +99,75 @@ export function ReferenceVideoCell({ post, onChange }: ReferenceVideoCellProps) 
   );
 
   // ─── Unlink ──────────────────────────────────────────────────────────────
-
-  const handleUnlink = useCallback(
-    async (e: React.MouseEvent) => {
-      e.stopPropagation();
-      if (unlinking) return;
-      setUnlinking(true);
-      // Snapshot the previous link so we can roll back on failure.
-      const linkBefore = {
-        type: post.referenceVideoType,
-        referenceVideoId: post.referenceVideoId,
-        snapshot,
-      };
-      onChange(post.id, { type: null, referenceVideoId: null, snapshot: null });
-      try {
-        const res = await fetch(`/api/posts/${post.id}/reference-video`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: null, referenceVideoId: null }),
-        });
-        if (!res.ok) {
-          // Roll back.
-          onChange(post.id, linkBefore);
-          let msg = "Failed to remove reference video.";
-          try {
-            const body = (await res.json()) as { error?: string };
-            if (body?.error) msg = body.error;
-          } catch {
-            /* ignore non-JSON */
-          }
-          if (res.status === 403) {
-            toast.error("Reference videos are a Pro feature.");
-          } else {
-            toast.error(msg);
-          }
-        }
-      } catch (err) {
-        onChange(post.id, linkBefore);
-        toast.error(
-          err instanceof Error ? err.message : "Network error removing reference.",
-        );
-      } finally {
-        setUnlinking(false);
-      }
-    },
-    [
-      post.id,
-      post.referenceVideoType,
-      post.referenceVideoId,
+  //
+  // Single source of truth for the PATCH ... { type: null } flow. Used by:
+  //   * The × button on the chip (fire-and-forget — no further feedback).
+  //   * The viewer's "Unlink" CTA (awaits the boolean so it can suppress
+  //     its own success-toast on a rolled-back unlink — codex-review-2:
+  //     the viewer was previously firing the success toast BEFORE the
+  //     PATCH resolved, so a 4xx/5xx user-visible failure was masked).
+  //
+  // Returns `true` on success, `false` on failure.
+  const performUnlink = useCallback(async (): Promise<boolean> => {
+    if (unlinking) return false;
+    setUnlinking(true);
+    const linkBefore = {
+      type: post.referenceVideoType,
+      referenceVideoId: post.referenceVideoId,
       snapshot,
-      unlinking,
-      onChange,
-      toast,
-    ],
+    };
+    onChange(post.id, { type: null, referenceVideoId: null, snapshot: null });
+    try {
+      const res = await fetch(`/api/posts/${post.id}/reference-video`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: null, referenceVideoId: null }),
+      });
+      if (!res.ok) {
+        onChange(post.id, linkBefore);
+        let msg = "Failed to remove reference video.";
+        try {
+          const body = (await res.json()) as { error?: string };
+          if (body?.error) msg = body.error;
+        } catch {
+          /* ignore non-JSON */
+        }
+        if (res.status === 403) {
+          toast.error("Reference videos are a Pro feature.");
+        } else {
+          toast.error(msg);
+        }
+        return false;
+      }
+      return true;
+    } catch (err) {
+      onChange(post.id, linkBefore);
+      toast.error(
+        err instanceof Error ? err.message : "Network error removing reference.",
+      );
+      return false;
+    } finally {
+      setUnlinking(false);
+    }
+  }, [
+    post.id,
+    post.referenceVideoType,
+    post.referenceVideoId,
+    snapshot,
+    unlinking,
+    onChange,
+    toast,
+  ]);
+
+  // × button click handler — stops propagation, kicks off the PATCH
+  // without awaiting the result (the chip already flipped optimistically;
+  // we don't need to surface a success toast on the chip itself).
+  const handleUnlinkClick = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      void performUnlink();
+    },
+    [performUnlink],
   );
 
   // ─── Picker selection ────────────────────────────────────────────────────
@@ -200,7 +214,16 @@ export function ReferenceVideoCell({ post, onChange }: ReferenceVideoCellProps) 
   }
 
   // Linked state.
-  const title = truncateTitle(snapshot?.title ?? null, 22);
+  //
+  // If the snapshot is missing or malformed (legacy / hand-edited row)
+  // the viewer can't render a meaningful body, so we fall back to a chip
+  // whose ONLY affordance is the × unlink. Clicking the chip body is a
+  // no-op in that case (we don't open a viewer that shows nothing —
+  // codex-review-4). aria-disabled + visible copy convey the state.
+  const snapshotMissing = snapshot === null;
+  const title = snapshotMissing
+    ? "Reference unavailable"
+    : truncateTitle(snapshot?.title ?? null, 22);
   const thumb = snapshot?.thumbnailUrl ?? null;
 
   return (
@@ -212,17 +235,31 @@ export function ReferenceVideoCell({ post, onChange }: ReferenceVideoCellProps) 
         tabIndex={0}
         onClick={(e) => {
           e.stopPropagation();
-          setViewerOpen(true);
+          if (!snapshotMissing) setViewerOpen(true);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             e.stopPropagation();
-            setViewerOpen(true);
+            if (!snapshotMissing) setViewerOpen(true);
           }
         }}
-        className="inline-flex items-center gap-1.5 max-w-[160px] pl-0.5 pr-1 py-0.5 rounded-md bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40"
-        aria-label={`View reference video: ${title}`}
+        className={`inline-flex items-center gap-1.5 max-w-[160px] pl-0.5 pr-1 py-0.5 rounded-md bg-black/5 dark:bg-white/5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 ${
+          snapshotMissing
+            ? "cursor-not-allowed opacity-70"
+            : "hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+        }`}
+        aria-label={
+          snapshotMissing
+            ? "Reference video unavailable — remove it"
+            : `View reference video: ${title}`
+        }
+        aria-disabled={snapshotMissing ? "true" : undefined}
+        title={
+          snapshotMissing
+            ? "This reference video is no longer available. Use × to remove it."
+            : undefined
+        }
       >
         <span className="w-5 h-5 rounded overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
           {thumb ? (
@@ -240,7 +277,7 @@ export function ReferenceVideoCell({ post, onChange }: ReferenceVideoCellProps) 
         <span className="text-[10px] text-themed-muted truncate">{title}</span>
         <button
           type="button"
-          onClick={handleUnlink}
+          onClick={handleUnlinkClick}
           disabled={unlinking}
           aria-label="Remove reference video"
           className="shrink-0 ml-0.5 w-4 h-4 inline-flex items-center justify-center rounded text-themed-dim hover:text-red-600 dark:hover:text-red-400 hover:bg-red-600/10 transition-colors disabled:opacity-40"
@@ -255,14 +292,14 @@ export function ReferenceVideoCell({ post, onChange }: ReferenceVideoCellProps) 
           snapshot={snapshot}
           referenceType={post.referenceVideoType!}
           referenceVideoId={post.referenceVideoId!}
-          onUnlink={() => {
-            // Trigger the same unlink path the × button uses. Close the
-            // viewer ourselves; the cell's optimistic change call inside
-            // handleUnlink flips to the unlinked state automatically.
-            void handleUnlink({
-              stopPropagation: () => {},
-            } as unknown as React.MouseEvent);
-            setViewerOpen(false);
+          onUnlink={async () => {
+            // Await the PATCH so the viewer can suppress its own
+            // success-toast on a rolled-back unlink (codex-review-2).
+            // On success the viewer closes; on failure it stays open
+            // and the cell's toast.error has already fired.
+            const ok = await performUnlink();
+            if (ok) setViewerOpen(false);
+            return ok;
           }}
         />
       )}

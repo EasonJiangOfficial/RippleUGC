@@ -14,13 +14,17 @@
  * Transcript:
  *   * POST /api/transcribe { videoId } — only supported for
  *     PublicCreatorVideo (the route hard-fails 404 for any other source).
- *     The button is disabled for TrendVideo with a tooltip explaining why.
+ *     The button is disabled for TrendVideo with VISIBLE helper text
+ *     explaining why (codex-review-6: disabled controls can't be focused,
+ *     so a `title` attribute is unreachable by AT/keyboard users).
  *   * Result is cached per (referenceType, referenceVideoId) in a module-
  *     level Map so re-opening the viewer doesn't re-transcribe.
  *
  * Unlink:
- *   * Delegated to a parent callback (onUnlink) — the cell owns the
- *     PATCH because it also has to optimistically clear its own UI.
+ *   * Delegated to a parent callback (onUnlink) that returns a Promise<bool>.
+ *     The viewer only emits the "Reference video removed" toast and closes
+ *     itself when the PATCH resolves true (codex-review-2: the old sync
+ *     "fire and toast" pattern showed a green toast on a 4xx).
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
@@ -53,7 +57,12 @@ export interface ReferenceVideoViewerProps {
   readonly snapshot: ReferenceVideoSnapshot;
   readonly referenceType: ReferenceVideoType;
   readonly referenceVideoId: string;
-  readonly onUnlink: () => void;
+  /**
+   * Run the actual unlink PATCH. Resolves to `true` on success and
+   * `false` on failure / rollback. The viewer only toasts success
+   * and closes itself when this resolves true (codex-review-2).
+   */
+  readonly onUnlink: () => Promise<boolean>;
 }
 
 // ─── Component ──────────────────────────────────────────────────────────────
@@ -68,6 +77,7 @@ export function ReferenceVideoViewer({
 }: ReferenceVideoViewerProps) {
   const toast = useToast();
   const [confirmUnlink, setConfirmUnlink] = useState(false);
+  const [unlinking, setUnlinking] = useState(false);
   const [transcript, setTranscript] = useState<string | null>(() => {
     return transcriptCache.get(cacheKey(referenceType, referenceVideoId)) ?? null;
   });
@@ -90,7 +100,7 @@ export function ReferenceVideoViewer({
 
   // Transcript is only supported for PublicCreatorVideo because the
   // /api/transcribe route is wired to that table. TrendVideo lacks the
-  // necessary post-URL columns (caption only) — show the disabled button.
+  // necessary post-URL columns (caption only).
   const transcriptSupported = referenceType === "PUBLIC_CREATOR_VIDEO";
 
   const handleTranscript = useCallback(async () => {
@@ -137,10 +147,18 @@ export function ReferenceVideoViewer({
     }
   }, [transcriptSupported, transcribing, referenceType, referenceVideoId]);
 
-  const handleConfirmUnlink = useCallback(() => {
-    onUnlink();
-    toast.info("Reference video removed.");
-  }, [onUnlink, toast]);
+  const handleConfirmUnlink = useCallback(async () => {
+    if (unlinking) return;
+    setUnlinking(true);
+    try {
+      const ok = await onUnlink();
+      // Only toast on success — failures are surfaced by the cell's own
+      // toast.error inside performUnlink (codex-review-2).
+      if (ok) toast.info("Reference video removed.");
+    } finally {
+      setUnlinking(false);
+    }
+  }, [onUnlink, toast, unlinking]);
 
   return (
     <Modal isOpen={open} onClose={onClose} title="Reference video">
@@ -173,29 +191,40 @@ export function ReferenceVideoViewer({
 
         {/* Actions */}
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={handleTranscript}
-            disabled={!transcriptSupported || transcribing}
-            title={
-              !transcriptSupported
-                ? "Transcripts are only supported for creator videos."
-                : undefined
-            }
-          >
-            {transcribing ? (
-              <span className="inline-flex items-center gap-2">
-                <Spinner size="sm" />
-                Transcribing…
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-2">
-                <FileText className="w-4 h-4" />
-                {transcript ? "Show transcript" : "Generate transcript"}
+          <div className="inline-flex flex-col items-start gap-0.5">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={handleTranscript}
+              disabled={!transcriptSupported || transcribing}
+              aria-describedby={
+                !transcriptSupported ? "transcript-unsupported" : undefined
+              }
+            >
+              {transcribing ? (
+                <span className="inline-flex items-center gap-2">
+                  <Spinner size="sm" />
+                  Transcribing…
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-2">
+                  <FileText className="w-4 h-4" />
+                  {transcript ? "Show transcript" : "Generate transcript"}
+                </span>
+              )}
+            </Button>
+            {!transcriptSupported && (
+              // Visible helper text so the disabled reason is conveyed to
+              // keyboard users + AT (codex-review-6: a `title` attribute
+              // on a disabled button is unreachable).
+              <span
+                id="transcript-unsupported"
+                className="text-[10px] text-themed-dim"
+              >
+                Transcripts are only available for creator videos.
               </span>
             )}
-          </Button>
+          </div>
 
           {confirmUnlink ? (
             <div className="inline-flex items-center gap-2 text-xs">
@@ -204,13 +233,15 @@ export function ReferenceVideoViewer({
                 type="button"
                 variant="danger"
                 onClick={handleConfirmUnlink}
+                disabled={unlinking}
               >
-                Confirm
+                {unlinking ? "Removing…" : "Confirm"}
               </Button>
               <Button
                 type="button"
                 variant="ghost"
                 onClick={() => setConfirmUnlink(false)}
+                disabled={unlinking}
               >
                 Cancel
               </Button>
