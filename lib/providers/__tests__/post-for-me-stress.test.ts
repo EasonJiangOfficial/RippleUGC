@@ -148,7 +148,7 @@ describe("POST_FOR_ME stress", () => {
     }
   });
 
-  it("drains a 300-item feed (6 pages × 50) within the page cap", async () => {
+  it("drains a 300-item feed (6 pages × 50) honoring has_more=false", async () => {
     let page = 0;
     mockAxiosGet.mockImplementation(() => {
       const items = Array.from({ length: 50 }, (_, i) => ({

@@ -9,7 +9,7 @@
  *   - disconnectSocialAccount: endpoint shape
  *   - Edge cases: missing API key, missing providerAccountId, axios errors,
  *     PFM 404 ("credentials not found"), poll timeout, poll failure
- *   - Stress: 6-page pagination cap, large feed item batches
+ *   - Stress: page-cap pagination guard, large feed item batches
  */
 import {
   describe,
@@ -611,8 +611,12 @@ describe("POST_FOR_ME provider", () => {
       expect(call3Params.cursor).toBe("cur-3");
     });
 
-    it("stops at the 6-page cap to avoid runaway requests (stress)", async () => {
+    it("stops at the page cap to avoid runaway requests (stress)", async () => {
       // Every page reports has_more=true with a non-null cursor — infinite.
+      // Cap must be high enough to cover real long-tail accounts (heavy
+      // Liftoff-style campaigns) but still finite so a buggy PFM response
+      // can't pin a serverless function. Currently MAX_PAGES=40 × 50 = 2000.
+      const EXPECTED_MAX_PAGES = 40;
       mockAxiosGet.mockResolvedValue({
         data: {
           data: [{ platform: "instagram", platform_post_id: "loop", metrics: {}, media: [] }],
@@ -620,15 +624,23 @@ describe("POST_FOR_ME provider", () => {
         },
       });
       mockPlatformPostUpsert.mockResolvedValue({});
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
       const { postForMeProvider } = await import("../post-for-me");
 
       const result = await postForMeProvider.syncPosts(
         makeAccount({ platform: "INSTAGRAM" }),
       );
 
-      // 6 pages × 1 item — should stop at the cap, not loop forever.
-      expect(mockAxiosGet).toHaveBeenCalledTimes(6);
-      expect(result.synced).toBe(6);
+      // N pages × 1 item — should stop at the cap, not loop forever.
+      expect(mockAxiosGet).toHaveBeenCalledTimes(EXPECTED_MAX_PAGES);
+      expect(result.synced).toBe(EXPECTED_MAX_PAGES);
+      // Truncation MUST surface in logs so it's diagnosable — silent
+      // truncation is what produced the original "Sync but new vids missing"
+      // bug. Don't let this regress.
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/feed truncated at MAX_PAGES/),
+      );
+      warnSpy.mockRestore();
     });
 
     it("handles a single page with 50 items efficiently (batch upsert)", async () => {

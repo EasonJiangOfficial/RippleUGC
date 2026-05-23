@@ -534,10 +534,27 @@ async function fetchSocialAccountFeed(
 ): Promise<PfmFeedItem[]> {
   const items: PfmFeedItem[] = [];
   let cursor: string | null = null;
-  const MAX_PAGES = 6;
+  // PFM doesn't promise sort order on the feed endpoint (see comment on
+  // findRecentSocialAccount), so we can't assume "new videos always land on
+  // page 1". For accounts with long histories (e.g. heavy Liftoff campaign
+  // accounts) we have to actually drain the cursor or recent videos can
+  // silently fall outside the window. Old cap of 6×50=300 was too low — it
+  // produced "I hit Sync but not all new vids showed up" reports.
+  //
+  // Bound is still finite so a runaway/buggy PFM response can't pin a Vercel
+  // serverless function: 40 pages × 50 = up to 2000 items, ~40 sequential
+  // HTTP calls in the worst case. If a real account ever exceeds this, the
+  // warning log below makes it visible instead of failing silently.
+  const PAGE_LIMIT = 50;
+  const MAX_PAGES = 40;
+  let lastHasMore: boolean | undefined;
+  let page = 0;
 
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const params: Record<string, string> = { expand: "metrics", limit: "50" };
+  for (; page < MAX_PAGES; page++) {
+    const params: Record<string, string> = {
+      expand: "metrics",
+      limit: String(PAGE_LIMIT),
+    };
     if (cursor) params.cursor = cursor;
     const res = await axios.get<PfmFeedResponse>(
       `${getApiBase()}/v1/social-account-feeds/${encodeURIComponent(providerAccountId)}`,
@@ -551,7 +568,17 @@ async function fetchSocialAccountFeed(
     items.push(...pageItems);
     // Pagination: meta.cursor + meta.has_more (NOT next_cursor).
     cursor = res.data?.meta?.cursor ?? null;
-    if (!cursor || res.data?.meta?.has_more === false) break;
+    lastHasMore = res.data?.meta?.has_more;
+    if (!cursor || lastHasMore === false) break;
+  }
+
+  // If we exited because we hit the cap (cursor still present and PFM still
+  // reports more), surface it so it's diagnosable in logs instead of users
+  // wondering why recent uploads went missing.
+  if (page >= MAX_PAGES && cursor && lastHasMore !== false) {
+    console.warn(
+      `[POST_FOR_ME sync] account=${providerAccountId} feed truncated at MAX_PAGES=${MAX_PAGES} (${items.length} items fetched, PFM still has more). Bump MAX_PAGES if this account is real and not an API loop.`,
+    );
   }
 
   return items;
