@@ -181,6 +181,44 @@ export async function objectExists(path: string): Promise<boolean> {
 }
 
 /**
+ * Fetch S3 object metadata (HEAD only — no body bytes). Returns `null` on
+ * 404; throws on any other error.
+ *
+ * Used by callers that need the object's `ContentLength` BEFORE
+ * downloading it — e.g. the skill-output cache enforces a 200 MB cap on
+ * its tarball, and without a HEAD preflight a tampered/oversized object
+ * would fill `/tmp` before the post-download size check ran.
+ */
+export async function headObject(path: string): Promise<
+  { contentLength: number | null; contentType: string | null } | null
+> {
+  const client = getS3Client();
+  try {
+    const res = await client.send(
+      new HeadObjectCommand({ Bucket: getBucket(), Key: path }),
+    );
+    return {
+      contentLength:
+        typeof res.ContentLength === "number" ? res.ContentLength : null,
+      contentType: res.ContentType ?? null,
+    };
+  } catch (err: unknown) {
+    if (
+      typeof err === "object" &&
+      err !== null &&
+      "$metadata" in err &&
+      typeof (err as { $metadata?: { httpStatusCode?: number } }).$metadata
+        ?.httpStatusCode === "number" &&
+      (err as { $metadata: { httpStatusCode: number } }).$metadata
+        .httpStatusCode === 404
+    ) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+/**
  * Download an S3 object to a local file. Used by the transcoder to read the
  * source video onto the worker's local disk so ffmpeg/ffprobe can operate on
  * it. The caller is responsible for cleaning up the file when done.

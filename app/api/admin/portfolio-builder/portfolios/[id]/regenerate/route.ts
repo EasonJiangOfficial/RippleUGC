@@ -14,7 +14,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
-import { regenerationFeedbackSchema } from "@/lib/portfolio/schema";
+import { adminRegenerationFeedbackSchema } from "@/lib/portfolio/schema";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
 
 export async function POST(
@@ -27,14 +27,14 @@ export async function POST(
   const { id } = await params;
 
   const body = await req.json().catch(() => null);
-  const parsed = regenerationFeedbackSchema.safeParse(body);
+  const parsed = adminRegenerationFeedbackSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.errors[0]?.message ?? "Invalid feedback" },
       { status: 400 },
     );
   }
-  const { feedback } = parsed.data;
+  const { feedback, forceFreshGenerate } = parsed.data;
 
   const portfolio = await prisma.portfolio.findUnique({ where: { id } });
   if (!portfolio || portfolio.status === "DELETED") {
@@ -75,6 +75,9 @@ export async function POST(
       portfolioId: portfolio.id,
       jobId,
       type: "REGENERATION",
+      // Admin escape hatch: bypass the skill-output cache so a skill-source
+      // change can be verified end-to-end on a one-off retry. Default false.
+      forceFreshGenerate: forceFreshGenerate === true,
     });
     await prisma.portfolioJob.update({
       where: { id: jobId },

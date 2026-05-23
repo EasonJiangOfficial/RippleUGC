@@ -282,6 +282,22 @@ export const regenerationFeedbackSchema = z.object({
 export type RegenerationFeedback = z.infer<typeof regenerationFeedbackSchema>;
 
 /**
+ * Admin-only extension of the regeneration feedback schema.
+ *
+ * `forceFreshGenerate` bypasses the skill-output cache on the worker so a
+ * skill-source bump (which the brief hash alone doesn't capture) can be
+ * verified end-to-end on a one-off retry. The creator route deliberately
+ * does NOT accept this — see admin regenerate route for the only call
+ * site that surfaces it on the API.
+ */
+export const adminRegenerationFeedbackSchema = regenerationFeedbackSchema.extend({
+  forceFreshGenerate: z.boolean().optional(),
+});
+export type AdminRegenerationFeedback = z.infer<
+  typeof adminRegenerationFeedbackSchema
+>;
+
+/**
  * Collect every asset storagePath referenced anywhere in a validated brief.
  * Used by the submit route to persist `PortfolioAsset` rows and by the worker
  * to sign download URLs.
