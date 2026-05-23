@@ -24,6 +24,7 @@ import {
   flattenEnabledOptions,
   nextEnabledIndex,
   disabledReasonFor,
+  needsFullEditFlow,
   STATUS_GROUPS,
 } from "@/lib/planner/status-picker";
 import {
@@ -152,10 +153,8 @@ describe("buildPickerOptions — REJECTED is API-blocked", () => {
 // ─── User matrix transitions ───────────────────────────────────────────────
 
 describe("buildPickerOptions — matrix-driven enablement", () => {
-  it("from PENDING_APPROVAL → SCHEDULED and CANCELLED are enabled", () => {
-    expect(enabledStatuses("PENDING_APPROVAL").sort()).toEqual(
-      ["CANCELLED", "SCHEDULED"].sort(),
-    );
+  it("from PENDING_APPROVAL only CANCELLED is enabled (SCHEDULED goes via /approve)", () => {
+    expect(enabledStatuses("PENDING_APPROVAL")).toEqual(["CANCELLED"]);
   });
 
   it("from SCHEDULED → PENDING_APPROVAL and CANCELLED are enabled", () => {
@@ -164,16 +163,12 @@ describe("buildPickerOptions — matrix-driven enablement", () => {
     );
   });
 
-  it("from FAILED → SCHEDULED and CANCELLED are enabled", () => {
-    expect(enabledStatuses("FAILED").sort()).toEqual(
-      ["CANCELLED", "SCHEDULED"].sort(),
-    );
+  it("from FAILED only CANCELLED is enabled (SCHEDULED needs scheduledAt via slideout)", () => {
+    expect(enabledStatuses("FAILED")).toEqual(["CANCELLED"]);
   });
 
-  it("from REJECTED → SCHEDULED and PENDING_APPROVAL are enabled", () => {
-    expect(enabledStatuses("REJECTED").sort()).toEqual(
-      ["PENDING_APPROVAL", "SCHEDULED"].sort(),
-    );
+  it("from REJECTED only PENDING_APPROVAL is enabled (SCHEDULED goes via slideout)", () => {
+    expect(enabledStatuses("REJECTED")).toEqual(["PENDING_APPROVAL"]);
   });
 
   it("from PUBLISHED → no options are enabled (terminal)", () => {
@@ -230,9 +225,7 @@ describe("disabledReasonFor", () => {
 // ─── Keyboard navigation helpers ───────────────────────────────────────────
 
 describe("flattenEnabledOptions", () => {
-  it("returns ENABLED statuses in spec group order (To-do → In progress → Complete → Failed)", () => {
-    // From SCHEDULED, PENDING_APPROVAL (To-do group) comes before CANCELLED
-    // (Failed/cancelled group).
+  it("returns ENABLED statuses in spec group order (To-do -> Failed)", () => {
     const flat = flattenEnabledOptions(buildPickerOptions("SCHEDULED"));
     expect(flat).toEqual(["PENDING_APPROVAL", "CANCELLED"]);
   });
@@ -265,4 +258,49 @@ describe("nextEnabledIndex", () => {
     expect(nextEnabledIndex(0, 1, 0)).toBe(-1);
     expect(nextEnabledIndex(-1, -1, 0)).toBe(-1);
   });
+});
+
+
+// ─── PATCH_INSUFFICIENT (codex-review-2) ───────────────────────────────────
+
+describe("needsFullEditFlow — PATCH-insufficient transitions", () => {
+  it.each<[PostStatus, PostStatus]>([
+    ["PENDING_APPROVAL", "SCHEDULED"],
+    ["REJECTED", "SCHEDULED"],
+    ["FAILED", "SCHEDULED"],
+  ])(
+    "%s -> %s needs the full edit flow (slideout / approve / reschedule)",
+    (from, to) => {
+      expect(needsFullEditFlow(from, to)).toBe(true);
+    },
+  );
+
+  it("SCHEDULED -> PENDING_APPROVAL is a pure status flip", () => {
+    expect(needsFullEditFlow("SCHEDULED", "PENDING_APPROVAL")).toBe(false);
+  });
+
+  it("PENDING_APPROVAL -> CANCELLED is a pure status flip", () => {
+    expect(needsFullEditFlow("PENDING_APPROVAL", "CANCELLED")).toBe(false);
+  });
+
+  it("FAILED -> CANCELLED is a pure status flip", () => {
+    expect(needsFullEditFlow("FAILED", "CANCELLED")).toBe(false);
+  });
+
+  it("REJECTED -> PENDING_APPROVAL is a pure status flip", () => {
+    expect(needsFullEditFlow("REJECTED", "PENDING_APPROVAL")).toBe(false);
+  });
+});
+
+describe("buildPickerOptions — PATCH-insufficient transitions are disabled", () => {
+  it.each<PostStatus>(["PENDING_APPROVAL", "REJECTED", "FAILED"])(
+    "from %s the SCHEDULED option is disabled with an 'open the post' tooltip",
+    (from) => {
+      const opts = buildPickerOptions(from).flatMap((g) => g.options);
+      const opt = opts.find((o) => o.status === "SCHEDULED");
+      expect(opt).toBeDefined();
+      expect(opt!.enabled).toBe(false);
+      expect(opt!.disabledReason).toMatch(/open|schedule|approve/i);
+    },
+  );
 });
