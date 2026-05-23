@@ -554,10 +554,12 @@ async function runClaudeCli(
 
     // Heartbeat: emit an INFO row every minute of silence so the live log
     // never goes mysteriously quiet during the legitimate 10-15 min Claude
-    // generation window. `touch()` resets the silence clock on every chunk;
-    // `stop()` runs on both `error` and `close`. The heartbeat is its own
-    // log line via logger.info — it is NOT appended to stdoutBuf/stderrBuf
-    // so it never contaminates the GenerationError tails.
+    // generation window. `touch()` retires the heartbeat permanently the
+    // moment Claude emits the first chunk (touch === stop per spec); the
+    // `error` and `close` handlers also call `stop()` so the timer is
+    // always released. The heartbeat is its own log line via logger.info —
+    // NOT appended to stdoutBuf/stderrBuf so it never contaminates the
+    // GenerationError tails.
     const heartbeat = createCliHeartbeat({ logger });
     const lineBuffers: Record<"stdout" | "stderr", string> = {
       stdout: "",
