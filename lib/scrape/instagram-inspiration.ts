@@ -491,7 +491,16 @@ export async function fetchInstagramPostViaRapidApi(
   postUrlOrShortcode: string,
 ): Promise<RapidApiSinglePostResult | null> {
   const rapidApiKey = process.env.RAPIDAPI_KEY;
-  if (!rapidApiKey) return null;
+  if (!rapidApiKey) {
+    // INFO-level so operators can grep production logs and immediately see
+    // the missing-env-var case — previously this branch returned null silently
+    // and the caller wrapped it as a generic "rapidapi returned no data"
+    // error which was indistinguishable from an empty-payload response.
+    console.warn(
+      `[IG Single] RAPIDAPI_KEY not set — skipping RapidAPI (${postUrlOrShortcode})`,
+    );
+    return null;
+  }
 
   const mediaType = inferInstagramMediaType(postUrlOrShortcode);
   console.log(
@@ -527,7 +536,20 @@ export async function fetchInstagramPostViaRapidApi(
     return null;
   }
 
+  // ── Diagnostic logging ─────────────────────────────────────────────────
+  // Surface the response shape at INFO level so future "rapidapi returned
+  // no data" failures self-explain in production logs (no need to
+  // re-instrument). We deliberately log the TOP-LEVEL KEYS only — never the
+  // raw payload — because captions can contain PII and thumbnails are
+  // signed URLs we don't want in log aggregators.
   const data: Record<string, unknown> = res.data ?? {};
+  const topLevelKeys = Object.keys(data);
+  console.log(
+    `[IG Single] RapidAPI response status=${res.status ?? "n/a"} ` +
+      `topLevelKeys=[${topLevelKeys.join(",") || "<empty>"}] ` +
+      `for ${postUrlOrShortcode}`,
+  );
+
   // The endpoint sometimes wraps the media in `data` / `items[0]`.
   const media: Record<string, unknown> = (
     (data.data as Record<string, unknown> | undefined) ??
@@ -536,25 +558,38 @@ export async function fetchInstagramPostViaRapidApi(
   ) as Record<string, unknown>;
 
   if (!media || typeof media !== "object") {
-    console.warn(`[IG Single] RapidAPI returned empty body for ${postUrlOrShortcode}`);
+    console.warn(
+      `[IG Single] RapidAPI bail=empty-body (no media object) for ${postUrlOrShortcode}`,
+    );
     return null;
   }
 
   // Surface API-level errors (rate limit, "media not found", etc.) as null.
   if (typeof media.error === "string" || typeof media.message === "string") {
     const apiErr = (media.error as string) ?? (media.message as string);
-    console.warn(`[IG Single] RapidAPI returned error payload: ${apiErr}`);
+    console.warn(
+      `[IG Single] RapidAPI bail=error-payload (${apiErr}) for ${postUrlOrShortcode}`,
+    );
     return null;
   }
 
-  const platformVideoId =
+  // Numeric IG media id (`pk` / `id`) is the strong signal — the shortcode /
+  // `code` is only the URL slug, which we already know from the request,
+  // so it's tracked separately and is NOT enough on its own to call this
+  // a successful fetch (see the guard below).
+  const strongVideoId =
     typeof media.pk === "string" || typeof media.pk === "number"
       ? String(media.pk)
       : typeof media.id === "string" || typeof media.id === "number"
         ? String(media.id)
-        : typeof media.shortcode === "string"
-          ? media.shortcode
-          : null;
+        : null;
+  const weakVideoId =
+    typeof media.shortcode === "string"
+      ? media.shortcode
+      : typeof media.code === "string"
+        ? media.code
+        : null;
+  const platformVideoId = strongVideoId ?? weakVideoId;
 
   const captionEdges = (media.edge_media_to_caption as Record<string, unknown> | undefined)
     ?.edges as Array<Record<string, unknown>> | undefined;
@@ -572,7 +607,8 @@ export async function fetchInstagramPostViaRapidApi(
     (typeof media.display_url === "string" ? media.display_url : null) ??
     (typeof media.thumbnail_url === "string" ? media.thumbnail_url : null) ??
     (typeof imageCandidates?.[0]?.url === "string" ? (imageCandidates[0].url as string) : null) ??
-    (typeof media.thumbnail === "string" ? media.thumbnail : null);
+    (typeof media.thumbnail === "string" ? media.thumbnail : null) ??
+    (typeof media.thumbnail_src === "string" ? media.thumbnail_src : null);
 
   // Normalize counts up-front: any non-finite value (NaN, "N/A", undefined)
   // collapses to 0 so the "no usable fields" check below works correctly.
@@ -608,18 +644,35 @@ export async function fetchInstagramPostViaRapidApi(
     }
   }
 
-  // If we got literally nothing usable, treat as failure so caller can fall back.
-  if (
-    !platformVideoId &&
-    !caption &&
-    !thumbnailUrl &&
-    viewCount === 0 &&
-    likeCount === 0 &&
-    commentCount === 0 &&
-    !postedAt
-  ) {
+  // ── "No usable fields" guard (loosened) ─────────────────────────────────
+  // Previously this required EVERY signal to be falsy before bailing, which
+  // rejected perfectly valid reel payloads that just had no caption or no
+  // like-count. The truly meaningful signals are:
+  //   - a STRONG numeric media id (pk/id — the only id type IG uses for
+  //     dedupe across endpoints), OR
+  //   - a thumbnail (the field the example-video UI strictly needs), OR
+  //   - any non-zero count or a valid postedAt (real engagement / metadata),
+  //   - or a caption.
+  // We deliberately do NOT count a bare `shortcode`/`code` as a usable
+  // signal — that's just the URL slug we sent in, so the API echoing it
+  // back doesn't prove the lookup succeeded.
+  //
+  // Both the structured `bail=no-usable-fields` tag (for log grepping)
+  // and the legacy "no usable fields" phrase are present so older log
+  // queries / tests keep working.
+  const hasUsableSignal =
+    Boolean(strongVideoId) ||
+    Boolean(thumbnailUrl) ||
+    viewCount > 0 ||
+    likeCount > 0 ||
+    commentCount > 0 ||
+    postedAt !== null ||
+    Boolean(caption);
+
+  if (!hasUsableSignal) {
     console.warn(
-      `[IG Single] RapidAPI payload had no usable fields for ${postUrlOrShortcode}`,
+      `[IG Single] RapidAPI bail=no-usable-fields — payload had no usable fields ` +
+        `(keys=[${Object.keys(media).slice(0, 12).join(",")}]) for ${postUrlOrShortcode}`,
     );
     return null;
   }

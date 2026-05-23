@@ -8,12 +8,56 @@
  * Runs on the Railway worker (registered from worker/index.ts) to avoid
  * Vercel IP blocks. Wired into the worker process via a side-effect import.
  */
+import { execSync } from "child_process";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { fetchSingleVideo } from "@/lib/scrape/fetch-single-video";
 import { uploadBuffer, getPublicUrl } from "@/lib/storage";
 import type { ExampleVideoJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+
+/**
+ * Ensure yt-dlp is on PATH for the fallback metadata path
+ * (RapidAPI is the primary; yt-dlp is the safety net when RapidAPI is
+ * unavailable or returns nothing usable).
+ *
+ * Mirrors the install pattern from worker/scrape.ts: idempotent — if yt-dlp
+ * is already present (Dockerfile install, dev env, etc.) this is a no-op.
+ * Failure is non-fatal — example-video jobs continue to work via RapidAPI;
+ * only the fallback path is degraded.
+ */
+function ensureYtDlpInstalled(): void {
+  try {
+    execSync("which yt-dlp", { stdio: "ignore" });
+    console.log("[example-video] yt-dlp found on PATH");
+    return;
+  } catch {
+    // Not on PATH — try to install.
+  }
+  console.log("[example-video] Installing yt-dlp...");
+  try {
+    execSync(
+      "curl --fail --location --max-time 30 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && chmod +x /usr/local/bin/yt-dlp",
+      { stdio: "inherit" },
+    );
+    console.log("[example-video] yt-dlp installed to /usr/local/bin ✓");
+  } catch {
+    try {
+      execSync(
+        "curl --fail --location --max-time 30 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp && chmod +x /tmp/yt-dlp",
+        { stdio: "inherit" },
+      );
+      process.env.PATH = `/tmp:${process.env.PATH}`;
+      console.log("[example-video] yt-dlp installed to /tmp ✓");
+    } catch {
+      console.warn(
+        "[example-video] Could not install yt-dlp — fallback metadata path disabled, relying on RapidAPI",
+      );
+    }
+  }
+}
+
+ensureYtDlpInstalled();
 
 
 /**

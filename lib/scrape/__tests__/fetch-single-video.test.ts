@@ -391,3 +391,218 @@ describe("parseVideoUrl", () => {
     );
   });
 });
+
+// ─── Loosened "no usable fields" guard + diagnostic logging ─────────────────
+// These tests pin the regression fix for the user-reported failure mode:
+//   "Could not fetch Instagram video metadata (rapidapi returned no data
+//    and yt-dlp/oembed failed: yt-dlp error: spawn yt-dlp ENOENT)"
+// for three real IG reels. The old guard required EVERY signal to be falsy,
+// so a payload with thumbnail + play_count but no caption / like count was
+// wrongly rejected. The fix accepts any single useful signal.
+describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
+  const IG_URL = "https://www.instagram.com/reel/DRfFHShEbOr/";
+
+  it("returns a result when only a thumbnail is present (caption + counts empty)", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    // Minimum useful payload: only display_url is present. Pre-fix this
+    // would have been rejected by the all-falsy guard.
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        display_url: "https://cdn.instagram.com/thumb-only.jpg",
+      },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+    expect(result).not.toBeNull();
+    expect(result?.thumbnailUrl).toBe("https://cdn.instagram.com/thumb-only.jpg");
+    expect(result?.viewCount).toBe(0);
+    expect(result?.likeCount).toBe(0);
+    expect(result?.commentCount).toBe(0);
+  });
+
+  it("returns a result when only a play count is present (no caption, no thumb)", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        video_play_count: 50_000,
+      },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+    expect(result).not.toBeNull();
+    expect(result?.viewCount).toBe(50_000);
+  });
+
+  it("maps a realistic reel payload (id + thumb + counts + ts) with all fields", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        pk: "3654783891234567890",
+        code: "DRfFHShEbOr",
+        media_type: 2, // 2 = video/reel
+        product_type: "clips",
+        image_versions2: {
+          candidates: [{ url: "https://cdn.instagram.com/reel-thumb.jpg" }],
+        },
+        video_play_count: 1_234_567,
+        like_count: 45_678,
+        comment_count: 234,
+        caption: { text: "real reel caption" },
+        taken_at: 1_700_000_000,
+      },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+    expect(result).not.toBeNull();
+    expect(result?.platformVideoId).toBe("3654783891234567890");
+    expect(result?.thumbnailUrl).toBe("https://cdn.instagram.com/reel-thumb.jpg");
+    expect(result?.caption).toBe("real reel caption");
+    expect(result?.viewCount).toBe(1_234_567);
+    expect(result?.likeCount).toBe(45_678);
+    expect(result?.commentCount).toBe(234);
+    expect(result?.postedAt).toEqual(new Date(1_700_000_000 * 1000));
+  });
+
+  it("logs the RapidAPI response status and top-level keys at INFO for diagnostics", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        pk: "42",
+        display_url: "https://cdn/x.jpg",
+        media_type: 2,
+      },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    await fetchInstagramPostViaRapidApi(IG_URL);
+
+    // At least one log call should contain status=200 + the top-level keys.
+    const diagnosticLog = logSpy.mock.calls.some((args) =>
+      args.some(
+        (a) =>
+          typeof a === "string" &&
+          a.includes("RapidAPI response status=200") &&
+          a.includes("topLevelKeys="),
+      ),
+    );
+    expect(diagnosticLog).toBe(true);
+    logSpy.mockRestore();
+  });
+
+  it("logs WARN with the missing-key reason when RAPIDAPI_KEY is unset", async () => {
+    // No RAPIDAPI_KEY set in env.
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    // Reset modules so the helper picks up the absent env var fresh.
+    vi.resetModules();
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+
+    expect(result).toBeNull();
+    const missingKeyLog = warnSpy.mock.calls.some((args) =>
+      args.some(
+        (a) => typeof a === "string" && a.includes("RAPIDAPI_KEY not set"),
+      ),
+    );
+    expect(missingKeyLog).toBe(true);
+    expect(mockAxiosGet).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("logs WARN with `bail=no-usable-fields` when the payload is truly empty", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        // No id, no thumb, no counts, no caption, no timestamp.
+        random_field: "ignored",
+      },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+
+    expect(result).toBeNull();
+    const bailLog = warnSpy.mock.calls.some((args) =>
+      args.some(
+        (a) =>
+          typeof a === "string" && a.includes("bail=no-usable-fields"),
+      ),
+    );
+    expect(bailLog).toBe(true);
+    warnSpy.mockRestore();
+  });
+
+  it("bails when ONLY the shortcode/code echo is present (no strong id, no metadata)", async () => {
+    // Defense against the API echoing back the shortcode we sent in. A
+    // bare `code` / `shortcode` proves nothing — without pk/id/thumb/counts
+    // we should fall back to yt-dlp instead of returning all-zeros.
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: { code: "DRfFHShEbOr" },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+
+    expect(result).toBeNull();
+  });
+
+  it("logs WARN with `bail=error-payload` when the API returns a structured error", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: { error: "media not found" },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+
+    expect(result).toBeNull();
+    const bailLog = warnSpy.mock.calls.some((args) =>
+      args.some(
+        (a) =>
+          typeof a === "string" && a.includes("bail=error-payload"),
+      ),
+    );
+    expect(bailLog).toBe(true);
+    warnSpy.mockRestore();
+  });
+});
