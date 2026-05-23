@@ -25,6 +25,10 @@ import {
   viewsByPlatform,
   type ViewBonusTier,
 } from "@/lib/campaign-earnings";
+import {
+  sortVideosByMostRecentMatch,
+  sortVideosByOldestMatch,
+} from "@/lib/matching/sort";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ChevronLeft,
@@ -923,11 +927,17 @@ export default function CampaignDetailPage() {
   };
 
   const sortedVideos = useMemo(() => {
+    // "Newest" / "Oldest" use MAX(posts[].postedAt) so a matched group whose
+    // latest cross-platform appearance is more recent ranks higher — see
+    // lib/matching/sort.ts for the full sort-key rationale and tiebreaker.
     if (videosSortBy === "newest") {
-      return [...campaignVideos].sort((a, b) => new Date(b.postedAt ?? 0).getTime() - new Date(a.postedAt ?? 0).getTime());
+      return sortVideosByMostRecentMatch(campaignVideos);
     }
     if (videosSortBy === "oldest") {
-      return [...campaignVideos].sort((a, b) => new Date(a.postedAt ?? 0).getTime() - new Date(b.postedAt ?? 0).getTime());
+      // Explicit ascending sort — NOT `...newest().reverse()` because reverse
+      // flips the id tiebreaker direction, which makes cards with identical
+      // postedAt swap places when toggling Newest ↔ Oldest.
+      return sortVideosByOldestMatch(campaignVideos);
     }
     const key = videosSortBy === "views" ? "totalViews" : videosSortBy === "likes" ? "totalLikes" : "totalComments";
     const sorted = [...campaignVideos].sort((a, b) => a[key] - b[key]);
