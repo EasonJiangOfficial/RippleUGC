@@ -1479,6 +1479,27 @@ model PortfolioAsset {
   width       Int?
   height      Int?
   caption     String?
+  /**
+   * Brand/client this asset was created for, e.g. "TurboAI".
+   *
+   * Only meaningful for VIRAL_SCREENSHOT kind — surfaced by the creator
+   * form's viral step so each viral image can be tagged with the brand it
+   * was made for. The scaffold's BrandBreakdown derives per-brand result
+   * rows from these tags. Nullable: other asset kinds carry no value and
+   * legacy rows persisted before this column existed default to NULL.
+   */
+  brand       String?
+  /**
+   * Organic view count for this asset, kept verbatim as a display string
+   * (e.g. "880k+" or "1.2M").
+   *
+   * Only meaningful for VIRAL_SCREENSHOT kind — the scaffold's ExampleUGC
+   * section renders it as a sub-caption below the thumbnail so the
+   * showcase reads as credibility proof, not a gallery. Capped at 32 chars
+   * to match the assetRefSchema cap. Nullable for the same reasons as
+   * `brand` above.
+   */
+  viewCount   String?
   sortOrder   Int                @default(0)
   createdAt   DateTime           @default(now())
 

@@ -1,0 +1,148 @@
+---
+/**
+ * ExampleUGC — the example-UGC gallery (was: "Viral moments / ViralShowcase").
+ *
+ * Renders VIRAL_SCREENSHOT assets as a constrained-thumbnail grid. Each tile
+ * carries:
+ *   - the screenshot image
+ *   - an optional brand chip (the client the piece was made for)
+ *   - an optional view-count sub-caption (organic reach, kept verbatim)
+ *   - an optional plain caption (e.g. niche / hook)
+ *
+ * SKILL CONTRACT (fixed props):
+ *   items   — { src, caption?, brand?, viewCount? }[]
+ *             `src`        public path to the screenshot
+ *             `caption`    optional plain caption
+ *             `brand`      optional brand tag (clients only — shown as chip)
+ *             `viewCount`  optional verbatim view count, e.g. "880k+"
+ *   eyebrow — section kicker
+ *   heading — section title
+ *   lead    — optional supporting line
+ *
+ * LAYOUT CONTRACT (content-count-aware grid + 375px-first):
+ *   - Uses `repeat(auto-fit, minmax(min(100%, 240px), 1fr))` so the grid:
+ *     * wraps to ONE column on a 375px-wide viewport (minmax floors to 100%
+ *       when the parent is narrower than the min target — no horizontal scroll
+ *       on iPhone-SE-class devices),
+ *     * fills to the natural max (4–5 cols) on desktop,
+ *     * NEVER sprawls when only 1–3 items are provided — short item arrays
+ *       center-justify their items so a 2-item input doesn't leave 3 empty
+ *       grid cells dragging the layout off-balance.
+ *   - Every tile is bounded by `aspect-[4/5]` so a screenshot with extreme
+ *     proportions can't shove neighbours off-screen.
+ *
+ * `/critique` checklist:
+ *   [x] No dead horizontal space when N < natural-max (`justify-center` kicks in).
+ *   [x] No image renders viewport-width outside the Hero.
+ *   [x] 375px viewport: one tight column, captions readable.
+ */
+import SectionHeader from "./SectionHeader.astro";
+import Reveal from "./Reveal.tsx";
+
+interface ShowcaseItem {
+  /** Public path to the screenshot (e.g. /assets/viral_screenshot-xxx.jpg). */
+  src: string;
+  caption?: string | null;
+  /** Brand/client this piece was made for. Renders as a small chip. */
+  brand?: string | null;
+  /** Verbatim view count, e.g. "880k+" / "1.2M". Renders as a sub-caption. */
+  viewCount?: string | null;
+}
+
+interface Props {
+  items: ShowcaseItem[];
+  eyebrow?: string;
+  heading?: string;
+  lead?: string;
+}
+
+const {
+  items,
+  eyebrow = "Example UGC",
+  heading = "Example UGC",
+  lead = "A snapshot of the content I've been making — every piece tagged with its organic reach.",
+} = Astro.props;
+
+// Choose the grid-template-columns style based on item count.
+//
+// `auto-fit + minmax(MIN, 1fr)` is the classic content-count-aware recipe but
+// it has a sharp edge: the resolved tracks STRETCH to fill the container even
+// when N is small. A creator with 2 viral screenshots ends up with two
+// half-viewport-wide tiles — dead horizontal space inside the tiles, which
+// is exactly the bug we just removed. The fix is a hard upper bound on each
+// track: `minmax(MIN, 320px)` clamps each track at the tile's max width so
+// extra horizontal space stays OUTSIDE the cells, and `justify-content:
+// center` re-centers the short row inside the container.
+//
+// On the 375px viewport `min(100%, 240px)` still resolves the lower bound to
+// 100% of the parent so the grid wraps to a single column without the tile
+// blowing out horizontally.
+const gridStyle =
+  items.length >= 4
+    ? // Natural-max layout: fill the row, no horizontal centering needed.
+      "grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));"
+    : // Short-row layout: each track CAPPED at 320px so unused horizontal
+      // space ends up at the gutters (which justify-content:center collapses
+      // symmetrically), not inside the tiles.
+      "grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 320px)); justify-content: center;";
+---
+
+{
+  items.length > 0 && (
+    <section
+      id="example-ugc"
+      class="section bg-surface"
+      aria-label="Example UGC gallery"
+    >
+      <div class="container-page">
+        <SectionHeader eyebrow={eyebrow} title={heading} lead={lead} />
+
+        <Reveal.Group
+          client:visible
+          stagger={0.06}
+          delay={0.05}
+          class="mt-12 grid gap-4 sm:gap-5"
+          style={gridStyle}
+        >
+          {items.map((item) => (
+            <Reveal.Item
+              as="figure"
+              direction="up"
+              distance={20}
+              scale={0.97}
+              class="group flex w-full max-w-[320px] flex-col overflow-hidden rounded-card border border-border bg-bg shadow-card transition-transform duration-300 hover:-translate-y-1"
+            >
+              <div class="relative aspect-[4/5] overflow-hidden bg-surface-alt">
+                <img
+                  src={item.src}
+                  alt={item.caption ?? item.brand ?? "Example UGC screenshot"}
+                  loading="lazy"
+                  class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                />
+                {item.brand && (
+                  <span class="absolute left-3 top-3 rounded-badge bg-bg/90 px-2.5 py-1 font-display text-xs font-semibold text-text shadow-sm backdrop-blur">
+                    {item.brand}
+                  </span>
+                )}
+              </div>
+              {(item.viewCount || item.caption) && (
+                <figcaption class="flex flex-col gap-1 border-t border-border px-4 py-3">
+                  {item.viewCount && (
+                    <span class="font-mono text-xs font-semibold uppercase tracking-wide text-accent">
+                      {item.viewCount} views
+                    </span>
+                  )}
+                  {item.caption && (
+                    <span class="text-sm leading-snug text-muted">
+                      {item.caption}
+                    </span>
+                  )}
+                </figcaption>
+              )}
+            </Reveal.Item>
+          ))}
+        </Reveal.Group>
+      </div>
+    </section>
+  )
+}

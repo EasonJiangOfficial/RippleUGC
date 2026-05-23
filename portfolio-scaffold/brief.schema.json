@@ -71,10 +71,22 @@
           "maxItems": 12,
           "items": { "$ref": "#/definitions/Metric" }
         },
-        "featuredVideos": {
+        "profilePic": { "$ref": "#/definitions/AssetRef" },
+        "lifestylePhotos": {
           "type": "array",
           "maxItems": 12,
-          "items": { "$ref": "#/definitions/FeaturedVideo" }
+          "items": { "$ref": "#/definitions/AssetRef" }
+        },
+        "heroBackground": { "$ref": "#/definitions/AssetRef" },
+        "metricScreenshots": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "$ref": "#/definitions/AssetRef" }
+        },
+        "viralScreenshots": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "$ref": "#/definitions/AssetRef" }
         },
         "brands": {
           "type": "array",
@@ -89,6 +101,37 @@
         "aesthetic": { "$ref": "#/definitions/Aesthetic" },
         "contactEmail": { "type": "string", "format": "email", "maxLength": 254 },
         "calendarUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+      }
+    },
+    "AssetRef": {
+      "description": "An uploaded asset reference (form.profilePic, form.lifestylePhotos[], etc.). The buildBrief step downloads each one to assets/<localFile> and resolves them through brief.assets[] — the form-side ref is also emitted on the brief.form so the skill can introspect what step each asset came from.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["storagePath", "mimeType", "sizeBytes"],
+      "properties": {
+        "storagePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^portfolio-assets/"
+        },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 26214400
+        },
+        "caption": { "type": "string", "maxLength": 280 },
+        "brand": {
+          "description": "Brand/client this asset was created for. Only meaningful for VIRAL_SCREENSHOT slots (form.viralScreenshots[]).",
+          "type": "string",
+          "maxLength": 80
+        },
+        "viewCount": {
+          "description": "Organic view-count display string, kept verbatim. Only meaningful for VIRAL_SCREENSHOT slots.",
+          "type": "string",
+          "maxLength": 32
+        }
       }
     },
     "SocialHandle": {
@@ -118,21 +161,6 @@
         "value": { "type": "string", "minLength": 1, "maxLength": 40 }
       }
     },
-    "FeaturedVideo": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["url"],
-      "properties": {
-        "url": {
-          "type": "string",
-          "format": "uri",
-          "maxLength": 512,
-          "pattern": "tiktok\\.com|instagram\\.com|youtube\\.com|youtu\\.be"
-        },
-        "brand": { "type": "string", "maxLength": 80 },
-        "viewCount": { "type": "string", "maxLength": 32 }
-      }
-    },
     "Testimonial": {
       "type": "object",
       "additionalProperties": false,
@@ -150,7 +178,8 @@
       "properties": {
         "brandId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "websiteUrl": { "type": "string", "format": "uri", "maxLength": 512 }
+        "websiteUrl": { "type": "string", "format": "uri", "maxLength": 512 },
+        "customLogo": { "$ref": "#/definitions/AssetRef" }
       }
     },
     "Aesthetic": {
@@ -190,6 +219,8 @@
         "signedUrl",
         "mimeType",
         "caption",
+        "brand",
+        "viewCount",
         "sortOrder"
       ],
       "properties": {
@@ -216,6 +247,16 @@
         },
         "mimeType": { "type": "string", "minLength": 1, "maxLength": 128 },
         "caption": { "type": ["string", "null"], "maxLength": 280 },
+        "brand": {
+          "description": "Brand/client this asset was created for. Only meaningful for VIRAL_SCREENSHOT; null on every other kind.",
+          "type": ["string", "null"],
+          "maxLength": 80
+        },
+        "viewCount": {
+          "description": "Organic view-count display string. Only meaningful for VIRAL_SCREENSHOT; null on every other kind.",
+          "type": ["string", "null"],
+          "maxLength": 32
+        },
         "sortOrder": { "type": "integer" }
       }
     },

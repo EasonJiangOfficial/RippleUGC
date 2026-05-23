@@ -70,8 +70,8 @@ A **complete, buildable Astro project** written to `./out/`. It MUST:
 1. **Static only.** Never add SSR, API routes, server endpoints, or
    environment-variable reads. The site is uploaded to Vercel as static files.
 2. **Fixed component contracts.** Do NOT edit files in `src/components/**`,
-   `src/lib/embeds.ts`, `src/lib/types.ts`, `src/lib/assets.ts`,
-   `src/lib/brands.ts`, or `src/lib/brief.ts`. Each component documents its
+   `src/lib/types.ts`, `src/lib/assets.ts`, `src/lib/brands.ts`, or
+   `src/lib/brief.ts`. Each component documents its
    `SKILL CONTRACT` — pass data through the documented props only. If a
    section needs a different look, achieve it through `tokens.css`, Tailwind
    utility classes in `index.astro`, and prop values — never by rewriting a
@@ -85,6 +85,80 @@ A **complete, buildable Astro project** written to `./out/`. It MUST:
 5. **Regeneration is scoped.** When `brief.feedback` is non-null, change ONLY
    what the feedback asks for. Keep everything else identical to a normal
    generation of the same brief.
+
+## Design references (vendored, per-vibe + per-niche)
+
+The worker writes a curated set of design references into
+`<workdir>/.claude/skills/ugc-portfolio-maker/design-refs/` BEFORE spawning
+this skill. The set is selected by `pickDesignRefsForVibe(brief.form.aesthetic.vibe, brief.form.niches[0])`
+in `lib/portfolio/design-refs.ts` — categorical match by vibe first, then
+niche overlap breaks ties.
+
+Each reference is a markdown file with YAML frontmatter:
+
+```
+---
+vibes: [BOLD_EDITORIAL, VIBRANT]
+niches: [fashion, beauty, lifestyle]   # optional scoring hint
+title: "<original title>"
+source: "<original repo path>"
+---
+
+<body — composition notes, palette discussion, layout ideas>
+```
+
+Treat the vendored references as your **STYLE BIBLE** for the run.
+`/ui-ux-pro-max` (Step 7, design-review chain step 2) reads them as
+additional constraints. They are reference INSPIRATION — never copy
+palettes, fonts, or copy verbatim. The bespoke-per-creator rule still
+overrides: a generated portfolio's identity must come from the brief, not
+from a design reference.
+
+If the design-refs directory is absent (worker mis-seed), proceed without it
+and emit a `[skill:NOTE] design-refs missing` line so the operator sees the
+seeding gap in the live log.
+
+## 21st.dev `magic` MCP — selective usage
+
+The worker may run with the 21st.dev `magic` MCP enabled (configured in
+`.claude/settings.json` at the repo root; requires `TWENTYFIRST_API_KEY` on
+the worker). When available, use it ONLY for visual gravity, NEVER for
+layout structure — and STRICTLY at the `index.astro` composition layer.
+
+**Boundary** (this resolves the apparent overlap with "fixed component
+contracts"):
+- Magic components compose ALONGSIDE the scaffold components in
+  `index.astro`. You may render a Magic component INSIDE a scaffold section
+  (e.g. wrapping the hero display name in `ShinyText`, placing
+  `OrbitingCircles` as decorative children of the About section's bio block,
+  swapping `MetricsBand`'s plain number for a `NumberTicker`-rendered value).
+- You may NOT edit any `src/components/**` file to invoke a Magic
+  component — the scaffold component's internals stay fixed.
+- For sections where the Magic component would REPLACE the scaffold one
+  wholesale (e.g. `BentoGrid` for Example UGC, `Marquee` for the brand
+  wall), do that swap in `index.astro` by importing the Magic variant and
+  using it in place of the scaffold import for that section ONLY. The
+  scaffold file itself is not edited.
+
+**USE list** (cap at 3 components per portfolio):
+
+| Component | When | How to integrate |
+| --- | --- | --- |
+| `BentoGrid` | Example UGC section ONLY, when N ≥ 4 viral screenshots and the vibe is `BOLD_EDITORIAL` / `VIBRANT` / `PLAYFUL`. | In `index.astro`, replace the `ExampleUGC` import + usage with the Magic `BentoGrid` for this one section. ExampleUGC.astro stays untouched. |
+| `Marquee` | Brand logo wall. | In `index.astro`, swap `BrandsMarquee` for `Marquee` (one section only). |
+| `NumberTicker` | Animated view counts inside MetricsBand. | Pass the rendered `NumberTicker` as the `value` prop child — do NOT edit `MetricsBand.astro`. |
+| `ShinyText` / `GradualSpacing` | Hero display name treatment for `BOLD_EDITORIAL` / `VIBRANT`. | Render inside the `displayName` prop passed to `Hero.astro` — do NOT edit `Hero.astro`. |
+| `OrbitingCircles` | About section ONLY when the creator has a clear tech-stack / brand-circle theme. | Compose as a child slot inside the About section in `index.astro` if the scaffold supports a slot; otherwise place adjacent to `About`. Do NOT edit `About.astro`. |
+| `Confetti` / `Particles` | Contact CTA success state. | Render adjacent to `ContactCTA.astro` in `index.astro`. |
+
+**DO NOT use Magic for:** Navbar, standard Buttons, Form inputs — those
+must stay in the Astro scaffold so theme tokens + accessibility + reduced
+motion are respected.
+
+If the `magic` MCP is not available (env var unset, MCP did not register),
+fall back to scaffold-only — never crash. Emit a `[skill:NOTE] magic MCP
+unavailable, scaffold-only` line so the operator can verify whether the
+worker service has `TWENTYFIRST_API_KEY` set.
 
 ## Generation process
 
@@ -101,9 +175,12 @@ A **complete, buildable Astro project** written to `./out/`. It MUST:
 
 ### Step 2 — Pick a design direction
 
-Use the design skills (installed in the worker's `~/.claude/skills/`):
+Pick a direction now so Steps 3–6 (section ordering, tokens, composition,
+motion) all flow from it. The full design-review chain runs in Step 7 — what
+you do here is the OPENING of that chain (steps 1 + 2 of the four-skill
+chain, scoped to direction-picking only):
 
-- Invoke **`/design-taste-frontend`** and **`/ui-ux-pro-max`** to choose a
+- Invoke **`/design-taste-frontend`** then **`/ui-ux-pro-max`** to choose a
   concrete direction driven by `brief.form.aesthetic.vibe`:
 
   | vibe | direction |
@@ -135,15 +212,66 @@ Use the design skills (installed in the worker's `~/.claude/skills/`):
   | — | Nav | `SiteNav.astro` | Sticky frosted nav — wordmark, anchor links, CTA |
   | 1 | Hero | `Hero.astro` | Name, role eyebrow, tagline, location, portrait, CTA pair, scroll cue |
   | 2 | Niches | `NicheTags.astro` | Numbered content-niche pills (`form.niches`) |
-  | 3 | Metrics | `MetricsBand.astro` | Animated stat counters in a divided grid (`form.metrics`) |
-  | 4 | Featured work | `VideoGrid.astro` | Client/brand videos, each with brand + view count (`form.featuredVideos`) |
-  | 5 | Viral moments | `ViralShowcase.astro` | Personal / standout content screenshots (`VIRAL_SCREENSHOT` assets) — **MUST render as a responsive grid: 4–5 columns desktop, 3 columns tablet, 2 columns mobile. Each tile is a small constrained thumbnail (~240–280px wide on desktop). NEVER stack images full-width vertically.** |
-  | 6 | Brand breakdown | `BrandBreakdown.astro` | Per-brand partnership ledger — period + result stats |
-  | 7 | Trusted by | `BrandsMarquee.astro` | Brand logo / name wall (`form.brands`) |
-  | 8 | Testimonials | `Testimonials.astro` | Quote cards from brand contacts (`form.testimonials`) |
-  | 9 | About | `About.astro` | Bio + lifestyle photo collage — **lifestyle photos MUST render as a 2×2 or 3×3 grid/collage (or masonry). Each photo is a constrained tile (max ~400px). NEVER vertically stack full-width photos.** |
-  | 10 | Contact | `ContactCTA.astro` | Full-bleed "Work with me" CTA, email, booking link, socials |
-  | 11 | Footer | `Footer.astro` | Name, socials, attribution |
+  | 3 | Metrics | `MetricsBand.astro` | Animated stat counters in a divided grid (`form.metrics`) — column count is content-count-aware (2 stats render as a clean 2-col band, NOT a 4-col band with two empty cells) |
+  | 4 | Example UGC | `ExampleUGC.astro` | Best content as proof images (`VIRAL_SCREENSHOT` assets) — each tile shows the screenshot, an optional brand chip, and an optional verbatim view-count sub-caption. **MUST render as a content-count-aware grid (`repeat(auto-fit, minmax(min(100%, 240px), 1fr))` — wraps to 1 column at 375px, fills 4–5 on desktop, NEVER sprawls when N < natural-max). NEVER stack images full-width vertically. NO embedded social posts — proof images only.** |
+  | 5 | Brand breakdown | `BrandBreakdown.astro` | Per-brand partnership ledger — period + result stats; rows DERIVED by `deriveBrandBreakdown` from viral assets grouped by `brand` |
+  | 6 | Trusted by | `BrandsMarquee.astro` | Brand logo / name wall (`form.brands`) |
+  | 7 | Testimonials | `Testimonials.astro` | Quote cards from brand contacts (`form.testimonials`) — column count is content-count-aware (1 quote → centered max-width card, 2 → 2-col, 3+ → 3-col) |
+  | 8 | About | `About.astro` | Bio + lifestyle photo collage — **collage MUST be a 1-col single-tile (N=1), 2-col pair (N=2), or 2×2 row-spanned grid (N≥3). Each photo is a constrained tile (max ~400px). NEVER vertically stack full-width photos.** |
+  | 9 | Contact | `ContactCTA.astro` | Full-bleed "Work with me" CTA, email, booking link, socials |
+  | 10 | Footer | `Footer.astro` | Name, socials, attribution |
+
+**REMOVED sections** (do NOT re-introduce these — the scaffold has no
+component for them and re-adding their concepts is a layout regression):
+
+  - **Featured work / VideoGrid** — embedded TikTok/Instagram/YouTube iframes
+    are out. All "featured work" lives on the Example UGC section now, as
+    proof images with per-image brand + view count.
+  - **Any embed iframe (`<iframe src="…tiktok.com…">` etc.)** — the brief no
+    longer carries `featuredVideos[].url`; never reach back into a social-media
+    embed endpoint for any reason. Proof images only.
+
+## Section layout contract (MANDATORY)
+
+The layout failures we've observed (a creator with 2 metrics getting a 4-col
+band, viral screenshots stacking full-bleed on mobile, a single testimonial
+sprawling full-width across desktop) all share the same root cause: a fixed
+N-column grid that doesn't react to the actual data size. Every section the
+skill emits MUST obey these rules:
+
+1. **Content-count-aware grids.** For any variable-length array, the grid
+   either:
+   - uses `grid-template-columns: repeat(auto-fit, minmax(MIN, 1fr))` so
+     extra columns collapse automatically, OR
+   - selects its column count from `data.length` (clamped to a sensible
+     max) and adds `justify-center` / `mx-auto max-w-Xl` when N < max so the
+     short row doesn't leave dead horizontal cells.
+   - **NEVER** uses fixed `lg:grid-cols-4` (or similar) on a section whose
+     input array can be shorter than that count. The scaffold's
+     `MetricsBand`, `Testimonials`, `ExampleUGC`, and `About` collage are
+     already wired this way — match that pattern in any new tokens / copy.
+
+2. **375px viewport pass.** Every section MUST render cleanly at 375px wide
+   (iPhone-SE-class). Concretely:
+   - No section has horizontal scroll at 375px.
+   - Every grid wraps to at most 2 columns at 375px (most sections: 1
+     column). The `minmax(min(100%, MIN), 1fr)` trick handles this
+     automatically — never hard-code a min width larger than 100% of the
+     viewport.
+   - Captions and chips remain readable (≥ 12px) and do not overflow tiles.
+   - Sticky nav + sticky trial banner stack cleanly — together they take
+     no more than ~96px of vertical space at 375px.
+
+3. **Multi-image sections are GRIDS, not stacks.** Apply universally to
+   Example UGC, lifestyle photos in About, and any other section with 2+
+   images. A single full-width image outside the Hero is a layout bug, not a
+   design choice.
+
+4. **No section renders viewport-width content** outside the Hero. The
+   `container-page` wrapper bounds every section at the design's max width.
+
+`/critique` (Step 7) is required to verify all four points before the build
+is considered complete. See its checklist additions below.
 
 - `SectionHeader.astro` is a **shared building block**, not a standalone
   section — every content section already renders it internally (eyebrow →
@@ -152,10 +280,11 @@ Use the design skills (installed in the worker's `~/.claude/skills/`):
 - `SiteNav.astro` takes a `links` array — pass anchors ONLY for sections that
   will actually render, so the nav never links to a dropped section.
 - `BrandBreakdown.astro` is a vibe-driven, **self-hiding** section. Its rows
-  are DERIVED — `index.astro` calls `deriveBrandBreakdown()` (in
-  `src/lib/brands.ts`), which groups `form.featuredVideos` by `brand` and
-  rolls up view counts. A creator with no branded, view-counted videos
-  produces zero rows and the section disappears. Never invent brand stats.
+  are DERIVED — `index.astro` calls `deriveBrandBreakdown(viralAssets, …)`
+  (in `src/lib/brands.ts`), which groups VIRAL_SCREENSHOT assets by their
+  per-asset `brand` tag and rolls up the per-asset `viewCount`. A creator
+  with no brand-tagged, view-counted viral screenshots produces zero rows
+  and the section disappears. Never invent brand stats.
 - Order sections to tell the strongest story for THIS creator. Reorder when the
   creator's strengths suggest it (e.g. lead with viral proof / featured work if
   metrics are thin; move Testimonials up directly under Featured work when the
@@ -226,36 +355,71 @@ Use the design skills (installed in the worker's `~/.claude/skills/`):
   `prefers-reduced-motion` (content renders instantly, no transform); do not
   bypass it.
 
-### Step 7 — Critique and bolden (MANDATORY — DO NOT SKIP)
+### Step 7 — Design-review chain (MANDATORY — ORDERED, NO SHORTCUTS)
 
-- **You MUST invoke `/critique` on the composed page.** This step is not
-  optional and cannot be satisfied by self-review. If you finish the build
-  without invoking `/critique`, the task is incomplete and the run is a
-  failure.
-- Address every visual-hierarchy, contrast, and cognitive-load issue it
-  raises before moving on.
-- **Layout violations `/critique` MUST explicitly verify (and you MUST fix
-  if any are present):**
-  - **Multi-image sections render as a GRID (or masonry), NEVER a stacked
-    single column of full-width images.** Apply this strictly to:
-    - **Viral Moments** — 4–5 column responsive grid of small thumbnails
-      (never one giant image per row).
-    - **About / lifestyle photos** — 2×2 or 3×3 collage / masonry (never a
-      vertical stack of full-width photos).
-    - **Any other section with 2+ images** (Featured Work, Brand
-      Breakdown thumbnails, etc.).
-  - **No image renders at viewport width** outside the actual Hero
-    (`Hero.astro`). If a grid collapses to a single column on desktop,
-    that's a layout bug — fix the layout, not by reducing image count.
-  - Section pacing isn't broken by a single oversized image shoving
-    everything else off-screen.
-- If `/critique` raises ANY layout violation, fix it and **re-run
-  `/critique`** until it returns clean. Stop only when `/critique` confirms
-  no remaining issues.
-- For `BOLD_EDITORIAL`, `VIBRANT`, and `PLAYFUL` vibes, **also run
-  `/bolder`** to push the design past generic-template territory (bigger
-  type, stronger color, more confident layout) — without breaking
-  component contracts or accessibility.
+The composed page MUST pass through a **four-skill design-review chain** in
+exact order. Each skill receives the prior skill's output as immutable
+constraints — DO NOT contradict or undo earlier decisions in a later step.
+
+This step is non-optional. Skipping any skill, calling them out of order, or
+self-reviewing in place of them is a task failure. The completion checklist
+(below) requires a positive confirmation that each skill was invoked.
+
+**Order:**
+
+1. **`/design-taste-frontend`** — Architect.
+   Sets the technical guardrails for the composition: spacing scale,
+   type-scale hierarchy, grid-strategy invariants, hardware-accelerated
+   animation rules, accessibility floors. Treats `brief.vibe` as input.
+   Outputs technical constraints that downstream skills must honor.
+
+2. **`/ui-ux-pro-max`** — Designer.
+   Translates `brief.form.aesthetic.vibe` (+ the design-references vendored
+   under `.claude/skills/ugc-portfolio-maker/design-refs/`, selected for
+   this brief — see "Design references" below) into concrete layout
+   patterns: section pacing, hero composition, font pairing, accent
+   placement, motion treatment. Operates within `/design-taste-frontend`'s
+   guardrails.
+
+3. **`/bolder`** — Stylist. **Vibe-conditional — invoke ONLY when
+   `brief.form.aesthetic.vibe` is one of `BOLD_EDITORIAL`, `VIBRANT`, or
+   `PLAYFUL`.** Pushes the design past generic-template territory (bigger
+   type, stronger color, more confident layout). On `MINIMAL` / `LUXURY` /
+   `DARK_MODE` SKIP this skill — boldening those vibes breaks them.
+
+4. **`/critique`** — Inspector. **MANDATORY final gate.** Cannot be skipped.
+   Has veto power: when `/critique` returns a score < 8/10 OR raises ANY
+   layout violation, you MUST loop back to `/ui-ux-pro-max` ONCE with the
+   critique findings as additional constraints, then re-run `/critique`.
+   - The second pass is scoped to LAYOUT FIXES ONLY — do not redesign the
+     page just to chase a higher score on the second loop.
+   - You may NOT loop more than once. If the second-pass `/critique` still
+     fails, ship what you have and emit a `[skill:NOTE]` line summarising
+     the unresolved finding so it surfaces in the live build log.
+
+**`/critique` checklist additions** — `/critique` MUST explicitly verify
+each item below before returning clean. Treat any FAILURE as a layout
+violation that triggers the single allowed loop-back:
+
+  - **No dead horizontal space.** No section has empty grid cells for its
+    actual N. A 2-metric MetricsBand renders 2 cells, not 4 + 2 blanks. A
+    1-testimonial section renders a single centered max-width card, not a
+    full-width sprawl. A 3-image ExampleUGC renders 3 tiles, not 5 with 2
+    invisible blanks.
+  - **375px mobile viewport pass.** Every section renders cleanly at 375px
+    wide — no horizontal scroll, no overflowing tiles, captions readable,
+    sticky banner + nav stacking sanely.
+  - **Multi-image sections are GRIDS, not stacks.** Strict for Example UGC
+    (4–5 cols desktop, 1 col at 375px), About lifestyle photos (1/2/2×2
+    based on N), and any other 2+ image surface.
+  - **No image renders at viewport width** outside the actual Hero.
+  - **No embedded social posts.** ExampleUGC tiles are proof IMAGES with
+    optional brand chips + view-count sub-captions — never `<iframe>` to
+    TikTok / Instagram / YouTube.
+
+If any check fails, do the one allowed loop-back to `/ui-ux-pro-max` with
+the failing checks listed verbatim, then re-run `/critique`. Stop only
+when `/critique` returns clean or you have already done the loop-back once.
 
 ### Step 8 — Build and verify (mandatory before finishing)
 
@@ -287,15 +451,20 @@ specific changes to a previously generated site.
 - [ ] `brief.json` validated against `brief.schema.json`.
 - [ ] `./out` is a complete copy of the scaffold with customizations applied.
 - [ ] No files under `src/components/**` or
-      `src/lib/{embeds,types,assets,brands,brief}.ts` were edited.
+      `src/lib/{types,assets,brands,brief}.ts` were edited.
 - [ ] Sections composed in order: Nav → Hero → Niches → Metrics →
-      Featured work → Viral moments → Brand breakdown → Trusted by →
-      Testimonials → About → Contact → Footer (reordered only when the
-      creator's strengths warrant it).
-- [ ] `SiteNav` `links` point only to sections that actually render.
-- [ ] `VideoGrid` fed `form.featuredVideos` (URL + brand + view count per video).
-- [ ] `BrandBreakdown` fed `deriveBrandBreakdown(...)` output; section self-hides
-      when no brand row carries real detail — no invented stats.
+      Example UGC → Brand breakdown → Trusted by → Testimonials → About →
+      Contact → Footer (reordered only when the creator's strengths warrant
+      it).
+- [ ] **Featured-work / VideoGrid section NOT re-introduced** — no
+      `<iframe>` embed appears anywhere in `index.astro`. All
+      "featured work" lives on the Example UGC section as proof images.
+- [ ] `ExampleUGC` fed viral screenshots with per-asset `brand` + `viewCount`
+      (read from `BriefAsset.brand` / `BriefAsset.viewCount` on VIRAL_SCREENSHOT
+      assets).
+- [ ] `BrandBreakdown` fed `deriveBrandBreakdown(viralAssets, …)` output (NOT
+      `form.featuredVideos` — that field no longer exists). Section
+      self-hides when no brand row carries real detail — no invented stats.
 - [ ] `Testimonials` fed `form.testimonials`; section dropped when empty.
 - [ ] On-brand `eyebrow` / `heading` / `lead` copy passed to every section.
 - [ ] `tokens.css` values rewritten per the brief (palette, fonts, type scale,
@@ -308,4 +477,26 @@ specific changes to a previously generated site.
 - [ ] On-brand copy applied via props only.
 - [ ] `npm install && npm run build` succeeds; `./out/dist/` is non-empty.
 - [ ] Regeneration runs changed only `brief.feedback` items.
-- [ ] **`/critique` was invoked and returned clean** — no layout violations remain. Multi-image sections (Viral Moments, About lifestyle photos, any 2+ image section) render as grids / masonry, never as stacked full-width images. No image renders viewport-width outside the Hero.
+
+**Design-review chain confirmation** — emit a `[skill:NOTE]` line for each
+of these so the live log carries the audit trail:
+
+- [ ] ✅ `/design-taste-frontend` ran (Step 2 + Step 7 step 1).
+- [ ] ✅ `/ui-ux-pro-max` ran (Step 2 + Step 7 step 2), read the vendored
+      design-refs as constraints.
+- [ ] ✅ `/bolder` ran (Step 7 step 3) — OR explicitly skipped because the
+      vibe is `MINIMAL` / `LUXURY` / `DARK_MODE`.
+- [ ] ✅ `/critique` ran (Step 7 step 4) and returned clean — OR one
+      loop-back to `/ui-ux-pro-max` was performed and the second-pass
+      `/critique` was attempted.
+
+**Layout-contract verification** (per Section layout contract above):
+
+- [ ] No section has dead horizontal space for its actual N (MetricsBand,
+      Testimonials, ExampleUGC, About collage all content-count-aware).
+- [ ] Every section passes a 375px-wide viewport check — no horizontal
+      scroll, captions readable, sticky banner + nav stack cleanly.
+- [ ] Multi-image sections render as grids, never as stacked full-width
+      images.
+- [ ] No image renders viewport-width outside the Hero.
+- [ ] No social-media embed iframe anywhere in the output.

@@ -38,23 +38,6 @@
       { "label": "Brands worked with", "value": "40+" },
       { "label": "Top video views", "value": "3.2M" }
     ],
-    "featuredVideos": [
-      {
-        "url": "https://www.tiktok.com/@avacreates/video/7300000000000000000",
-        "brand": "Glow Theory",
-        "viewCount": "1.2M+"
-      },
-      {
-        "url": "https://www.instagram.com/reel/Cabc123Def4/",
-        "brand": "Northwind Wellness",
-        "viewCount": "640k+"
-      },
-      {
-        "url": "https://www.youtube.com/shorts/dQw4w9WgXcQ",
-        "brand": "Verdant Skincare",
-        "viewCount": "320k+"
-      }
-    ],
     "brands": [
       { "name": "Glow Theory", "websiteUrl": "https://example.com" },
       { "name": "Northwind Wellness" },

@@ -36,6 +36,12 @@ const firstName = displayName.split(/\s+/)[0] ?? displayName;
 const title = heading ?? `Hey, I'm ${firstName}`;
 const collage = photos.slice(0, 4);
 const hasCollage = collage.length > 0;
+
+// Content-count-aware collage grid: one photo → centered single tile; two
+// photos → 2-col; three+ → 2×2 collage with the first tile spanning two rows.
+// Avoids the "single full-width photo dragging the section off-balance" bug.
+const collageColsClass =
+  collage.length <= 1 ? "grid-cols-1" : "grid-cols-2";
 ---
 
 {
@@ -69,7 +75,11 @@ const hasCollage = collage.length > 0;
             client:visible
             stagger={0.09}
             delay={0.1}
-            class="grid grid-cols-2 gap-4"
+            class:list={[
+              "grid gap-4",
+              collageColsClass,
+              collage.length === 1 ? "mx-auto max-w-sm" : "",
+            ]}
           >
             {collage.map((src, i) => (
               <Reveal.Item
@@ -78,7 +88,9 @@ const hasCollage = collage.length > 0;
                 scale={0.95}
                 class:list={[
                   "overflow-hidden rounded-card border border-border shadow-card",
-                  i % 3 === 0 ? "row-span-2" : "",
+                  // row-span only kicks in when there are ≥ 3 photos so a 2-photo
+                  // collage stays a clean 2×1 row instead of an off-balance pair.
+                  collage.length >= 3 && i % 3 === 0 ? "row-span-2" : "",
                 ]}
               >
                 <img
@@ -87,7 +99,9 @@ const hasCollage = collage.length > 0;
                   loading="lazy"
                   class:list={[
                     "h-full w-full object-cover transition-transform duration-500 hover:scale-105",
-                    i % 3 === 0 ? "aspect-[3/5]" : "aspect-square",
+                    collage.length >= 3 && i % 3 === 0
+                      ? "aspect-[3/5]"
+                      : "aspect-square",
                   ]}
                 />
               </Reveal.Item>

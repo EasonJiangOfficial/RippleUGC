@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "_comment_mcp": "21st.dev `magic` MCP — used selectively by the ugc-portfolio-maker skill for visual-gravity components (BentoGrid for Example UGC when N>=4, ShinyText/GradualSpacing on bold hero treatments, etc.). See .claude/skills/ugc-portfolio-maker/SKILL.md '21st.dev `magic` MCP — selective usage' for the USE / DO NOT USE list. The MCP requires TWENTYFIRST_API_KEY on the worker service. When the env var is absent, the MCP gracefully fails to start and the skill falls back to scaffold-only.",
+  "mcpServers": {
+    "magic": {
+      "command": "npx",
+      "args": ["-y", "@21st-dev/magic@latest"],
+      "env": {
+        "TWENTYFIRST_API_KEY": "${TWENTYFIRST_API_KEY}"
+      }
+    }
+  }
+}

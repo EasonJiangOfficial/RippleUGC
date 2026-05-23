@@ -117,6 +117,17 @@ export async function POST(req: NextRequest) {
                   mimeType: ref.mimeType,
                   sizeBytes: ref.sizeBytes,
                   caption: ref.caption ?? null,
+                  // brand/viewCount are only meaningful for VIRAL_SCREENSHOT —
+                  // strip them on every other kind so a misbehaving client
+                  // can't leak them onto, say, a profile photo. The form UI
+                  // only surfaces them on the viral step; this is defence in
+                  // depth at the persistence boundary.
+                  brand:
+                    kind === "VIRAL_SCREENSHOT" ? ref.brand ?? null : null,
+                  viewCount:
+                    kind === "VIRAL_SCREENSHOT"
+                      ? ref.viewCount ?? null
+                      : null,
                   sortOrder: idx,
                 })),
               },

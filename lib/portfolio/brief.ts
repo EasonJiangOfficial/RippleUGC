@@ -24,6 +24,19 @@ export interface BriefAsset {
   signedUrl: string;
   mimeType: string;
   caption: string | null;
+  /**
+   * Brand/client this asset was created for, e.g. "TurboAI". Only meaningful
+   * for VIRAL_SCREENSHOT kind — the scaffold's BrandBreakdown groups viral
+   * assets by brand to derive per-brand result rows. Null on other kinds.
+   */
+  brand: string | null;
+  /**
+   * Organic view-count display string for this asset, kept verbatim
+   * (e.g. "880k+" or "1.2M"). Only meaningful for VIRAL_SCREENSHOT — the
+   * scaffold's ExampleUGC section renders it as a sub-caption. Null on
+   * other kinds.
+   */
+  viewCount: string | null;
   sortOrder: number;
 }
 
@@ -66,6 +79,15 @@ export async function buildBrief(params: {
 }): Promise<PortfolioBrief> {
   const { portfolio, assets, feedback } = params;
 
+  // Parse the stored formData through the current schema. Zod silently
+  // STRIPS unknown keys (default object behaviour), which is what we want
+  // for legacy `Portfolio.formData` rows that still carry a `featuredVideos`
+  // array from before that step was removed in the design-elevation pass.
+  // The legacy field is dropped on read; the brand/viewCount metadata it
+  // carried is NOT migrated to viral assets — creators with pre-elevation
+  // portfolios re-enter that data on the new viral step when they
+  // regenerate. This is intentional: the old field was URL-keyed (no asset
+  // upload), so there is no canonical way to map it to a per-asset record.
   const form = PortfolioFormSchema.parse(portfolio.formData);
 
   const briefAssets: BriefAsset[] = await Promise.all(
@@ -83,6 +105,8 @@ export async function buildBrief(params: {
         signedUrl,
         mimeType: asset.mimeType,
         caption: asset.caption,
+        brand: asset.brand ?? null,
+        viewCount: asset.viewCount ?? null,
         sortOrder: asset.sortOrder,
       };
     }),
@@ -102,6 +126,10 @@ export async function buildBrief(params: {
         signedUrl,
         mimeType: "image/png",
         caption: brand.name,
+        // BRAND_LOGO assets never carry creator-supplied brand/viewCount —
+        // they ARE the brand. Always null.
+        brand: null,
+        viewCount: null,
         sortOrder: 1000 + idx,
       };
     }),

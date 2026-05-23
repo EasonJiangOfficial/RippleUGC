@@ -283,102 +283,116 @@ export function MetricsStep({ draft, update }: StepProps) {
   );
 }
 
-// ─── Step 6: Viral screenshots ───────────────────────────────────────────────
+// ─── Step 6: Example UGC (viral screenshots + per-image brand & view count) ──
+//
+// Replaces the legacy "Featured work videos" step. UGC creator portfolios
+// researched all show their best work as proof IMAGES with per-image view
+// counts, not embedded social posts. Each screenshot can optionally carry the
+// brand it was made for (BrandBreakdown derives per-brand result rows from
+// these) and a verbatim view-count display string.
+//
+// Form state: each entry stays a regular `AssetRef` from the uploader — the
+// `brand` and `viewCount` fields ride along on the asset record and are
+// re-set by this step's per-item inputs. The schema (lib/portfolio/schema.ts)
+// accepts both as optional strings on every assetRefSchema entry; only this
+// step's UI surfaces them.
 
 export function ViralStep({ draft, update }: StepProps) {
-  return (
-    <AssetUploader
-      label="Viral video screenshots (optional)"
-      max={PORTFOLIO_LIMITS.maxViralScreenshots}
-      value={draft.viralScreenshots ?? []}
-      onChange={(next) => update({ viralScreenshots: next })}
-    />
-  );
-}
+  const screenshots = draft.viralScreenshots ?? [];
 
-// ─── Step 7: Featured videos (url + brand + view count) ──────────────────────
-
-export function VideosStep({ draft, update }: StepProps) {
-  const videos = draft.featuredVideos ?? [];
-  const setVideo = (
+  const patchScreenshot = (
     idx: number,
-    patch: Partial<(typeof videos)[number]>,
+    patch: { brand?: string; viewCount?: string },
   ): void => {
     update({
-      featuredVideos: videos.map((v, i) =>
-        i === idx ? { ...v, ...patch } : v,
+      viralScreenshots: screenshots.map((s, i) =>
+        i === idx
+          ? {
+              ...s,
+              // `undefined` keeps the field optional/cleared rather than
+              // persisting empty strings into the brief.
+              brand:
+                patch.brand !== undefined
+                  ? patch.brand.trim()
+                    ? patch.brand
+                    : undefined
+                  : s.brand,
+              viewCount:
+                patch.viewCount !== undefined
+                  ? patch.viewCount.trim()
+                    ? patch.viewCount
+                    : undefined
+                  : s.viewCount,
+            }
+          : s,
       ),
     });
   };
+
   return (
-    <div className="space-y-3">
-      <p className="text-sm font-medium">
-        Featured work videos (TikTok, Instagram, YouTube)
-      </p>
-      <p className="-mt-1 text-xs text-[var(--glass-text-muted)]">
-        Add the brand and view count so each video reads as proof, not just a
-        clip.
-      </p>
-      {videos.map((video, idx) => (
-        <div
-          key={idx}
-          className="space-y-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
-        >
-          <div className="flex gap-2">
-            <input
-              value={video.url}
-              onChange={(e) => setVideo(idx, { url: e.target.value })}
-              placeholder="https://tiktok.com/@you/video/…"
-              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
-            />
-            <button
-              type="button"
-              onClick={() =>
-                update({
-                  featuredVideos: videos.filter((_, i) => i !== idx),
-                })
-              }
-              className="rounded-lg p-2 text-[var(--glass-text-dim)] hover:text-[var(--color-danger)]"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="flex gap-2">
-            <input
-              value={video.brand ?? ""}
-              onChange={(e) =>
-                setVideo(idx, {
-                  brand: e.target.value || undefined,
-                })
-              }
-              placeholder="Brand (optional)"
-              maxLength={80}
-              className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
-            />
-            <input
-              value={video.viewCount ?? ""}
-              onChange={(e) =>
-                setVideo(idx, {
-                  viewCount: e.target.value || undefined,
-                })
-              }
-              placeholder="Views, e.g. 880k+"
-              maxLength={32}
-              className="w-36 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
-            />
-          </div>
+    <div className="space-y-4">
+      <div>
+        <p className="text-sm font-medium">Screenshots of your best content</p>
+        <p className="-mt-0.5 text-xs text-[var(--glass-text-muted)]">
+          Upload a screenshot per piece. Tag each one with the brand it was
+          made for (optional) and its organic view count (optional) — these
+          render as captions beneath the image on your portfolio.
+        </p>
+      </div>
+
+      <AssetUploader
+        label="Viral / standout screenshots"
+        max={PORTFOLIO_LIMITS.maxViralScreenshots}
+        value={screenshots}
+        onChange={(next) => update({ viralScreenshots: next })}
+      />
+
+      {screenshots.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-[var(--glass-text-muted)]">
+            Per-screenshot details (optional)
+          </p>
+          {screenshots.map((shot, idx) => {
+            // Show a short identifier so creators can match the row to the
+            // thumbnail — the asset path's tail is the closest thing to a
+            // filename we have at this layer.
+            const idTail =
+              shot.storagePath.split("/").pop()?.slice(0, 18) ??
+              `Screenshot ${idx + 1}`;
+            return (
+              <div
+                key={shot.storagePath}
+                className="space-y-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
+              >
+                <p className="font-mono text-xs text-[var(--glass-text-dim)]">
+                  {idTail}
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    value={shot.brand ?? ""}
+                    onChange={(e) =>
+                      patchScreenshot(idx, { brand: e.target.value })
+                    }
+                    placeholder="Brand (optional)"
+                    aria-label={`Brand for screenshot ${idx + 1}`}
+                    maxLength={80}
+                    className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+                  />
+                  <input
+                    value={shot.viewCount ?? ""}
+                    onChange={(e) =>
+                      patchScreenshot(idx, { viewCount: e.target.value })
+                    }
+                    placeholder="Views, e.g. 880k+"
+                    aria-label={`View count for screenshot ${idx + 1}`}
+                    maxLength={32}
+                    className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm sm:w-36"
+                  />
+                </div>
+              </div>
+            );
+          })}
         </div>
-      ))}
-      {videos.length < PORTFOLIO_LIMITS.maxExampleVideoUrls && (
-        <button
-          type="button"
-          onClick={() =>
-            update({ featuredVideos: [...videos, { url: "" }] })
-          }
-          className="flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-[var(--input-border)] py-2 text-sm text-[var(--glass-text-muted)] hover:border-[var(--color-primary)]"
-        >
-          <Plus className="h-4 w-4" /> Add video
-        </button>
       )}
     </div>
   );
