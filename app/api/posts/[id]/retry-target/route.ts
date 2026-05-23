@@ -185,6 +185,22 @@ export async function POST(
     );
   }
 
+  // Retry-target only runs on posts that already attempted a publish (the
+  // target is FAILED or stuck PUBLISHING). DRAFT posts have no targets at
+  // all, so reaching here without `post.video` would be a structural bug
+  // (target exists, post has no video) — surface a clear 409 instead of
+  // crashing on the `post.video.storagePath` access. Also keeps TypeScript
+  // happy now that `videoId` is nullable on the schema.
+  if (!post.video) {
+    return NextResponse.json(
+      {
+        error:
+          "This post has no video attached — finish setting it up in the slideout before retrying.",
+      },
+      { status: 409 },
+    );
+  }
+
   // Log
   await prisma.postLog.create({
     data: {

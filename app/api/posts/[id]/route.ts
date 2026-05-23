@@ -744,9 +744,24 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     });
   }
 
-  // If the time changed, (re)schedule the BullMQ job
-  // Only enqueue if the post is SCHEDULED (not PENDING_APPROVAL — that gets enqueued on approval)
-  if (newDate && (updated.status === "SCHEDULED" || isReschedule)) {
+  // If the time changed, (re)schedule the BullMQ job.
+  //
+  // Only enqueue if ALL of:
+  //   - post status is SCHEDULED (PENDING_APPROVAL enqueues on approval)
+  //   - OR we're rescheduling a FAILED post
+  //   - AND there's a real video attached (drafts have videoId = null)
+  //   - AND at least one PostTarget exists (drafts have zero targets)
+  //
+  // Without the video + target guards a PATCH scheduledAt on a draft would
+  // queue a publish job that crashes the worker on its precondition checks.
+  // Count targets via the DB because `updated` from prisma.scheduledPost
+  // .update above doesn't include the targets relation.
+  const canEnqueue =
+    Boolean(newDate) &&
+    (updated.status === "SCHEDULED" || isReschedule) &&
+    Boolean(updated.videoId) &&
+    (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
+  if (canEnqueue && newDate) {
     try {
       // Try removing existing job (may not exist or may be active)
       const job = await postQueue.getJob(`post-${id}`);
