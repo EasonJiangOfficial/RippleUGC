@@ -177,10 +177,19 @@ export async function buildBrief(params: {
     trial: {
       trialEndsAt: portfolio.trialEndsAt?.toISOString() ?? null,
       isPaid: portfolio.status === "PAID",
-      // Suppress the upgrade URL once the portfolio is paid — the banner
-      // self-hides on isPaid anyway, but emitting null is the contract.
+      // Only emit the upgrade URL for statuses the keep relay will actually
+      // accept (LIVE_TRIAL + TAKEN_DOWN — same allowlist as
+      // `app/api/portfolio/[id]/keep/route.ts`). For PAID / DELETED /
+      // PENDING / GENERATING / GENERATION_FAILED we return null so the
+      // banner falls back to the marketing page rather than dead-ending the
+      // creator on a 409 from the relay. In practice the worker only builds
+      // a brief while the portfolio is being generated, but this contract
+      // protects against a regen run that races a status change.
       upgradeUrl:
-        portfolio.status === "PAID" ? null : buildKeepLiveUrl(portfolio.id),
+        portfolio.status === "LIVE_TRIAL" ||
+        portfolio.status === "TAKEN_DOWN"
+          ? buildKeepLiveUrl(portfolio.id)
+          : null,
     },
   };
 }

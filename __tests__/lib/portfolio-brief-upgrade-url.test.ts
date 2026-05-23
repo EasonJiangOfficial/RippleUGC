@@ -128,6 +128,24 @@ describe("buildBrief — trial.upgradeUrl", () => {
     );
   });
 
+  it.each([
+    "PENDING",
+    "GENERATING",
+    "GENERATION_FAILED",
+    "DELETED",
+  ] as const)(
+    "sets trial.upgradeUrl to null for a %s portfolio (not in the relay allowlist)",
+    async (status) => {
+      const brief = await buildBrief({
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        portfolio: makePortfolio({ status }) as any,
+        assets: [],
+        adminBrands: [],
+      });
+      expect(brief.trial.upgradeUrl).toBeNull();
+    },
+  );
+
   it("uses NEXTAUTH_URL when set", async () => {
     process.env.NEXTAUTH_URL = "https://staging.rippleugc.com";
     const brief = await buildBrief({

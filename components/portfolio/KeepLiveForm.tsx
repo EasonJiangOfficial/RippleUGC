@@ -67,7 +67,11 @@ export function KeepLiveForm({ portfolioId }: KeepLiveFormProps) {
       if (res.status === 429) {
         setMessage("Too many attempts. Please try again in a few minutes.");
       } else if (res.status === 409) {
-        setMessage("This portfolio is already paid for.");
+        // 409 covers BOTH "already paid" and "not yet payable" (PENDING /
+        // GENERATING / GENERATION_FAILED) — prefer the server-provided
+        // message and only fall back to the paid copy when the API omits
+        // an error string.
+        setMessage(data.error ?? "This portfolio is already paid for.");
       } else if (res.status === 503) {
         setMessage(
           "Checkout is temporarily unavailable. Please try again.",
