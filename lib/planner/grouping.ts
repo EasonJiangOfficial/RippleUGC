@@ -283,6 +283,44 @@ export function groupPosts(
   return result;
 }
 
+// ─── Slideout arg derivation ────────────────────────────────────────────────
+
+export interface SlideoutArgs {
+  campaignId: string;
+  /** Local "yyyy-MM-dd" derived from post.scheduledAt. */
+  date: string;
+  postId: string;
+}
+
+/**
+ * Derive the (campaignId, localDate, postId) arguments to pass to the
+ * existing PlannerSlideout when a planner row is clicked.
+ *
+ * `date` is in LOCAL time (not UTC) — this matches the legacy planner
+ * convention and keeps the slideout's date picker on the right day for
+ * users outside UTC.
+ *
+ * If `post.scheduledAt` is unparsable we fall back to `todayFallback` so
+ * we never pass NaN-formatted strings to the slideout.
+ */
+export function deriveSlideoutArgs(
+  post: PlannerPost,
+  todayFallback: string,
+): SlideoutArgs {
+  const scheduled = new Date(post.scheduledAt);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const date = Number.isNaN(scheduled.getTime())
+    ? todayFallback
+    : `${scheduled.getFullYear()}-${pad(scheduled.getMonth() + 1)}-${pad(
+        scheduled.getDate(),
+      )}`;
+  return {
+    campaignId: post.campaignId ?? "",
+    date,
+    postId: post.id,
+  };
+}
+
 /**
  * Aggregate view count across a post's PostTargets. PUBLISHED rows show
  * this in the Notion-style "Views" column.

@@ -46,6 +46,8 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import {
+  coerceStatus,
+  deriveSlideoutArgs,
   groupPosts,
   STATUS_PILL_STYLES,
   totalViewsForPost,
@@ -180,8 +182,17 @@ export function PostPlannerTable({
   const prevRefreshKey = useRef(refreshKey);
 
   // ─── Data fetch ──────────────────────────────────────────────────────────
+  //
+  // The planner triggers fetchData from FOUR places (initial mount,
+  // refreshKey change, 15s poll, ripple:planner-refresh event). Without
+  // ordering protection, a stale request that completes late can clobber a
+  // fresher result. Use a monotonic sequence id: only apply the response if
+  // it's still the most recent issued request.
+
+  const fetchSeq = useRef(0);
 
   const fetchData = useCallback(async () => {
+    const mySeq = ++fetchSeq.current;
     try {
       const [campaignsRes, postsRes] = await Promise.all([
         fetch("/api/campaigns"),
@@ -190,6 +201,8 @@ export function PostPlannerTable({
       if (!campaignsRes.ok || !postsRes.ok) return;
       const campaignsData = (await campaignsRes.json()) as ApiCampaign[];
       const postsData = (await postsRes.json()) as ApiPost[];
+      // Drop the result if a newer request was issued while we awaited.
+      if (mySeq !== fetchSeq.current) return;
       setCampaigns(campaignsData);
       setPosts(postsData);
     } catch (err) {
@@ -197,7 +210,9 @@ export function PostPlannerTable({
       // eslint-disable-next-line no-console
       console.warn("[planner-table] data fetch failed:", err);
     } finally {
-      setIsLoading(false);
+      // Only flip loading off for the latest request, otherwise we may
+      // hide the spinner before the latest one completes.
+      if (mySeq === fetchSeq.current) setIsLoading(false);
     }
   }, []);
 
@@ -291,11 +306,8 @@ export function PostPlannerTable({
 
   const handleRowClick = useCallback(
     (post: ApiPost) => {
-      const scheduled = parseISO(post.scheduledAt);
-      const date = isNaN(scheduled.getTime())
-        ? today
-        : format(scheduled, "yyyy-MM-dd");
-      onRowClick(post.campaignId ?? "", date, post.id);
+      const args = deriveSlideoutArgs(post as PlannerPost, today);
+      onRowClick(args.campaignId, args.date, args.postId);
     },
     [onRowClick, today],
   );
@@ -336,6 +348,7 @@ export function PostPlannerTable({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search posts or brands…"
+            aria-label="Search posts or brands"
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40 transition-all"
           />
         </div>
@@ -449,11 +462,23 @@ function BrandTable({
   onRowClick,
   onNewInBrand,
 }: BrandTableProps) {
-  // Resolve a campaignId we can pre-fill on "+ New page". Use the first
-  // post's campaignId when the brand spans multiple campaigns — close enough
-  // for a quick-add and the slideout lets the user switch campaign anyway.
-  const seedCampaignId =
-    brand.posts.find((p) => p.campaignId)?.campaignId ?? "";
+  // Resolve a campaignId to pre-fill on "+ New page".
+  //   - Single campaign in this brand group → seed that campaign.
+  //   - Multiple campaigns (brand-merged group) → leave EMPTY so the slideout
+  //     forces an explicit campaign pick. Picking the first post's campaign
+  //     would silently create posts under the wrong campaign for brand groups
+  //     that merge multiple programs.
+  const seedCampaignId = useMemo(() => {
+    const ids = new Set<string>();
+    for (const p of brand.posts) {
+      if (p.campaignId) ids.add(p.campaignId);
+    }
+    if (ids.size === 1) {
+      const only = ids.values().next().value;
+      return typeof only === "string" ? only : "";
+    }
+    return "";
+  }, [brand.posts]);
 
   return (
     <div>
@@ -551,8 +576,11 @@ function BrandTable({
 // ─── Row (single post) ─────────────────────────────────────────────────────
 
 function Row({ post, onClick }: { post: ApiPost; onClick: () => void }) {
-  const status = post.status as PostStatus;
-  const pill = STATUS_PILL_STYLES[status] ?? STATUS_PILL_STYLES.SCHEDULED;
+  // Use coerceStatus so an unknown/new Prisma enum value renders in a sensible
+  // bucket instead of silently falling through with a SCHEDULED pill but
+  // mismatched `isPublished` semantics.
+  const status: PostStatus = coerceStatus(post.status);
+  const pill = STATUS_PILL_STYLES[status];
   const platforms = platformsForPost(post as PlannerPost);
   const views = totalViewsForPost(post as PlannerPost);
   const thumb = post.video?.thumbnailUrl ?? null;

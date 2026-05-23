@@ -8,6 +8,7 @@ import {
   coerceStatus,
   brandLabelForCampaign,
   brandGroupKey,
+  deriveSlideoutArgs,
   totalViewsForPost,
   platformsForPost,
   STATUS_ORDER,
@@ -325,5 +326,41 @@ describe("STATUS_ORDER + ACTIVE_STATUSES", () => {
     expect(ACTIVE_STATUSES.has("PUBLISHED")).toBe(false);
     expect(ACTIVE_STATUSES.has("FAILED")).toBe(false);
     expect(ACTIVE_STATUSES.has("CANCELLED")).toBe(false);
+  });
+});
+
+// ─── deriveSlideoutArgs ─────────────────────────────────────────────────────
+
+describe("deriveSlideoutArgs", () => {
+  it("returns a yyyy-MM-dd date in local time", () => {
+    const post: PlannerPost = makePost({
+      scheduledAt: "2026-07-15T18:30:00.000Z",
+    });
+    const args = deriveSlideoutArgs(post, "2026-05-22");
+    expect(args.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("uses the fallback when scheduledAt cannot be parsed", () => {
+    const post: PlannerPost = makePost({ scheduledAt: "not-a-real-date" });
+    expect(deriveSlideoutArgs(post, "2026-05-22").date).toBe("2026-05-22");
+  });
+
+  it("passes through campaignId or empty string", () => {
+    expect(
+      deriveSlideoutArgs(makePost({ campaignId: "cmp-1" }), "2026-05-22")
+        .campaignId,
+    ).toBe("cmp-1");
+    expect(
+      deriveSlideoutArgs(makePost({ campaignId: null }), "2026-05-22")
+        .campaignId,
+    ).toBe("");
+  });
+
+  it("passes the post id verbatim", () => {
+    const args = deriveSlideoutArgs(
+      makePost({ id: "weird/post:id?" }),
+      "2026-05-22",
+    );
+    expect(args.postId).toBe("weird/post:id?");
   });
 });

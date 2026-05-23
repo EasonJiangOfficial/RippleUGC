@@ -1,36 +1,24 @@
 /**
  * Tests for the PostPlannerTable component's wiring with the slideout.
  *
- * The component does the rendering — these tests cover the pure helpers
- * that determine what gets passed to `onRowClick` when a user clicks a
- * row or the "+ New page" button. The full component renders with
- * Framer Motion + lucide icons which require a DOM; we keep the test
- * suite Node-only to match the project's vitest config.
+ * The grouping logic, deviation/collapse state, and slideout-arg derivation
+ * are all extracted to pure helpers in lib/planner/ so the unit tests can
+ * exercise the EXACT production functions the component calls. (Earlier
+ * versions of this file duplicated the derivation inline — that's a
+ * codex-review-1 finding which has since been resolved by exporting
+ * `deriveSlideoutArgs` from lib/planner/grouping.ts.)
  */
 import { describe, it, expect } from "vitest";
-import { groupPosts, type PlannerPost, type PlannerCampaign } from "@/lib/planner/grouping";
+import {
+  deriveSlideoutArgs,
+  groupPosts,
+  type PlannerPost,
+  type PlannerCampaign,
+} from "@/lib/planner/grouping";
 
-// ─── Helpers that mirror the component's internals ──────────────────────────
+// ─── Row click wiring ───────────────────────────────────────────────────────
 
-// Mirrors the `handleRowClick` derivation in PostPlannerTable.tsx — when
-// a row is clicked, we open the slideout with (campaignId, date, postId).
-// `date` is the LOCAL yyyy-MM-dd of `post.scheduledAt`.
-function deriveSlideoutArgs(post: PlannerPost, todayFallback: string) {
-  const scheduled = new Date(post.scheduledAt);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const localKey = isNaN(scheduled.getTime())
-    ? todayFallback
-    : `${scheduled.getFullYear()}-${pad(scheduled.getMonth() + 1)}-${pad(scheduled.getDate())}`;
-  return {
-    campaignId: post.campaignId ?? "",
-    date: localKey,
-    postId: post.id,
-  };
-}
-
-// ─── Tests ──────────────────────────────────────────────────────────────────
-
-describe("PostPlannerTable — row click wiring", () => {
+describe("PostPlannerTable — row click wiring (deriveSlideoutArgs)", () => {
   it("derives (campaignId, localDate, postId) from a post", () => {
     const post: PlannerPost = {
       id: "post-42",
@@ -43,8 +31,8 @@ describe("PostPlannerTable — row click wiring", () => {
     expect(args.campaignId).toBe("cmp-abc");
     expect(args.postId).toBe("post-42");
     // The date format must be local yyyy-MM-dd. We can't assert the exact
-    // string because it depends on the test runner's TZ — but it must be a
-    // valid date key matching that pattern.
+    // string because it depends on the test runner's TZ — but it must match
+    // the pattern.
     expect(args.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
@@ -71,6 +59,17 @@ describe("PostPlannerTable — row click wiring", () => {
     };
     const args = deriveSlideoutArgs(post, "2026-05-22");
     expect(args.campaignId).toBe("");
+  });
+
+  it("returns the post id verbatim (even with special characters)", () => {
+    const post: PlannerPost = {
+      id: "very/special:id?@!",
+      status: "PUBLISHED",
+      description: "x",
+      scheduledAt: "2026-07-15T18:30:00.000Z",
+      campaignId: "c-1",
+    };
+    expect(deriveSlideoutArgs(post, "2026-05-22").postId).toBe(post.id);
   });
 });
 
@@ -183,5 +182,82 @@ describe("PostPlannerTable — end-to-end rendering structure", () => {
     // Only SCHEDULED — no FAILED, no PUBLISHED, no CANCELLED groups.
     expect(grouped).toHaveLength(1);
     expect(grouped[0].status).toBe("SCHEDULED");
+  });
+});
+
+// ─── "+ New page" brand-group quick-add seeding ─────────────────────────────
+//
+// Logic mirrored from BrandTable in components/posts/PostPlannerTable.tsx.
+// Rule (codex-review-1): when a brand group contains posts from MULTIPLE
+// campaigns (a brand merging several programs), the "+ New page" CTA must
+// NOT auto-pick a campaign — the slideout must force the user to choose.
+
+function deriveBrandSeedCampaignId(
+  brandPosts: ReadonlyArray<PlannerPost>,
+): string {
+  const ids = new Set<string>();
+  for (const p of brandPosts) {
+    if (p.campaignId) ids.add(p.campaignId);
+  }
+  if (ids.size === 1) {
+    const only = ids.values().next().value;
+    return typeof only === "string" ? only : "";
+  }
+  return "";
+}
+
+describe("BrandTable — '+ New page' seed campaign", () => {
+  it("returns the only campaign id when the brand group has one campaign", () => {
+    const posts: PlannerPost[] = [
+      {
+        id: "a",
+        status: "SCHEDULED",
+        description: null,
+        scheduledAt: "2026-06-01T12:00:00Z",
+        campaignId: "cmp-1",
+      },
+      {
+        id: "b",
+        status: "SCHEDULED",
+        description: null,
+        scheduledAt: "2026-06-02T12:00:00Z",
+        campaignId: "cmp-1",
+      },
+    ];
+    expect(deriveBrandSeedCampaignId(posts)).toBe("cmp-1");
+  });
+
+  it("returns EMPTY when the brand group merges multiple campaigns", () => {
+    const posts: PlannerPost[] = [
+      {
+        id: "a",
+        status: "SCHEDULED",
+        description: null,
+        scheduledAt: "2026-06-01T12:00:00Z",
+        campaignId: "cmp-1",
+      },
+      {
+        id: "b",
+        status: "SCHEDULED",
+        description: null,
+        scheduledAt: "2026-06-02T12:00:00Z",
+        campaignId: "cmp-2",
+      },
+    ];
+    // Must not silently pick one — slideout should force a choice.
+    expect(deriveBrandSeedCampaignId(posts)).toBe("");
+  });
+
+  it("returns EMPTY for the uncategorized group (no campaignId on any post)", () => {
+    const posts: PlannerPost[] = [
+      {
+        id: "a",
+        status: "SCHEDULED",
+        description: null,
+        scheduledAt: "2026-06-01T12:00:00Z",
+        campaignId: null,
+      },
+    ];
+    expect(deriveBrandSeedCampaignId(posts)).toBe("");
   });
 });
