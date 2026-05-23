@@ -271,3 +271,100 @@ export function nextEnabledIndex(
   }
   return (current + delta + total) % total;
 }
+
+
+// ─── Optimistic-mutation reducer + polling-race merge (codex-review-2) ─────
+//
+// Moved out of PostPlannerTable so the table and the tests call the SAME
+// pure helpers.
+
+export interface MutationPostShape {
+  readonly id: string;
+  /** Mirrors the API shape — raw enum string. */
+  readonly status: string;
+}
+
+/**
+ * Optimistic-write reducer. Returns a NEW posts array with the optimistic
+ * status applied + the previous status for rollback bookkeeping. Returns
+ * previousStatus=null when the call is a no-op (unknown post id or
+ * next===current) so the caller can short-circuit without firing PATCH.
+ */
+export function applyOptimisticStatus<P extends MutationPostShape>(
+  posts: ReadonlyArray<P>,
+  postId: string,
+  next: PostStatus,
+): {
+  readonly posts: P[];
+  readonly previousStatus: PostStatus | null;
+} {
+  const previous = posts.find((p) => p.id === postId);
+  if (!previous) return { posts: [...posts], previousStatus: null };
+  const prevStatus = previous.status as PostStatus;
+  if (prevStatus === next) {
+    return { posts: [...posts], previousStatus: null };
+  }
+  return {
+    posts: posts.map((p) =>
+      p.id === postId ? { ...p, status: next } : p,
+    ),
+    previousStatus: prevStatus,
+  };
+}
+
+/**
+ * Rollback reducer. Restores the row's status to the snapshot taken at
+ * applyOptimisticStatus time.
+ */
+export function rollbackStatus<P extends MutationPostShape>(
+  posts: ReadonlyArray<P>,
+  postId: string,
+  previousStatus: PostStatus,
+): P[] {
+  return posts.map((p) =>
+    p.id === postId ? { ...p, status: previousStatus } : p,
+  );
+}
+
+/**
+ * Extract the toast message from a non-OK PATCH response body. The route
+ * returns either a string `error` (transition guard, 409) or an object
+ * `error` (zod fieldErrors, 400) — we surface the string verbatim and
+ * fall back to a generic message for everything else.
+ */
+export function toastMessageForError(body: unknown): string {
+  if (
+    body &&
+    typeof body === "object" &&
+    "error" in (body as Record<string, unknown>) &&
+    typeof (body as { error: unknown }).error === "string" &&
+    (body as { error: string }).error.trim()
+  ) {
+    return (body as { error: string }).error;
+  }
+  return "Couldn't change status";
+}
+
+/**
+ * Merge a freshly-fetched posts array with the local optimistic state. For
+ * rows that currently have a PENDING mutation in flight, the LOCAL status
+ * wins — otherwise a stale poll response would clobber the optimistic
+ * write and bounce the row back (codex-review-2 race).
+ *
+ * Rows not in `pendingPostIds` are taken verbatim from `incoming`.
+ */
+export function mergeWithPending<P extends MutationPostShape>(
+  incoming: ReadonlyArray<P>,
+  local: ReadonlyArray<P>,
+  pendingPostIds: ReadonlyMap<string, PostStatus>,
+): P[] {
+  if (pendingPostIds.size === 0) return [...incoming];
+  const localById = new Map<string, P>();
+  for (const p of local) localById.set(p.id, p);
+  return incoming.map((p) => {
+    if (!pendingPostIds.has(p.id)) return p;
+    const localRow = localById.get(p.id);
+    if (!localRow) return p;
+    return { ...p, status: localRow.status };
+  });
+}
