@@ -208,6 +208,37 @@ export function AnimatedNumber({ value }: { value: number }) {
 
 // ─── Stat Card ──────────────────────────────────────────────────────────────
 
+/**
+ * StatCard — brand-aligned metric tile.
+ *
+ * Uses the `surface-card` base from the design system. The accent color is
+ * limited to the icon chip (10%-opacity tint behind the icon), keeping the
+ * card surface neutral so a grid of stat cards reads as a quiet row instead
+ * of a noisy candy strip. Matches the inspiration page's section identity
+ * pattern.
+ */
+
+export type StatCardColor =
+  | "primary"
+  | "secondary"
+  | "blue"
+  | "green"
+  | "amber"
+  | "red"
+  | "violet"
+  | "cyan";
+
+const STAT_ACCENT: Record<StatCardColor, { iconBg: string; icon: string }> = {
+  primary: { iconBg: "bg-blue-500/10", icon: "text-blue-600 dark:text-blue-400" },
+  secondary: { iconBg: "bg-blue-500/10", icon: "text-blue-600 dark:text-blue-400" },
+  blue: { iconBg: "bg-blue-500/10", icon: "text-blue-600 dark:text-blue-400" },
+  green: { iconBg: "bg-emerald-500/10", icon: "text-emerald-600 dark:text-emerald-400" },
+  amber: { iconBg: "bg-amber-500/10", icon: "text-amber-600 dark:text-amber-400" },
+  red: { iconBg: "bg-red-500/10", icon: "text-red-500 dark:text-red-400" },
+  violet: { iconBg: "bg-violet-500/10", icon: "text-violet-600 dark:text-violet-400" },
+  cyan: { iconBg: "bg-cyan-500/10", icon: "text-cyan-600 dark:text-cyan-400" },
+};
+
 export function StatCard({
   label,
   value,
@@ -218,34 +249,25 @@ export function StatCard({
   label: string;
   value: number | string;
   icon: React.ElementType;
-  color?: string;
+  color?: StatCardColor;
   suffix?: string;
 }) {
-  const colors: Record<string, { card: string; icon: string; iconBg: string }> = {
-    primary: { card: "bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800/50", icon: "text-white", iconBg: "bg-blue-600" },
-    secondary: { card: "bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800/50", icon: "text-white", iconBg: "bg-blue-500" },
-    green: { card: "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/50", icon: "text-white", iconBg: "bg-emerald-600" },
-    blue: { card: "bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800/50", icon: "text-white", iconBg: "bg-blue-500" },
-    amber: { card: "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/50", icon: "text-white", iconBg: "bg-amber-500" },
-    red: { card: "bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800/50", icon: "text-white", iconBg: "bg-red-500" },
-  };
-
-  const c = colors[color] ?? colors.primary;
+  const c = STAT_ACCENT[color] ?? STAT_ACCENT.primary;
 
   return (
-    <div className={`rounded-xl border p-4 ${c.card}`}>
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-xs font-medium text-themed-muted uppercase tracking-wide">
+    <div className="surface-card flex flex-col gap-3 p-4">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-themed-muted">
           {label}
         </span>
-        <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${c.iconBg}`}>
-          <Icon className={`w-4 h-4 ${c.icon}`} />
-        </div>
+        <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${c.iconBg}`}>
+          <Icon className={`h-4 w-4 ${c.icon}`} aria-hidden />
+        </span>
       </div>
-      <p className="text-2xl font-bold text-themed">
+      <p className="text-2xl font-bold tabular-nums text-themed">
         {value}
         {suffix && (
-          <span className="text-sm font-normal text-themed-muted ml-1">
+          <span className="ml-1 text-sm font-normal text-themed-muted">
             {suffix}
           </span>
         )}

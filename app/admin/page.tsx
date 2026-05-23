@@ -32,6 +32,7 @@ import AdminFeedbackTab from "./components/AdminFeedbackTab";
 import AdminBrandBillingTab from "./components/AdminBrandBillingTab";
 import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
+import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
@@ -566,46 +567,54 @@ export default function AdminPage() {
 
   if (!authenticated) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-zinc-50 dark:bg-zinc-950">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--background)] p-4">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
+          transition={{ type: "spring", stiffness: 400, damping: 30 }}
           className="w-full max-w-sm"
         >
-          <div className="glass-panel p-8 rounded-2xl">
-            <div className="flex flex-col items-center mb-6">
-              <div className="w-14 h-14 rounded-full bg-blue-600/20 flex items-center justify-center mb-4">
-                <Shield className="w-7 h-7 text-blue-500" />
-              </div>
-              <h1 className="text-xl font-bold text-themed">Admin Panel</h1>
-              <p className="text-sm text-themed-muted mt-1">
-                Enter admin password to continue
+          <div className="glass-panel rounded-2xl p-8">
+            <div className="mb-6 flex flex-col items-center text-center">
+              <span className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-500/10">
+                <Shield className="h-7 w-7 text-blue-600 dark:text-blue-400" />
+              </span>
+              <h1 className="text-xl font-bold text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal">
+                <em>Admin</em> Panel
+              </h1>
+              <p className="mt-1 text-sm text-themed-muted">
+                Enter the admin password to continue
               </p>
             </div>
 
             <form onSubmit={handleLogin} className="space-y-4">
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-muted" />
+                <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-themed-muted" />
                 <input
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Password"
-                  className="glass-input w-full pl-10 h-12 text-sm"
+                  className="glass-input h-12 w-full pl-10 text-sm"
                   autoFocus
                 />
               </div>
 
               {authError && (
-                <p className="text-sm text-red-400 text-center">{authError}</p>
+                <p
+                  role="alert"
+                  className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-center text-sm text-red-600 dark:text-red-300"
+                >
+                  {authError}
+                </p>
               )}
 
               <button
                 type="submit"
                 disabled={authLoading || !password}
-                className="w-full h-11 rounded-xl bg-blue-700 hover:bg-blue-600 text-white font-medium text-sm transition-colors disabled:opacity-50"
+                className="glass-button-primary h-11 w-full rounded-xl text-sm font-semibold text-white transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]"
               >
-                {authLoading ? "Verifying..." : "Unlock"}
+                {authLoading ? "Verifying…" : "Unlock"}
               </button>
             </form>
           </div>
@@ -616,129 +625,60 @@ export default function AdminPage() {
 
   // ─── Admin dashboard ───────────────────────────────────────────────────────
 
-  return (
-    <div className="min-h-screen bg-zinc-50 dark:bg-zinc-950 p-6">
-      <div className="max-w-7xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold text-themed flex items-center gap-2">
-              <Shield className="w-6 h-6 text-blue-500" />
-              Admin Panel
-            </h1>
-            <p className="text-sm text-themed-muted mt-1">
-              Platform overview and site settings
-            </p>
-          </div>
+  // Single source of truth for the admin tab strip. Order is the visible
+  // order in the navbar; the slug must match `lib/admin/admin-tabs.ts`.
+  const navItems: AdminNavItem[] = [
+    { id: "stats", label: "Stats", icon: BarChart3 },
+    { id: "manage", label: "Manage", icon: Users },
+    { id: "settings", label: "Settings", icon: Settings },
+    {
+      id: "debug",
+      label: "Debug",
+      icon: Bug,
+      badge: debugData?.summary.open ?? 0,
+    },
+    { id: "feedback", label: "Feedback", icon: MessageSquare },
+    { id: "costs", label: "Costs", icon: DollarSign },
+    { id: "brand-billing", label: "Brand Billing", icon: Building2 },
+    { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
+    { id: "portfolio-builder", label: "Portfolio Builder", icon: LayoutTemplate },
+  ];
 
-          {/* Tab switcher */}
-          <div className="flex flex-wrap gap-1 surface-secondary rounded-xl p-1">
-            <button
-              onClick={() => setActiveTab("stats")}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                activeTab === "stats"
-                  ? "bg-blue-600/20 text-blue-400"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              <BarChart3 className="w-4 h-4 inline mr-1.5" />
-              Stats
-            </button>
-            <button
-              onClick={() => setActiveTab("manage")}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                activeTab === "manage"
-                  ? "bg-blue-600/20 text-blue-400"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              <Users className="w-4 h-4 inline mr-1.5" />
-              Manage
-            </button>
-            <button
-              onClick={() => setActiveTab("settings")}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                activeTab === "settings"
-                  ? "bg-blue-600/20 text-blue-400"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              <Settings className="w-4 h-4 inline mr-1.5" />
-              Settings
-            </button>
-            <button
-              onClick={() => { setActiveTab("debug"); loadDebugRequests(); }}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all relative ${
-                activeTab === "debug"
-                  ? "bg-red-600/20 text-red-400"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              <Bug className="w-4 h-4 inline mr-1.5" />
-              Debug
-              {debugData && debugData.summary.open > 0 && (
-                <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
-                  {debugData.summary.open}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => setActiveTab("feedback")}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                activeTab === "feedback"
-                  ? "bg-purple-600/20 text-purple-400"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              <MessageSquare className="w-4 h-4 inline mr-1.5" />
-              Feedback
-            </button>
-            <button
-              onClick={() => setActiveTab("costs")}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                activeTab === "costs"
-                  ? "bg-emerald-600/20 text-emerald-400"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              <DollarSign className="w-4 h-4 inline mr-1.5" />
-              Costs
-            </button>
-            <button
-              onClick={() => setActiveTab("brand-billing")}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                activeTab === "brand-billing"
-                  ? "bg-blue-600/20 text-blue-400"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              <Building2 className="w-4 h-4 inline mr-1.5" />
-              Brand Billing
-            </button>
-            <button
-              onClick={() => setActiveTab("inspiration-content")}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                activeTab === "inspiration-content"
-                  ? "bg-amber-600/20 text-amber-400"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              <Sparkles className="w-4 h-4 inline mr-1.5" />
-              Inspiration
-            </button>
-            <button
-              onClick={() => setActiveTab("portfolio-builder")}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                activeTab === "portfolio-builder"
-                  ? "bg-blue-600/20 text-blue-400"
-                  : "text-themed-muted hover:text-themed"
-              }`}
-            >
-              <LayoutTemplate className="w-4 h-4 inline mr-1.5" />
-              Portfolio Builder
-            </button>
+  const handleSelectTab: (next: typeof activeTab) => void = (next) => {
+    setActiveTab(next);
+    // Lazy-load debug data when the debug tab opens so the badge count
+    // (and the underlying list) refresh on entry instead of going stale.
+    if (next === "debug") loadDebugRequests();
+  };
+
+  return (
+    <div className="min-h-screen bg-[var(--background)] px-4 py-6 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl space-y-6">
+        {/* Header — stacks on narrow viewports, splits on wide. */}
+        <div className="space-y-4 lg:flex lg:items-start lg:justify-between lg:gap-6 lg:space-y-0">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10">
+              <Shield className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold text-themed [&_em]:font-display [&_em]:italic [&_em]:font-normal">
+                <em>Admin</em> Panel
+              </h1>
+              <p className="mt-1 text-sm text-themed-muted">
+                Platform overview, site settings, and operations
+              </p>
+            </div>
           </div>
         </div>
+
+        {/* Brand-aligned tab strip — single row, edge-faded scroll on narrow
+            viewports. Replaces the old `flex-wrap` row that overflowed at
+            1024px and produced jagged double-rows at 1280px. */}
+        <AdminNav
+          items={navItems}
+          activeTab={activeTab}
+          onSelect={handleSelectTab}
+        />
 
         <AnimatePresence mode="wait">
           {activeTab === "manage" ? (
