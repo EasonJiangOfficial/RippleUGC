@@ -20,12 +20,16 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  applyOptimisticStatus,
   buildPickerOptions,
-  flattenEnabledOptions,
-  nextEnabledIndex,
   disabledReasonFor,
+  flattenEnabledOptions,
+  mergeWithPending,
   needsFullEditFlow,
+  nextEnabledIndex,
+  rollbackStatus,
   STATUS_GROUPS,
+  toastMessageForError,
 } from "@/lib/planner/status-picker";
 import {
   POST_STATUSES,
@@ -303,4 +307,136 @@ describe("buildPickerOptions — PATCH-insufficient transitions are disabled", (
       expect(opt!.disabledReason).toMatch(/open|schedule|approve/i);
     },
   );
+});
+
+
+// ─── Optimistic-mutation reducer (extracted helpers) ───────────────────────
+
+interface SimplePost {
+  readonly id: string;
+  readonly status: string;
+}
+
+const seedPosts: SimplePost[] = [
+  { id: "p1", status: "SCHEDULED" },
+  { id: "p2", status: "PENDING_APPROVAL" },
+];
+
+describe("applyOptimisticStatus", () => {
+  it("returns a NEW posts array with the row's status updated", () => {
+    const { posts, previousStatus } = applyOptimisticStatus(
+      seedPosts,
+      "p1",
+      "CANCELLED",
+    );
+    expect(posts).not.toBe(seedPosts);
+    expect(posts.find((p) => p.id === "p1")?.status).toBe("CANCELLED");
+    expect(previousStatus).toBe("SCHEDULED");
+  });
+
+  it("returns previousStatus=null when post doesn't exist", () => {
+    const { previousStatus } = applyOptimisticStatus(seedPosts, "nope", "CANCELLED");
+    expect(previousStatus).toBeNull();
+  });
+
+  it("returns previousStatus=null for a no-op (next === current)", () => {
+    const { previousStatus } = applyOptimisticStatus(seedPosts, "p1", "SCHEDULED");
+    expect(previousStatus).toBeNull();
+  });
+
+  it("does not mutate the input array", () => {
+    const before = seedPosts.map((p) => ({ ...p }));
+    applyOptimisticStatus(seedPosts, "p1", "CANCELLED");
+    expect(seedPosts).toEqual(before);
+  });
+
+  it("does not affect rows other than the target", () => {
+    const { posts } = applyOptimisticStatus(seedPosts, "p1", "CANCELLED");
+    expect(posts.find((p) => p.id === "p2")?.status).toBe("PENDING_APPROVAL");
+  });
+});
+
+describe("rollbackStatus", () => {
+  it("restores the row's status to the snapshot value", () => {
+    const optimistic = [
+      { id: "p1", status: "CANCELLED" },
+      { id: "p2", status: "PENDING_APPROVAL" },
+    ];
+    const rolled = rollbackStatus(optimistic, "p1", "SCHEDULED");
+    expect(rolled.find((p) => p.id === "p1")?.status).toBe("SCHEDULED");
+    expect(rolled.find((p) => p.id === "p2")?.status).toBe("PENDING_APPROVAL");
+  });
+
+  it("no-ops cleanly when the post id isn't found", () => {
+    const rolled = rollbackStatus(seedPosts, "nope", "SCHEDULED");
+    expect(rolled).toEqual(seedPosts);
+  });
+});
+
+describe("mergeWithPending — polling-race fix", () => {
+  it("returns incoming as-is when no rows are pending", () => {
+    const incoming = [{ id: "p1", status: "SCHEDULED" }];
+    const local = [{ id: "p1", status: "CANCELLED" }];
+    const merged = mergeWithPending(incoming, local, new Map());
+    expect(merged).toEqual(incoming);
+  });
+
+  it("preserves the local optimistic status for rows with a pending mutation", () => {
+    const incoming = [
+      { id: "p1", status: "SCHEDULED" },
+      { id: "p2", status: "PENDING_APPROVAL" },
+    ];
+    const local = [
+      { id: "p1", status: "CANCELLED" },
+      { id: "p2", status: "PENDING_APPROVAL" },
+    ];
+    const pending = new Map<string, PostStatus>([["p1", "SCHEDULED"]]);
+    const merged = mergeWithPending(incoming, local, pending);
+    expect(merged.find((p) => p.id === "p1")?.status).toBe("CANCELLED");
+    expect(merged.find((p) => p.id === "p2")?.status).toBe("PENDING_APPROVAL");
+  });
+
+  it("uses server data for non-pending rows", () => {
+    const incoming = [{ id: "p2", status: "SCHEDULED" }];
+    const local = [{ id: "p2", status: "PENDING_APPROVAL" }];
+    const merged = mergeWithPending(incoming, local, new Map());
+    expect(merged.find((p) => p.id === "p2")?.status).toBe("SCHEDULED");
+  });
+
+  it("preserves order of `incoming`", () => {
+    const incoming = [
+      { id: "p1", status: "SCHEDULED" },
+      { id: "p2", status: "PENDING_APPROVAL" },
+      { id: "p3", status: "CANCELLED" },
+    ];
+    const merged = mergeWithPending(incoming, incoming, new Map());
+    expect(merged.map((p) => p.id)).toEqual(["p1", "p2", "p3"]);
+  });
+});
+
+describe("toastMessageForError", () => {
+  it("returns the server's string error when present", () => {
+    expect(
+      toastMessageForError({
+        error: "Cannot move post from SCHEDULED to PUBLISHED",
+      }),
+    ).toMatch(/SCHEDULED to PUBLISHED/);
+  });
+
+  it("falls back to a generic message for object errors (zod fieldErrors)", () => {
+    const msg = toastMessageForError({ error: { status: ["Invalid"] } });
+    expect(msg).toBeTruthy();
+    expect(msg).not.toMatch(/Invalid/);
+  });
+
+  it("falls back for null / undefined / non-object bodies", () => {
+    expect(toastMessageForError(null)).toBeTruthy();
+    expect(toastMessageForError(undefined)).toBeTruthy();
+    expect(toastMessageForError("hello")).toBeTruthy();
+  });
+
+  it("falls back for an empty / whitespace error string", () => {
+    expect(toastMessageForError({ error: "" })).toBeTruthy();
+    expect(toastMessageForError({ error: "   " })).toBeTruthy();
+  });
 });
