@@ -137,11 +137,11 @@ Use the design skills (installed in the worker's `~/.claude/skills/`):
   | 2 | Niches | `NicheTags.astro` | Numbered content-niche pills (`form.niches`) |
   | 3 | Metrics | `MetricsBand.astro` | Animated stat counters in a divided grid (`form.metrics`) |
   | 4 | Featured work | `VideoGrid.astro` | Client/brand videos, each with brand + view count (`form.featuredVideos`) |
-  | 5 | Viral moments | `ViralShowcase.astro` | Personal / standout content screenshots (`VIRAL_SCREENSHOT` assets) |
+  | 5 | Viral moments | `ViralShowcase.astro` | Personal / standout content screenshots (`VIRAL_SCREENSHOT` assets) — **MUST render as a responsive grid: 4–5 columns desktop, 3 columns tablet, 2 columns mobile. Each tile is a small constrained thumbnail (~240–280px wide on desktop). NEVER stack images full-width vertically.** |
   | 6 | Brand breakdown | `BrandBreakdown.astro` | Per-brand partnership ledger — period + result stats |
   | 7 | Trusted by | `BrandsMarquee.astro` | Brand logo / name wall (`form.brands`) |
   | 8 | Testimonials | `Testimonials.astro` | Quote cards from brand contacts (`form.testimonials`) |
-  | 9 | About | `About.astro` | Bio + lifestyle photo collage |
+  | 9 | About | `About.astro` | Bio + lifestyle photo collage — **lifestyle photos MUST render as a 2×2 or 3×3 grid/collage (or masonry). Each photo is a constrained tile (max ~400px). NEVER vertically stack full-width photos.** |
   | 10 | Contact | `ContactCTA.astro` | Full-bleed "Work with me" CTA, email, booking link, socials |
   | 11 | Footer | `Footer.astro` | Name, socials, attribution |
 
@@ -226,14 +226,36 @@ Use the design skills (installed in the worker's `~/.claude/skills/`):
   `prefers-reduced-motion` (content renders instantly, no transform); do not
   bypass it.
 
-### Step 7 — Critique and bolden
+### Step 7 — Critique and bolden (MANDATORY — DO NOT SKIP)
 
-- Run **`/critique`** on the composed page. Address visual-hierarchy,
-  hierarchy, contrast, and cognitive-load issues it raises.
-- For `BOLD_EDITORIAL`, `VIBRANT`, and `PLAYFUL` vibes, run **`/bolder`** to
-  push the design past generic-template territory (bigger type, stronger
-  color, more confident layout) — without breaking component contracts or
-  accessibility.
+- **You MUST invoke `/critique` on the composed page.** This step is not
+  optional and cannot be satisfied by self-review. If you finish the build
+  without invoking `/critique`, the task is incomplete and the run is a
+  failure.
+- Address every visual-hierarchy, contrast, and cognitive-load issue it
+  raises before moving on.
+- **Layout violations `/critique` MUST explicitly verify (and you MUST fix
+  if any are present):**
+  - **Multi-image sections render as a GRID (or masonry), NEVER a stacked
+    single column of full-width images.** Apply this strictly to:
+    - **Viral Moments** — 4–5 column responsive grid of small thumbnails
+      (never one giant image per row).
+    - **About / lifestyle photos** — 2×2 or 3×3 collage / masonry (never a
+      vertical stack of full-width photos).
+    - **Any other section with 2+ images** (Featured Work, Brand
+      Breakdown thumbnails, etc.).
+  - **No image renders at viewport width** outside the actual Hero
+    (`Hero.astro`). If a grid collapses to a single column on desktop,
+    that's a layout bug — fix the layout, not by reducing image count.
+  - Section pacing isn't broken by a single oversized image shoving
+    everything else off-screen.
+- If `/critique` raises ANY layout violation, fix it and **re-run
+  `/critique`** until it returns clean. Stop only when `/critique` confirms
+  no remaining issues.
+- For `BOLD_EDITORIAL`, `VIBRANT`, and `PLAYFUL` vibes, **also run
+  `/bolder`** to push the design past generic-template territory (bigger
+  type, stronger color, more confident layout) — without breaking
+  component contracts or accessibility.
 
 ### Step 8 — Build and verify (mandatory before finishing)
 
@@ -286,3 +308,4 @@ specific changes to a previously generated site.
 - [ ] On-brand copy applied via props only.
 - [ ] `npm install && npm run build` succeeds; `./out/dist/` is non-empty.
 - [ ] Regeneration runs changed only `brief.feedback` items.
+- [ ] **`/critique` was invoked and returned clean** — no layout violations remain. Multi-image sections (Viral Moments, About lifestyle photos, any 2+ image section) render as grids / masonry, never as stacked full-width images. No image renders viewport-width outside the Hero.
