@@ -66,6 +66,13 @@ import {
   toggleStatusKey,
   toggleBrandKey,
 } from "@/lib/planner/collapse-state";
+import {
+  DEFAULT_VIEW,
+  readView,
+  visiblePostsForView,
+  writeView,
+  type PlannerView,
+} from "@/lib/planner/view-state";
 
 // ─── Props ─────────────────────────────────────────────────────────────────
 
@@ -177,6 +184,10 @@ export function PostPlannerTable({
   const [posts, setPosts] = useState<ApiPost[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [query, setQuery] = useState("");
+  // View tab — "active" hides terminal-status posts, "all" shows everything.
+  // We start with DEFAULT_VIEW for SSR consistency, then hydrate from
+  // localStorage after mount (mirrors the deviations pattern below).
+  const [view, setView] = useState<PlannerView>(DEFAULT_VIEW);
   const [deviations, setDeviations] = useState<Set<string>>(() => new Set());
   const [today, setToday] = useState<string>(() => format(new Date(), "yyyy-MM-dd"));
   const prevRefreshKey = useRef(refreshKey);
@@ -220,6 +231,7 @@ export function PostPlannerTable({
   useEffect(() => {
     fetchData();
     setDeviations(readDeviationSet());
+    setView(readView());
   }, [fetchData]);
 
   // Refresh on refreshKey change.
@@ -256,9 +268,18 @@ export function PostPlannerTable({
 
   // ─── Group computation ──────────────────────────────────────────────────
 
+  // View filter — applied BEFORE grouping so empty terminal status groups
+  // disappear entirely in "active" view (no orphan headers). The grouping
+  // logic already drops zero-post status buckets, so reducing the input set
+  // is the cleanest way to hide them. Delegated to visiblePostsForView so
+  // the same filter runs in tests (no parallel re-implementation).
+  const visiblePosts: PlannerPost[] = useMemo(() => {
+    return visiblePostsForView(posts as PlannerPost[], view);
+  }, [posts, view]);
+
   const grouped: StatusGroup[] = useMemo(() => {
-    return groupPosts(posts as PlannerPost[], campaigns as PlannerCampaign[]);
-  }, [posts, campaigns]);
+    return groupPosts(visiblePosts, campaigns as PlannerCampaign[]);
+  }, [visiblePosts, campaigns]);
 
   // Apply search filter — produces a parallel structure where empty groups
   // are dropped so the search results look clean.
@@ -301,6 +322,16 @@ export function PostPlannerTable({
     },
     [],
   );
+
+  // ─── View tab change ────────────────────────────────────────────────────
+
+  const handleViewChange = useCallback((next: PlannerView) => {
+    setView((prev) => {
+      if (prev === next) return prev;
+      writeView(next);
+      return next;
+    });
+  }, []);
 
   // ─── Row interaction ────────────────────────────────────────────────────
 
@@ -348,6 +379,40 @@ export function PostPlannerTable({
 
   return (
     <div className="space-y-4">
+      {/* View-tab strip (Notion-style) — Active | All.
+       *
+       * Implemented as a segmented BUTTON GROUP (aria-pressed) instead of a
+       * full ARIA tabs pattern. The full tabs pattern would require a paired
+       * tabpanel, aria-controls, roving tabIndex, and arrow-key navigation —
+       * overkill for a simple visibility toggle that does not own its own
+       * content region (the underlying table doesn't swap, it just filters).
+       * `aria-pressed` correctly conveys the toggle state to screen readers.
+       */}
+      <div
+        className="inline-flex items-center gap-1 p-1 surface-secondary rounded-lg w-fit"
+        role="group"
+        aria-label="Planner view"
+      >
+        {(["active", "all"] as const).map((v) => {
+          const isActive = view === v;
+          return (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={isActive}
+              onClick={() => handleViewChange(v)}
+              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 ${
+                isActive
+                  ? "bg-[var(--surface)] text-themed shadow-sm"
+                  : "text-themed-dim hover:text-themed-muted"
+              }`}
+            >
+              {v === "active" ? "Active" : "All"}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Search bar (Notion-style) */}
       <div className="flex items-center gap-3">
         <div className="relative flex-1 max-w-md">
