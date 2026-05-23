@@ -1,0 +1,331 @@
+"use client";
+
+/**
+ * ReferenceVideoViewer — modal that plays back the linked reference video
+ * and offers an on-demand transcript.
+ *
+ * Embed strategy (see lib/planner/reference-video#deriveEmbed):
+ *   * YouTube  → privacy-enhanced iframe.
+ *   * TikTok   → tiktok.com/embed/v2/<id> iframe + permalink fallback.
+ *   * Instagram → permalink + /embed/ iframe + permalink fallback.
+ *   * Direct .mp4/.mov/.webm → native <video> tag.
+ *   * Unknown / no media → thumbnail + "View on <platform>" link.
+ *
+ * Transcript:
+ *   * POST /api/transcribe { videoId } — only supported for
+ *     PublicCreatorVideo (the route hard-fails 404 for any other source).
+ *     The button is disabled for TrendVideo with a tooltip explaining why.
+ *   * Result is cached per (referenceType, referenceVideoId) in a module-
+ *     level Map so re-opening the viewer doesn't re-transcribe.
+ *
+ * Unlink:
+ *   * Delegated to a parent callback (onUnlink) — the cell owns the
+ *     PATCH because it also has to optimistically clear its own UI.
+ */
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Modal } from "@/components/ui/Modal";
+import { Button } from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/Spinner";
+import { useToast } from "@/lib/toast-context";
+import { ExternalLink, FileText, Trash2 } from "lucide-react";
+import {
+  deriveEmbed,
+  type EmbedKind,
+  type ReferenceVideoSnapshot,
+  type ReferenceVideoType,
+  viewOnLabel,
+} from "@/lib/planner/reference-video";
+
+// Module-level transcript cache so the panel doesn't re-transcribe the
+// same video when re-opened mid-session. Keyed by (type, id). Cleared
+// on full page reload, which is fine — DB-side caching kicks in there.
+const transcriptCache = new Map<string, string>();
+
+function cacheKey(type: ReferenceVideoType, id: string): string {
+  return `${type}:${id}`;
+}
+
+// ─── Props ──────────────────────────────────────────────────────────────────
+
+export interface ReferenceVideoViewerProps {
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly snapshot: ReferenceVideoSnapshot;
+  readonly referenceType: ReferenceVideoType;
+  readonly referenceVideoId: string;
+  readonly onUnlink: () => void;
+}
+
+// ─── Component ──────────────────────────────────────────────────────────────
+
+export function ReferenceVideoViewer({
+  open,
+  onClose,
+  snapshot,
+  referenceType,
+  referenceVideoId,
+  onUnlink,
+}: ReferenceVideoViewerProps) {
+  const toast = useToast();
+  const [confirmUnlink, setConfirmUnlink] = useState(false);
+  const [transcript, setTranscript] = useState<string | null>(() => {
+    return transcriptCache.get(cacheKey(referenceType, referenceVideoId)) ?? null;
+  });
+  const [transcribing, setTranscribing] = useState(false);
+  const [transcriptError, setTranscriptError] = useState<string | null>(null);
+
+  const embed: EmbedKind = useMemo(
+    () => deriveEmbed({ platform: snapshot.platform, videoUrl: snapshot.videoUrl }),
+    [snapshot.platform, snapshot.videoUrl],
+  );
+
+  // Reset transient state when the underlying video changes.
+  useEffect(() => {
+    setConfirmUnlink(false);
+    setTranscriptError(null);
+    setTranscript(
+      transcriptCache.get(cacheKey(referenceType, referenceVideoId)) ?? null,
+    );
+  }, [referenceType, referenceVideoId]);
+
+  // Transcript is only supported for PublicCreatorVideo because the
+  // /api/transcribe route is wired to that table. TrendVideo lacks the
+  // necessary post-URL columns (caption only) — show the disabled button.
+  const transcriptSupported = referenceType === "PUBLIC_CREATOR_VIDEO";
+
+  const handleTranscript = useCallback(async () => {
+    if (!transcriptSupported || transcribing) return;
+    const key = cacheKey(referenceType, referenceVideoId);
+    const cached = transcriptCache.get(key);
+    if (cached) {
+      setTranscript(cached);
+      return;
+    }
+    setTranscribing(true);
+    setTranscriptError(null);
+    try {
+      const res = await fetch("/api/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videoId: referenceVideoId }),
+      });
+      if (!res.ok) {
+        let msg = "Transcript service error.";
+        try {
+          const body = (await res.json()) as { error?: string };
+          if (body?.error) msg = body.error;
+        } catch {
+          /* ignore */
+        }
+        setTranscriptError(msg);
+        return;
+      }
+      const body = (await res.json()) as { transcript?: string };
+      const text = body?.transcript ?? "";
+      if (!text) {
+        setTranscriptError("Empty transcript — try again later.");
+        return;
+      }
+      transcriptCache.set(key, text);
+      setTranscript(text);
+    } catch (err) {
+      setTranscriptError(
+        err instanceof Error ? err.message : "Network error transcribing.",
+      );
+    } finally {
+      setTranscribing(false);
+    }
+  }, [transcriptSupported, transcribing, referenceType, referenceVideoId]);
+
+  const handleConfirmUnlink = useCallback(() => {
+    onUnlink();
+    toast.info("Reference video removed.");
+  }, [onUnlink, toast]);
+
+  return (
+    <Modal isOpen={open} onClose={onClose} title="Reference video">
+      <div className="space-y-4">
+        {/* Embed */}
+        <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[60vh]">
+          <EmbedFrame embed={embed} snapshot={snapshot} />
+        </div>
+
+        {/* Title + platform + view-original link */}
+        <div className="space-y-1">
+          <div className="text-sm font-medium text-themed">
+            {snapshot.title?.trim() || "Untitled"}
+          </div>
+          <div className="flex items-center gap-2 text-xs text-themed-dim">
+            <span className="uppercase tracking-wider">{snapshot.platform ?? "—"}</span>
+            {snapshot.videoUrl && (
+              <a
+                href={snapshot.videoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 underline"
+              >
+                {viewOnLabel(snapshot.platform)}
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </div>
+        </div>
+
+        {/* Actions */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={handleTranscript}
+            disabled={!transcriptSupported || transcribing}
+            title={
+              !transcriptSupported
+                ? "Transcripts are only supported for creator videos."
+                : undefined
+            }
+          >
+            {transcribing ? (
+              <span className="inline-flex items-center gap-2">
+                <Spinner size="sm" />
+                Transcribing…
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-2">
+                <FileText className="w-4 h-4" />
+                {transcript ? "Show transcript" : "Generate transcript"}
+              </span>
+            )}
+          </Button>
+
+          {confirmUnlink ? (
+            <div className="inline-flex items-center gap-2 text-xs">
+              <span className="text-themed-muted">Remove reference?</span>
+              <Button
+                type="button"
+                variant="danger"
+                onClick={handleConfirmUnlink}
+              >
+                Confirm
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setConfirmUnlink(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setConfirmUnlink(true)}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Trash2 className="w-4 h-4" />
+                Unlink
+              </span>
+            </Button>
+          )}
+        </div>
+
+        {/* Transcript display */}
+        {transcript && (
+          <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
+            <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
+              {transcript}
+            </pre>
+          </div>
+        )}
+        {transcriptError && (
+          <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+            {transcriptError}
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+// ─── Embed frame ────────────────────────────────────────────────────────────
+
+function EmbedFrame({
+  embed,
+  snapshot,
+}: {
+  embed: EmbedKind;
+  snapshot: ReferenceVideoSnapshot;
+}) {
+  if (embed.kind === "youtube") {
+    return (
+      <iframe
+        src={embed.embedUrl}
+        title="YouTube video player"
+        allow="accelerometer; clipboard-write; encrypted-media; picture-in-picture"
+        allowFullScreen
+        className="w-full h-full"
+      />
+    );
+  }
+  if (embed.kind === "tiktok") {
+    return (
+      <iframe
+        src={embed.embedUrl}
+        title="TikTok video player"
+        allow="encrypted-media; picture-in-picture"
+        allowFullScreen
+        className="w-full h-full"
+      />
+    );
+  }
+  if (embed.kind === "instagram") {
+    return (
+      <iframe
+        src={embed.embedUrl}
+        title="Instagram video player"
+        allow="encrypted-media; picture-in-picture"
+        allowFullScreen
+        className="w-full h-full"
+      />
+    );
+  }
+  if (embed.kind === "mp4") {
+    return (
+      <video
+        src={embed.src}
+        controls
+        playsInline
+        className="w-full h-full object-contain"
+      />
+    );
+  }
+  // thumbnail-fallback
+  return (
+    <div className="w-full h-full relative flex items-center justify-center">
+      {snapshot.thumbnailUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={snapshot.thumbnailUrl}
+          alt={snapshot.title ?? ""}
+          className="w-full h-full object-contain"
+        />
+      ) : (
+        <div className="text-themed-dim text-xs">No preview available</div>
+      )}
+      {snapshot.videoUrl && (
+        <a
+          href={snapshot.videoUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="absolute bottom-3 right-3 px-3 py-1.5 rounded-lg bg-white/90 text-black text-xs font-medium inline-flex items-center gap-1.5"
+        >
+          {viewOnLabel(snapshot.platform)}
+          <ExternalLink className="w-3 h-3" />
+        </a>
+      )}
+    </div>
+  );
+}
+
+// Export the cache for testing — pure module-internal state.
+export const __transcriptCacheForTests = transcriptCache;

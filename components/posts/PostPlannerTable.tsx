@@ -6,9 +6,9 @@
  * Visual model (matching a Notion database with toggled grouping):
  *   ─── ▼ Scheduled ──────────────────────────── 12 posts ──
  *     ▼ liftoff                                       6
- *        ┌─ Aa Name      Status   Platforms  Scheduled  Views
- *        │  Post 1       Scheduled  ig tt    May 22     —
- *        │  Post 2       Scheduled  yt       May 23     —
+ *        ┌─ Aa Name      Status   Platforms  Reference  Scheduled  Views
+ *        │  Post 1       Scheduled  ig tt    + Add ref  May 22     —
+ *        │  Post 2       Scheduled  yt       (thumb)…   May 23     —
  *        + New page
  *     ▼ phrasly                                       6
  *        ...
@@ -40,6 +40,7 @@ import {
   Search,
   Inbox,
   Image as ImageIcon,
+  Video as VideoIcon,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -48,11 +49,19 @@ import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/Platform
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
 import {
+  ReferenceVideoCell,
+  type ReferenceVideoCellPost,
+} from "@/components/posts/ReferenceVideoCell";
+import {
   applyOptimisticStatus,
   mergeWithPending,
   rollbackStatus,
   toastMessageForError,
 } from "@/lib/planner/status-picker";
+import {
+  applyReferenceVideoChange,
+  type ReferenceVideoChange,
+} from "@/lib/planner/reference-video-state";
 import {
   coerceStatus,
   deriveSlideoutArgs,
@@ -123,6 +132,11 @@ interface ApiPost {
   campaignId: string | null;
   video?: { id: string; filename: string; thumbnailUrl: string | null } | null;
   targets?: ApiTarget[];
+  // Reference-video link fields (additive, nullable — backend ships these
+  // on every GET /api/posts response when the columns are populated).
+  referenceVideoType?: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | null;
+  referenceVideoId?: string | null;
+  referenceVideoSnapshot?: unknown;
 }
 
 // ─── Platform icon strip ───────────────────────────────────────────────────
@@ -471,7 +485,7 @@ export function PostPlannerTable({
         });
       }
     },
-    [posts, toast],
+    [posts, toast, setPendingStatusSafe],
   );
 
   /**
@@ -494,6 +508,23 @@ export function PostPlannerTable({
       onRowClick(campaignId, today, undefined, QUICK_ADD_SLOT);
     },
     [onRowClick, today],
+  );
+
+  /**
+   * Optimistic reference-video link/unlink — invoked by ReferenceVideoCell
+   * (and the picker / viewer underneath it). The cell does the PATCH
+   * itself and rolls back on failure; this handler just keeps the local
+   * posts array in sync so the row's chip flips instantly. The next
+   * poll's response then merges cleanly because the chip fields are
+   * exactly what the server would return.
+   */
+  const handleReferenceVideoChange = useCallback(
+    (postId: string, change: ReferenceVideoChange) => {
+      setPosts(
+        (prev) => applyReferenceVideoChange(prev, postId, change) as ApiPost[],
+      );
+    },
+    [],
   );
 
   // ─── Loading / empty ────────────────────────────────────────────────────
@@ -638,6 +669,7 @@ export function PostPlannerTable({
                         onNewInBrand={handleNewInBrand}
                         onStatusChange={handleStatusChange}
                         pendingStatus={pendingStatus}
+                        onReferenceVideoChange={handleReferenceVideoChange}
                       />
                     ))}
                   </div>
@@ -662,6 +694,7 @@ interface BrandTableProps {
   onNewInBrand: (campaignId: string) => void;
   onStatusChange: (postId: string, next: PostStatus) => void;
   pendingStatus: ReadonlyMap<string, PostStatus>;
+  onReferenceVideoChange: (postId: string, change: ReferenceVideoChange) => void;
 }
 
 function BrandTable({
@@ -672,6 +705,7 @@ function BrandTable({
   onNewInBrand,
   onStatusChange,
   pendingStatus,
+  onReferenceVideoChange,
 }: BrandTableProps) {
   // Resolve a campaignId to pre-fill on "+ New page".
   //   - Single campaign in this brand group → seed that campaign.
@@ -730,8 +764,9 @@ function BrandTable({
             className="overflow-hidden"
           >
             <div className="border border-themed rounded-xl overflow-hidden surface-card">
-              {/* Column headers */}
-              <div className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-1.5 text-[10px] uppercase tracking-wider text-themed-dim border-b border-themed bg-black/[0.02] dark:bg-white/[0.02]">
+              {/* Column headers — one extra column (Reference) inserted
+               *  between Platforms and Scheduled. */}
+              <div className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-1.5 text-[10px] uppercase tracking-wider text-themed-dim border-b border-themed bg-black/[0.02] dark:bg-white/[0.02]">
                 <div />
                 <div className="flex items-center gap-1">
                   <TypeIcon className="w-3 h-3" />
@@ -744,6 +779,10 @@ function BrandTable({
                 <div className="flex items-center gap-1">
                   <LinkIcon className="w-3 h-3" />
                   Platforms
+                </div>
+                <div className="flex items-center gap-1">
+                  <VideoIcon className="w-3 h-3" />
+                  Reference
                 </div>
                 <div className="flex items-center gap-1">
                   <CalendarDays className="w-3 h-3" />
@@ -763,6 +802,7 @@ function BrandTable({
                   onClick={() => onRowClick(post as ApiPost)}
                   isPending={pendingStatus.has(post.id)}
                   onStatusChange={(next) => onStatusChange(post.id, next)}
+                  onReferenceVideoChange={onReferenceVideoChange}
                 />
               ))}
 
@@ -793,9 +833,19 @@ interface RowProps {
   readonly onClick: () => void;
   readonly isPending: boolean;
   readonly onStatusChange: (next: PostStatus) => void;
+  readonly onReferenceVideoChange: (
+    postId: string,
+    change: ReferenceVideoChange,
+  ) => void;
 }
 
-function Row({ post, onClick, isPending, onStatusChange }: RowProps) {
+function Row({
+  post,
+  onClick,
+  isPending,
+  onStatusChange,
+  onReferenceVideoChange,
+}: RowProps) {
   // Use coerceStatus so an unknown/new Prisma enum value renders in a sensible
   // bucket instead of silently falling through with a SCHEDULED pill but
   // mismatched `isPublished` semantics.
@@ -806,11 +856,21 @@ function Row({ post, onClick, isPending, onStatusChange }: RowProps) {
   const thumb = post.video?.thumbnailUrl ?? null;
   const isPublished = status === "PUBLISHED" || status === "PARTIALLY_PUBLISHED";
 
+  // Adapt this row's reference-video fields into the cell's expected shape.
+  // The cell decodes the snapshot defensively, so the unknown `Json` blob
+  // passes straight through.
+  const refCellPost: ReferenceVideoCellPost = {
+    id: post.id,
+    referenceVideoType: post.referenceVideoType ?? null,
+    referenceVideoId: post.referenceVideoId ?? null,
+    referenceVideoSnapshot: post.referenceVideoSnapshot ?? null,
+  };
+
   return (
     <div
       role="row"
       onClick={onClick}
-      className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-2 text-xs items-center cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03] border-b border-themed/40 last:border-b-0 transition-colors"
+      className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-2 text-xs items-center cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03] border-b border-themed/40 last:border-b-0 transition-colors"
     >
       {/* Thumbnail */}
       <div className="w-7 h-7 rounded-md overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
@@ -889,6 +949,21 @@ function Row({ post, onClick, isPending, onStatusChange }: RowProps) {
         ) : (
           platforms.map((p) => <PlatformGlyph key={p} platform={p} />)
         )}
+      </div>
+
+      {/* Reference video — opens picker (empty) or viewer (linked).
+       *  Same wrapping pattern as the status picker — stop propagation so
+       *  the row's slideout-open handler doesn't fire on chip interaction. */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+        }}
+      >
+        <ReferenceVideoCell
+          post={refCellPost}
+          onChange={onReferenceVideoChange}
+        />
       </div>
 
       {/* Scheduled date — underlined like a Notion link cell */}
