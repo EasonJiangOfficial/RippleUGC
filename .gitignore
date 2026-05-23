@@ -145,10 +145,14 @@ vite.config.ts.timestamp-*
 
 # Claude Code config (private, per-developer)
 # Ignore .claude/ contents but keep the dir traversable so the exception below
-# can re-include the shipped portfolio-maker skill.
+# can re-include the shipped portfolio-maker skill + shared MCP settings.
 .claude/*
 CLAUDE.local.md
 .claude/settings.local.json
+# Exception: the shared project Claude settings — used to declare the
+# 21st.dev `magic` MCP for the portfolio worker. Per-developer overrides
+# stay in `.claude/settings.local.json` which remains gitignored.
+!.claude/settings.json
 # Exception: the portfolio-maker skill is a shipped project deliverable —
 # the portfolio generation worker invokes /ugc-portfolio-maker, which in
 # turn invokes /ui-ux-pro-max, /design-taste-frontend, /critique and

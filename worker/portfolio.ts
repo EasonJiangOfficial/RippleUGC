@@ -88,7 +88,11 @@ import {
   formatTimeoutShort,
   resolveCliTimeoutMs,
 } from "@/lib/portfolio/cli-runtime";
-import { seedWorkdirSkills } from "@/lib/portfolio/seed-workdir";
+import {
+  seedWorkdirSkills,
+  seedWorkdirProjectSettings,
+} from "@/lib/portfolio/seed-workdir";
+import { seedDesignRefs } from "@/lib/portfolio/seed-design-refs";
 import { cleanWorkdirRoot } from "@/lib/portfolio/clean-workdir-root";
 import { validateDistDir, validateOutDir } from "@/lib/portfolio/validate-out-dir";
 import {
@@ -1098,6 +1102,54 @@ async function generatePortfolio(
       logger.info(
         `seeded skills: ${seedResult.seeded.join(", ")} → ${seedResult.destSkillsDir}`,
       );
+
+      // 4a-bis. Copy the repo's `.claude/settings.json` into the workdir so
+      // the spawned Claude CLI picks up the project-level MCP declarations
+      // (specifically the 21st.dev `magic` MCP). Best-effort: when the
+      // settings file is absent the seeding is a no-op and the CLI runs
+      // with whatever MCPs its global config / env declares — see
+      // SKILL.md "21st.dev `magic` MCP — selective usage".
+      try {
+        const settingsResult = seedWorkdirProjectSettings({
+          repoRoot: REPO_ROOT,
+          workdir,
+        });
+        if (settingsResult.copied) {
+          logger.info(`seeded project .claude/settings.json → ${settingsResult.dest}`);
+        } else {
+          logger.info(
+            "no repo .claude/settings.json — skill runs with global MCP config only",
+          );
+        }
+      } catch (e) {
+        // GenerationError("BRIEF_BUILD") from a real I/O failure. Re-throw
+        // so the worker tags this as a setup-phase failure rather than
+        // silently swallowing disk-full at workdir seed time.
+        throw e;
+      }
+
+      // 4b. Prune the seeded `design-refs/` to just the references picked
+      // for THIS brief. The skill reads the surviving refs as its "style
+      // bible" — keeping the focused set instead of the full corpus reduces
+      // the noise the design-review chain has to sift through. Best-effort:
+      // a failure here does NOT fail the job — the skill is allowed to run
+      // with the full corpus (or none), see SKILL.md "Design references".
+      try {
+        const refsResult = seedDesignRefs({
+          repoRoot: REPO_ROOT,
+          workdir,
+          vibe: brief.form.aesthetic.vibe,
+          niche: brief.form.niches?.[0],
+          logger,
+        });
+        logger.info(
+          `design-refs picked for vibe=${brief.form.aesthetic.vibe}: [${refsResult.kept.join(", ") || "none"}]`,
+        );
+      } catch (e) {
+        logger.warn(
+          `design-refs seeding failed (best-effort): ${(e as Error).message ?? String(e)}`,
+        );
+      }
 
       // 5. Run the Claude Code CLI headless against the skill.
       // The metered ANTHROPIC_API_KEY fallback is gated on either the admin

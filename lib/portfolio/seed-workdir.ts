@@ -24,7 +24,7 @@
  * the live log AND the admin Portfolio Detail panel, rather than crashing
  * the worker with an opaque ENOENT.
  */
-import { cpSync, existsSync, lstatSync, mkdirSync } from "fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync } from "fs";
 import path from "path";
 import { GenerationError } from "./generation-error";
 
@@ -213,4 +213,88 @@ export function seedWorkdirSkills(
     destSkillsDir,
     seeded: skills,
   };
+}
+
+// ─── Project settings seeding (additive) ─────────────────────────────────────
+
+export interface SeedWorkdirSettingsResult {
+  /** True when the project's `.claude/settings.json` was copied into the workdir. */
+  copied: boolean;
+  /** Absolute destination path (always set, even when not copied). */
+  dest: string;
+}
+
+/**
+ * Copy the repo's `.claude/settings.json` into the workdir so the spawned
+ * Claude CLI picks up project-level MCP declarations (specifically the
+ * 21st.dev `magic` MCP). Best-effort: when the file is absent in the repo
+ * the workdir gets none and the CLI runs with whatever MCPs its global
+ * config / env declares.
+ *
+ * The file is sanitised on the way through:
+ *   - Symlinks at the source path are REJECTED (defense in depth).
+ *   - Anything that isn't a regular file is REJECTED.
+ *
+ * Returns `{ copied: false }` (rather than throw) on every "absent" / "wrong
+ * shape" case so the caller can log + continue. A genuine I/O failure
+ * (e.g. EACCES on the destination) DOES throw a phase-tagged
+ * `GenerationError("BRIEF_BUILD", ...)` so disk-full is surfaced
+ * structurally in the live log instead of crashing the worker.
+ */
+export function seedWorkdirProjectSettings(opts: {
+  repoRoot: string;
+  workdir: string;
+}): SeedWorkdirSettingsResult {
+  const { repoRoot, workdir } = opts;
+  const src = path.join(repoRoot, ".claude", "settings.json");
+  const destDir = path.join(workdir, ".claude");
+  const dest = path.join(destDir, "settings.json");
+
+  if (!existsSync(src)) return { copied: false, dest };
+
+  // Reject symlink / non-file source — never copy something hostile into
+  // the workdir where the CLI will load it as authoritative config.
+  let srcStat;
+  try {
+    srcStat = lstatSync(src);
+  } catch {
+    return { copied: false, dest };
+  }
+  if (srcStat.isSymbolicLink() || !srcStat.isFile()) {
+    return { copied: false, dest };
+  }
+
+  try {
+    mkdirSync(destDir, { recursive: true });
+  } catch (e) {
+    throw new GenerationError(
+      "BRIEF_BUILD",
+      `Failed to create ${destDir}: ${(e as Error).message ?? String(e)}`,
+      { notes: "mkdirSync threw inside seedWorkdirProjectSettings" },
+    );
+  }
+  // Pre-existing dest may be a symlink — `copyFileSync` follows symlinks at
+  // the destination, which would let an attacker who pre-creates the file
+  // redirect the write outside the workdir. Refuse to overwrite a symlink
+  // at the destination and decline the seed in that case (best-effort:
+  // the worker can keep going without project settings, see the
+  // `result.copied === false` log site in worker/portfolio.ts).
+  try {
+    const destStat = lstatSync(dest);
+    if (destStat.isSymbolicLink()) {
+      return { copied: false, dest };
+    }
+  } catch {
+    // ENOENT — dest does not exist yet, which is the expected path.
+  }
+  try {
+    copyFileSync(src, dest);
+  } catch (e) {
+    throw new GenerationError(
+      "BRIEF_BUILD",
+      `Failed to copy .claude/settings.json into workdir: ${(e as Error).message ?? String(e)}`,
+      { notes: `copyFileSync ${src} → ${dest} threw` },
+    );
+  }
+  return { copied: true, dest };
 }

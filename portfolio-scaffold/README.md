@@ -48,7 +48,7 @@ must `npm install && npm run build` to a static `dist/` with **zero errors**
 | `src/data/brief.sample.json` — **replace** with the real `brief.json` | `src/lib/brief.ts` `loadBrief()` — keep the single import point |
 | `astro.config.mjs` `site` — set to the creator's subdomain | `output: "static"`, the integrations list |
 | Section copy / headings / eyebrows via component props | Component prop signatures |
-| `public/assets/**` — copy the used brief assets here | `src/lib/embeds.ts`, `src/lib/types.ts`, `src/lib/assets.ts` |
+| `public/assets/**` — copy the used brief assets here | `src/lib/types.ts`, `src/lib/assets.ts`, `src/lib/brands.ts` |
 
 The component contracts are **fixed props** — every component documents its
 `SKILL CONTRACT` in a header comment. The skill restyles via tokens and
@@ -61,10 +61,9 @@ utility classes, never by editing component internals.
 | `SiteNav.astro` | Sticky frosted nav, anchor links + CTA | `displayName`, anchor links |
 | `Hero.astro` | Asymmetric above-the-fold intro + CTA | `displayName`, `tagline`, `location`, `role`, `PROFILE_PIC`, `HERO_BG` |
 | `NicheTags.astro` | Numbered niche pill row | `form.niches` |
-| `MetricsBand.astro` | Animated stat counters in a divided grid | `form.metrics` |
-| `VideoGrid.astro` | Featured work embeds w/ brand + view count | `form.featuredVideos` |
-| `ViralShowcase.astro` | Masonry screenshot gallery | `VIRAL_SCREENSHOT` assets |
-| `BrandBreakdown.astro` | Per-brand partnership ledger (period + stats) | derived from `form.featuredVideos` + `form.brands` |
+| `MetricsBand.astro` | Animated stat counters in a divided grid (content-count-aware: 2 stats render as 2 columns, not 4 with 2 dead cells) | `form.metrics` |
+| `ExampleUGC.astro` | Constrained-thumbnail grid of viral screenshots, each with optional brand chip + view-count caption (content-count-aware grid + 375px-first) | `VIRAL_SCREENSHOT` assets (each carrying `brand?` + `viewCount?`) |
+| `BrandBreakdown.astro` | Per-brand partnership ledger (period + stats) | derived from viral assets grouped by `brand` (see `src/lib/brands.ts`) |
 | `BrandsMarquee.astro` | Infinite logo strip | `form.brands` + `BRAND_LOGO` assets |
 | `Testimonials.astro` | Brand quote cards | `form.testimonials` |
 | `About.astro` | Bio + lifestyle collage | `form.bio`, `LIFESTYLE` assets |
@@ -89,8 +88,9 @@ self-hides unless a brand row carries a period or result stats.
 - `brief.schema.json` — JSON Schema for `brief.json`. The skill validates the
   brief against this before generating. Mirrors `lib/portfolio/schema.ts`.
 - `src/lib/types.ts` — TypeScript mirror of the brief.
-- `src/lib/embeds.ts` — `URL → iframe embed` per platform.
 - `src/lib/assets.ts` — filter/sort brief assets by kind.
+- `src/lib/brands.ts` — `deriveBrandBreakdown(viralAssets, brands, logoByName)`
+  groups viral screenshots by brand and rolls up view counts.
 - `src/styles/tokens.css` — the design-token layer, the skill's main surface.
 - `src/layouts/Base.astro` — HTML shell, meta tags, dark-vibe toggle.
 

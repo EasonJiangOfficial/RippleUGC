@@ -3,17 +3,23 @@
  *
  * The `BrandBreakdown` section needs per-brand result rows, but the brief does
  * not carry a dedicated brand-stats field. Rather than invent data, this
- * helper DERIVES rows from what the brief already has: it groups
- * `form.featuredVideos` by their `brand` and rolls up the per-video view
+ * helper DERIVES rows from what the brief already has: it groups VIRAL
+ * SCREENSHOT assets by their `brand` tag and rolls up the per-asset view
  * counts into a single headline stat per brand.
  *
  * This keeps the new section honest — it only ever shows numbers the creator
- * actually entered against their videos — and self-hiding: a creator with no
- * branded, view-counted videos produces zero rows and the section disappears.
+ * actually entered against their viral screenshots — and self-hiding: a
+ * creator with no branded, view-counted viral screenshots produces zero rows
+ * and the section disappears.
  *
  * Pure, static-safe: no network, no runtime deps.
+ *
+ * Background: this used to read from `form.featuredVideos` — the legacy
+ * "Featured work" section. That section was removed (redundant with the
+ * viral showcase, embed-heavy, and the embed iframes were fragile) and the
+ * brand+viewCount metadata migrated to viral screenshots per asset.
  */
-import type { FeaturedVideo, PortfolioBrandRef } from "./types";
+import type { BriefAsset, PortfolioBrandRef } from "./types";
 
 export interface BrandBreakdownRow {
   name: string;
@@ -54,32 +60,36 @@ function formatCount(n: number): string {
 /**
  * Build `BrandBreakdown` rows from the brief.
  *
- * For every brand that has at least one branded, view-counted featured video,
- * emit a row with the video count and the summed views. `brands` supplies the
- * canonical ordering and lets a logo path be threaded in by name.
+ * For every brand tagged on at least one VIRAL_SCREENSHOT asset, emit a row
+ * with the asset count and the summed views. `brands` supplies the canonical
+ * ordering and lets a logo path be threaded in by name. Brands with no
+ * qualifying viral assets are dropped — the row would carry no real detail,
+ * and `BrandBreakdown` self-hides when no row qualifies.
  *
- * Brands with no qualifying videos are dropped — the row would carry no real
- * detail, and `BrandBreakdown` self-hides when no row qualifies.
+ * @param viralAssets — every VIRAL_SCREENSHOT asset from the brief; the
+ *   caller usually passes `assetsByKind(assets, "VIRAL_SCREENSHOT")`.
+ * @param brands — `brief.form.brands` for ordering + name lookup.
+ * @param logoByName — public logo path keyed by brand name.
  */
 export function deriveBrandBreakdown(
-  featuredVideos: readonly FeaturedVideo[],
+  viralAssets: readonly BriefAsset[],
   brands: readonly PortfolioBrandRef[],
   logoByName: ReadonlyMap<string, string>,
 ): BrandBreakdownRow[] {
   const grouped = new Map<string, { count: number; views: number }>();
 
-  for (const video of featuredVideos) {
-    const brand = video.brand?.trim();
+  for (const asset of viralAssets) {
+    const brand = asset.brand?.trim();
     if (!brand) continue;
     const entry = grouped.get(brand) ?? { count: 0, views: 0 };
     entry.count += 1;
-    if (video.viewCount?.trim()) {
-      entry.views += parseCount(video.viewCount);
+    if (asset.viewCount?.trim()) {
+      entry.views += parseCount(asset.viewCount);
     }
     grouped.set(brand, entry);
   }
 
-  // Order by the brand list, then append any brand only seen in videos.
+  // Order by the brand list, then append any brand only seen in viral assets.
   const ordered: string[] = [];
   for (const b of brands) {
     if (grouped.has(b.name) && !ordered.includes(b.name)) {
@@ -90,16 +100,30 @@ export function deriveBrandBreakdown(
     if (!ordered.includes(name)) ordered.push(name);
   }
 
-  return ordered.map((name) => {
-    const entry = grouped.get(name)!;
-    const stats: string[] = [
-      `${entry.count} ${entry.count === 1 ? "video" : "videos"}`,
-    ];
-    if (entry.views > 0) stats.push(`${formatCount(entry.views)} views`);
-    return {
-      name,
-      stats,
-      logo: logoByName.get(name) ?? null,
-    };
-  });
+  return (
+    ordered
+      .map((name) => {
+        const entry = grouped.get(name)!;
+        const stats: string[] = [
+          `${entry.count} ${entry.count === 1 ? "video" : "videos"}`,
+        ];
+        if (entry.views > 0) {
+          stats.push(`${formatCount(entry.views)} views`);
+        }
+        return {
+          name,
+          stats,
+          views: entry.views,
+          logo: logoByName.get(name) ?? null,
+        };
+      })
+      // A "BrandBreakdown" row is supposed to be RESULTS, not just a brand
+      // count. Drop rows where the brand is tagged on screenshots that
+      // carry no parseable viewCount — those rows would render as a weak
+      // "1 video" with no headline number, which contradicts the
+      // section's "results behind the logos" promise.
+      .filter((row) => row.views > 0)
+      // Strip the internal `views` scratch field before returning.
+      .map(({ views: _views, ...rest }) => rest)
+  );
 }

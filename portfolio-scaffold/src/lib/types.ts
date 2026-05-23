@@ -30,6 +30,18 @@ export interface BriefAsset {
   signedUrl: string;
   mimeType: string;
   caption: string | null;
+  /**
+   * Brand/client this asset was created for. Only meaningful for
+   * VIRAL_SCREENSHOT — BrandBreakdown groups viral assets by brand to derive
+   * per-brand result rows. Null on every other kind.
+   */
+  brand: string | null;
+  /**
+   * Organic view-count display string, kept verbatim (e.g. "880k+" or "1.2M").
+   * Only meaningful for VIRAL_SCREENSHOT — the ExampleUGC section renders it
+   * as a sub-caption below the thumbnail. Null on every other kind.
+   */
+  viewCount: string | null;
   sortOrder: number;
 }
 
@@ -54,15 +66,6 @@ export interface PortfolioBrandRef {
   brandId?: string;
   name: string;
   websiteUrl?: string;
-}
-
-export interface FeaturedVideo {
-  /** TikTok / Instagram / YouTube video URL. */
-  url: string;
-  /** Brand/client the video was made for, e.g. "TurboAI". */
-  brand?: string;
-  /** Display view count kept verbatim, e.g. "880k+" or "1.2M". */
-  viewCount?: string;
 }
 
 export interface Testimonial {
@@ -100,8 +103,6 @@ export interface PortfolioForm {
   niches: string[];
   handles: SocialHandle[];
   metrics: Metric[];
-  /** Featured client/brand work — each video carries an optional brand + view count. */
-  featuredVideos: FeaturedVideo[];
   brands: PortfolioBrandRef[];
   /** Short quotes from brand contacts the creator has worked with. */
   testimonials: Testimonial[];

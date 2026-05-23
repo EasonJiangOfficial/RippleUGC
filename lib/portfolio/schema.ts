@@ -32,18 +32,6 @@ const httpUrlSchema = (max = 512) =>
       }
     }, "Must be an http(s) URL");
 
-/** Hostname (case-insensitive) of a URL, or null if it cannot be parsed. */
-function urlHost(u: string): string | null {
-  try {
-    return new URL(u).hostname.toLowerCase();
-  } catch {
-    return null;
-  }
-}
-
-/** Allowed embed hosts for example video URLs — exact host or sub-host only. */
-const VIDEO_HOSTS = ["tiktok.com", "instagram.com", "youtube.com", "youtu.be"];
-
 // ─── Caps (referenced by the worker + UI counters) ───────────────────────────
 
 export const PORTFOLIO_LIMITS = {
@@ -51,7 +39,6 @@ export const PORTFOLIO_LIMITS = {
   maxHandles: 8,
   maxMetricScreenshots: 20,
   maxViralScreenshots: 20,
-  maxExampleVideoUrls: 12,
   maxBrands: 30,
   maxLifestylePhotos: 12,
   maxTestimonials: 8,
@@ -99,6 +86,22 @@ export const assetRefSchema = z.object({
   mimeType: z.string().min(1).max(128),
   sizeBytes: z.number().int().positive().max(25 * 1024 * 1024), // 25 MB cap
   caption: z.string().max(280).optional(),
+  /**
+   * Brand/client this asset was created for, e.g. "TurboAI". Only meaningful
+   * for VIRAL_SCREENSHOT kind — surfaced by the creator form's viral step so
+   * each viral image can be tagged with the brand it was made for. The
+   * scaffold's BrandBreakdown derives per-brand result rows from these tags.
+   * `optional` so non-viral asset kinds carry no value.
+   */
+  brand: z.string().trim().max(80).optional(),
+  /**
+   * Organic view count for this asset, kept verbatim as a display string
+   * (e.g. "880k+" or "1.2M"). Only meaningful for VIRAL_SCREENSHOT kind —
+   * the scaffold's ExampleUGC section renders it as a sub-caption below the
+   * thumbnail so the showcase reads as credibility proof, not a gallery.
+   * Capped at 32 chars to match the previous featuredVideo viewCount cap.
+   */
+  viewCount: z.string().trim().max(32).optional(),
 });
 export type AssetRef = z.infer<typeof assetRefSchema>;
 
@@ -125,32 +128,6 @@ const brandSchema = z.object({
   websiteUrl: httpUrlSchema().optional(),
 });
 export type PortfolioBrandRef = z.infer<typeof brandSchema>;
-
-/**
- * Example video URL. The host must *be* (or be a sub-host of) an allowed
- * platform — a plain substring match (`/youtube\.com/`) is bypassable with
- * `https://evil.com/?u=youtube.com`, which would embed an attacker iframe.
- */
-const videoUrlSchema = httpUrlSchema().refine((u) => {
-  const host = urlHost(u);
-  if (!host) return false;
-  return VIDEO_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
-}, "Must be a TikTok, Instagram or YouTube URL");
-
-/**
- * A featured-work video. Every UGC portfolio researched labels each showcase
- * video with the brand it was made for and its organic view count — that
- * metadata is what makes the showcase a credibility proof, not just a reel.
- * `brand` and `viewCount` are optional so a bare link still works.
- */
-const featuredVideoSchema = z.object({
-  url: videoUrlSchema,
-  /** Brand/client the video was made for, e.g. "TurboAI". */
-  brand: z.string().trim().max(80).optional(),
-  /** Display view count kept verbatim, e.g. "880k+" or "1.2M". */
-  viewCount: z.string().trim().max(32).optional(),
-});
-export type FeaturedVideo = z.infer<typeof featuredVideoSchema>;
 
 /**
  * A brand testimonial — a short quote attributed to a real contact at a brand
@@ -218,28 +195,29 @@ export const PortfolioFormSchema = z.object({
     .max(PORTFOLIO_LIMITS.maxMetricScreenshots)
     .default([]),
 
-  // Step 6 — viral screenshots
+  // Step 6 — viral screenshots (each with optional brand + view count caption)
+  //
+  // Replaces the legacy "Featured work" video step. UGC creator portfolios
+  // researched all show their best content as proof images with per-image view
+  // counts — no social-media embeds, no post URLs. Each viral screenshot can
+  // optionally carry the brand it was made for (so BrandBreakdown can derive
+  // per-brand result rows) and an organic view-count display string (rendered
+  // as a sub-caption in the scaffold's ExampleUGC section).
   viralScreenshots: z
     .array(assetRefSchema)
     .max(PORTFOLIO_LIMITS.maxViralScreenshots)
     .default([]),
 
-  // Step 7 — featured videos (each with optional brand + view count)
-  featuredVideos: z
-    .array(featuredVideoSchema)
-    .max(PORTFOLIO_LIMITS.maxExampleVideoUrls)
-    .default([]),
-
-  // Step 8 — brands
+  // Step 7 — brands
   brands: z.array(brandSchema).max(PORTFOLIO_LIMITS.maxBrands).default([]),
 
-  // Step 9 — testimonials
+  // Step 8 — testimonials
   testimonials: z
     .array(testimonialSchema)
     .max(PORTFOLIO_LIMITS.maxTestimonials)
     .default([]),
 
-  // Step 10 — hero & aesthetic
+  // Step 9 — hero & aesthetic
   aesthetic: z
     .object({
       vibe: z

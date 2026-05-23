@@ -15,7 +15,6 @@ import {
   HandlesStep,
   MetricsStep,
   ViralStep,
-  VideosStep,
   BrandsStep,
   TestimonialsStep,
   AestheticStep,
@@ -61,15 +60,10 @@ const STEPS: {
   },
   {
     key: "viral",
-    title: "Viral moments",
-    subtitle: "Screenshots of your best-performing videos.",
+    title: "Example UGC",
+    subtitle:
+      "Screenshots of your best work — tag each one with the brand and view count.",
     Body: ViralStep,
-  },
-  {
-    key: "videos",
-    title: "Featured work",
-    subtitle: "Link your best videos with brand + view count.",
-    Body: VideosStep,
   },
   {
     key: "brands",
@@ -155,9 +149,6 @@ export function FormStepper() {
     // Drop empty optional values before validation.
     const cleaned: PortfolioDraft = {
       ...draft,
-      featuredVideos: (draft.featuredVideos ?? []).filter((v) =>
-        v.url.trim(),
-      ),
       handles: (draft.handles ?? []).filter((h) => h.handle.trim()),
       brands: (draft.brands ?? []).filter((b) => b.name.trim()),
       metrics: (draft.metrics ?? []).filter(
