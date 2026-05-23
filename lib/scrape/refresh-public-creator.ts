@@ -14,7 +14,6 @@ import {
   fetchInstagramCreatorPostsViaRapidApi,
   scrapeInstagramInspiration,
   scrapeInstagramViaWebApi,
-  type InspirationVideoData,
 } from "./instagram-inspiration";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
 
@@ -45,37 +44,17 @@ export async function refreshPublicCreator(
   }
 
   try {
-    let scrapedVideos: InspirationVideoData[] | undefined;
+    let scrapedVideos;
 
     if (creator.platform === "INSTAGRAM") {
       // Priority: 1) Free web API (preferred — no cost/quota)
       //           2) RapidAPI (paid backup — instagram-scraper-stable-api)
       //           3) Graph API (last resort — business/creator accounts only)
-      //
-      // Critical: each step is treated as "didn't succeed" not just when it
-      // throws but ALSO when it returns an empty array. An empty result is
-      // indistinguishable from a silent rate-limit / shape-mismatch /
-      // private-account, so we keep trying the next fallback. Without this
-      // guard the chain short-circuits on `[]` (truthy in JS), the row
-      // gets marked `lastScrapedAt = now()` with 0 videos, and the admin
-      // sees a "successful" scrape that returned nothing.
       const errors: string[] = [];
-      const hasResults = (
-        v: typeof scrapedVideos,
-      ): v is NonNullable<typeof scrapedVideos> =>
-        Array.isArray(v) && v.length > 0;
 
       // 1) Free web API (with retry on 429)
       try {
         scrapedVideos = await scrapeInstagramViaWebApi(creator.username);
-        if (!hasResults(scrapedVideos)) {
-          errors.push(
-            "Web API: returned 0 videos (account may have no public posts, or upstream silently rate-limited)",
-          );
-          console.warn(
-            `[PublicCreator Refresh] Web API returned 0 videos for @${creator.username}, trying RapidAPI`,
-          );
-        }
       } catch (webErr: unknown) {
         const webMsg = webErr instanceof Error ? webErr.message : String(webErr);
         errors.push(`Web API: ${webMsg}`);
@@ -87,20 +66,12 @@ export async function refreshPublicCreator(
       // 2) RapidAPI (paid backup — instagram-scraper-stable-api).
       // Skip when the key is missing so the error chain stays informative
       // instead of throwing "No RAPIDAPI_KEY configured" inside the helper.
-      if (!hasResults(scrapedVideos)) {
+      if (!scrapedVideos) {
         if (process.env.RAPIDAPI_KEY) {
           try {
-            const rapidResult = await fetchInstagramCreatorPostsViaRapidApi(
+            scrapedVideos = await fetchInstagramCreatorPostsViaRapidApi(
               creator.username,
             );
-            if (hasResults(rapidResult)) {
-              scrapedVideos = rapidResult;
-            } else {
-              errors.push("RapidAPI: returned 0 videos");
-              console.warn(
-                `[PublicCreator Refresh] RapidAPI returned 0 videos for @${creator.username}, trying Graph API`,
-              );
-            }
           } catch (rapidErr: unknown) {
             const rapidMsg = rapidErr instanceof Error ? rapidErr.message : String(rapidErr);
             errors.push(`RapidAPI: ${rapidMsg}`);
@@ -109,19 +80,14 @@ export async function refreshPublicCreator(
             );
           }
         } else {
-          // Distinctive WARN tag so operators can grep production logs for
-          // the missing-env-var case ([PublicCreator Refresh] bail=...).
           errors.push("RapidAPI: skipped (no RAPIDAPI_KEY configured)");
-          console.warn(
-            `[PublicCreator Refresh] bail=no-rapidapi-key — RAPIDAPI_KEY not set, skipping RapidAPI fallback for @${creator.username}`,
-          );
         }
       }
 
       // 3) Graph API (last resort — only works for business/creator targets).
       // Skip entirely if a previous refresh proved this account is Personal —
       // saves one wasted API call per refresh cycle.
-      if (!hasResults(scrapedVideos)) {
+      if (!scrapedVideos) {
         if (creator.graphApiUnavailable) {
           errors.push(
             "Graph API: skipped (account is Personal — business_discovery not supported)",
@@ -130,16 +96,11 @@ export async function refreshPublicCreator(
           const auth = igAuth ?? (await findIgAuth());
           if (auth) {
             try {
-              const graphResult = await scrapeInstagramInspiration(
+              scrapedVideos = await scrapeInstagramInspiration(
                 creator.username,
                 auth.accessToken,
                 auth.platformUserId,
               );
-              if (hasResults(graphResult)) {
-                scrapedVideos = graphResult;
-              } else {
-                errors.push("Graph API: returned 0 videos");
-              }
             } catch (graphErr: unknown) {
               const graphMsg =
                 graphErr instanceof Error ? graphErr.message : String(graphErr);
@@ -166,7 +127,7 @@ export async function refreshPublicCreator(
         }
       }
 
-      if (!hasResults(scrapedVideos)) {
+      if (!scrapedVideos) {
         throw new Error(
           `Could not scrape @${creator.username}. All methods failed: ${errors.join(" | ")}`,
         );
