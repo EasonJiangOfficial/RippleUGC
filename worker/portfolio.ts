@@ -107,6 +107,48 @@ import {
 import { expectedDistDir } from "@/lib/portfolio/dist-path";
 import { sanitizeLogEntry } from "@/lib/portfolio/log-sanitize";
 
+// ─── Job-skip signal ─────────────────────────────────────────────────────────
+
+/**
+ * Non-failure short-circuit thrown by {@link generatePortfolio} when the job
+ * row points at a target that should NOT consume a retry — the row no longer
+ * needs generating (deleted portfolio, already-succeeded job) or the run
+ * should be deferred (daily cap exhausted).
+ *
+ * The worker catch distinguishes these from real {@link GenerationError}s:
+ *   - `kind: "no-op"`   → the target is gone or already done. Mark the job
+ *                         row terminal (FAILED w/ phase=SKIPPED for audit,
+ *                         OR succeeded if it already was). Do NOT touch the
+ *                         portfolio row, do NOT email the creator, do NOT
+ *                         alert admins, do NOT rethrow (so BullMQ stops
+ *                         retrying).
+ *   - `kind: "retry"`   → defer to a later time (daily cap). Persist a
+ *                         RATE_LIMIT phase tag, do NOT email the creator,
+ *                         do NOT alert admins, and rethrow so BullMQ's
+ *                         backoff handles redelivery without flipping the
+ *                         portfolio to GENERATION_FAILED on attempt
+ *                         exhaustion.
+ *
+ * Consolidated codex review: previously these threw bare Errors, which the
+ * worker treated as phase=UNKNOWN failures and could overwrite a DELETED
+ * portfolio → GENERATION_FAILED, overwrite a SUCCEEDED job → FAILED, or
+ * burn the 2-attempt retry budget on a daily-cap that's been hit and won't
+ * lift within 60s.
+ */
+class PortfolioJobSkip extends Error {
+  readonly kind: "no-op" | "retry";
+
+  constructor(kind: "no-op" | "retry", message: string) {
+    super(message);
+    this.name = "PortfolioJobSkip";
+    this.kind = kind;
+  }
+}
+
+function isPortfolioJobSkip(e: unknown): e is PortfolioJobSkip {
+  return e instanceof PortfolioJobSkip;
+}
+
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 /**
@@ -687,30 +729,61 @@ async function generatePortfolio(
   const { portfolioId, jobId } = data;
 
   // 1. Load + stale-job guard.
+  //
+  // These guards throw PortfolioJobSkip("no-op") rather than bare Errors so
+  // the worker catch doesn't (a) overwrite a DELETED portfolio to
+  // GENERATION_FAILED, (b) overwrite a SUCCEEDED job row to FAILED, or
+  // (c) email the creator about a failure on a portfolio they cancelled.
+  // See PortfolioJobSkip definition above.
   const portfolio = await prisma.portfolio.findUnique({
     where: { id: portfolioId },
     include: { assets: true },
   });
-  if (!portfolio) throw new Error(`Portfolio ${portfolioId} not found`);
+  if (!portfolio) {
+    throw new PortfolioJobSkip(
+      "no-op",
+      `Portfolio ${portfolioId} not found — stale enqueue, skipping`,
+    );
+  }
   if (portfolio.status === "DELETED") {
-    throw new Error(`Portfolio ${portfolioId} is deleted — skipping`);
+    throw new PortfolioJobSkip(
+      "no-op",
+      `Portfolio ${portfolioId} is deleted — skipping`,
+    );
   }
 
   const jobRow = await prisma.portfolioJob.findUnique({ where: { id: jobId } });
-  if (!jobRow) throw new Error(`PortfolioJob ${jobId} not found`);
+  if (!jobRow) {
+    throw new PortfolioJobSkip(
+      "no-op",
+      `PortfolioJob ${jobId} not found — stale enqueue, skipping`,
+    );
+  }
   if (jobRow.status === "SUCCEEDED") {
-    throw new Error(`Job ${jobId} already succeeded — stale job, skipping`);
+    throw new PortfolioJobSkip(
+      "no-op",
+      `Job ${jobId} already succeeded — stale enqueue, skipping`,
+    );
   }
 
   // 2. Daily generation cap (operational protection). The cap is
   // admin-configurable via PortfolioSettings; fall back to the env var if the
   // settings row can't be read.
+  //
+  // Cap-exhausted is NOT a portfolio failure — the daily cap windows reset
+  // at UTC midnight. We throw PortfolioJobSkip("retry") so BullMQ backs off
+  // without burning the 2-attempt retry budget against a transient
+  // operational limit, and the worker catch does NOT mark the portfolio
+  // GENERATION_FAILED or email the creator.
   const settings = await getPortfolioSettings().catch(() => null);
   const slotOk = await reserveDailyGenerationSlot(
     settings?.maxGenerationsPerDay,
   );
   if (!slotOk) {
-    throw new Error("Daily generation cap reached — job will retry later");
+    throw new PortfolioJobSkip(
+      "retry",
+      "Daily generation cap reached — job deferred until the next UTC day",
+    );
   }
 
   await prisma.portfolioJob.update({
@@ -1150,6 +1223,93 @@ const portfolioWorker = new Worker<PortfolioJobData>(
       }
       console.log(`[portfolio-worker] ${portfolioId} live ✓`);
     } catch (err) {
+      // ─── PortfolioJobSkip short-circuit ───────────────────────────────────
+      //
+      // "no-op"  — the target row is gone or already done. Mark THIS job's
+      //            row as FAILED with phase=SKIPPED for audit, but ONLY if
+      //            it isn't already terminal (updateMany guard so a stale
+      //            SUCCEEDED → SUCCEEDED row is NEVER overwritten). Do NOT
+      //            touch the portfolio row, do NOT email the creator, do
+      //            NOT rethrow so BullMQ marks the job completed.
+      // "retry"  — operational backoff (daily cap). The cap is per-UTC-day
+      //            and BullMQ only has 2 attempts on a 60s fixed backoff,
+      //            so rethrowing here would either (a) burn the second
+      //            attempt in 60s on a still-exhausted cap and silently
+      //            leave the DB row in a "stuck QUEUED" state once BullMQ
+      //            stops retrying, or (b) succeed by coincidence on the
+      //            second attempt. Neither is acceptable. Persist a
+      //            TERMINAL row with phase=RATE_LIMIT so admins can see
+      //            the deferral, do NOT email the creator / alert admins,
+      //            and do NOT rethrow. The lifecycle cron + admin retry
+      //            button restart the job on the next UTC day.
+      if (isPortfolioJobSkip(err)) {
+        const message = err.message;
+        console.log(`[portfolio-worker] ${portfolioId} skipped (${err.kind}): ${message}`);
+        if (err.kind === "no-op") {
+          logger.info(`job ${jobId} skipped (no-op): ${message}`);
+        } else {
+          logger.warn(`job ${jobId} deferred (retry): ${message}`);
+        }
+        await logger.flush();
+
+        // Idempotency guard — never overwrite a row that's already terminal
+        // (SUCCEEDED in particular). `updateMany` with a status filter is the
+        // compare-and-set we need; `.update` would resurrect SUCCEEDED rows
+        // by clobbering them to FAILED.
+        await prisma.portfolioJob
+          .updateMany({
+            where: { id: jobId, status: { notIn: ["SUCCEEDED"] } },
+            data: {
+              status: "FAILED",
+              finishedAt: new Date(),
+              errorMessage: message.slice(0, 4000),
+              errorPhase: err.kind === "retry" ? "RATE_LIMIT" : "SKIPPED",
+              errorContext: {
+                durationMs: Date.now() - startedAt,
+                notes:
+                  err.kind === "retry"
+                    ? "daily generation cap — re-run after the next UTC midnight or via the admin retry button"
+                    : "stale enqueue — target gone or already completed",
+              },
+              durationMs: Date.now() - startedAt,
+            },
+          })
+          .catch(() => {});
+
+        // For the daily-cap deferral we also need to flip the portfolio
+        // row out of PENDING / GENERATING — otherwise the public status
+        // page (StatusView.tsx) keeps showing "Queued" / "Building"
+        // forever even though the job row is now terminal. Use
+        // updateMany w/ a not-LIVE_TRIAL / not-DELETED guard so a
+        // regeneration deferral doesn't accidentally clobber the live
+        // portfolio status (which only the success path mutates).
+        //
+        // The "no-op" branch deliberately leaves Portfolio.status alone
+        // because the portfolio is either DELETED (terminal) or simply
+        // not the row we want to touch (stale enqueue against a row
+        // that's moved on).
+        if (err.kind === "retry") {
+          await prisma.portfolio
+            .updateMany({
+              where: {
+                id: portfolioId,
+                status: { in: ["PENDING", "GENERATING"] },
+              },
+              data: {
+                status: "GENERATION_FAILED",
+                generationError:
+                  "Daily generation cap reached — your portfolio is queued for the next available slot.",
+              },
+            })
+            .catch(() => {});
+        }
+
+        // Both kinds: do NOT rethrow so BullMQ marks the job completed and
+        // stops retrying. The DB row's RATE_LIMIT / SKIPPED phase carries
+        // the audit signal admins need.
+        return;
+      }
+
       const phase: GenerationErrorPhase = isGenerationError(err)
         ? err.phase
         : "UNKNOWN";

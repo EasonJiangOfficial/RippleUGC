@@ -31,6 +31,10 @@ const PHASES: GenerationErrorPhase[] = [
   "OUT_MISSING",
   "BUILD",
   "DEPLOY",
+  // RATE_LIMIT and SKIPPED are operational phases — not generation failures
+  // but recorded on PortfolioJob.errorPhase for audit. See generation-error.ts.
+  "RATE_LIMIT",
+  "SKIPPED",
   "UNKNOWN",
 ];
 

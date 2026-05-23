@@ -61,9 +61,23 @@ export type StatusActor = "user" | "worker" | "system";
  *   - REJECTED → SCHEDULED or PENDING_APPROVAL only. Lets a creator either
  *     fix the issue and re-queue, or push it back to the brand for another
  *     look.
+ *   - PENDING_APPROVAL → SCHEDULED and PENDING_APPROVAL → REJECTED are NOT
+ *     user-allowed via this matrix. They are the canonical approval /
+ *     rejection actions and MUST go through `POST /api/posts/[id]/approve`
+ *     and `POST /api/posts/[id]/reject` so the atomic compare-and-set claim,
+ *     BullMQ publish-job enqueue, PostTarget status fan-out, and brand-side
+ *     notification all run. A bare PATCH `status: SCHEDULED` from
+ *     PENDING_APPROVAL would skip every one of those and leave the post in
+ *     SCHEDULED with no publish job. The `WORKER_EXTRA_TRANSITIONS` entry
+ *     below keeps the worker-driven auto-approve flow valid for the
+ *     brand-auto-approve case.
  */
 const USER_TRANSITIONS: Readonly<Record<PostStatus, readonly PostStatus[]>> = {
-  PENDING_APPROVAL: ["SCHEDULED", "REJECTED", "CANCELLED"],
+  // PENDING_APPROVAL → SCHEDULED / REJECTED intentionally excluded — those
+  // are the canonical approval / rejection actions and own atomic claim +
+  // publish-job + notification side effects via /approve and /reject. The
+  // user-facing PATCH route only handles cancellation here.
+  PENDING_APPROVAL: ["CANCELLED"],
   SCHEDULED: ["PENDING_APPROVAL", "CANCELLED"],
   PUBLISHING: [],
   PUBLISHED: [],
@@ -181,6 +195,12 @@ export function explainBlockedTransition(
   }
   if (actor === "user" && from === "CANCELLED") {
     return "Cancelled posts are final — duplicate the post to start over";
+  }
+  if (actor === "user" && from === "PENDING_APPROVAL" && to === "SCHEDULED") {
+    return "Use the Approve action to schedule a pending-approval post";
+  }
+  if (actor === "user" && from === "PENDING_APPROVAL" && to === "REJECTED") {
+    return "Use the Reject action to reject a pending-approval post";
   }
   return `Cannot move post from ${from} to ${to}`;
 }

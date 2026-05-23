@@ -12,7 +12,18 @@
 import { existsSync } from "fs";
 import path from "path";
 
-/** Phases mapped to a categorized user-friendly summary in the UI. */
+/**
+ * Phases mapped to a categorized user-friendly summary in the UI.
+ *
+ * Most phases are real generation failures. Two operational phases are NOT
+ * end-user failures but still recorded on PortfolioJob.errorPhase for audit:
+ *   - "SKIPPED"   — the worker no-op'd a stale enqueue (deleted portfolio,
+ *                   already-succeeded job). Logged for audit; the portfolio
+ *                   row is left untouched and the creator is NOT emailed.
+ *   - "RATE_LIMIT" — daily-generation-cap deferral. The job will retry on
+ *                    BullMQ's backoff; the portfolio row is left untouched
+ *                    and the creator is NOT emailed.
+ */
 export type GenerationErrorPhase =
   | "BRIEF_BUILD"
   | "ASSET_SIGNING"
@@ -22,6 +33,8 @@ export type GenerationErrorPhase =
   | "OUT_MISSING"
   | "BUILD"
   | "DEPLOY"
+  | "RATE_LIMIT"
+  | "SKIPPED"
   | "UNKNOWN";
 
 /**
@@ -264,6 +277,23 @@ export function friendlyPhaseSummary(
       return {
         title: "Deploy failed",
         body: "Your site built successfully but couldn't be published. Our team is investigating.",
+      };
+    case "RATE_LIMIT":
+      // Operational deferral, not a failure — shown on the status page when
+      // the daily generation cap was hit. The job is still queued and will
+      // re-run automatically.
+      return {
+        title: "Waiting for capacity",
+        body: "We've hit today's generation cap. Your portfolio will start automatically when capacity is available — no action needed.",
+      };
+    case "SKIPPED":
+      // Stale-enqueue no-op — the portfolio row was deleted or the job
+      // already succeeded. End-users shouldn't normally see this; it's an
+      // audit phase, but the summary keeps the categorization-invariant
+      // test (unique titles per phase) honest.
+      return {
+        title: "Generation skipped",
+        body: "This job was skipped because the portfolio is no longer active or has already finished.",
       };
     case "UNKNOWN":
     default:

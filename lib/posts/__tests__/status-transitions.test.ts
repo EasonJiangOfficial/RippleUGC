@@ -21,8 +21,15 @@ import {
 // Mirrors USER_TRANSITIONS in status-transitions.ts. Kept here as a literal
 // constant so the test acts as a regression net — a code change in the helper
 // that drops or adds an edge will surface as a test failure here.
+//
+// PENDING_APPROVAL is intentionally narrowed to ["CANCELLED"] only — the
+// approval / rejection moves own atomic-claim + side-effect endpoints
+// (/approve, /reject) which the generic PATCH route cannot replicate.
+// Allowing PENDING_APPROVAL → SCHEDULED through PATCH would leave the post
+// in SCHEDULED with no publish job. See the consolidated codex review on
+// status-transitions.ts.
 const USER_ALLOWED: Record<PostStatus, PostStatus[]> = {
-  PENDING_APPROVAL: ["SCHEDULED", "REJECTED", "CANCELLED"],
+  PENDING_APPROVAL: ["CANCELLED"],
   SCHEDULED: ["PENDING_APPROVAL", "CANCELLED"],
   PUBLISHING: [],
   PUBLISHED: [],
@@ -37,8 +44,12 @@ const USER_ALLOWED: Record<PostStatus, PostStatus[]> = {
 // Workers see USER_ALLOWED ∪ WORKER_EXTRA. The full union below is the
 // regression net for the worker actor. Any drift in
 // WORKER_EXTRA_TRANSITIONS surfaces here.
+//
+// PENDING_APPROVAL keeps SCHEDULED for workers because WORKER_EXTRA covers
+// the auto-approve flow (brand-auto-approve flag). REJECTED is excluded
+// from worker too — /reject owns that path.
 const WORKER_ALLOWED: Record<PostStatus, PostStatus[]> = {
-  PENDING_APPROVAL: ["SCHEDULED", "REJECTED", "CANCELLED"], // user + worker auto-approve = SCHEDULED (already in user)
+  PENDING_APPROVAL: ["SCHEDULED", "CANCELLED"],
   SCHEDULED: ["PENDING_APPROVAL", "CANCELLED", "PUBLISHING", "FAILED"],
   PUBLISHING: ["PUBLISHED", "PARTIALLY_PUBLISHED", "FAILED", "CANCELLED"],
   PUBLISHED: [], // terminal even for worker
@@ -350,6 +361,18 @@ describe("explainBlockedTransition", () => {
     ).toMatch(/final/i);
   });
 
+  it("points PENDING_APPROVAL → SCHEDULED users at the Approve action", () => {
+    expect(
+      explainBlockedTransition("PENDING_APPROVAL", "SCHEDULED", "user"),
+    ).toMatch(/approve/i);
+  });
+
+  it("points PENDING_APPROVAL → REJECTED users at the Reject action", () => {
+    expect(
+      explainBlockedTransition("PENDING_APPROVAL", "REJECTED", "user"),
+    ).toMatch(/reject/i);
+  });
+
   it("falls back to a generic message for other invalid moves", () => {
     // PENDING_APPROVAL → PUBLISHED is invalid for user; no special-cased copy.
     const msg = explainBlockedTransition("PENDING_APPROVAL", "PUBLISHED", "user");
@@ -362,17 +385,21 @@ describe("isValidStatusTransition — representative pairs (regression net)", ()
   // Each entry: [from, to, actor, expected]
   const cases: Array<[PostStatus, PostStatus, "user" | "worker", boolean]> = [
     // User-facing happy paths
-    ["PENDING_APPROVAL", "SCHEDULED", "user", true], // approve
-    ["PENDING_APPROVAL", "REJECTED", "user", true], // reject
     ["PENDING_APPROVAL", "CANCELLED", "user", true], // cancel pending
     ["SCHEDULED", "PENDING_APPROVAL", "user", true], // re-submit
     ["SCHEDULED", "CANCELLED", "user", true], // cancel
-    ["FAILED", "SCHEDULED", "user", true], // retry
+    ["FAILED", "SCHEDULED", "user", true], // retry (via reschedule path — requires new date)
     ["FAILED", "CANCELLED", "user", true], // give up
     ["REJECTED", "SCHEDULED", "user", true], // fix-and-requeue
     ["REJECTED", "PENDING_APPROVAL", "user", true], // resubmit for review
 
     // User-facing critical BLOCKS
+    // Approval-lifecycle moves are intentionally NOT user-PATCH'able — they
+    // own atomic claims + publish-job enqueue + brand notifications via the
+    // dedicated /approve and /reject endpoints. The picker UI should hit
+    // those routes instead of the generic PATCH.
+    ["PENDING_APPROVAL", "SCHEDULED", "user", false], // approve → POST /api/posts/[id]/approve
+    ["PENDING_APPROVAL", "REJECTED", "user", false], // reject → POST /api/posts/[id]/reject
     ["PUBLISHING", "SCHEDULED", "user", false], // worker-only
     ["PUBLISHING", "PUBLISHED", "user", false], // worker-only
     ["PUBLISHED", "SCHEDULED", "user", false], // no reverting

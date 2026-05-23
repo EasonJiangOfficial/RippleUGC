@@ -297,13 +297,24 @@ describe("PATCH /api/posts/[id] status — transition guard (happy path)", () =>
     expect(out.httpStatus).toBe(200);
   });
 
-  it("PENDING_APPROVAL → SCHEDULED succeeds (approve)", () => {
+  it("PENDING_APPROVAL → SCHEDULED is matrix-blocked (use /approve)", () => {
+    // Consolidated codex review: PENDING_APPROVAL → SCHEDULED via PATCH would
+    // bypass the atomic compare-and-set claim, publish-job enqueue, target
+    // status fan-out, and brand notification owned by POST /approve. Matrix
+    // now blocks this user transition so the picker UI must route through
+    // /approve.
     const out = simulatePatchStatus({
       sessionUserId: "u1",
       post: { id: "p1", userId: "u1", status: "PENDING_APPROVAL" },
       body: { status: "SCHEDULED" },
     });
-    expect(out.httpStatus).toBe(200);
+    expect(out.httpStatus).toBe(409);
+    if (out.httpStatus === 409) {
+      expect(out.body.phase).toBe("status-transition");
+      expect(out.body.from).toBe("PENDING_APPROVAL");
+      expect(out.body.to).toBe("SCHEDULED");
+      expect(out.body.error).toMatch(/approve/i);
+    }
   });
 
   it("PENDING_APPROVAL → CANCELLED succeeds", () => {

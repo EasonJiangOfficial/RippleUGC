@@ -116,11 +116,15 @@ function formatElapsed(ms: number): string {
 export interface CliHeartbeat {
   /**
    * Notify the heartbeat that the child process emitted stdout/stderr.
-   * Per spec the heartbeat stops the moment the CLI starts talking, so
-   * `touch()` is an alias for {@link CliHeartbeat.stop} — once Claude
-   * has output anything, the operator no longer needs the synthetic
-   * "still working" line and the heartbeat is permanently retired.
-   * Idempotent.
+   * Resets the silence clock — the heartbeat won't fire again until
+   * `intervalMs` have elapsed with NO further activity. Idempotent.
+   *
+   * Consolidated codex review: the prior `touch === stop` semantics
+   * permanently retired the heartbeat on the FIRST chunk, leaving long
+   * mid-stream silences (Claude can emit one early line then run quietly
+   * for 10+ minutes) with no "still working" signal until close/timeout.
+   * Silence-based reset keeps the operator informed across the entire
+   * generation window.
    */
   touch: () => void;
   /** Stop the heartbeat timer permanently. Idempotent. */
@@ -146,17 +150,22 @@ export interface CliHeartbeatOptions {
 /**
  * Create a "still working" heartbeat for a long-running child process.
  *
- * Behaviour (per spec — see the original job-log gap this addresses):
- *   - Logs `"claude still working — Nm Xs elapsed"` at INFO level every
- *     `intervalMs` while no output has been observed. The elapsed clock
- *     counts from heartbeat creation.
- *   - The moment `touch()` is called (CLI started talking) OR `stop()` is
- *     called (process closed/errored), the heartbeat is permanently
- *     retired — no further INFO rows are emitted. `touch()` is just an
- *     alias for `stop()` so the call site at the stdout/stderr handler
- *     reads naturally.
+ * Silence-based semantics (consolidated codex review fix — see
+ * {@link CliHeartbeat.touch} doc):
+ *   - Logs `"claude still working — Nm Xs elapsed"` at INFO level when AT
+ *     LEAST `intervalMs` have elapsed since the last activity (or heartbeat
+ *     creation, if there's been none). The elapsed clock always counts
+ *     from heartbeat creation so the operator sees the total wall time.
+ *   - `touch()` updates the "last activity" timestamp so the next heartbeat
+ *     fires `intervalMs` later. It does NOT stop the timer — Claude can
+ *     emit one early chunk and then go silent for 10+ minutes; the
+ *     heartbeat must keep beating through that silence.
+ *   - `stop()` cancels the timer permanently (process closed/errored).
  *   - Both `touch()` and `stop()` are idempotent — safe to call from both
  *     the close handler and a `finally` block.
+ *   - The check interval is `intervalMs / 2` so the maximum delay between
+ *     "silence threshold crossed" and "heartbeat emitted" is half a
+ *     cadence — keeps the UI smooth without spamming.
  *
  * The heartbeat output is its own log line (`logger.info`); callers must NOT
  * append it to a stdout/stderr buffer.
@@ -167,20 +176,35 @@ export function createCliHeartbeat(options: CliHeartbeatOptions): CliHeartbeat {
   const setIv = options.setInterval ?? setInterval;
   const clearIv = options.clearInterval ?? clearInterval;
   const startedAt = now();
+  let lastActivityAt = startedAt;
   let stopped = false;
 
+  // Poll at half the cadence so the gap between "silence threshold crossed"
+  // and "heartbeat emitted" is ≤ intervalMs / 2. With the 60-second default
+  // that's a 30-second worst-case lag — well under any meaningful "is this
+  // hung?" threshold for a Claude run.
+  const pollMs = Math.max(1, Math.floor(intervalMs / 2));
   const timer = setIv(() => {
     if (stopped) return;
     const t = now();
+    if (t - lastActivityAt < intervalMs) return;
     options.logger.info(
       `claude still working — ${formatElapsed(t - startedAt)} elapsed`,
     );
-  }, intervalMs);
+    // Reset the silence clock so the next heartbeat fires intervalMs
+    // later — otherwise we'd spam one log per poll while silent.
+    lastActivityAt = t;
+  }, pollMs);
   // Don't keep the event loop alive just for the heartbeat — same trick
   // job-log.ts uses for its periodic flush.
   if (typeof (timer as { unref?: () => void }).unref === "function") {
     (timer as { unref: () => void }).unref();
   }
+
+  const touch = (): void => {
+    if (stopped) return;
+    lastActivityAt = now();
+  };
 
   const stop = (): void => {
     if (stopped) return;
@@ -188,10 +212,5 @@ export function createCliHeartbeat(options: CliHeartbeatOptions): CliHeartbeat {
     clearIv(timer);
   };
 
-  return {
-    // touch === stop per spec: once the CLI starts talking, the heartbeat
-    // is retired and never resumes, even if Claude goes quiet again later.
-    touch: stop,
-    stop,
-  };
+  return { touch, stop };
 }

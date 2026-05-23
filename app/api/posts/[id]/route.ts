@@ -605,7 +605,21 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // Mirror the create-flow buffer logic: posts awaiting approval need 5 min
   // for reviewers; everything else (already-approved SCHEDULED, FAILED reschedule)
   // only needs ~30 sec for the queue to pick up.
-  const isPendingApproval = post.status === "PENDING_APPROVAL";
+  //
+  // Use the EFFECTIVE next status, not post.status, when the caller is also
+  // moving the status. Otherwise:
+  //   - A SCHEDULED → PENDING_APPROVAL move with a new date would be held to
+  //     the 30s buffer (post.status === SCHEDULED), letting a user sneak a
+  //     post into review with only 31s for the reviewer to act.
+  //   - A PENDING_APPROVAL → CANCELLED move with a new date would be held to
+  //     the 5min reviewer buffer even though the post is being cancelled (no
+  //     reviewer needed) — minor UX wart, but consistent now.
+  // The reschedule path forces nextStatus to SCHEDULED, so `isReschedule`
+  // pins the effective status to SCHEDULED for the 30s buffer.
+  const effectiveStatus: PostStatus = isReschedule
+    ? "SCHEDULED"
+    : ((nextStatus as PostStatus | undefined) ?? (post.status as PostStatus));
+  const isPendingApproval = effectiveStatus === "PENDING_APPROVAL";
   const minBufferMs = isPendingApproval ? 5 * 60 * 1000 : 30 * 1000;
   const minBufferLabel = isPendingApproval ? "5 minutes" : "30 seconds";
   if (newDate && newDate.getTime() - Date.now() < minBufferMs) {
