@@ -75,3 +75,48 @@ describe("sanitizeLogEntry()", () => {
     expect(out.length).toBeGreaterThan(0);
   });
 });
+
+describe("sanitizeLogEntry() — C1 controls (codex review-3)", () => {
+  // JSON.stringify does NOT escape DEL (U+007F) or C1 controls
+  // (U+0080..U+009F). U+009B is the C1 form of CSI (Control Sequence
+  // Introducer) — some terminals interpret it identically to ESC `[`. A
+  // pre-hardening sanitizer would let `\u009b[31m` survive and color the
+  // log row red on a vulnerable terminal.
+
+  it("escapes U+009B (C1 CSI) — would otherwise drive terminal styling", () => {
+    const result = sanitizeLogEntry("\u009b[31mhostile");
+    expect(result).toBe("\\u009b[31mhostile");
+    expect(result).not.toContain("\u009b");
+  });
+
+  it("escapes U+007F (DEL) — JSON.stringify leaves it verbatim", () => {
+    expect(sanitizeLogEntry("a\u007fb")).toBe("a\\u007fb");
+  });
+
+  it("escapes every C1 control character (U+0080..U+009F)", () => {
+    // Build a string containing every C1 control char and prove none
+    // survive in the output.
+    const c1 = Array.from({ length: 32 }, (_, i) =>
+      String.fromCharCode(0x80 + i),
+    ).join("");
+    const out = sanitizeLogEntry(c1);
+    // eslint-disable-next-line no-control-regex
+    expect(out).not.toMatch(/[\u0080-\u009f]/);
+    // And every original C1 char is represented as a \uHHHH escape.
+    for (let i = 0; i < 32; i++) {
+      const code = (0x80 + i).toString(16).padStart(4, "0");
+      expect(out).toContain(`\\u${code}`);
+    }
+  });
+
+  it("totality — combined C0 + C1 + DEL input has no raw control bytes in output", () => {
+    const allCtrl =
+      Array.from({ length: 0x20 }, (_, i) => String.fromCharCode(i)).join("") +
+      "\u007f" +
+      Array.from({ length: 0x20 }, (_, i) => String.fromCharCode(0x80 + i)).join("");
+    const out = sanitizeLogEntry(allCtrl);
+    // eslint-disable-next-line no-control-regex
+    expect(out).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+  });
+});
+

@@ -852,7 +852,10 @@ async function generatePortfolio(
       if (isGenerationError(e)) {
         const snap = snapshotWorkdir(workdir, (p) =>
           readdirSync(p, { withFileTypes: true })
-            .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+            // LLM-emitted filenames may carry newlines / ANSI escapes — see
+            // lib/portfolio/log-sanitize.ts. Sanitize before they land in
+            // GenerationError.context (admin-readable).
+            .map((d) => sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
         );
         throw new GenerationError(e.phase, e.message, {
           ...e.context,
@@ -870,7 +873,10 @@ async function generatePortfolio(
     if (!existsSync(siteDir)) {
       const snap = snapshotWorkdir(workdir, (p) =>
         readdirSync(p, { withFileTypes: true })
-          .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+          // LLM-emitted filenames may carry newlines / ANSI escapes — see
+          // lib/portfolio/log-sanitize.ts. Sanitize before they land in
+          // GenerationError.context (admin-readable).
+          .map((d) => sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
       );
       throw new GenerationError(
         "OUT_MISSING",
