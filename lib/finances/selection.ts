@@ -1,0 +1,146 @@
+/**
+ * Selection-state helpers for the finances bulk-select UI.
+ *
+ * The finances page lets users:
+ *   1. Click an individual payment amount → opens PaymentControlModal (primary flow).
+ *   2. Tick a per-row checkbox → bulk-apply the same modal actions to many
+ *      rows at once via the selection summary bar.
+ *
+ * These helpers are pure / immutable — every operation returns a NEW Set
+ * (never mutates the input) so React state updates work correctly and unit
+ * tests can exercise the production code paths verbatim.
+ */
+
+/**
+ * The bulk actions exposed in the selection summary bar.
+ *
+ *  - "default": reset selected rows to the campaign-computed amount (clears
+ *    any custom override and un-ignores). Mirrors the modal's "Reset to
+ *    default" button applied across many rows.
+ *  - "ignore":  flag selected rows as excludeFromEarnings = true. Mirrors
+ *    the modal's "Ignore payment" toggle.
+ *  - "unignore": clear excludeFromEarnings on selected rows (without
+ *    touching any payment override). Useful when a creator wants to bring
+ *    several previously-ignored rows back into their totals.
+ */
+export type FinancesBulkAction = "default" | "ignore" | "unignore";
+
+/**
+ * Tri-state for the header / master checkbox. The component renders:
+ *   - "none" → unchecked
+ *   - "all"  → checked
+ *   - "some" → indeterminate (a partial selection of visible rows)
+ */
+export type FinancesCheckboxState = "none" | "some" | "all";
+
+/** Toggle a single id in the selection set. Returns a new Set. */
+export function toggleSelection(
+  current: ReadonlySet<string>,
+  id: string,
+): Set<string> {
+  const next = new Set(current);
+  if (next.has(id)) {
+    next.delete(id);
+  } else {
+    next.add(id);
+  }
+  return next;
+}
+
+/**
+ * Select every id in `visibleIds`. Existing entries that aren't visible are
+ * preserved — this means filtering/sorting won't accidentally drop a
+ * selection the user made earlier.
+ */
+export function selectAll(
+  current: ReadonlySet<string>,
+  visibleIds: readonly string[],
+): Set<string> {
+  const next = new Set(current);
+  for (const id of visibleIds) next.add(id);
+  return next;
+}
+
+/**
+ * Deselect every id in `visibleIds`. Mirrors `selectAll` — preserves
+ * out-of-view selections.
+ */
+export function deselectAll(
+  current: ReadonlySet<string>,
+  visibleIds: readonly string[],
+): Set<string> {
+  const next = new Set(current);
+  for (const id of visibleIds) next.delete(id);
+  return next;
+}
+
+/** Drop every selection. */
+export function clearSelection(): Set<string> {
+  return new Set();
+}
+
+/**
+ * Resolve the header-checkbox tri-state for the currently visible rows.
+ * Empty `visibleIds` → "none" (so the master checkbox renders unchecked
+ * when the table is filtered to zero rows).
+ */
+export function getMasterCheckboxState(
+  selected: ReadonlySet<string>,
+  visibleIds: readonly string[],
+): FinancesCheckboxState {
+  if (visibleIds.length === 0) return "none";
+  let count = 0;
+  for (const id of visibleIds) {
+    if (selected.has(id)) count++;
+  }
+  if (count === 0) return "none";
+  if (count === visibleIds.length) return "all";
+  return "some";
+}
+
+/**
+ * Build the request body for /api/finances/post-payment PATCH that applies
+ * a bulk action to a single row. We reuse the per-row endpoint (called in
+ * Promise.all from the client) so there's exactly one source of truth for
+ * payment edits.
+ */
+export interface BulkActionRequestBody {
+  earningId: string;
+  ignorePayment?: boolean;
+  paymentOverride?: number | null;
+}
+
+export function buildBulkActionBody(
+  action: FinancesBulkAction,
+  earningId: string,
+): BulkActionRequestBody {
+  switch (action) {
+    case "default":
+      // Mirror PaymentControlModal "Reset to default" — un-ignore + clear
+      // any custom override. The server interprets `null` as "clear".
+      return {
+        earningId,
+        ignorePayment: false,
+        paymentOverride: null,
+      };
+    case "ignore":
+      return { earningId, ignorePayment: true };
+    case "unignore":
+      return { earningId, ignorePayment: false };
+  }
+}
+
+/**
+ * Human-readable label for each bulk action — keeps the page component
+ * free of switch statements and makes the labels test-checkable.
+ */
+export function bulkActionLabel(action: FinancesBulkAction): string {
+  switch (action) {
+    case "default":
+      return "Use default pay";
+    case "ignore":
+      return "Ignore";
+    case "unignore":
+      return "Un-ignore";
+  }
+}
