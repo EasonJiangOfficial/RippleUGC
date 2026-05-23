@@ -2,10 +2,9 @@
  * Fetch public Instagram profile videos.
  *
  * Priority order:
- *  1. Apify Instagram Scraper (most reliable, free tier covers ~3K scrapes/mo)
- *  2. Free web API (rate-limited, needs proxy for reliability)
- *  3. RapidAPI Instagram Scraper (paid fallback)
- *  4. Graph API business_discovery (only works for business/creator accounts)
+ *  1. Free web API (rate-limited, needs proxy for reliability)
+ *  2. RapidAPI Instagram Scraper (paid fallback — instagram-scraper-stable-api)
+ *  3. Graph API business_discovery (only works for business/creator accounts)
  *
  * Docs: https://developers.facebook.com/docs/instagram-api/guides/business-discovery
  */
@@ -636,71 +635,24 @@ export async function fetchInstagramPostViaRapidApi(
 }
 
 /**
- * Scrape Instagram videos using Apify's Instagram Scraper actor.
- * Most reliable method — Apify handles proxy rotation and anti-bot internally.
- * Free tier: $5/month in credits (~3,300 profile scrapes).
- * Requires APIFY_TOKEN env var.
+ * Fetch the recent posts/reels for a given Instagram creator handle via
+ * the `instagram-scraper-stable-api` RapidAPI provider.
+ *
+ * This is the same endpoint and shape as {@link scrapeInstagramViaRapidApi},
+ * exposed under a more descriptive name to match the single-post helper
+ * naming convention ({@link fetchInstagramPostViaRapidApi}). Use this name
+ * for new code; the alias is the primary export.
+ *
+ * Throws when `RAPIDAPI_KEY` is not configured so callers can fall back.
+ *
+ * @param handle - The IG username (with or without `@`)
+ * @param limit  - Max number of videos to return (default 50, capped at 50 by upstream API)
  */
-export async function scrapeInstagramViaApify(
-  targetUsername: string,
-  limit = 50
+export async function fetchInstagramCreatorPostsViaRapidApi(
+  handle: string,
+  limit = 50,
 ): Promise<InspirationVideoData[]> {
-  const token = process.env.APIFY_TOKEN;
-  if (!token) {
-    throw new Error("No APIFY_TOKEN configured");
-  }
-
-  const cleanUsername = targetUsername.replace(/^@/, "");
-  console.log(`[IG Inspiration] Scraping @${cleanUsername} via Apify`);
-
-  const { ApifyClient } = await import("apify-client");
-  const client = new ApifyClient({ token });
-
-  const run = await client.actor("apify/instagram-scraper").call(
-    {
-      directUrls: [`https://www.instagram.com/${cleanUsername}/`],
-      resultsType: "posts",
-      resultsLimit: limit,
-    },
-    {
-      timeout: 120, // 2 minute timeout
-      memory: 256,
-    }
-  );
-
-  const { items } = await client.dataset(run.defaultDatasetId).listItems();
-
-  if (!items || items.length === 0) {
-    console.warn(`[IG Inspiration] Apify returned 0 posts for @${cleanUsername}`);
-    return [];
-  }
-
-  console.log(`[IG Inspiration] Apify returned ${items.length} posts for @${cleanUsername}`);
-
-  const videos: InspirationVideoData[] = [];
-  for (const post of items) {
-    // Only include video/reel content
-    if (post.type !== "Video") continue;
-
-    videos.push({
-      platformVideoId: String(post.shortCode ?? post.id ?? ""),
-      caption: (post.caption as string) ?? null,
-      thumbnailUrl: (post.displayUrl as string) ?? null,
-      mediaUrl: (post.videoUrl as string) ?? null,
-      postUrl:
-        (post.url as string) ??
-        `https://www.instagram.com/reel/${post.shortCode}/`,
-      viewCount: Number(post.videoViewCount ?? post.videoPlayCount ?? 0),
-      likeCount: Number(post.likesCount ?? 0),
-      commentCount: Number(post.commentsCount ?? 0),
-      postedAt: post.timestamp
-        ? new Date(post.timestamp as string)
-        : new Date(),
-    });
-  }
-
-  console.log(`[IG Inspiration] ${videos.length} videos (of ${items.length} posts) for @${cleanUsername}`);
-  return videos;
+  return scrapeInstagramViaRapidApi(handle, limit);
 }
 
 /**

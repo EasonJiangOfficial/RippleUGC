@@ -2,8 +2,10 @@
  * GET  /api/admin/costs — Fetches live cost/usage data from integrated services.
  * PATCH /api/admin/costs — Save manual cost overrides for editable services.
  *
- * Auto-fetches: Apify, Resend, Stripe (revenue)
+ * Auto-fetches: Stripe (revenue)
  * Manual entries: defaults with DB overrides from SiteSettings.costOverrides
+ *   (RapidAPI Instagram scraping lives here as a manual line item — the
+ *   provider does not expose a usage/billing endpoint we can poll.)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -23,37 +25,6 @@ interface ServiceCost {
 }
 
 // ─── Auto-fetch helpers ──────────────────────────────────────────────────────
-
-async function fetchApifyUsage(): Promise<ServiceCost> {
-  const token = process.env.APIFY_TOKEN;
-  if (!token) {
-    return { name: "Apify", category: "api", monthlyCost: null, error: "No APIFY_TOKEN configured", isManual: false };
-  }
-
-  try {
-    const res = await fetch("https://api.apify.com/v2/users/me", {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-
-    const plan = data.data?.plan?.id ?? data.data?.subscription?.plan?.id ?? "unknown";
-    const usageUsd = data.data?.plan?.usageTotal?.USD ?? data.data?.usage?.USD ?? null;
-    const creditLimit = data.data?.plan?.monthlyUsageCreditsUsd ?? null;
-
-    return {
-      name: "Apify",
-      category: "api",
-      monthlyCost: typeof usageUsd === "number" ? usageUsd : 0,
-      usage: creditLimit ? `$${usageUsd?.toFixed(2) ?? "0"} / $${creditLimit} credits` : undefined,
-      plan,
-      isManual: false,
-    };
-  } catch (err) {
-    return { name: "Apify", category: "api", monthlyCost: null, error: err instanceof Error ? err.message : "Unknown error", isManual: false };
-  }
-}
 
 async function fetchStripeRevenue(): Promise<ServiceCost> {
   try {
@@ -158,7 +129,7 @@ function getManualServices(overrides: CostOverrides): ServiceCost[] {
       name: "RapidAPI",
       category: "api",
       monthlyCost: 0,
-      usage: "Instagram scraping fallback",
+      usage: "Instagram scraping (instagram-scraper-stable-api)",
       plan: "Free tier",
       isManual: true,
     },
@@ -241,15 +212,14 @@ export async function GET(_req: NextRequest) {
   }
 
   // Load overrides + fetch auto services in parallel
-  const [apify, stripe, overrides] = await Promise.all([
-    fetchApifyUsage(),
+  const [stripe, overrides] = await Promise.all([
     fetchStripeRevenue(),
     loadCostOverrides(),
   ]);
 
   const resend = getResendService(overrides);
   const manualServices = getManualServices(overrides);
-  const allServices = [apify, ...manualServices, resend, stripe];
+  const allServices = [...manualServices, resend, stripe];
 
   // Calculate totals
   const totalMonthlyCost = allServices

@@ -11,9 +11,8 @@
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import {
+  fetchInstagramCreatorPostsViaRapidApi,
   scrapeInstagramInspiration,
-  scrapeInstagramViaApify,
-  scrapeInstagramViaRapidApi,
   scrapeInstagramViaWebApi,
 } from "./instagram-inspiration";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
@@ -49,8 +48,8 @@ export async function refreshPublicCreator(
 
     if (creator.platform === "INSTAGRAM") {
       // Priority: 1) Free web API (preferred — no cost/quota)
-      //           2) Apify  3) RapidAPI  4) Graph API (paid backups; only used
-      //           when the free web API fails so we don't burn quota)
+      //           2) RapidAPI (paid backup — instagram-scraper-stable-api)
+      //           3) Graph API (last resort — business/creator accounts only)
       const errors: string[] = [];
 
       // 1) Free web API (with retry on 429)
@@ -60,37 +59,32 @@ export async function refreshPublicCreator(
         const webMsg = webErr instanceof Error ? webErr.message : String(webErr);
         errors.push(`Web API: ${webMsg}`);
         console.warn(
-          `[PublicCreator Refresh] Web API failed for @${creator.username}: ${webMsg}, trying Apify`,
+          `[PublicCreator Refresh] Web API failed for @${creator.username}: ${webMsg}, trying RapidAPI`,
         );
       }
 
-      // 2) Apify (paid backup — handles proxies and anti-bot internally)
-      if (!scrapedVideos && process.env.APIFY_TOKEN) {
-        try {
-          scrapedVideos = await scrapeInstagramViaApify(creator.username);
-        } catch (apifyErr: unknown) {
-          const apifyMsg = apifyErr instanceof Error ? apifyErr.message : String(apifyErr);
-          errors.push(`Apify: ${apifyMsg}`);
-          console.warn(
-            `[PublicCreator Refresh] Apify failed for @${creator.username}: ${apifyMsg}, trying RapidAPI`,
-          );
-        }
-      }
-
-      // 3) RapidAPI (paid backup)
+      // 2) RapidAPI (paid backup — instagram-scraper-stable-api).
+      // Skip when the key is missing so the error chain stays informative
+      // instead of throwing "No RAPIDAPI_KEY configured" inside the helper.
       if (!scrapedVideos) {
-        try {
-          scrapedVideos = await scrapeInstagramViaRapidApi(creator.username);
-        } catch (rapidErr: unknown) {
-          const rapidMsg = rapidErr instanceof Error ? rapidErr.message : String(rapidErr);
-          errors.push(`RapidAPI: ${rapidMsg}`);
-          console.warn(
-            `[PublicCreator Refresh] RapidAPI failed for @${creator.username}: ${rapidMsg}, trying Graph API`,
-          );
+        if (process.env.RAPIDAPI_KEY) {
+          try {
+            scrapedVideos = await fetchInstagramCreatorPostsViaRapidApi(
+              creator.username,
+            );
+          } catch (rapidErr: unknown) {
+            const rapidMsg = rapidErr instanceof Error ? rapidErr.message : String(rapidErr);
+            errors.push(`RapidAPI: ${rapidMsg}`);
+            console.warn(
+              `[PublicCreator Refresh] RapidAPI failed for @${creator.username}: ${rapidMsg}, trying Graph API`,
+            );
+          }
+        } else {
+          errors.push("RapidAPI: skipped (no RAPIDAPI_KEY configured)");
         }
       }
 
-      // 4) Graph API (last resort — only works for business/creator targets).
+      // 3) Graph API (last resort — only works for business/creator targets).
       // Skip entirely if a previous refresh proved this account is Personal —
       // saves one wasted API call per refresh cycle.
       if (!scrapedVideos) {
@@ -244,8 +238,8 @@ export async function refreshAllPublicCreators(
   console.log(`[PublicCreator Bulk Refresh] Refreshing ${creators.length} creators`);
 
   // Pre-fetch one IG auth to share across all creators (only used as the
-  // last-resort Graph API backup if the free web API + Apify + RapidAPI all
-  // fail for a given creator).
+  // last-resort Graph API backup if the free web API + RapidAPI both fail
+  // for a given creator).
   const igAuth = await findIgAuth();
 
   const results: RefreshResult[] = [];
