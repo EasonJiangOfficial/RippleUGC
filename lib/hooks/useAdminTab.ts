@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   type AdminTab,
   buildAdminTabHref,
+  isAdminTab,
   resolveAdminTab,
 } from "@/lib/admin/admin-tabs";
 
@@ -18,6 +19,9 @@ import {
  *   tabs does not spam the browser history with back-button entries.
  * - Back/forward navigation re-runs `useSearchParams`, which re-resolves the
  *   tab — no extra wiring needed.
+ * - If the URL contains an invalid `?tab=` value (typo or stale link), we
+ *   canonicalize it to a clean URL so the address bar matches the rendered
+ *   tab. This avoids confusing "I'm on Stats but the URL says manag" states.
  *
  * The returned tuple mirrors `useState`: `[activeTab, setActiveTab]`.
  */
@@ -32,6 +36,24 @@ export function useAdminTab(): readonly [AdminTab, (next: AdminTab) => void] {
     () => resolveAdminTab(searchParams?.get("tab")),
     [searchParams],
   );
+
+  // Canonicalize bad URLs: if `?tab=` is present but not in the allowlist,
+  // strip it so the address bar matches the rendered tab. `isAdminTab` ALSO
+  // rejects null/undefined; we explicitly check for the param's presence so
+  // we don't kick off a router.replace on every clean /admin load.
+  const rawTab = searchParams?.get("tab") ?? null;
+  useEffect(() => {
+    if (rawTab !== null && !isAdminTab(rawTab)) {
+      const current = new URLSearchParams(searchParams?.toString() ?? "");
+      current.delete("tab");
+      const cleanQuery = current.toString();
+      const cleanHref =
+        cleanQuery.length > 0
+          ? `${pathname ?? "/admin"}?${cleanQuery}`
+          : (pathname ?? "/admin");
+      router.replace(cleanHref, { scroll: false });
+    }
+  }, [rawTab, router, pathname, searchParams]);
 
   const setTab = useCallback(
     (next: AdminTab) => {
