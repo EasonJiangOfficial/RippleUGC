@@ -47,7 +47,12 @@ import { Spinner } from "@/components/ui/Spinner";
 import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
-import { mergeWithPending } from "@/lib/planner/status-picker";
+import {
+  applyOptimisticStatus,
+  mergeWithPending,
+  rollbackStatus,
+  toastMessageForError,
+} from "@/lib/planner/status-picker";
 import {
   coerceStatus,
   deriveSlideoutArgs,
@@ -394,30 +399,25 @@ export function PostPlannerTable({
   //      complicate the rollback path).
   const handleStatusChange = useCallback(
     async (postId: string, nextStatus: PostStatus) => {
-      // Snapshot — find the row and capture its full record, not just status,
-      // so the rollback also restores fields if anything else got mutated
-      // server-side and we need to revert to a known-good state.
-      const previous = posts.find((p) => p.id === postId);
-      if (!previous) return; // Row vanished — nothing to do.
-      const previousStatus = coerceStatus(previous.status);
-      if (previousStatus === nextStatus) return; // No-op — skip the network.
+      // Delegate the optimistic-write logic to the extracted reducer so
+      // production and the unit tests call the SAME pure function
+      // (codex-review-2).
+      const { posts: optimistic, previousStatus } = applyOptimisticStatus(
+        posts,
+        postId,
+        nextStatus,
+      );
+      if (previousStatus === null) return; // unknown post id or no-op
 
-      // Mark this row as having a pending mutation (so the picker is
-      // disabled while the write is in flight — prevents double-clicks
-      // overlapping two PATCHes on the same row).
+      // Mark this row as having a pending mutation: protects against
+      // double-clicks AND ensures the polling fetch's mergeWithPending
+      // call preserves the optimistic status until PATCH confirms.
       setPendingStatus((prev) => {
         const next = new Map(prev);
         next.set(postId, previousStatus);
         return next;
       });
-
-      // Optimistic local write. We replace the post immutably so React
-      // re-renders the table with the row in its new group.
-      setPosts((prev) =>
-        prev.map((p) =>
-          p.id === postId ? { ...p, status: nextStatus } : p,
-        ),
-      );
+      setPosts(optimistic);
 
       try {
         const res = await fetch(`/api/posts/${postId}`, {
@@ -426,37 +426,18 @@ export function PostPlannerTable({
           body: JSON.stringify({ status: nextStatus }),
         });
         if (!res.ok) {
-          // Parse the server's structured error envelope. The transition
-          // guard returns { error, phase, from, to } on 409; the zod
-          // schema layer returns { error: <fieldErrors> } on 400.
-          let message = "Couldn't change status";
+          let body: unknown = null;
           try {
-            const body = (await res.json()) as {
-              error?: unknown;
-              phase?: string;
-            };
-            if (typeof body.error === "string" && body.error.trim()) {
-              message = body.error;
-            }
+            body = await res.json();
           } catch {
-            // Fall through to the generic message.
+            // Tolerate empty / non-JSON bodies — toastMessageForError
+            // falls back to its generic copy.
           }
-          // Roll back the full row — codex's earlier note: don't strand
-          // it in the wrong group on a failed mutation.
-          setPosts((prev) =>
-            prev.map((p) =>
-              p.id === postId ? { ...p, status: previousStatus } : p,
-            ),
-          );
-          toast.error(message);
+          setPosts((prev) => rollbackStatus(prev, postId, previousStatus));
+          toast.error(toastMessageForError(body));
         }
       } catch (err) {
-        // Network failure — roll back identically.
-        setPosts((prev) =>
-          prev.map((p) =>
-            p.id === postId ? { ...p, status: previousStatus } : p,
-          ),
-        );
+        setPosts((prev) => rollbackStatus(prev, postId, previousStatus));
         toast.error(
           err instanceof Error ? err.message : "Network error changing status",
         );
