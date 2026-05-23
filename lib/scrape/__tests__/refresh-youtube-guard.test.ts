@@ -23,14 +23,14 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/encrypt", () => ({ decrypt: (s: string) => s }));
 
 const igWeb = vi.hoisted(() => vi.fn());
-const igApify = vi.hoisted(() => vi.fn());
 const igRapid = vi.hoisted(() => vi.fn());
 const igGraph = vi.hoisted(() => vi.fn());
+const igCreatorPostsRapid = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramInspiration: igGraph,
-  scrapeInstagramViaApify: igApify,
   scrapeInstagramViaRapidApi: igRapid,
   scrapeInstagramViaWebApi: igWeb,
+  fetchInstagramCreatorPostsViaRapidApi: igCreatorPostsRapid,
 }));
 
 const tiktokScrape = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
@@ -58,9 +58,9 @@ describe("refreshPublicCreator — platform guard", () => {
     expect(result.error).toMatch(/not yet implemented|YOUTUBE/i);
     expect(tiktokScrape).not.toHaveBeenCalled();
     expect(igWeb).not.toHaveBeenCalled();
-    expect(igApify).not.toHaveBeenCalled();
     expect(igRapid).not.toHaveBeenCalled();
     expect(igGraph).not.toHaveBeenCalled();
+    expect(igCreatorPostsRapid).not.toHaveBeenCalled();
   });
 
   it("still routes TIKTOK to the TikTok scraper", async () => {
