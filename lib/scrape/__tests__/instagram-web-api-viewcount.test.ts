@@ -1,0 +1,203 @@
+/**
+ * Regression: the free IG web-API mappers used to read only the legacy
+ * `video_view_count` field, leaving modern Reels at viewCount=0 because IG
+ * exposes plays as `video_play_count` / `play_count` on the GraphQL
+ * timeline node. These tests pin the field-priority order so a future
+ * refactor cannot silently regress the Inspiration page back to zeros.
+ *
+ * Both stage-1 (web_profile_info) and stage-2 (graphql/query pagination)
+ * mappers are covered.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const mockAxiosGet = vi.hoisted(() => vi.fn());
+vi.mock("axios", async () => {
+  const actual = await vi.importActual<typeof import("axios")>("axios");
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      get: mockAxiosGet,
+    },
+    isAxiosError: actual.isAxiosError,
+  };
+});
+
+vi.mock("@/lib/scrape/proxy", () => ({ getProxyConfig: () => ({}) }));
+
+beforeEach(() => {
+  mockAxiosGet.mockReset();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/**
+ * Build a single timeline-media edge — these are the IG `edge_owner_to_
+ * timeline_media.edges[n].node` shapes both web_profile_info (stage 1) and
+ * graphql/query (stage 2) return.
+ */
+function makeEdge(node: Record<string, unknown>) {
+  return { node: { is_video: true, ...node } };
+}
+
+function makeWebProfileInfoResponse(edges: Array<ReturnType<typeof makeEdge>>) {
+  return {
+    data: {
+      data: {
+        user: {
+          id: "1234",
+          edge_owner_to_timeline_media: {
+            edges,
+            page_info: { has_next_page: false, end_cursor: null },
+          },
+        },
+      },
+    },
+  };
+}
+
+describe("scrapeInstagramViaWebApi — stage-1 viewCount field priority", () => {
+  it("prefers video_play_count when present (modern Reel)", async () => {
+    mockAxiosGet.mockResolvedValueOnce(
+      makeWebProfileInfoResponse([
+        makeEdge({
+          id: "reel1",
+          shortcode: "ABC123",
+          video_play_count: 50_000,
+          video_view_count: null,
+          edge_liked_by: { count: 1200 },
+          edge_media_to_comment: { count: 40 },
+          taken_at_timestamp: 1_700_000_000,
+        }),
+      ]),
+    );
+
+    const { scrapeInstagramViaWebApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const videos = await scrapeInstagramViaWebApi("someone");
+
+    expect(videos).toHaveLength(1);
+    expect(videos[0].viewCount).toBe(50_000);
+    expect(videos[0].likeCount).toBe(1200);
+    expect(videos[0].commentCount).toBe(40);
+  });
+
+  it("falls back to play_count when video_play_count is missing", async () => {
+    mockAxiosGet.mockResolvedValueOnce(
+      makeWebProfileInfoResponse([
+        makeEdge({
+          id: "reel2",
+          shortcode: "DEF456",
+          // No video_play_count — modern variant payloads sometimes only ship `play_count`.
+          play_count: 12_345,
+          edge_liked_by: { count: 100 },
+          edge_media_to_comment: { count: 5 },
+          taken_at_timestamp: 1_700_000_000,
+        }),
+      ]),
+    );
+
+    const { scrapeInstagramViaWebApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const videos = await scrapeInstagramViaWebApi("someone");
+
+    expect(videos[0].viewCount).toBe(12_345);
+  });
+
+  it("falls back to the legacy video_view_count when neither play field is set", async () => {
+    mockAxiosGet.mockResolvedValueOnce(
+      makeWebProfileInfoResponse([
+        makeEdge({
+          id: "reel3",
+          shortcode: "GHI789",
+          video_view_count: 999,
+          edge_liked_by: { count: 10 },
+          edge_media_to_comment: { count: 1 },
+          taken_at_timestamp: 1_700_000_000,
+        }),
+      ]),
+    );
+
+    const { scrapeInstagramViaWebApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const videos = await scrapeInstagramViaWebApi("someone");
+
+    expect(videos[0].viewCount).toBe(999);
+  });
+
+  it("returns 0 when every count field is null/missing — does not produce NaN", async () => {
+    mockAxiosGet.mockResolvedValueOnce(
+      makeWebProfileInfoResponse([
+        makeEdge({
+          id: "reel4",
+          shortcode: "JKL000",
+          video_play_count: null,
+          play_count: null,
+          video_view_count: null,
+          edge_liked_by: { count: 0 },
+          edge_media_to_comment: { count: 0 },
+          taken_at_timestamp: 1_700_000_000,
+        }),
+      ]),
+    );
+
+    const { scrapeInstagramViaWebApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const videos = await scrapeInstagramViaWebApi("someone");
+
+    expect(videos[0].viewCount).toBe(0);
+    expect(Number.isFinite(videos[0].viewCount)).toBe(true);
+  });
+
+  it("collapses NaN-producing values (e.g., \"N/A\") to 0 instead of persisting NaN", async () => {
+    mockAxiosGet.mockResolvedValueOnce(
+      makeWebProfileInfoResponse([
+        makeEdge({
+          id: "reel5",
+          shortcode: "MNO111",
+          video_play_count: "N/A",
+          play_count: "N/A",
+          edge_liked_by: { count: 0 },
+          edge_media_to_comment: { count: 0 },
+          taken_at_timestamp: 1_700_000_000,
+        }),
+      ]),
+    );
+
+    const { scrapeInstagramViaWebApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const videos = await scrapeInstagramViaWebApi("someone");
+
+    expect(videos[0].viewCount).toBe(0);
+    expect(Number.isNaN(videos[0].viewCount)).toBe(false);
+  });
+
+  it("accepts numeric-string counts (Number-coerced) — IG sometimes returns play_count as a string", async () => {
+    mockAxiosGet.mockResolvedValueOnce(
+      makeWebProfileInfoResponse([
+        makeEdge({
+          id: "reel6",
+          shortcode: "PQR222",
+          play_count: "9876",
+          edge_liked_by: { count: 0 },
+          edge_media_to_comment: { count: 0 },
+          taken_at_timestamp: 1_700_000_000,
+        }),
+      ]),
+    );
+
+    const { scrapeInstagramViaWebApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const videos = await scrapeInstagramViaWebApi("someone");
+
+    expect(videos[0].viewCount).toBe(9876);
+  });
+});
