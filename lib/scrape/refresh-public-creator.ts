@@ -12,11 +12,13 @@ import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import {
   fetchInstagramCreatorPostsViaRapidApi,
+  fetchInstagramCreatorPostsViaRapidApiWithCutoff,
   scrapeInstagramInspiration,
   scrapeInstagramViaWebApi,
 } from "./instagram-inspiration";
 import type { InspirationVideoData } from "./instagram-inspiration";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
+import type { IncrementalSyncOptions } from "./incremental-sync";
 
 interface RefreshResult {
   creatorId: string;
@@ -60,6 +62,21 @@ export async function refreshPublicCreator(
   try {
     let scrapedVideos: InspirationVideoData[] | undefined;
 
+    // Build the set of platformVideoIds we already have for this creator.
+    // Used by the IG RapidAPI scraper's incremental-sync cutoff: posts that
+    // are BOTH > 30d old AND already in this set are skipped (almost-certainly
+    // stable metadata), dramatically reducing RapidAPI 429 risk + monthly
+    // quota usage for established creators where most history is already
+    // synced. The select-only-id query is cheap (single column, indexed).
+    const knownVideoRows = await prisma.publicCreatorVideo.findMany({
+      where: { creatorId: creator.id },
+      select: { platformVideoId: true },
+    });
+    const knownPlatformPostIds = new Set(
+      knownVideoRows.map((r) => r.platformVideoId),
+    );
+    const incrementalSync: IncrementalSyncOptions = { knownPlatformPostIds };
+
     if (creator.platform === "INSTAGRAM") {
       // Priority: 1) Free web API (preferred — no cost/quota)
       //           2) RapidAPI (paid backup — instagram-scraper-stable-api)
@@ -71,6 +88,13 @@ export async function refreshPublicCreator(
       // 0-post response as "success", clearing scrapeError, and bumping
       // lastScrapedAt. That made admin dashboards lie. Don't regress this.
       const errors: string[] = [];
+
+      // Tracks whether any scraper completed with the incremental-sync
+      // cutoff applied — that's a SUCCESS (the scrape worked, we just
+      // didn't need any new uploads), not a "fall through to next scraper"
+      // signal. Distinct from `hasResults(scrapedVideos)` because the
+      // cutoff legitimately produces empty results.
+      let cutoffApplied = false;
 
       // 1) Free web API (with retry on 429)
       try {
@@ -101,10 +125,29 @@ export async function refreshPublicCreator(
           errors.push("RapidAPI: skipped (no RAPIDAPI_KEY configured)");
         } else {
           try {
-            scrapedVideos = await fetchInstagramCreatorPostsViaRapidApi(
-              creator.username,
-            );
-            if (!hasResults(scrapedVideos)) {
+            // Use the cutoff-aware variant so we can tell "cutoff fired,
+            // no new content" (a SUCCESS — skip Graph fallback) from
+            // "scrape failed / 0 posts" (fall through as before). Without
+            // this distinction the chain treats every "no new uploads
+            // for this incremental refresh" as a failure and burns a
+            // Graph API call + sets scrapeError on a healthy account.
+            const rapidResult =
+              await fetchInstagramCreatorPostsViaRapidApiWithCutoff(
+                creator.username,
+                50,
+                incrementalSync,
+              );
+            scrapedVideos = rapidResult.videos;
+            if (rapidResult.cutoffApplied) {
+              // Successful incremental refresh — even if `videos` is now
+              // empty, every newer post and every backfill gap older than
+              // 30d was already accounted for. Don't fall through.
+              cutoffApplied = true;
+              console.log(
+                `[PublicCreator Refresh] @${creator.username}: RapidAPI cutoff fired ` +
+                  `(${rapidResult.videos.length} new/refreshed videos) — skipping Graph API fallback`,
+              );
+            } else if (!hasResults(scrapedVideos)) {
               errors.push("RapidAPI: returned 0 videos");
               console.warn(
                 `[PublicCreator Refresh] RapidAPI returned 0 videos for @${creator.username}, trying Graph API`,
@@ -123,7 +166,9 @@ export async function refreshPublicCreator(
       // 3) Graph API (last resort — only works for business/creator targets).
       // Skip entirely if a previous refresh proved this account is Personal —
       // saves one wasted API call per refresh cycle.
-      if (!hasResults(scrapedVideos)) {
+      // Also skipped when the RapidAPI cutoff fired: that's an already-
+      // successful incremental refresh, not a failure to fall through.
+      if (!cutoffApplied && !hasResults(scrapedVideos)) {
         if (creator.graphApiUnavailable) {
           errors.push(
             "Graph API: skipped (account is Personal — business_discovery not supported)",
@@ -166,7 +211,7 @@ export async function refreshPublicCreator(
         }
       }
 
-      if (!hasResults(scrapedVideos)) {
+      if (!cutoffApplied && !hasResults(scrapedVideos)) {
         throw new Error(
           `Could not scrape @${creator.username}. All methods failed: ${errors.join(" | ")}`,
         );

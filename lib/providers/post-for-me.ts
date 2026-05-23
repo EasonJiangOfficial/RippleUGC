@@ -38,6 +38,12 @@ import axios, { isAxiosError } from "axios";
 import type { ConnectedAccount, Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
+import {
+  cutoffDateFor,
+  DEFAULT_CUTOFF_DAYS,
+  shouldStopAtPost,
+  type IncrementalSyncOptions,
+} from "@/lib/scrape/incremental-sync";
 import type {
   PostingProvider,
   PublishOptions,
@@ -346,7 +352,7 @@ export const postForMeProvider: PostingProvider = {
 
   async syncPosts(
     account: ConnectedAccount,
-    _options: SyncOptions = {},
+    options: SyncOptions = {},
   ): Promise<SyncResult> {
     const providerAccountId = account.providerAccountId;
     if (!providerAccountId) {
@@ -356,7 +362,32 @@ export const postForMeProvider: PostingProvider = {
       return { synced: 0, errors: 0 };
     }
 
-    const feed = await fetchSocialAccountFeed(providerAccountId);
+    // Incremental-sync optimization (skipped when `force: true` — the
+    // webhook + reconcile paths use `force` to mean "ignore optimizations
+    // and drain the whole feed", and we honor that explicitly here).
+    //
+    // When enabled, the PFM walker skips UPSERTING posts that are BOTH
+    // > 30d old AND already in our DB. Because PFM doesn't promise a
+    // newest-first feed order (see the feed-walker comment), we do NOT
+    // stop pagination on the cutoff — we keep draining pages so a
+    // late-arriving recent upload can't be missed, but we save the
+    // upsert + write quota for already-synced old rows.
+    let incrementalSync: IncrementalSyncOptions | undefined;
+    if (!options.force) {
+      const knownRows = await prisma.platformPost.findMany({
+        where: { connectedAccountId: account.id },
+        select: { platformPostId: true },
+      });
+      const knownPlatformPostIds = new Set(
+        knownRows.map((r) => r.platformPostId),
+      );
+      incrementalSync = { knownPlatformPostIds };
+    }
+
+    const feed = await fetchSocialAccountFeed(
+      providerAccountId,
+      incrementalSync,
+    );
     let synced = 0;
     let errors = 0;
 
@@ -531,6 +562,7 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
 
 async function fetchSocialAccountFeed(
   providerAccountId: string,
+  incremental?: IncrementalSyncOptions,
 ): Promise<PfmFeedItem[]> {
   const items: PfmFeedItem[] = [];
   let cursor: string | null = null;
@@ -546,7 +578,26 @@ async function fetchSocialAccountFeed(
   // HTTP calls in the worst case. If a real account ever exceeds this, the
   // warning log below makes it visible instead of failing silently.
   const PAGE_LIMIT = 50;
-  const MAX_PAGES = 40;
+  const MAX_PAGES = incremental?.maxPages ?? 40;
+
+  // Incremental-sync filter (see lib/scrape/incremental-sync.ts). When the
+  // caller passes a `knownPlatformPostIds` set, we DROP items that are
+  // BOTH > cutoffDays old AND already in the set so the downstream upsert
+  // loop is shorter and we don't burn DB write quota on stable metadata.
+  //
+  // IMPORTANT: We do NOT stop pagination on the cutoff for PFM. The feed
+  // endpoint doesn't promise newest-first order (see the comment block
+  // above), so an unsynced fresh upload could legitimately appear on a
+  // page AFTER a known-old post. Breaking on the first known-old hit
+  // would silently miss those uploads. The win here is reduced upsert
+  // traffic, not page-count reduction — full feed drain still happens.
+  const cutoffEnabled = incremental !== undefined;
+  const knownIds = incremental?.knownPlatformPostIds ?? new Set<string>();
+  const cutoffBoundary = cutoffEnabled
+    ? cutoffDateFor(incremental?.cutoffDays ?? DEFAULT_CUTOFF_DAYS)
+    : null;
+  let skippedByCutoff = 0;
+
   let lastHasMore: boolean | undefined;
   let page = 0;
 
@@ -565,7 +616,27 @@ async function fetchSocialAccountFeed(
       },
     );
     const pageItems = res.data?.data ?? [];
-    items.push(...pageItems);
+
+    for (const item of pageItems) {
+      if (cutoffBoundary && item.platform_post_id && item.posted_at) {
+        const postedAt = new Date(item.posted_at);
+        if (
+          shouldStopAtPost(
+            postedAt,
+            item.platform_post_id,
+            knownIds,
+            cutoffBoundary,
+          )
+        ) {
+          // Filter-only (no break) — see the long comment block above for
+          // why we can't stop pagination on unordered PFM feeds.
+          skippedByCutoff++;
+          continue;
+        }
+      }
+      items.push(item);
+    }
+
     // Pagination: meta.cursor + meta.has_more (NOT next_cursor).
     cursor = res.data?.meta?.cursor ?? null;
     lastHasMore = res.data?.meta?.has_more;
@@ -578,6 +649,13 @@ async function fetchSocialAccountFeed(
   if (page >= MAX_PAGES && cursor && lastHasMore !== false) {
     console.warn(
       `[POST_FOR_ME sync] account=${providerAccountId} feed truncated at MAX_PAGES=${MAX_PAGES} (${items.length} items fetched, PFM still has more). Bump MAX_PAGES if this account is real and not an API loop.`,
+    );
+  }
+  if (skippedByCutoff > 0) {
+    console.log(
+      `[POST_FOR_ME sync] account=${providerAccountId} incremental-sync filter ` +
+        `(known + > ${incremental?.cutoffDays ?? DEFAULT_CUTOFF_DAYS}d) — ` +
+        `skipped upserting ${skippedByCutoff} stable item(s); ${items.length} to upsert`,
     );
   }
 

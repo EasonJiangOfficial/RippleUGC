@@ -24,6 +24,12 @@ vi.mock("@/lib/prisma", () => ({
       update: updateMock,
     },
     publicCreatorVideo: {
+      // refreshPublicCreator now reads existing platformVideoIds to power
+      // the IG incremental-sync cutoff (skip-and-stop on known + > 30d
+      // posts). Default to empty so these chain-tests exercise the
+      // legacy "scrape everything" path, then assert the chain still
+      // routes correctly across web→RapidAPI→Graph fallbacks.
+      findMany: vi.fn(async () => []),
       upsert: vi.fn(async () => ({})),
     },
     connectedAccount: {
@@ -39,11 +45,16 @@ const igWeb = vi.hoisted(() => vi.fn());
 const igRapid = vi.hoisted(() => vi.fn());
 const igGraph = vi.hoisted(() => vi.fn());
 const igCreatorPostsRapid = vi.hoisted(() => vi.fn());
+// refresh-public-creator now calls the cutoff-aware variant; tests below
+// keep using the legacy mock by adapting it to the `{ videos, cutoffApplied }`
+// shape via this default — individual tests can override.
+const igCreatorPostsRapidWithCutoff = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramInspiration: igGraph,
   scrapeInstagramViaRapidApi: igRapid,
   scrapeInstagramViaWebApi: igWeb,
   fetchInstagramCreatorPostsViaRapidApi: igCreatorPostsRapid,
+  fetchInstagramCreatorPostsViaRapidApiWithCutoff: igCreatorPostsRapidWithCutoff,
 }));
 
 const tiktokScrape = vi.hoisted(() => vi.fn(async () => [] as unknown[]));
@@ -74,24 +85,33 @@ describe("refreshPublicCreator — Instagram fallback chain", () => {
     findUniqueMock.mockResolvedValueOnce(igCreator);
 
     igWeb.mockRejectedValueOnce(new Error("rate limited (429)"));
-    igCreatorPostsRapid.mockResolvedValueOnce([
-      {
-        platformVideoId: "vid1",
-        caption: "hello",
-        thumbnailUrl: null,
-        mediaUrl: null,
-        postUrl: "https://www.instagram.com/reel/AAA/",
-        viewCount: 0,
-        likeCount: 0,
-        commentCount: 0,
-        postedAt: new Date(),
-      },
-    ]);
+    igCreatorPostsRapidWithCutoff.mockResolvedValueOnce({
+      videos: [
+        {
+          platformVideoId: "vid1",
+          caption: "hello",
+          thumbnailUrl: null,
+          mediaUrl: null,
+          postUrl: "https://www.instagram.com/reel/AAA/",
+          viewCount: 0,
+          likeCount: 0,
+          commentCount: 0,
+          postedAt: new Date(),
+        },
+      ],
+      cutoffApplied: false,
+    });
 
     const result = await refreshPublicCreator("c-ig");
 
     expect(igWeb).toHaveBeenCalledWith("someone");
-    expect(igCreatorPostsRapid).toHaveBeenCalledWith("someone");
+    // RapidAPI cutoff-aware helper is now called with the incremental-sync
+    // options (limit + knownPlatformPostIds set) — assert the username
+    // arg and that the third arg carries a Set, without binding to limit.
+    expect(igCreatorPostsRapidWithCutoff).toHaveBeenCalledTimes(1);
+    const rapidCall = igCreatorPostsRapidWithCutoff.mock.calls[0];
+    expect(rapidCall[0]).toBe("someone");
+    expect(rapidCall[2]?.knownPlatformPostIds).toBeInstanceOf(Set);
     expect(igGraph).not.toHaveBeenCalled();
     expect(result.error).toBeUndefined();
     expect(result.videosFound).toBe(1);
@@ -107,6 +127,7 @@ describe("refreshPublicCreator — Instagram fallback chain", () => {
     const result = await refreshPublicCreator("c-ig");
 
     expect(igCreatorPostsRapid).not.toHaveBeenCalled();
+    expect(igCreatorPostsRapidWithCutoff).not.toHaveBeenCalled();
     // Final error surfaces the RapidAPI skip reason so operators can spot it.
     expect(result.error).toMatch(/no RAPIDAPI_KEY/i);
   });
@@ -134,6 +155,7 @@ describe("refreshPublicCreator — Instagram fallback chain", () => {
     // Sanity: web API hit, no fallback needed.
     expect(igWeb).toHaveBeenCalled();
     expect(igCreatorPostsRapid).not.toHaveBeenCalled();
+    expect(igCreatorPostsRapidWithCutoff).not.toHaveBeenCalled();
     expect(igGraph).not.toHaveBeenCalled();
   });
 
@@ -145,25 +167,31 @@ describe("refreshPublicCreator — Instagram fallback chain", () => {
     findUniqueMock.mockResolvedValueOnce(igCreator);
 
     igWeb.mockResolvedValueOnce([]); // empty, not error
-    igCreatorPostsRapid.mockResolvedValueOnce([
-      {
-        platformVideoId: "vidR1",
-        caption: "from rapid",
-        thumbnailUrl: null,
-        mediaUrl: null,
-        postUrl: "https://www.instagram.com/reel/RRR/",
-        viewCount: 0,
-        likeCount: 0,
-        commentCount: 0,
-        postedAt: new Date(),
-      },
-    ]);
+    igCreatorPostsRapidWithCutoff.mockResolvedValueOnce({
+      videos: [
+        {
+          platformVideoId: "vidR1",
+          caption: "from rapid",
+          thumbnailUrl: null,
+          mediaUrl: null,
+          postUrl: "https://www.instagram.com/reel/RRR/",
+          viewCount: 0,
+          likeCount: 0,
+          commentCount: 0,
+          postedAt: new Date(),
+        },
+      ],
+      cutoffApplied: false,
+    });
 
     const result = await refreshPublicCreator("c-ig");
 
     expect(igWeb).toHaveBeenCalledWith("someone");
-    // Critical: the empty array MUST NOT short-circuit the chain.
-    expect(igCreatorPostsRapid).toHaveBeenCalledWith("someone");
+    // Critical: the empty array MUST NOT short-circuit the chain. Helper
+    // now receives the incremental-sync options as a 3rd arg — just
+    // assert the call happened with the username.
+    expect(igCreatorPostsRapidWithCutoff).toHaveBeenCalledTimes(1);
+    expect(igCreatorPostsRapidWithCutoff.mock.calls[0][0]).toBe("someone");
     expect(igGraph).not.toHaveBeenCalled();
     expect(result.error).toBeUndefined();
     expect(result.videosFound).toBe(1);
@@ -174,7 +202,10 @@ describe("refreshPublicCreator — Instagram fallback chain", () => {
     findUniqueMock.mockResolvedValueOnce(igCreator);
 
     igWeb.mockResolvedValueOnce([]);
-    igCreatorPostsRapid.mockResolvedValueOnce([]);
+    igCreatorPostsRapidWithCutoff.mockResolvedValueOnce({
+      videos: [],
+      cutoffApplied: false,
+    });
     igGraph.mockResolvedValueOnce([
       {
         platformVideoId: "vidG1",
@@ -196,7 +227,7 @@ describe("refreshPublicCreator — Instagram fallback chain", () => {
     });
 
     expect(igWeb).toHaveBeenCalled();
-    expect(igCreatorPostsRapid).toHaveBeenCalled();
+    expect(igCreatorPostsRapidWithCutoff).toHaveBeenCalled();
     expect(igGraph).toHaveBeenCalled();
     expect(result.error).toBeUndefined();
     expect(result.videosFound).toBe(1);
@@ -207,7 +238,10 @@ describe("refreshPublicCreator — Instagram fallback chain", () => {
     findUniqueMock.mockResolvedValueOnce(igCreator);
 
     igWeb.mockResolvedValueOnce([]);
-    igCreatorPostsRapid.mockResolvedValueOnce([]);
+    igCreatorPostsRapidWithCutoff.mockResolvedValueOnce({
+      videos: [],
+      cutoffApplied: false,
+    });
     igGraph.mockResolvedValueOnce([]);
 
     const result = await refreshPublicCreator("c-ig", {
@@ -249,6 +283,7 @@ describe("refreshPublicCreator — Instagram fallback chain", () => {
     expect(matched).toBe(true);
     // RapidAPI helper must never be invoked when the key is missing.
     expect(igCreatorPostsRapid).not.toHaveBeenCalled();
+    expect(igCreatorPostsRapidWithCutoff).not.toHaveBeenCalled();
     // The function still surfaces the no-key reason in the final error.
     expect(result.error).toMatch(/no RAPIDAPI_KEY/i);
   });

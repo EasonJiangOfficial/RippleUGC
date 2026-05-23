@@ -43,6 +43,11 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
+      // syncPosts now reads the account's existing platformPostIds to
+      // power the 30d/already-synced incremental cutoff. Default to no
+      // known posts (= first-ever sync) so the cutoff never fires and
+      // every test below sees the legacy full-feed walk.
+      findMany: async () => [],
     },
     // loadCampaignPaySnapshot (audit P0-1) reads the account's campaign at
     // sync time. No campaign here → null snapshot, falls back to campaign

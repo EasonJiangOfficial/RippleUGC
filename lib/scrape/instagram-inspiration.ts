@@ -10,6 +10,12 @@
  */
 import axios, { isAxiosError } from "axios";
 import { getProxyConfig } from "./proxy";
+import {
+  cutoffDateFor,
+  DEFAULT_CUTOFF_DAYS,
+  shouldStopAtPost,
+  type IncrementalSyncOptions,
+} from "./incremental-sync";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
 
@@ -424,13 +430,66 @@ function parseWebApiResponse(user: any, cleanUsername: string): ParsedStage1 {
 }
 
 /**
+ * Result wrapper for the cutoff-aware scrape path.
+ *
+ * `cutoffApplied` is true when the incremental-sync rule actually fired
+ * (i.e., we hit a known + > 30d-old post and stopped). When the result
+ * `videos` array is empty AND `cutoffApplied` is true, the caller should
+ * treat the scrape as SUCCESSFUL with no new content — NOT as a failure
+ * worth falling through to a different scraper.
+ *
+ * When `cutoffApplied` is false (no incremental options passed, or the
+ * walker drained the whole feed without hitting the stop signal), an
+ * empty array means the scraper found no content at all — treat as a
+ * real empty / failure per the existing fallback semantics.
+ */
+export interface ScrapeIgRapidApiResult {
+  videos: InspirationVideoData[];
+  cutoffApplied: boolean;
+}
+
+/**
  * Scrape Instagram videos using RapidAPI as a fallback.
  * Uses instagram-scraper-stable-api.p.rapidapi.com (POST endpoint).
+ *
+ * Optional `incremental` options enable the 30-day / already-known cutoff
+ * — see {@link IncrementalSyncOptions} for the rule. When set, posts that
+ * are BOTH older than the cutoff AND in `knownPlatformPostIds` are
+ * dropped from the response so the caller's upsert loop is shorter. The
+ * upstream IG RapidAPI endpoint is single-shot (no cursor), so this
+ * function trims the response post-fetch rather than skipping pages.
+ *
+ * For the legacy public API (returns just the videos array), use this
+ * function directly. To distinguish "empty because cutoff fired" from
+ * "empty because the scrape failed", call
+ * {@link scrapeInstagramViaRapidApiWithCutoff} instead — its result
+ * exposes a `cutoffApplied` flag.
  */
 export async function scrapeInstagramViaRapidApi(
   targetUsername: string,
-  limit = 50
+  limit = 50,
+  incremental?: IncrementalSyncOptions,
 ): Promise<InspirationVideoData[]> {
+  const result = await scrapeInstagramViaRapidApiWithCutoff(
+    targetUsername,
+    limit,
+    incremental,
+  );
+  return result.videos;
+}
+
+/**
+ * Same as {@link scrapeInstagramViaRapidApi} but returns a structured
+ * result so callers can distinguish "cutoff fired, no new content" from
+ * "scraper returned empty / failed". Used by the fallback chain in
+ * `refreshPublicCreator` to avoid mis-classifying a successful incremental
+ * sync with zero new posts as a scrape failure.
+ */
+export async function scrapeInstagramViaRapidApiWithCutoff(
+  targetUsername: string,
+  limit = 50,
+  incremental?: IncrementalSyncOptions,
+): Promise<ScrapeIgRapidApiResult> {
   const rapidApiKey = process.env.RAPIDAPI_KEY;
   if (!rapidApiKey) {
     throw new Error("No RAPIDAPI_KEY configured for Instagram fallback scraping.");
@@ -467,10 +526,28 @@ export async function scrapeInstagramViaRapidApi(
 
   if (rawPosts.length === 0) {
     console.warn(`[IG Inspiration] RapidAPI returned 0 posts for @${cleanUsername}`);
-    return [];
+    return { videos: [], cutoffApplied: false };
   }
 
   console.log(`[IG Inspiration] RapidAPI returned ${rawPosts.length} posts for @${cleanUsername}`);
+
+  // Incremental-sync cutoff precomputed once per scrape — when supplied,
+  // a post that is BOTH older than `cutoffDays` AND already in our DB is
+  // SKIPPED (not upserted). See lib/scrape/incremental-sync.ts for the rule.
+  //
+  // We do NOT break the loop on the first cutoff hit even though the
+  // upstream API typically returns newest-first: the `get_ig_user_posts`
+  // RapidAPI endpoint doesn't promise strict ordering and a recent post
+  // could appear after a known-old one in the same response. Since the
+  // full response is already in hand from a single POST, filter-only is
+  // strictly safer than break-on-first-hit and costs nothing — same
+  // approach the PFM walker uses. (codex round-2 P1.)
+  const cutoffEnabled = incremental !== undefined;
+  const knownIds = incremental?.knownPlatformPostIds ?? new Set<string>();
+  const cutoffBoundary = cutoffEnabled
+    ? cutoffDateFor(incremental?.cutoffDays ?? DEFAULT_CUTOFF_DAYS)
+    : null;
+  let cutoffSkipCount = 0;
 
   // Filter to video content only (media_type 2 = video/reel) and map
   const videos: InspirationVideoData[] = [];
@@ -505,6 +582,16 @@ export async function scrapeInstagramViaRapidApi(
       if (!Number.isNaN(d.getTime())) postedAt = d;
     }
 
+    // Incremental cutoff: SKIP (don't upsert) posts that are BOTH older
+    // than the cutoff AND already stored — recent posts are always
+    // rescraped for fresh metrics, and unknown-but-old posts (backfill
+    // gaps) are kept so we close them on this pass. Filter-only — see
+    // the long comment above the loop for why we don't `break` here.
+    if (cutoffBoundary && shouldStopAtPost(postedAt, platformVideoId, knownIds, cutoffBoundary)) {
+      cutoffSkipCount++;
+      continue;
+    }
+
     videos.push({
       platformVideoId,
       caption: rawCaption,
@@ -535,8 +622,15 @@ export async function scrapeInstagramViaRapidApi(
     if (videos.length >= limit) break;
   }
 
+  if (cutoffSkipCount > 0) {
+    console.log(
+      `[IG Inspiration] @${cleanUsername}: incremental-sync filter ` +
+        `(known + > ${incremental?.cutoffDays ?? DEFAULT_CUTOFF_DAYS}d) — ` +
+        `skipped upserting ${cutoffSkipCount} stable item(s); ${videos.length} to upsert`,
+    );
+  }
   console.log(`[IG Inspiration] ${videos.length} videos (of ${rawPosts.length} posts) for @${cleanUsername}`);
-  return videos;
+  return { videos, cutoffApplied: cutoffSkipCount > 0 };
 }
 
 /** Result shape for a single Instagram post fetched via RapidAPI. */
@@ -796,14 +890,31 @@ export async function fetchInstagramPostViaRapidApi(
  *
  * Throws when `RAPIDAPI_KEY` is not configured so callers can fall back.
  *
- * @param handle - The IG username (with or without `@`)
- * @param limit  - Max number of videos to return (default 50, capped at 50 by upstream API)
+ * @param handle      - The IG username (with or without `@`)
+ * @param limit       - Max number of videos to return (default 50, capped at 50 by upstream API)
+ * @param incremental - When provided, applies the incremental-sync cutoff
+ *                      (skips upserting posts that are BOTH > 30d old AND
+ *                      already in our DB). See {@link IncrementalSyncOptions}.
  */
 export async function fetchInstagramCreatorPostsViaRapidApi(
   handle: string,
   limit = 50,
+  incremental?: IncrementalSyncOptions,
 ): Promise<InspirationVideoData[]> {
-  return scrapeInstagramViaRapidApi(handle, limit);
+  return scrapeInstagramViaRapidApi(handle, limit, incremental);
+}
+
+/**
+ * Same as {@link fetchInstagramCreatorPostsViaRapidApi} but returns the
+ * tagged {@link ScrapeIgRapidApiResult} so callers can distinguish
+ * "cutoff fired, no new content" from "scrape failed / 0 posts".
+ */
+export async function fetchInstagramCreatorPostsViaRapidApiWithCutoff(
+  handle: string,
+  limit = 50,
+  incremental?: IncrementalSyncOptions,
+): Promise<ScrapeIgRapidApiResult> {
+  return scrapeInstagramViaRapidApiWithCutoff(handle, limit, incremental);
 }
 
 /**
