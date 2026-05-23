@@ -32,6 +32,12 @@ const BATCH_SIZE = 25;
 const FLUSH_INTERVAL_MS = 1000;
 /** How many times to retry a failed createMany before dropping a batch. */
 const FLUSH_RETRIES = 2;
+/**
+ * Hard ceiling on rows queued in memory. Beyond this we drop oldest with a
+ * single synthetic "log-loss" row so a runaway-chatty build can't OOM the
+ * worker before flushes catch up.
+ */
+const MAX_BUFFER_ROWS = 5_000;
 
 interface BufferedLog {
   portfolioJobId: string;
@@ -92,13 +98,37 @@ function truncate(message: string): string {
  */
 export function createJobLogger(portfolioJobId: string): JobLogger {
   const buffer: BufferedLog[] = [];
+  // The chain of pending flushes. Defensive `.catch` so a single rejected
+  // flush can't poison the chain — flushNow already swallows DB errors but
+  // we belt-and-suspenders here against future refactors.
   let flushPromise: Promise<void> = Promise.resolve();
+  // Coalescing flag: prevents the unbounded `.then(flushNow)` pile-up under
+  // a chatty stdout burst (every row past BATCH_SIZE was previously chaining
+  // a new flush). With this flag, at most one extra flush is queued behind
+  // the running one.
+  let flushScheduled = false;
   let closed = false;
+  // Count of rows we permanently dropped to enforce the in-memory ceiling —
+  // surfaced once per flush as a single synthetic WARN.
+  let overflowDropped = 0;
 
   const flushNow = async (): Promise<void> => {
     if (buffer.length === 0) return;
     // Swap-then-write so a concurrent enqueue doesn't lose rows.
     const batch = buffer.splice(0, buffer.length);
+    // Capture and clear the overflow counter atomically — if we dropped
+    // rows under load, append a single WARN to the batch so the UI sees
+    // exactly why a chunk went missing.
+    const dropped = overflowDropped;
+    overflowDropped = 0;
+    if (dropped > 0) {
+      batch.push({
+        portfolioJobId,
+        timestamp: new Date(),
+        level: "WARN",
+        message: `[log-overflow] dropped ${dropped} buffered rows over the ${MAX_BUFFER_ROWS}-row in-memory cap`,
+      });
+    }
     const data = batch.map((b) => ({
       portfolioJobId: b.portfolioJobId,
       timestamp: b.timestamp,
@@ -143,14 +173,30 @@ export function createJobLogger(portfolioJobId: string): JobLogger {
   };
 
   const scheduleFlush = (): void => {
+    if (flushScheduled) return; // one queued flush is enough.
+    flushScheduled = true;
     // Chain so flushes are sequential — avoids interleaved DB connections.
-    flushPromise = flushPromise.then(flushNow);
+    // Catch defensively so a thrown flushNow can never poison subsequent
+    // flushes; flushNow is supposed to swallow its own errors but a refactor
+    // could leak one and silently break logging for the rest of the job.
+    flushPromise = flushPromise
+      .catch(() => undefined)
+      .then(async () => {
+        flushScheduled = false;
+        await flushNow();
+      });
   };
 
   const enqueue = (level: JobLogLevel, message: string): void => {
     if (closed) return;
     const trimmed = message.trim();
     if (trimmed.length === 0) return;
+    // Hard buffer cap — drop oldest with an overflow counter rather than
+    // letting a runaway build OOM the worker before a flush catches up.
+    if (buffer.length >= MAX_BUFFER_ROWS) {
+      buffer.shift();
+      overflowDropped++;
+    }
     buffer.push({
       portfolioJobId,
       timestamp: new Date(),

@@ -244,28 +244,72 @@ function killTree(pid: number | undefined): void {
 function collectStaticFiles(rootDir: string): StaticFile[] {
   const out: StaticFile[] = [];
   let totalBytes = 0;
+  // Throw GenerationError("BUILD") rather than bare Error so the structured
+  // failure context attached by the worker tags this as a BUILD failure (not
+  // UNKNOWN) — admins instantly see which phase blew the limit.
+  // Also wraps bare filesystem errors (readdirSync / statSync / readFileSync)
+  // from the LLM-generated dist/ so they tag BUILD instead of UNKNOWN.
   const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    let dirEntries;
+    try {
+      dirEntries = readdirSync(dir, { withFileTypes: true });
+    } catch (e) {
+      throw new GenerationError(
+        "BUILD",
+        `Failed to read dist/ subdir ${path.relative(rootDir, dir)}: ${(e as Error).message ?? String(e)}`,
+        { notes: "readdirSync threw inside collectStaticFiles" },
+      );
+    }
+    for (const entry of dirEntries) {
       const abs = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(abs);
       } else if (entry.isFile()) {
         if (out.length >= DIST_MAX_FILES) {
-          throw new Error(`dist/ exceeds the ${DIST_MAX_FILES}-file limit`);
+          throw new GenerationError(
+            "BUILD",
+            `dist/ exceeds the ${DIST_MAX_FILES}-file limit`,
+            { notes: `file-count cap (${DIST_MAX_FILES})` },
+          );
         }
-        const size = statSync(abs).size;
+        let size: number;
+        try {
+          size = statSync(abs).size;
+        } catch (e) {
+          throw new GenerationError(
+            "BUILD",
+            `Failed to stat dist/ file ${path.relative(rootDir, abs)}: ${(e as Error).message ?? String(e)}`,
+            { notes: "statSync threw inside collectStaticFiles" },
+          );
+        }
         if (size > DIST_MAX_FILE_BYTES) {
-          throw new Error(
+          throw new GenerationError(
+            "BUILD",
             `dist/ file ${path.relative(rootDir, abs)} exceeds the per-file size limit`,
+            { notes: `per-file cap (${DIST_MAX_FILE_BYTES}B)` },
           );
         }
         totalBytes += size;
         if (totalBytes > DIST_MAX_TOTAL_BYTES) {
-          throw new Error("dist/ exceeds the total size limit");
+          throw new GenerationError(
+            "BUILD",
+            "dist/ exceeds the total size limit",
+            { notes: `total-size cap (${DIST_MAX_TOTAL_BYTES}B)` },
+          );
+        }
+        let data: Buffer;
+        try {
+          data = readFileSync(abs);
+        } catch (e) {
+          throw new GenerationError(
+            "BUILD",
+            `Failed to read dist/ file ${path.relative(rootDir, abs)}: ${(e as Error).message ?? String(e)}`,
+            { notes: "readFileSync threw inside collectStaticFiles" },
+          );
         }
         out.push({
           file: path.relative(rootDir, abs).split(path.sep).join("/"),
-          data: readFileSync(abs),
+          data,
         });
       }
     }
@@ -657,12 +701,22 @@ async function generatePortfolio(
         `Base scaffold not found at ${SCAFFOLD_DIR}`,
       );
     }
-    mkdirSync(workdir, { recursive: true });
-    cpSync(SCAFFOLD_DIR, workdir, {
-      recursive: true,
-      filter: (src) =>
-        !src.includes("node_modules") && !src.includes(`${path.sep}dist`),
-    });
+    try {
+      mkdirSync(workdir, { recursive: true });
+      cpSync(SCAFFOLD_DIR, workdir, {
+        recursive: true,
+        filter: (src) =>
+          !src.includes("node_modules") && !src.includes(`${path.sep}dist`),
+      });
+    } catch (e) {
+      // ENOSPC, EPERM, etc. — surface as BRIEF_BUILD with the OS error
+      // message so admins immediately see "tmpdir is full" rather than UNKNOWN.
+      throw new GenerationError(
+        "BRIEF_BUILD",
+        `Failed to prepare workdir: ${(e as Error).message ?? String(e)}`,
+        { notes: "mkdir/cpSync threw — likely disk space or permissions" },
+      );
+    }
     logger.info(`workdir ready at ${workdir}`);
 
     logger.phase("resolving admin brand library");
@@ -730,10 +784,20 @@ async function generatePortfolio(
       ...brief,
       assets: brief.assets.map((a) => ({ ...a, signedUrl: "" })),
     };
-    writeFileSync(
-      path.join(workdir, "brief.json"),
-      JSON.stringify(sanitizedBrief, null, 2),
-    );
+    try {
+      writeFileSync(
+        path.join(workdir, "brief.json"),
+        JSON.stringify(sanitizedBrief, null, 2),
+      );
+    } catch (e) {
+      // Disk-full / read-only mount — tag as BRIEF_BUILD so the failure phase
+      // is meaningful (we have NOT yet invoked the CLI).
+      throw new GenerationError(
+        "BRIEF_BUILD",
+        `Failed to write brief.json: ${(e as Error).message ?? String(e)}`,
+        { briefHash, notes: "writeFileSync threw" },
+      );
+    }
     logger.info(`brief.json written (${brief.assets.length} assets)`);
 
     // 4. Run the Claude Code CLI headless against the skill.
@@ -847,10 +911,24 @@ async function generatePortfolio(
       // Persist the project id immediately. If a later step (deploy / domain)
       // fails and the job retries, the retry must REUSE this project instead
       // of creating a second orphaned Vercel project on every attempt.
-      await prisma.portfolio.update({
-        where: { id: portfolioId },
-        data: { vercelProjectId },
-      });
+      // Wrap as DEPLOY — if THIS write fails the retry would orphan the
+      // newly-created Vercel project (no record on our side) and re-create
+      // it on the next attempt, which can hit a name conflict and dead-end.
+      try {
+        await prisma.portfolio.update({
+          where: { id: portfolioId },
+          data: { vercelProjectId },
+        });
+      } catch (e) {
+        throw new GenerationError(
+          "DEPLOY",
+          `Failed to persist vercelProjectId after createProject: ${(e as Error).message ?? String(e)}`,
+          {
+            briefHash,
+            notes: `created vercelProjectId=${vercelProjectId} but DB update failed — manual cleanup required`,
+          },
+        );
+      }
     }
     const deployment = await deployStaticSite({
       projectName: `pf-${portfolio.slug}`,
@@ -922,6 +1000,13 @@ const portfolioWorker = new Worker<PortfolioJobData>(
         },
       });
       await markLiveTrial(portfolioId);
+      // Flush pending log rows BEFORE marking the job terminal — the client
+      // polling the logs endpoint stops as soon as it sees status=SUCCEEDED.
+      // Without this drain, a poll landing between job-status-update and the
+      // `finally { logger.close() }` would terminate the stream early and
+      // lose the trailing "build complete / deploy complete" lines.
+      logger.phase(`job ${jobId} succeeded`);
+      await logger.flush();
       await prisma.portfolioJob.update({
         where: { id: jobId },
         data: {
@@ -930,7 +1015,6 @@ const portfolioWorker = new Worker<PortfolioJobData>(
           durationMs: Date.now() - startedAt,
         },
       });
-      logger.phase(`job ${jobId} succeeded`);
 
       // Notify the creator (best-effort).
       const portfolio = await prisma.portfolio.findUnique({
@@ -968,6 +1052,12 @@ const portfolioWorker = new Worker<PortfolioJobData>(
         message,
       );
       logger.error(`job ${jobId} failed (${phase}): ${message}`);
+
+      // Same drain rationale as the success path — flush pending log rows
+      // BEFORE marking the job FAILED so the client polling logs sees the
+      // trailing error context (CLI tail, workdir snapshot lines, etc.)
+      // instead of stopping the moment status flips terminal.
+      await logger.flush();
 
       await prisma.portfolioJob
         .update({
