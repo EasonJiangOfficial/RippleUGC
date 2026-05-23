@@ -172,3 +172,38 @@ describe("behavioral fs round-trip — dist lookup follows the npm cwd", () => {
   });
 });
 
+describe("worker/portfolio.ts — BUILD-failure context is tail-safe", () => {
+  // GenerationError.sanitize keeps the LAST ~4 KB of `notes` (tail-cut from
+  // the front). The worker MUST compose `notes` so the key invariant —
+  // "expected distDir=... (under npm cwd ...)" — lives at the END, so a
+  // long siteDir listing at the front truncates cleanly without erasing
+  // the diagnostic line.
+  //
+  // Source-grep against the literal ordering — paired with the unit test
+  // above, this rejects a future refactor that puts the high-signal
+  // diagnostic FIRST and the volume-y listing LAST.
+  const workerSrc = readFileSync(
+    path.resolve(process.cwd(), "worker/portfolio.ts"),
+    "utf8",
+  );
+
+  it("composes notes with siteDir info FIRST and the dist-path invariant LAST", () => {
+    // The literal substring forces both: ordering + presence of all three
+    // pieces (siteDir entries, siteDir checks, expected distDir under npm
+    // cwd). Order matters — the invariant MUST be the trailing fragment.
+    expect(workerSrc).toContain(
+      "notes:\n            `siteDir entries=[${siteSnap.entries.join(\", \")}]; ` +\n" +
+        "            `siteDir checks=${JSON.stringify(siteSnap.checks)}; ` +\n" +
+        "            `expected distDir=${relDist} (under npm cwd ${relSite})`,",
+    );
+  });
+
+  it("does NOT have the legacy (truncation-vulnerable) ordering", () => {
+    // The legacy order put `expected distDir=` FIRST, which would lose the
+    // diagnostic on a 4 KB tail-cut.
+    expect(workerSrc).not.toMatch(
+      /notes:[\s\S]{0,40}`expected distDir=\$\{[^}]+\}[^`]*` \+\s*\n[\s\S]*siteDir entries/,
+    );
+  });
+});
+

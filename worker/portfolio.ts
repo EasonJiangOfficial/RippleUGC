@@ -100,6 +100,7 @@ import {
   tail,
 } from "@/lib/portfolio/generation-error";
 import { expectedDistDir } from "@/lib/portfolio/dist-path";
+import { sanitizeLogEntry } from "@/lib/portfolio/log-sanitize";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -920,18 +921,18 @@ async function generatePortfolio(
       // The generated site is LLM-authored from untrusted public input — a
       // hostile build could name a file with embedded newlines, ANSI
       // escapes, or other control characters that mangle the persisted log
-      // row and the admin display. JSON-encode each entry so control
-      // characters are escaped as visible \xHH / \uHHHH sequences before
-      // they ever touch logger output or the GenerationError context.
-      const sanitizeEntry = (name: string): string =>
-        JSON.stringify(name).slice(1, -1); // strip surrounding quotes
+      // row and the admin display. `sanitizeLogEntry` (from
+      // lib/portfolio/log-sanitize.ts — kept as a shared helper so other
+      // snapshot/log call sites can use the same formula) JSON-encodes
+      // each entry so control characters surface as visible escape
+      // sequences rather than acting on the terminal / log row / admin UI.
       const rootSnap = snapshotWorkdir(workdir, (p) =>
         readdirSync(p, { withFileTypes: true })
-          .map((d) => sanitizeEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
+          .map((d) => sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
       );
       const siteSnap = snapshotWorkdir(siteDir, (p) =>
         readdirSync(p, { withFileTypes: true })
-          .map((d) => sanitizeEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
+          .map((d) => sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
       );
       const relDist = path.relative(workdir, distDir) || ".";
       const relSite = path.relative(workdir, siteDir) || ".";
