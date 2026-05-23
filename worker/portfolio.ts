@@ -43,7 +43,11 @@ import {
   cpSync,
   readdirSync,
   readFileSync,
-  statSync,
+  lstatSync,
+  openSync,
+  closeSync,
+  fstatSync,
+  constants as fsConstants,
 } from "fs";
 import { tmpdir } from "os";
 import path from "path";
@@ -85,6 +89,8 @@ import {
   resolveCliTimeoutMs,
 } from "@/lib/portfolio/cli-runtime";
 import { seedWorkdirSkills } from "@/lib/portfolio/seed-workdir";
+import { cleanWorkdirRoot } from "@/lib/portfolio/clean-workdir-root";
+import { validateDistDir, validateOutDir } from "@/lib/portfolio/validate-out-dir";
 import {
   sendPortfolioLiveEmail,
   sendGenerationFailedEmail,
@@ -308,12 +314,73 @@ function killTree(pid: number | undefined): void {
 function collectStaticFiles(rootDir: string): StaticFile[] {
   const out: StaticFile[] = [];
   let totalBytes = 0;
+
+  // Threat model and TOCTOU scope:
+  //
+  // The worker invokes `npm install --ignore-scripts` and `npm run build`
+  // on LLM-generated dist/. `--ignore-scripts` prevents lifecycle hooks
+  // from running with worker secrets, so the LLM cannot ship a malicious
+  // postinstall script. The Astro build itself is a single short-lived
+  // process — by the time `collectStaticFiles` runs, that process has
+  // EXITED. There is no concurrent attacker process in our threat model.
+  //
+  // We DO still defend against passive attacker-content (a symlink left
+  // in dist/ pointing outside) and the narrow TOCTOU window of an LLM
+  // that spawns a long-running background process from the build script
+  // itself. Defenses:
+  //
+  //   1. `validateDistDir` (called at the call site) lstat+realpath
+  //      checks `dist/` against `siteDir` containment before this walk.
+  //   2. Every `walk(dir)` entry re-lstats the directory path. A swap
+  //      between parent readdir and `walk(child)` is caught here.
+  //   3. Dirent entries flagged as symlinks are SKIPPED (not deployed).
+  //   4. `entry.isFile()` is opened with `openSync(O_NOFOLLOW)` so a
+  //      final-component swap from regular file → symlink produces
+  //      ELOOP. The fd is then used for `fstatSync` (size + isFile) and
+  //      `readFileSync(fd)` — both bind to the inode at open time, not
+  //      the path, so a subsequent rename doesn't redirect the read.
+  //
+  // A fully race-free directory walk would require `openat()`/`fdopendir()`
+  // (POSIX), which Node.js's `fs` module does not expose. The remaining
+  // ancestor-symlink TOCTOU between the per-walk lstat and `readdirSync`
+  // would require an active concurrent attacker process inside the
+  // already-exited build container — outside our threat model.
+  //
   // Throw GenerationError("BUILD") rather than bare Error so the structured
   // failure context attached by the worker tags this as a BUILD failure (not
   // UNKNOWN) — admins instantly see which phase blew the limit.
-  // Also wraps bare filesystem errors (readdirSync / statSync / readFileSync)
-  // from the LLM-generated dist/ so they tag BUILD instead of UNKNOWN.
   const walk = (dir: string): void => {
+    // TOCTOU re-check: a hostile build script may swap this directory for
+    // a symlink between parent readdir and now. Re-lstat the path itself
+    // (not via the parent Dirent) so we catch the swap.
+    try {
+      const dirLst = lstatSync(dir);
+      if (dirLst.isSymbolicLink() || !dirLst.isDirectory()) {
+        const kind = dirLst.isSymbolicLink()
+          ? "symlink"
+          : dirLst.isFile()
+            ? "file"
+            : "other";
+        throw new GenerationError(
+          "BUILD",
+          `dist/ subdir ${path.relative(rootDir, dir) || "."} is not a real directory at walk time (found: ${kind})`,
+          {
+            notes:
+              "TOCTOU: a directory was swapped for a symlink/file between " +
+              "the parent readdir and the recursive walk into it. Refusing " +
+              "to traverse.",
+          },
+        );
+      }
+    } catch (e) {
+      if (isGenerationError(e)) throw e;
+      throw new GenerationError(
+        "BUILD",
+        `Failed to lstat dist/ subdir ${path.relative(rootDir, dir) || "."}: ${(e as Error).message ?? String(e)}`,
+        { notes: "lstatSync threw inside collectStaticFiles walk" },
+      );
+    }
+
     let dirEntries;
     try {
       dirEntries = readdirSync(dir, { withFileTypes: true });
@@ -326,6 +393,15 @@ function collectStaticFiles(rootDir: string): StaticFile[] {
     }
     for (const entry of dirEntries) {
       const abs = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        // Symlinks inside dist/ are not deployed. We don't fail the build
+        // (a stray symlink is recoverable), but we never traverse / read
+        // through one — the Dirent classifier already returns false for
+        // both isDirectory and isFile on a symlink, so the branches below
+        // would also skip it. This explicit `continue` makes the intent
+        // unambiguous for future readers.
+        continue;
+      }
       if (entry.isDirectory()) {
         walk(abs);
       } else if (entry.isFile()) {
@@ -336,45 +412,97 @@ function collectStaticFiles(rootDir: string): StaticFile[] {
             { notes: `file-count cap (${DIST_MAX_FILES})` },
           );
         }
-        let size: number;
+        // TOCTOU-safe file read: open the path with O_NOFOLLOW so a
+        // symlink swap between parent `readdirSync` and our open syscall
+        // produces ELOOP instead of opening the attacker target. Then
+        // `fstatSync` the FILE DESCRIPTOR (not the path) for size +
+        // file-type, and `readFileSync(fd)` reads from the same fd. Any
+        // hostile path swap that happens between `openSync` and the
+        // subsequent fstat/read affects the path, not the open fd —
+        // POSIX guarantees the fd stays bound to the inode it opened.
+        let fd: number | null = null;
         try {
-          size = statSync(abs).size;
-        } catch (e) {
-          throw new GenerationError(
-            "BUILD",
-            `Failed to stat dist/ file ${path.relative(rootDir, abs)}: ${(e as Error).message ?? String(e)}`,
-            { notes: "statSync threw inside collectStaticFiles" },
-          );
+          try {
+            // O_NOFOLLOW: refuse to open a symlink at the final path
+            // component. Combined with the Dirent.isSymbolicLink() skip
+            // above (which discards symlinks seen by readdir), this
+            // closes the TOCTOU window between readdir and open.
+            fd = openSync(abs, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+          } catch (e) {
+            const errno = (e as NodeJS.ErrnoException).code;
+            // ELOOP = O_NOFOLLOW saw a symlink at the final component;
+            // ENOENT = race between readdir and open. Either way, skip
+            // this entry — never deploy attacker content.
+            if (errno === "ELOOP" || errno === "ENOENT") continue;
+            throw new GenerationError(
+              "BUILD",
+              `Failed to open dist/ file ${path.relative(rootDir, abs)}: ${(e as Error).message ?? String(e)}`,
+              { notes: `openSync threw inside collectStaticFiles (errno=${errno ?? "?"})` },
+            );
+          }
+
+          let fstat;
+          try {
+            fstat = fstatSync(fd);
+          } catch (e) {
+            throw new GenerationError(
+              "BUILD",
+              `Failed to fstat dist/ file ${path.relative(rootDir, abs)}: ${(e as Error).message ?? String(e)}`,
+              { notes: "fstatSync threw inside collectStaticFiles" },
+            );
+          }
+          if (!fstat.isFile()) {
+            // The fd is bound to something that isn't a regular file —
+            // skip safely.
+            continue;
+          }
+
+          const size = fstat.size;
+          if (size > DIST_MAX_FILE_BYTES) {
+            throw new GenerationError(
+              "BUILD",
+              `dist/ file ${path.relative(rootDir, abs)} exceeds the per-file size limit`,
+              { notes: `per-file cap (${DIST_MAX_FILE_BYTES}B)` },
+            );
+          }
+          totalBytes += size;
+          if (totalBytes > DIST_MAX_TOTAL_BYTES) {
+            throw new GenerationError(
+              "BUILD",
+              "dist/ exceeds the total size limit",
+              { notes: `total-size cap (${DIST_MAX_TOTAL_BYTES}B)` },
+            );
+          }
+
+          let data: Buffer;
+          try {
+            // `readFileSync(fd)` reads from the OPEN fd, which still
+            // points at the file we lstat'd above. A subsequent rename
+            // of the path doesn't change the inode the fd is bound to.
+            data = readFileSync(fd);
+          } catch (e) {
+            throw new GenerationError(
+              "BUILD",
+              `Failed to read dist/ file ${path.relative(rootDir, abs)}: ${(e as Error).message ?? String(e)}`,
+              { notes: "readFileSync(fd) threw inside collectStaticFiles" },
+            );
+          }
+          out.push({
+            file: path.relative(rootDir, abs).split(path.sep).join("/"),
+            data,
+          });
+        } finally {
+          // Always close the fd to avoid leaking handles even on the
+          // GenerationError throw paths above. `closeSync` on a null fd
+          // is a no-op via the guard.
+          if (fd !== null) {
+            try {
+              closeSync(fd);
+            } catch {
+              // best effort — fd will be reaped at process exit anyway.
+            }
+          }
         }
-        if (size > DIST_MAX_FILE_BYTES) {
-          throw new GenerationError(
-            "BUILD",
-            `dist/ file ${path.relative(rootDir, abs)} exceeds the per-file size limit`,
-            { notes: `per-file cap (${DIST_MAX_FILE_BYTES}B)` },
-          );
-        }
-        totalBytes += size;
-        if (totalBytes > DIST_MAX_TOTAL_BYTES) {
-          throw new GenerationError(
-            "BUILD",
-            "dist/ exceeds the total size limit",
-            { notes: `total-size cap (${DIST_MAX_TOTAL_BYTES}B)` },
-          );
-        }
-        let data: Buffer;
-        try {
-          data = readFileSync(abs);
-        } catch (e) {
-          throw new GenerationError(
-            "BUILD",
-            `Failed to read dist/ file ${path.relative(rootDir, abs)}: ${(e as Error).message ?? String(e)}`,
-            { notes: "readFileSync threw inside collectStaticFiles" },
-          );
-        }
-        out.push({
-          file: path.relative(rootDir, abs).split(path.sep).join("/"),
-          data,
-        });
       }
     }
   };
@@ -969,28 +1097,57 @@ async function generatePortfolio(
     logger.phase("claude CLI exited cleanly — checking ./out");
 
     // 6. Build the generated site.
+    //
+    // `./out/` must be a REAL directory inside the workdir. The skill is
+    // LLM-authored from untrusted public input — a hostile run could create
+    // `out` as a symlink pointing outside the workdir (which would cause
+    // `npm install` + `npm run build` to operate on a directory we don't
+    // own), or as a regular file. We require lstat-isDirectory + realpath
+    // containment under the workdir before either the cleanup step or the
+    // build runs. Validation is in lib/portfolio/validate-out-dir.ts so it
+    // is unit-testable without booting the worker.
     const siteDir = path.join(workdir, "out");
-    if (!existsSync(siteDir)) {
-      const snap = snapshotWorkdir(workdir, (p) =>
-        readdirSync(p, { withFileTypes: true })
-          // LLM-emitted filenames may carry newlines / ANSI escapes — see
-          // lib/portfolio/log-sanitize.ts. Sanitize before they land in
-          // GenerationError.context (admin-readable).
-          .map((d) => sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
-      );
-      throw new GenerationError(
-        "OUT_MISSING",
-        "Skill did not produce an ./out directory",
-        {
-          workdirEntries: snap.entries,
-          workdirChecks: snap.checks,
-          briefHash,
-          notes:
-            "The skill ran but did not create ./out — check workdirChecks for an alternate output dir.",
-        },
-      );
-    }
+    validateOutDir({
+      workdir,
+      siteDir,
+      briefHash,
+      snapshot: () =>
+        snapshotWorkdir(workdir, (p) =>
+          readdirSync(p, { withFileTypes: true })
+            // LLM-emitted filenames may carry newlines / ANSI escapes — see
+            // lib/portfolio/log-sanitize.ts. Sanitize before they land in
+            // GenerationError.context (admin-readable).
+            .map((d) =>
+              sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`),
+            ),
+        ),
+    });
     logger.info("./out directory present");
+
+    // Defensive cleanup of the WORKDIR ROOT before building `./out/`.
+    //
+    // The worker copied the entire `portfolio-scaffold/` contents into the
+    // workdir root (line ~738) so the skill could read the template. That
+    // copy includes the scaffold's `tsconfig.json`, which extends
+    // `"astro/tsconfigs/strict"`. When Astro builds `./out/`, it walks UP
+    // from `./out/src/pages/*.astro` looking for a tsconfig, finds the
+    // workdir-root one, and tries to resolve `astro/*` from a directory that
+    // has NO `node_modules` (because `npm install` runs inside `./out/`
+    // only). That kills the build with:
+    //   [astro:build] failed to resolve "extends":"astro/tsconfigs/strict"
+    //                 Cannot find module 'astro/tsconfigs/strict/tsconfig.json'
+    // See lib/portfolio/clean-workdir-root.ts for the full failure mode.
+    //
+    // The skill has finished and `./out/` exists at this point, so the
+    // scaffold leftovers at the workdir root are no longer needed. Strip
+    // every non-allowlisted direct child. The cleanup is DIRECT-CHILDREN
+    // ONLY — nothing inside `./out/`, `.claude/`, `assets/`, or any other
+    // preserved entry is touched.
+    logger.phase("cleaning workdir root before build");
+    const cleanResult = cleanWorkdirRoot({ workdir, logger });
+    logger.info(
+      `workdir root cleanup: ${cleanResult.removed.length} removed, ${cleanResult.preserved.length} preserved`,
+    );
 
     // `--ignore-scripts`: the generated `out/package.json` is LLM-authored
     // from untrusted public input — never let dependency install hooks
@@ -1015,7 +1172,27 @@ async function generatePortfolio(
     // __tests__/lib/portfolio-dist-path.test.ts — do not inline it here or
     // the colocated regression test will not catch a future drift.
     const distDir = expectedDistDir(siteDir);
-    if (!existsSync(distDir) || !statSync(distDir).isDirectory()) {
+    // Symlink-escape guard on dist/. The LLM-authored Astro config could set
+    // `outDir` to a path outside the workdir (or write `dist` as a symlink
+    // to an outside dir). Without this, `collectStaticFiles()` would
+    // traverse + deploy files we don't own. lstat rejects symlinks at the
+    // path itself; realpath catches symlink chains/bind mounts.
+    let distLst;
+    try {
+      distLst = lstatSync(distDir);
+    } catch {
+      distLst = null;
+    }
+    const distKind = !distLst
+      ? "missing"
+      : distLst.isSymbolicLink()
+        ? "symlink"
+        : distLst.isDirectory()
+          ? "directory"
+          : distLst.isFile()
+            ? "file"
+            : "other";
+    if (distKind !== "directory") {
       // Two-level snapshot — capture both:
       //   (a) the workdir ROOT, so we can spot the LLM-builds-in-wrong-place
       //       failure mode (e.g. Astro wrote to `<workdir>/dist/` because the
@@ -1044,7 +1221,7 @@ async function generatePortfolio(
       const relSite = path.relative(workdir, siteDir) || ".";
       logger.warn(
         `BUILD: expected dist at ${relDist} ` +
-          `but it is missing. workdir root entries: [${rootSnap.entries.join(", ")}]; ` +
+          `but it is ${distKind}. workdir root entries: [${rootSnap.entries.join(", ")}]; ` +
           `site dir entries: [${siteSnap.entries.join(", ")}]`,
       );
       logger.warn(
@@ -1053,7 +1230,9 @@ async function generatePortfolio(
       );
       throw new GenerationError(
         "BUILD",
-        "Generated site build produced no dist/ output",
+        distKind === "symlink"
+          ? "Generated site dist/ is a symlink — refusing to deploy"
+          : `Generated site build produced no dist/ output (found: ${distKind})`,
         {
           // workdirEntries/checks carry the WORKDIR ROOT snapshot — this is
           // the most useful view for spotting "build wrote one level up"
@@ -1070,10 +1249,15 @@ async function generatePortfolio(
           notes:
             `siteDir entries=[${siteSnap.entries.join(", ")}]; ` +
             `siteDir checks=${JSON.stringify(siteSnap.checks)}; ` +
-            `expected distDir=${relDist} (under npm cwd ${relSite})`,
+            `expected distDir=${relDist} (under npm cwd ${relSite}); found=${distKind}`,
         },
       );
     }
+    // Belt-and-braces: dist/ is a real directory by lstat, but verify its
+    // realpath is still inside siteDir (catches bind-mounts / future
+    // symlink-chain tricks that lstat-isSymbolicLink alone misses).
+    // Throws GenerationError("BUILD", ...) on escape.
+    validateDistDir({ siteDir, distDir, briefHash });
     const files = collectStaticFiles(distDir);
     if (files.length === 0) {
       throw new GenerationError("BUILD", "dist/ is empty", { briefHash });

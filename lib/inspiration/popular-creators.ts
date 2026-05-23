@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { parseCreatorInput } from "@/lib/inspiration/parse-creator-url";
 
 // ─── Zod schemas ────────────────────────────────────────────────────────────
 
@@ -20,6 +21,54 @@ export const setPopularSchema = z
   });
 
 export type SetPopularInput = z.infer<typeof setPopularSchema>;
+
+/**
+ * Schema for adding (upserting) a public creator from the admin UI. Either
+ * `url` or `handle` must be present; if both are present, `url` wins.
+ * `platform` is required when only `handle` is provided, but the URL parser
+ * may override the hint when a URL is supplied.
+ */
+export const addCreatorSchema = z
+  .object({
+    url: z.string().trim().min(1).optional(),
+    handle: z.string().trim().min(1).optional(),
+    platform: z.enum(["INSTAGRAM", "TIKTOK", "YOUTUBE"]).optional(),
+    popularNicheId: z.string().min(1).optional(),
+    popularRank: z.number().int().min(0).optional(),
+    markPopular: z.boolean().optional(),
+  })
+  .refine((d) => Boolean(d.url || d.handle), {
+    message: "Either url or handle is required",
+    path: ["url"],
+  })
+  .refine((d) => Boolean(d.url) || Boolean(d.platform), {
+    message: "platform is required when adding by handle",
+    path: ["platform"],
+  })
+  .refine((d) => !d.markPopular || Boolean(d.popularNicheId), {
+    message: "popularNicheId is required when markPopular is true",
+    path: ["popularNicheId"],
+  });
+
+export type AddCreatorInput = z.infer<typeof addCreatorSchema>;
+
+export interface AddCreatorResult {
+  creator: {
+    id: string;
+    platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+    username: string;
+    displayName: string | null;
+    followerCount: number | null;
+    isPopular: boolean;
+    popularNicheId: string | null;
+    popularRank: number;
+    videoCount: number;
+    lastScrapedAt: Date | null;
+    scrapeError: string | null;
+  };
+  /** True when the row already existed (we only refreshed the popular flags). */
+  alreadyExisted: boolean;
+}
 
 export interface PopularCreator {
   id: string;
@@ -88,6 +137,9 @@ export async function listPopularCreators(
 /**
  * List all public creators with their popular-flag state — used by the admin
  * panel to toggle creators on/off. Optional case-insensitive username search.
+ *
+ * Returns scrape status (lastScrapedAt, scrapeError, videoCount) so the admin
+ * can see at a glance whether a freshly added creator has been scraped yet.
  */
 export async function listCreatorsForAdmin(search?: string) {
   const creators = await prisma.publicCreator.findMany({
@@ -105,6 +157,8 @@ export async function listCreatorsForAdmin(search?: string) {
       isPopular: true,
       popularNicheId: true,
       popularRank: true,
+      lastScrapedAt: true,
+      scrapeError: true,
       _count: { select: { videos: true } },
     },
   });
@@ -119,6 +173,8 @@ export async function listCreatorsForAdmin(search?: string) {
     popularNicheId: c.popularNicheId,
     popularRank: c.popularRank,
     videoCount: c._count.videos,
+    lastScrapedAt: c.lastScrapedAt,
+    scrapeError: c.scrapeError,
   }));
 }
 
@@ -159,4 +215,106 @@ export async function setCreatorPopular(input: SetPopularInput) {
           popularRank: 0,
         },
   });
+}
+
+// ─── Add (upsert) by URL or handle ──────────────────────────────────────────
+
+/**
+ * Parses an admin-supplied URL or `@handle` + platform, upserts the
+ * `PublicCreator`, and optionally marks it popular with niche/rank.
+ *
+ * Returns the creator row plus an `alreadyExisted` flag the caller can use to
+ * decide whether to enqueue a scrape (we always enqueue, but the flag is
+ * surfaced for analytics/UX). The caller is responsible for queueing the
+ * background scrape — this function never blocks on the network.
+ *
+ * Throws `Error("Niche not found")` when an invalid niche id is provided so
+ * the route handler can map it to a 404, and `Error(<parser message>)` when
+ * the URL/handle can't be parsed.
+ */
+export async function addPublicCreator(
+  input: AddCreatorInput,
+): Promise<AddCreatorResult> {
+  const parseInput = input.url ?? input.handle ?? "";
+  const parsed = parseCreatorInput(parseInput, input.platform);
+  if ("error" in parsed) {
+    throw new Error(parsed.error);
+  }
+
+  // Validate niche exists up-front — Prisma FK errors are opaque otherwise.
+  if (input.markPopular && input.popularNicheId) {
+    const niche = await prisma.niche.findUnique({
+      where: { id: input.popularNicheId },
+      select: { id: true },
+    });
+    if (!niche) throw new Error("Niche not found");
+  }
+
+  const existing = await prisma.publicCreator.findUnique({
+    where: {
+      platform_username: {
+        platform: parsed.platform,
+        username: parsed.handle,
+      },
+    },
+    select: { id: true },
+  });
+
+  const popularPatch = input.markPopular
+    ? {
+        isPopular: true as const,
+        popularNicheId: input.popularNicheId ?? null,
+        popularRank: input.popularRank ?? 0,
+      }
+    : {};
+
+  const creator = await prisma.publicCreator.upsert({
+    where: {
+      platform_username: {
+        platform: parsed.platform,
+        username: parsed.handle,
+      },
+    },
+    create: {
+      platform: parsed.platform,
+      username: parsed.handle,
+      ...popularPatch,
+    },
+    update: {
+      // Clear stale errors so the row doesn't keep displaying a failed status
+      // when an admin re-adds it; the next scrape will populate fresh values.
+      scrapeError: null,
+      ...popularPatch,
+    },
+    select: {
+      id: true,
+      platform: true,
+      username: true,
+      displayName: true,
+      followerCount: true,
+      isPopular: true,
+      popularNicheId: true,
+      popularRank: true,
+      lastScrapedAt: true,
+      scrapeError: true,
+      _count: { select: { videos: true } },
+    },
+  });
+
+  return {
+    creator: {
+      id: creator.id,
+      platform: creator.platform,
+      username: creator.username,
+      displayName: creator.displayName,
+      followerCount: creator.followerCount,
+      isPopular: creator.isPopular,
+      popularNicheId: creator.popularNicheId,
+      popularRank: creator.popularRank,
+      videoCount: creator._count.videos,
+      lastScrapedAt: creator.lastScrapedAt,
+      scrapeError: creator.scrapeError,
+    },
+    alreadyExisted: existing !== null,
+  };
 }

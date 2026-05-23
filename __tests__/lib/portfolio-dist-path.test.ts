@@ -191,10 +191,16 @@ describe("worker/portfolio.ts — BUILD-failure context is tail-safe", () => {
     // The literal substring forces both: ordering + presence of all three
     // pieces (siteDir entries, siteDir checks, expected distDir under npm
     // cwd). Order matters — the invariant MUST be the trailing fragment.
+    //
+    // The fail-closed dist-symlink guard (added in the codex-review-2 pass)
+    // appends `; found=${distKind}` to the trailing fragment so admins
+    // immediately see whether dist was missing / file / symlink. The
+    // `expected distDir=...` invariant is still the leading content of
+    // the last line, so tail truncation preserves it.
     expect(workerSrc).toContain(
       "notes:\n            `siteDir entries=[${siteSnap.entries.join(\", \")}]; ` +\n" +
         "            `siteDir checks=${JSON.stringify(siteSnap.checks)}; ` +\n" +
-        "            `expected distDir=${relDist} (under npm cwd ${relSite})`,",
+        "            `expected distDir=${relDist} (under npm cwd ${relSite}); found=${distKind}`,",
     );
   });
 
