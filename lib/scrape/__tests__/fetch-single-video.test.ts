@@ -562,6 +562,25 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
     warnSpy.mockRestore();
   });
 
+  it("bails when ONLY the shortcode/code echo is present (no strong id, no metadata)", async () => {
+    // Defense against the API echoing back the shortcode we sent in. A
+    // bare `code` / `shortcode` proves nothing — without pk/id/thumb/counts
+    // we should fall back to yt-dlp instead of returning all-zeros.
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: { code: "DRfFHShEbOr" },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+
+    expect(result).toBeNull();
+  });
+
   it("logs WARN with `bail=error-payload` when the API returns a structured error", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});

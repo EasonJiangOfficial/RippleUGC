@@ -37,14 +37,14 @@ function ensureYtDlpInstalled(): void {
   console.log("[example-video] Installing yt-dlp...");
   try {
     execSync(
-      "curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && chmod +x /usr/local/bin/yt-dlp",
+      "curl --fail --location --max-time 30 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && chmod +x /usr/local/bin/yt-dlp",
       { stdio: "inherit" },
     );
     console.log("[example-video] yt-dlp installed to /usr/local/bin ✓");
   } catch {
     try {
       execSync(
-        "curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp && chmod +x /tmp/yt-dlp",
+        "curl --fail --location --max-time 30 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp && chmod +x /tmp/yt-dlp",
         { stdio: "inherit" },
       );
       process.env.PATH = `/tmp:${process.env.PATH}`;

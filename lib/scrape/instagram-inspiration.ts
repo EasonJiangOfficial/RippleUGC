@@ -573,16 +573,23 @@ export async function fetchInstagramPostViaRapidApi(
     return null;
   }
 
-  const platformVideoId =
+  // Numeric IG media id (`pk` / `id`) is the strong signal — the shortcode /
+  // `code` is only the URL slug, which we already know from the request,
+  // so it's tracked separately and is NOT enough on its own to call this
+  // a successful fetch (see the guard below).
+  const strongVideoId =
     typeof media.pk === "string" || typeof media.pk === "number"
       ? String(media.pk)
       : typeof media.id === "string" || typeof media.id === "number"
         ? String(media.id)
-        : typeof media.shortcode === "string"
-          ? media.shortcode
-          : typeof media.code === "string"
-            ? media.code
-            : null;
+        : null;
+  const weakVideoId =
+    typeof media.shortcode === "string"
+      ? media.shortcode
+      : typeof media.code === "string"
+        ? media.code
+        : null;
+  const platformVideoId = strongVideoId ?? weakVideoId;
 
   const captionEdges = (media.edge_media_to_caption as Record<string, unknown> | undefined)
     ?.edges as Array<Record<string, unknown>> | undefined;
@@ -638,21 +645,23 @@ export async function fetchInstagramPostViaRapidApi(
   }
 
   // ── "No usable fields" guard (loosened) ─────────────────────────────────
-  // Previously this required EVERY signal to be falsy before bailing, but
-  // the truly meaningful signals are:
-  //   - a stable id (to dedupe), OR
-  //   - a thumbnail (the only field the example-video UI strictly needs), OR
+  // Previously this required EVERY signal to be falsy before bailing, which
+  // rejected perfectly valid reel payloads that just had no caption or no
+  // like-count. The truly meaningful signals are:
+  //   - a STRONG numeric media id (pk/id — the only id type IG uses for
+  //     dedupe across endpoints), OR
+  //   - a thumbnail (the field the example-video UI strictly needs), OR
   //   - any non-zero count or a valid postedAt (real engagement / metadata),
   //   - or a caption.
-  // Captions and likes/comments alone aren't required — many reels have
-  // empty captions, and the API sometimes omits like counts. If the API
-  // gave us something useful, return it; otherwise fall back.
+  // We deliberately do NOT count a bare `shortcode`/`code` as a usable
+  // signal — that's just the URL slug we sent in, so the API echoing it
+  // back doesn't prove the lookup succeeded.
   //
   // Both the structured `bail=no-usable-fields` tag (for log grepping)
   // and the legacy "no usable fields" phrase are present so older log
   // queries / tests keep working.
   const hasUsableSignal =
-    Boolean(platformVideoId) ||
+    Boolean(strongVideoId) ||
     Boolean(thumbnailUrl) ||
     viewCount > 0 ||
     likeCount > 0 ||
