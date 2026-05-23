@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { motion } from "framer-motion";
 import {
   Tags,
@@ -16,6 +16,15 @@ import {
   Check,
   AlertCircle,
 } from "lucide-react";
+import { useToast } from "@/lib/toast-context";
+import { useExampleVideoPolling } from "@/lib/hooks/useExampleVideoPolling";
+import {
+  detectTransitions,
+  shortError,
+  videoLabel,
+  type ExampleVideoStatusSnapshot,
+} from "@/lib/inspiration/example-video-status";
+import type { TrendingFormatView } from "@/lib/inspiration/trending-formats";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -43,25 +52,10 @@ interface AdminCreator {
   scrapeError: string | null;
 }
 
-interface ExampleVideo {
-  id: string;
-  platform: string;
-  postUrl: string;
-  thumbnailUrl: string | null;
-  fetchStatus: string;
-  fetchError: string | null;
-}
-
-interface TrendingFormat {
-  id: string;
-  name: string;
-  description: string;
-  isPublished: boolean;
-  sortOrder: number;
-  currentNicheIds: string[];
-  experimentalNicheIds: string[];
-  exampleVideos: ExampleVideo[];
-}
+// The admin Trending Formats view uses the server's TrendingFormatView shape
+// directly (re-exported from the trending-formats service). The local alias
+// preserves the original prop spelling used elsewhere in this file.
+type TrendingFormat = TrendingFormatView;
 
 type SubView = "niches" | "popular" | "formats";
 
@@ -631,29 +625,103 @@ const emptyDraft: FormatDraft = {
 };
 
 function TrendingFormatsView({ niches }: { niches: Niche[] }) {
-  const [formats, setFormats] = useState<TrendingFormat[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Live snapshot of formats + their example videos. The hook auto-polls
+  // every 4s while at least one video is still PENDING, pauses when the tab
+  // is hidden, and stops once all videos reach a terminal state.
+  const { formats, loading, isPolling, refetch, applyLocal } =
+    useExampleVideoPolling();
+
+  const toast = useToast();
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
   const [draft, setDraft] = useState<FormatDraft>(emptyDraft);
   const [saving, setSaving] = useState(false);
   const [busyVideoId, setBusyVideoId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/admin/trending-formats");
-      if (res.ok) {
-        const data = await res.json();
-        setFormats(data.formats ?? []);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  // ── Toast on PENDING → OK / FAILED transitions ─────────────────────────
+  //
+  // Compare each new snapshot against the previous one (held in a ref so it
+  // doesn't retrigger the effect itself). `seenTerminalIds` de-dupes so a
+  // re-render or a re-poll that returns the same terminal row never fires a
+  // second toast. The set entry is forgotten when a row's `updatedAt`
+  // advances back to PENDING — i.e. the worker is re-fetching it.
+  //
+  // First snapshot is a special case: seed `seenTerminalIds` with every
+  // already-terminal row so opening the admin page doesn't blast a toast
+  // for every historic OK/FAILED video.
+  const previousSnapshotRef = useRef<readonly ExampleVideoStatusSnapshot[]>([]);
+  const seenTerminalIdsRef = useRef<Set<string>>(new Set());
+  const hasSeenFirstSnapshotRef = useRef(false);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    // Skip until the first server response has arrived. While `loading` is
+    // true the formats array is still its initial empty value.
+    if (loading) return;
+
+    const next: ExampleVideoStatusSnapshot[] = formats.flatMap((f) =>
+      f.exampleVideos.map((v) => ({
+        id: v.id,
+        postUrl: v.postUrl,
+        fetchStatus: v.fetchStatus,
+        fetchError: v.fetchError,
+        updatedAt: v.updatedAt,
+      })),
+    );
+
+    // On the very first snapshot post-load, mark every already-terminal row
+    // as "seen" so we don't toast for historic OK/FAILED videos that have
+    // been on the page for hours/days. Subsequent transitions fire normally
+    // because they'll have a prior PENDING state to transition FROM.
+    if (!hasSeenFirstSnapshotRef.current) {
+      for (const v of next) {
+        if (v.fetchStatus === "OK" || v.fetchStatus === "FAILED") {
+          seenTerminalIdsRef.current.add(v.id);
+        }
+      }
+      hasSeenFirstSnapshotRef.current = true;
+      previousSnapshotRef.current = next;
+      return;
+    }
+
+    // If a row has been re-fetched (status flipped back to PENDING with a
+    // newer updatedAt), forget the prior "seen" terminal entry so the new
+    // resolution can fire its own toast.
+    const previous = previousSnapshotRef.current;
+    const previousById = new Map(previous.map((v) => [v.id, v]));
+    for (const v of next) {
+      if (v.fetchStatus !== "PENDING") continue;
+      const before = previousById.get(v.id);
+      if (!before) continue;
+      if (before.updatedAt !== v.updatedAt) {
+        seenTerminalIdsRef.current.delete(v.id);
+      }
+    }
+
+    const { successes, failures } = detectTransitions(
+      previous,
+      next,
+      seenTerminalIdsRef.current,
+    );
+
+    for (const t of successes) {
+      toast.success(`Scraped: ${t.label}`);
+      seenTerminalIdsRef.current.add(t.id);
+    }
+    for (const t of failures) {
+      toast.error(
+        `Failed to scrape ${t.label}: ${shortError(t.fetchError)}`,
+      );
+      seenTerminalIdsRef.current.add(t.id);
+    }
+
+    previousSnapshotRef.current = next;
+
+    // Drop ids for rows that no longer exist (deleted formats) to bound the
+    // set size.
+    const liveIds = new Set(next.map((v) => v.id));
+    for (const id of seenTerminalIdsRef.current) {
+      if (!liveIds.has(id)) seenTerminalIdsRef.current.delete(id);
+    }
+  }, [formats, loading, toast]);
 
   const startNew = () => {
     setDraft(emptyDraft);
@@ -700,7 +768,7 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
       });
       if (res.ok) {
         setEditingId(null);
-        load();
+        await refetch();
       } else {
         const data = await res.json();
         alert(
@@ -721,17 +789,80 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id }),
     });
-    if (res.ok) load();
+    if (res.ok) await refetch();
   };
 
+  // Refetch a single example video. Optimistically flips its status to
+  // PENDING locally (so the user sees immediate feedback AND the polling
+  // hook resumes if it had stopped), fires a "Refetching ..." toast, then
+  // POSTs the refetch endpoint. The eventual OK/FAILED toast is fired by
+  // the polling transition detector when the worker finishes.
+  //
+  // Tricky bit: if the POST fails we need to roll back the optimistic
+  // PENDING. Because the rollback brings the original terminal row back,
+  // and the transition detector treats PENDING -> OK as a fresh transition,
+  // we MUST pre-seed `seenTerminalIdsRef` with the rolled-back id so the
+  // next snapshot doesn't fire a phantom "Scraped" toast.
   const refetchVideo = async (formatId: string, videoId: string) => {
     setBusyVideoId(videoId);
+    // Capture the URL + original status BEFORE we mutate state.
+    const targetFormat = formats.find((f) => f.id === formatId);
+    const targetVideo = targetFormat?.exampleVideos.find(
+      (v) => v.id === videoId,
+    );
+    const label = targetVideo ? videoLabel(targetVideo.postUrl) : "video";
+    const wasTerminal =
+      targetVideo?.fetchStatus === "OK" ||
+      targetVideo?.fetchStatus === "FAILED";
+
+    // Optimistic local update — bump updatedAt so detectTransitions can
+    // recognise the next OK/FAILED as a fresh transition.
+    const optimisticUpdatedAt = new Date().toISOString();
+    applyLocal((current) =>
+      current.map((f) =>
+        f.id !== formatId
+          ? f
+          : {
+              ...f,
+              exampleVideos: f.exampleVideos.map((v) =>
+                v.id !== videoId
+                  ? v
+                  : {
+                      ...v,
+                      fetchStatus: "PENDING",
+                      fetchError: null,
+                      updatedAt: optimisticUpdatedAt,
+                    },
+              ),
+            },
+      ),
+    );
+
+    toast.info(`Refetching ${label}…`);
+
     try {
       const res = await fetch(
         `/api/admin/trending-formats/${formatId}/videos/${videoId}/refetch`,
         { method: "POST" },
       );
-      if (res.ok) load();
+      if (!res.ok) {
+        // Roll back: re-seed the seen set BEFORE the refetch lands so the
+        // returning terminal row doesn't trigger a phantom success toast.
+        if (wasTerminal) seenTerminalIdsRef.current.add(videoId);
+        await refetch();
+        const data = await res.json().catch(() => ({}));
+        toast.error(
+          typeof data?.error === "string"
+            ? `Refetch failed: ${data.error}`
+            : "Refetch failed",
+        );
+      }
+    } catch (err) {
+      if (wasTerminal) seenTerminalIdsRef.current.add(videoId);
+      await refetch();
+      toast.error(
+        `Refetch failed: ${err instanceof Error ? err.message : "Network error"}`,
+      );
     } finally {
       setBusyVideoId(null);
     }
@@ -760,13 +891,30 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
   return (
     <div className="space-y-4">
       {editingId === null && (
-        <button
-          onClick={startNew}
-          className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-sm font-medium"
-        >
-          <Plus className="w-4 h-4" />
-          New Format
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={startNew}
+            className="flex items-center gap-1 bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-sm font-medium"
+          >
+            <Plus className="w-4 h-4" />
+            New Format
+          </button>
+          {/* Live-poll indicator — visible only while at least one example
+              video is still PENDING (polling active). Reassures the admin
+              that the page is auto-updating. */}
+          {isPolling && (
+            <span
+              className="flex items-center gap-1.5 text-xs text-emerald-400"
+              title="Auto-refreshing while example videos are scraping"
+            >
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+              </span>
+              Live
+            </span>
+          )}
+        </div>
       )}
 
       {/* Editor */}

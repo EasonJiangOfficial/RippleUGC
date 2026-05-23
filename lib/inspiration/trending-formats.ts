@@ -62,6 +62,12 @@ export interface TrendingFormatExampleVideoView {
   postedAt: string | null;
   fetchStatus: string;
   fetchError: string | null;
+  /**
+   * Last-updated ISO timestamp. Surfaced to the admin UI so the live-status
+   * poller can detect status transitions (PENDING → OK/FAILED) reliably even
+   * if the worker writes the same fetchStatus string twice in a row.
+   */
+  updatedAt: string;
 }
 
 export interface TrendingFormatView {
@@ -96,6 +102,7 @@ interface FormatRecord {
     postedAt: Date | null;
     fetchStatus: string;
     fetchError: string | null;
+    updatedAt: Date;
   }>;
 }
 
@@ -124,6 +131,7 @@ function toFormatView(format: FormatRecord): TrendingFormatView {
       postedAt: v.postedAt ? v.postedAt.toISOString() : null,
       fetchStatus: v.fetchStatus,
       fetchError: v.fetchError,
+      updatedAt: v.updatedAt.toISOString(),
     })),
   };
 }
