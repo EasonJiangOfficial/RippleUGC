@@ -19,6 +19,10 @@ import {
 import { useToast } from "@/lib/toast-context";
 import { useExampleVideoPolling } from "@/lib/hooks/useExampleVideoPolling";
 import {
+  readAdminApiResponse,
+  describeAdminApiError,
+} from "@/lib/admin/api-fetch";
+import {
   detectTransitions,
   shortError,
   videoLabel,
@@ -299,9 +303,11 @@ function NichesView({
 // ─── Popular creators view ──────────────────────────────────────────────────
 
 function PopularCreatorsView({ niches }: { niches: Niche[] }) {
+  const toast = useToast();
   const [creators, setCreators] = useState<AdminCreator[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rescrapingId, setRescrapingId] = useState<string | null>(null);
 
@@ -315,13 +321,18 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
 
   const load = useCallback(async (q: string) => {
     setLoading(true);
+    setLoadError(null);
     try {
       const qs = q ? `?search=${encodeURIComponent(q)}` : "";
       const res = await fetch(`/api/admin/inspiration/popular${qs}`);
-      if (res.ok) {
-        const data = await res.json();
-        setCreators(data.creators ?? []);
-      }
+      const data = await readAdminApiResponse<{ creators?: AdminCreator[] }>(
+        res,
+      );
+      setCreators(data?.creators ?? []);
+    } catch (err) {
+      // Surface the real reason instead of silently leaving an empty list,
+      // which used to be indistinguishable from "no creators yet".
+      setLoadError(describeAdminApiError(err));
     } finally {
       setLoading(false);
     }
@@ -351,20 +362,14 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const msg =
-          typeof data?.error === "string"
-            ? data.error
-            : "Failed to add creator (check URL/handle and try again).";
-        setAddError(msg);
-        return;
-      }
+      // Helper surfaces the server's `{ error }` body verbatim instead of
+      // collapsing every non-2xx into a generic "Network error".
+      await readAdminApiResponse(res);
       setAddInput("");
       // Refresh the list so the new row shows up with its scrape status.
       await load("");
     } catch (err) {
-      setAddError(err instanceof Error ? err.message : "Network error");
+      setAddError(describeAdminApiError(err));
     } finally {
       setAdding(false);
     }
@@ -410,6 +415,12 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   };
 
   // ── Enqueue an async rescrape for a single creator ──
+  //
+  // The PATCH endpoint enqueues a BullMQ job and returns
+  // `{ queued: true, creatorId }`. It does NOT scrape synchronously, so the
+  // toast reflects "queued" rather than "synced". The Railway worker logs
+  // the actual scrape errors (429s, invalid Graph token, etc.) onto the
+  // creator's `scrapeError` field — visible by refreshing the list.
   const rescrape = async (creator: AdminCreator) => {
     setRescrapingId(creator.id);
     try {
@@ -418,14 +429,14 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ creatorId: creator.id }),
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        alert(
-          typeof data?.error === "string"
-            ? data.error
-            : "Failed to enqueue rescrape",
-        );
-      }
+      await readAdminApiResponse<{ queued?: boolean; creatorId?: string }>(res);
+      toast.info(
+        `Sync queued for @${creator.username}. Refresh the list in a couple of minutes to see the result.`,
+      );
+    } catch (err) {
+      toast.error(
+        `Sync failed for @${creator.username}: ${describeAdminApiError(err)}`,
+      );
     } finally {
       setRescrapingId(null);
     }
@@ -521,6 +532,21 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
           <RefreshCw className="w-4 h-4" />
         </button>
       </div>
+
+      {loadError && (
+        <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span className="flex-1">
+            Couldn&apos;t load creators: {loadError}
+          </span>
+          <button
+            onClick={() => load(search.trim())}
+            className="text-red-300 hover:text-red-200 underline"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex justify-center py-8">
