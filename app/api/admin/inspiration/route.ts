@@ -15,6 +15,13 @@ import {
   addPublicCreator,
 } from "@/lib/inspiration/popular-creators";
 
+// codex-review-P1-v3: the Railway scrape worker only handles Instagram + TikTok.
+// For YOUTUBE rows we skip the enqueue and write an explanatory scrapeError so
+// admins can still curate YouTube creators (niche/popular flags) without the
+// worker accidentally calling scrapeTikTokInspiration() on the YouTube handle.
+const YOUTUBE_SCRAPER_PENDING_MESSAGE =
+  "YouTube scraping is not yet implemented at the worker level — the row is saved for niche/popular curation but no videos will be fetched until the worker adds a YouTube branch.";
+
 // ─── GET — Stats ────────────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest) {
@@ -87,15 +94,15 @@ export async function GET(_req: NextRequest) {
 // Backwards-compatible: legacy callers that pass { platform, username } are
 // rewritten into { platform, handle } and accepted.
 //
-// Always enqueues a background scrape via scrapeQueue — never blocks on the
-// network so the Vercel function returns immediately. The Railway worker
-// picks the job up and populates videos + lastScrapedAt asynchronously.
+// For IG/TikTok: enqueues an async scrape via scrapeQueue.
+// For YouTube: saves the row but writes an explanatory scrapeError instead
+// of enqueueing — the worker doesn't have a YouTube branch yet, and we don't
+// want it to silently fall through to scrapeTikTokInspiration() on the
+// YouTube handle (codex-review-P1-v3).
 //
-// codex-review-P1: if scrapeQueue.add() fails (e.g. Redis outage), we
-// surface the error to the admin AND mark the row with a scrapeError so
-// the next cron/bulk-refresh pass picks it up. The DB row is intentionally
-// kept (idempotent retry) — the admin can re-click "Add & scrape" to
-// re-enqueue.
+// If scrapeQueue.add() fails (e.g. Redis outage), we surface the error to
+// the admin AND mark the row with a scrapeError so the next cron/bulk-refresh
+// pass picks it up. The DB row is intentionally kept (idempotent retry).
 export async function PUT(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
@@ -144,9 +151,27 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 
-  // Enqueue an async scrape — the Railway worker picks it up. Use a stable
-  // jobId per (creatorId, minute-bucket) so repeated clicks within the same
-  // minute collapse into one job instead of spamming the queue.
+  // YouTube short-circuit: don't enqueue, record explanatory scrapeError.
+  if (result.creator.platform === "YOUTUBE") {
+    try {
+      await prisma.publicCreator.update({
+        where: { id: result.creator.id },
+        data: { scrapeError: YOUTUBE_SCRAPER_PENDING_MESSAGE },
+      });
+    } catch {
+      // Best-effort.
+    }
+    return NextResponse.json({
+      creator: { ...result.creator, scrapeError: YOUTUBE_SCRAPER_PENDING_MESSAGE },
+      alreadyExisted: result.alreadyExisted,
+      queued: false,
+      note: YOUTUBE_SCRAPER_PENDING_MESSAGE,
+    });
+  }
+
+  // Enqueue an async scrape for IG/TikTok. The Railway worker picks it up.
+  // Use a stable jobId per (creatorId, minute-bucket) so repeated clicks
+  // within the same minute collapse into one job.
   const bucket = Math.floor(Date.now() / 60_000);
   try {
     await scrapeQueue.add(
@@ -155,11 +180,9 @@ export async function PUT(req: NextRequest) {
       { jobId: `admin-add-${result.creator.id}-${bucket}` },
     );
   } catch (queueErr) {
-    // codex-review-P1: queue failed (Redis down, etc.). Record the failure
-    // on the row so the next bulk refresh / cron picks it up, and report
-    // 502 so the admin UI surfaces the problem. We DON'T roll back the
-    // upsert — the row is benign without a scrape, and a manual rescrape
-    // button is right there in the UI.
+    // Queue failed (Redis down, etc.). Record the failure on the row so the
+    // next bulk refresh / cron picks it up, and report 502 so the admin UI
+    // surfaces the problem.
     const queueMsg =
       queueErr instanceof Error ? queueErr.message : String(queueErr);
     try {
@@ -168,7 +191,7 @@ export async function PUT(req: NextRequest) {
         data: { scrapeError: `Queue failure: ${queueMsg}` },
       });
     } catch {
-      // Best-effort — swallow secondary errors so we still return a clean response.
+      // Best-effort.
     }
     return NextResponse.json(
       {
@@ -212,13 +235,21 @@ export async function PATCH(req: NextRequest) {
 
   const creator = await prisma.publicCreator.findUnique({
     where: { id: creatorId },
-    select: { id: true },
+    select: { id: true, platform: true },
   });
 
   if (!creator) {
     return NextResponse.json(
       { error: "Creator not found" },
       { status: 404 }
+    );
+  }
+
+  // YouTube rescrape short-circuit (same reason as PUT).
+  if (creator.platform === "YOUTUBE") {
+    return NextResponse.json(
+      { error: YOUTUBE_SCRAPER_PENDING_MESSAGE },
+      { status: 501 },
     );
   }
 
@@ -355,7 +386,9 @@ export async function POST(_req: NextRequest) {
   const maxCreators = settings.inspirationMaxScrapePerRun;
 
   // Pick the oldest-scraped creators first so each bulk run cycles through.
+  // Skip YouTube creators — the worker can't scrape them yet (codex-review-P1-v3).
   const creators = await prisma.publicCreator.findMany({
+    where: { platform: { not: "YOUTUBE" } },
     orderBy: { lastScrapedAt: "asc" },
     take: maxCreators,
     select: { id: true, username: true },

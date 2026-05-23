@@ -6,7 +6,9 @@
  *   - Backwards-compatible `{ platform, username }` payloads still work
  *   - Invalid URLs return 400
  *   - Missing auth returns 401/403
- *   - The scrape queue is always enqueued
+ *   - The scrape queue is always enqueued for IG/TikTok
+ *   - YouTube short-circuits: row saved, no enqueue, scrapeError set
+ *     (codex-review-P1-v3)
  *   - Re-adding an existing creator surfaces `alreadyExisted: true`
  *   - When the scrape queue rejects, the row is preserved and a 502 is
  *     surfaced with a scrapeError set on the row (codex-review-P1).
@@ -95,7 +97,12 @@ vi.mock("@/lib/prisma", () => {
           if (!row) return null;
           if (!select) return row;
           if (select._count) return buildSelect(row);
-          return row;
+          // Build a partial response based on the select shape.
+          const out: any = {};
+          for (const k of Object.keys(select)) {
+            if (select[k]) out[k] = (row as any)[k];
+          }
+          return out;
         }),
         upsert: vi.fn(async ({ where, create, update, select }: any) => {
           const existing = findUniqueByPlatformUsername(where);
@@ -209,16 +216,6 @@ describe("PUT /api/admin/inspiration — add creator by URL or handle", () => {
     expect(scrapeQueueAdd).toHaveBeenCalledTimes(1);
   });
 
-  it("creates from a YouTube @handle URL", async () => {
-    const res = await PUT(makeReq({ url: "https://youtube.com/@mkbhd" }));
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.creator).toMatchObject({
-      platform: "YOUTUBE",
-      username: "mkbhd",
-    });
-  });
-
   it("accepts legacy { platform, username } payloads (backwards-compat)", async () => {
     const res = await PUT(
       makeReq({ platform: "INSTAGRAM", username: "babblershii" }),
@@ -280,17 +277,14 @@ describe("PUT /api/admin/inspiration — add creator by URL or handle", () => {
   });
 
   it("returns alreadyExisted=true when re-adding a creator", async () => {
-    // First add
     await PUT(makeReq({ url: "https://instagram.com/babblershii" }));
     scrapeQueueAdd.mockClear();
-    // Second add — same handle
     const res = await PUT(
       makeReq({ handle: "@babblershii", platform: "INSTAGRAM" }),
     );
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.alreadyExisted).toBe(true);
-    // Always re-enqueues, regardless of whether it existed before.
     expect(scrapeQueueAdd).toHaveBeenCalledTimes(1);
   });
 
@@ -314,7 +308,6 @@ describe("PUT /api/admin/inspiration — add creator by URL or handle", () => {
     const body = await res.json();
     expect(body.queued).toBe(false);
     expect(body.error).toMatch(/Redis unavailable/);
-    // The DB row was preserved AND its scrapeError was set so cron will retry.
     expect(store.creators.size).toBe(1);
     const row = [...store.creators.values()][0]!;
     expect(row.scrapeError).toMatch(/Redis unavailable/);
@@ -334,6 +327,36 @@ describe("PUT /api/admin/inspiration — add creator by URL or handle", () => {
   it("rejects youtu.be shortlink URLs", async () => {
     const res = await PUT(makeReq({ url: "https://youtu.be/@mkbhd" }));
     expect(res.status).toBe(400);
+    expect(scrapeQueueAdd).not.toHaveBeenCalled();
+  });
+
+  // codex-review-P1-v3: YouTube creators are saved but NOT enqueued
+  it("YouTube creators are saved with an explanatory scrapeError, never enqueued", async () => {
+    const res = await PUT(makeReq({ url: "https://youtube.com/@mkbhd" }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.creator).toMatchObject({
+      platform: "YOUTUBE",
+      username: "mkbhd",
+    });
+    expect(body.queued).toBe(false);
+    expect(body.creator.scrapeError).toMatch(/YouTube scraping is not yet/);
+    expect(body.note).toMatch(/YouTube scraping is not yet/);
+    // The TikTok/IG scrape queue must NEVER be called for a YouTube row —
+    // otherwise the worker would fall through to scrapeTikTokInspiration().
+    expect(scrapeQueueAdd).not.toHaveBeenCalled();
+    // Row should be persisted so admins can still curate niche/popular flags.
+    expect(store.creators.size).toBe(1);
+  });
+
+  it("YouTube creators created via handle+platform also short-circuit (no enqueue)", async () => {
+    const res = await PUT(
+      makeReq({ handle: "mkbhd", platform: "YOUTUBE" }),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.creator.platform).toBe("YOUTUBE");
+    expect(body.queued).toBe(false);
     expect(scrapeQueueAdd).not.toHaveBeenCalled();
   });
 });
