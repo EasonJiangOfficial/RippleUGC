@@ -3,7 +3,8 @@
  * Returns comprehensive dashboard metrics including platform post stats.
  *
  * POST /api/dashboard
- * Triggers a view count refresh (rate-limited: FREE 1/day, PRO 10/day).
+ * Triggers a view count refresh. Daily caps live in SiteSettings
+ * (`maxFreeRefreshes` / `maxProRefreshes`) — defaults: FREE 1/day, PRO 3/day.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
@@ -23,6 +24,7 @@ import {
   utcStartOfDay,
   utcStartOfDayNDaysAgo,
 } from "@/lib/date-utc";
+import { claimDailyRefresh } from "@/lib/refresh-cap";
 
 export async function GET(_req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -45,8 +47,8 @@ export async function GET(_req: NextRequest) {
       instagramViews: 1_341_892,
       tiktokViews: 1_141_327,
       youtubeViews: 0,
-      refreshCount: 2,
-      maxRefreshes: 10,
+      refreshCount: 1,
+      maxRefreshes: 3,
       canRefresh: true,
       recentPosts: [
         { id: "demo-1", description: "Morning routine for finals week 📚", status: "PUBLISHED", scheduledAt: subHours(new Date(), 2).toISOString(), campaign: { id: "c1", name: "Study Content", color: "#6366f1" }, targets: [{ connectedAccount: { platform: "INSTAGRAM", username: "studywithjess" }, status: "PUBLISHED", viewCount: 45_230 }], video: { id: "v1", filename: "morning-routine.mp4" } },
@@ -390,9 +392,15 @@ export async function POST(_req: NextRequest) {
   const settings = await getSiteSettings();
   const plan = user.plan as string;
   const maxRefreshes = (plan === "PRO" || plan === "ADMIN") ? settings.maxProRefreshes : settings.maxFreeRefreshes;
+  // Capture `now` ONCE — the same instant drives both the UTC-day comparison
+  // and the row stamp. Re-evaluating `new Date()` in two places can land on
+  // opposite sides of 00:00 UTC, which would increment today's count but
+  // stamp the row with tomorrow's date (or vice-versa), silently consuming
+  // the next day's quota.
+  const now = new Date();
   const isToday =
-    user.dashboardRefreshDate &&
-    isSameUtcDay(user.dashboardRefreshDate, new Date());
+    user.dashboardRefreshDate !== null &&
+    isSameUtcDay(user.dashboardRefreshDate, now);
   const currentCount = isToday ? user.dashboardRefreshCount : 0;
 
   if (plan !== "ADMIN" && currentCount >= maxRefreshes) {
@@ -408,13 +416,30 @@ export async function POST(_req: NextRequest) {
     );
   }
 
-  await prisma.user.update({
-    where: { id: userId! },
-    data: {
-      dashboardRefreshCount: isToday ? { increment: 1 } : 1,
-      dashboardRefreshDate: new Date(),
-    },
-  });
+  // Atomic claim. `claimDailyRefresh` issues mutually-exclusive
+  // updateMany writes so that under concurrent UTC rollover, the second
+  // request can't silently consume a slot for free (codex round-2: a
+  // stale-`isToday` write could overwrite the first request's reset with
+  // its own `1` instead of incrementing). Admin bypasses the cap.
+  const { claimed, count: postClaimCount } = await claimDailyRefresh(
+    prisma.user,
+    userId!,
+    plan,
+    maxRefreshes,
+    now,
+  );
+  if (!claimed) {
+    return NextResponse.json(
+      {
+        error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
+          plan === "FREE" ? "Upgrade to Pro for more daily refreshes." : ""
+        }`,
+        refreshCount: maxRefreshes,
+        maxRefreshes,
+      },
+      { status: 429 },
+    );
+  }
 
   // Full rows — syncPostsForAccount needs provider + providerAccountId in
   // addition to the legacy direct-API fields.
@@ -464,7 +489,13 @@ export async function POST(_req: NextRequest) {
 
   return NextResponse.json({
     updated: totalSynced,
-    refreshCount: currentCount + 1,
+    // Use the post-claim count from the helper, NOT `currentCount + 1`.
+    // Under concurrent claims `currentCount` is the stale pre-claim
+    // value — the authoritative count comes from the row read inside
+    // the helper. Falls back to the optimistic estimate only if the
+    // helper somehow returned undefined (shouldn't happen on
+    // claimed:true).
+    refreshCount: postClaimCount ?? currentCount + 1,
     maxRefreshes,
   });
 }

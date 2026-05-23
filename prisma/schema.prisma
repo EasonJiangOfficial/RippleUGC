@@ -522,7 +522,7 @@ model SiteSettings {
   prePostScrollMin    Int      @default(5)
   postPostScrollMin   Int      @default(5)
   maxFreeRefreshes    Int      @default(1)
-  maxProRefreshes     Int      @default(10)
+  maxProRefreshes     Int      @default(3)
   viewFreezeDays      Int      @default(30)
   maintenanceMode     Boolean  @default(false)
 

@@ -6,6 +6,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { isSameUtcDay } from "@/lib/date-utc";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -32,10 +33,13 @@ export async function POST(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
 
-  // Rate limit
+  // Rate limit — UTC-anchored day comparison (matches the single-source
+  // scrape route and /api/dashboard). Local-TZ `toDateString()` made the
+  // reset boundary depend on the runtime TZ, which drifted from the other
+  // refresh counters that use UTC.
   const isToday =
-    campaign.viewsRefreshDate &&
-    new Date(campaign.viewsRefreshDate).toDateString() === new Date().toDateString();
+    campaign.viewsRefreshDate !== null &&
+    isSameUtcDay(campaign.viewsRefreshDate, new Date());
   const refreshCount = isToday ? campaign.viewsRefreshCount : 0;
   if (refreshCount >= 3) {
     return NextResponse.json(
