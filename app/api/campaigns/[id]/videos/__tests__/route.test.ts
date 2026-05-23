@@ -157,4 +157,128 @@ describe("GET /api/campaigns/[id]/videos", () => {
     expect(body.videos[0].posts[0].platform).toBe("YOUTUBE");
     expect(body.videos[0].totalViews).toBe(9_999);
   });
+
+  it("sorts matched groups by MAX(member.postedAt), not first member", async () => {
+    // Group A: latest member posted 2026-05-08 (IG Wednesday).
+    // Standalone B: posted 2026-05-09 (newest single).
+    // Standalone C: posted 2026-05-05 (older).
+    // Expected order: B (05-09), A (05-08), C (05-05).
+    mockPrisma.campaign.findFirst.mockResolvedValueOnce({
+      connectedAccounts: [{ id: "acc-ig" }, { id: "acc-tt" }],
+    });
+    // Intentionally NOT pre-sorted by postedAt — the route must compute its
+    // own MAX-based sort regardless of Prisma's return order.
+    mockPrisma.platformPost.findMany.mockResolvedValueOnce([
+      platformPost({
+        id: "a-tt",
+        platform: "TIKTOK",
+        // Earlier than the IG member — this would have been posts[0] under
+        // the old "first-member" sort logic and incorrectly demoted group A.
+        postedAt: new Date("2026-05-05T00:00:00Z"),
+        connectedAccount: { username: "eason.lifts", platform: "TIKTOK" },
+        unifiedVideoLink: { unifiedVideoId: "uv-A" },
+      }),
+      platformPost({
+        id: "a-ig",
+        platform: "INSTAGRAM",
+        postedAt: new Date("2026-05-08T00:00:00Z"), // MAX for group A
+        connectedAccount: { username: "eason.lifts", platform: "INSTAGRAM" },
+        unifiedVideoLink: { unifiedVideoId: "uv-A" },
+      }),
+      platformPost({
+        id: "b-solo",
+        platform: "INSTAGRAM",
+        postedAt: new Date("2026-05-09T00:00:00Z"),
+        connectedAccount: { username: "eason.lifts", platform: "INSTAGRAM" },
+        unifiedVideoLink: null,
+      }),
+      platformPost({
+        id: "c-solo",
+        platform: "TIKTOK",
+        postedAt: new Date("2026-05-05T00:00:00Z"),
+        connectedAccount: { username: "eason.lifts", platform: "TIKTOK" },
+        unifiedVideoLink: null,
+      }),
+    ]);
+
+    const res = await GET(makeRequest(), { params });
+    const body = await res.json();
+
+    expect(body.videos.map((v: { id: string }) => v.id)).toEqual([
+      "b-solo", // 2026-05-09
+      "uv-A",   // MAX = 2026-05-08
+      "c-solo", // 2026-05-05
+    ]);
+    // And the matched-group card surfaces the MAX as its own `postedAt`,
+    // not the first-member's earlier timestamp.
+    const groupA = body.videos.find((v: { id: string }) => v.id === "uv-A");
+    expect(new Date(groupA.postedAt).toISOString()).toBe("2026-05-08T00:00:00.000Z");
+  });
+
+  it("breaks postedAt ties on id descending for deterministic ordering", async () => {
+    // Two standalone posts with the exact same postedAt — order must be
+    // stable across reloads, driven by id descending.
+    const t = new Date("2026-05-05T12:00:00Z");
+    mockPrisma.campaign.findFirst.mockResolvedValueOnce({
+      connectedAccounts: [{ id: "acc-1" }],
+    });
+    mockPrisma.platformPost.findMany.mockResolvedValueOnce([
+      platformPost({
+        id: "post-aaa",
+        postedAt: t,
+        unifiedVideoLink: null,
+      }),
+      platformPost({
+        id: "post-zzz",
+        postedAt: t,
+        unifiedVideoLink: null,
+      }),
+    ]);
+
+    const res = await GET(makeRequest(), { params });
+    const body = await res.json();
+
+    // id-desc tiebreaker → "post-zzz" before "post-aaa".
+    expect(body.videos.map((v: { id: string }) => v.id)).toEqual([
+      "post-zzz",
+      "post-aaa",
+    ]);
+  });
+
+  it("handles a matched group with one not-yet-posted member (null postedAt mixed with a real date)", async () => {
+    // Defensive: PlatformPost.postedAt is non-null in the schema, but the
+    // sort helper should still surface the real timestamp if a future
+    // migration ever loosens that constraint. The route reduce skips nulls
+    // and the group's serialized `postedAt` reflects the only real member.
+    mockPrisma.campaign.findFirst.mockResolvedValueOnce({
+      connectedAccounts: [{ id: "acc-ig" }, { id: "acc-tt" }],
+    });
+    mockPrisma.platformPost.findMany.mockResolvedValueOnce([
+      platformPost({
+        id: "ig-null",
+        platform: "INSTAGRAM",
+        // Cast through `as any` so the test exercises the null branch.
+        postedAt: null as unknown as Date,
+        connectedAccount: { username: "eason.lifts", platform: "INSTAGRAM" },
+        unifiedVideoLink: { unifiedVideoId: "uv-mixed" },
+      }),
+      platformPost({
+        id: "tt-real",
+        platform: "TIKTOK",
+        postedAt: new Date("2026-05-12T00:00:00Z"),
+        connectedAccount: { username: "eason.lifts", platform: "TIKTOK" },
+        unifiedVideoLink: { unifiedVideoId: "uv-mixed" },
+      }),
+    ]);
+
+    const res = await GET(makeRequest(), { params });
+    const body = await res.json();
+
+    expect(body.videos).toHaveLength(1);
+    expect(body.videos[0].id).toBe("uv-mixed");
+    // The group's MAX-derived postedAt is the only non-null member's date.
+    expect(new Date(body.videos[0].postedAt).toISOString()).toBe(
+      "2026-05-12T00:00:00.000Z",
+    );
+  });
 });

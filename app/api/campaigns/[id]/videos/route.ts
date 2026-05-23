@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { sortVideosByMostRecentMatch } from "@/lib/matching/sort";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -75,29 +76,40 @@ export async function GET(_req: NextRequest, { params }: Params) {
   }
 
   // Build video cards
-  const videos = [
+  const unsortedVideos = [
     // Matched groups
-    ...[...groupedByUnified.entries()].map(([uvId, posts]) => ({
-      id: uvId,
-      posts: posts.map((p) => ({
-        id: p.id,
-        platform: p.platform,
-        platformPostId: p.platformPostId,
-        caption: p.caption,
-        mediaUrl: p.mediaUrl,
-        viewCount: p.viewCount,
-        likeCount: p.likeCount,
-        commentCount: p.commentCount,
-        postedAt: p.postedAt,
-        username: p.connectedAccount.username,
-      })),
-      totalViews: posts.reduce((s, p) => s + p.viewCount, 0),
-      totalLikes: posts.reduce((s, p) => s + p.likeCount, 0),
-      totalComments: posts.reduce((s, p) => s + p.commentCount, 0),
-      caption: posts.find((p) => p.caption)?.caption ?? null,
-      mediaUrl: posts.find((p) => p.mediaUrl)?.mediaUrl ?? null,
-      postedAt: posts[0]?.postedAt ?? null,
-    })),
+    ...[...groupedByUnified.entries()].map(([uvId, posts]) => {
+      // `postedAt` on the group is the MAX across members — when a creator
+      // posts to TikTok Monday and Instagram Wednesday, the card shows
+      // "Wednesday" because that's the freshest platform appearance. This
+      // mirrors the sort key (MAX) so the badge and the order stay in sync.
+      const maxPostedAt = posts.reduce<Date | null>((acc, p) => {
+        if (!p.postedAt) return acc;
+        if (!acc || p.postedAt > acc) return p.postedAt;
+        return acc;
+      }, null);
+      return {
+        id: uvId,
+        posts: posts.map((p) => ({
+          id: p.id,
+          platform: p.platform,
+          platformPostId: p.platformPostId,
+          caption: p.caption,
+          mediaUrl: p.mediaUrl,
+          viewCount: p.viewCount,
+          likeCount: p.likeCount,
+          commentCount: p.commentCount,
+          postedAt: p.postedAt,
+          username: p.connectedAccount.username,
+        })),
+        totalViews: posts.reduce((s, p) => s + p.viewCount, 0),
+        totalLikes: posts.reduce((s, p) => s + p.likeCount, 0),
+        totalComments: posts.reduce((s, p) => s + p.commentCount, 0),
+        caption: posts.find((p) => p.caption)?.caption ?? null,
+        mediaUrl: posts.find((p) => p.mediaUrl)?.mediaUrl ?? null,
+        postedAt: maxPostedAt,
+      };
+    }),
     // Standalone singles
     ...standalonePosts.map((p) => ({
       id: p.id,
@@ -120,11 +132,14 @@ export async function GET(_req: NextRequest, { params }: Params) {
       mediaUrl: p.mediaUrl,
       postedAt: p.postedAt,
     })),
-  ].sort((a, b) => {
-    const dateA = a.postedAt ? new Date(a.postedAt).getTime() : 0;
-    const dateB = b.postedAt ? new Date(b.postedAt).getTime() : 0;
-    return dateB - dateA;
-  });
+  ];
+
+  // Sort by MAX(member.postedAt) so the freshest cross-platform match wins
+  // — see lib/matching/sort.ts for the rationale. Done in-memory after the
+  // Prisma fetch; fine for typical campaign sizes (<500 cards). If a single
+  // campaign ever grows beyond that, the cleaner path is a denormalized
+  // `lastPostedAt` column on UnifiedVideo updated by the worker.
+  const videos = sortVideosByMostRecentMatch(unsortedVideos);
 
   return NextResponse.json({ videos });
 }
