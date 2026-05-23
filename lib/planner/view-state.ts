@@ -55,6 +55,24 @@ export function writeView(view: PlannerView): void {
   }
 }
 
+/**
+ * Publishing-pipeline statuses considered "terminal" for the purpose of
+ * the Active-view filter. A post in the POSTED phase only disappears
+ * from Active if the publishing pipeline is ALSO done (so the post isn't
+ * silently queued to publish in the background while hidden).
+ *
+ * Codex pass-2 P1: a SCHEDULED post manually marked POSTED would
+ * otherwise vanish from Active while still publishing later — fix here
+ * by requiring BOTH axes to be terminal.
+ */
+const TERMINAL_PUBLISH_STATUSES: ReadonlySet<string> = new Set<string>([
+  "PUBLISHED",
+  "PARTIALLY_PUBLISHED",
+  "CANCELLED",
+  "FAILED",
+  "REJECTED",
+]);
+
 export function postVisibleInView(phase: CreativePhase, view: PlannerView): boolean {
   if (view === "all") return true;
   return !TERMINAL_PHASES.has(phase);
@@ -65,9 +83,14 @@ export function visiblePostsForView(
   view: PlannerView,
 ): PlannerPost[] {
   if (view === "all") return [...posts];
-  return posts.filter((p) =>
-    postVisibleInView(coerceCreativePhase(p.creativePhase), view),
-  );
+  // Active view: a POSTED-phase post is only hidden if the publishing
+  // status is ALSO terminal. Otherwise we'd silently hide a SCHEDULED
+  // post that a user manually marked POSTED (it'd still publish later).
+  return posts.filter((p) => {
+    const phase = coerceCreativePhase(p.creativePhase);
+    if (!TERMINAL_PHASES.has(phase)) return true;
+    return !TERMINAL_PUBLISH_STATUSES.has(p.status);
+  });
 }
 
 export function phasesForView(view: PlannerView): CreativePhase[] {

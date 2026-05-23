@@ -561,10 +561,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls } = parsed.data;
 
-  // Determine the OTHER fields the caller is also trying to change. If the
-  // request is "creativePhase-only" (or creativePhase + manualPostUrls,
-  // which goes hand-in-hand) we skip the editable-statuses guard so the
-  // user can tag any post's phase regardless of publishing state.
+  // Determine the OTHER fields the caller is also trying to change. The
+  // editable-statuses guard is BYPASSED only when the request is
+  // creativePhase-only (or creativePhase + manualPostUrls — manualPostUrls
+  // is tied to the manual "Posted" flow and only makes sense alongside a
+  // creativePhase change). A URL-only PATCH on a PUBLISHED post would
+  // sidestep the guard with no business reason — gate it.
+  // (Codex review pass 2 — P2.)
   const editsOtherFields =
     description !== undefined ||
     hashtags !== undefined ||
@@ -572,7 +575,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     scheduledAt !== undefined ||
     videoId !== undefined ||
     postToAccountIds !== undefined ||
-    nextStatus !== undefined;
+    nextStatus !== undefined ||
+    (manualPostUrls !== undefined && creativePhase === undefined);
 
   // Statuses the creator can still edit / move out of via this PATCH route.
   // REJECTED is included so the creator can fix-and-requeue (matrix allows

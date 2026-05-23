@@ -6,7 +6,7 @@
  * statuses no longer hide rows from the Active view — they stay visible
  * unless the user has manually moved them to POSTED.
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
 import {
   DEFAULT_VIEW,
   TERMINAL_PHASES,
@@ -106,6 +106,31 @@ describe("visiblePostsForView", () => {
     expect(visiblePostsForView(posts, "active")).toHaveLength(2);
     expect(visiblePostsForView(posts, "all")).toHaveLength(2);
   });
+
+  it("POSTED phase stays visible in Active when publishing is still pending (codex P1)", () => {
+    // A creator may pre-mark a SCHEDULED post as POSTED (e.g. they
+    // posted natively before the worker ran). We don't want the row to
+    // disappear from Active while it's still queued to publish.
+    const posts: PlannerPost[] = [
+      makePost({ id: "scheduled-posted", status: "SCHEDULED", creativePhase: "POSTED" }),
+      makePost({ id: "pending-posted", status: "PENDING_APPROVAL", creativePhase: "POSTED" }),
+      makePost({ id: "fully-posted", status: "PUBLISHED", creativePhase: "POSTED" }),
+    ];
+    const visible = visiblePostsForView(posts, "active");
+    expect(visible.map((p) => p.id).sort()).toEqual([
+      "pending-posted",
+      "scheduled-posted",
+    ]);
+  });
+
+  it("POSTED + terminal publish status (FAILED/CANCELLED/REJECTED) hidden in Active", () => {
+    const posts: PlannerPost[] = [
+      makePost({ id: "failed-posted", status: "FAILED", creativePhase: "POSTED" }),
+      makePost({ id: "cancelled-posted", status: "CANCELLED", creativePhase: "POSTED" }),
+      makePost({ id: "rejected-posted", status: "REJECTED", creativePhase: "POSTED" }),
+    ];
+    expect(visiblePostsForView(posts, "active")).toHaveLength(0);
+  });
 });
 
 describe("phasesForView", () => {
@@ -158,5 +183,3 @@ describe("readView / writeView (SSR-safe)", () => {
   });
 });
 
-// noop for stricter TS when afterAll isn't in scope without import
-function afterAll(_fn: () => void): void { _fn(); }
