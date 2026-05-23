@@ -16,6 +16,28 @@ import {
 /** Signed-URL lifetime for assets the worker downloads (2 hours). */
 const ASSET_URL_TTL_SEC = 2 * 60 * 60;
 
+/** Production fallback if NEXTAUTH_URL is not set in the worker env. */
+const RIPPLE_DEFAULT_BASE_URL = "https://rippleugc.com";
+
+/**
+ * Build the Ripple-side `/portfolio/<id>/keep` URL the deployed static
+ * portfolio's TrialCountdownBanner points at. The relay page on Ripple side
+ * verifies portfolio ownership (via email confirmation — the public static
+ * site cannot carry a magic-link token without leaking it to anyone viewing
+ * the portfolio) and then creates a Stripe Checkout session.
+ *
+ * Exported so tests can pin the URL shape without booting the worker.
+ */
+export function buildKeepLiveUrl(
+  portfolioId: string,
+  baseUrl: string = process.env.NEXTAUTH_URL ?? RIPPLE_DEFAULT_BASE_URL,
+): string {
+  // Strip a trailing slash defensively — `NEXTAUTH_URL` should not carry one,
+  // but a stray value should never produce `https://host//portfolio/...`.
+  const base = baseUrl.replace(/\/+$/, "");
+  return `${base}/portfolio/${encodeURIComponent(portfolioId)}/keep`;
+}
+
 export interface BriefAsset {
   id: string;
   kind: PortfolioAsset["kind"];
@@ -53,6 +75,15 @@ export interface PortfolioBrief {
   trial: {
     trialEndsAt: string | null;
     isPaid: boolean;
+    /**
+     * Where the static portfolio's "Keep this site live" button points.
+     *
+     * Resolves to a Ripple-side relay (`/portfolio/<id>/keep`) that
+     * authenticates the creator (email confirmation — the public static
+     * site cannot carry a magic-link token safely) and forwards to Stripe
+     * Checkout. Null only when isPaid is true (no upgrade needed).
+     */
+    upgradeUrl: string | null;
   };
 }
 
