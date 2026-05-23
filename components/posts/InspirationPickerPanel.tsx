@@ -100,8 +100,15 @@ export function InspirationPickerPanel({
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Pending PATCH (debounce double-clicks).
+  // Pending PATCH (debounce double-clicks). State is for rendering the
+  // disabled/loading state on the card; the REF is the actual lock —
+  // state updates are async and two rapid clicks can race the state
+  // setter and both pass the guard (codex-review-3).
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
+  const submittingKeyRef = useRef<string | null>(null);
+  // Monotonic sequence so a late-arriving response from a superseded
+  // request can't clobber a newer one.
+  const submitSeq = useRef(0);
 
   // Keyboard focus index inside the filtered grid.
   const [focusIndex, setFocusIndex] = useState(0);
@@ -233,8 +240,14 @@ export function InspirationPickerPanel({
   const handlePick = useCallback(
     async (card: ReferenceVideoCard) => {
       const key = keyForCard(card);
-      if (submittingKey) return;
+      // Ref-based lock — state updates are async, so two rapid clicks
+      // can race past a `if (submittingKey)` guard. The ref is set
+      // synchronously here so the second click sees the lock immediately
+      // (codex-review-3).
+      if (submittingKeyRef.current) return;
+      submittingKeyRef.current = key;
       setSubmittingKey(key);
+      const mySeq = ++submitSeq.current;
       try {
         const res = await fetch(
           `/api/posts/${postId}/reference-video`,
@@ -247,6 +260,11 @@ export function InspirationPickerPanel({
             }),
           },
         );
+        // Late-arriving response from a superseded request is dropped
+        // (codex-review-3): if the user clicked card A, cancelled by
+        // clicking card B via the inner lock, then a third response
+        // from a future race shouldn't toast/select.
+        if (mySeq !== submitSeq.current) return;
         if (!res.ok) {
           let msg = "Failed to attach reference video.";
           try {
@@ -256,7 +274,9 @@ export function InspirationPickerPanel({
             /* ignore */
           }
           if (res.status === 403) {
-            toast.error("Reference videos are a Pro feature — upgrade to enable.");
+            toast.error(
+              "Reference videos are a Pro feature — upgrade to enable.",
+            );
           } else {
             toast.error(msg);
           }
@@ -279,16 +299,20 @@ export function InspirationPickerPanel({
           snapshot,
         });
       } catch (err) {
+        if (mySeq !== submitSeq.current) return;
         toast.error(
           err instanceof Error
             ? err.message
             : "Network error attaching reference.",
         );
       } finally {
-        setSubmittingKey(null);
+        if (mySeq === submitSeq.current) {
+          submittingKeyRef.current = null;
+          setSubmittingKey(null);
+        }
       }
     },
-    [postId, submittingKey, toast, onPicked],
+    [postId, toast, onPicked],
   );
 
   // ─── Keyboard navigation ────────────────────────────────────────────────
@@ -381,22 +405,28 @@ export function InspirationPickerPanel({
           />
         </div>
 
-        {/* Grid */}
+        {/* Grid — semantically a list of selectable items, visually a 2-col
+         * CSS grid. We use role="list" + role="listitem" on the container
+         * and let each card stay a native <button>. The old role="grid" /
+         * role="gridcell" pattern stripped the button semantics from the
+         * cards and didn't define a row structure — AT couldn't model
+         * "selectable video buttons" reliably (codex-review-5). */}
         <div
-          role="grid"
+          role="list"
           aria-label="Inspiration videos"
           tabIndex={0}
           onKeyDown={handleGridKeyDown}
           className="grid grid-cols-2 gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/40 rounded-lg p-0.5"
         >
           {filtered.map((card, idx) => (
-            <Card
-              key={keyForCard(card)}
-              card={card}
-              focused={idx === focusIndex}
-              submitting={submittingKey === keyForCard(card)}
-              onClick={() => handlePick(card)}
-            />
+            <div key={keyForCard(card)} role="listitem">
+              <Card
+                card={card}
+                focused={idx === focusIndex}
+                submitting={submittingKey === keyForCard(card)}
+                onClick={() => handlePick(card)}
+              />
+            </div>
           ))}
         </div>
 
@@ -495,12 +525,16 @@ function Card({ card, focused, submitting, onClick }: CardProps) {
 
   return (
     <button
+      // Native button — no role override. The visual "focused" state is
+      // a Tailwind ring, not real DOM focus, so we expose it via
+      // aria-pressed for AT (the row IS pressed-style-selected when it's
+      // the keyboard-navigated item). codex-review-5.
       type="button"
-      role="gridcell"
-      aria-selected={focused}
+      aria-pressed={focused}
+      aria-label={`Use ${card.title?.trim() || "untitled"} as reference`}
       onClick={onClick}
       disabled={submitting}
-      className={`group flex flex-col text-left rounded-lg border border-themed overflow-hidden surface-card hover:border-blue-600/40 transition-colors ${
+      className={`group flex flex-col text-left w-full rounded-lg border border-themed overflow-hidden surface-card hover:border-blue-600/40 transition-colors ${
         focused ? "ring-2 ring-blue-600/60" : ""
       } ${submitting ? "opacity-60 cursor-wait" : ""}`}
     >
