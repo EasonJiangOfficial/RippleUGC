@@ -51,24 +51,32 @@ const hasCollage = collage.length > 0;
 // `Reveal.tsx#GroupProps` the prop is forwarded onto both the motion path
 // AND the reduced-motion path.
 //
+// Track recipe — matches the proven `ExampleUGC.astro` pattern:
+//   `repeat(auto-fit, minmax(min(100%, 240px), 320px))`
+// The `min(100%, 240px)` lower bound is the key fix: on a narrow phone
+// viewport (container ≈ 343px wide on a 375px iPhone), two 240px tracks
+// plus the 1rem gap don't fit (240+240+16 = 496 > 343), so `auto-fit`
+// collapses to one column and each tile gets the full 320px cap. On a
+// ≥544px viewport two 240-320px columns fit side by side. Using
+// `repeat(2, minmax(0, …))` instead (the previous form) forced two
+// columns at every viewport, shrinking tracks to ~150px on a 320-375px
+// phone — a real narrow-phone regression vs the established
+// ExampleUGC grid (codex external audit P1).
+//
 // Tile counts:
 //   1 photo  → single centered tile, capped at 320px
-//   2 photos → 2-col, each tile capped at 320px
-//   3 photos → 2-col asymmetric: the first tile spans two rows as a
-//               portrait spine so photos 2 + 3 stack in col 2 (clean
-//               2-col × 2-row collage)
-//   4 photos → flat 2×2 (no row-span — row-spanning the first tile would
-//               leave photo 4 alone on a third row with empty siblings)
-//
-// In every case the upper bound on each track is 320px (minmax 0↗320px)
-// so a tile can never sprawl to viewport-width, even when the wrap
-// collapses to one column on a 375px viewport.
+//   2-4 photos → `auto-fit` wraps based on viewport; capped at 320px per
+//                track. The 3-photo case asks for an asymmetric portrait
+//                spine (photo 0 row-spans 2), which only reads as a
+//                collage when two columns are present; on narrow viewports
+//                it degrades to a 1-col stack which is the intended
+//                graceful fallback (vs a cramped half-width 2-col).
 const collageGridStyle: CSSProperties = {
   display: "grid",
   gridTemplateColumns:
     collage.length <= 1
       ? "minmax(0, 320px)"
-      : "repeat(2, minmax(0, 320px))",
+      : "repeat(auto-fit, minmax(min(100%, 240px), 320px))",
   justifyContent: "center",
   gap: "1rem",
 };
