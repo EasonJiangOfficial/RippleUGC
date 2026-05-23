@@ -107,6 +107,7 @@ const navLinks = [
   <TrialCountdownBanner
     trialEndsAt={trial.trialEndsAt}
     isPaid={trial.isPaid}
+    upgradeUrl={trial.upgradeUrl ?? null}
   />
 
   <SiteNav brandName={form.displayName} links={navLinks} />

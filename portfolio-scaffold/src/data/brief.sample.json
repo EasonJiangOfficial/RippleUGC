@@ -69,6 +69,7 @@
   "assets": [],
   "trial": {
     "trialEndsAt": "2099-01-01T00:00:00.000Z",
-    "isPaid": false
+    "isPaid": false,
+    "upgradeUrl": "https://rippleugc.com/portfolio/pf_sample/keep"
   }
 }

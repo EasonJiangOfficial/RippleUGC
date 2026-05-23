@@ -68,6 +68,34 @@ export function limitTokenVerify(ip: string): Promise<RateLimitResult> {
 }
 
 /**
+ * Per-IP attempt limit for the `/api/portfolio/[id]/keep` email-confirmation
+ * relay — each call creates a Stripe Checkout session, so we cap it tighter
+ * than read paths. failClosed protects against an attacker pinning Redis
+ * down to enumerate emails by brute force.
+ */
+export function limitKeepLiveByIp(ip: string): Promise<RateLimitResult> {
+  return checkRateLimit(`pf:keep:ip:${ip}`, {
+    maxRequests: 10,
+    windowSec: 600,
+    failClosed: true,
+  });
+}
+
+/**
+ * Per-portfolio attempt limit for the same endpoint — caps brute-force email
+ * guesses against a single portfolio even when distributed across IPs.
+ */
+export function limitKeepLiveByPortfolio(
+  portfolioId: string,
+): Promise<RateLimitResult> {
+  return checkRateLimit(`pf:keep:pf:${portfolioId}`, {
+    maxRequests: 10,
+    windowSec: 600,
+    failClosed: true,
+  });
+}
+
+/**
  * Global daily generation cap. Uses a fixed window keyed by the UTC date so
  * the worker can refuse to start a run when the cap is hit (operational
  * protection against runaway Claude-CLI usage).
