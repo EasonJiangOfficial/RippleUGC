@@ -1,0 +1,314 @@
+/**
+ * Tests for the incremental-sync cutoff applied to the Post for Me feed
+ * walker (`fetchSocialAccountFeed` inside `lib/providers/post-for-me.ts`).
+ *
+ * Rule under test (see lib/scrape/incremental-sync.ts):
+ *   STOP paginating once a post is BOTH > 30d old AND already in our DB.
+ *
+ * PFM doesn't promise sort order on the feed endpoint, but the cutoff
+ * fires PER ITEM (not per page), so an out-of-order known+old post mid-feed
+ * still triggers the stop correctly — and (old + known) is a strong "we're
+ * in already-synced tail" signal even out-of-order.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { ConnectedAccount } from "@prisma/client";
+
+const ORIGINAL_ENV = process.env;
+const mockAxiosGet = vi.fn();
+const mockAxiosPost = vi.fn();
+const mockPlatformPostUpsert = vi.fn();
+const mockPlatformPostFindMany = vi.fn();
+
+vi.mock("axios", async () => {
+  const actual = await vi.importActual<typeof import("axios")>("axios");
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      post: (...args: unknown[]) => mockAxiosPost(...args),
+      get: (...args: unknown[]) => mockAxiosGet(...args),
+    },
+    isAxiosError: actual.isAxiosError,
+  };
+});
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    platformPost: {
+      upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
+      findMany: (...args: unknown[]) => mockPlatformPostFindMany(...args),
+    },
+    connectedAccount: {
+      findUnique: async () => ({ campaign: null }),
+    },
+  },
+}));
+
+const DAY = 24 * 60 * 60 * 1000;
+const NOW = new Date("2026-05-23T12:00:00.000Z");
+
+function isoDaysAgo(days: number): string {
+  return new Date(NOW.getTime() - days * DAY).toISOString();
+}
+
+function makeAccount(overrides: Partial<ConnectedAccount> = {}): ConnectedAccount {
+  return {
+    id: "acc-001",
+    userId: "user-001",
+    campaignId: null,
+    platform: "INSTAGRAM",
+    platformUserId: "ig-user",
+    username: "alice",
+    accessToken: "encrypted",
+    refreshToken: null,
+    tokenExpiresAt: null,
+    displayName: null,
+    profilePictureUrl: null,
+    followersCount: null,
+    followsCount: null,
+    mediaCount: null,
+    biography: null,
+    website: null,
+    profileSyncedAt: null,
+    fbPageId: null,
+    fbPageName: null,
+    pageAccessToken: null,
+    browserCookies: null,
+    cookieLinkedAt: null,
+    cookieExpiresAt: null,
+    autoWarmup: false,
+    proxyUrl: null,
+    fingerprintSeed: null,
+    disconnectedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    provider: "POST_FOR_ME",
+    providerAccountId: "sa_abc123",
+    ...overrides,
+  } as ConnectedAccount;
+}
+
+function feedItem(id: string, daysOld: number, platform: "instagram" | "tiktok" = "instagram") {
+  return {
+    platform,
+    platform_post_id: id,
+    posted_at: isoDaysAgo(daysOld),
+    caption: `post-${id}`,
+    media: [{ url: `https://cdn/${id}.mp4`, thumbnail_url: `https://cdn/${id}.jpg` }],
+    metrics: { likes: 1, comments: 0, views: 10, shares: 0, saved: 0 },
+  };
+}
+
+describe("POST_FOR_ME syncPosts — incremental cutoff", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.resetModules();
+    vi.setSystemTime(NOW);
+    process.env = { ...ORIGINAL_ENV };
+    process.env.POST_FOR_ME_API_KEY = "pfm_test_key";
+    process.env.NEXTAUTH_URL = "https://app.example.com";
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    process.env = ORIGINAL_ENV;
+  });
+
+  it("filters out known + > 30d-old posts on a single page without breaking pagination", async () => {
+    // PFM doesn't promise sort order on its feed endpoint (codex P1-1), so
+    // we DON'T stop pagination on the cutoff — we just drop already-synced
+    // old rows from the upsert list. has_more=false ends the walk here.
+    mockPlatformPostFindMany.mockResolvedValueOnce([
+      { platformPostId: "known-old" },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        data: [
+          feedItem("recent1", 1),
+          feedItem("recent2", 10),
+          feedItem("known-old", 60), // dropped — known + old
+          feedItem("gap-old", 70), // kept — backfill (unknown + old)
+        ],
+        meta: { cursor: null, has_more: false },
+      },
+    });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    const result = await postForMeProvider.syncPosts(makeAccount());
+
+    // 3 upserted (known-old filtered out), 1 HTTP call (no more pages).
+    expect(result.synced).toBe(3);
+    expect(mockAxiosGet).toHaveBeenCalledTimes(1);
+
+    const upsertedIds = mockPlatformPostUpsert.mock.calls.map(
+      (c) =>
+        (c[0] as { create: { platformPostId: string } }).create.platformPostId,
+    );
+    expect(upsertedIds).toEqual(["recent1", "recent2", "gap-old"]);
+  });
+
+  it("keeps draining pages even after a known + old hit so unordered feeds can't lose new uploads (codex P1-1)", async () => {
+    // Regression for the codex P1-1 finding: PFM doesn't promise newest-
+    // first order. A page-2 fresh upload (PFM put it late by accident)
+    // would be silently lost if we broke at the first known+old hit on
+    // page 1. The current "filter only" implementation guarantees it isn't.
+    mockPlatformPostFindMany.mockResolvedValueOnce([
+      { platformPostId: "known-old" },
+    ]);
+    mockAxiosGet
+      .mockResolvedValueOnce({
+        data: {
+          data: [
+            feedItem("recent1", 1),
+            feedItem("known-old", 60), // dropped, but DOESN'T stop pagination
+          ],
+          meta: { cursor: "p2", has_more: true },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: [
+            // The fresh upload that PFM happened to place on page 2.
+            feedItem("recent-late", 2),
+          ],
+          meta: { cursor: null, has_more: false },
+        },
+      });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    const result = await postForMeProvider.syncPosts(makeAccount());
+
+    expect(result.synced).toBe(2);
+    expect(mockAxiosGet).toHaveBeenCalledTimes(2);
+    const upsertedIds = mockPlatformPostUpsert.mock.calls.map(
+      (c) =>
+        (c[0] as { create: { platformPostId: string } }).create.platformPostId,
+    );
+    expect(upsertedIds).toEqual(["recent1", "recent-late"]);
+  });
+
+  it("does NOT filter old UNKNOWN posts — backfill gap, keep them in the upsert list", async () => {
+    mockPlatformPostFindMany.mockResolvedValueOnce([
+      { platformPostId: "known-old" },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        data: [
+          feedItem("recent", 1),
+          feedItem("known-old", 65), // filtered
+          feedItem("gap-old", 70), // kept (unknown + old)
+        ],
+        meta: { cursor: null, has_more: false },
+      },
+    });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+
+    const upsertedIds = mockPlatformPostUpsert.mock.calls.map(
+      (c) =>
+        (c[0] as { create: { platformPostId: string } }).create.platformPostId,
+    );
+    expect(upsertedIds).toEqual(["recent", "gap-old"]);
+  });
+
+  it("does NOT filter on force:true — webhook/reconcile callers get the full feed drain (codex P2)", async () => {
+    // `force: true` is the "ignore optimizations" knob used by the
+    // post-for-me webhook + pfm-reconcile paths. It must NOT apply the
+    // incremental cutoff or the user's "Refresh now" button would skip
+    // re-syncing old stable rows that may have actually changed.
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        data: [feedItem("recent", 1), feedItem("known-old", 60)],
+        meta: { cursor: null, has_more: false },
+      },
+    });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    const result = await postForMeProvider.syncPosts(makeAccount(), {
+      force: true,
+    });
+
+    // Both items upserted; the platformPost.findMany lookup is skipped.
+    expect(result.synced).toBe(2);
+    expect(mockPlatformPostFindMany).not.toHaveBeenCalled();
+  });
+
+  it("first-ever sync (empty knownIds) — walks the whole feed until has_more=false", async () => {
+    mockPlatformPostFindMany.mockResolvedValueOnce([]); // empty knownIds
+    mockAxiosGet
+      .mockResolvedValueOnce({
+        data: {
+          data: [feedItem("a", 1), feedItem("b", 50), feedItem("c", 200)],
+          meta: { cursor: "p2", has_more: true },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          data: [feedItem("d", 300)],
+          meta: { cursor: null, has_more: false },
+        },
+      });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    const result = await postForMeProvider.syncPosts(makeAccount());
+
+    expect(result.synced).toBe(4);
+    expect(mockAxiosGet).toHaveBeenCalledTimes(2);
+  });
+
+  it("does NOT stop on a recent + known post (newer than 30d → always rescrape for fresh metrics)", async () => {
+    mockPlatformPostFindMany.mockResolvedValueOnce([
+      { platformPostId: "known-recent" },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        data: [
+          feedItem("known-recent", 5), // KNOWN but < 30d → keep going
+          feedItem("after", 10),
+        ],
+        meta: { cursor: null, has_more: false },
+      },
+    });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    const result = await postForMeProvider.syncPosts(makeAccount());
+
+    expect(result.synced).toBe(2);
+    const upsertedIds = mockPlatformPostUpsert.mock.calls.map(
+      (c) =>
+        (c[0] as { create: { platformPostId: string } }).create.platformPostId,
+    );
+    expect(upsertedIds).toEqual(["known-recent", "after"]);
+  });
+
+  it("logs a cutoff-filter diagnostic line when a known + old item is dropped", async () => {
+    mockPlatformPostFindMany.mockResolvedValueOnce([
+      { platformPostId: "known-old" },
+    ]);
+    mockAxiosGet.mockResolvedValueOnce({
+      data: {
+        data: [feedItem("recent", 1), feedItem("known-old", 60)],
+        meta: { cursor: null, has_more: false },
+      },
+    });
+    mockPlatformPostUpsert.mockResolvedValue({});
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { postForMeProvider } = await import("../post-for-me");
+
+    await postForMeProvider.syncPosts(makeAccount());
+    const matched = logSpy.mock.calls.some((args) =>
+      args.some(
+        (a) => typeof a === "string" && a.includes("incremental-sync filter"),
+      ),
+    );
+    expect(matched).toBe(true);
+    logSpy.mockRestore();
+  });
+});

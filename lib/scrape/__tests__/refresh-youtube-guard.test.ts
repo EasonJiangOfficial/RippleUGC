@@ -16,6 +16,13 @@ vi.mock("@/lib/prisma", () => ({
       findUnique: findUniqueMock,
       update: vi.fn(),
     },
+    publicCreatorVideo: {
+      // refreshPublicCreator queries this to build the incremental-sync
+      // known-ids set; the YOUTUBE guard runs BEFORE we touch the scraper,
+      // but the findMany still executes so it needs a stub.
+      findMany: vi.fn(async () => []),
+      upsert: vi.fn(async () => ({})),
+    },
     connectedAccount: { findFirst: vi.fn(async () => null) },
   },
 }));
@@ -26,11 +33,13 @@ const igWeb = vi.hoisted(() => vi.fn());
 const igRapid = vi.hoisted(() => vi.fn());
 const igGraph = vi.hoisted(() => vi.fn());
 const igCreatorPostsRapid = vi.hoisted(() => vi.fn());
+const igCreatorPostsRapidWithCutoff = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/scrape/instagram-inspiration", () => ({
   scrapeInstagramInspiration: igGraph,
   scrapeInstagramViaRapidApi: igRapid,
   scrapeInstagramViaWebApi: igWeb,
   fetchInstagramCreatorPostsViaRapidApi: igCreatorPostsRapid,
+  fetchInstagramCreatorPostsViaRapidApiWithCutoff: igCreatorPostsRapidWithCutoff,
 }));
 
 const tiktokScrape = vi.hoisted(() => vi.fn(async () => [] as unknown[]));

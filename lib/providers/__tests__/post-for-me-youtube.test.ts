@@ -41,6 +41,9 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     platformPost: {
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
+      // syncPosts builds the incremental-sync known-ids set from this
+      // query. Default to empty (= first-ever sync, no cutoff fires).
+      findMany: async () => [],
     },
     // loadCampaignPaySnapshot (audit P0-1) — no campaign in these fixtures.
     connectedAccount: {
