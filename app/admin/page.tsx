@@ -32,6 +32,7 @@ import AdminFeedbackTab from "./components/AdminFeedbackTab";
 import AdminBrandBillingTab from "./components/AdminBrandBillingTab";
 import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
+import { useAdminTab } from "@/lib/hooks/useAdminTab";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -48,7 +49,10 @@ export default function AdminPage() {
   const [settingsForm, setSettingsForm] = useState<SiteSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [activeTab, setActiveTab] = useState<"stats" | "settings" | "manage" | "debug" | "costs" | "feedback" | "brand-billing" | "inspiration-content" | "portfolio-builder">("stats");
+  // Active tab is sourced from the URL (`?tab=<slug>`) so refreshes don't
+  // bounce the user back to Stats. The hook owns the allowlist + history
+  // strategy (router.replace, not push) — see lib/hooks/useAdminTab.ts.
+  const [activeTab, setActiveTab] = useAdminTab();
 
   // Usage tracker
   const [usageData, setUsageData] = useState<UsageData | null>(null);
