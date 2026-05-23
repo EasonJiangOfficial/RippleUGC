@@ -34,6 +34,10 @@ import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
+import {
+  readAdminApiResponse,
+  describeAdminApiError,
+} from "@/lib/admin/api-fetch";
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -247,14 +251,18 @@ export default function AdminPage() {
     setRefreshResult(null);
     try {
       const res = await fetch("/api/admin/inspiration", { method: "POST" });
-      const data = await res.json();
-      setRefreshResult(data.message ?? "Refresh complete");
+      const data = await readAdminApiResponse<{ message?: string }>(res);
+      setRefreshResult(data?.message ?? "Refresh queued");
       loadInspirationStats();
-      setTimeout(() => setRefreshResult(null), 8000);
-    } catch {
-      setRefreshResult("Refresh failed — network error");
+    } catch (err) {
+      // Previously this catch swallowed all errors (including TypeErrors
+      // from reading missing response fields) and labelled them "network
+      // error". Now we surface the real backend message — see
+      // lib/admin/api-fetch.ts.
+      setRefreshResult(`Refresh failed: ${describeAdminApiError(err)}`);
     } finally {
       setRefreshingCreators(false);
+      setTimeout(() => setRefreshResult(null), 8000);
     }
   };
 
@@ -272,22 +280,31 @@ export default function AdminPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ platform: addCreatorPlatform, username: trimmed }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setRefreshResult(`Error: ${data.error ?? "Failed to add creator"}`);
-      } else {
-        const cr = data.creator;
-        setRefreshResult(
-          `Added @${cr.username} (${cr.platform}) — ${cr.videoCount} videos scraped${data.refreshResult?.error ? ` (scrape warning: ${data.refreshResult.error})` : ""}`
-        );
-        setAddCreatorUsername("");
-        loadInspirationStats();
-      }
-      setTimeout(() => setRefreshResult(null), 8000);
-    } catch {
-      setRefreshResult("Failed to add creator — network error");
+      // The PUT endpoint enqueues an async scrape job (IG/TikTok) — it does
+      // NOT scrape synchronously. Old copy said "X videos scraped" which was
+      // misleading because the count reflected pre-existing videos, not work
+      // the click had just performed.
+      const data = await readAdminApiResponse<{
+        creator?: { username?: string; platform?: string };
+        queued?: boolean;
+        note?: string;
+      }>(res);
+      const cr = data?.creator;
+      const handle = cr?.username ?? trimmed;
+      const platform = cr?.platform ?? addCreatorPlatform;
+      const note = data?.note ? ` — ${data.note}` : "";
+      setRefreshResult(
+        data?.queued
+          ? `Queued scrape for @${handle} (${platform}) — videos will appear in a couple of minutes.${note}`
+          : `Saved @${handle} (${platform}).${note}`,
+      );
+      setAddCreatorUsername("");
+      loadInspirationStats();
+    } catch (err) {
+      setRefreshResult(`Failed to add creator: ${describeAdminApiError(err)}`);
     } finally {
       setAddingCreator(false);
+      setTimeout(() => setRefreshResult(null), 8000);
     }
   };
 
@@ -295,27 +312,36 @@ export default function AdminPage() {
 
   const handleSyncCreator = async (creatorId: string) => {
     setSyncingCreatorId(creatorId);
+    setRefreshResult(null);
+    // Look up the username from the already-loaded list so we can show
+    // "Sync queued for @foo" without depending on a response field that the
+    // PATCH endpoint never returned.
+    const creator = inspirationStats?.creators.find((c) => c.id === creatorId);
+    const label = creator ? `@${creator.username}` : "creator";
     try {
       const res = await fetch("/api/admin/inspiration", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ creatorId }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setRefreshResult(`Sync error: ${data.error ?? "Unknown error"}`);
-      } else {
-        const r = data.result;
-        setRefreshResult(
-          `Synced @${r.username}: ${r.videosFound} videos${r.error ? ` (error: ${r.error})` : ""}`
-        );
-        loadInspirationStats();
-      }
-      setTimeout(() => setRefreshResult(null), 8000);
-    } catch {
-      setRefreshResult("Sync failed — network error");
+      // The PATCH endpoint ONLY enqueues a BullMQ job. It returns
+      // `{ queued: true, creatorId }` — there is no `result.username` or
+      // `result.videosFound`. The previous code read `data.result.username`,
+      // which threw a TypeError on every successful click. That TypeError
+      // landed in the catch below and surfaced as "Sync failed — network
+      // error", masking the real (working!) behaviour.
+      await readAdminApiResponse<{ queued?: boolean; creatorId?: string }>(res);
+      setRefreshResult(
+        `Sync queued for ${label}. Scrape runs in the background — check back in a couple of minutes.`,
+      );
+      loadInspirationStats();
+    } catch (err) {
+      setRefreshResult(
+        `Sync failed for ${label}: ${describeAdminApiError(err)}`,
+      );
     } finally {
       setSyncingCreatorId(null);
+      setTimeout(() => setRefreshResult(null), 8000);
     }
   };
 
@@ -323,24 +349,21 @@ export default function AdminPage() {
 
   const handleDeleteCreator = async (creatorId: string) => {
     setDeletingCreatorId(creatorId);
+    setRefreshResult(null);
     try {
       const res = await fetch("/api/admin/inspiration", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ creatorId }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setRefreshResult(`Delete error: ${data.error ?? "Unknown error"}`);
-      } else {
-        setRefreshResult(data.message);
-        loadInspirationStats();
-      }
-      setTimeout(() => setRefreshResult(null), 8000);
-    } catch {
-      setRefreshResult("Delete failed — network error");
+      const data = await readAdminApiResponse<{ message?: string }>(res);
+      setRefreshResult(data?.message ?? "Creator deleted.");
+      loadInspirationStats();
+    } catch (err) {
+      setRefreshResult(`Delete failed: ${describeAdminApiError(err)}`);
     } finally {
       setDeletingCreatorId(null);
+      setTimeout(() => setRefreshResult(null), 8000);
     }
   };
 
