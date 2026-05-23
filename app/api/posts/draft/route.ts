@@ -23,9 +23,9 @@
  *   - scheduledAt      — caller-supplied OR today @ 09:00 local-ish
  *   - status           — SCHEDULED (existing default; status is independent
  *                        of whether the draft has a video yet)
- *   - pipelineStage    — "NOT_STARTED" (planner-only label; aligns with
- *                        the peer agent's CreativePhase=NOT_STARTED
- *                        default once their enum migration lands)
+ *   - creativePhase    — "NOT_STARTED" (planner-only label; the
+ *                        CreativePhase enum lives on ScheduledPost since
+ *                        the 20260523_creative_phase migration)
  *
  * Rate-limited (60/min) and plan-gated identically to POST /api/posts so
  * a free-trial-expired user can't flood the planner with draft rows.
@@ -49,11 +49,11 @@ const draftSchema = z.object({
    */
   scheduledAt: z.string().datetime().optional(),
   /**
-   * Initial creative-pipeline phase. Defaults to "NOT_STARTED" to align
-   * with the peer agent's CreativePhase enum (where NOT_STARTED is the
-   * canonical entry-point for newly-created drafts).
+   * Initial creative-pipeline phase. Defaults to "NOT_STARTED" — the
+   * CreativePhase enum value used by ScheduledPost.creativePhase for
+   * fresh drafts that haven't entered filming/editing/feedback yet.
    */
-  pipelineStage: z
+  creativePhase: z
     .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"])
     .optional(),
 });
@@ -97,7 +97,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { campaignId, scheduledAt, pipelineStage } = parsed.data;
+    const { campaignId, scheduledAt, creativePhase } = parsed.data;
 
     // Plan gating — same gate as POST /api/posts so an expired-trial user
     // doesn't bypass billing limits just by clicking "+ Add" repeatedly.
@@ -137,10 +137,10 @@ export async function POST(req: NextRequest) {
         description: "",
         scheduledAt: scheduledDate,
         status: "SCHEDULED",
-        // pipelineStage doubles as the peer agent's CreativePhase column
-        // until their enum migration consolidates the two. NOT_STARTED is
-        // the spec'd default for fresh drafts.
-        pipelineStage: pipelineStage ?? "NOT_STARTED",
+        // creativePhase is the canonical planner-section column on
+        // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
+        // NOT_STARTED is the spec'd default for fresh drafts.
+        creativePhase: creativePhase ?? "NOT_STARTED",
         ...(campaignId ? { campaignId } : {}),
       },
       include: {
@@ -161,7 +161,7 @@ export async function POST(req: NextRequest) {
         campaignId: draft.campaignId,
         video: null,
         targets: [],
-        pipelineStage: draft.pipelineStage,
+        creativePhase: draft.creativePhase,
         referenceVideoType: draft.referenceVideoType,
         referenceVideoId: draft.referenceVideoId,
         referenceVideoSnapshot: draft.referenceVideoSnapshot,

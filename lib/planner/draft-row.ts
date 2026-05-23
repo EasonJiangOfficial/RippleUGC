@@ -53,6 +53,10 @@ export function buildOptimisticDraft(args: OptimisticDraftArgs): OptimisticPost 
   return {
     id: args.tempId,
     status: "SCHEDULED",
+    // creativePhase mirrors the server-side default in POST /api/posts/draft
+    // so the optimistic row lands in the NOT_STARTED section immediately —
+    // matching where the canonical row will appear after reconcile.
+    creativePhase: "NOT_STARTED",
     description: "", // displays as "(untitled)" via firstLine() in PostPlannerTable
     scheduledAt: args.scheduledAtIso,
     campaignId: args.campaignId || null,
