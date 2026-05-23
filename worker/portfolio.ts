@@ -917,16 +917,26 @@ async function generatePortfolio(
       //       what it considered the project root.
       // Both are written to the live log AND the structured error context so
       // operators see "which dirs DO exist" without re-running.
+      // The generated site is LLM-authored from untrusted public input — a
+      // hostile build could name a file with embedded newlines, ANSI
+      // escapes, or other control characters that mangle the persisted log
+      // row and the admin display. JSON-encode each entry so control
+      // characters are escaped as visible \xHH / \uHHHH sequences before
+      // they ever touch logger output or the GenerationError context.
+      const sanitizeEntry = (name: string): string =>
+        JSON.stringify(name).slice(1, -1); // strip surrounding quotes
       const rootSnap = snapshotWorkdir(workdir, (p) =>
         readdirSync(p, { withFileTypes: true })
-          .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+          .map((d) => sanitizeEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
       );
       const siteSnap = snapshotWorkdir(siteDir, (p) =>
         readdirSync(p, { withFileTypes: true })
-          .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+          .map((d) => sanitizeEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
       );
+      const relDist = path.relative(workdir, distDir) || ".";
+      const relSite = path.relative(workdir, siteDir) || ".";
       logger.warn(
-        `BUILD: expected dist at ${path.relative(workdir, distDir) || "."} ` +
+        `BUILD: expected dist at ${relDist} ` +
           `but it is missing. workdir root entries: [${rootSnap.entries.join(", ")}]; ` +
           `site dir entries: [${siteSnap.entries.join(", ")}]`,
       );
@@ -940,17 +950,20 @@ async function generatePortfolio(
         {
           // workdirEntries/checks carry the WORKDIR ROOT snapshot — this is
           // the most useful view for spotting "build wrote one level up"
-          // bugs. siteDir info is in `notes` (it's the directory we expected
-          // to find `dist/` under, so its contents tell us what Astro
-          // actually emitted from its run).
+          // bugs. siteDir info goes in `notes`.
+          //
+          // Notes composition: the GenerationError sanitizer keeps the LAST
+          // ~4 KB of `notes` (tail-truncates the front). Put the volume-y
+          // siteDir entries FIRST and the key invariant — "expected distDir
+          // under npm cwd" — LAST, so a huge dir listing truncates from the
+          // front and the diagnostic line is always preserved.
           workdirEntries: rootSnap.entries,
           workdirChecks: rootSnap.checks,
           briefHash,
           notes:
-            `expected distDir=${path.relative(workdir, distDir) || "."} ` +
-            `(under npm cwd ${path.relative(workdir, siteDir) || "."}); ` +
             `siteDir entries=[${siteSnap.entries.join(", ")}]; ` +
-            `siteDir checks=${JSON.stringify(siteSnap.checks)}`,
+            `siteDir checks=${JSON.stringify(siteSnap.checks)}; ` +
+            `expected distDir=${relDist} (under npm cwd ${relSite})`,
         },
       );
     }

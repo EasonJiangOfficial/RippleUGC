@@ -35,8 +35,15 @@
  *   Pure tests — no Prisma, no spawn, no fs writes. The worker source is
  *   read with `readFileSync` and grepped with literal substring checks.
  */
-import { describe, it, expect } from "vitest";
-import { readFileSync } from "fs";
+import { afterEach, describe, it, expect } from "vitest";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "fs";
+import { tmpdir } from "os";
 import path from "path";
 import { expectedDistDir } from "@/lib/portfolio/dist-path";
 
@@ -112,3 +119,56 @@ describe("worker/portfolio.ts — dist-path lookup is anchored on npm cwd", () =
     expect(workerSrc).not.toMatch(/const\s+distDir\s*=\s*path\.join\(/);
   });
 });
+
+describe("behavioral fs round-trip — dist lookup follows the npm cwd", () => {
+  // Simulate the worker's exact filesystem layout at build-output time and
+  // assert the worker's check (existsSync(expectedDistDir(siteDir))) sees
+  // ./out/dist when Astro wrote there, AND does NOT see a workdir-root
+  // ./dist as the "right" dist. This is the BEHAVIORAL counterpart to the
+  // source-grep assertions above — if someone changes
+  // `expectedDistDir(npmCwd)` to compute against a fixed workdir, these
+  // tests fail because the wrong file resolves.
+  let workdir: string;
+
+  afterEach(() => {
+    if (workdir && existsSync(workdir)) {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+  it("finds <siteDir>/dist when Astro built it under the npm cwd", () => {
+    workdir = mkdtempSync(path.join(tmpdir(), "portfolio-dist-path-test-"));
+    const siteDir = path.join(workdir, "out");
+    mkdirSync(siteDir, { recursive: true });
+    // Astro happy path: builds into <npmCwd>/dist
+    mkdirSync(path.join(siteDir, "dist"), { recursive: true });
+    const distDir = expectedDistDir(siteDir);
+    expect(existsSync(distDir)).toBe(true);
+    expect(distDir).toBe(path.join(siteDir, "dist"));
+  });
+
+  it("does NOT find dist when only the workdir ROOT has a dist (the bug class)", () => {
+    workdir = mkdtempSync(path.join(tmpdir(), "portfolio-dist-path-test-"));
+    const siteDir = path.join(workdir, "out");
+    mkdirSync(siteDir, { recursive: true });
+    // Hostile / mis-configured build: writes to <workdir>/dist instead of
+    // <siteDir>/dist. The expectedDistDir formula MUST NOT pick that up.
+    mkdirSync(path.join(workdir, "dist"), { recursive: true });
+    const distDir = expectedDistDir(siteDir);
+    expect(existsSync(distDir)).toBe(false);
+    // And it specifically would not be the workdir-root dist:
+    expect(distDir).not.toBe(path.join(workdir, "dist"));
+  });
+
+  it("returns a missing path when siteDir itself does not exist", () => {
+    workdir = mkdtempSync(path.join(tmpdir(), "portfolio-dist-path-test-"));
+    // Skill never produced ./out. Worker would catch this earlier as
+    // OUT_MISSING, but proving the dist formula degrades to "absent" rather
+    // than silently resolving to some sibling path makes the contract clear.
+    const siteDir = path.join(workdir, "out");
+    const distDir = expectedDistDir(siteDir);
+    expect(existsSync(distDir)).toBe(false);
+    expect(distDir.endsWith(path.join("out", "dist"))).toBe(true);
+  });
+});
+
