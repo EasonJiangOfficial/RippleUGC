@@ -38,6 +38,22 @@ const MEDIA_FIELDS = [
 ].join(",");
 
 /**
+ * Coerce an IG response field to a finite non-negative count.
+ *
+ * IG payloads can return numeric strings ("12345"), `null`, `undefined`,
+ * or the literal "N/A" for legacy fields the platform never backfilled.
+ * `Number("N/A")` and `Number(undefined)` both yield `NaN`, which Prisma
+ * silently coerces to 0 on int writes — making "no data" indistinguishable
+ * from a real zero count downstream. Funnel every count through this
+ * helper so the mapper is the single source of truth for what counts as a
+ * valid count.
+ */
+function toFiniteCount(v: unknown): number {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+/**
  * Scrape Instagram videos using Instagram's public web API.
  * Free, no API key needed. Works for public profiles.
  * Falls back to RapidAPI if this fails (e.g., rate limited).
@@ -278,14 +294,22 @@ async function fetchUserFeedViaGraphql(
         thumbnailUrl: (n.thumbnail_src as string | undefined) ?? (n.display_url as string | undefined) ?? null,
         mediaUrl: (n.video_url as string | undefined) ?? null,
         postUrl: `https://www.instagram.com/reel/${shortcode}/`,
-        viewCount: Number(n.video_view_count ?? 0),
-        likeCount: Number(
-          (n.edge_liked_by as Record<string, unknown> | undefined)?.count ??
-            (n.edge_media_preview_like as Record<string, unknown> | undefined)?.count ??
-            0,
+        // IG Reels expose plays via `video_play_count` / `play_count` on the
+        // GraphQL timeline node. `video_view_count` is the legacy IGTV field
+        // and IG returns it as null for modern Reels — DB query confirmed
+        // 100% of the IG zero-view rows on the Inspiration page came from
+        // this mapper hitting that legacy null. Prefer Reel-play fields
+        // first, fall back to legacy fields, then 0. `toFiniteCount` guards
+        // against NaN-from-strings ("N/A") being persisted as 0s silently.
+        viewCount: toFiniteCount(
+          n.video_play_count ?? n.play_count ?? n.video_view_count ?? n.view_count,
         ),
-        commentCount: Number(
-          (n.edge_media_to_comment as Record<string, unknown> | undefined)?.count ?? 0,
+        likeCount: toFiniteCount(
+          (n.edge_liked_by as Record<string, unknown> | undefined)?.count ??
+            (n.edge_media_preview_like as Record<string, unknown> | undefined)?.count,
+        ),
+        commentCount: toFiniteCount(
+          (n.edge_media_to_comment as Record<string, unknown> | undefined)?.count,
         ),
         postedAt: new Date((Number(n.taken_at_timestamp) ?? 0) * 1000),
       });
@@ -333,9 +357,16 @@ function parseWebApiResponse(user: any, cleanUsername: string): ParsedStage1 {
       thumbnailUrl: node.thumbnail_src ?? node.display_url ?? null,
       mediaUrl: node.video_url ?? null,
       postUrl: `https://www.instagram.com/reel/${node.shortcode}/`,
-      viewCount: Number(node.video_view_count ?? 0),
-      likeCount: Number(node.edge_liked_by?.count ?? node.edge_media_preview_like?.count ?? 0),
-      commentCount: Number(node.edge_media_to_comment?.count ?? 0),
+      // Same Reel play-vs-legacy field-order rationale as the GraphQL
+      // pagination mapper above. This is stage-1 of the free-web scraper
+      // (web_profile_info endpoint), which produces the FIRST ~12 posts
+      // every IG creator refresh sees — getting this wrong leaves the
+      // visible top-of-feed posts at viewCount=0.
+      viewCount: toFiniteCount(
+        node.video_play_count ?? node.play_count ?? node.video_view_count ?? node.view_count,
+      ),
+      likeCount: toFiniteCount(node.edge_liked_by?.count ?? node.edge_media_preview_like?.count),
+      commentCount: toFiniteCount(node.edge_media_to_comment?.count),
       postedAt: new Date((Number(node.taken_at_timestamp) ?? 0) * 1000),
     });
   }
@@ -447,11 +478,11 @@ export async function scrapeInstagramViaRapidApi(
         if (code) return `https://www.instagram.com/reel/${code}/`;
         return `https://www.instagram.com/reel/${media.pk ?? media.id}/`;
       })(),
-      viewCount: Number(
-        media.video_play_count ?? media.play_count ?? media.view_count ?? 0,
+      viewCount: toFiniteCount(
+        media.video_play_count ?? media.play_count ?? media.view_count,
       ),
-      likeCount: Number(media.like_count ?? 0),
-      commentCount: Number(media.comment_count ?? 0),
+      likeCount: toFiniteCount(media.like_count),
+      commentCount: toFiniteCount(media.comment_count),
       postedAt,
     });
 
