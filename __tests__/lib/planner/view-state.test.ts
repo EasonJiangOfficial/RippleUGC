@@ -129,22 +129,24 @@ describe("phasesForView", () => {
 });
 
 describe("readView / writeView (SSR-safe)", () => {
-  const original = globalThis.window;
+  const original = (globalThis as unknown as { window?: unknown }).window;
   beforeEach(() => {
-    // jsdom-less node env: simulate a fresh localStorage
+    // jsdom-less node env: simulate a fresh localStorage. Cast through
+    // unknown so we don't need to implement the full Storage interface.
     const store = new Map<string, string>();
-    // @ts-expect-error - mock window object
-    globalThis.window = {
+    (globalThis as unknown as { window: unknown }).window = {
       localStorage: {
         getItem: (k: string) => store.get(k) ?? null,
         setItem: (k: string, v: string) => { store.set(k, v); },
         removeItem: (k: string) => { store.delete(k); },
+        clear: () => { store.clear(); },
+        key: (i: number) => Array.from(store.keys())[i] ?? null,
+        get length() { return store.size; },
       },
     };
   });
   afterAll(() => {
-    // @ts-expect-error - restore
-    globalThis.window = original;
+    (globalThis as unknown as { window?: unknown }).window = original;
   });
 
   it("returns DEFAULT_VIEW when no key exists", () => {
