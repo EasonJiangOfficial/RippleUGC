@@ -212,6 +212,29 @@ checkClaudeAuth();
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /**
+ * Kill an entire process group on timeout — both the immediate child and any
+ * descendants it has forked. `spawn` was called with `detached: true`, which
+ * promotes the child to a process group leader, so `process.kill(-pid)`
+ * reaches every process in that group (POSIX semantics). Without this,
+ * `npm install`-spawned node/esbuild helpers and `claude`-spawned
+ * subprocesses would orphan on timeout and burn worker minutes.
+ */
+function killTree(pid: number | undefined): void {
+  if (!pid) return;
+  try {
+    // Negative pid → signal the whole process group on POSIX.
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Fallback — at least try the immediate child.
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* nothing more we can do */
+    }
+  }
+}
+
+/**
  * Recursively collect every file in a directory as { relativePath, buffer }.
  *
  * The `dist/` is produced by an LLM-generated build, so it is untrusted: a
@@ -310,9 +333,15 @@ async function runInStream(
     const startedAt = Date.now();
     let stdoutBuf = "";
     let stderrBuf = "";
+    // `detached: true` makes the child the leader of a new process group so
+    // we can SIGKILL its whole subtree on timeout (npm spawns node/esbuild;
+    // claude spawns its own helpers). Without this, `child.kill()` only
+    // signals the immediate child and the orphaned descendants linger until
+    // they hit a system OOM — burning Railway minutes.
     const child = spawn(command, args, {
       cwd,
       env: { ...process.env },
+      detached: true,
     });
 
     const lineBuffers: Record<"stdout" | "stderr", string> = {
@@ -350,7 +379,7 @@ async function runInStream(
     let timedOut = false;
     const killTimer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGKILL");
+      killTree(child.pid);
     }, timeoutMs);
 
     child.on("error", (err) => {
@@ -441,6 +470,8 @@ async function runClaudeCli(
         {
           cwd: workdir,
           env: buildClaudeChildEnv(process.env, apiFallbackOn),
+          // See runInStream — detach so we can kill the whole subtree on timeout.
+          detached: true,
         },
       );
     } catch (err) {
@@ -486,7 +517,7 @@ async function runClaudeCli(
 
     const killTimer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGKILL");
+      killTree(child.pid);
     }, CLI_TIMEOUT_MS);
 
     child.on("error", (err) => {

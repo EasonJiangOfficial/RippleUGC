@@ -92,6 +92,25 @@ describe("createJobLogger — write path", () => {
     expect(allRows[0].message.length).toBeLessThan(8 * 1024 + 64);
   });
 
+  it("respects the BYTE cap on multibyte UTF-8 input (not just char count)", async () => {
+    const logger = createJobLogger("job_test_3b");
+    // 4-byte emoji × 4096 ≈ 16 KB even though char length is 4096. The old
+    // .slice(0, 8192) implementation would have let multibyte input slip
+    // past — this test pins down the Buffer.byteLength fix.
+    logger.stdout("🚀".repeat(4096));
+    await logger.close();
+
+    const allRows: { level: string; message: string }[] =
+      createManyMock.mock.calls.flatMap(
+        (c: unknown[]) =>
+          (c[0] as { data: { level: string; message: string }[] }).data,
+      );
+    expect(allRows.length).toBe(1);
+    // Final message bytes must be at or under the cap (plus the marker).
+    const msg = allRows[0].message.replace(/…\[truncated]$/, "");
+    expect(Buffer.byteLength(msg, "utf8")).toBeLessThanOrEqual(8 * 1024);
+  });
+
   it("flushes immediately when the batch reaches 25 rows", async () => {
     const logger = createJobLogger("job_test_4");
     // 25 distinct lines should trigger an in-batch flush.
@@ -127,6 +146,20 @@ describe("createJobLogger — write path", () => {
     logger.info("attempt 1");
     // Must not throw.
     await expect(logger.close()).resolves.toBeUndefined();
+  });
+
+  it("retries a transient flush failure before giving up", async () => {
+    // First two calls fail, third succeeds — the logger should retry within
+    // its FLUSH_RETRIES=2 budget instead of permanently dropping the batch.
+    createManyMock
+      .mockRejectedValueOnce(new Error("transient 1"))
+      .mockRejectedValueOnce(new Error("transient 2"))
+      .mockResolvedValueOnce({ count: 1 });
+    const logger = createJobLogger("job_test_8");
+    logger.info("must land");
+    await logger.close();
+    // 3 calls total: 2 failures + 1 successful retry.
+    expect(createManyMock).toHaveBeenCalledTimes(3);
   });
 
   it("preserves all 6 supported levels", async () => {

@@ -24,12 +24,14 @@ export type JobLogLevel =
   | "STDERR"
   | "PHASE";
 
-/** Max message bytes persisted per row — defense against a runaway line. */
+/** Max message bytes (UTF-8) persisted per row — guards against a runaway line. */
 const MAX_MESSAGE_BYTES = 8 * 1024;
 /** Flush as soon as the buffer reaches this many rows. */
 const BATCH_SIZE = 25;
 /** Flush at least this often even if the buffer never fills. */
 const FLUSH_INTERVAL_MS = 1000;
+/** How many times to retry a failed createMany before dropping a batch. */
+const FLUSH_RETRIES = 2;
 
 interface BufferedLog {
   portfolioJobId: string;
@@ -58,15 +60,27 @@ export interface JobLogger {
 }
 
 /**
- * Truncate a message to MAX_MESSAGE_BYTES on a UTF-8 boundary. A single line
- * of `npm install` output can occasionally explode (looking at you, `npx`
+ * Truncate a message to MAX_MESSAGE_BYTES bytes (UTF-8). A single line of
+ * `npm install` output can occasionally explode (looking at you, `npx`
  * progress bars rewriting in-place); this guards both DB row size and the
- * round-trip cost of the polling endpoint.
+ * round-trip cost of the polling endpoint. We measure with Buffer.byteLength
+ * so multibyte characters can't sneak past the cap.
  */
 function truncate(message: string): string {
-  // Cheap path — most lines are well under the cap.
-  if (message.length <= MAX_MESSAGE_BYTES) return message;
-  return message.slice(0, MAX_MESSAGE_BYTES) + "…[truncated]";
+  // Cheap fast-path — most lines are well under the cap.
+  if (
+    message.length <= MAX_MESSAGE_BYTES &&
+    Buffer.byteLength(message, "utf8") <= MAX_MESSAGE_BYTES
+  ) {
+    return message;
+  }
+  // Slice to a safe character count, then keep chipping if the resulting
+  // bytes still exceed the cap (the worst case is 4-byte emoji-heavy text).
+  let sliced = message.slice(0, MAX_MESSAGE_BYTES);
+  while (Buffer.byteLength(sliced, "utf8") > MAX_MESSAGE_BYTES) {
+    sliced = sliced.slice(0, Math.floor(sliced.length * 0.9));
+  }
+  return sliced + "…[truncated]";
 }
 
 /**
@@ -85,22 +99,46 @@ export function createJobLogger(portfolioJobId: string): JobLogger {
     if (buffer.length === 0) return;
     // Swap-then-write so a concurrent enqueue doesn't lose rows.
     const batch = buffer.splice(0, buffer.length);
+    const data = batch.map((b) => ({
+      portfolioJobId: b.portfolioJobId,
+      timestamp: b.timestamp,
+      level: b.level,
+      message: b.message,
+    }));
+    // One retry pass to absorb transient connection blips (idle pool eviction,
+    // brief Postgres restarts). After FLUSH_RETRIES we surface a single
+    // synthetic ERROR row so the UI shows "logs dropped" instead of going
+    // mysteriously quiet — but we never throw back into the worker.
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt <= FLUSH_RETRIES; attempt++) {
+      try {
+        await prisma.portfolioJobLog.createMany({ data });
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < FLUSH_RETRIES) {
+          await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
+        }
+      }
+    }
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[portfolio-worker] job-log flush dropped ${batch.length} rows:`,
+      lastErr,
+    );
+    // Best-effort sentinel — single row, single retry. If THIS also fails
+    // we accept silent loss rather than blocking generation.
     try {
-      await prisma.portfolioJobLog.createMany({
-        data: batch.map((b) => ({
-          portfolioJobId: b.portfolioJobId,
-          timestamp: b.timestamp,
-          level: b.level,
-          message: b.message,
-        })),
+      await prisma.portfolioJobLog.create({
+        data: {
+          portfolioJobId,
+          timestamp: new Date(),
+          level: "WARN",
+          message: `[log-loss] dropped ${batch.length} buffered log lines after ${FLUSH_RETRIES + 1} attempts`,
+        },
       });
-    } catch (err) {
-      // Best-effort: never let logging propagate up.
-      // eslint-disable-next-line no-console
-      console.warn(
-        `[portfolio-worker] job-log flush failed (${batch.length} rows):`,
-        err,
-      );
+    } catch {
+      /* swallow — logging must never propagate */
     }
   };
 

@@ -19,10 +19,22 @@ CREATE TABLE IF NOT EXISTS "PortfolioJobLog" (
 );
 
 -- Cascade delete with the parent job (which itself cascades from Portfolio).
-ALTER TABLE "PortfolioJobLog"
-  ADD CONSTRAINT "PortfolioJobLog_portfolioJobId_fkey"
-    FOREIGN KEY ("portfolioJobId") REFERENCES "PortfolioJob"("id")
-    ON DELETE CASCADE ON UPDATE CASCADE;
+-- Wrapped in a DO block so a re-run (or an already-applied state) does not
+-- error on "constraint already exists" — keeps the migration idempotent
+-- alongside the IF NOT EXISTS table create above.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+      FROM pg_constraint
+     WHERE conname = 'PortfolioJobLog_portfolioJobId_fkey'
+  ) THEN
+    ALTER TABLE "PortfolioJobLog"
+      ADD CONSTRAINT "PortfolioJobLog_portfolioJobId_fkey"
+        FOREIGN KEY ("portfolioJobId") REFERENCES "PortfolioJob"("id")
+        ON DELETE CASCADE ON UPDATE CASCADE;
+  END IF;
+END$$;
 
 CREATE INDEX IF NOT EXISTS "PortfolioJobLog_portfolioJobId_idx"
   ON "PortfolioJobLog" ("portfolioJobId");
