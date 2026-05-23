@@ -44,21 +44,29 @@ vi.mock("@/lib/prisma", () => {
         if (row.userId !== where.userId) return null;
         return { id: row.id };
       },
-      update: async ({
+      // Mirrors prisma.updateMany — returns { count } and only writes
+      // when the WHERE ownership predicate matches. This is what the
+      // helper now relies on for atomic ownership-checked updates.
+      updateMany: async ({
         where,
         data,
       }: {
-        where: { id: string };
+        where: { id: string; userId: string };
         data: Partial<PostRow>;
       }) => {
         const row = store.posts.get(where.id);
-        if (!row) throw new Error("not found");
+        if (!row || row.userId !== where.userId) return { count: 0 };
         const next: PostRow = { ...row, ...data };
         if (data.referenceVideoSnapshot === undefined) {
           next.referenceVideoSnapshot = row.referenceVideoSnapshot;
         }
         store.posts.set(where.id, next);
-        return next;
+        return { count: 1 };
+      },
+      findUniqueOrThrow: async ({ where }: { where: { id: string } }) => {
+        const row = store.posts.get(where.id);
+        if (!row) throw new Error("not found");
+        return row;
       },
     },
     trendVideo: {
@@ -199,7 +207,8 @@ describe("linkReferenceVideo", () => {
 });
 
 describe("unlinkReferenceVideo", () => {
-  it("clears all three fields", async () => {
+  it("clears all three fields with SQL NULL semantics (Prisma.DbNull)", async () => {
+    const { Prisma } = await import("@prisma/client");
     store.posts.set("p1", {
       id: "p1",
       userId: "u1",
@@ -211,8 +220,11 @@ describe("unlinkReferenceVideo", () => {
     const updated = await unlinkReferenceVideo("p1", "u1");
     expect(updated.referenceVideoType).toBeNull();
     expect(updated.referenceVideoId).toBeNull();
-    // Helper sets Prisma.JsonNull — our in-memory mock stores it through;
-    // assert it's not still pointing at the original snapshot.
+    // Helper writes `Prisma.DbNull` so the JSONB column becomes SQL NULL
+    // (not the JSON `null` literal). Our in-memory mock stores the
+    // sentinel through — verify it's the DbNull sentinel and not the
+    // previous snapshot.
+    expect(updated.referenceVideoSnapshot).toBe(Prisma.DbNull);
     expect(updated.referenceVideoSnapshot).not.toEqual({ title: "snap" });
   });
 

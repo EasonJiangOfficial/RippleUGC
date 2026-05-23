@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 const {
-  requireSessionMock,
+  requireProUserMock,
   linkReferenceVideoMock,
   unlinkReferenceVideoMock,
   PostNotFoundError,
@@ -25,7 +25,7 @@ const {
     }
   }
   return {
-    requireSessionMock: vi.fn(),
+    requireProUserMock: vi.fn(),
     linkReferenceVideoMock: vi.fn(),
     unlinkReferenceVideoMock: vi.fn(),
     PostNotFoundError,
@@ -33,7 +33,7 @@ const {
   };
 });
 
-vi.mock("@/lib/session", () => ({ requireSession: requireSessionMock }));
+vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
 vi.mock("@/lib/posts/reference-video", () => ({
   linkReferenceVideo: linkReferenceVideoMock,
   unlinkReferenceVideo: unlinkReferenceVideoMock,
@@ -59,7 +59,7 @@ beforeEach(() => {
 
 describe("PATCH /api/posts/[id]/reference-video", () => {
   it("returns 401 when the session is missing", async () => {
-    requireSessionMock.mockResolvedValue({
+    requireProUserMock.mockResolvedValue({
       userId: null,
       error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     });
@@ -71,8 +71,30 @@ describe("PATCH /api/posts/[id]/reference-video", () => {
     expect(linkReferenceVideoMock).not.toHaveBeenCalled();
   });
 
+  it("returns 403 for a non-Pro user", async () => {
+    requireProUserMock.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
+    });
+    const res = await PATCH(
+      makeReq({ type: "TREND_VIDEO", referenceVideoId: "t1" }),
+      { params },
+    );
+    expect(res.status).toBe(403);
+    expect(linkReferenceVideoMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when extra keys are sent (strict schema)", async () => {
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+    const res = await PATCH(
+      makeReq({ type: "TREND_VIDEO", referenceVideoId: "t1", extra: "field" }),
+      { params },
+    );
+    expect(res.status).toBe(400);
+  });
+
   it("returns 400 for invalid JSON", async () => {
-    requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const req = new NextRequest("http://localhost/api/posts/p1/reference-video", {
       method: "PATCH",
       body: "not json",
@@ -83,19 +105,19 @@ describe("PATCH /api/posts/[id]/reference-video", () => {
   });
 
   it("returns 400 when type is missing", async () => {
-    requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const res = await PATCH(makeReq({ referenceVideoId: "t1" }), { params });
     expect(res.status).toBe(400);
   });
 
   it("returns 400 when referenceVideoId is missing for a link", async () => {
-    requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const res = await PATCH(makeReq({ type: "TREND_VIDEO" }), { params });
     expect(res.status).toBe(400);
   });
 
   it("returns 400 for a half-unlink (one null, one set)", async () => {
-    requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const res = await PATCH(
       makeReq({ type: null, referenceVideoId: "t1" }),
       { params },
@@ -104,7 +126,7 @@ describe("PATCH /api/posts/[id]/reference-video", () => {
   });
 
   it("returns 400 for an invalid type", async () => {
-    requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     const res = await PATCH(
       makeReq({ type: "BOGUS", referenceVideoId: "t1" }),
       { params },
@@ -113,7 +135,7 @@ describe("PATCH /api/posts/[id]/reference-video", () => {
   });
 
   it("links a TrendVideo (happy path)", async () => {
-    requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     linkReferenceVideoMock.mockResolvedValue({
       id: "p1",
       referenceVideoType: "TREND_VIDEO",
@@ -136,7 +158,7 @@ describe("PATCH /api/posts/[id]/reference-video", () => {
   });
 
   it("unlinks (both fields null)", async () => {
-    requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     unlinkReferenceVideoMock.mockResolvedValue({
       id: "p1",
       referenceVideoType: null,
@@ -156,7 +178,7 @@ describe("PATCH /api/posts/[id]/reference-video", () => {
   });
 
   it("returns 404 when the post is missing", async () => {
-    requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     linkReferenceVideoMock.mockRejectedValue(new PostNotFoundError());
     const res = await PATCH(
       makeReq({ type: "TREND_VIDEO", referenceVideoId: "t1" }),
@@ -168,7 +190,7 @@ describe("PATCH /api/posts/[id]/reference-video", () => {
   });
 
   it("returns 404 when the reference video is missing", async () => {
-    requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     linkReferenceVideoMock.mockRejectedValue(new ReferenceVideoNotFoundError());
     const res = await PATCH(
       makeReq({ type: "TREND_VIDEO", referenceVideoId: "missing" }),
@@ -180,7 +202,7 @@ describe("PATCH /api/posts/[id]/reference-video", () => {
   });
 
   it("returns 500 on an unexpected helper error", async () => {
-    requireSessionMock.mockResolvedValue({ userId: "u1", error: null });
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
     linkReferenceVideoMock.mockRejectedValue(new Error("db down"));
     const res = await PATCH(
       makeReq({ type: "TREND_VIDEO", referenceVideoId: "t1" }),

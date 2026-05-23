@@ -100,6 +100,10 @@ function snapshotFromPublicCreatorVideo(v: {
  * Throws `PostNotFoundError` / `ReferenceVideoNotFoundError` so the
  * route layer can map them to 404 responses.
  *
+ * The update uses `updateMany({ where: { id, userId } })` so the
+ * ownership predicate is part of the write — closes the TOCTOU window
+ * between the initial findFirst and the update.
+ *
  * Returns the updated post (raw Prisma row).
  */
 export async function linkReferenceVideo(
@@ -108,13 +112,6 @@ export async function linkReferenceVideo(
   refId: string,
   userId: string,
 ): Promise<ScheduledPost> {
-  // Ownership check first — never trust the caller's claim about the post.
-  const post = await prisma.scheduledPost.findFirst({
-    where: { id: postId, userId },
-    select: { id: true },
-  });
-  if (!post) throw new PostNotFoundError();
-
   // Look up the reference row and build a snapshot. Both source models
   // are Pro-gated inspiration content — the route layer enforces that
   // gate before calling us, so we only need to confirm the row exists.
@@ -130,7 +127,13 @@ export async function linkReferenceVideo(
         createdAt: true,
       },
     });
-    if (!trend) throw new ReferenceVideoNotFoundError();
+    if (!trend) {
+      // Confirm the post exists so the caller gets the right 404 reason —
+      // "reference video not found" vs "post not found". Cheap, single
+      // query, only on the rare error path.
+      await assertPostOwned(postId, userId);
+      throw new ReferenceVideoNotFoundError();
+    }
     snapshot = snapshotFromTrendVideo(trend);
   } else {
     const pcv = await prisma.publicCreatorVideo.findUnique({
@@ -143,7 +146,10 @@ export async function linkReferenceVideo(
         creator: { select: { platform: true } },
       },
     });
-    if (!pcv) throw new ReferenceVideoNotFoundError();
+    if (!pcv) {
+      await assertPostOwned(postId, userId);
+      throw new ReferenceVideoNotFoundError();
+    }
     snapshot = snapshotFromPublicCreatorVideo({
       caption: pcv.caption,
       thumbnailUrl: pcv.thumbnailUrl,
@@ -153,8 +159,10 @@ export async function linkReferenceVideo(
     });
   }
 
-  return prisma.scheduledPost.update({
-    where: { id: postId },
+  // Atomic ownership-checked update — no TOCTOU window. If the post is
+  // missing or owned by someone else, count is 0 and we throw.
+  const result = await prisma.scheduledPost.updateMany({
+    where: { id: postId, userId },
     data: {
       referenceVideoType: type,
       referenceVideoId: refId,
@@ -163,6 +171,15 @@ export async function linkReferenceVideo(
       referenceVideoSnapshot: snapshot as unknown as Prisma.InputJsonValue,
     },
   });
+  if (result.count === 0) throw new PostNotFoundError();
+
+  // Read back the row for the response. The route layer only needs the
+  // link fields, but returning the full ScheduledPost keeps the helper
+  // composable with anything that wants the whole record.
+  const updated = await prisma.scheduledPost.findUniqueOrThrow({
+    where: { id: postId },
+  });
+  return updated;
 }
 
 /**
@@ -170,24 +187,38 @@ export async function linkReferenceVideo(
  * unlinking an already-unlinked post is a no-op success.
  *
  * Throws `PostNotFoundError` if the post does not exist or is not owned
- * by `userId`.
+ * by `userId`. Uses `updateMany` with the ownership predicate so the
+ * check is atomic with the write (no TOCTOU window).
  */
 export async function unlinkReferenceVideo(
   postId: string,
   userId: string,
 ): Promise<ScheduledPost> {
+  const result = await prisma.scheduledPost.updateMany({
+    where: { id: postId, userId },
+    data: {
+      referenceVideoType: null,
+      referenceVideoId: null,
+      // Prisma.DbNull writes SQL NULL into the JSONB column (vs JsonNull,
+      // which stores the JSON `null` literal). We want the column truly
+      // cleared so `referenceVideoSnapshot IS NULL` predicates work.
+      referenceVideoSnapshot: Prisma.DbNull,
+    },
+  });
+  if (result.count === 0) throw new PostNotFoundError();
+
+  return prisma.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
+}
+
+/**
+ * Cheap existence + ownership probe used only on the error-path of
+ * linkReferenceVideo. Throws PostNotFoundError if the post is missing
+ * or owned by someone else.
+ */
+async function assertPostOwned(postId: string, userId: string): Promise<void> {
   const post = await prisma.scheduledPost.findFirst({
     where: { id: postId, userId },
     select: { id: true },
   });
   if (!post) throw new PostNotFoundError();
-
-  return prisma.scheduledPost.update({
-    where: { id: postId },
-    data: {
-      referenceVideoType: null,
-      referenceVideoId: null,
-      referenceVideoSnapshot: Prisma.JsonNull,
-    },
-  });
 }

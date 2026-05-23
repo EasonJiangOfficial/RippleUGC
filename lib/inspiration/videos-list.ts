@@ -10,11 +10,18 @@
  * plan check before calling here). They share the same shape on the
  * wire — normalised into `InspirationVideoCard`.
  *
- * Pagination uses a tuple cursor on (createdAt, id) — required because
- * createdAt has millisecond resolution and ties at the millisecond
- * boundary would otherwise cause rows to be skipped or duplicated as
- * the user scrolls. We always paginate in DESCENDING order:
- *     ORDER BY "createdAt" DESC, "id" DESC
+ * Pagination uses a triple cursor on (createdAt, id, type) — required
+ * because:
+ *   * createdAt has millisecond resolution and ties cause skips/dups
+ *     without a secondary key (TrendVideo + PublicCreatorVideo can use
+ *     cuids that occasionally collide too).
+ *   * In mixed-source mode the same `(createdAt, id)` pair could in
+ *     principle appear in BOTH tables (cuid collisions across tables
+ *     are extremely unlikely but not provably impossible). The `type`
+ *     tertiary key gives a guaranteed total ordering.
+ *
+ * Sort direction is always DESC:
+ *     ORDER BY "createdAt" DESC, "id" DESC, type DESC
  *
  * The cursor is opaque to the client — encoded as base64url JSON.
  */
@@ -51,18 +58,31 @@ interface ListOptions {
 interface DecodedCursor {
   readonly createdAt: string; // ISO
   readonly id: string;
+  readonly type: InspirationVideoType;
 }
 
 const DEFAULT_LIMIT = 24;
 const MAX_LIMIT = 100;
 
+// Lexical comparison on the InspirationVideoType — gives a deterministic
+// DESC ordering even between the two source tables. PUBLIC_CREATOR_VIDEO
+// sorts after TREND_VIDEO in DESC order (P > T).
+function typeRank(t: InspirationVideoType): number {
+  return t === "PUBLIC_CREATOR_VIDEO" ? 1 : 0;
+}
+
 // ─── Cursor codec ───────────────────────────────────────────────────────────
 
-/** Encode (createdAt, id) as a URL-safe opaque token. */
-export function encodeCursor(createdAt: Date, id: string): string {
+/** Encode (createdAt, id, type) as a URL-safe opaque token. */
+export function encodeCursor(
+  createdAt: Date,
+  id: string,
+  type: InspirationVideoType,
+): string {
   const payload: DecodedCursor = {
     createdAt: createdAt.toISOString(),
     id,
+    type,
   };
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
 }
@@ -77,18 +97,30 @@ export function decodeCursor(token: string | null | undefined): DecodedCursor | 
     const json = Buffer.from(token, "base64url").toString("utf8");
     const parsed: unknown = JSON.parse(json);
     if (
-      parsed &&
-      typeof parsed === "object" &&
-      "createdAt" in parsed &&
-      "id" in parsed &&
-      typeof (parsed as DecodedCursor).createdAt === "string" &&
-      typeof (parsed as DecodedCursor).id === "string"
+      !parsed ||
+      typeof parsed !== "object" ||
+      !("createdAt" in parsed) ||
+      !("id" in parsed) ||
+      typeof (parsed as DecodedCursor).createdAt !== "string" ||
+      typeof (parsed as DecodedCursor).id !== "string"
     ) {
-      const ts = new Date((parsed as DecodedCursor).createdAt);
-      if (Number.isNaN(ts.getTime())) return null;
-      return parsed as DecodedCursor;
+      return null;
     }
-    return null;
+    const ts = new Date((parsed as DecodedCursor).createdAt);
+    if (Number.isNaN(ts.getTime())) return null;
+
+    // `type` is optional for backwards compatibility — legacy cursors
+    // (no type) get defaulted so they still produce a defined ordering.
+    const rawType = (parsed as { type?: unknown }).type;
+    const type: InspirationVideoType =
+      rawType === "PUBLIC_CREATOR_VIDEO" || rawType === "TREND_VIDEO"
+        ? rawType
+        : "PUBLIC_CREATOR_VIDEO";
+    return {
+      createdAt: (parsed as DecodedCursor).createdAt,
+      id: (parsed as DecodedCursor).id,
+      type,
+    };
   } catch {
     return null;
   }
@@ -106,9 +138,10 @@ function clampLimit(raw: number | undefined): number {
 /**
  * Fetch one page of inspiration videos.
  *
- * Returns up to `limit` items ordered by (createdAt DESC, id DESC). If a
- * cursor is supplied, results are strictly older than that point — the
- * tuple comparison `(createdAt, id) < cursor` prevents ms-tie dups.
+ * Returns up to `limit` items ordered by (createdAt DESC, id DESC, type DESC).
+ * If a cursor is supplied, results are strictly older than that point in
+ * the total ordering — the triple comparison prevents ms-tie and
+ * cross-table dup/skip.
  */
 export async function listInspirationVideos(
   options: ListOptions = {},
@@ -123,26 +156,73 @@ export async function listInspirationVideos(
   const overFetch = limit + 1;
   const cursorDate = decoded ? new Date(decoded.createdAt) : null;
   const cursorId = decoded ? decoded.id : null;
+  const cursorTypeRank = decoded ? typeRank(decoded.type) : null;
 
   const wantTrend = filter === "all" || filter === "trend";
   const wantPublicCreator = filter === "all" || filter === "public_creator";
 
+  // ── Per-source where clauses ─────────────────────────────────────────────
+  //
+  // Each source table only knows about its own rows, so the DB-level
+  // tuple comparison only needs to include (createdAt, id). The third
+  // dimension (type) is resolved during the in-memory merge below.
+  // Edge case: if the cursor is from THIS source and the row at the
+  // boundary has the same (createdAt, id), we exclude it because the
+  // cursor by construction points to "the last item already returned".
+  function buildWhere(thisType: InspirationVideoType) {
+    if (!cursorDate || !cursorId || cursorTypeRank === null) return undefined;
+
+    // For a same-type cursor: strict (createdAt, id) < cursor.
+    // For a different-type cursor: include same-(createdAt, id) rows if
+    // they're "after" the cursor type in the DESC ordering.
+    const thisRank = typeRank(thisType);
+    if (thisRank === cursorTypeRank) {
+      return {
+        OR: [
+          { createdAt: { lt: cursorDate } },
+          {
+            AND: [
+              { createdAt: cursorDate },
+              { id: { lt: cursorId } },
+            ],
+          },
+        ],
+      };
+    }
+    if (thisRank < cursorTypeRank) {
+      // This source comes after the cursor in DESC type order — same
+      // (createdAt, id) is acceptable.
+      return {
+        OR: [
+          { createdAt: { lt: cursorDate } },
+          {
+            AND: [
+              { createdAt: cursorDate },
+              { id: { lte: cursorId } },
+            ],
+          },
+        ],
+      };
+    }
+    // thisRank > cursorTypeRank — this source comes BEFORE the cursor
+    // type in DESC order, so same (createdAt, id) must be excluded.
+    return {
+      OR: [
+        { createdAt: { lt: cursorDate } },
+        {
+          AND: [
+            { createdAt: cursorDate },
+            { id: { lt: cursorId } },
+          ],
+        },
+      ],
+    };
+  }
+
   const [trendRows, pcvRows] = await Promise.all([
     wantTrend
       ? prisma.trendVideo.findMany({
-          where: cursorDate
-            ? {
-                OR: [
-                  { createdAt: { lt: cursorDate } },
-                  {
-                    AND: [
-                      { createdAt: cursorDate },
-                      { id: { lt: cursorId ?? "" } },
-                    ],
-                  },
-                ],
-              }
-            : undefined,
+          where: buildWhere("TREND_VIDEO"),
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: overFetch,
           select: {
@@ -157,19 +237,7 @@ export async function listInspirationVideos(
       : Promise.resolve([]),
     wantPublicCreator
       ? prisma.publicCreatorVideo.findMany({
-          where: cursorDate
-            ? {
-                OR: [
-                  { createdAt: { lt: cursorDate } },
-                  {
-                    AND: [
-                      { createdAt: cursorDate },
-                      { id: { lt: cursorId ?? "" } },
-                    ],
-                  },
-                ],
-              }
-            : undefined,
+          where: buildWhere("PUBLIC_CREATOR_VIDEO"),
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: overFetch,
           select: {
@@ -212,13 +280,13 @@ export async function listInspirationVideos(
     })),
   ];
 
-  // Sort by (createdAt DESC, id DESC) — same total ordering as the DB query
-  // so the cursor stays consistent across mixed sources.
+  // Sort by (createdAt DESC, id DESC, type DESC) — gives a guaranteed
+  // total ordering across the two source tables.
   normalised.sort((a, b) => {
-    const diff = b._createdAt.getTime() - a._createdAt.getTime();
-    if (diff !== 0) return diff;
-    if (a.id === b.id) return 0;
-    return a.id < b.id ? 1 : -1;
+    const dt = b._createdAt.getTime() - a._createdAt.getTime();
+    if (dt !== 0) return dt;
+    if (a.id !== b.id) return a.id < b.id ? 1 : -1;
+    return typeRank(b.type) - typeRank(a.type);
   });
 
   const sliced = normalised.slice(0, limit);
@@ -226,7 +294,9 @@ export async function listInspirationVideos(
 
   const lastItem = sliced[sliced.length - 1];
   const nextCursor =
-    hasMore && lastItem ? encodeCursor(lastItem._createdAt, lastItem.id) : null;
+    hasMore && lastItem
+      ? encodeCursor(lastItem._createdAt, lastItem.id, lastItem.type)
+      : null;
 
   // Strip the internal `_createdAt` Date before returning.
   const items: InspirationVideoCard[] = sliced.map((c) => ({

@@ -14,12 +14,13 @@
  * Errors:
  *   * 400 — invalid body
  *   * 401 — unauthorised
+ *   * 403 — not a Pro user (inspiration content is Pro-gated)
  *   * 404 — post not found (or not owned), or reference video missing
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ReferenceVideoType } from "@prisma/client";
-import { requireSession } from "@/lib/session";
+import { requireProUser } from "@/lib/plan";
 import {
   linkReferenceVideo,
   unlinkReferenceVideo,
@@ -27,22 +28,31 @@ import {
   ReferenceVideoNotFoundError,
 } from "@/lib/posts/reference-video";
 
-// Two valid request shapes — strict so callers can't half-link / half-unlink.
+// Two valid request shapes — `.strict()` rejects any unknown keys so
+// callers can't half-link / half-unlink by mixing payload fields.
 const patchSchema = z.union([
-  z.object({
-    type: z.enum(["TREND_VIDEO", "PUBLIC_CREATOR_VIDEO"]),
-    referenceVideoId: z.string().min(1),
-  }),
-  z.object({
-    type: z.null(),
-    referenceVideoId: z.null(),
-  }),
+  z
+    .object({
+      type: z.enum(["TREND_VIDEO", "PUBLIC_CREATOR_VIDEO"]),
+      referenceVideoId: z.string().trim().min(1).max(64),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.null(),
+      referenceVideoId: z.null(),
+    })
+    .strict(),
 ]);
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function PATCH(req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireSession();
+  // Pro-gated: linking reads from TrendVideo / PublicCreatorVideo and
+  // returns a snapshot, which is the same inspiration content gated on
+  // GET /api/inspiration/videos. A 401-only check would let a Free
+  // user link & receive the snapshot they cannot otherwise discover.
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   const { id } = await params;

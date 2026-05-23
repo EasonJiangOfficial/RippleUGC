@@ -39,11 +39,12 @@ vi.mock("@/lib/prisma", () => {
         }
         if (clause.AND) {
           const eqClause = clause.AND[0];
-          const ltIdClause = clause.AND[1];
+          const idClause = clause.AND[1];
           const eqDate = new Date(eqClause.createdAt).getTime();
-          return (
-            r.createdAt.getTime() === eqDate && r.id < ltIdClause.id.lt
-          );
+          if (r.createdAt.getTime() !== eqDate) return false;
+          if (idClause.id?.lt !== undefined) return r.id < idClause.id.lt;
+          if (idClause.id?.lte !== undefined) return r.id <= idClause.id.lte;
+          return false;
         }
         return false;
       });
@@ -273,13 +274,32 @@ describe("listInspirationVideos", () => {
 });
 
 describe("cursor codec", () => {
-  it("round-trips (createdAt, id) cleanly", () => {
+  it("round-trips (createdAt, id, type) cleanly", () => {
     const ts = new Date("2026-05-10T12:34:56.789Z");
-    const enc = encodeCursor(ts, "abc123");
+    const enc = encodeCursor(ts, "abc123", "TREND_VIDEO");
     const dec = decodeCursor(enc);
     expect(dec).not.toBeNull();
     expect(dec!.id).toBe("abc123");
     expect(dec!.createdAt).toBe(ts.toISOString());
+    expect(dec!.type).toBe("TREND_VIDEO");
+  });
+
+  it("preserves PUBLIC_CREATOR_VIDEO type", () => {
+    const ts = new Date("2026-05-10T12:34:56.789Z");
+    const enc = encodeCursor(ts, "xyz", "PUBLIC_CREATOR_VIDEO");
+    const dec = decodeCursor(enc);
+    expect(dec!.type).toBe("PUBLIC_CREATOR_VIDEO");
+  });
+
+  it("defaults a legacy cursor without type to PUBLIC_CREATOR_VIDEO", () => {
+    // Backwards-compat: cursors emitted before the type-tuple change
+    // had only {createdAt, id}. We accept them and default the type.
+    const legacy = Buffer.from(
+      JSON.stringify({ createdAt: "2026-05-10T12:34:56.789Z", id: "abc" }),
+    ).toString("base64url");
+    const dec = decodeCursor(legacy);
+    expect(dec).not.toBeNull();
+    expect(dec!.type).toBe("PUBLIC_CREATOR_VIDEO");
   });
 
   it("returns null for null / empty / malformed input", () => {
