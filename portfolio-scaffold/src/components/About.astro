@@ -14,6 +14,7 @@
  *   eyebrow     — section kicker
  *   heading     — section heading
  */
+import type { CSSProperties } from "react";
 import Reveal from "./Reveal.tsx";
 
 interface Props {
@@ -37,11 +38,40 @@ const title = heading ?? `Hey, I'm ${firstName}`;
 const collage = photos.slice(0, 4);
 const hasCollage = collage.length > 0;
 
-// Content-count-aware collage grid: one photo → centered single tile; two
-// photos → 2-col; three+ → 2×2 collage with the first tile spanning two rows.
-// Avoids the "single full-width photo dragging the section off-balance" bug.
-const collageColsClass =
-  collage.length <= 1 ? "grid-cols-1" : "grid-cols-2";
+// Content-count-aware collage grid passed via INLINE STYLE (not just Tailwind
+// classes) so the layout survives even if Tailwind's JIT drops a dynamically
+// composed class. This is the same bug class as the historical ExampleUGC
+// regression: `Reveal.Group` is a React island, and earlier builds rendered
+// it without forwarding the explicit grid recipe, so a bare wrapper showed
+// up in the DOM with no `display: grid` and the children stacked block-level
+// (each lifestyle photo blowing up to viewport-width on a 375px screen).
+//
+// We declare the recipe in CSSProperties form (camelCased, string values)
+// because React drops unknown CSS-string `style` props from islands. Per
+// `Reveal.tsx#GroupProps` the prop is forwarded onto both the motion path
+// AND the reduced-motion path.
+//
+// Tile counts:
+//   1 photo  → single centered tile, capped at 320px
+//   2 photos → 2-col, each tile capped at 320px
+//   3 photos → 2-col asymmetric: the first tile spans two rows as a
+//               portrait spine so photos 2 + 3 stack in col 2 (clean
+//               2-col × 2-row collage)
+//   4 photos → flat 2×2 (no row-span — row-spanning the first tile would
+//               leave photo 4 alone on a third row with empty siblings)
+//
+// In every case the upper bound on each track is 320px (minmax 0↗320px)
+// so a tile can never sprawl to viewport-width, even when the wrap
+// collapses to one column on a 375px viewport.
+const collageGridStyle: CSSProperties = {
+  display: "grid",
+  gridTemplateColumns:
+    collage.length <= 1
+      ? "minmax(0, 320px)"
+      : "repeat(2, minmax(0, 320px))",
+  justifyContent: "center",
+  gap: "1rem",
+};
 ---
 
 {
@@ -75,11 +105,8 @@ const collageColsClass =
             client:visible
             stagger={0.09}
             delay={0.1}
-            class:list={[
-              "grid gap-4",
-              collageColsClass,
-              collage.length === 1 ? "mx-auto max-w-sm" : "",
-            ]}
+            class="mx-auto w-full"
+            style={collageGridStyle}
           >
             {collage.map((src, i) => (
               <Reveal.Item
@@ -87,10 +114,17 @@ const collageColsClass =
                 distance={22}
                 scale={0.95}
                 class:list={[
-                  "overflow-hidden rounded-card border border-border shadow-card",
-                  // row-span only kicks in when there are ≥ 3 photos so a 2-photo
-                  // collage stays a clean 2×1 row instead of an off-balance pair.
-                  collage.length >= 3 && i % 3 === 0 ? "row-span-2" : "",
+                  // Per-tile max-width cap is a belt-and-braces guard: even
+                  // if the parent grid recipe somehow failed to apply, no
+                  // single photo can balloon past 320px wide.
+                  "w-full max-w-[320px] overflow-hidden rounded-card border border-border shadow-card",
+                  // Asymmetric row-span ONLY fires on the 3-photo case: the
+                  // first tile becomes a portrait spine (col 1 rows 1-2)
+                  // and photos 2 + 3 fill col 2 stacked, producing a clean
+                  // 2-col×2-row collage. With 4 photos a row-span leaves
+                  // photo 4 alone on a third row (codex round-2 catch), so
+                  // 4 photos use a flat 2×2 with no row-spans.
+                  collage.length === 3 && i === 0 ? "row-span-2" : "",
                 ]}
               >
                 <img
@@ -99,7 +133,7 @@ const collageColsClass =
                   loading="lazy"
                   class:list={[
                     "h-full w-full object-cover transition-transform duration-500 hover:scale-105",
-                    collage.length >= 3 && i % 3 === 0
+                    collage.length === 3 && i === 0
                       ? "aspect-[3/5]"
                       : "aspect-square",
                   ]}
