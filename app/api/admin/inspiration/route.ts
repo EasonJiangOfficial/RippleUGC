@@ -90,6 +90,12 @@ export async function GET(_req: NextRequest) {
 // Always enqueues a background scrape via scrapeQueue — never blocks on the
 // network so the Vercel function returns immediately. The Railway worker
 // picks the job up and populates videos + lastScrapedAt asynchronously.
+//
+// codex-review-P1: if scrapeQueue.add() fails (e.g. Redis outage), we
+// surface the error to the admin AND mark the row with a scrapeError so
+// the next cron/bulk-refresh pass picks it up. The DB row is intentionally
+// kept (idempotent retry) — the admin can re-click "Add & scrape" to
+// re-enqueue.
 export async function PUT(req: NextRequest) {
   const { error } = await requireAdmin();
   if (error) return error;
@@ -142,11 +148,38 @@ export async function PUT(req: NextRequest) {
   // jobId per (creatorId, minute-bucket) so repeated clicks within the same
   // minute collapse into one job instead of spamming the queue.
   const bucket = Math.floor(Date.now() / 60_000);
-  await scrapeQueue.add(
-    `admin-add-${result.creator.id}`,
-    { creatorId: result.creator.id },
-    { jobId: `admin-add-${result.creator.id}-${bucket}` },
-  );
+  try {
+    await scrapeQueue.add(
+      `admin-add-${result.creator.id}`,
+      { creatorId: result.creator.id },
+      { jobId: `admin-add-${result.creator.id}-${bucket}` },
+    );
+  } catch (queueErr) {
+    // codex-review-P1: queue failed (Redis down, etc.). Record the failure
+    // on the row so the next bulk refresh / cron picks it up, and report
+    // 502 so the admin UI surfaces the problem. We DON'T roll back the
+    // upsert — the row is benign without a scrape, and a manual rescrape
+    // button is right there in the UI.
+    const queueMsg =
+      queueErr instanceof Error ? queueErr.message : String(queueErr);
+    try {
+      await prisma.publicCreator.update({
+        where: { id: result.creator.id },
+        data: { scrapeError: `Queue failure: ${queueMsg}` },
+      });
+    } catch {
+      // Best-effort — swallow secondary errors so we still return a clean response.
+    }
+    return NextResponse.json(
+      {
+        error: `Creator saved, but couldn't enqueue scrape: ${queueMsg}. Click "Scrape now" to retry.`,
+        creator: { ...result.creator, scrapeError: `Queue failure: ${queueMsg}` },
+        alreadyExisted: result.alreadyExisted,
+        queued: false,
+      },
+      { status: 502 },
+    );
+  }
 
   return NextResponse.json({
     creator: result.creator,
@@ -192,11 +225,20 @@ export async function PATCH(req: NextRequest) {
   // Enqueue instead of running synchronously — avoids Vercel function timeout
   // for slow scrape backends. The Railway worker handles it in the background.
   const bucket = Math.floor(Date.now() / 60_000);
-  await scrapeQueue.add(
-    `admin-rescrape-${creatorId}`,
-    { creatorId },
-    { jobId: `admin-rescrape-${creatorId}-${bucket}` },
-  );
+  try {
+    await scrapeQueue.add(
+      `admin-rescrape-${creatorId}`,
+      { creatorId },
+      { jobId: `admin-rescrape-${creatorId}-${bucket}` },
+    );
+  } catch (queueErr) {
+    const queueMsg =
+      queueErr instanceof Error ? queueErr.message : String(queueErr);
+    return NextResponse.json(
+      { error: `Couldn't enqueue rescrape: ${queueMsg}` },
+      { status: 502 },
+    );
+  }
 
   return NextResponse.json({ queued: true, creatorId });
 }

@@ -8,6 +8,8 @@
  *   - Missing auth returns 401/403
  *   - The scrape queue is always enqueued
  *   - Re-adding an existing creator surfaces `alreadyExisted: true`
+ *   - When the scrape queue rejects, the row is preserved and a 502 is
+ *     surfaced with a scrapeError set on the row (codex-review-P1).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -120,6 +122,12 @@ vi.mock("@/lib/prisma", () => {
           if (select && select._count) return buildSelect(row);
           return row;
         }),
+        update: vi.fn(async ({ where, data }: any) => {
+          const row = store.creators.get(where.id);
+          if (!row) throw new Error("not found");
+          Object.assign(row, data);
+          return row;
+        }),
       },
       niche: {
         findUnique: vi.fn(async ({ where }: any) => {
@@ -137,7 +145,8 @@ beforeEach(() => {
   store.creators.clear();
   store.niches.clear();
   store.seq = 0;
-  scrapeQueueAdd.mockClear();
+  scrapeQueueAdd.mockReset();
+  scrapeQueueAdd.mockResolvedValue({ id: "job-1" });
   adminAuthMock.requireAdmin.mockResolvedValue({
     userId: "u-admin",
     error: null,
@@ -293,5 +302,38 @@ describe("PUT /api/admin/inspiration — add creator by URL or handle", () => {
     });
     const res = await PUT(req);
     expect(res.status).toBe(400);
+  });
+
+  // codex-review-P1: scrape queue failure handling
+  it("returns 502 and marks scrapeError when the queue rejects", async () => {
+    scrapeQueueAdd.mockRejectedValueOnce(new Error("Redis unavailable"));
+    const res = await PUT(
+      makeReq({ url: "https://instagram.com/babblershii" }),
+    );
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.queued).toBe(false);
+    expect(body.error).toMatch(/Redis unavailable/);
+    // The DB row was preserved AND its scrapeError was set so cron will retry.
+    expect(store.creators.size).toBe(1);
+    const row = [...store.creators.values()][0]!;
+    expect(row.scrapeError).toMatch(/Redis unavailable/);
+  });
+
+  // codex-review-P1: rejects bogus IG reserved paths like /accounts/login
+  it("rejects an IG /accounts/login URL", async () => {
+    const res = await PUT(
+      makeReq({ url: "https://www.instagram.com/accounts/login/" }),
+    );
+    expect(res.status).toBe(400);
+    expect(scrapeQueueAdd).not.toHaveBeenCalled();
+    expect(store.creators.size).toBe(0);
+  });
+
+  // codex-review-P1: rejects youtu.be shortlinks
+  it("rejects youtu.be shortlink URLs", async () => {
+    const res = await PUT(makeReq({ url: "https://youtu.be/@mkbhd" }));
+    expect(res.status).toBe(400);
+    expect(scrapeQueueAdd).not.toHaveBeenCalled();
   });
 });

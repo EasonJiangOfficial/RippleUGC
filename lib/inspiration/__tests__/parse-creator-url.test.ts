@@ -38,6 +38,31 @@ describe("parseCreatorInput — Instagram URLs", () => {
       parseCreatorInput("https://www.instagram.com/some.user_name/"),
     ).toEqual({ platform: "INSTAGRAM", handle: "some.user_name" });
   });
+
+  // codex-review-P1: reserved IG paths
+  it("rejects /accounts/login URLs", () => {
+    const result = parseCreatorInput(
+      "https://www.instagram.com/accounts/login/",
+    );
+    expect("error" in result && result.error).toMatch(/reserved page/i);
+  });
+
+  it("rejects /explore URLs", () => {
+    const result = parseCreatorInput("https://www.instagram.com/explore/");
+    expect("error" in result && result.error).toMatch(/reserved/i);
+  });
+
+  it("rejects /about URLs", () => {
+    const result = parseCreatorInput("https://www.instagram.com/about/");
+    expect("error" in result && result.error).toMatch(/reserved/i);
+  });
+
+  it("rejects /developer URLs", () => {
+    const result = parseCreatorInput(
+      "https://www.instagram.com/developer/",
+    );
+    expect("error" in result && result.error).toMatch(/reserved/i);
+  });
 });
 
 describe("parseCreatorInput — TikTok URLs", () => {
@@ -111,6 +136,17 @@ describe("parseCreatorInput — YouTube URLs", () => {
       "https://www.youtube.com/shorts/abc123",
     );
     expect("error" in result && result.error).toBeTruthy();
+  });
+
+  // codex-review-P1: youtu.be is a shortlink only — never has a channel handle
+  it("rejects youtu.be shortlinks even when path looks like a handle", () => {
+    const result = parseCreatorInput("https://youtu.be/@foo");
+    expect("error" in result && result.error).toMatch(/shortlink|youtu\.be/i);
+  });
+
+  it("rejects youtu.be/<videoid>", () => {
+    const result = parseCreatorInput("https://youtu.be/dQw4w9WgXcQ");
+    expect("error" in result && result.error).toMatch(/shortlink|youtu\.be/i);
   });
 });
 

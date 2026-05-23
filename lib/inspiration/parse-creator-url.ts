@@ -26,6 +26,74 @@ export type ParseResult =
 // don't actually exist on the platform.
 const HANDLE_REGEX = /^[a-zA-Z0-9._-]{1,60}$/;
 
+// Reserved first-path segments per platform. These are Instagram/YouTube
+// pages that look like usernames in the URL path but aren't profiles — we
+// must reject them up-front so the admin doesn't accidentally upsert a
+// bogus PublicCreator row like `@accounts` or `@explore` (codex-review-P1).
+//
+// Instagram: anything under /accounts/, /explore/, /direct/, /about/, /developer/,
+//   /legal/, /press/, /blog/, /api/, /web/, /tv/, /reel/, /reels/, /stories/,
+//   /p/ (post URL), and a few more like /challenge/, /emails/.
+const IG_RESERVED = new Set([
+  "accounts",
+  "explore",
+  "direct",
+  "about",
+  "developer",
+  "developers",
+  "legal",
+  "press",
+  "blog",
+  "api",
+  "web",
+  "tv",
+  "reel",
+  "reels",
+  "stories",
+  "p",
+  "challenge",
+  "emails",
+  "session",
+  "logout",
+  "signup",
+  "login",
+  "ajax",
+  "graphql",
+  "static",
+  "favicon.ico",
+  "robots.txt",
+  "sitemap.xml",
+]);
+
+// YouTube reserved first segments — anything that isn't a profile shape
+// (@handle, /c/<name>, /user/<name>). Listed defensively so future URL
+// shapes don't slip through as fake handles.
+const YOUTUBE_RESERVED = new Set([
+  "watch",
+  "shorts",
+  "v",
+  "embed",
+  "live",
+  "channel",
+  "playlist",
+  "results",
+  "feed",
+  "account",
+  "about",
+  "t",
+  "tos",
+  "legal",
+  "static",
+  "favicon.ico",
+  "robots.txt",
+  "sitemap.xml",
+  "premium",
+  "youtubei",
+  "api",
+  "redirect",
+  "iframe_api",
+]);
+
 /**
  * Normalize a handle: lowercase, trim, strip leading `@`.
  * Empty result indicates invalid input.
@@ -71,13 +139,20 @@ function parseAsUrl(input: string): ParseResult | null {
     // /<handle>/reel/<id>/               → reel
     // /<handle>/p/<id>/                  → post
     // /reel/<id>/  or /p/<id>/           → standalone post (no handle in path)
+    // /accounts/, /explore/, …          → reserved, not a handle
     if (segments.length === 0) {
       return { error: "Instagram URL missing handle" };
     }
     const first = segments[0]!.toLowerCase();
+    // Match the legacy post/reel detection first for a clearer message.
     if (first === "reel" || first === "p" || first === "tv" || first === "reels" || first === "stories") {
       return {
         error: "Instagram post/reel URL doesn't include the creator's handle — paste the profile URL or the creator's @handle instead",
+      };
+    }
+    if (IG_RESERVED.has(first)) {
+      return {
+        error: `Instagram URL points to "/${first}" — that's a reserved page, not a profile`,
       };
     }
     const handle = normalizeHandle(first);
@@ -107,7 +182,7 @@ function parseAsUrl(input: string): ParseResult | null {
   }
 
   // YouTube
-  if (host === "youtube.com" || host === "youtu.be") {
+  if (host === "youtube.com") {
     // /@<handle>                         → channel (new style)
     // /@<handle>/videos                  → channel page
     // /c/<name>                          → custom URL (legacy)
@@ -119,6 +194,7 @@ function parseAsUrl(input: string): ParseResult | null {
       return { error: "YouTube URL missing handle" };
     }
     const first = segments[0]!;
+    const firstLc = first.toLowerCase();
     if (first.startsWith("@")) {
       const handle = normalizeHandle(first);
       if (!isValidHandle(handle)) {
@@ -126,24 +202,37 @@ function parseAsUrl(input: string): ParseResult | null {
       }
       return { platform: "YOUTUBE", handle };
     }
-    if ((first === "c" || first === "user") && segments[1]) {
+    if ((firstLc === "c" || firstLc === "user") && segments[1]) {
       const handle = normalizeHandle(segments[1]);
       if (!isValidHandle(handle)) {
         return { error: `Invalid YouTube custom URL "${segments[1]}"` };
       }
       return { platform: "YOUTUBE", handle };
     }
-    if (first === "channel") {
+    if (firstLc === "channel") {
       return {
         error: "YouTube /channel/UCxxx URLs are channel IDs — paste the @handle URL instead",
       };
     }
-    if (first === "watch" || first === "shorts" || first === "v") {
+    if (firstLc === "watch" || firstLc === "shorts" || firstLc === "v") {
       return {
         error: "YouTube video URL doesn't include the channel handle — paste the channel @handle instead",
       };
     }
+    if (YOUTUBE_RESERVED.has(firstLc)) {
+      return {
+        error: `YouTube URL points to "/${first}" — that's a reserved page, not a channel`,
+      };
+    }
     return { error: `Unsupported YouTube URL shape: /${first}` };
+  }
+
+  // youtu.be is a video shortlink domain only — never carries a channel
+  // handle (codex-review-P1).
+  if (host === "youtu.be") {
+    return {
+      error: "youtu.be links are video shortlinks — they don't include the channel handle. Paste the youtube.com/@handle URL instead.",
+    };
   }
 
   return { error: `Unsupported host "${host}" — paste an instagram.com, tiktok.com, or youtube.com URL` };
