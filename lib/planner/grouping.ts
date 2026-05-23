@@ -1,16 +1,28 @@
 /**
  * Notion-style two-level grouping for the post planner.
  *
- * Top-level group: post status (PostStatus enum from prisma/schema.prisma).
+ * Top-level group: creative-production phase (`CreativePhase` enum from
+ * prisma/schema.prisma — see lib/planner/creative-phase.ts).
  * Sub-group: brand label (campaign.brand.brandName ?? campaign.name).
  *
- * The grouping is pure / synchronous so it can be unit tested without
- * a DOM, React, or a database.
+ * The grouping is pure / synchronous so it can be unit tested without a
+ * DOM, React, or a database.
+ *
+ * NOTE — the underlying `PostStatus` enum (PENDING_APPROVAL / SCHEDULED /
+ * PUBLISHING / PUBLISHED / PARTIALLY_PUBLISHED / FAILED / CANCELLED /
+ * REJECTED) is still exported from this module and still drives the small
+ * secondary badge on each planner row (so creators see worker-side state),
+ * but it no longer drives section grouping. The worker publishing pipeline
+ * keeps using PostStatus exclusively.
  */
 
-// ─── PostStatus enum mirror ─────────────────────────────────────────────────
-// Mirrors the Prisma `PostStatus` enum exactly (prisma/schema.prisma:319).
-// Keep this list in sync if the enum changes.
+import {
+  coerceCreativePhase,
+  PHASE_ORDER,
+  type CreativePhase,
+} from "./creative-phase";
+
+// ─── PostStatus mirror (secondary badge only) ───────────────────────────────
 
 export const POST_STATUSES = [
   "PENDING_APPROVAL",
@@ -25,34 +37,8 @@ export const POST_STATUSES = [
 
 export type PostStatus = (typeof POST_STATUSES)[number];
 
-/**
- * Display order for top-level status groups.
- *
- * Active states first (things the user needs to act on), then terminal
- * states (no more work to do).
- */
-export const STATUS_ORDER: ReadonlyArray<PostStatus> = [
-  "PUBLISHING",
-  "SCHEDULED",
-  "PENDING_APPROVAL",
-  "PUBLISHED",
-  "PARTIALLY_PUBLISHED",
-  "FAILED",
-  "REJECTED",
-  "CANCELLED",
-];
-
-/** Whether a status group should default to expanded. */
-export const ACTIVE_STATUSES: ReadonlySet<PostStatus> = new Set<PostStatus>([
-  "PUBLISHING",
-  "SCHEDULED",
-  "PENDING_APPROVAL",
-]);
-
-/** Status pill label + Tailwind color classes (Notion-style). */
 export interface StatusPillStyle {
   label: string;
-  /** Pill background + text classes (no border). */
   className: string;
 }
 
@@ -91,6 +77,13 @@ export const STATUS_PILL_STYLES: Readonly<Record<PostStatus, StatusPillStyle>> =
   },
 };
 
+export function coerceStatus(raw: string): PostStatus {
+  if ((POST_STATUSES as ReadonlyArray<string>).includes(raw)) {
+    return raw as PostStatus;
+  }
+  return "SCHEDULED";
+}
+
 // ─── Input shapes ───────────────────────────────────────────────────────────
 
 export interface PlannerCampaign {
@@ -110,7 +103,10 @@ export interface PlannerPostTarget {
 
 export interface PlannerPost {
   id: string;
-  status: string; // PostStatus or unknown — coerced below
+  /** PostStatus — drives the secondary badge only. */
+  status: string;
+  /** CreativePhase — drives section grouping. Server-default NOT_STARTED. */
+  creativePhase?: string | null;
   description: string | null;
   scheduledAt: string;
   campaignId: string | null;
@@ -124,47 +120,27 @@ export interface PlannerPost {
 // ─── Output shapes ──────────────────────────────────────────────────────────
 
 export interface BrandGroup {
-  /** Stable key used for collapse state. */
   key: string;
-  /** Display label, lowercased like Notion ("liftoff", "phrasly"). */
   label: string;
-  /** Hex color from the underlying campaign (for the pill dot). */
   color: string;
-  /** Underlying posts, pre-sorted by scheduledAt desc. */
   posts: PlannerPost[];
 }
 
-export interface StatusGroup {
-  status: PostStatus;
-  /** Sum of posts across all brand groups. */
+export interface PhaseGroup {
+  phase: CreativePhase;
   totalPosts: number;
   brandGroups: BrandGroup[];
 }
 
+/**
+ * Legacy alias retained so existing call-sites don't all need to be
+ * renamed in one go.
+ * @deprecated Use `PhaseGroup` directly.
+ */
+export type StatusGroup = PhaseGroup;
+
 // ─── Pure helpers ───────────────────────────────────────────────────────────
 
-/**
- * Coerce a raw status string into a known `PostStatus`. Unknown values
- * fall back to "SCHEDULED" so we never silently drop posts — better to
- * show them in a reasonable bucket than vanish.
- */
-export function coerceStatus(raw: string): PostStatus {
-  if ((POST_STATUSES as ReadonlyArray<string>).includes(raw)) {
-    return raw as PostStatus;
-  }
-  return "SCHEDULED";
-}
-
-/**
- * Brand label for a campaign:
- *   1. campaign.brand.brandName (set on brand campaigns)
- *   2. campaign.name (creator-only campaigns)
- *   3. "Uncategorized" (post with no campaign)
- *
- * Notion screenshot has lowercase pill text — we lowercase here to keep
- * the visual identity consistent. Underlying campaign name is preserved
- * elsewhere if we need it.
- */
 export function brandLabelForCampaign(
   campaign: PlannerCampaign | undefined | null,
 ): string {
@@ -174,11 +150,6 @@ export function brandLabelForCampaign(
   return campaign.name.trim().toLowerCase();
 }
 
-/**
- * Stable brand-group key. Brand-id when a campaign is part of a brand
- * (multiple campaigns merge into one brand row), else campaign-id so
- * each personal campaign is its own group.
- */
 export function brandGroupKey(
   campaign: PlannerCampaign | undefined | null,
 ): string {
@@ -187,41 +158,29 @@ export function brandGroupKey(
 }
 
 /**
- * Build the full two-level structure: posts grouped by status, then by brand.
- *
- * Rules:
- *   - Sort top-level by `STATUS_ORDER`. Unknown statuses (shouldn't happen
- *     after coerceStatus) appear at the end alphabetically.
- *   - Sort brand groups alphabetically by label.
- *   - Sort posts within a brand by scheduledAt DESC (newest first — matches
- *     how Notion shows the most-relevant rows up top).
- *   - Empty status groups are skipped entirely (caller can rely on
- *     `result.length` for "how many groups to render").
+ * Build the full two-level structure: posts grouped by creative phase,
+ * then by brand.
  */
 export function groupPosts(
   posts: ReadonlyArray<PlannerPost>,
   campaigns: ReadonlyArray<PlannerCampaign>,
-): StatusGroup[] {
+): PhaseGroup[] {
   const campaignMap = new Map<string, PlannerCampaign>();
   for (const c of campaigns) campaignMap.set(c.id, c);
 
-  // Bucket: status -> brandKey -> { label, color, posts[] }
-  const byStatus = new Map<
-    PostStatus,
-    Map<string, BrandGroup>
-  >();
+  const byPhase = new Map<CreativePhase, Map<string, BrandGroup>>();
 
   for (const post of posts) {
-    const status = coerceStatus(post.status);
+    const phase = coerceCreativePhase(post.creativePhase);
     const campaign = post.campaignId ? campaignMap.get(post.campaignId) ?? null : null;
     const groupKey = brandGroupKey(campaign);
     const label = brandLabelForCampaign(campaign);
     const color = campaign?.color ?? "#6b7280";
 
-    let brandBucket = byStatus.get(status);
+    let brandBucket = byPhase.get(phase);
     if (!brandBucket) {
       brandBucket = new Map<string, BrandGroup>();
-      byStatus.set(status, brandBucket);
+      byPhase.set(phase, brandBucket);
     }
     const existing = brandBucket.get(groupKey);
     if (existing) {
@@ -236,13 +195,11 @@ export function groupPosts(
     }
   }
 
-  // Build output in STATUS_ORDER, skipping empty groups.
-  const result: StatusGroup[] = [];
-
-  const seen = new Set<PostStatus>();
-  for (const status of STATUS_ORDER) {
-    seen.add(status);
-    const brandBucket = byStatus.get(status);
+  const result: PhaseGroup[] = [];
+  const seen = new Set<CreativePhase>();
+  for (const phase of PHASE_ORDER) {
+    seen.add(phase);
+    const brandBucket = byPhase.get(phase);
     if (!brandBucket || brandBucket.size === 0) continue;
 
     const brandGroups = [...brandBucket.values()]
@@ -257,14 +214,13 @@ export function groupPosts(
 
     const totalPosts = brandGroups.reduce((acc, g) => acc + g.posts.length, 0);
     if (totalPosts === 0) continue;
-    result.push({ status, totalPosts, brandGroups });
+    result.push({ phase, totalPosts, brandGroups });
   }
 
-  // Any unknown statuses that snuck in (shouldn't happen after coerce, but
-  // defensive). Append at the end, alphabetical.
-  const extras = [...byStatus.keys()].filter((s) => !seen.has(s)).sort();
-  for (const status of extras) {
-    const brandBucket = byStatus.get(status);
+  // Defensive: append any unknown phases that snuck in (alphabetical).
+  const extras = [...byPhase.keys()].filter((s) => !seen.has(s)).sort();
+  for (const phase of extras) {
+    const brandBucket = byPhase.get(phase);
     if (!brandBucket || brandBucket.size === 0) continue;
     const brandGroups = [...brandBucket.values()]
       .map((g) => ({
@@ -277,7 +233,7 @@ export function groupPosts(
       .sort((a, b) => a.label.localeCompare(b.label));
     const totalPosts = brandGroups.reduce((acc, g) => acc + g.posts.length, 0);
     if (totalPosts === 0) continue;
-    result.push({ status, totalPosts, brandGroups });
+    result.push({ phase, totalPosts, brandGroups });
   }
 
   return result;
@@ -287,22 +243,10 @@ export function groupPosts(
 
 export interface SlideoutArgs {
   campaignId: string;
-  /** Local "yyyy-MM-dd" derived from post.scheduledAt. */
   date: string;
   postId: string;
 }
 
-/**
- * Derive the (campaignId, localDate, postId) arguments to pass to the
- * existing PlannerSlideout when a planner row is clicked.
- *
- * `date` is in LOCAL time (not UTC) — this matches the legacy planner
- * convention and keeps the slideout's date picker on the right day for
- * users outside UTC.
- *
- * If `post.scheduledAt` is unparsable we fall back to `todayFallback` so
- * we never pass NaN-formatted strings to the slideout.
- */
 export function deriveSlideoutArgs(
   post: PlannerPost,
   todayFallback: string,
@@ -321,21 +265,11 @@ export function deriveSlideoutArgs(
   };
 }
 
-/**
- * Aggregate view count across a post's PostTargets. PUBLISHED rows show
- * this in the Notion-style "Views" column.
- */
 export function totalViewsForPost(post: PlannerPost): number {
   if (!post.targets || post.targets.length === 0) return 0;
   return post.targets.reduce((acc, t) => acc + (t.viewCount ?? 0), 0);
 }
 
-/**
- * Unique set of normalized platform identifiers for a post (used to render
- * the small icon strip in the platform column).
- *
- * Returns lowercase platform names — caller maps to icons.
- */
 export function platformsForPost(post: PlannerPost): string[] {
   if (!post.targets || post.targets.length === 0) return [];
   const set = new Set<string>();
@@ -346,3 +280,13 @@ export function platformsForPost(post: PlannerPost): string[] {
   }
   return [...set].sort();
 }
+
+// ─── Re-exports for backward compatibility ──────────────────────────────────
+export {
+  CREATIVE_PHASES,
+  PHASE_ORDER,
+  PHASE_PILL_STYLES,
+  ACTIVE_PHASES,
+  coerceCreativePhase,
+  type CreativePhase,
+} from "./creative-phase";
