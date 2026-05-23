@@ -491,7 +491,16 @@ export async function fetchInstagramPostViaRapidApi(
   postUrlOrShortcode: string,
 ): Promise<RapidApiSinglePostResult | null> {
   const rapidApiKey = process.env.RAPIDAPI_KEY;
-  if (!rapidApiKey) return null;
+  if (!rapidApiKey) {
+    // INFO-level so operators can grep production logs and immediately see
+    // the missing-env-var case — previously this branch returned null silently
+    // and the caller wrapped it as a generic "rapidapi returned no data"
+    // error which was indistinguishable from an empty-payload response.
+    console.warn(
+      `[IG Single] RAPIDAPI_KEY not set — skipping RapidAPI (${postUrlOrShortcode})`,
+    );
+    return null;
+  }
 
   const mediaType = inferInstagramMediaType(postUrlOrShortcode);
   console.log(
@@ -527,7 +536,20 @@ export async function fetchInstagramPostViaRapidApi(
     return null;
   }
 
+  // ── Diagnostic logging ─────────────────────────────────────────────────
+  // Surface the response shape at INFO level so future "rapidapi returned
+  // no data" failures self-explain in production logs (no need to
+  // re-instrument). We deliberately log the TOP-LEVEL KEYS only — never the
+  // raw payload — because captions can contain PII and thumbnails are
+  // signed URLs we don't want in log aggregators.
   const data: Record<string, unknown> = res.data ?? {};
+  const topLevelKeys = Object.keys(data);
+  console.log(
+    `[IG Single] RapidAPI response status=${res.status ?? "n/a"} ` +
+      `topLevelKeys=[${topLevelKeys.join(",") || "<empty>"}] ` +
+      `for ${postUrlOrShortcode}`,
+  );
+
   // The endpoint sometimes wraps the media in `data` / `items[0]`.
   const media: Record<string, unknown> = (
     (data.data as Record<string, unknown> | undefined) ??
@@ -536,14 +558,18 @@ export async function fetchInstagramPostViaRapidApi(
   ) as Record<string, unknown>;
 
   if (!media || typeof media !== "object") {
-    console.warn(`[IG Single] RapidAPI returned empty body for ${postUrlOrShortcode}`);
+    console.warn(
+      `[IG Single] RapidAPI bail=empty-body (no media object) for ${postUrlOrShortcode}`,
+    );
     return null;
   }
 
   // Surface API-level errors (rate limit, "media not found", etc.) as null.
   if (typeof media.error === "string" || typeof media.message === "string") {
     const apiErr = (media.error as string) ?? (media.message as string);
-    console.warn(`[IG Single] RapidAPI returned error payload: ${apiErr}`);
+    console.warn(
+      `[IG Single] RapidAPI bail=error-payload (${apiErr}) for ${postUrlOrShortcode}`,
+    );
     return null;
   }
 
@@ -554,7 +580,9 @@ export async function fetchInstagramPostViaRapidApi(
         ? String(media.id)
         : typeof media.shortcode === "string"
           ? media.shortcode
-          : null;
+          : typeof media.code === "string"
+            ? media.code
+            : null;
 
   const captionEdges = (media.edge_media_to_caption as Record<string, unknown> | undefined)
     ?.edges as Array<Record<string, unknown>> | undefined;
@@ -572,7 +600,8 @@ export async function fetchInstagramPostViaRapidApi(
     (typeof media.display_url === "string" ? media.display_url : null) ??
     (typeof media.thumbnail_url === "string" ? media.thumbnail_url : null) ??
     (typeof imageCandidates?.[0]?.url === "string" ? (imageCandidates[0].url as string) : null) ??
-    (typeof media.thumbnail === "string" ? media.thumbnail : null);
+    (typeof media.thumbnail === "string" ? media.thumbnail : null) ??
+    (typeof media.thumbnail_src === "string" ? media.thumbnail_src : null);
 
   // Normalize counts up-front: any non-finite value (NaN, "N/A", undefined)
   // collapses to 0 so the "no usable fields" check below works correctly.
@@ -608,18 +637,33 @@ export async function fetchInstagramPostViaRapidApi(
     }
   }
 
-  // If we got literally nothing usable, treat as failure so caller can fall back.
-  if (
-    !platformVideoId &&
-    !caption &&
-    !thumbnailUrl &&
-    viewCount === 0 &&
-    likeCount === 0 &&
-    commentCount === 0 &&
-    !postedAt
-  ) {
+  // ── "No usable fields" guard (loosened) ─────────────────────────────────
+  // Previously this required EVERY signal to be falsy before bailing, but
+  // the truly meaningful signals are:
+  //   - a stable id (to dedupe), OR
+  //   - a thumbnail (the only field the example-video UI strictly needs), OR
+  //   - any non-zero count or a valid postedAt (real engagement / metadata),
+  //   - or a caption.
+  // Captions and likes/comments alone aren't required — many reels have
+  // empty captions, and the API sometimes omits like counts. If the API
+  // gave us something useful, return it; otherwise fall back.
+  //
+  // Both the structured `bail=no-usable-fields` tag (for log grepping)
+  // and the legacy "no usable fields" phrase are present so older log
+  // queries / tests keep working.
+  const hasUsableSignal =
+    Boolean(platformVideoId) ||
+    Boolean(thumbnailUrl) ||
+    viewCount > 0 ||
+    likeCount > 0 ||
+    commentCount > 0 ||
+    postedAt !== null ||
+    Boolean(caption);
+
+  if (!hasUsableSignal) {
     console.warn(
-      `[IG Single] RapidAPI payload had no usable fields for ${postUrlOrShortcode}`,
+      `[IG Single] RapidAPI bail=no-usable-fields — payload had no usable fields ` +
+        `(keys=[${Object.keys(media).slice(0, 12).join(",")}]) for ${postUrlOrShortcode}`,
     );
     return null;
   }
