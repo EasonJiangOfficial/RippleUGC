@@ -209,12 +209,14 @@ export function PostPlannerTable({
     ReadonlyMap<string, PostStatus>
   >(() => new Map());
   // Ref mirror so the polling fetch (stable useCallback) reads the LATEST
-  // pending set without re-creating the closure on every mutation
-  // (codex-review-2 polling race fix).
-  const pendingStatusRef = useRef(pendingStatus);
-  useEffect(() => {
-    pendingStatusRef.current = pendingStatus;
-  }, [pendingStatus]);
+  // pending set without re-creating the closure on every mutation.
+  //
+  // Updated SYNCHRONOUSLY at every mutation site below — not via useEffect.
+  // codex-review-3: a useEffect-based mirror lags by a render, leaving a
+  // window where setPendingStatus has run but the ref still reads empty.
+  // A poll resolving in that window would call mergeWithPending with an
+  // empty Map and clobber the optimistic write.
+  const pendingStatusRef = useRef<ReadonlyMap<string, PostStatus>>(new Map());
   // View tab — "active" hides terminal-status posts, "all" shows everything.
   // We start with DEFAULT_VIEW for SSR consistency, then hydrate from
   // localStorage after mount (mirrors the deviations pattern below).
@@ -230,6 +232,23 @@ export function PostPlannerTable({
   // ordering protection, a stale request that completes late can clobber a
   // fresher result. Use a monotonic sequence id: only apply the response if
   // it's still the most recent issued request.
+
+  // Mutator that keeps pendingStatusRef in lock-step with setPendingStatus.
+  // Call this from every mutation site so the ref is current BEFORE any
+  // setPosts / setPendingStatus call returns, eliminating the lag window
+  // a useEffect-based mirror would leave open.
+  const setPendingStatusSafe = useCallback(
+    (
+      updater: (
+        prev: ReadonlyMap<string, PostStatus>,
+      ) => ReadonlyMap<string, PostStatus>,
+    ) => {
+      const next = updater(pendingStatusRef.current);
+      pendingStatusRef.current = next;
+      setPendingStatus(next);
+    },
+    [],
+  );
 
   const fetchSeq = useRef(0);
 
@@ -411,8 +430,10 @@ export function PostPlannerTable({
 
       // Mark this row as having a pending mutation: protects against
       // double-clicks AND ensures the polling fetch's mergeWithPending
-      // call preserves the optimistic status until PATCH confirms.
-      setPendingStatus((prev) => {
+      // call preserves the optimistic status until PATCH confirms. The
+      // Safe variant updates the ref BEFORE state so a poll resolving
+      // immediately can't see a stale empty pending set.
+      setPendingStatusSafe((prev) => {
         const next = new Map(prev);
         next.set(postId, previousStatus);
         return next;
@@ -442,7 +463,7 @@ export function PostPlannerTable({
           err instanceof Error ? err.message : "Network error changing status",
         );
       } finally {
-        setPendingStatus((prev) => {
+        setPendingStatusSafe((prev) => {
           if (!prev.has(postId)) return prev;
           const next = new Map(prev);
           next.delete(postId);
