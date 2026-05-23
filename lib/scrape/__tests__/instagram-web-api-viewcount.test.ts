@@ -42,12 +42,41 @@ function makeEdge(node: Record<string, unknown>) {
   return { node: { is_video: true, ...node } };
 }
 
-function makeWebProfileInfoResponse(edges: Array<ReturnType<typeof makeEdge>>) {
+function makeWebProfileInfoResponse(
+  edges: Array<ReturnType<typeof makeEdge>>,
+  options: { hasNextPage?: boolean; endCursor?: string | null } = {},
+) {
   return {
     data: {
       data: {
         user: {
           id: "1234",
+          edge_owner_to_timeline_media: {
+            edges,
+            page_info: {
+              has_next_page: options.hasNextPage ?? false,
+              end_cursor: options.endCursor ?? null,
+            },
+          },
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Build a `/graphql/query/` response — same shape as stage-1 except the
+ * top-level `user` is nested under `data.user`. Stage 2 is what
+ * `fetchUserFeedViaGraphql` consumes when stage 1's page_info says
+ * `has_next_page: true`.
+ */
+function makeGraphqlPaginationResponse(
+  edges: Array<ReturnType<typeof makeEdge>>,
+) {
+  return {
+    data: {
+      data: {
+        user: {
           edge_owner_to_timeline_media: {
             edges,
             page_info: { has_next_page: false, end_cursor: null },
@@ -227,5 +256,94 @@ describe("scrapeInstagramViaWebApi — stage-1 viewCount field priority", () => 
     const videos = await scrapeInstagramViaWebApi("someone");
 
     expect(videos[0].viewCount).toBe(42_000);
+  });
+
+  it("ignores empty / whitespace-only strings on the highest-priority field (codex P1 round 2)", async () => {
+    // Regression: `Number("")` === 0 and `Number("   ")` === 0, so a bare
+    // empty-string highest-priority field would be SELECTED by a naive
+    // walker and persist as a real zero — masking a valid lower-priority
+    // count. `firstFiniteCount` must skip blank/whitespace strings the
+    // same way it skips null/undefined.
+    mockAxiosGet.mockResolvedValueOnce(
+      makeWebProfileInfoResponse([
+        makeEdge({
+          id: "reel_blank",
+          shortcode: "BLNK01",
+          video_play_count: "",
+          play_count: 12_000,
+          edge_liked_by: { count: 0 },
+          edge_media_to_comment: { count: 0 },
+          taken_at_timestamp: 1_700_000_000,
+        }),
+        makeEdge({
+          id: "reel_blank2",
+          shortcode: "BLNK02",
+          video_play_count: "   ",
+          play_count: 7_500,
+          edge_liked_by: { count: 0 },
+          edge_media_to_comment: { count: 0 },
+          taken_at_timestamp: 1_700_000_000,
+        }),
+      ]),
+    );
+
+    const { scrapeInstagramViaWebApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const videos = await scrapeInstagramViaWebApi("someone");
+
+    expect(videos[0].viewCount).toBe(12_000);
+    expect(videos[1].viewCount).toBe(7_500);
+  });
+});
+
+describe("scrapeInstagramViaWebApi — stage-2 GraphQL pagination viewCount", () => {
+  it("applies the same Reel-play field priority on stage-2 GraphQL pagination", async () => {
+    // Stage 1 returns one post + has_next_page=true so the scraper drives
+    // into fetchUserFeedViaGraphql; stage 2 returns a separate post with
+    // video_play_count populated. Pin that the stage-2 mapper picks the
+    // same field-order as stage 1.
+    mockAxiosGet
+      // Stage 1: web_profile_info
+      .mockResolvedValueOnce(
+        makeWebProfileInfoResponse(
+          [
+            makeEdge({
+              id: "reel_stage1",
+              shortcode: "S1A",
+              play_count: 100,
+              edge_liked_by: { count: 5 },
+              edge_media_to_comment: { count: 1 },
+              taken_at_timestamp: 1_700_000_000,
+            }),
+          ],
+          { hasNextPage: true, endCursor: "cursor-stage1" },
+        ),
+      )
+      // Stage 2: graphql/query
+      .mockResolvedValueOnce(
+        makeGraphqlPaginationResponse([
+          makeEdge({
+            id: "reel_stage2",
+            shortcode: "S2A",
+            video_play_count: 200_000,
+            edge_liked_by: { count: 800 },
+            edge_media_to_comment: { count: 30 },
+            taken_at_timestamp: 1_700_000_000,
+          }),
+        ]),
+      );
+
+    const { scrapeInstagramViaWebApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const videos = await scrapeInstagramViaWebApi("someone");
+
+    // Stage 1 + stage 2 deduped by platformVideoId
+    expect(videos).toHaveLength(2);
+    const stage2 = videos.find((v) => v.platformVideoId === "reel_stage2");
+    expect(stage2?.viewCount).toBe(200_000);
+    expect(stage2?.likeCount).toBe(800);
+    expect(stage2?.commentCount).toBe(30);
   });
 });

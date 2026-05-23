@@ -67,7 +67,15 @@ function toFiniteCount(v: unknown): number {
  */
 function firstFiniteCount(...candidates: unknown[]): number {
   for (const c of candidates) {
+    // Skip the values that `Number(...)` quietly turns into a "valid" zero
+    // (or, in the case of `true`, a 1) and would otherwise be selected as
+    // the chain's winner ahead of a real lower-priority field:
+    //   - null / undefined            (field absent)
+    //   - blank or whitespace string  (IG often returns "" / "   ")
+    //   - booleans                    (Number(false)===0, Number(true)===1)
     if (c == null) continue;
+    if (typeof c === "boolean") continue;
+    if (typeof c === "string" && c.trim() === "") continue;
     const n = Number(c);
     if (Number.isFinite(n) && n >= 0) return n;
   }
