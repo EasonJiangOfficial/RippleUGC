@@ -12,6 +12,15 @@ import {
   PaymentControlModal,
   type PaymentControlState,
 } from "@/components/finances/PaymentControlModal";
+import {
+  toggleSelection,
+  selectAll,
+  deselectAll,
+  clearSelection,
+  getMasterCheckboxState,
+  type FinancesBulkAction,
+} from "@/lib/finances/selection";
+import { applyBulkAction } from "@/lib/finances/bulk-apply";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   AreaChart,
@@ -35,6 +44,10 @@ import {
   RefreshCw,
   Youtube,
   Pencil,
+  CheckSquare,
+  EyeOff,
+  RotateCcw,
+  X,
 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 import {
@@ -48,6 +61,13 @@ import {
 
 type TimePeriod = "week" | "month" | "year" | "all" | "custom";
 type SortBy = "date" | "earnings" | "views";
+
+/**
+ * Cap on the number of payments a single bulk action can touch. Matches
+ * the legacy bulk-override flow and prevents the client from fanning out
+ * thousands of PATCH requests if a user accidentally selects everything.
+ */
+const MAX_BULK_SELECTION = 200;
 
 interface EarningRow {
   id: string;
@@ -238,6 +258,12 @@ export default function FinancesPage() {
   // Per-post payment control modal — the EarningRow currently being edited.
   const [editingRow, setEditingRow] = useState<EarningRow | null>(null);
 
+  // Bulk-select state — coexists with the click-total → modal flow. Each id
+  // is an EarningRow.id (which can be either a PlatformPost id or a
+  // UnifiedVideo id; the post-payment API handles both shapes).
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [isBulkApplying, setIsBulkApplying] = useState(false);
+
   const fetchFinances = () => {
     const params = new URLSearchParams();
     if (campaignFilter) params.set("campaignId", campaignFilter);
@@ -303,6 +329,64 @@ export default function FinancesPage() {
     fetchFinances();
   };
 
+  // ── Bulk-select handlers ───────────────────────────────────────────────
+  //
+  // The per-row checkboxes give creators a secondary affordance on top of
+  // the click-total → modal flow. Bulk actions call the SAME
+  // /api/finances/post-payment endpoint the modal uses (one PATCH per
+  // selected row, run in parallel) so the data path is identical.
+
+  const runBulkAction = async (
+    action: FinancesBulkAction,
+  ): Promise<void> => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (ids.length > MAX_BULK_SELECTION) {
+      toast.error(
+        `Can only update ${MAX_BULK_SELECTION} posts at a time — narrow your selection.`,
+      );
+      return;
+    }
+    setIsBulkApplying(true);
+    const verb =
+      action === "default"
+        ? "Resetting"
+        : action === "ignore"
+          ? "Ignoring"
+          : "Un-ignoring";
+    toast.info(`${verb} ${ids.length} post${ids.length === 1 ? "" : "s"}…`);
+    try {
+      const result = await applyBulkAction({ earningIds: ids, action });
+      if (result.failed.length === 0) {
+        toast.success(
+          `Updated ${result.succeeded.length} post${
+            result.succeeded.length === 1 ? "" : "s"
+          }`,
+        );
+      } else if (result.succeeded.length === 0) {
+        toast.error(
+          `Failed to update ${result.failed.length} post${
+            result.failed.length === 1 ? "" : "s"
+          }`,
+        );
+      } else {
+        toast.error(
+          `Updated ${result.succeeded.length}, but ${result.failed.length} failed`,
+        );
+      }
+      // Keep the failed rows selected so the user can retry; drop the
+      // successful ones from the selection.
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of result.succeeded) next.delete(id);
+        return next;
+      });
+      fetchFinances();
+    } finally {
+      setIsBulkApplying(false);
+    }
+  };
+
   useEffect(() => {
     fetchFinances();
   }, [campaignFilter]);
@@ -347,6 +431,42 @@ export default function FinancesPage() {
     }
     return sorted;
   }, [data, timePeriod, sortBy, customStart, customEnd]);
+
+  // Visible ids and master-checkbox tri-state — drives the header
+  // checkbox and the bulk-select bar.
+  const visibleIds = useMemo(
+    () => filteredEarnings.map((e) => e.id),
+    [filteredEarnings],
+  );
+  const visibleIdSet = useMemo(() => new Set(visibleIds), [visibleIds]);
+  const masterCheckboxState = useMemo(
+    () => getMasterCheckboxState(selectedIds, visibleIds),
+    [selectedIds, visibleIds],
+  );
+
+  // Drop any selections that scrolled out of view when filters change —
+  // matches user intuition that "selected" means "visibly checked." This
+  // only runs when the visible set itself changes; the functional setState
+  // is a no-op (returns the same reference) when nothing needs pruning so
+  // React skips the re-render.
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let hasHidden = false;
+      for (const id of prev) {
+        if (!visibleIdSet.has(id)) {
+          hasHidden = true;
+          break;
+        }
+      }
+      if (!hasHidden) return prev;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (visibleIdSet.has(id)) next.add(id);
+      }
+      return next;
+    });
+  }, [visibleIdSet]);
 
   // Summary for filtered period — ignored posts contribute $0 and are not
   // counted toward the video tally / average.
@@ -626,6 +746,67 @@ export default function FinancesPage() {
       {/* Brand Campaign Summary */}
       <BrandEarningsSummary earnings={filteredEarnings} />
 
+      {/* Bulk-select summary bar — shows whenever ≥1 row is selected */}
+      {selectedIds.size > 0 && (
+        <motion.div
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0 }}
+          className="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl glass-panel border border-blue-500/30 px-4 py-2.5 shadow-lg"
+          role="region"
+          aria-label="Bulk selection actions"
+        >
+          <div className="flex items-center gap-2 text-sm text-themed">
+            <CheckSquare className="w-4 h-4 text-blue-500" />
+            <span className="font-semibold">{selectedIds.size}</span>
+            <span className="text-themed-muted">
+              payment{selectedIds.size === 1 ? "" : "s"} selected
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => runBulkAction("default")}
+              disabled={isBulkApplying}
+              isLoading={isBulkApplying}
+              title="Reset selected payments to the campaign-computed amount and clear any custom override"
+            >
+              <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+              Use default pay
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => runBulkAction("ignore")}
+              disabled={isBulkApplying}
+              title="Exclude selected payments from earnings totals"
+            >
+              <EyeOff className="w-3.5 h-3.5 mr-1.5" />
+              Ignore
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => runBulkAction("unignore")}
+              disabled={isBulkApplying}
+              title="Re-include selected payments in earnings totals"
+            >
+              Un-ignore
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSelectedIds(clearSelection())}
+              disabled={isBulkApplying}
+            >
+              <X className="w-3.5 h-3.5 mr-1.5" />
+              Clear
+            </Button>
+          </div>
+        </motion.div>
+      )}
+
       {/* Earnings Table */}
       <div data-tutorial="earnings-table">
       {filteredEarnings.length === 0 ? (
@@ -638,12 +819,39 @@ export default function FinancesPage() {
         <GlassCard className="overflow-hidden">
           <div className="px-4 pt-3 pb-1 text-xs text-themed-dim">
             Tip: click a post&apos;s payment amount to set a custom amount or
-            ignore it.
+            ignore it. Use the checkboxes to apply changes to several posts
+            at once.
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-themed">
+                  <th className="text-center px-3 py-3 w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible payments"
+                      checked={masterCheckboxState === "all"}
+                      ref={(el) => {
+                        if (el) el.indeterminate = masterCheckboxState === "some";
+                      }}
+                      onChange={(ev) => {
+                        ev.stopPropagation();
+                        if (ev.target.checked) {
+                          const cap = visibleIds.slice(0, MAX_BULK_SELECTION);
+                          if (visibleIds.length > MAX_BULK_SELECTION) {
+                            toast.error(
+                              `Max ${MAX_BULK_SELECTION} at a time — selected first ${MAX_BULK_SELECTION}`,
+                            );
+                          }
+                          setSelectedIds((prev) => selectAll(prev, cap));
+                        } else {
+                          setSelectedIds((prev) => deselectAll(prev, visibleIds));
+                        }
+                      }}
+                      onClick={(ev) => ev.stopPropagation()}
+                      className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
+                    />
+                  </th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Date</th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Video</th>
                   <th className="text-left px-4 py-3 text-xs text-themed-dim font-medium">Campaign</th>
@@ -658,6 +866,7 @@ export default function FinancesPage() {
                 {filteredEarnings.map((e, i) => {
                   const isOverride = e.isManualOverride;
                   const isIgnored = e.excluded;
+                  const isSelected = selectedIds.has(e.id);
                   return (
                   <motion.tr
                     key={e.id}
@@ -667,8 +876,32 @@ export default function FinancesPage() {
                     onClick={() => {
                       router.push(`/posts/${e.scheduledPostId ?? e.id}`);
                     }}
-                    className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""}`}
+                    className={`border-b border-themed last:border-0 hover:bg-black/3 dark:hover:bg-white/3 transition-all cursor-pointer ${isIgnored ? "opacity-50" : ""} ${isSelected ? "bg-blue-500/5" : ""}`}
                   >
+                    <td className="px-3 py-3 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select payment for ${e.description}`}
+                        checked={isSelected}
+                        onChange={(ev) => {
+                          ev.stopPropagation();
+                          setSelectedIds((prev) => {
+                            // Enforce the same cap as the master checkbox
+                            // and bulk-action handler — never grow past
+                            // MAX_BULK_SELECTION when adding.
+                            if (!prev.has(e.id) && prev.size >= MAX_BULK_SELECTION) {
+                              toast.error(
+                                `Max ${MAX_BULK_SELECTION} at a time`,
+                              );
+                              return prev;
+                            }
+                            return toggleSelection(prev, e.id);
+                          });
+                        }}
+                        onClick={(ev) => ev.stopPropagation()}
+                        className="w-3.5 h-3.5 rounded border-themed accent-blue-600 cursor-pointer"
+                      />
+                    </td>
                     <td className={`px-4 py-3 text-themed-muted whitespace-nowrap ${isIgnored ? "line-through" : ""}`}>
                       {format(new Date(e.postedAt), "MMM d, yyyy")}
                     </td>
