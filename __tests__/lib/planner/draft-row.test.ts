@@ -171,3 +171,39 @@ describe("draft flow end-to-end (pure helpers)", () => {
     expect(posts.map((p) => p.id)).toEqual(["a", "b"]);
   });
 });
+
+
+describe("draft-row debounce coordination", () => {
+  it("placeholder description is empty so PostPlannerTable renders '(untitled)'", () => {
+    // PostPlannerTable's firstLine() returns "(untitled)" for null OR empty
+    // strings, so an empty description is the trigger that creates the
+    // Notion-style placeholder copy until the user fills it in.
+    const draft = buildOptimisticDraft({
+      tempId: "temp:abc",
+      campaignId: "",
+      scheduledAtIso: "2026-05-23T09:00:00.000Z",
+    });
+    expect(draft.description).toBe("");
+  });
+
+  it("two adjacent temp ids never collide", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 50; i++) {
+      const id = makeTempDraftId();
+      expect(seen.has(id)).toBe(false);
+      seen.add(id);
+    }
+    expect(seen.size).toBe(50);
+  });
+
+  it("reconcileOptimisticDraft never duplicates the real id", () => {
+    // Simulates the race where the polling refresh swept in the real row
+    // BEFORE the optimistic POST returned. We must not end up with two
+    // copies (one from the poll, one appended by reconcile).
+    const real: OptimisticPost = realPost("real-id");
+    const posts = [realPost("a"), real];
+    const next = reconcileOptimisticDraft(posts, "temp:gone", real);
+    const ids = next.map((p) => p.id);
+    expect(ids.filter((id) => id === "real-id").length).toBe(1);
+  });
+});

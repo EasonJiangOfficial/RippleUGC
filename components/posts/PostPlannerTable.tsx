@@ -205,6 +205,26 @@ export function PostPlannerTable({
   >(() => new Map());
   const pendingPhaseRef = useRef<ReadonlyMap<string, CreativePhase>>(new Map());
   const pendingRefVideoRef = useRef<Set<string>>(new Set());
+
+  /**
+   * Optimistic-draft temp ids currently waiting on POST /api/posts/draft.
+   * fetchData() preserves these rows verbatim across polling refreshes so
+   * a poll resolving mid-flight doesn't drop the placeholder before the
+   * server response lands. Each createDraftPost() call adds its tempId
+   * here on optimistic insert, removes it on either reconcile or rollback.
+   * Stored as a ref so the polling closure reads the LATEST value.
+   */
+  const pendingDraftRef = useRef<Set<string>>(new Set());
+
+  /**
+   * Set of currently-in-flight + Add clicks (per-campaign or "global"
+   * for unbound + Add). Used to disable re-clicking the same button
+   * while its draft is being created — prevents double-clicks from
+   * minting two draft rows when the user impatiently re-clicks.
+   */
+  const [pendingAdds, setPendingAdds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [view, setView] = useState<PlannerView>(DEFAULT_VIEW);
   const [deviations, setDeviations] = useState<Set<string>>(() => new Set());
   const [today, setToday] = useState<string>(() => format(new Date(), "yyyy-MM-dd"));
@@ -243,11 +263,21 @@ export function PostPlannerTable({
           prev,
           pendingPhaseRef.current,
         );
-        return mergeReferenceVideoWithPending(
+        const refMerged = mergeReferenceVideoWithPending(
           phaseMerged,
           prev,
           pendingRefVideoRef.current,
         ) as ApiPost[];
+        // Re-attach any optimistic temp drafts that are still in flight
+        // (POST /api/posts/draft hasn't returned yet). Without this, a
+        // poll resolving between the optimistic setPosts and the fetch
+        // response would silently drop the placeholder. The reconcile
+        // step still runs on the POST response, swapping temp → real id
+        // (or appending if the poll already swept it in).
+        if (pendingDraftRef.current.size === 0) return refMerged;
+        const tempRows = prev.filter((p) => pendingDraftRef.current.has(p.id));
+        if (tempRows.length === 0) return refMerged;
+        return [...refMerged, ...tempRows];
       });
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -444,6 +474,23 @@ export function PostPlannerTable({
       scheduledAtIso: string,
       slotIndex: number,
     ): Promise<void> => {
+      // In-flight guard: a single + Add button is keyed by its
+      // (campaignId, slotIndex) so the user can click into different
+      // sections in parallel (different keys), but double-clicking the
+      // SAME button before the previous draft is created silently
+      // de-dupes. Empty campaignId is shared across all per-section
+      // adds so the global "Add to status" footer also gets a
+      // proper debounce.
+      const addKey = `${campaignId}:${slotIndex}`;
+      if (pendingAdds.has(addKey)) {
+        return;
+      }
+      setPendingAdds((prev) => {
+        const next = new Set(prev);
+        next.add(addKey);
+        return next;
+      });
+
       const tempId = makeTempDraftId();
       const placeholder = buildOptimisticDraft({
         tempId,
@@ -452,6 +499,9 @@ export function PostPlannerTable({
       });
 
       // 1. Optimistic insert (immutable update — never mutate `posts`).
+      //    Also mark this temp id as pending so polling refreshes preserve
+      //    the placeholder row instead of dropping it (codex-review-1).
+      pendingDraftRef.current.add(tempId);
       setPosts((prev) => [...prev, placeholder as ApiPost]);
 
       try {
@@ -476,6 +526,7 @@ export function PostPlannerTable({
           } catch {
             // Tolerate empty / non-JSON bodies.
           }
+          pendingDraftRef.current.delete(tempId);
           setPosts((prev) =>
             rollbackOptimisticDraft(prev as OptimisticPost[], tempId) as ApiPost[],
           );
@@ -503,6 +554,9 @@ export function PostPlannerTable({
             realPost as OptimisticPost,
           ) as ApiPost[],
         );
+        // No longer pending — the row now has a real id and won't be
+        // touched by the polling preservation pass.
+        pendingDraftRef.current.delete(tempId);
 
         // 4. Open the slideout in EDIT mode with the REAL post id. The
         //    slideout will fetch /api/posts/[id] and pre-load the draft
@@ -510,7 +564,10 @@ export function PostPlannerTable({
         //    the row is already persisted.
         onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
       } catch (err) {
-        // Network error / unhandled — roll back.
+        // Network error / unhandled — roll back. Always clean up the
+        // pending set so a permanently-failed click doesn't leak a
+        // ghost row through subsequent polls.
+        pendingDraftRef.current.delete(tempId);
         setPosts((prev) =>
           rollbackOptimisticDraft(prev as OptimisticPost[], tempId) as ApiPost[],
         );
@@ -519,9 +576,18 @@ export function PostPlannerTable({
             ? err.message
             : "Network error — couldn't add a draft row.",
         );
+      } finally {
+        // Always release the click guard — even on error paths — so the
+        // user can immediately retry the same button.
+        setPendingAdds((prev) => {
+          if (!prev.has(addKey)) return prev;
+          const next = new Set(prev);
+          next.delete(addKey);
+          return next;
+        });
       }
     },
-    [onRowClick, toast],
+    [onRowClick, toast, pendingAdds],
   );
 
   /**
