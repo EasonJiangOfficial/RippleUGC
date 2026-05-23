@@ -108,7 +108,7 @@ source: "<original repo path>"
 ```
 
 Treat the vendored references as your **STYLE BIBLE** for the run.
-`/ui-ux-pro-max` (Step 7, design-review chain step 2) reads them as
+`/ui-ux-pro-max` (Step 7 parallel fan-out — see Step 7a) reads them as
 additional constraints. They are reference INSPIRATION — never copy
 palettes, fonts, or copy verbatim. The bespoke-per-creator rule still
 overrides: a generated portfolio's identity must come from the brief, not
@@ -177,8 +177,8 @@ worker service has `TWENTYFIRST_API_KEY` set.
 
 Pick a direction now so Steps 3–6 (section ordering, tokens, composition,
 motion) all flow from it. The full design-review chain runs in Step 7 — what
-you do here is the OPENING of that chain (steps 1 + 2 of the four-skill
-chain, scoped to direction-picking only):
+you do here is a lightweight direction-picking pass using two of the same
+skills sequentially (the full parallel four-skill chain happens in Step 7a):
 
 - Invoke **`/design-taste-frontend`** then **`/ui-ux-pro-max`** to choose a
   concrete direction driven by `brief.form.aesthetic.vibe`:
@@ -335,6 +335,12 @@ is considered complete. See its checklist additions below.
 
 ### Step 5 — Compose the page and write on-brand copy
 
+> **Composition is sequential — DO NOT fan out section content writing; voice
+> and stylistic consistency require a single author.** Section subagents
+> diverge on copy tone, headline rhythm, and on-brand phrasing even with a
+> shared brief + tokens. A creator portfolio's value is COHERENT voice + tight
+> stylistic consistency — that must come from one mind, not a fan-out.
+
 - In `index.astro`, resolve assets with `assetsByKind` / `firstAsset` /
   `publicAssetPath` (already imported) and pass them as props.
 - Copy the brief assets you use into `public/assets/` so Astro emits them into
@@ -365,51 +371,139 @@ is considered complete. See its checklist additions below.
   `prefers-reduced-motion` (content renders instantly, no transform); do not
   bypass it.
 
-### Step 7 — Design-review chain (MANDATORY — ORDERED, NO SHORTCUTS)
+### Step 7 — Design-review chain (MANDATORY — PARALLEL FAN-OUT + SEQUENTIAL SYNTHESIS)
 
-The composed page MUST pass through a **four-skill design-review chain** in
-exact order. Each skill receives the prior skill's output as immutable
-constraints — DO NOT contradict or undo earlier decisions in a later step.
+The composed page MUST pass through a **four-skill design-review chain**. To
+preserve quality while cutting wall-clock time, the four read-only reviews
+run in **parallel** via the `Task` tool, then a single synthesis pass applies
+fixes sequentially, then `/critique` runs again as a final gate.
 
-This step is non-optional. Skipping any skill, calling them out of order, or
-self-reviewing in place of them is a task failure. The completion checklist
-(below) requires a positive confirmation that each skill was invoked.
+This step is non-optional. Skipping any skill, calling them in a way that
+violates the contracts below, or self-reviewing in place of them is a task
+failure. The completion checklist (below) requires a positive confirmation
+that each skill was invoked.
 
-**Order:**
+#### Important: Subagent contracts (READ-ONLY REVIEW)
+
+The four Step 7a review subagents are **read-only**. They MUST NOT write or
+edit any files. Each subagent:
+
+- Receives the SAME composed page (`index.astro` + `tokens.css` + any other
+  files changed in Steps 3–6) as immutable input.
+- Receives ONE review skill's prompt — its sole job is to apply that skill's
+  lens to the composed page.
+- Returns a **focused report** as its tool result: prioritized findings,
+  concrete recommended changes, and (when applicable) a score. **No file
+  writes, no edits, no scaffold mutations.** The main Claude is the ONLY
+  writer in Step 7.
+
+If a subagent attempts to edit files, treat its report as untrusted and
+re-run that subagent with an explicit "REPORT ONLY — DO NOT EDIT" preamble.
+
+#### Step 7a — Parallel fan-out (4 review subagents, ONE message)
+
+You MUST spawn **all four review subagents in a single message** using the
+`Task` tool — one `Task` invocation per skill, all in the same
+`<function_calls>` block so they run concurrently. Sequential subagent
+spawning here defeats the purpose; do not chain them.
+
+Each `Task` invocation MUST:
+
+- Set `subagent_type` to `general-purpose`.
+- Pass a prompt that:
+  1. Names the single review skill the subagent must apply
+     (`/design-taste-frontend`, `/ui-ux-pro-max`, `/bolder`, or `/critique`).
+  2. Specifies the composed-page input (paths to `index.astro`,
+     `tokens.css`, and any other files changed in Steps 3–6).
+  3. Specifies the brief context: `brief.form.aesthetic.vibe`,
+     `brief.form.niches`, and a one-line creator summary so the subagent
+     has just enough context without re-reading the entire brief.
+  4. Includes a **READ-ONLY directive**: "DO NOT edit any file. Return a
+     prioritized findings report only."
+  5. Asks for the output in a standard shape: `score` (when the skill
+     returns one), `criticalFindings[]`, `recommendedChanges[]`,
+     `layoutViolations[]`.
+
+The four subagents:
 
 1. **`/design-taste-frontend`** — Architect.
-   Sets the technical guardrails for the composition: spacing scale,
-   type-scale hierarchy, grid-strategy invariants, hardware-accelerated
-   animation rules, accessibility floors. Treats `brief.vibe` as input.
-   Outputs technical constraints that downstream skills must honor.
+   Audits technical guardrails: spacing scale, type-scale hierarchy,
+   grid-strategy invariants, hardware-accelerated animation rules,
+   accessibility floors.
 
 2. **`/ui-ux-pro-max`** — Designer.
-   Translates `brief.form.aesthetic.vibe` (+ the design-references vendored
-   under `.claude/skills/ugc-portfolio-maker/design-refs/`, selected for
-   this brief — see "Design references" below) into concrete layout
-   patterns: section pacing, hero composition, font pairing, accent
-   placement, motion treatment. Operates within `/design-taste-frontend`'s
-   guardrails.
+   Audits the concrete design translation from
+   `brief.form.aesthetic.vibe` (+ the design-references vendored under
+   `.claude/skills/ugc-portfolio-maker/design-refs/`, selected for this
+   brief — see "Design references" above): section pacing, hero
+   composition, font pairing, accent placement, motion treatment.
+   The subagent MUST read the vendored design-refs as additional
+   constraints.
 
-3. **`/bolder`** — Stylist. **Vibe-conditional — invoke ONLY when
-   `brief.form.aesthetic.vibe` is one of `BOLD_EDITORIAL`, `VIBRANT`, or
-   `PLAYFUL`.** Pushes the design past generic-template territory (bigger
-   type, stronger color, more confident layout). On `MINIMAL` / `LUXURY` /
-   `DARK_MODE` SKIP this skill — boldening those vibes breaks them.
+3. **`/bolder`** — Stylist. **Vibe-conditional — spawn this subagent
+   ONLY when `brief.form.aesthetic.vibe` is one of `BOLD_EDITORIAL`,
+   `VIBRANT`, or `PLAYFUL`.** Pushes the design past generic-template
+   territory (bigger type, stronger color, more confident layout). On
+   `MINIMAL` / `LUXURY` / `DARK_MODE` SKIP this subagent — boldening
+   those vibes breaks them. When skipped, emit a `[skill:NOTE] /bolder
+   skipped — vibe is <vibe>` line so the audit trail shows the skip was
+   intentional.
 
-4. **`/critique`** — Inspector. **MANDATORY final gate.** Cannot be skipped.
-   Has veto power: when `/critique` returns a score < 8/10 OR raises ANY
-   layout violation, you MUST loop back to `/ui-ux-pro-max` ONCE with the
-   critique findings as additional constraints, then re-run `/critique`.
-   - The second pass is scoped to LAYOUT FIXES ONLY — do not redesign the
-     page just to chase a higher score on the second loop.
-   - You may NOT loop more than once. If the second-pass `/critique` still
-     fails, ship what you have and emit a `[skill:NOTE]` line summarising
-     the unresolved finding so it surfaces in the live build log.
+4. **`/critique`** — Inspector (first pass).
+   Audits against the `/critique` checklist (below). Returns a score and
+   prioritized layout violations.
 
-**`/critique` checklist additions** — `/critique` MUST explicitly verify
-each item below before returning clean. Treat any FAILURE as a layout
-violation that triggers the single allowed loop-back:
+#### Step 7b — Synthesis (sequential, single-author)
+
+After all four subagents return, the main Claude synthesizes the reports
+into a **single prioritized action list**. Synthesis is sequential and
+single-author by design — multiple reviewers can produce contradictory
+recommendations, and only one mind can reconcile them coherently.
+
+**Contradiction-resolution priority order (verbatim):**
+
+> `/critique` > `/design-taste-frontend` > `/ui-ux-pro-max` > `/bolder`
+
+When two subagents disagree, the higher-priority skill wins. Rationale:
+`/critique` enforces the non-negotiable layout contract; the architect's
+technical guardrails outrank stylistic flourish; bolder is a flavor pass,
+not a foundation.
+
+#### Step 7c — Apply fixes (ONE sequential pass)
+
+The main Claude applies the synthesized action list in **one sequential
+pass** to `index.astro`, `tokens.css`, and any other composition-layer
+files. DO NOT fan out the fix application — voice, copy tone, and spacing
+rhythm must stay consistent across the page.
+
+Component internals under `src/components/**` remain off-limits per the
+hard constraints — fixes happen at the composition / tokens / copy layer.
+
+#### Step 7d — Final `/critique` gate (sequential, MANDATORY)
+
+After the fixes are applied, you MUST re-run **`/critique`** sequentially
+as the **MANDATORY final gate**. Cannot be skipped. Has veto power:
+
+- When the final-gate `/critique` returns a score < 8/10 OR raises ANY
+  layout violation, you MUST loop back to `/ui-ux-pro-max` ONCE with the
+  critique findings as additional constraints, apply the resulting fixes,
+  then re-run `/critique` one more time.
+- The loop-back is scoped to **LAYOUT FIXES ONLY** — do not redesign the
+  page just to chase a higher score on the second loop.
+- You may NOT loop more than once. If the second-pass `/critique` still
+  fails, ship what you have and emit a `[skill:NOTE]` line summarising
+  the unresolved finding so it surfaces in the live build log.
+
+The final-gate `/critique` runs as a normal sequential call (not a `Task`
+subagent) so the main Claude owns the veto decision and the loop-back
+trigger directly. The single allowed loop-back uses `/ui-ux-pro-max`
+sequentially as well — no fan-out on the corrective pass.
+
+#### `/critique` checklist additions
+
+`/critique` MUST explicitly verify each item below before returning clean.
+Treat any FAILURE as a layout violation that triggers the single allowed
+loop-back:
 
   - **No dead horizontal space.** No section has empty grid cells for its
     actual N. A 2-metric MetricsBand renders 2 cells, not 4 + 2 blanks. A
@@ -491,14 +585,21 @@ specific changes to a previously generated site.
 **Design-review chain confirmation** — emit a `[skill:NOTE]` line for each
 of these so the live log carries the audit trail:
 
-- [ ] ✅ `/design-taste-frontend` ran (Step 2 + Step 7 step 1).
-- [ ] ✅ `/ui-ux-pro-max` ran (Step 2 + Step 7 step 2), read the vendored
-      design-refs as constraints.
-- [ ] ✅ `/bolder` ran (Step 7 step 3) — OR explicitly skipped because the
-      vibe is `MINIMAL` / `LUXURY` / `DARK_MODE`.
-- [ ] ✅ `/critique` ran (Step 7 step 4) and returned clean — OR one
-      loop-back to `/ui-ux-pro-max` was performed and the second-pass
-      `/critique` was attempted.
+- [ ] ✅ `/design-taste-frontend` ran (Step 2 + Step 7a parallel fan-out).
+- [ ] ✅ `/ui-ux-pro-max` ran (Step 2 + Step 7a parallel fan-out), read the
+      vendored design-refs as constraints.
+- [ ] ✅ `/bolder` ran (Step 7a parallel fan-out) — OR explicitly skipped
+      because the vibe is `MINIMAL` / `LUXURY` / `DARK_MODE`.
+- [ ] ✅ `/critique` ran (Step 7a parallel fan-out first pass + Step 7d
+      sequential final gate) and returned clean — OR one loop-back to
+      `/ui-ux-pro-max` was performed and the second-pass `/critique` was
+      attempted.
+- [ ] ✅ The four Step 7a review subagents were spawned **in a single
+      message** (parallel `Task` fan-out), each with a READ-ONLY contract
+      (no file writes), and main Claude synthesized their reports using
+      the contradiction-resolution priority order
+      `/critique` > `/design-taste-frontend` > `/ui-ux-pro-max` >
+      `/bolder`.
 
 **Layout-contract verification** (per Section layout contract above):
 

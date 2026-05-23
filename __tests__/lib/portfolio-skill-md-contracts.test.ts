@@ -242,3 +242,117 @@ describe("SKILL.md — Example UGC layout recipe", () => {
     }
   });
 });
+// ─── Step 7 parallelization contract (parallel fan-out + synthesis) ───────────
+
+describe("SKILL.md — Step 7 parallel design-review chain", () => {
+  // Scope every assertion to the Step 7 section so an unrelated mention of
+  // "Task" elsewhere in the file can't accidentally satisfy these checks.
+  const step7Match = skill.match(/### Step 7[\s\S]*?(?=\n### Step 8|\n## )/);
+  const step7 = step7Match ? step7Match[0] : "";
+
+  it("Step 7 exists and uses the parallel-fan-out title", () => {
+    expect(step7).not.toBe("");
+    // The Step 7 heading itself must signal the new structure so a casual
+    // scroll-through reader can't miss it.
+    expect(skill).toMatch(/### Step 7[^\n]*PARALLEL FAN-OUT/);
+  });
+
+  it("Step 7a mandates spawning the 4 review subagents via the Task tool", () => {
+    // Must explicitly name the Task tool (not generic "subagent" prose) so
+    // Claude knows the exact mechanism to use, and the four review skills
+    // by name so the parallel scope is unambiguous.
+    expect(step7).toMatch(/Step 7a/);
+    expect(step7).toMatch(/`Task` tool|Task tool/);
+    expect(step7).toContain("/design-taste-frontend");
+    expect(step7).toContain("/ui-ux-pro-max");
+    expect(step7).toContain("/bolder");
+    expect(step7).toContain("/critique");
+  });
+
+  it("Step 7a requires all 4 subagents in a single message (concurrent)", () => {
+    // Sequential subagent spawning is the failure mode this rewrite
+    // prevents — must require co-spawning in one message.
+    expect(step7.toLowerCase()).toMatch(/single message|one message/);
+    expect(step7.toLowerCase()).toMatch(/concurrent|in parallel|parallel/);
+  });
+
+  it("Subagent contract is READ-ONLY (no file writes)", () => {
+    // The read-only contract is the safety property that makes the
+    // parallelization sound. Drop this and subagents can step on each
+    // other and on main Claude's writes.
+    expect(step7.toLowerCase()).toContain("read-only");
+    expect(step7.toLowerCase()).toMatch(/do not (edit|write)/);
+    // Subagent-contracts subsection must exist by that explicit heading
+    // so a future skim-reader sees the contract called out.
+    expect(step7).toMatch(/Subagent contracts/i);
+  });
+
+  it("Contradiction-resolution priority order is documented verbatim", () => {
+    // Verbatim priority order — Claude must apply it the same way every
+    // run, so the exact string is asserted as-is.
+    expect(step7).toContain(
+      "`/critique` > `/design-taste-frontend` > `/ui-ux-pro-max` > `/bolder`",
+    );
+  });
+
+  it("Synthesis is sequential and single-author", () => {
+    // The synthesis step must explicitly forbid fanning out the
+    // reconciliation — that's where voice/style consistency would diverge.
+    expect(step7).toMatch(/Step 7b/);
+    expect(step7.toLowerCase()).toMatch(
+      /sequential[^.]{0,80}(single[- ]author|single mind)|single[- ]author[^.]{0,80}sequential/,
+    );
+  });
+
+  it("Fix-application is a single sequential pass (no fan-out)", () => {
+    expect(step7).toMatch(/Step 7c/);
+    expect(step7.toLowerCase()).toMatch(/one sequential pass|single sequential pass/);
+    expect(step7.toLowerCase()).toMatch(/do not fan out|don't fan out/);
+  });
+
+  it("Final-gate /critique is sequential, mandatory, with veto + one loop-back", () => {
+    expect(step7).toMatch(/Step 7d/);
+    // The final gate is non-negotiable.
+    expect(step7.toLowerCase()).toContain("mandatory");
+    expect(step7.toLowerCase()).toMatch(/veto/);
+    // One-loop-back contract preserved.
+    expect(step7.toLowerCase()).toMatch(/loop[- ]?back/);
+    const m = step7.match(/loop[- ]?back[\s\S]{0,200}?(once|one(-| )time|single)/i);
+    expect(m, "expected an 'ONCE' qualifier near the loop-back phrase").not.toBeNull();
+    // Final-gate /critique must NOT be a Task subagent — main Claude owns
+    // the veto + loop-back trigger directly.
+    expect(step7.toLowerCase()).toMatch(/not a `?task`? subagent|sequential[^.]{0,80}final gate/);
+  });
+});
+
+// ─── Step 5 forbids section-content fan-out ─────────────────────────────────
+
+describe("SKILL.md — Step 5 single-author composition rule", () => {
+  // Step 5 must explicitly forbid fanning out section content writing so a
+  // future edit can't mistakenly add a "fan out per-section copy" optimization
+  // (which was rejected for quality reasons — voice/style divergence).
+  const step5Match = skill.match(/### Step 5[\s\S]*?(?=\n### Step 6|\n## )/);
+  const step5 = step5Match ? step5Match[0] : "";
+
+  it("Step 5 exists", () => {
+    expect(step5).not.toBe("");
+  });
+
+  it("Step 5 explicitly forbids fanning out section content writing", () => {
+    expect(step5.toLowerCase()).toMatch(
+      /do not fan out section content|don't fan out section content/,
+    );
+  });
+
+  it("Step 5 cites voice + stylistic consistency as the reason", () => {
+    // The rationale must accompany the rule so a future Claude can see the
+    // tradeoff, not just the prohibition.
+    expect(step5.toLowerCase()).toMatch(/voice/);
+    expect(step5.toLowerCase()).toMatch(/stylistic consistency|consistency/);
+    expect(step5.toLowerCase()).toMatch(/single author|one mind|single mind/);
+  });
+
+  it("Step 5 marks composition itself as sequential", () => {
+    expect(step5.toLowerCase()).toContain("composition is sequential");
+  });
+});
