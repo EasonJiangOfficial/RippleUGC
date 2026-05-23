@@ -54,3 +54,36 @@ export function applyReferenceVideoChange<P extends ReferenceVideoPostLike>(
   });
   return hit ? next : posts;
 }
+
+/**
+ * Merge a freshly-fetched posts array with locally pending reference-
+ * video mutations. For rows that currently have a PENDING link/unlink
+ * in flight, the LOCAL reference-video fields win — otherwise a stale
+ * 15s poll response would clobber the optimistic write and bounce
+ * the chip back to the pre-write state (codex-review-pass-2-2).
+ *
+ * Rows not in `pendingPostIds` are taken verbatim from `incoming`.
+ * Other planner fields (status, scheduledAt, targets, …) are always
+ * taken from the server — only the reference-video columns are
+ * preserved from the local copy.
+ */
+export function mergeReferenceVideoWithPending<P extends ReferenceVideoPostLike>(
+  incoming: ReadonlyArray<P>,
+  local: ReadonlyArray<P>,
+  pendingPostIds: ReadonlySet<string>,
+): P[] {
+  if (pendingPostIds.size === 0) return [...incoming];
+  const localById = new Map<string, P>();
+  for (const p of local) localById.set(p.id, p);
+  return incoming.map((p) => {
+    if (!pendingPostIds.has(p.id)) return p;
+    const localRow = localById.get(p.id);
+    if (!localRow) return p;
+    return {
+      ...p,
+      referenceVideoType: localRow.referenceVideoType,
+      referenceVideoId: localRow.referenceVideoId,
+      referenceVideoSnapshot: localRow.referenceVideoSnapshot,
+    };
+  });
+}

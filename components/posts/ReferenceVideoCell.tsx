@@ -77,11 +77,24 @@ export interface ReferenceVideoCellProps {
       snapshot: ReferenceVideoSnapshot | null;
     },
   ) => void;
+  /**
+   * Optional pending-state signal. Called with `pending=true` when a
+   * PATCH starts and `pending=false` when it settles (success OR
+   * rollback). The parent table uses this to mark the row in a Set so
+   * a concurrently-resolving 15s poll doesn't clobber the optimistic
+   * write (codex-review-pass-2-2). When omitted, the cell is fully
+   * standalone.
+   */
+  readonly onPendingChange?: (postId: string, pending: boolean) => void;
 }
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
-export function ReferenceVideoCell({ post, onChange }: ReferenceVideoCellProps) {
+export function ReferenceVideoCell({
+  post,
+  onChange,
+  onPendingChange,
+}: ReferenceVideoCellProps) {
   const toast = useToast();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -111,6 +124,7 @@ export function ReferenceVideoCell({ post, onChange }: ReferenceVideoCellProps) 
   const performUnlink = useCallback(async (): Promise<boolean> => {
     if (unlinking) return false;
     setUnlinking(true);
+    onPendingChange?.(post.id, true);
     const linkBefore = {
       type: post.referenceVideoType,
       referenceVideoId: post.referenceVideoId,
@@ -148,6 +162,7 @@ export function ReferenceVideoCell({ post, onChange }: ReferenceVideoCellProps) 
       return false;
     } finally {
       setUnlinking(false);
+      onPendingChange?.(post.id, false);
     }
   }, [
     post.id,
@@ -157,6 +172,7 @@ export function ReferenceVideoCell({ post, onChange }: ReferenceVideoCellProps) 
     unlinking,
     onChange,
     toast,
+    onPendingChange,
   ]);
 
   // × button click handler — stops propagation, kicks off the PATCH

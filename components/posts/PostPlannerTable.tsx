@@ -60,6 +60,7 @@ import {
 } from "@/lib/planner/status-picker";
 import {
   applyReferenceVideoChange,
+  mergeReferenceVideoWithPending,
   type ReferenceVideoChange,
 } from "@/lib/planner/reference-video-state";
 import {
@@ -231,6 +232,20 @@ export function PostPlannerTable({
   // A poll resolving in that window would call mergeWithPending with an
   // empty Map and clobber the optimistic write.
   const pendingStatusRef = useRef<ReadonlyMap<string, PostStatus>>(new Map());
+
+  /**
+   * In-flight reference-video mutations keyed by post id. Used the same
+   * way as pendingStatus: a row in this set has the LOCAL reference
+   * fields preserved across polling refreshes so a stale 15s poll
+   * doesn't bounce the chip back to its pre-mutation state
+   * (codex-review-pass-2-2).
+   *
+   * Stored as a ref because the polling fetch needs the LATEST value
+   * synchronously, not the value captured when fetchData's closure was
+   * created.
+   */
+  const pendingRefVideoRef = useRef<Set<string>>(new Set());
+
   // View tab — "active" hides terminal-status posts, "all" shows everything.
   // We start with DEFAULT_VIEW for SSR consistency, then hydrate from
   // localStorage after mount (mirrors the deviations pattern below).
@@ -280,11 +295,21 @@ export function PostPlannerTable({
       if (mySeq !== fetchSeq.current) return;
       setCampaigns(campaignsData);
       // Merge incoming server posts with any locally-pending optimistic
-      // statuses so a stale poll doesn't clobber an in-flight optimistic
-      // write (codex-review-2 race fix).
-      setPosts((prev) =>
-        mergeWithPending(postsData, prev, pendingStatusRef.current),
-      );
+      // writes so a stale 15s poll doesn't clobber an in-flight mutation:
+      //   * Status picker — pendingStatusRef (codex-review-2)
+      //   * Reference video — pendingRefVideoRef (codex-review-pass-2-2)
+      setPosts((prev) => {
+        const statusMerged = mergeWithPending(
+          postsData,
+          prev,
+          pendingStatusRef.current,
+        );
+        return mergeReferenceVideoWithPending(
+          statusMerged,
+          prev,
+          pendingRefVideoRef.current,
+        ) as ApiPost[];
+      });
     } catch (err) {
       // Surface in dev — recoverable in prod via the next poll cycle.
       // eslint-disable-next-line no-console
@@ -527,6 +552,24 @@ export function PostPlannerTable({
     [],
   );
 
+  /**
+   * Pending-state signal from the cell. Add/remove the post id in a Set
+   * that the poll merger reads. We use a ref (mutated synchronously)
+   * because a poll resolving in the same microtask as the cell's onChange
+   * needs to read the latest pending set, not a stale closure capture
+   * (codex-review-pass-2-2).
+   */
+  const handleReferenceVideoPendingChange = useCallback(
+    (postId: string, pending: boolean) => {
+      if (pending) {
+        pendingRefVideoRef.current.add(postId);
+      } else {
+        pendingRefVideoRef.current.delete(postId);
+      }
+    },
+    [],
+  );
+
   // ─── Loading / empty ────────────────────────────────────────────────────
 
   if (isLoading) {
@@ -670,6 +713,9 @@ export function PostPlannerTable({
                         onStatusChange={handleStatusChange}
                         pendingStatus={pendingStatus}
                         onReferenceVideoChange={handleReferenceVideoChange}
+                        onReferenceVideoPendingChange={
+                          handleReferenceVideoPendingChange
+                        }
                       />
                     ))}
                   </div>
@@ -695,6 +741,7 @@ interface BrandTableProps {
   onStatusChange: (postId: string, next: PostStatus) => void;
   pendingStatus: ReadonlyMap<string, PostStatus>;
   onReferenceVideoChange: (postId: string, change: ReferenceVideoChange) => void;
+  onReferenceVideoPendingChange: (postId: string, pending: boolean) => void;
 }
 
 function BrandTable({
@@ -706,6 +753,7 @@ function BrandTable({
   onStatusChange,
   pendingStatus,
   onReferenceVideoChange,
+  onReferenceVideoPendingChange,
 }: BrandTableProps) {
   // Resolve a campaignId to pre-fill on "+ New page".
   //   - Single campaign in this brand group → seed that campaign.
@@ -803,6 +851,7 @@ function BrandTable({
                   isPending={pendingStatus.has(post.id)}
                   onStatusChange={(next) => onStatusChange(post.id, next)}
                   onReferenceVideoChange={onReferenceVideoChange}
+                  onReferenceVideoPendingChange={onReferenceVideoPendingChange}
                 />
               ))}
 
@@ -837,6 +886,10 @@ interface RowProps {
     postId: string,
     change: ReferenceVideoChange,
   ) => void;
+  readonly onReferenceVideoPendingChange: (
+    postId: string,
+    pending: boolean,
+  ) => void;
 }
 
 function Row({
@@ -845,6 +898,7 @@ function Row({
   isPending,
   onStatusChange,
   onReferenceVideoChange,
+  onReferenceVideoPendingChange,
 }: RowProps) {
   // Use coerceStatus so an unknown/new Prisma enum value renders in a sensible
   // bucket instead of silently falling through with a SCHEDULED pill but
@@ -963,6 +1017,7 @@ function Row({
         <ReferenceVideoCell
           post={refCellPost}
           onChange={onReferenceVideoChange}
+          onPendingChange={onReferenceVideoPendingChange}
         />
       </div>
 
