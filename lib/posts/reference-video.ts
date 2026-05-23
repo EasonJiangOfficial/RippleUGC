@@ -1,0 +1,224 @@
+/**
+ * Reference-video link helpers — the planner's optional pointer from a
+ * ScheduledPost to an inspiration video the user is recreating.
+ *
+ * Two sources are supported: TrendVideo (niche-wide discovered corpus)
+ * and PublicCreatorVideo (per-creator scraped video). Both are Pro-gated
+ * inspiration content — access is granted to any Pro/Admin/trialing user
+ * (the route layer enforces that gate before calling these helpers).
+ *
+ * The link is intentionally loose:
+ *   * No FK — the source row can be deleted by ingestion churn without
+ *     cascading into the user's post.
+ *   * A snapshot of the display fields (title, thumbnail, video URL,
+ *     platform, createdAt) is persisted at link time so the planner card
+ *     still renders after the source row is gone.
+ */
+import { Prisma, ReferenceVideoType, type ScheduledPost } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+
+// ─── Errors ──────────────────────────────────────────────────────────────────
+
+export class PostNotFoundError extends Error {
+  constructor() {
+    super("Post not found");
+    this.name = "PostNotFoundError";
+  }
+}
+
+export class ReferenceVideoNotFoundError extends Error {
+  constructor() {
+    super("Reference video not found");
+    this.name = "ReferenceVideoNotFoundError";
+  }
+}
+
+// ─── Snapshot shape ──────────────────────────────────────────────────────────
+
+/**
+ * The denormalised view of an inspiration video stored on the post at
+ * link time. Persisted so the planner card still renders if the source
+ * row in TrendVideo / PublicCreatorVideo is later deleted.
+ */
+export interface ReferenceVideoSnapshot {
+  readonly title: string | null;
+  readonly thumbnailUrl: string | null;
+  readonly videoUrl: string | null;
+  readonly platform: string | null;
+  readonly createdAt: string; // ISO 8601 — when the source row was created
+}
+
+/**
+ * Build the snapshot for a TrendVideo. `caption` is treated as the
+ * display title (we don't have a separate title column).
+ */
+function snapshotFromTrendVideo(v: {
+  caption: string | null;
+  thumbnailUrl: string | null;
+  mediaUrl: string | null;
+  platform: string;
+  createdAt: Date;
+}): ReferenceVideoSnapshot {
+  return {
+    title: v.caption,
+    thumbnailUrl: v.thumbnailUrl,
+    videoUrl: v.mediaUrl,
+    platform: v.platform,
+    createdAt: v.createdAt.toISOString(),
+  };
+}
+
+/**
+ * Build the snapshot for a PublicCreatorVideo. The platform comes from
+ * the parent PublicCreator row — callers must include it.
+ */
+function snapshotFromPublicCreatorVideo(v: {
+  caption: string | null;
+  thumbnailUrl: string | null;
+  mediaUrl: string | null;
+  platform: string;
+  createdAt: Date;
+}): ReferenceVideoSnapshot {
+  return {
+    title: v.caption,
+    thumbnailUrl: v.thumbnailUrl,
+    videoUrl: v.mediaUrl,
+    platform: v.platform,
+    createdAt: v.createdAt.toISOString(),
+  };
+}
+
+// ─── Link / Unlink ──────────────────────────────────────────────────────────
+
+/**
+ * Attach a reference video to a scheduled post.
+ *
+ * Validates:
+ *   1. The post exists and is owned by `userId`.
+ *   2. The reference video row exists (TrendVideo or PublicCreatorVideo).
+ *
+ * Throws `PostNotFoundError` / `ReferenceVideoNotFoundError` so the
+ * route layer can map them to 404 responses.
+ *
+ * The update uses `updateMany({ where: { id, userId } })` so the
+ * ownership predicate is part of the write — closes the TOCTOU window
+ * between the initial findFirst and the update.
+ *
+ * Returns the updated post (raw Prisma row).
+ */
+export async function linkReferenceVideo(
+  postId: string,
+  type: ReferenceVideoType,
+  refId: string,
+  userId: string,
+): Promise<ScheduledPost> {
+  // Look up the reference row and build a snapshot. Both source models
+  // are Pro-gated inspiration content — the route layer enforces that
+  // gate before calling us, so we only need to confirm the row exists.
+  let snapshot: ReferenceVideoSnapshot;
+  if (type === ReferenceVideoType.TREND_VIDEO) {
+    const trend = await prisma.trendVideo.findUnique({
+      where: { id: refId },
+      select: {
+        caption: true,
+        thumbnailUrl: true,
+        mediaUrl: true,
+        platform: true,
+        createdAt: true,
+      },
+    });
+    if (!trend) {
+      // Confirm the post exists so the caller gets the right 404 reason —
+      // "reference video not found" vs "post not found". Cheap, single
+      // query, only on the rare error path.
+      await assertPostOwned(postId, userId);
+      throw new ReferenceVideoNotFoundError();
+    }
+    snapshot = snapshotFromTrendVideo(trend);
+  } else {
+    const pcv = await prisma.publicCreatorVideo.findUnique({
+      where: { id: refId },
+      select: {
+        caption: true,
+        thumbnailUrl: true,
+        mediaUrl: true,
+        createdAt: true,
+        creator: { select: { platform: true } },
+      },
+    });
+    if (!pcv) {
+      await assertPostOwned(postId, userId);
+      throw new ReferenceVideoNotFoundError();
+    }
+    snapshot = snapshotFromPublicCreatorVideo({
+      caption: pcv.caption,
+      thumbnailUrl: pcv.thumbnailUrl,
+      mediaUrl: pcv.mediaUrl,
+      platform: pcv.creator.platform,
+      createdAt: pcv.createdAt,
+    });
+  }
+
+  // Atomic ownership-checked update — no TOCTOU window. If the post is
+  // missing or owned by someone else, count is 0 and we throw.
+  const result = await prisma.scheduledPost.updateMany({
+    where: { id: postId, userId },
+    data: {
+      referenceVideoType: type,
+      referenceVideoId: refId,
+      // Cast through `unknown` because Prisma's JsonValue type is broad —
+      // our snapshot interface is a strict subset and is safe to store.
+      referenceVideoSnapshot: snapshot as unknown as Prisma.InputJsonValue,
+    },
+  });
+  if (result.count === 0) throw new PostNotFoundError();
+
+  // Read back the row for the response. The route layer only needs the
+  // link fields, but returning the full ScheduledPost keeps the helper
+  // composable with anything that wants the whole record.
+  const updated = await prisma.scheduledPost.findUniqueOrThrow({
+    where: { id: postId },
+  });
+  return updated;
+}
+
+/**
+ * Remove the reference-video link from a scheduled post. Idempotent —
+ * unlinking an already-unlinked post is a no-op success.
+ *
+ * Throws `PostNotFoundError` if the post does not exist or is not owned
+ * by `userId`. Uses `updateMany` with the ownership predicate so the
+ * check is atomic with the write (no TOCTOU window).
+ */
+export async function unlinkReferenceVideo(
+  postId: string,
+  userId: string,
+): Promise<ScheduledPost> {
+  const result = await prisma.scheduledPost.updateMany({
+    where: { id: postId, userId },
+    data: {
+      referenceVideoType: null,
+      referenceVideoId: null,
+      // Prisma.DbNull writes SQL NULL into the JSONB column (vs JsonNull,
+      // which stores the JSON `null` literal). We want the column truly
+      // cleared so `referenceVideoSnapshot IS NULL` predicates work.
+      referenceVideoSnapshot: Prisma.DbNull,
+    },
+  });
+  if (result.count === 0) throw new PostNotFoundError();
+
+  return prisma.scheduledPost.findUniqueOrThrow({ where: { id: postId } });
+}
+
+/**
+ * Cheap existence + ownership probe used only on the error-path of
+ * linkReferenceVideo. Throws PostNotFoundError if the post is missing
+ * or owned by someone else.
+ */
+async function assertPostOwned(postId: string, userId: string): Promise<void> {
+  const post = await prisma.scheduledPost.findFirst({
+    where: { id: postId, userId },
+    select: { id: true },
+  });
+  if (!post) throw new PostNotFoundError();
+}

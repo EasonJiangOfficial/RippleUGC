@@ -327,6 +327,16 @@ enum PostStatus {
   REJECTED
 }
 
+// Reference-video type — discriminator for the planner's inspiration link.
+// A scheduled post can optionally point to an inspiration video the user
+// is recreating. The type tells us which table the referenceVideoId lives
+// in (TrendVideo vs PublicCreatorVideo) — we don't add foreign keys here
+// because the reference is intentionally loose (snapshots cover deletes).
+enum ReferenceVideoType {
+  TREND_VIDEO
+  PUBLIC_CREATOR_VIDEO
+}
+
 model ScheduledPost {
   id          String     @id @default(cuid())
   userId      String
@@ -352,6 +362,18 @@ model ScheduledPost {
   //   { instagram?: string, tiktok?: string }
   // The sync worker uses these to attach via Post for Me for metrics.
   manualPostUrls  Json?
+
+  // ─── Reference video (planner inspiration link) ───────────────────────────
+  // Optional pointer to the inspiration video the user is recreating. Loose
+  // by design — no FK because the row in TrendVideo / PublicCreatorVideo can
+  // be deleted by ingestion churn. `referenceVideoSnapshot` captures the
+  // display fields at link time so the UI still renders the card after the
+  // source row is gone. Shape:
+  //   { title, thumbnailUrl, videoUrl, platform, createdAt }
+  referenceVideoType     ReferenceVideoType?
+  referenceVideoId       String?
+  referenceVideoSnapshot Json?
+
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
 
@@ -370,6 +392,7 @@ model ScheduledPost {
   @@index([scheduledAt])
   @@index([status])
   @@index([status, scheduledAt])
+  @@index([referenceVideoType, referenceVideoId])
 }
 
 model PostTarget {
