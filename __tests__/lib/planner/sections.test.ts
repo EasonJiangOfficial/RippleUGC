@@ -82,4 +82,20 @@ describe("buildSections", () => {
     const sections = buildSections([], "active", "   ");
     expect(sections).toHaveLength(4);
   });
+
+  it("active view appends POSTED section when filtered contains rows there (codex P1)", () => {
+    // A POSTED-phase post whose publishing status is still SCHEDULED
+    // would be kept by visiblePostsForView. The section list must
+    // include a POSTED section to host it — otherwise the row vanishes.
+    const filtered: PhaseGroup[] = [
+      { phase: "POSTED", totalPosts: 1, brandGroups: emptyBrandGroups },
+    ];
+    const sections = buildSections(filtered, "active", "");
+    // 4 base sections + 1 extra POSTED section
+    expect(sections).toHaveLength(5);
+    const posted = sections.find((s) => s.phase === "POSTED")!;
+    expect(posted).toBeDefined();
+    expect(posted.isEmpty).toBe(false);
+    expect(posted.totalPosts).toBe(1);
+  });
 });

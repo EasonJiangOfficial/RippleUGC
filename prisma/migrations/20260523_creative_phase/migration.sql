@@ -7,12 +7,16 @@
 -- `creativePhase` in the same transaction as setting status=PUBLISHED so
 -- the planner stays in sync without a manual click.
 --
--- Backfill rules (defensive — guards against any legacy `pipelineStage`
--- value that isn't one of the five known strings; per codex pre-design):
---   * If `pipelineStage` is a recognised string -> use it as-is.
---   * Else if status is PUBLISHED or PARTIALLY_PUBLISHED -> POSTED
---     (mirrors the worker auto-sync rule for legacy published rows).
---   * Else -> NOT_STARTED (the default).
+-- Backfill rules (priority order — codex pre-design + pass-3 review):
+--   1. If legacy `pipelineStage` is a recognised enum string -> use it.
+--   2. Else if publishing status is PUBLISHED / PARTIALLY_PUBLISHED -> POSTED
+--      (mirrors the worker auto-sync rule for legacy published rows).
+--   3. Else for unset `pipelineStage`, derive from status to preserve the
+--      old visible placement creators were used to (codex pass-3 P2):
+--        PUBLISHING                -> POSTED   (mid-publish counts as posted)
+--        PENDING_APPROVAL          -> FEEDBACK (awaiting review = feedback)
+--        SCHEDULED / FAILED        -> FILMING  (still being worked on)
+--   4. Else -> NOT_STARTED (the default — CANCELLED / REJECTED land here).
 --
 -- Dropping the legacy String column happens AFTER the backfill so we never
 -- have a window where data is missing.
@@ -31,10 +35,8 @@ $$;
 ALTER TABLE "ScheduledPost"
   ADD COLUMN IF NOT EXISTS "creativePhase" "CreativePhase" NOT NULL DEFAULT 'NOT_STARTED';
 
--- Backfill from legacy `pipelineStage` first (only valid enum strings),
--- then from status (PUBLISHED / PARTIALLY_PUBLISHED -> POSTED).
--- Wrap in a DO block so this is a no-op if `pipelineStage` no longer
--- exists (e.g. on a fresh prod DB created from current schema).
+-- Backfill in CASE order described above. Wrap in a DO block so this is
+-- a no-op if `pipelineStage` doesn't exist (e.g. fresh prod DB).
 DO $$
 BEGIN
   IF EXISTS (
@@ -45,8 +47,12 @@ BEGIN
       SET "creativePhase" = CASE
         WHEN "pipelineStage" IN ('NOT_STARTED', 'FILMING', 'EDITING', 'FEEDBACK', 'POSTED')
           THEN "pipelineStage"::"CreativePhase"
-        WHEN "status" IN ('PUBLISHED', 'PARTIALLY_PUBLISHED')
+        WHEN "status" IN ('PUBLISHED', 'PARTIALLY_PUBLISHED', 'PUBLISHING')
           THEN 'POSTED'::"CreativePhase"
+        WHEN "status" = 'PENDING_APPROVAL'
+          THEN 'FEEDBACK'::"CreativePhase"
+        WHEN "status" IN ('SCHEDULED', 'FAILED')
+          THEN 'FILMING'::"CreativePhase"
         ELSE 'NOT_STARTED'::"CreativePhase"
       END;
   ELSE
