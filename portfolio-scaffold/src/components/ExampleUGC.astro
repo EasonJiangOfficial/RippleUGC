@@ -19,22 +19,30 @@
  *   heading — section title
  *   lead    — optional supporting line
  *
- * LAYOUT CONTRACT (content-count-aware grid + 375px-first):
- *   - Uses `repeat(auto-fit, minmax(min(100%, 240px), 1fr))` so the grid:
+ * LAYOUT CONTRACT (always-capped grid + 375px-first):
+ *   - Uses `repeat(auto-fit, minmax(min(100%, 240px), 320px))` UNCONDITIONALLY
+ *     so the grid:
  *     * wraps to ONE column on a 375px-wide viewport (minmax floors to 100%
  *       when the parent is narrower than the min target — no horizontal scroll
- *       on iPhone-SE-class devices),
- *     * fills to the natural max (4–5 cols) on desktop,
- *     * NEVER sprawls when only 1–3 items are provided — short item arrays
- *       center-justify their items so a 2-item input doesn't leave 3 empty
- *       grid cells dragging the layout off-balance.
+ *       on iPhone-SE-class devices) WITH the single tile capped at 320px wide
+ *       (the upper bound), not stretched to viewport width,
+ *     * fills to the natural max (3–4 cols) on desktop, each track capped at
+ *       320px so extra horizontal space lives in the GUTTERS, not inside
+ *       the tiles,
+ *     * NEVER stretches a tile — the `1fr` variant was removed because at
+ *       N ≥ 4 items on a 375px viewport the single resolved column expanded
+ *       to fill the entire viewport width, rendering each screenshot
+ *       full-bleed and stacked vertically (the exact bug we ship-tested).
+ *   - Combined with `justify-content: center`, unused horizontal space is
+ *     distributed symmetrically around the grid rather than inside any tile.
  *   - Every tile is bounded by `aspect-[4/5]` so a screenshot with extreme
  *     proportions can't shove neighbours off-screen.
  *
  * `/critique` checklist:
- *   [x] No dead horizontal space when N < natural-max (`justify-center` kicks in).
+ *   [x] No tile renders wider than 320px regardless of item count or viewport.
+ *   [x] No dead horizontal space inside any tile (space lives in gutters).
  *   [x] No image renders viewport-width outside the Hero.
- *   [x] 375px viewport: one tight column, captions readable.
+ *   [x] 375px viewport: one tight column at ≤320px, captions readable.
  */
 import SectionHeader from "./SectionHeader.astro";
 import Reveal from "./Reveal.tsx";
@@ -63,28 +71,37 @@ const {
   lead = "A snapshot of the content I've been making — every piece tagged with its organic reach.",
 } = Astro.props;
 
-// Choose the grid-template-columns style based on item count.
+// Always use the CAPPED grid variant — no item-count threshold.
 //
-// `auto-fit + minmax(MIN, 1fr)` is the classic content-count-aware recipe but
-// it has a sharp edge: the resolved tracks STRETCH to fill the container even
-// when N is small. A creator with 2 viral screenshots ends up with two
-// half-viewport-wide tiles — dead horizontal space inside the tiles, which
-// is exactly the bug we just removed. The fix is a hard upper bound on each
-// track: `minmax(MIN, 320px)` clamps each track at the tile's max width so
-// extra horizontal space stays OUTSIDE the cells, and `justify-content:
-// center` re-centers the short row inside the container.
+// History: an earlier version branched on `items.length >= 4` and switched
+// to a `minmax(min(100%, 240px), 1fr)` variant for "long rows". The `1fr`
+// upper bound meant each resolved track STRETCHED to fill the container.
+// On a 375px viewport the wrap-to-one-column case turned that single track
+// into a viewport-width tile: images rendered giant + stacked vertically.
+// Five viral screenshots tripped the threshold and the live site shipped
+// with that bug (user-confirmed via screenshot).
 //
-// On the 375px viewport `min(100%, 240px)` still resolves the lower bound to
-// 100% of the parent so the grid wraps to a single column without the tile
-// blowing out horizontally.
-const gridStyle =
-  items.length >= 4
-    ? // Natural-max layout: fill the row, no horizontal centering needed.
-      "grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));"
-    : // Short-row layout: each track CAPPED at 320px so unused horizontal
-      // space ends up at the gutters (which justify-content:center collapses
-      // symmetrically), not inside the tiles.
-      "grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 320px)); justify-content: center;";
+// The fix is to drop the threshold entirely and ALWAYS clamp each track at
+// 320px:
+//   - On 375px viewports `min(100%, 240px) = 240px` is the lower bound, the
+//     upper bound is 320px, so the single resulting column is at most 320px
+//     wide regardless of item count.
+//   - On wider viewports the auto-fit fills to 3-4 columns of ~320px each,
+//     with extra horizontal space distributed via `justify-content: center`
+//     into the GUTTERS (outside any tile), not into the tracks.
+//
+// `items` is intentionally unread by this expression — the grid layout no
+// longer depends on item count, only on viewport width.
+//
+// `Reveal.Group` is a React island, so `style` MUST be a CSSProperties
+// object (not a CSS string), otherwise React drops it on the floor.
+// `gridTemplateColumns` is the camelCased React form of
+// `grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 320px))`.
+const gridStyle = {
+  gridTemplateColumns:
+    "repeat(auto-fit, minmax(min(100%, 240px), 320px))",
+  justifyContent: "center",
+};
 ---
 
 {
