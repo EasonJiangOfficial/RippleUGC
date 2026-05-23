@@ -450,10 +450,151 @@ describe("SKILL.md — /critique first pass + final gate separation (codex gap 6
     expect(step7).toMatch(/Step 7d/);
   });
 
-  it("the loop-back uses /ui-ux-pro-max sequentially (no fan-out)", () => {
+  it("the loop-back is sequential (no fan-out)", () => {
     // After a failed final-gate /critique, the corrective loop must be
     // sequential — not a re-fan-out — so voice/style consistency is
-    // preserved.
-    expect(step7.toLowerCase()).toMatch(/loop[- ]?back uses \/ui-ux-pro-max sequentially|\/ui-ux-pro-max sequentially|no fan-?out on the corrective pass/);
+    // preserved. The skill that owns the corrective pass is now routed
+    // by finding type (see the P2.5 finding-type test below); both
+    // /design-taste-frontend and /ui-ux-pro-max are valid targets.
+    expect(step7.toLowerCase()).toMatch(
+      /no fan-?out on the corrective pass|\/ui-ux-pro-max sequentially|\/design-taste-frontend\b[\s\S]{0,200}sequentially|sequentially[\s\S]{0,200}(per the routing|finding-type)/,
+    );
+  });
+});
+
+// ─── Codex audit P2.5: loop-back routes by FINDING TYPE ─────────────────────
+
+describe("SKILL.md — Step 7d loop-back routes by FINDING TYPE (codex P2.5)", () => {
+  const step7Match = skill.match(/### Step 7[\s\S]*?(?=\n### Step 8|\n## )/);
+  const step7 = step7Match ? step7Match[0] : "";
+
+  it("routes grid / typography / spacing / accessibility vetoes to /design-taste-frontend", () => {
+    // The architect owns the technical-guardrail failure class — those
+    // findings must route to /design-taste-frontend, not /ui-ux-pro-max.
+    // This is the P2.5 fix: previously the loop-back ALWAYS went to
+    // /ui-ux-pro-max even though grid/typography vetoes are firmly the
+    // architect's territory per the priority order.
+    expect(step7.toLowerCase()).toMatch(/finding[- ]?type/);
+    // The grid / typography / spacing / accessibility class must be
+    // explicitly listed and routed to /design-taste-frontend.
+    expect(step7).toMatch(
+      /grid[\s\S]{0,80}typography[\s\S]{0,160}\/design-taste-frontend|\/design-taste-frontend[\s\S]{0,160}(grid|typography|spacing|accessibility)/i,
+    );
+  });
+
+  it("routes composition / visual-hierarchy / vibe vetoes to /ui-ux-pro-max", () => {
+    // The designer owns concrete vibe translation + composition — those
+    // findings stay with /ui-ux-pro-max.
+    expect(step7).toMatch(
+      /composition[\s\S]{0,160}\/ui-ux-pro-max|\/ui-ux-pro-max[\s\S]{0,160}(composition|visual[- ]?hierarchy|vibe)/i,
+    );
+  });
+
+  it("documents a sensible default when the finding class is ambiguous", () => {
+    // Without a default, an unclassifiable veto would stall the run.
+    expect(step7.toLowerCase()).toMatch(
+      /if unsure[\s\S]{0,80}default[\s\S]{0,80}\/ui-ux-pro-max|default[\s\S]{0,80}to[\s\S]{0,80}\/ui-ux-pro-max/,
+    );
+  });
+});
+
+// ─── Codex audit P1.2: disallowedTools enforces READ-ONLY ──────────────────
+
+describe("SKILL.md — Step 7a Task disallowedTools (codex P1.2)", () => {
+  const step7Match = skill.match(/### Step 7[\s\S]*?(?=\n### Step 8|\n## )/);
+  const step7 = step7Match ? step7Match[0] : "";
+
+  it("requires disallowedTools on every Step 7a Task invocation", () => {
+    // The prose-only READ-ONLY rule is not enforceable because the worker
+    // spawns the CLI with --permission-mode acceptEdits. The fix: pass
+    // disallowedTools explicitly on every Task so the runtime hard-refuses
+    // any write attempt.
+    expect(step7).toMatch(/disallowedTools/);
+  });
+
+  it("disallowedTools lists Write + Edit + NotebookEdit + Bash", () => {
+    // The exact toolset that subagents must NOT be able to call. Drop
+    // any one and the corresponding write primitive becomes available
+    // again. Bash is included so shell-side write primitives (`sed -i`,
+    // `> file`, `rm`, `mv`, `tee`, `cat >`) cannot be used as an escape
+    // hatch — codex audit HIGH finding.
+    expect(step7).toMatch(
+      /disallowedTools[\s\S]{0,80}\[[\s\S]{0,200}"Write"[\s\S]{0,200}"Edit"[\s\S]{0,200}"NotebookEdit"[\s\S]{0,200}"Bash"/,
+    );
+  });
+
+  it("explains why Bash is on the disallowedTools list (closing the shell-write escape hatch)", () => {
+    // Without the rationale, a future skill edit could "simplify" by
+    // dropping Bash and re-opening the escape hatch.
+    expect(step7).toMatch(/sed -i|shell redirect|escape hatch/i);
+  });
+
+  it("explains WHY disallowedTools is required (worker uses acceptEdits)", () => {
+    // The rationale must accompany the rule so a future skill edit can
+    // see why the flag is non-optional — without context a future
+    // refactor could "simplify" by dropping it.
+    expect(step7.toLowerCase()).toMatch(/acceptEdits|accept[- ]?edits|permission[- ]?mode/i);
+  });
+
+  it("includes a concrete Task invocation example with disallowedTools", () => {
+    // A concrete copy-paste-able example reduces the chance of Claude
+    // forgetting the flag on one of the parallel Tasks. The example must
+    // include both subagent_type AND disallowedTools so it's a complete
+    // template.
+    expect(step7).toMatch(
+      /Task\(\{[\s\S]{0,400}?subagent_type[\s\S]{0,200}?disallowedTools/,
+    );
+  });
+});
+
+// ─── Codex audit P1.3: failure-path contract for parallel subagents ─────────
+
+describe("SKILL.md — Step 7b failure-path contract (codex P1.3)", () => {
+  const step7Match = skill.match(/### Step 7[\s\S]*?(?=\n### Step 8|\n## )/);
+  const step7 = step7Match ? step7Match[0] : "";
+
+  it("Step 7b documents a failure-path contract for timeouts / errors / malformed reports", () => {
+    // Before this fix the synthesis step said "after all applicable
+    // subagents return" with no rule for any non-success path. A timed-out
+    // or malformed subagent could be silently dropped.
+    expect(step7.toLowerCase()).toMatch(/failure[- ]?path contract|failure-path/);
+  });
+
+  it("contract names every failure mode: timeout, error, malformed report", () => {
+    // The three failure modes must be named so Claude does not have to
+    // guess which paths count.
+    expect(step7.toLowerCase()).toMatch(/time(s|d)?[- ]?out|≥\s*5\s*min/);
+    expect(step7.toLowerCase()).toMatch(/error/);
+    expect(step7.toLowerCase()).toMatch(/malformed/);
+  });
+
+  it("contract requires ONE retry per failed subagent (not unbounded)", () => {
+    // Unbounded retry would amplify a transient failure into a long
+    // wall-time stall. Exactly one retry per subagent.
+    expect(step7.toLowerCase()).toMatch(/retry[\s\S]{0,80}once|retry it once/i);
+  });
+
+  it("contract requires a [skill:WARN] log line on each dropped skill", () => {
+    // The audit trail is the only way the operator sees that a reviewer
+    // was skipped. Without the WARN line the failure would be invisible
+    // in the live log.
+    expect(step7).toMatch(/\[skill:WARN\]/);
+    expect(step7.toLowerCase()).toMatch(/failed to return/);
+  });
+
+  it("contract forbids silently dropping a failed skill", () => {
+    // Belt-and-braces: the contract must explicitly forbid the silent
+    // drop so a future "simplification" can't remove the WARN line and
+    // claim it's still compliant.
+    expect(step7.toLowerCase()).toMatch(/do not silently drop|never silently drop/);
+  });
+
+  it("contract requires the malformed-report check to verify the standard output fields", () => {
+    // A malformed report is one missing any of the three required output
+    // fields. Without naming the fields, "malformed" is too vague to act
+    // on.
+    expect(step7).toMatch(/criticalFindings\[\]/);
+    expect(step7).toMatch(/recommendedChanges\[\]/);
+    expect(step7).toMatch(/layoutViolations\[\]/);
   });
 });

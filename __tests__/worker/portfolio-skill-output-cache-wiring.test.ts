@@ -69,19 +69,57 @@ describe("worker/portfolio.ts — skill-output cache wiring", () => {
     expect(source).toMatch(/data\.forceFreshGenerate\s*===\s*true/);
   });
 
-  it("calls downloadSkillOutputCache with portfolioId + briefHash + siteDir", () => {
-    // The call site must pass the four required args. We assert the
+  it("calls downloadSkillOutputCache with skillSourceHash + portfolioId + briefHash + siteDir", () => {
+    // The call site must pass the five required args. We assert the
     // presence of each named field within the call's argument object so a
-    // future refactor that drops one fails loudly.
+    // future refactor that drops one fails loudly. The skillSourceHash
+    // field is the P1.1 invariant — drop it and the cache no longer
+    // auto-invalidates on a SKILL.md change.
     const lookupRe =
-      /downloadSkillOutputCache\(\{[\s\S]{0,400}?portfolioId[\s\S]{0,400}?briefHash[\s\S]{0,400}?outDir[\s\S]{0,400}?logger[\s\S]{0,200}?\}\)/;
+      /downloadSkillOutputCache\(\{[\s\S]{0,600}?skillSourceHash[\s\S]{0,400}?portfolioId[\s\S]{0,400}?briefHash[\s\S]{0,400}?outDir[\s\S]{0,400}?logger[\s\S]{0,200}?\}\)/;
     expect(source).toMatch(lookupRe);
   });
 
-  it("calls uploadSkillOutputCache with portfolioId + briefHash + siteDir", () => {
+  it("calls uploadSkillOutputCache with skillSourceHash + portfolioId + briefHash + siteDir", () => {
     const writeRe =
-      /uploadSkillOutputCache\(\{[\s\S]{0,400}?portfolioId[\s\S]{0,400}?briefHash[\s\S]{0,400}?outDir[\s\S]{0,400}?logger[\s\S]{0,200}?\}\)/;
+      /uploadSkillOutputCache\(\{[\s\S]{0,600}?skillSourceHash[\s\S]{0,400}?portfolioId[\s\S]{0,400}?briefHash[\s\S]{0,400}?outDir[\s\S]{0,400}?logger[\s\S]{0,200}?\}\)/;
     expect(source).toMatch(writeRe);
+  });
+
+  it("resolves the skill bundle hash ONCE at worker boot (fail-fast on missing source)", () => {
+    // Boot-time resolution is required so:
+    //   - a missing skill source crashes the worker BEFORE consuming jobs;
+    //   - every job in the worker process uses the same hash for the
+    //     whole deploy lifetime (no inflight inconsistency).
+    expect(source).toMatch(/computeSkillSourceHash/);
+    expect(source).toMatch(/resolveSkillSourceHashOrThrow/);
+    // The constant must be module-scoped (resolved once at boot), not
+    // recomputed per-job.
+    expect(source).toMatch(
+      /const\s+SKILL_SOURCE_HASH\s*=\s*resolveSkillSourceHashOrThrow\(\)/,
+    );
+    // The constant must be the value handed into both cache calls.
+    expect(source).toMatch(/skillSourceHash:\s*SKILL_SOURCE_HASH/);
+  });
+
+  it("hashes the FULL skill DIRECTORIES, not just SKILL.md files (codex round-2 MEDIUM)", () => {
+    // The seeder copies entire skill trees (data/, reference/, scripts/,
+    // design-refs/), so a hash over only SKILL.md would miss helper
+    // file edits. The worker must pass the directory paths to
+    // computeSkillSourceHash and use PORTFOLIO_SKILL_NAMES to enumerate
+    // them — never a hand-rolled list of .md paths (which would drift
+    // from the seeder).
+    expect(source).toMatch(/PORTFOLIO_SKILL_DIRS/);
+    expect(source).toMatch(/PORTFOLIO_SKILL_NAMES\.map/);
+    // The dirs must resolve under .claude/skills/<name> with NO trailing
+    // SKILL.md component (passing SKILL.md would degrade back to the
+    // file-only contract).
+    expect(source).toMatch(
+      /path\.resolve\([^)]*REPO_ROOT[^)]*,\s*["']\.claude\/skills["'],\s*name\s*\)/,
+    );
+    expect(source).not.toMatch(
+      /PORTFOLIO_SKILL_MD_PATHS\b|PORTFOLIO_SKILL_MD_PATH\b/,
+    );
   });
 
   it("orders cache lookup AFTER brief.json write but BEFORE seedWorkdirSkills + runClaudeCli", () => {
@@ -169,17 +207,18 @@ describe("worker/portfolio.ts — skill-output cache wiring", () => {
     );
   });
 
-  it("uses the documented S3 key format portfolio-cache/<id>/<hash>.tar.gz", () => {
+  it("uses the documented S3 key format portfolio-cache/skill-<sh>/<id>/<hash>.tar.gz (P1.1)", () => {
     // The key format MUST live in the cache module — assertion lives in
     // this test so a worker refactor that inlines the key (and drifts
-    // from the documented format) fails loudly.
+    // from the documented format) fails loudly. The `skill-<hash>` prefix
+    // is the auto-invalidation property added in the P1.1 audit fix.
     const cachePath = path.resolve(
       __dirname,
       "../../lib/portfolio/skill-output-cache.ts",
     );
     const cacheSource = readFileSync(cachePath, "utf8");
     expect(cacheSource).toMatch(
-      /portfolio-cache\/\$\{portfolioId\}\/\$\{briefHash\}\.tar\.gz/,
+      /portfolio-cache\/skill-\$\{skillSourceHash\}\/\$\{portfolioId\}\/\$\{briefHash\}\.tar\.gz/,
     );
   });
 });

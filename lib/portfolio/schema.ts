@@ -262,11 +262,15 @@ export type RegenerationFeedback = z.infer<typeof regenerationFeedbackSchema>;
 /**
  * Admin-only extension of the regeneration feedback schema.
  *
- * `forceFreshGenerate` bypasses the skill-output cache on the worker so a
- * skill-source bump (which the brief hash alone doesn't capture) can be
- * verified end-to-end on a one-off retry. The creator route deliberately
- * does NOT accept this — see admin regenerate route for the only call
- * site that surfaces it on the API.
+ * `forceFreshGenerate` bypasses the skill-output cache on the worker.
+ * The cache key now includes a hash of every seeded SKILL.md (see
+ * `computeSkillSourceHash`), so a skill-source change auto-invalidates
+ * cache without needing this flag. The flag is preserved for cases
+ * where the SKILL.md content is unchanged but the operator still wants
+ * a clean re-run — typically for debugging or deterministic-output
+ * verification. The creator route deliberately does NOT accept this —
+ * see admin regenerate route for the only call site that surfaces it
+ * on the API.
  */
 export const adminRegenerationFeedbackSchema = regenerationFeedbackSchema.extend({
   forceFreshGenerate: z.boolean().optional(),
