@@ -1320,6 +1320,23 @@ export function PlannerSlideout({
           </div>
         )}
 
+        {/* Empty-video placeholder — DRAFT posts created via the planner's
+            "+ Add" rows start with no video attached. Surface an Add Video
+            CTA that toggles the SAME upload/drive panel used for Replace,
+            so a draft can be finished without leaving the slideout. */}
+        {!existingPost.video && canEdit && (
+          <div className="rounded-xl border-2 border-dashed border-themed bg-black/[0.02] dark:bg-white/[0.02] px-4 py-6 flex flex-col items-center justify-center gap-2">
+            <UploadCloud className="w-6 h-6 text-themed-dim" />
+            <p className="text-sm text-themed-muted">No video attached yet</p>
+            <button
+              onClick={() => setShowReplace(true)}
+              className="text-xs text-blue-500 hover:text-blue-400 transition-colors px-3 py-1 rounded-lg bg-blue-500/10 border border-blue-500/30"
+            >
+              Add Video
+            </button>
+          </div>
+        )}
+
         {/* Video replace panel */}
         {showReplace && canEdit && (
           <div className="rounded-xl surface-secondary border border-themed p-4 space-y-3">
@@ -1551,11 +1568,18 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Per-target status */}
-        {existingPost.targets.length > 0 && (
+        {/* Per-target status — render when targets exist OR when the
+            post is still editable so DRAFT posts (zero targets) can have
+            accounts attached without leaving the slideout. */}
+        {(existingPost.targets.length > 0 || canEdit) && (
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="text-xs font-medium text-themed-dim">Accounts</label>
+              <label className="text-xs font-medium text-themed-dim">
+                Accounts
+                {existingPost.targets.length === 0 && (
+                  <span className="ml-1 text-themed-dim">(none yet)</span>
+                )}
+              </label>
               {canEdit && !isEditingAccounts && (
                 <button
                   onClick={() => {

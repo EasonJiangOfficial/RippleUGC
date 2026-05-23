@@ -93,6 +93,13 @@ import {
   buildSections,
   deriveAddPostArgs,
 } from "@/lib/planner/sections";
+import {
+  buildOptimisticDraft,
+  makeTempDraftId,
+  reconcileOptimisticDraft,
+  rollbackOptimisticDraft,
+  type OptimisticPost,
+} from "@/lib/planner/draft-row";
 
 export interface PostPlannerTableProps {
   onRowClick: (
@@ -198,6 +205,26 @@ export function PostPlannerTable({
   >(() => new Map());
   const pendingPhaseRef = useRef<ReadonlyMap<string, CreativePhase>>(new Map());
   const pendingRefVideoRef = useRef<Set<string>>(new Set());
+
+  /**
+   * Optimistic-draft temp ids currently waiting on POST /api/posts/draft.
+   * fetchData() preserves these rows verbatim across polling refreshes so
+   * a poll resolving mid-flight doesn't drop the placeholder before the
+   * server response lands. Each createDraftPost() call adds its tempId
+   * here on optimistic insert, removes it on either reconcile or rollback.
+   * Stored as a ref so the polling closure reads the LATEST value.
+   */
+  const pendingDraftRef = useRef<Set<string>>(new Set());
+
+  /**
+   * Set of currently-in-flight + Add clicks (per-campaign or "global"
+   * for unbound + Add). Used to disable re-clicking the same button
+   * while its draft is being created — prevents double-clicks from
+   * minting two draft rows when the user impatiently re-clicks.
+   */
+  const [pendingAdds, setPendingAdds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [view, setView] = useState<PlannerView>(DEFAULT_VIEW);
   const [deviations, setDeviations] = useState<Set<string>>(() => new Set());
   const [today, setToday] = useState<string>(() => format(new Date(), "yyyy-MM-dd"));
@@ -236,11 +263,21 @@ export function PostPlannerTable({
           prev,
           pendingPhaseRef.current,
         );
-        return mergeReferenceVideoWithPending(
+        const refMerged = mergeReferenceVideoWithPending(
           phaseMerged,
           prev,
           pendingRefVideoRef.current,
         ) as ApiPost[];
+        // Re-attach any optimistic temp drafts that are still in flight
+        // (POST /api/posts/draft hasn't returned yet). Without this, a
+        // poll resolving between the optimistic setPosts and the fetch
+        // response would silently drop the placeholder. The reconcile
+        // step still runs on the POST response, swapping temp → real id
+        // (or appending if the poll already swept it in).
+        if (pendingDraftRef.current.size === 0) return refMerged;
+        const tempRows = prev.filter((p) => pendingDraftRef.current.has(p.id));
+        if (tempRows.length === 0) return refMerged;
+        return [...refMerged, ...tempRows];
       });
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -413,20 +450,179 @@ export function PostPlannerTable({
     [posts, toast, setPendingPhaseSafe],
   );
 
-  const handleNewInBrand = useCallback(
-    (campaignId: string) => {
-      onRowClick(campaignId, today, undefined, QUICK_ADD_SLOT);
+  /**
+   * Create a DRAFT ScheduledPost row IMMEDIATELY (Notion-style "+ Add"):
+   *   1. Mint an optimistic placeholder row + insert it into local state
+   *      so the table reflects the click without waiting on the network.
+   *   2. POST /api/posts/draft. On 201, reconcile temp→real id so the row
+   *      is wired to the DB (no duplicate, no flicker).
+   *   3. Open the slideout in EDIT mode with the real post id, ready for
+   *      optional editing. Closing without changes keeps the row — it's
+   *      already in the DB.
+   *   4. On error, roll back the optimistic row and toast the user.
+   *
+   * The two entry points (per-phase "+ Add" footer / placeholder, and
+   * per-brand "+ New page") share this exact orchestration so the UX is
+   * identical whichever button the user clicks. The optimistic placeholder
+   * carries `creativePhase: NOT_STARTED` so it appears in the correct
+   * phase section immediately, matching the server-side default applied
+   * by POST /api/posts/draft.
+   */
+  const createDraftPost = useCallback(
+    async (
+      campaignId: string,
+      scheduledAtIso: string,
+      slotIndex: number,
+    ): Promise<void> => {
+      // In-flight guard: a single + Add button is keyed by its
+      // (campaignId, slotIndex) so the user can click into different
+      // sections in parallel (different keys), but double-clicking the
+      // SAME button before the previous draft is created silently
+      // de-dupes. Empty campaignId is shared across all per-section
+      // adds so the global "Add to status" footer also gets a
+      // proper debounce.
+      const addKey = `${campaignId}:${slotIndex}`;
+      if (pendingAdds.has(addKey)) {
+        return;
+      }
+      setPendingAdds((prev) => {
+        const next = new Set(prev);
+        next.add(addKey);
+        return next;
+      });
+
+      const tempId = makeTempDraftId();
+      const placeholder = buildOptimisticDraft({
+        tempId,
+        campaignId,
+        scheduledAtIso,
+      });
+
+      // 1. Optimistic insert (immutable update — never mutate `posts`).
+      //    Also mark this temp id as pending so polling refreshes preserve
+      //    the placeholder row instead of dropping it (codex-review-1).
+      pendingDraftRef.current.add(tempId);
+      setPosts((prev) => [...prev, placeholder as ApiPost]);
+
+      try {
+        // 2. Persist the draft. The endpoint applies sensible defaults
+        //    (NOT_STARTED creativePhase, empty description, null videoId)
+        //    and enforces plan gating + campaign ownership.
+        const res = await fetch("/api/posts/draft", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(campaignId ? { campaignId } : {}),
+            scheduledAt: scheduledAtIso,
+          }),
+        });
+        if (!res.ok) {
+          // Surface the server's structured message when available so a
+          // plan-gated user sees an actionable upgrade prompt instead of
+          // a generic "couldn't add row".
+          let body: unknown = null;
+          try {
+            body = await res.json();
+          } catch {
+            // Tolerate empty / non-JSON bodies.
+          }
+          pendingDraftRef.current.delete(tempId);
+          setPosts((prev) =>
+            rollbackOptimisticDraft(prev as OptimisticPost[], tempId) as ApiPost[],
+          );
+          const serverMessage =
+            body &&
+            typeof body === "object" &&
+            "error" in (body as Record<string, unknown>) &&
+            typeof (body as { error: unknown }).error === "string" &&
+            (body as { error: string }).error.trim()
+              ? (body as { error: string }).error
+              : "Couldn't add a draft row.";
+          toast.error(serverMessage);
+          return;
+        }
+
+        const realPost = (await res.json()) as ApiPost;
+
+        // 3. Replace the placeholder with the canonical server row. We
+        //    swap-in-place (not append) so the table doesn't reorder
+        //    around the user's cursor.
+        setPosts((prev) =>
+          reconcileOptimisticDraft(
+            prev as OptimisticPost[],
+            tempId,
+            realPost as OptimisticPost,
+          ) as ApiPost[],
+        );
+        // No longer pending — the row now has a real id and won't be
+        // touched by the polling preservation pass.
+        pendingDraftRef.current.delete(tempId);
+
+        // 4. Open the slideout in EDIT mode with the REAL post id. The
+        //    slideout will fetch /api/posts/[id] and pre-load the draft
+        //    for the user to fill in. Closing without saving is fine —
+        //    the row is already persisted.
+        onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
+      } catch (err) {
+        // Network error / unhandled — roll back. Always clean up the
+        // pending set so a permanently-failed click doesn't leak a
+        // ghost row through subsequent polls.
+        pendingDraftRef.current.delete(tempId);
+        setPosts((prev) =>
+          rollbackOptimisticDraft(prev as OptimisticPost[], tempId) as ApiPost[],
+        );
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : "Network error — couldn't add a draft row.",
+        );
+      } finally {
+        // Always release the click guard — even on error paths — so the
+        // user can immediately retry the same button.
+        setPendingAdds((prev) => {
+          if (!prev.has(addKey)) return prev;
+          const next = new Set(prev);
+          next.delete(addKey);
+          return next;
+        });
+      }
     },
-    [onRowClick, today],
+    [onRowClick, toast, pendingAdds],
   );
 
+  /**
+   * "+ New page" inside a brand group → create a draft pre-bound to that
+   * campaign, then open the slideout in edit mode.
+   */
+  const handleNewInBrand = useCallback(
+    (campaignId: string) => {
+      // Mirrors the legacy create path: today @ 09:00 local. The server
+      // applies the same default when scheduledAt is omitted, but passing
+      // it explicitly keeps optimistic and canonical rows visually identical.
+      const scheduled = new Date();
+      scheduled.setHours(9, 0, 0, 0);
+      void createDraftPost(campaignId, scheduled.toISOString(), QUICK_ADD_SLOT);
+    },
+    [createDraftPost],
+  );
+
+  /**
+   * "Add a post" from a per-phase EmptyStatusRow (empty placeholder OR
+   * footer). Delegates the campaign/date/slot shape to the pure
+   * `deriveAddPostArgs` helper so both production wiring and the unit
+   * tests exercise the SAME function. The new draft row is server-defaulted
+   * to NOT_STARTED — the phase the user clicked is informational only,
+   * since the slideout doesn't currently accept a phase prefill.
+   */
   const handleAddToPhase = useCallback(
     (_phase: CreativePhase) => {
-      void _phase;
+      void _phase; // reserved for future slideout phase prefill support
       const args = deriveAddPostArgs(today);
-      onRowClick(args.campaignId, args.date, args.postId, args.slotIndex);
+      const scheduled = new Date(args.date);
+      scheduled.setHours(9, 0, 0, 0);
+      void createDraftPost(args.campaignId, scheduled.toISOString(), args.slotIndex);
     },
-    [onRowClick, today],
+    [createDraftPost, today],
   );
 
   const handleReferenceVideoChange = useCallback(
