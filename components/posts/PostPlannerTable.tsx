@@ -47,6 +47,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
 import { StatusPicker } from "@/components/posts/StatusPicker";
+import { mergeWithPending } from "@/lib/planner/status-picker";
 import {
   coerceStatus,
   deriveSlideoutArgs,
@@ -202,6 +203,13 @@ export function PostPlannerTable({
   const [pendingStatus, setPendingStatus] = useState<
     ReadonlyMap<string, PostStatus>
   >(() => new Map());
+  // Ref mirror so the polling fetch (stable useCallback) reads the LATEST
+  // pending set without re-creating the closure on every mutation
+  // (codex-review-2 polling race fix).
+  const pendingStatusRef = useRef(pendingStatus);
+  useEffect(() => {
+    pendingStatusRef.current = pendingStatus;
+  }, [pendingStatus]);
   // View tab — "active" hides terminal-status posts, "all" shows everything.
   // We start with DEFAULT_VIEW for SSR consistency, then hydrate from
   // localStorage after mount (mirrors the deviations pattern below).
@@ -233,7 +241,12 @@ export function PostPlannerTable({
       // Drop the result if a newer request was issued while we awaited.
       if (mySeq !== fetchSeq.current) return;
       setCampaigns(campaignsData);
-      setPosts(postsData);
+      // Merge incoming server posts with any locally-pending optimistic
+      // statuses so a stale poll doesn't clobber an in-flight optimistic
+      // write (codex-review-2 race fix).
+      setPosts((prev) =>
+        mergeWithPending(postsData, prev, pendingStatusRef.current),
+      );
     } catch (err) {
       // Surface in dev — recoverable in prod via the next poll cycle.
       // eslint-disable-next-line no-console
@@ -793,16 +806,9 @@ function Row({ post, onClick, isPending, onStatusChange }: RowProps) {
 
   return (
     <div
-      role="button"
-      tabIndex={0}
+      role="row"
       onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onClick();
-        }
-      }}
-      className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-2 text-xs items-center cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03] focus:outline-none focus-visible:bg-blue-600/5 focus-visible:ring-2 focus-visible:ring-blue-600/40 border-b border-themed/40 last:border-b-0 transition-colors"
+      className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-2 text-xs items-center cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03] border-b border-themed/40 last:border-b-0 transition-colors"
     >
       {/* Thumbnail */}
       <div className="w-7 h-7 rounded-md overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
@@ -822,11 +828,24 @@ function Row({ post, onClick, isPending, onStatusChange }: RowProps) {
         )}
       </div>
 
-      {/* Name — bold first line, plain in Notion style */}
-      <div className="min-w-0">
-        <p className="text-themed font-medium truncate">
+      {/* Name — real <button> for keyboard a11y. The row container is
+        * non-interactive (role="row" without tabIndex) so AT sees the Name
+        * cell as the single tabbable action per row. Codex-review-2 fix:
+        * removes the button-in-button violation that the original
+        * role="button" row had with the picker's <button> trigger. */}
+      <div role="cell" className="min-w-0">
+        <button
+          type="button"
+          onClick={(e) => {
+            // Row container's onClick already opens the slideout — stop
+            // propagation so the slideout opens exactly once per click.
+            e.stopPropagation();
+            onClick();
+          }}
+          className="text-left w-full text-themed font-medium truncate focus:outline-none focus-visible:underline focus-visible:decoration-blue-500"
+        >
           {firstLine(post.description)}
-        </p>
+        </button>
       </div>
 
       {/* Status pill — Notion-style picker trigger.
