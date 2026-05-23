@@ -64,7 +64,11 @@ export async function POST(
       mode: "payment",
       customer_email: portfolio.email,
       line_items: [{ price: priceId, quantity: 1 }],
-      // portfolioId is the webhook's only trusted linkage.
+      // portfolioId is the webhook's only trusted linkage. client_reference_id
+      // is a belt-and-suspenders identifier (also visible in the Stripe
+      // dashboard) — webhook auth still relies on metadata.portfolioId +
+      // stripeCheckoutSessionId match.
+      client_reference_id: portfolio.id,
       metadata: { portfolioId: portfolio.id, kind: "portfolio" },
       payment_intent_data: {
         metadata: { portfolioId: portfolio.id, kind: "portfolio" },
