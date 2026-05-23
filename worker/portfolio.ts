@@ -99,6 +99,8 @@ import {
   snapshotWorkdir,
   tail,
 } from "@/lib/portfolio/generation-error";
+import { expectedDistDir } from "@/lib/portfolio/dist-path";
+import { sanitizeLogEntry } from "@/lib/portfolio/log-sanitize";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -850,7 +852,10 @@ async function generatePortfolio(
       if (isGenerationError(e)) {
         const snap = snapshotWorkdir(workdir, (p) =>
           readdirSync(p, { withFileTypes: true })
-            .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+            // LLM-emitted filenames may carry newlines / ANSI escapes — see
+            // lib/portfolio/log-sanitize.ts. Sanitize before they land in
+            // GenerationError.context (admin-readable).
+            .map((d) => sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
         );
         throw new GenerationError(e.phase, e.message, {
           ...e.context,
@@ -868,7 +873,10 @@ async function generatePortfolio(
     if (!existsSync(siteDir)) {
       const snap = snapshotWorkdir(workdir, (p) =>
         readdirSync(p, { withFileTypes: true })
-          .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+          // LLM-emitted filenames may carry newlines / ANSI escapes — see
+          // lib/portfolio/log-sanitize.ts. Sanitize before they land in
+          // GenerationError.context (admin-readable).
+          .map((d) => sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
       );
       throw new GenerationError(
         "OUT_MISSING",
@@ -900,19 +908,69 @@ async function generatePortfolio(
     logger.phase("npm run build (generated site)");
     await runInStream("npm", ["run", "build"], siteDir, BUILD_TIMEOUT_MS, logger, "BUILD");
 
-    const distDir = path.join(siteDir, "dist");
+    // Astro defaults `outDir` to `./dist` relative to project root, and the
+    // project root for our run is the npm cwd (`siteDir`). So the build
+    // output MUST land at `<siteDir>/dist/`. The formula is centralized in
+    // `expectedDistDir(npmCwd)` and pinned by
+    // __tests__/lib/portfolio-dist-path.test.ts — do not inline it here or
+    // the colocated regression test will not catch a future drift.
+    const distDir = expectedDistDir(siteDir);
     if (!existsSync(distDir) || !statSync(distDir).isDirectory()) {
-      const snap = snapshotWorkdir(siteDir, (p) =>
+      // Two-level snapshot — capture both:
+      //   (a) the workdir ROOT, so we can spot the LLM-builds-in-wrong-place
+      //       failure mode (e.g. Astro wrote to `<workdir>/dist/` because the
+      //       skill modified `astro.config.mjs` or built from the wrong cwd).
+      //   (b) the siteDir (npm cwd), so we can see what Astro produced inside
+      //       what it considered the project root.
+      // Both are written to the live log AND the structured error context so
+      // operators see "which dirs DO exist" without re-running.
+      // The generated site is LLM-authored from untrusted public input — a
+      // hostile build could name a file with embedded newlines, ANSI
+      // escapes, or other control characters that mangle the persisted log
+      // row and the admin display. `sanitizeLogEntry` (from
+      // lib/portfolio/log-sanitize.ts — kept as a shared helper so other
+      // snapshot/log call sites can use the same formula) JSON-encodes
+      // each entry so control characters surface as visible escape
+      // sequences rather than acting on the terminal / log row / admin UI.
+      const rootSnap = snapshotWorkdir(workdir, (p) =>
         readdirSync(p, { withFileTypes: true })
-          .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+          .map((d) => sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
+      );
+      const siteSnap = snapshotWorkdir(siteDir, (p) =>
+        readdirSync(p, { withFileTypes: true })
+          .map((d) => sanitizeLogEntry(`${d.name}${d.isDirectory() ? "/" : ""}`)),
+      );
+      const relDist = path.relative(workdir, distDir) || ".";
+      const relSite = path.relative(workdir, siteDir) || ".";
+      logger.warn(
+        `BUILD: expected dist at ${relDist} ` +
+          `but it is missing. workdir root entries: [${rootSnap.entries.join(", ")}]; ` +
+          `site dir entries: [${siteSnap.entries.join(", ")}]`,
+      );
+      logger.warn(
+        `BUILD: workdir-root output-dir checks: ${JSON.stringify(rootSnap.checks)}; ` +
+          `site-dir output-dir checks: ${JSON.stringify(siteSnap.checks)}`,
       );
       throw new GenerationError(
         "BUILD",
         "Generated site build produced no dist/ output",
         {
-          workdirEntries: snap.entries,
-          workdirChecks: snap.checks,
+          // workdirEntries/checks carry the WORKDIR ROOT snapshot — this is
+          // the most useful view for spotting "build wrote one level up"
+          // bugs. siteDir info goes in `notes`.
+          //
+          // Notes composition: the GenerationError sanitizer keeps the LAST
+          // ~4 KB of `notes` (tail-truncates the front). Put the volume-y
+          // siteDir entries FIRST and the key invariant — "expected distDir
+          // under npm cwd" — LAST, so a huge dir listing truncates from the
+          // front and the diagnostic line is always preserved.
+          workdirEntries: rootSnap.entries,
+          workdirChecks: rootSnap.checks,
           briefHash,
+          notes:
+            `siteDir entries=[${siteSnap.entries.join(", ")}]; ` +
+            `siteDir checks=${JSON.stringify(siteSnap.checks)}; ` +
+            `expected distDir=${relDist} (under npm cwd ${relSite})`,
         },
       );
     }
