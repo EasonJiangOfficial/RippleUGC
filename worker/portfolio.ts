@@ -99,6 +99,7 @@ import {
   snapshotWorkdir,
   tail,
 } from "@/lib/portfolio/generation-error";
+import { expectedDistDir } from "@/lib/portfolio/dist-path";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -900,19 +901,56 @@ async function generatePortfolio(
     logger.phase("npm run build (generated site)");
     await runInStream("npm", ["run", "build"], siteDir, BUILD_TIMEOUT_MS, logger, "BUILD");
 
-    const distDir = path.join(siteDir, "dist");
+    // Astro defaults `outDir` to `./dist` relative to project root, and the
+    // project root for our run is the npm cwd (`siteDir`). So the build
+    // output MUST land at `<siteDir>/dist/`. The formula is centralized in
+    // `expectedDistDir(npmCwd)` and pinned by
+    // __tests__/lib/portfolio-dist-path.test.ts — do not inline it here or
+    // the colocated regression test will not catch a future drift.
+    const distDir = expectedDistDir(siteDir);
     if (!existsSync(distDir) || !statSync(distDir).isDirectory()) {
-      const snap = snapshotWorkdir(siteDir, (p) =>
+      // Two-level snapshot — capture both:
+      //   (a) the workdir ROOT, so we can spot the LLM-builds-in-wrong-place
+      //       failure mode (e.g. Astro wrote to `<workdir>/dist/` because the
+      //       skill modified `astro.config.mjs` or built from the wrong cwd).
+      //   (b) the siteDir (npm cwd), so we can see what Astro produced inside
+      //       what it considered the project root.
+      // Both are written to the live log AND the structured error context so
+      // operators see "which dirs DO exist" without re-running.
+      const rootSnap = snapshotWorkdir(workdir, (p) =>
         readdirSync(p, { withFileTypes: true })
           .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+      );
+      const siteSnap = snapshotWorkdir(siteDir, (p) =>
+        readdirSync(p, { withFileTypes: true })
+          .map((d) => `${d.name}${d.isDirectory() ? "/" : ""}`),
+      );
+      logger.warn(
+        `BUILD: expected dist at ${path.relative(workdir, distDir) || "."} ` +
+          `but it is missing. workdir root entries: [${rootSnap.entries.join(", ")}]; ` +
+          `site dir entries: [${siteSnap.entries.join(", ")}]`,
+      );
+      logger.warn(
+        `BUILD: workdir-root output-dir checks: ${JSON.stringify(rootSnap.checks)}; ` +
+          `site-dir output-dir checks: ${JSON.stringify(siteSnap.checks)}`,
       );
       throw new GenerationError(
         "BUILD",
         "Generated site build produced no dist/ output",
         {
-          workdirEntries: snap.entries,
-          workdirChecks: snap.checks,
+          // workdirEntries/checks carry the WORKDIR ROOT snapshot — this is
+          // the most useful view for spotting "build wrote one level up"
+          // bugs. siteDir info is in `notes` (it's the directory we expected
+          // to find `dist/` under, so its contents tell us what Astro
+          // actually emitted from its run).
+          workdirEntries: rootSnap.entries,
+          workdirChecks: rootSnap.checks,
           briefHash,
+          notes:
+            `expected distDir=${path.relative(workdir, distDir) || "."} ` +
+            `(under npm cwd ${path.relative(workdir, siteDir) || "."}); ` +
+            `siteDir entries=[${siteSnap.entries.join(", ")}]; ` +
+            `siteDir checks=${JSON.stringify(siteSnap.checks)}`,
         },
       );
     }
