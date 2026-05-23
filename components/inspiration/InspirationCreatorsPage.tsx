@@ -80,7 +80,17 @@ export function InspirationCreatorsPage() {
     };
   }, [plan.isPro]);
 
-  // Chips for the shared niche bar — combined counts across all content types.
+  // Chips for the shared niche bar. The number badge next to each pill is the
+  // sum of two server-aggregated counts:
+  //   - popularCreatorCount: admin-curated PublicCreators tagged to this niche
+  //   - trendingFormatCount: distinct published TrendingFormats tagged to this
+  //                          niche with kind=CURRENT. The public /api/inspiration
+  //                          /niches route returns the CURRENT-only count under
+  //                          this field name (EXPERIMENTAL tags are intentionally
+  //                          excluded from the pill badge — see
+  //                          lib/inspiration/niches.ts:listNiches).
+  // The "All" pill (prepended client-side in NicheFilterChips) intentionally
+  // shows no count.
   const nicheChips: NicheOption[] = useMemo(
     () =>
       niches.map((n) => ({
