@@ -24,7 +24,7 @@
  * the live log AND the admin Portfolio Detail panel, rather than crashing
  * the worker with an opaque ENOENT.
  */
-import { cpSync, existsSync, lstatSync, mkdirSync, statSync } from "fs";
+import { cpSync, existsSync, lstatSync, mkdirSync } from "fs";
 import path from "path";
 import { GenerationError } from "./generation-error";
 
@@ -142,16 +142,23 @@ export function seedWorkdirSkills(
       malformed.push(`${name} (missing SKILL.md)`);
       continue;
     }
-    let skillMdStat;
+    // Use lstatSync so a symlink at SKILL.md is detected as such — statSync
+    // would follow the link and `isFile()` would lie about its real nature,
+    // letting a `SKILL.md -> /etc/passwd`-shaped path through preflight.
+    let skillMdLst;
     try {
-      skillMdStat = statSync(skillMd);
+      skillMdLst = lstatSync(skillMd);
     } catch (e) {
       malformed.push(
-        `${name} (SKILL.md stat failed: ${(e as Error).message ?? String(e)})`,
+        `${name} (SKILL.md lstat failed: ${(e as Error).message ?? String(e)})`,
       );
       continue;
     }
-    if (!skillMdStat.isFile()) {
+    if (skillMdLst.isSymbolicLink()) {
+      malformed.push(`${name} (SKILL.md is a symlink — refuse for safety)`);
+      continue;
+    }
+    if (!skillMdLst.isFile()) {
       malformed.push(`${name} (SKILL.md is not a file)`);
     }
   }

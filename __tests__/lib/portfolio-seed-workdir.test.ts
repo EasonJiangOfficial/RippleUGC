@@ -203,6 +203,31 @@ describe("seedWorkdirSkills", () => {
     expect(thrown.message).toMatch(/critique.*missing SKILL\.md/);
   });
 
+  it("throws BRIEF_BUILD when a skill's SKILL.md is a symlink (safety)", () => {
+    const fx = track(makeFixture({ omitSkills: ["bolder"] }));
+    // Build a real skill dir but make SKILL.md a symlink to an outside file.
+    const skillDir = path.join(fx.repoRoot, ".claude", "skills", "bolder");
+    mkdirSync(skillDir, { recursive: true });
+    const externalFile = path.join(tmpdir(), `seed-external-${Date.now()}.md`);
+    writeFileSync(externalFile, "leaked");
+    cleanups.push(externalFile);
+    symlinkSync(externalFile, path.join(skillDir, "SKILL.md"));
+    let thrown: unknown = null;
+    try {
+      seedWorkdirSkills({ repoRoot: fx.repoRoot, workdir: fx.workdir });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(isGenerationError(thrown)).toBe(true);
+    if (!isGenerationError(thrown)) return;
+    expect(thrown.phase).toBe("BRIEF_BUILD");
+    expect(thrown.message).toMatch(/bolder.*SKILL\.md.*symlink/);
+    // Nothing got seeded.
+    expect(
+      existsSync(path.join(fx.workdir, ".claude", "skills", "bolder")),
+    ).toBe(false);
+  });
+
   it("throws BRIEF_BUILD when a skill source is a symlink (safety)", () => {
     const fx = track(makeFixture({ omitSkills: ["bolder"] }));
     // Point the missing skill at /tmp (an unrelated dir) via a symlink.
