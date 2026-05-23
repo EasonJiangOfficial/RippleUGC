@@ -13,6 +13,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { trackPublishedPost } from "@/lib/sync/track-published-post";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
+import { publishPostEvent } from "@/lib/redis-pubsub";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -277,14 +278,38 @@ export async function POST(
       },
     });
 
-    // Check if all targets are now published — update overall post status
-    const remaining = await prisma.postTarget.count({
-      where: { scheduledPostId: postId, status: { notIn: ["PUBLISHED", "CANCELLED"] } },
+    // Recompute the parent post's final status now that this target is
+    // PUBLISHED. Mirrors the worker's logic at worker/index.ts:630 so the
+    // two code paths agree:
+    //   - All targets PUBLISHED                                 -> PUBLISHED
+    //   - At least one PUBLISHED + at least one CANCELLED       -> PARTIALLY_PUBLISHED
+    //     (CANCELLED targets ARE counted as "didn't go live")
+    //   - No non-published-non-cancelled targets remain         -> done
+    // Codex pass-3 P3: the previous version unconditionally wrote
+    // PUBLISHED when remaining=0, which over-reports success when a
+    // sibling target was cancelled mid-flight.
+    const targetCounts = await prisma.postTarget.groupBy({
+      by: ["status"],
+      where: { scheduledPostId: postId },
+      _count: { _all: true },
     });
-    if (remaining === 0) {
+    const countOf = (s: string): number =>
+      targetCounts.find((g) => g.status === s)?._count._all ?? 0;
+    const liveCount = countOf("PUBLISHED");
+    const totalTargets = targetCounts.reduce((acc, g) => acc + g._count._all, 0);
+    const remaining = totalTargets - liveCount - countOf("CANCELLED");
+    if (remaining === 0 && liveCount > 0) {
+      const allLive = liveCount === totalTargets;
+      const finalStatus = allLive ? "PUBLISHED" : "PARTIALLY_PUBLISHED";
       await prisma.scheduledPost.update({
         where: { id: postId },
-        data: { status: "PUBLISHED" },
+        data: { status: finalStatus, creativePhase: "POSTED" },
+      });
+      // Notify SSE subscribers so the planner reflects the new live state
+      // immediately (parity with the worker's post-publish event).
+      publishPostEvent(postId, {
+        status: finalStatus,
+        creativePhase: "POSTED",
       });
     }
 

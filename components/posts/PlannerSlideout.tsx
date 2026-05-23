@@ -116,13 +116,12 @@ interface ExistingPost {
   script: string | null;
   hashtags: string | null;
   status: string;
-  pipelineStage:
+  creativePhase:
     | "NOT_STARTED"
     | "FILMING"
     | "EDITING"
     | "FEEDBACK"
-    | "POSTED"
-    | null;
+    | "POSTED";
   rejectionReason: string | null;
   scheduledAt: string;
   createdAt: string;
@@ -679,9 +678,9 @@ export function PlannerSlideout({
     }
   };
 
-  // ─── Pipeline-stage handler ───────────────────────────────────────────────
+  // ─── Creative-phase handler ──────────────────────────────────────────────
 
-  const applyPipelineStage = async (
+  const applyCreativePhase = async (
     next: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "POSTED",
     urls?: { instagram?: string; tiktok?: string },
   ) => {
@@ -690,17 +689,17 @@ export function PlannerSlideout({
       const res = await fetch(`/api/posts/${existingPost.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pipelineStage: next, manualPostUrls: urls }),
+        body: JSON.stringify({ creativePhase: next, manualPostUrls: urls }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to update stage");
+        throw new Error(err.error ?? "Failed to update phase");
       }
       await refreshExistingPost(existingPost.id);
       (onPostUpdated ?? onPostCreated)();
-      toast.success(`Stage set to ${next}`);
+      toast.success(`Phase set to ${next}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to update stage");
+      toast.error(err instanceof Error ? err.message : "Failed to update phase");
     }
   };
 
@@ -711,7 +710,7 @@ export function PlannerSlideout({
       toast.error("Enter at least one URL (Instagram or TikTok)");
       return;
     }
-    await applyPipelineStage("POSTED", {
+    await applyCreativePhase("POSTED", {
       instagram: ig || undefined,
       tiktok: tt || undefined,
     });
@@ -1219,29 +1218,26 @@ export function PlannerSlideout({
             Selecting "Posted" prompts for the live IG/TikTok URL(s) so we
             can attach them via PFM for tracking. */}
         <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-themed-muted">Stage:</span>
+          <span className="text-xs font-medium text-themed-muted">Phase:</span>
           <select
-            data-testid="stage-dropdown"
+            data-testid="creative-phase-dropdown"
             className="text-xs surface-secondary border border-themed rounded-lg px-2 py-1 text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
-            value={existingPost.pipelineStage ?? ""}
+            value={existingPost.creativePhase}
             onChange={async (e) => {
               const next = e.target.value as
                 | "NOT_STARTED"
                 | "FILMING"
                 | "EDITING"
                 | "FEEDBACK"
-                | "POSTED"
-                | "";
-              if (!next) return;
+                | "POSTED";
               if (next === "POSTED") {
                 setShowPostedUrlPrompt(true);
                 setPendingStage("POSTED");
                 return;
               }
-              await applyPipelineStage(next);
+              await applyCreativePhase(next);
             }}
           >
-            <option value="">— Auto —</option>
             <option value="NOT_STARTED">Not started</option>
             <option value="FILMING">Filming</option>
             <option value="EDITING">Editing</option>

@@ -4,9 +4,10 @@
  * Subscribes to the Redis `post-events:<id>` channel and pushes each message
  * to the client as a Server-Sent Event.
  */
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { createSubscriber } from "@/lib/redis-pubsub";
+import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs"; // SSE needs Node.js runtime, not Edge
@@ -19,6 +20,19 @@ export async function GET(
   if (error) return error;
 
   const { id } = await params;
+
+  // Ownership check — verify the post belongs to the authenticated user
+  // before letting them subscribe to its event channel. Without this, any
+  // authenticated user could subscribe to ANY post id and watch its
+  // status / creativePhase fan-out. (Codex review on creativePhase merge:
+  // expanding the event payload reinforces the need for this guard.)
+  const post = await prisma.scheduledPost.findFirst({
+    where: { id, userId: userId! },
+    select: { id: true },
+  });
+  if (!post) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream({

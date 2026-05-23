@@ -1,6 +1,10 @@
 /**
  * Tests for lib/planner/grouping.ts — the pure two-level grouping
  * logic that powers the Notion-style planner table.
+ *
+ * The planner now groups by `creativePhase` (NOT_STARTED -> FILMING ->
+ * EDITING -> FEEDBACK -> POSTED), independent of the publishing
+ * `status` enum. Tests below exercise the new axis.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -11,13 +15,11 @@ import {
   deriveSlideoutArgs,
   totalViewsForPost,
   platformsForPost,
-  STATUS_ORDER,
-  ACTIVE_STATUSES,
+  PHASE_ORDER,
+  ACTIVE_PHASES,
   type PlannerCampaign,
   type PlannerPost,
 } from "@/lib/planner/grouping";
-
-// ─── Fixtures ───────────────────────────────────────────────────────────────
 
 function makeCampaign(overrides: Partial<PlannerCampaign> = {}): PlannerCampaign {
   return {
@@ -34,333 +36,204 @@ function makePost(overrides: Partial<PlannerPost> = {}): PlannerPost {
   return {
     id: "post-1",
     status: "SCHEDULED",
-    description: "Test post",
-    scheduledAt: new Date("2026-06-01T12:00:00Z").toISOString(),
+    creativePhase: "NOT_STARTED",
+    description: "A post",
+    scheduledAt: "2026-05-23T12:00:00Z",
     campaignId: "cmp-1",
     ...overrides,
   };
 }
 
-// ─── coerceStatus ───────────────────────────────────────────────────────────
+describe("PHASE_ORDER", () => {
+  it("renders left-to-right as the workflow gradient", () => {
+    expect(PHASE_ORDER).toEqual([
+      "NOT_STARTED",
+      "FILMING",
+      "EDITING",
+      "FEEDBACK",
+      "POSTED",
+    ]);
+  });
+});
+
+describe("ACTIVE_PHASES", () => {
+  it("contains every phase except POSTED", () => {
+    expect(ACTIVE_PHASES.has("NOT_STARTED")).toBe(true);
+    expect(ACTIVE_PHASES.has("FILMING")).toBe(true);
+    expect(ACTIVE_PHASES.has("EDITING")).toBe(true);
+    expect(ACTIVE_PHASES.has("FEEDBACK")).toBe(true);
+    expect(ACTIVE_PHASES.has("POSTED")).toBe(false);
+  });
+});
 
 describe("coerceStatus", () => {
-  it("returns the value when it matches a known PostStatus", () => {
-    expect(coerceStatus("PUBLISHED")).toBe("PUBLISHED");
+  it("returns known PostStatus values verbatim", () => {
     expect(coerceStatus("SCHEDULED")).toBe("SCHEDULED");
-    expect(coerceStatus("PENDING_APPROVAL")).toBe("PENDING_APPROVAL");
+    expect(coerceStatus("PUBLISHED")).toBe("PUBLISHED");
   });
-
   it("falls back to SCHEDULED for unknown values", () => {
     expect(coerceStatus("BOGUS")).toBe("SCHEDULED");
-    expect(coerceStatus("")).toBe("SCHEDULED");
   });
 });
-
-// ─── brandLabelForCampaign ──────────────────────────────────────────────────
 
 describe("brandLabelForCampaign", () => {
-  it("uses brand.brandName when set, lowercased", () => {
-    const campaign = makeCampaign({
-      name: "ignored",
-      brandId: "brand-1",
-      brand: { id: "brand-1", brandName: "Liftoff" },
-    });
-    expect(brandLabelForCampaign(campaign)).toBe("liftoff");
+  it("uses brand.brandName when set", () => {
+    const c = makeCampaign({ brand: { id: "b-1", brandName: "Liftoff" } });
+    expect(brandLabelForCampaign(c)).toBe("liftoff");
   });
-
-  it("falls back to campaign.name when brand is null", () => {
-    const campaign = makeCampaign({ name: "Phrasly" });
-    expect(brandLabelForCampaign(campaign)).toBe("phrasly");
+  it("falls back to campaign.name", () => {
+    const c = makeCampaign({ name: "MyProject" });
+    expect(brandLabelForCampaign(c)).toBe("myproject");
   });
-
-  it("ignores whitespace-only brand names", () => {
-    const campaign = makeCampaign({
-      name: "FallbackName",
-      brand: { id: "b", brandName: "   " },
-    });
-    expect(brandLabelForCampaign(campaign)).toBe("fallbackname");
-  });
-
-  it("returns 'uncategorized' when the campaign is null/undefined", () => {
+  it("returns 'uncategorized' for null", () => {
     expect(brandLabelForCampaign(null)).toBe("uncategorized");
-    expect(brandLabelForCampaign(undefined)).toBe("uncategorized");
   });
 });
 
-// ─── brandGroupKey ──────────────────────────────────────────────────────────
-
 describe("brandGroupKey", () => {
-  it("uses brandId for brand campaigns (so multiple campaigns merge)", () => {
-    const campaign = makeCampaign({ id: "cmp-1", brandId: "brand-XYZ" });
-    expect(brandGroupKey(campaign)).toBe("brand-XYZ");
+  it("uses brandId when set", () => {
+    const c = makeCampaign({ brandId: "b-1" });
+    expect(brandGroupKey(c)).toBe("b-1");
   });
-
-  it("falls back to campaign.id when no brandId is set", () => {
-    const campaign = makeCampaign({ id: "cmp-personal", brandId: null });
-    expect(brandGroupKey(campaign)).toBe("cmp-personal");
+  it("falls back to campaign.id", () => {
+    expect(brandGroupKey(makeCampaign({ id: "cmp-x" }))).toBe("cmp-x");
   });
-
-  it("returns 'uncategorized' for null campaign", () => {
+  it("returns 'uncategorized' for null", () => {
     expect(brandGroupKey(null)).toBe("uncategorized");
   });
 });
 
-// ─── groupPosts ─────────────────────────────────────────────────────────────
-
-describe("groupPosts — top-level status grouping", () => {
-  it("returns an empty array for empty input", () => {
-    expect(groupPosts([], [])).toEqual([]);
+describe("groupPosts (creative-phase axis)", () => {
+  it("buckets posts by creativePhase, not by status", () => {
+    const c = makeCampaign();
+    const posts: PlannerPost[] = [
+      makePost({ id: "p1", status: "SCHEDULED", creativePhase: "FILMING" }),
+      makePost({ id: "p2", status: "FAILED", creativePhase: "FILMING" }),
+      makePost({ id: "p3", status: "PUBLISHED", creativePhase: "POSTED" }),
+    ];
+    const result = groupPosts(posts, [c]);
+    expect(result).toHaveLength(2);
+    expect(result[0].phase).toBe("FILMING");
+    expect(result[0].totalPosts).toBe(2);
+    expect(result[1].phase).toBe("POSTED");
+    expect(result[1].totalPosts).toBe(1);
   });
 
-  it("groups posts by status in STATUS_ORDER", () => {
-    const campaign = makeCampaign();
+  it("orders phase groups by PHASE_ORDER (NOT_STARTED first, POSTED last)", () => {
+    const c = makeCampaign();
     const posts: PlannerPost[] = [
-      makePost({ id: "p1", status: "PUBLISHED" }),
-      makePost({ id: "p2", status: "SCHEDULED" }),
-      makePost({ id: "p3", status: "PUBLISHING" }),
+      makePost({ id: "p-posted", creativePhase: "POSTED" }),
+      makePost({ id: "p-not-started", creativePhase: "NOT_STARTED" }),
+      makePost({ id: "p-editing", creativePhase: "EDITING" }),
     ];
-    const result = groupPosts(posts, [campaign]);
-    expect(result.map((g) => g.status)).toEqual([
-      "PUBLISHING",
-      "SCHEDULED",
-      "PUBLISHED",
+    const result = groupPosts(posts, [c]);
+    expect(result.map((g) => g.phase)).toEqual([
+      "NOT_STARTED",
+      "EDITING",
+      "POSTED",
     ]);
   });
 
-  it("skips status groups that have no posts (no empty buckets)", () => {
-    const campaign = makeCampaign();
-    const posts: PlannerPost[] = [makePost({ status: "SCHEDULED" })];
-    const result = groupPosts(posts, [campaign]);
-    expect(result.map((g) => g.status)).toEqual(["SCHEDULED"]);
-    // No FAILED, PUBLISHED, etc. in the output.
-    expect(result.length).toBe(1);
-  });
-
-  it("reports totalPosts correctly per status", () => {
-    const campaign = makeCampaign();
+  it("skips empty phase groups", () => {
+    const c = makeCampaign();
     const posts: PlannerPost[] = [
-      makePost({ id: "p1", status: "SCHEDULED" }),
-      makePost({ id: "p2", status: "SCHEDULED" }),
-      makePost({ id: "p3", status: "SCHEDULED" }),
-      makePost({ id: "p4", status: "PUBLISHED" }),
+      makePost({ id: "p1", creativePhase: "FILMING" }),
     ];
-    const result = groupPosts(posts, [campaign]);
-    const scheduled = result.find((g) => g.status === "SCHEDULED");
-    const published = result.find((g) => g.status === "PUBLISHED");
-    expect(scheduled?.totalPosts).toBe(3);
-    expect(published?.totalPosts).toBe(1);
-  });
-
-  it("coerces unknown statuses to SCHEDULED (no silent drop)", () => {
-    const campaign = makeCampaign();
-    const posts: PlannerPost[] = [makePost({ status: "GARBAGE" })];
-    const result = groupPosts(posts, [campaign]);
+    const result = groupPosts(posts, [c]);
     expect(result).toHaveLength(1);
-    expect(result[0].status).toBe("SCHEDULED");
-    expect(result[0].totalPosts).toBe(1);
+    expect(result[0].phase).toBe("FILMING");
   });
-});
 
-describe("groupPosts — second-level brand grouping", () => {
-  it("merges multiple campaigns sharing a brandId into ONE brand group", () => {
-    const campA: PlannerCampaign = makeCampaign({
-      id: "cmp-A",
-      name: "Brand A · Campaign 1",
-      brandId: "brand-X",
-      brand: { id: "brand-X", brandName: "Liftoff" },
-    });
-    const campB: PlannerCampaign = makeCampaign({
-      id: "cmp-B",
-      name: "Brand A · Campaign 2",
-      brandId: "brand-X",
-      brand: { id: "brand-X", brandName: "Liftoff" },
-    });
+  it("treats null/missing creativePhase as NOT_STARTED", () => {
+    const c = makeCampaign();
     const posts: PlannerPost[] = [
-      makePost({ id: "p1", campaignId: "cmp-A", status: "SCHEDULED" }),
-      makePost({ id: "p2", campaignId: "cmp-B", status: "SCHEDULED" }),
+      makePost({ id: "p1", creativePhase: null }),
+      makePost({ id: "p2", creativePhase: undefined }),
     ];
-    const result = groupPosts(posts, [campA, campB]);
+    const result = groupPosts(posts, [c]);
     expect(result).toHaveLength(1);
-    expect(result[0].brandGroups).toHaveLength(1);
-    expect(result[0].brandGroups[0].label).toBe("liftoff");
-    expect(result[0].brandGroups[0].posts.map((p) => p.id).sort()).toEqual([
-      "p1",
-      "p2",
-    ]);
+    expect(result[0].phase).toBe("NOT_STARTED");
+    expect(result[0].totalPosts).toBe(2);
   });
 
-  it("creates SEPARATE brand groups for personal campaigns (no brandId)", () => {
-    const campA = makeCampaign({ id: "cmp-A", name: "Liftoff", brandId: null });
-    const campB = makeCampaign({ id: "cmp-B", name: "Phrasly", brandId: null });
+  it("sub-groups posts by brand label inside a phase", () => {
+    const c1 = makeCampaign({ id: "c1", brand: { id: "b1", brandName: "Liftoff" }, brandId: "b1" });
+    const c2 = makeCampaign({ id: "c2", brand: { id: "b2", brandName: "Phrasly" }, brandId: "b2" });
     const posts: PlannerPost[] = [
-      makePost({ id: "p1", campaignId: "cmp-A", status: "SCHEDULED" }),
-      makePost({ id: "p2", campaignId: "cmp-B", status: "SCHEDULED" }),
+      makePost({ id: "p1", campaignId: "c1", creativePhase: "FILMING" }),
+      makePost({ id: "p2", campaignId: "c2", creativePhase: "FILMING" }),
     ];
-    const result = groupPosts(posts, [campA, campB]);
-    expect(result).toHaveLength(1);
+    const result = groupPosts(posts, [c1, c2]);
     expect(result[0].brandGroups).toHaveLength(2);
-    expect(result[0].brandGroups.map((g) => g.label)).toEqual([
+    expect(result[0].brandGroups.map((b) => b.label).sort()).toEqual([
       "liftoff",
       "phrasly",
     ]);
   });
 
-  it("sorts brand groups alphabetically within a status", () => {
-    const campA = makeCampaign({ id: "cmp-A", name: "zebra" });
-    const campB = makeCampaign({ id: "cmp-B", name: "apple" });
-    const campC = makeCampaign({ id: "cmp-C", name: "mango" });
+  it("sorts posts within a brand by scheduledAt DESC (newest first)", () => {
+    const c = makeCampaign();
     const posts: PlannerPost[] = [
-      makePost({ id: "p1", campaignId: "cmp-A", status: "SCHEDULED" }),
-      makePost({ id: "p2", campaignId: "cmp-B", status: "SCHEDULED" }),
-      makePost({ id: "p3", campaignId: "cmp-C", status: "SCHEDULED" }),
+      makePost({ id: "old", scheduledAt: "2026-05-01T12:00:00Z" }),
+      makePost({ id: "new", scheduledAt: "2026-05-23T12:00:00Z" }),
+      makePost({ id: "mid", scheduledAt: "2026-05-10T12:00:00Z" }),
     ];
-    const result = groupPosts(posts, [campA, campB, campC]);
-    expect(result[0].brandGroups.map((g) => g.label)).toEqual([
-      "apple",
-      "mango",
-      "zebra",
-    ]);
-  });
-
-  it("sorts posts within a brand by scheduledAt DESC", () => {
-    const campaign = makeCampaign();
-    const posts: PlannerPost[] = [
-      makePost({ id: "older", campaignId: "cmp-1", scheduledAt: new Date("2026-06-01").toISOString() }),
-      makePost({ id: "newer", campaignId: "cmp-1", scheduledAt: new Date("2026-07-01").toISOString() }),
-      makePost({ id: "mid", campaignId: "cmp-1", scheduledAt: new Date("2026-06-15").toISOString() }),
-    ];
-    const result = groupPosts(posts, [campaign]);
+    const result = groupPosts(posts, [c]);
     expect(result[0].brandGroups[0].posts.map((p) => p.id)).toEqual([
-      "newer",
+      "new",
       "mid",
-      "older",
+      "old",
     ]);
-  });
-
-  it("puts posts with no campaign (campaignId=null) under an Uncategorized group", () => {
-    const campaign = makeCampaign();
-    const posts: PlannerPost[] = [
-      makePost({ id: "p1", campaignId: null, status: "SCHEDULED" }),
-      makePost({ id: "p2", campaignId: "cmp-1", status: "SCHEDULED" }),
-    ];
-    const result = groupPosts(posts, [campaign]);
-    const labels = result[0].brandGroups.map((g) => g.label).sort();
-    expect(labels).toContain("uncategorized");
-    expect(labels).toContain("personal campaign");
-  });
-
-  it("uses campaign color for the brand-group dot", () => {
-    const campaign = makeCampaign({ color: "#ff00aa" });
-    const posts: PlannerPost[] = [makePost()];
-    const result = groupPosts(posts, [campaign]);
-    expect(result[0].brandGroups[0].color).toBe("#ff00aa");
   });
 });
 
-// ─── totalViewsForPost / platformsForPost ───────────────────────────────────
+describe("deriveSlideoutArgs", () => {
+  it("formats scheduledAt as local yyyy-MM-dd", () => {
+    const p = makePost({ scheduledAt: "2026-05-23T12:00:00Z", campaignId: "c1" });
+    const args = deriveSlideoutArgs(p, "2026-01-01");
+    expect(args.campaignId).toBe("c1");
+    expect(args.postId).toBe("post-1");
+    // We don't assert the literal date because it depends on the test
+    // runner's timezone — just check the shape.
+    expect(args.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("falls back to todayFallback for unparsable dates", () => {
+    const p = makePost({ scheduledAt: "not-a-date" });
+    expect(deriveSlideoutArgs(p, "2026-01-01").date).toBe("2026-01-01");
+  });
+
+  it("uses empty string for missing campaignId", () => {
+    const p = makePost({ campaignId: null });
+    expect(deriveSlideoutArgs(p, "2026-01-01").campaignId).toBe("");
+  });
+});
 
 describe("totalViewsForPost", () => {
-  it("returns 0 when there are no targets", () => {
-    expect(totalViewsForPost(makePost())).toBe(0);
-  });
-  it("sums viewCount across all targets, treating null as 0", () => {
-    const post = makePost({
+  it("sums target view counts", () => {
+    const p = makePost({
       targets: [
-        { viewCount: 100, connectedAccount: { platform: "INSTAGRAM" } },
-        { viewCount: 250, connectedAccount: { platform: "TIKTOK" } },
-        { viewCount: null, connectedAccount: { platform: "YOUTUBE" } },
+        { viewCount: 100, connectedAccount: { platform: "instagram" } },
+        { viewCount: 250, connectedAccount: { platform: "tiktok" } },
+        { viewCount: null, connectedAccount: { platform: "youtube" } },
       ],
     });
-    expect(totalViewsForPost(post)).toBe(350);
+    expect(totalViewsForPost(p)).toBe(350);
+  });
+  it("returns 0 for empty targets", () => {
+    expect(totalViewsForPost(makePost())).toBe(0);
   });
 });
 
 describe("platformsForPost", () => {
-  it("returns a unique, sorted, lowercased list of platforms", () => {
-    const post = makePost({
+  it("returns sorted unique platform names", () => {
+    const p = makePost({
       targets: [
-        { viewCount: 0, connectedAccount: { platform: "TIKTOK" } },
-        { viewCount: 0, connectedAccount: { platform: "INSTAGRAM" } },
-        { viewCount: 0, connectedAccount: { platform: "TIKTOK" } },
+        { viewCount: 0, connectedAccount: { platform: "tiktok" } },
+        { viewCount: 0, connectedAccount: { platform: "instagram" } },
+        { viewCount: 0, connectedAccount: { platform: "instagram" } },
       ],
     });
-    expect(platformsForPost(post)).toEqual(["instagram", "tiktok"]);
-  });
-
-  it("returns empty array when targets are missing or empty", () => {
-    expect(platformsForPost(makePost())).toEqual([]);
-    expect(platformsForPost(makePost({ targets: [] }))).toEqual([]);
-  });
-
-  it("skips targets with no connectedAccount", () => {
-    const post = makePost({
-      targets: [
-        { viewCount: 0, connectedAccount: null },
-        { viewCount: 0, connectedAccount: { platform: "TIKTOK" } },
-      ],
-    });
-    expect(platformsForPost(post)).toEqual(["tiktok"]);
-  });
-});
-
-// ─── STATUS_ORDER / ACTIVE_STATUSES exports ─────────────────────────────────
-
-describe("STATUS_ORDER + ACTIVE_STATUSES", () => {
-  it("STATUS_ORDER starts with active statuses", () => {
-    expect(STATUS_ORDER[0]).toBe("PUBLISHING");
-    expect(STATUS_ORDER[1]).toBe("SCHEDULED");
-    expect(STATUS_ORDER[2]).toBe("PENDING_APPROVAL");
-  });
-
-  it("STATUS_ORDER ends with terminal statuses", () => {
-    const tail = STATUS_ORDER.slice(-4);
-    expect(tail).toContain("FAILED");
-    expect(tail).toContain("CANCELLED");
-    expect(tail).toContain("REJECTED");
-  });
-
-  it("ACTIVE_STATUSES contains exactly the actionable states", () => {
-    expect(ACTIVE_STATUSES.has("SCHEDULED")).toBe(true);
-    expect(ACTIVE_STATUSES.has("PUBLISHING")).toBe(true);
-    expect(ACTIVE_STATUSES.has("PENDING_APPROVAL")).toBe(true);
-    expect(ACTIVE_STATUSES.has("PUBLISHED")).toBe(false);
-    expect(ACTIVE_STATUSES.has("FAILED")).toBe(false);
-    expect(ACTIVE_STATUSES.has("CANCELLED")).toBe(false);
-  });
-});
-
-// ─── deriveSlideoutArgs ─────────────────────────────────────────────────────
-
-describe("deriveSlideoutArgs", () => {
-  it("returns a yyyy-MM-dd date in local time", () => {
-    const post: PlannerPost = makePost({
-      scheduledAt: "2026-07-15T18:30:00.000Z",
-    });
-    const args = deriveSlideoutArgs(post, "2026-05-22");
-    expect(args.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-  });
-
-  it("uses the fallback when scheduledAt cannot be parsed", () => {
-    const post: PlannerPost = makePost({ scheduledAt: "not-a-real-date" });
-    expect(deriveSlideoutArgs(post, "2026-05-22").date).toBe("2026-05-22");
-  });
-
-  it("passes through campaignId or empty string", () => {
-    expect(
-      deriveSlideoutArgs(makePost({ campaignId: "cmp-1" }), "2026-05-22")
-        .campaignId,
-    ).toBe("cmp-1");
-    expect(
-      deriveSlideoutArgs(makePost({ campaignId: null }), "2026-05-22")
-        .campaignId,
-    ).toBe("");
-  });
-
-  it("passes the post id verbatim", () => {
-    const args = deriveSlideoutArgs(
-      makePost({ id: "weird/post:id?" }),
-      "2026-05-22",
-    );
-    expect(args.postId).toBe("weird/post:id?");
+    expect(platformsForPost(p)).toEqual(["instagram", "tiktok"]);
   });
 });

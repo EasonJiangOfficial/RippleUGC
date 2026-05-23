@@ -641,11 +641,24 @@ const worker = new Worker<PublishJobData>(
             ? "CANCELLED"
             : // Defensive fallback — no targets in any known bucket.
               "FAILED";
+    // Auto-sync `creativePhase` to POSTED on successful publish so the
+    // planner reflects the live state without a manual click. Worker
+    // success is authoritative for POSTED — see lib/planner/creative-phase.ts.
+    // Conditional per codex pre-design point 5: don't move the phase
+    // backwards on FAILED / CANCELLED outcomes (leave the user's prior
+    // phase intact so they can iterate).
+    const phaseSync =
+      finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED"
+        ? { creativePhase: "POSTED" as const }
+        : {};
     await prisma.scheduledPost.update({
       where: { id: scheduledPostId },
-      data: { status: finalStatus },
+      data: { status: finalStatus, ...phaseSync },
     });
-    publishPostEvent(scheduledPostId, { status: finalStatus });
+    publishPostEvent(scheduledPostId, {
+      status: finalStatus,
+      ...(phaseSync.creativePhase ? { creativePhase: phaseSync.creativePhase } : {}),
+    });
 
     await log(
       anyFailed ? "ERROR" : "INFO",
