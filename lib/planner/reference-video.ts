@@ -225,26 +225,56 @@ export type EmbedKind =
  *   5. None of the above — return thumbnail-fallback (caller shows the
  *      thumbnail + a "View on <platform>" link).
  *
+ * Security (codex-review-1):
+ *   * Every URL is parsed with `new URL()`; non-http(s) protocols (e.g.
+ *     `javascript:`, `data:`) are rejected up front so a hostile snapshot
+ *     can't smuggle a non-http embed source into the iframe.
+ *   * The hostname is matched against an EXACT allowlist (registered
+ *     domain + subdomains). This blocks spoof URLs like
+ *     `https://evil.example/instagram.com/reel/abc` that a naive substring
+ *     match against the raw string would render under the attacker's
+ *     origin via `https://evil.example/.../embed/`.
+ *   * For Instagram the canonical permalink is REBUILT from the parsed
+ *     hostname + matched path segment — query strings, hashes, and extra
+ *     path noise are stripped before the iframe src is constructed.
+ *
  * Pure / synchronous so the test suite can exercise every branch.
  */
 export function deriveEmbed(input: {
   platform: string | null;
   videoUrl: string | null;
 }): EmbedKind {
-  const { platform, videoUrl } = input;
+  const { videoUrl } = input;
   if (!videoUrl) return { kind: "thumbnail-fallback" };
-  const plat = (platform ?? "").toLowerCase();
 
-  // YouTube
-  if (plat === "youtube" || /youtube\.com|youtu\.be/.test(videoUrl)) {
+  // Reject anything that isn't a parseable http(s) URL up front. Without
+  // this guard the host checks below would silently let through values
+  // like "javascript:alert(1)" / "data:text/html,..." which we'd then
+  // pass into an <iframe src>.
+  let parsed: URL;
+  try {
+    parsed = new URL(videoUrl);
+  } catch {
+    return { kind: "thumbnail-fallback" };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { kind: "thumbnail-fallback" };
+  }
+  const host = parsed.hostname.toLowerCase();
+
+  // YouTube — youtube.com / *.youtube.com / youtu.be only.
+  if (isYouTubeHost(host)) {
     const id = extractYouTubeId(videoUrl);
     if (id) {
-      return { kind: "youtube", embedUrl: `https://www.youtube-nocookie.com/embed/${id}` };
+      return {
+        kind: "youtube",
+        embedUrl: `https://www.youtube-nocookie.com/embed/${id}`,
+      };
     }
   }
 
-  // TikTok
-  if (plat === "tiktok" || /tiktok\.com/.test(videoUrl)) {
+  // TikTok — tiktok.com / *.tiktok.com only.
+  if (isTikTokHost(host)) {
     const id = extractTikTokId(videoUrl);
     if (id) {
       return {
@@ -255,42 +285,67 @@ export function deriveEmbed(input: {
     }
   }
 
-  // Instagram — supports /reel/<id>/ and /p/<id>/ permalinks.
-  if (plat === "instagram" || /instagram\.com/.test(videoUrl)) {
-    if (/instagram\.com\/(reel|p)\//.test(videoUrl)) {
-      const trimmed = videoUrl.split("?")[0].replace(/\/$/, "");
+  // Instagram — instagram.com / *.instagram.com with /reel/<id> or /p/<id>.
+  // The canonical permalink is REBUILT from parsed parts so any query
+  // string / hash / extra path segments are stripped.
+  if (isInstagramHost(host)) {
+    const m = parsed.pathname.match(/^\/(reel|p)\/([A-Za-z0-9_-]+)\/?$/);
+    if (m) {
+      const canonical = `https://www.instagram.com/${m[1]}/${m[2]}`;
       return {
         kind: "instagram",
-        embedUrl: `${trimmed}/embed/`,
+        embedUrl: `${canonical}/embed/`,
         canonicalUrl: videoUrl,
       };
     }
   }
 
   // Direct media URL — only treat as such if the path actually ends in a
-  // recognised video extension. Query strings (e.g. signed-URL tokens) are
-  // stripped before the test. Bare http(s) URLs with no extension fall
+  // recognised video extension. Bare http(s) URLs with no extension fall
   // through to thumbnail-fallback so we don't pipe an HTML page into <video>.
-  const pathOnly = videoUrl.split("?")[0];
-  if (/\.(mp4|mov|webm|m4v)$/i.test(pathOnly)) {
+  if (/\.(mp4|mov|webm|m4v)$/i.test(parsed.pathname)) {
     return { kind: "mp4", src: videoUrl };
   }
 
   return { kind: "thumbnail-fallback" };
 }
 
+/** True when the host is youtube.com, *.youtube.com, or youtu.be. */
+function isYouTubeHost(host: string): boolean {
+  return (
+    host === "youtube.com" ||
+    host.endsWith(".youtube.com") ||
+    host === "youtu.be"
+  );
+}
+
+/** True when the host is tiktok.com or *.tiktok.com. */
+function isTikTokHost(host: string): boolean {
+  return host === "tiktok.com" || host.endsWith(".tiktok.com");
+}
+
+/** True when the host is instagram.com or *.instagram.com. */
+function isInstagramHost(host: string): boolean {
+  return host === "instagram.com" || host.endsWith(".instagram.com");
+}
+
 /**
  * Extract a YouTube videoId from a /watch?v=, youtu.be/, /shorts/, or
  * /embed/ URL. Returns null on shapes we don't recognise.
+ *
+ * Hostname is matched exactly (registered domain or subdomain) — a URL
+ * like `https://evil.example/youtube.com/watch?v=abc` returns null
+ * (codex-review-1).
  */
 export function extractYouTubeId(url: string): string | null {
   try {
     const u = new URL(url);
-    if (u.hostname.includes("youtu.be")) {
+    const host = u.hostname.toLowerCase();
+    if (host === "youtu.be") {
       const id = u.pathname.replace(/^\//, "").split("/")[0];
       return isLikelyYouTubeId(id) ? id : null;
     }
-    if (u.hostname.includes("youtube.com")) {
+    if (host === "youtube.com" || host.endsWith(".youtube.com")) {
       const v = u.searchParams.get("v");
       if (v && isLikelyYouTubeId(v)) return v;
       const m = u.pathname.match(/^\/(?:embed|shorts)\/([^/?#]+)/);
@@ -310,11 +365,16 @@ function isLikelyYouTubeId(s: string): boolean {
 /**
  * Extract a TikTok video id from a tiktok.com permalink. Supports
  * /@username/video/<id> and /v/<id>.html shapes.
+ *
+ * Hostname is matched exactly (registered domain or subdomain) — a URL
+ * like `https://evil.example/tiktok.com/video/123` returns null
+ * (codex-review-1).
  */
 export function extractTikTokId(url: string): string | null {
   try {
     const u = new URL(url);
-    if (!u.hostname.includes("tiktok.com")) return null;
+    const host = u.hostname.toLowerCase();
+    if (host !== "tiktok.com" && !host.endsWith(".tiktok.com")) return null;
     const m1 = u.pathname.match(/\/video\/(\d+)/);
     if (m1) return m1[1];
     const m2 = u.pathname.match(/\/v\/(\d+)\.html$/);
