@@ -101,11 +101,13 @@ function simulatePatchStatus(input: SimInput): Outcome {
     };
   }
   const nextStatus = parsed.data.status;
-  // Reschedule path mirrors route.ts: explicit CANCELLED on a FAILED post
-  // opts out of the auto-SCHEDULED rewrite so the user can actually
-  // cancel a failed post (FAILED → CANCELLED is matrix-valid).
+  // Reschedule path mirrors route.ts: only treat as reschedule when the
+  // user omits nextStatus (implicit retry) or sends "SCHEDULED" explicitly.
+  // Other nextStatus values run through the transition matrix so we don't
+  // silently rewrite intent (FAILED → CANCELLED, FAILED → PENDING_APPROVAL).
   const isReschedule =
-    input.post.status === "FAILED" && nextStatus !== "CANCELLED";
+    input.post.status === "FAILED" &&
+    (nextStatus === undefined || nextStatus === "SCHEDULED");
 
   // Transition guard — exact copy of the new block in route.ts
   if (nextStatus && !isReschedule && nextStatus !== input.post.status) {
@@ -350,6 +352,26 @@ describe("PATCH /api/posts/[id] status — transition guard (happy path)", () =>
     expect(out.httpStatus).toBe(200);
     if (out.httpStatus === 200) {
       expect(out.body.nextStatus).toBe("SCHEDULED");
+    }
+  });
+
+  it("409 transition-guard when FAILED → PENDING_APPROVAL (matrix-blocked)", () => {
+    // Regression: codex review-3 caught that the broad `isReschedule = FAILED && nextStatus !== "CANCELLED"`
+    // silently rewrote FAILED + PENDING_APPROVAL to SCHEDULED, bypassing
+    // the matrix where FAILED → PENDING_APPROVAL is not allowed (the user
+    // should retry the post, not push it back into review). The tightened
+    // isReschedule (only undefined / "SCHEDULED" qualifies as reschedule)
+    // now lets the transition guard fire on this pair.
+    const out = simulatePatchStatus({
+      sessionUserId: "u1",
+      post: { id: "p1", userId: "u1", status: "FAILED" },
+      body: { status: "PENDING_APPROVAL" },
+    });
+    expect(out.httpStatus).toBe(409);
+    if (out.httpStatus === 409) {
+      expect(out.body.phase).toBe("status-transition");
+      expect(out.body.from).toBe("FAILED");
+      expect(out.body.to).toBe("PENDING_APPROVAL");
     }
   });
 });

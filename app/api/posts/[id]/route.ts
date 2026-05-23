@@ -567,13 +567,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, pipelineStage, manualPostUrls } = parsed.data;
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
-  // Reschedule path: FAILED → SCHEDULED retry. A user can opt out by
-  // explicitly cancelling the failed post (`nextStatus === "CANCELLED"`),
-  // which the status-transition matrix allows. Without this carve-out the
-  // reschedule block below would silently flip the post to SCHEDULED and
-  // require a future date, defeating the cancel intent.
+  // Reschedule path: FAILED → SCHEDULED retry. Only treat the request as a
+  // reschedule when the user either omits `nextStatus` (implicit retry) or
+  // explicitly sends `SCHEDULED`. Any other nextStatus (CANCELLED to give
+  // up, PENDING_APPROVAL to re-submit, etc.) must run through the
+  // transition matrix so we don't silently rewrite the user's intent.
+  // Without this carve-out the reschedule block below would clobber every
+  // FAILED edit to SCHEDULED, bypassing the matrix entirely.
   const isReschedule =
-    post.status === "FAILED" && nextStatus !== "CANCELLED";
+    post.status === "FAILED" &&
+    (nextStatus === undefined || nextStatus === "SCHEDULED");
 
   // ─── Status transition validation ────────────────────────────────────────
   //
