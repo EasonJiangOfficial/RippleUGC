@@ -390,10 +390,13 @@ Vibe determines the panel size:
 "single message" + "READ-ONLY" + synthesis rules apply identically to both
 sizes.
 
-This step is non-optional. Skipping any skill, calling them in a way that
-violates the contracts below, or self-reviewing in place of them is a task
-failure. The completion checklist (below) requires a positive confirmation
-that each skill was invoked.
+This step is non-optional. Skipping any APPLICABLE skill (per the vibe
+table below), calling them in a way that violates the contracts below, or
+self-reviewing in place of them is a task failure. `/bolder` is explicitly
+skip-eligible per its vibe-conditional rule; the other three are always
+applicable. The completion checklist (below) requires a positive
+confirmation that each applicable skill was invoked OR explicitly skipped
+with a `[skill:NOTE]` line.
 
 #### Important: Subagent contracts (READ-ONLY REVIEW)
 

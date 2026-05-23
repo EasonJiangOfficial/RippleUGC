@@ -257,16 +257,27 @@ describe("SKILL.md — Step 7 parallel design-review chain", () => {
     expect(skill).toMatch(/### Step 7[^\n]*PARALLEL FAN-OUT/);
   });
 
-  it("Step 7a mandates spawning the 4 review subagents via the Task tool", () => {
+  it("Step 7a mandates spawning the applicable review subagents (3 or 4) via the Task tool", () => {
     // Must explicitly name the Task tool (not generic "subagent" prose) so
     // Claude knows the exact mechanism to use, and the four review skills
-    // by name so the parallel scope is unambiguous.
+    // by name so the parallel scope is unambiguous. The panel size is 3 or
+    // 4 (vibe-dependent) — /bolder is the conditional one.
     expect(step7).toMatch(/Step 7a/);
     expect(step7).toMatch(/`Task` tool|Task tool/);
     expect(step7).toContain("/design-taste-frontend");
     expect(step7).toContain("/ui-ux-pro-max");
     expect(step7).toContain("/bolder");
     expect(step7).toContain("/critique");
+  });
+
+  it("does NOT contain unqualified 'skipping any skill' wording (codex round 2)", () => {
+    // Codex round-2 finding: an unqualified "Skipping any skill ... is task
+    // failure" sentence conflicts with the 3-subagent path where /bolder
+    // MUST be skipped on MINIMAL/LUXURY/DARK_MODE. The rule must be
+    // qualified with "applicable" so the contract is internally consistent.
+    expect(step7).not.toMatch(/Skipping any skill,/);
+    // The qualified form must be present.
+    expect(step7).toMatch(/Skipping any APPLICABLE skill|skip-eligible/);
   });
 
   it("Step 7a requires all 4 subagents in a single message (concurrent)", () => {
