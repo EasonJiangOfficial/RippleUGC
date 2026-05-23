@@ -315,12 +315,21 @@ export function PostPlannerTable({
   /**
    * "+ New page" inside a brand group → open the slideout pre-filled with
    * that campaign and today's date (mirrors the existing "Add post" CTA).
-   * `slotIndex >= 1000` mirrors the PostPlanner convention so the slideout
-   * treats it as a fresh draft rather than a template slot.
+   *
+   * `slotIndex` is STABLE per (campaignId, date) — slot 1000 is the
+   * "quick-add" slot. PlannerSlideout auto-saves drafts under the key
+   *   planner-draft:{campaignId}:{date}:1000
+   * and removes the draft on successful submit. Using a stable index
+   * means a user who clicks "+ New page" → types a draft → closes
+   * without submitting → clicks "+ New page" again will CONTINUE
+   * editing the same draft. This is the desired Notion-style behavior
+   * and avoids the orphaned-draft accumulation that a `Date.now()`-based
+   * slot would cause (codex-review-2 finding).
    */
+  const QUICK_ADD_SLOT = 1000;
   const handleNewInBrand = useCallback(
     (campaignId: string) => {
-      onRowClick(campaignId, today, undefined, Date.now() % 1_000_000 + 1000);
+      onRowClick(campaignId, today, undefined, QUICK_ADD_SLOT);
     },
     [onRowClick, today],
   );

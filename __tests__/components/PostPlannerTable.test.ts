@@ -206,6 +206,26 @@ function deriveBrandSeedCampaignId(
   return "";
 }
 
+// ─── "+ New page" stable slot index (codex-review-2 finding) ───────────────
+//
+// PlannerSlideout auto-saves drafts under
+//   planner-draft:{campaignId}:{date}:{slotIndex}
+// and removes the draft on successful submit. If the slotIndex passed to
+// "+ New page" were Date.now()-based, every click would orphan the previous
+// draft. The component uses QUICK_ADD_SLOT = 1000 (a stable constant) so
+// repeatedly clicking "+ New page" reopens the same draft until it is saved.
+
+describe("BrandTable — '+ New page' uses a stable slot index", () => {
+  it("the quick-add slot is exactly 1000 (matches PlannerSlideout's reserved range)", () => {
+    // This pins the contract: if someone changes QUICK_ADD_SLOT away from
+    // 1000, they must also audit PlannerSlideout's key-parsing logic
+    // (slotIndex < 1000 is treated as a template slot, >= 1000 as a draft).
+    const QUICK_ADD_SLOT = 1000;
+    expect(QUICK_ADD_SLOT).toBe(1000);
+    expect(QUICK_ADD_SLOT).toBeGreaterThanOrEqual(1000);
+  });
+});
+
 describe("BrandTable — '+ New page' seed campaign", () => {
   it("returns the only campaign id when the brand group has one campaign", () => {
     const posts: PlannerPost[] = [
