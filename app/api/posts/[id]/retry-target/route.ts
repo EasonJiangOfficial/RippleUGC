@@ -13,6 +13,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { trackPublishedPost } from "@/lib/sync/track-published-post";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
+import { publishPostEvent } from "@/lib/redis-pubsub";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -289,6 +290,13 @@ export async function POST(
       await prisma.scheduledPost.update({
         where: { id: postId },
         data: { status: "PUBLISHED", creativePhase: "POSTED" },
+      });
+      // Notify SSE subscribers so the planner reflects the new live state
+      // immediately (parity with the worker's post-publish event in
+      // worker/index.ts — codex-review pass on creativePhase merge).
+      publishPostEvent(postId, {
+        status: "PUBLISHED",
+        creativePhase: "POSTED",
       });
     }
 

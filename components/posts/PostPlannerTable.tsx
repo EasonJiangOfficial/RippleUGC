@@ -370,6 +370,13 @@ export function PostPlannerTable({
       });
       setPosts(optimistic);
 
+      // Invalidate any in-flight fetches issued BEFORE the mutation. If we
+      // didn't bump the sequence here a poll started pre-PATCH could
+      // resolve after the PATCH succeeds AND after the pending entry is
+      // cleared, clobbering the optimistic phase with the pre-PATCH
+      // server value (codex-review on creativePhase merge — P2 race).
+      fetchSeq.current += 1;
+
       try {
         const res = await fetch(`/api/posts/${postId}`, {
           method: "PATCH",
@@ -398,6 +405,9 @@ export function PostPlannerTable({
           next.delete(postId);
           return next;
         });
+        // Bump again on completion so any fetch that was in-flight DURING
+        // the mutation is also discarded — fully closes the race window.
+        fetchSeq.current += 1;
       }
     },
     [posts, toast, setPendingPhaseSafe],

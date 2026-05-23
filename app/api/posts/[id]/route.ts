@@ -590,15 +590,18 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
   // Reschedule path: FAILED → SCHEDULED retry. Only treat the request as a
-  // reschedule when the user either omits `nextStatus` (implicit retry) or
-  // explicitly sends `SCHEDULED`. Any other nextStatus (CANCELLED to give
-  // up, PENDING_APPROVAL to re-submit, etc.) must run through the
-  // transition matrix so we don't silently rewrite the user's intent.
-  // Without this carve-out the reschedule block below would clobber every
-  // FAILED edit to SCHEDULED, bypassing the matrix entirely.
+  // reschedule when the caller actually expresses retry intent — i.e.
+  // provides a new scheduledAt OR explicitly sends `status: SCHEDULED`.
+  // Without the `(newDate || explicit SCHEDULED)` guard, a `creativePhase`-
+  // only edit on a FAILED post would fall through to the "new scheduledAt
+  // required" branch and 400 — codex-review pass on creativePhase merge
+  // caught this. The creative-phase axis is independent of publishing so
+  // creators must be able to tag/move the phase of a FAILED post without
+  // rescheduling it.
   const isReschedule =
     post.status === "FAILED" &&
-    (nextStatus === undefined || nextStatus === "SCHEDULED");
+    (nextStatus === "SCHEDULED" ||
+      (nextStatus === undefined && newDate !== undefined));
 
   // ─── Status transition validation ────────────────────────────────────────
   //

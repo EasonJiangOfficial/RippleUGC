@@ -36,7 +36,7 @@ interface Post {
   createdAt: string;
   campaignId: string | null;
   /** Planner-only content-creation stage. null falls back to status mapping. */
-  pipelineStage: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "POSTED" | null;
+  creativePhase: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "POSTED" | null;
 }
 
 type ViewMode = "day" | "week";
@@ -79,7 +79,7 @@ const STAGE_TAG: Record<
 
 /**
  * Stages-mode column → which pipeline stages fall into it.
- * Column membership is derived from `pipelineStage` first; if that's
+ * Column membership is derived from `creativePhase` first; if that's
  * null we fall back to mapping from PostStatus (see `derivedStage`).
  */
 const STAGE_COLUMNS: ReadonlyArray<{
@@ -103,11 +103,11 @@ const STAGE_COLUMNS: ReadonlyArray<{
 ];
 
 /**
- * Derive the effective stage for a post when pipelineStage is null.
+ * Derive the effective stage for a post when creativePhase is null.
  * Maps status to a sensible default.
  */
 function derivedStage(post: Post): PipelineStage | null {
-  if (post.pipelineStage) return post.pipelineStage;
+  if (post.creativePhase) return post.creativePhase;
   if (post.status === "SCHEDULED" || post.status === "FAILED") return "FILMING";
   if (post.status === "PENDING_APPROVAL") return "FEEDBACK";
   if (post.status === "PUBLISHED" || post.status === "PUBLISHING") return "POSTED";
@@ -336,27 +336,27 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
 
   /**
    * Manual pipeline-stage change from the Stages planner view. Updates
-   * the planner-only `pipelineStage` field — does NOT touch the
+   * the planner-only `creativePhase` field — does NOT touch the
    * publish-status. Optimistic: local state updates immediately; on
    * server failure, refetch to resync.
    */
   const updatePipelineStage = useCallback(
     async (postId: string, nextStage: PipelineStage) => {
       setPosts((prev) =>
-        prev.map((p) => (p.id === postId ? { ...p, pipelineStage: nextStage } : p)),
+        prev.map((p) => (p.id === postId ? { ...p, creativePhase: nextStage } : p)),
       );
       try {
         const res = await fetch(`/api/posts/${postId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pipelineStage: nextStage }),
+          body: JSON.stringify({ creativePhase: nextStage }),
         });
         if (!res.ok) {
-          console.warn(`[planner] pipelineStage PATCH failed: ${res.status}`);
+          console.warn(`[planner] creativePhase PATCH failed: ${res.status}`);
           await fetchData();
         }
       } catch (err) {
-        console.warn("[planner] pipelineStage PATCH threw:", err);
+        console.warn("[planner] creativePhase PATCH threw:", err);
         await fetchData();
       }
     },
@@ -775,7 +775,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
       {plannerMode === "stages" && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {STAGE_COLUMNS.map((column) => {
-            // Column membership = derived stage (from pipelineStage if set,
+            // Column membership = derived stage (from creativePhase if set,
             // else from publish-status). CANCELLED / REJECTED are excluded
             // (derivedStage returns null).
             const columnPosts = posts.filter((p) => {
