@@ -373,10 +373,22 @@ is considered complete. See its checklist additions below.
 
 ### Step 7 — Design-review chain (MANDATORY — PARALLEL FAN-OUT + SEQUENTIAL SYNTHESIS)
 
-The composed page MUST pass through a **four-skill design-review chain**. To
-preserve quality while cutting wall-clock time, the four read-only reviews
-run in **parallel** via the `Task` tool, then a single synthesis pass applies
-fixes sequentially, then `/critique` runs again as a final gate.
+The composed page MUST pass through a **read-only parallel review panel** of
+up to four skills, followed by a single synthesis + fix pass, followed by a
+mandatory sequential `/critique` final gate. The applicable review skills
+run in **parallel** via the `Task` tool to cut wall-clock time without
+diluting any single review's context.
+
+Vibe determines the panel size:
+
+- **4 subagents** when `brief.form.aesthetic.vibe` is `BOLD_EDITORIAL`,
+  `VIBRANT`, or `PLAYFUL` (includes `/bolder`).
+- **3 subagents** when the vibe is `MINIMAL`, `LUXURY`, or `DARK_MODE`
+  (`/bolder` is skipped — boldening those vibes breaks them).
+
+"All applicable subagents" below means whichever set vibe selects; the
+"single message" + "READ-ONLY" + synthesis rules apply identically to both
+sizes.
 
 This step is non-optional. Skipping any skill, calling them in a way that
 violates the contracts below, or self-reviewing in place of them is a task
@@ -385,7 +397,7 @@ that each skill was invoked.
 
 #### Important: Subagent contracts (READ-ONLY REVIEW)
 
-The four Step 7a review subagents are **read-only**. They MUST NOT write or
+All Step 7a review subagents (3 or 4, vibe-dependent) are **read-only**. They MUST NOT write or
 edit any files. Each subagent:
 
 - Receives the SAME composed page (`index.astro` + `tokens.css` + any other
@@ -400,12 +412,24 @@ edit any files. Each subagent:
 If a subagent attempts to edit files, treat its report as untrusted and
 re-run that subagent with an explicit "REPORT ONLY — DO NOT EDIT" preamble.
 
-#### Step 7a — Parallel fan-out (4 review subagents, ONE message)
+#### Step 7a — Parallel fan-out (3 or 4 review subagents, ONE message)
 
-You MUST spawn **all four review subagents in a single message** using the
-`Task` tool — one `Task` invocation per skill, all in the same
-`<function_calls>` block so they run concurrently. Sequential subagent
+You MUST spawn **all applicable review subagents in a single message** using
+the `Task` tool — one `Task` invocation per applicable skill, all in the
+same `<function_calls>` block so they run concurrently. Sequential subagent
 spawning here defeats the purpose; do not chain them.
+
+Applicable subagents per vibe (resolves the `/bolder` conditional cleanly):
+
+| `brief.form.aesthetic.vibe` | Panel size | Subagents to spawn in one message |
+| --- | --- | --- |
+| `BOLD_EDITORIAL`, `VIBRANT`, `PLAYFUL` | 4 | `/design-taste-frontend`, `/ui-ux-pro-max`, `/bolder`, `/critique` |
+| `MINIMAL`, `LUXURY`, `DARK_MODE` | 3 | `/design-taste-frontend`, `/ui-ux-pro-max`, `/critique` (skip `/bolder`) |
+
+There is no "spawn `/bolder` then ignore its report" middle ground — if the
+vibe excludes `/bolder`, simply do NOT include a `/bolder` `Task` in the
+fan-out message. The 3-subagent fan-out is still a single concurrent
+spawn.
 
 Each `Task` invocation MUST:
 
@@ -424,7 +448,7 @@ Each `Task` invocation MUST:
      returns one), `criticalFindings[]`, `recommendedChanges[]`,
      `layoutViolations[]`.
 
-The four subagents:
+The applicable subagents (3 or 4 per the table above):
 
 1. **`/design-taste-frontend`** — Architect.
    Audits technical guardrails: spacing scale, type-scale hierarchy,
@@ -440,13 +464,14 @@ The four subagents:
    The subagent MUST read the vendored design-refs as additional
    constraints.
 
-3. **`/bolder`** — Stylist. **Vibe-conditional — spawn this subagent
-   ONLY when `brief.form.aesthetic.vibe` is one of `BOLD_EDITORIAL`,
-   `VIBRANT`, or `PLAYFUL`.** Pushes the design past generic-template
-   territory (bigger type, stronger color, more confident layout). On
-   `MINIMAL` / `LUXURY` / `DARK_MODE` SKIP this subagent — boldening
-   those vibes breaks them. When skipped, emit a `[skill:NOTE] /bolder
-   skipped — vibe is <vibe>` line so the audit trail shows the skip was
+3. **`/bolder`** — Stylist. **Vibe-conditional — include this `Task` in
+   the fan-out ONLY when `brief.form.aesthetic.vibe` is one of
+   `BOLD_EDITORIAL`, `VIBRANT`, or `PLAYFUL`.** Pushes the design past
+   generic-template territory (bigger type, stronger color, more confident
+   layout). On `MINIMAL` / `LUXURY` / `DARK_MODE` do NOT spawn this
+   subagent at all — the fan-out message contains only the other three
+   `Task` invocations. When skipped, emit a `[skill:NOTE] /bolder skipped
+   — vibe is <vibe>` line so the audit trail shows the skip was
    intentional.
 
 4. **`/critique`** — Inspector (first pass).
@@ -455,10 +480,17 @@ The four subagents:
 
 #### Step 7b — Synthesis (sequential, single-author)
 
-After all four subagents return, the main Claude synthesizes the reports
-into a **single prioritized action list**. Synthesis is sequential and
-single-author by design — multiple reviewers can produce contradictory
+After all applicable subagents return, the main Claude synthesizes the
+reports into a **single prioritized action list**. Synthesis is sequential
+and single-author by design — multiple reviewers can produce contradictory
 recommendations, and only one mind can reconcile them coherently.
+
+The shared baseline that replaces the old sequential-chain dependency: every
+subagent reads the SAME composed page produced by Steps 3–6, plus the same
+direction picked in Step 2 (which already ran `/design-taste-frontend` +
+`/ui-ux-pro-max` sequentially to set technical guardrails). The Step 7a
+reviews are therefore parallel critiques of a known-direction page, not
+independent green-field designs — they cannot drift apart on fundamentals.
 
 **Contradiction-resolution priority order (verbatim):**
 
@@ -594,10 +626,11 @@ of these so the live log carries the audit trail:
       sequential final gate) and returned clean — OR one loop-back to
       `/ui-ux-pro-max` was performed and the second-pass `/critique` was
       attempted.
-- [ ] ✅ The four Step 7a review subagents were spawned **in a single
-      message** (parallel `Task` fan-out), each with a READ-ONLY contract
-      (no file writes), and main Claude synthesized their reports using
-      the contradiction-resolution priority order
+- [ ] ✅ All applicable Step 7a review subagents (3 or 4 per the vibe
+      table) were spawned **in a single message** (parallel `Task`
+      fan-out), each with a READ-ONLY contract (no file writes), and main
+      Claude synthesized their reports using the contradiction-resolution
+      priority order
       `/critique` > `/design-taste-frontend` > `/ui-ux-pro-max` >
       `/bolder`.
 
