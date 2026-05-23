@@ -8,12 +8,9 @@
  * The grouping is pure / synchronous so it can be unit tested without a
  * DOM, React, or a database.
  *
- * NOTE — the underlying `PostStatus` enum (PENDING_APPROVAL / SCHEDULED /
- * PUBLISHING / PUBLISHED / PARTIALLY_PUBLISHED / FAILED / CANCELLED /
- * REJECTED) is still exported from this module and still drives the small
- * secondary badge on each planner row (so creators see worker-side state),
- * but it no longer drives section grouping. The worker publishing pipeline
- * keeps using PostStatus exclusively.
+ * NOTE — the underlying `PostStatus` enum is still exported and still
+ * drives the small secondary badge on each planner row (so creators see
+ * worker-side state), but it no longer drives section grouping.
  */
 
 import {
@@ -43,38 +40,14 @@ export interface StatusPillStyle {
 }
 
 export const STATUS_PILL_STYLES: Readonly<Record<PostStatus, StatusPillStyle>> = {
-  PENDING_APPROVAL: {
-    label: "In review",
-    className: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-  },
-  SCHEDULED: {
-    label: "Scheduled",
-    className: "bg-blue-500/15 text-blue-700 dark:text-blue-300",
-  },
-  PUBLISHING: {
-    label: "Posting",
-    className: "bg-violet-500/15 text-violet-700 dark:text-violet-300",
-  },
-  PUBLISHED: {
-    label: "Published",
-    className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-  },
-  PARTIALLY_PUBLISHED: {
-    label: "Partial",
-    className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-  },
-  FAILED: {
-    label: "Failed",
-    className: "bg-red-500/15 text-red-700 dark:text-red-300",
-  },
-  REJECTED: {
-    label: "Rejected",
-    className: "bg-red-500/10 text-red-600 dark:text-red-400",
-  },
-  CANCELLED: {
-    label: "Cancelled",
-    className: "bg-black/5 dark:bg-white/10 text-themed-muted",
-  },
+  PENDING_APPROVAL: { label: "In review", className: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
+  SCHEDULED: { label: "Scheduled", className: "bg-blue-500/15 text-blue-700 dark:text-blue-300" },
+  PUBLISHING: { label: "Posting", className: "bg-violet-500/15 text-violet-700 dark:text-violet-300" },
+  PUBLISHED: { label: "Published", className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" },
+  PARTIALLY_PUBLISHED: { label: "Partial", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
+  FAILED: { label: "Failed", className: "bg-red-500/15 text-red-700 dark:text-red-300" },
+  REJECTED: { label: "Rejected", className: "bg-red-500/10 text-red-600 dark:text-red-400" },
+  CANCELLED: { label: "Cancelled", className: "bg-black/5 dark:bg-white/10 text-themed-muted" },
 };
 
 export function coerceStatus(raw: string): PostStatus {
@@ -96,24 +69,18 @@ export interface PlannerCampaign {
 
 export interface PlannerPostTarget {
   viewCount: number | null;
-  connectedAccount: {
-    platform: string;
-  } | null;
+  connectedAccount: { platform: string } | null;
 }
 
 export interface PlannerPost {
   id: string;
-  /** PostStatus — drives the secondary badge only. */
   status: string;
   /** CreativePhase — drives section grouping. Server-default NOT_STARTED. */
   creativePhase?: string | null;
   description: string | null;
   scheduledAt: string;
   campaignId: string | null;
-  video?: {
-    id: string;
-    thumbnailUrl: string | null;
-  } | null;
+  video?: { id: string; thumbnailUrl: string | null } | null;
   targets?: PlannerPostTarget[];
 }
 
@@ -132,34 +99,26 @@ export interface PhaseGroup {
   brandGroups: BrandGroup[];
 }
 
-/**
- * Legacy alias retained so existing call-sites don't all need to be
- * renamed in one go.
- * @deprecated Use `PhaseGroup` directly.
- */
+/** @deprecated Legacy alias. Use `PhaseGroup`. */
 export type StatusGroup = PhaseGroup;
 
 // ─── Pure helpers ───────────────────────────────────────────────────────────
 
-export function brandLabelForCampaign(
-  campaign: PlannerCampaign | undefined | null,
-): string {
+export function brandLabelForCampaign(campaign: PlannerCampaign | undefined | null): string {
   if (!campaign) return "uncategorized";
   const fromBrand = campaign.brand?.brandName?.trim();
   if (fromBrand) return fromBrand.toLowerCase();
   return campaign.name.trim().toLowerCase();
 }
 
-export function brandGroupKey(
-  campaign: PlannerCampaign | undefined | null,
-): string {
+export function brandGroupKey(campaign: PlannerCampaign | undefined | null): string {
   if (!campaign) return "uncategorized";
   return campaign.brandId ?? campaign.id;
 }
 
 /**
  * Build the full two-level structure: posts grouped by creative phase,
- * then by brand.
+ * then by brand. Empty phase groups are skipped.
  */
 export function groupPosts(
   posts: ReadonlyArray<PlannerPost>,
@@ -186,12 +145,7 @@ export function groupPosts(
     if (existing) {
       existing.posts.push(post);
     } else {
-      brandBucket.set(groupKey, {
-        key: groupKey,
-        label,
-        color,
-        posts: [post],
-      });
+      brandBucket.set(groupKey, { key: groupKey, label, color, posts: [post] });
     }
   }
 
@@ -201,23 +155,18 @@ export function groupPosts(
     seen.add(phase);
     const brandBucket = byPhase.get(phase);
     if (!brandBucket || brandBucket.size === 0) continue;
-
     const brandGroups = [...brandBucket.values()]
       .map((g) => ({
         ...g,
-        posts: [...g.posts].sort(
-          (a, b) =>
-            new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime(),
-        ),
+        posts: [...g.posts].sort((a, b) =>
+          new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()),
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
-
     const totalPosts = brandGroups.reduce((acc, g) => acc + g.posts.length, 0);
     if (totalPosts === 0) continue;
     result.push({ phase, totalPosts, brandGroups });
   }
 
-  // Defensive: append any unknown phases that snuck in (alphabetical).
   const extras = [...byPhase.keys()].filter((s) => !seen.has(s)).sort();
   for (const phase of extras) {
     const brandBucket = byPhase.get(phase);
@@ -225,10 +174,8 @@ export function groupPosts(
     const brandGroups = [...brandBucket.values()]
       .map((g) => ({
         ...g,
-        posts: [...g.posts].sort(
-          (a, b) =>
-            new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime(),
-        ),
+        posts: [...g.posts].sort((a, b) =>
+          new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()),
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
     const totalPosts = brandGroups.reduce((acc, g) => acc + g.posts.length, 0);
@@ -247,22 +194,13 @@ export interface SlideoutArgs {
   postId: string;
 }
 
-export function deriveSlideoutArgs(
-  post: PlannerPost,
-  todayFallback: string,
-): SlideoutArgs {
+export function deriveSlideoutArgs(post: PlannerPost, todayFallback: string): SlideoutArgs {
   const scheduled = new Date(post.scheduledAt);
   const pad = (n: number) => String(n).padStart(2, "0");
   const date = Number.isNaN(scheduled.getTime())
     ? todayFallback
-    : `${scheduled.getFullYear()}-${pad(scheduled.getMonth() + 1)}-${pad(
-        scheduled.getDate(),
-      )}`;
-  return {
-    campaignId: post.campaignId ?? "",
-    date,
-    postId: post.id,
-  };
+    : `${scheduled.getFullYear()}-${pad(scheduled.getMonth() + 1)}-${pad(scheduled.getDate())}`;
+  return { campaignId: post.campaignId ?? "", date, postId: post.id };
 }
 
 export function totalViewsForPost(post: PlannerPost): number {
@@ -281,7 +219,6 @@ export function platformsForPost(post: PlannerPost): string[] {
   return [...set].sort();
 }
 
-// ─── Re-exports for backward compatibility ──────────────────────────────────
 export {
   CREATIVE_PHASES,
   PHASE_ORDER,
