@@ -76,6 +76,7 @@ import {
   type BrandGroup,
   type PostStatus,
 } from "@/lib/planner/grouping";
+import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
 import {
   isStatusExpanded,
   isBrandExpanded,
@@ -91,6 +92,11 @@ import {
   writeView,
   type PlannerView,
 } from "@/lib/planner/view-state";
+import {
+  QUICK_ADD_SLOT,
+  buildSections,
+  deriveAddPostArgs,
+} from "@/lib/planner/sections";
 
 // ─── Props ─────────────────────────────────────────────────────────────────
 
@@ -402,6 +408,23 @@ export function PostPlannerTable({
     return out;
   }, [grouped, query]);
 
+  // Total post count across the user-visible structure — used by the
+  // "{n} posts" indicator next to the search input.
+  const totalVisiblePosts = useMemo(
+    () => filtered.reduce((acc, g) => acc + g.totalPosts, 0),
+    [filtered],
+  );
+
+  /**
+   * Section list that's actually rendered. Delegated to a pure helper so
+   * both production rendering and unit tests call the SAME function
+   * (no parallel re-implementation). See lib/planner/sections.ts.
+   */
+  const sections = useMemo(
+    () => buildSections(filtered, view, query),
+    [filtered, view, query],
+  );
+
   // ─── Toggle handlers ────────────────────────────────────────────────────
 
   const handleToggleStatus = useCallback((status: PostStatus) => {
@@ -517,20 +540,33 @@ export function PostPlannerTable({
    * "+ New page" inside a brand group → open the slideout pre-filled with
    * that campaign and today's date (mirrors the existing "Add post" CTA).
    *
-   * `slotIndex` is STABLE per (campaignId, date) — slot 1000 is the
-   * "quick-add" slot. PlannerSlideout auto-saves drafts under the key
-   *   planner-draft:{campaignId}:{date}:1000
-   * and removes the draft on successful submit. Using a stable index
-   * means a user who clicks "+ New page" → types a draft → closes
-   * without submitting → clicks "+ New page" again will CONTINUE
-   * editing the same draft. This is the desired Notion-style behavior
-   * and avoids the orphaned-draft accumulation that a `Date.now()`-based
-   * slot would cause (codex-review-2 finding).
+   * `slotIndex` uses the shared QUICK_ADD_SLOT constant (see
+   * lib/planner/sections.ts) so per-brand and per-section quick-adds share
+   * the same draft auto-save key behavior.
    */
-  const QUICK_ADD_SLOT = 1000;
   const handleNewInBrand = useCallback(
     (campaignId: string) => {
       onRowClick(campaignId, today, undefined, QUICK_ADD_SLOT);
+    },
+    [onRowClick, today],
+  );
+
+  /**
+   * "Add a post" from a per-section EmptyStatusRow (empty placeholder OR
+   * footer). Delegates the args shape to the pure `deriveAddPostArgs`
+   * helper so both production wiring and the unit tests exercise the
+   * SAME function (no parallel mirror in tests).
+   *
+   * The status arg is intentionally unused — the slideout doesn't yet
+   * accept a status prefill, so new posts always land in SCHEDULED. The
+   * EmptyStatusRow copy reflects that honestly ("Add a new post"); the
+   * aria-label still names the section for screen-reader navigation.
+   */
+  const handleAddToStatus = useCallback(
+    (_status: PostStatus) => {
+      void _status; // reserved for future slideout prefill support
+      const args = deriveAddPostArgs(today);
+      onRowClick(args.campaignId, args.date, args.postId, args.slotIndex);
     },
     [onRowClick, today],
   );
@@ -632,24 +668,25 @@ export function PostPlannerTable({
           />
         </div>
         <div className="text-xs text-themed-dim ml-auto">
-          {filtered.reduce((acc, g) => acc + g.totalPosts, 0)} posts
+          {totalVisiblePosts} posts
         </div>
       </div>
 
-      {/* Empty state */}
-      {filtered.length === 0 && (
+      {/* Search-mode empty state — only when the user is actively searching
+          and no rows match. In browse mode we never show this; we always
+          render the per-status sections with their own "+ Add" rows so the
+          user can quickly fill the planner from any status. */}
+      {query.trim() && sections.length === 0 && (
         <GlassCard className="p-12 text-center">
           <Inbox className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
           <p className="text-lg text-themed-muted">
-            {query.trim()
-              ? "No posts match your search."
-              : "No posts yet — create one from a campaign."}
+            No posts match your search.
           </p>
         </GlassCard>
       )}
 
       {/* Status sections */}
-      {filtered.map((statusGroup) => {
+      {sections.map((statusGroup) => {
         const expanded = isStatusExpanded(statusGroup.status, deviations);
         const pill = STATUS_PILL_STYLES[statusGroup.status];
 
@@ -695,29 +732,50 @@ export function PostPlannerTable({
                   className="overflow-hidden"
                 >
                   <div className="pl-5 py-2 space-y-4">
-                    {statusGroup.brandGroups.map((brand) => (
-                      <BrandTable
-                        key={brand.key}
+                    {statusGroup.isEmpty ? (
+                      // Empty section — render the single quiet placeholder
+                      // row instead of any brand tables. Per spec: no brand
+                      // sub-groups in the empty case.
+                      <EmptyStatusRow
                         status={statusGroup.status}
-                        brand={brand}
-                        expanded={isBrandExpanded(
-                          statusGroup.status,
-                          brand.key,
-                          deviations,
-                        )}
-                        onToggle={() =>
-                          handleToggleBrand(statusGroup.status, brand.key)
-                        }
-                        onRowClick={handleRowClick}
-                        onNewInBrand={handleNewInBrand}
-                        onStatusChange={handleStatusChange}
-                        pendingStatus={pendingStatus}
-                        onReferenceVideoChange={handleReferenceVideoChange}
-                        onReferenceVideoPendingChange={
-                          handleReferenceVideoPendingChange
-                        }
+                        variant="empty"
+                        onAdd={() => handleAddToStatus(statusGroup.status)}
                       />
-                    ))}
+                    ) : (
+                      <>
+                        {statusGroup.brandGroups.map((brand) => (
+                          <BrandTable
+                            key={brand.key}
+                            status={statusGroup.status}
+                            brand={brand}
+                            expanded={isBrandExpanded(
+                              statusGroup.status,
+                              brand.key,
+                              deviations,
+                            )}
+                            onToggle={() =>
+                              handleToggleBrand(statusGroup.status, brand.key)
+                            }
+                            onRowClick={handleRowClick}
+                            onNewInBrand={handleNewInBrand}
+                            onStatusChange={handleStatusChange}
+                            pendingStatus={pendingStatus}
+                            onReferenceVideoChange={handleReferenceVideoChange}
+                            onReferenceVideoPendingChange={
+                              handleReferenceVideoPendingChange
+                            }
+                          />
+                        ))}
+                        {/* Per-section quick-add footer — always present
+                            under the last brand table so a user can add a
+                            post to this status without scrolling. */}
+                        <EmptyStatusRow
+                          status={statusGroup.status}
+                          variant="footer"
+                          onAdd={() => handleAddToStatus(statusGroup.status)}
+                        />
+                      </>
+                    )}
                   </div>
                 </motion.div>
               )}

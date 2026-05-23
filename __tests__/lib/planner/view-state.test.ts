@@ -10,6 +10,7 @@ import {
   coerceView,
   postVisibleInView,
   readView,
+  statusesForView,
   visiblePostsForView,
   writeView,
   type PlannerView,
@@ -184,6 +185,79 @@ describe("SSR safety (no window)", () => {
   it("writeView is a no-op when window is undefined", () => {
     vi.stubGlobal("window", undefined);
     expect(() => writeView("all")).not.toThrow();
+  });
+});
+
+// ─── statusesForView (always-render section list) ──────────────────────────
+//
+// Drives the planner's empty-state behavior: even when zero posts exist, the
+// table must still render one section per view-status with a per-section
+// "+ Add" affordance. statusesForView returns the ordered list of statuses
+// to render.
+
+describe("statusesForView", () => {
+  it("Active view returns exactly the three non-terminal statuses", () => {
+    const result = statusesForView("active");
+    expect(result.sort()).toEqual(
+      ["PENDING_APPROVAL", "PUBLISHING", "SCHEDULED"].sort(),
+    );
+    expect(result).toHaveLength(3);
+  });
+
+  it("All view returns all eight PostStatus values", () => {
+    const result = statusesForView("all");
+    expect(result.sort()).toEqual(
+      [
+        "CANCELLED",
+        "FAILED",
+        "PARTIALLY_PUBLISHED",
+        "PENDING_APPROVAL",
+        "PUBLISHED",
+        "PUBLISHING",
+        "REJECTED",
+        "SCHEDULED",
+      ].sort(),
+    );
+    expect(result).toHaveLength(8);
+  });
+
+  it("Active view preserves STATUS_ORDER ordering", () => {
+    // STATUS_ORDER puts PUBLISHING, SCHEDULED, PENDING_APPROVAL first in
+    // that order; Active should mirror that.
+    expect(statusesForView("active")).toEqual([
+      "PUBLISHING",
+      "SCHEDULED",
+      "PENDING_APPROVAL",
+    ]);
+  });
+
+  it("All view preserves STATUS_ORDER ordering (active first, then terminal)", () => {
+    expect(statusesForView("all")).toEqual([
+      "PUBLISHING",
+      "SCHEDULED",
+      "PENDING_APPROVAL",
+      "PUBLISHED",
+      "PARTIALLY_PUBLISHED",
+      "FAILED",
+      "REJECTED",
+      "CANCELLED",
+    ]);
+  });
+
+  it("returns a NEW array (caller can safely mutate without affecting cache)", () => {
+    const a = statusesForView("active");
+    const b = statusesForView("active");
+    expect(a).not.toBe(b);
+    a.push("PUBLISHED");
+    // b still untouched
+    expect(b).toHaveLength(3);
+  });
+
+  it("never returns any terminal status under Active", () => {
+    const result = statusesForView("active");
+    for (const s of result) {
+      expect(TERMINAL_STATUSES.has(s)).toBe(false);
+    }
   });
 });
 

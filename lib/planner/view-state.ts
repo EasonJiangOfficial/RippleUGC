@@ -22,7 +22,12 @@
  * patterns apply.
  */
 
-import { coerceStatus, PostStatus, PlannerPost } from "./grouping";
+import {
+  coerceStatus,
+  PostStatus,
+  PlannerPost,
+  STATUS_ORDER,
+} from "./grouping";
 
 // ─── Public API types ───────────────────────────────────────────────────────
 
@@ -130,4 +135,20 @@ export function visiblePostsForView(
 ): PlannerPost[] {
   if (view === "all") return [...posts];
   return posts.filter((p) => postVisibleInView(coerceStatus(p.status), view));
+}
+
+/**
+ * The ordered list of status sections that the given view should ALWAYS
+ * render — even when zero posts match. The planner renders one section per
+ * entry so the user has a per-status "Add a post" affordance even in the
+ * empty state.
+ *
+ * - "active" → non-terminal statuses, in STATUS_ORDER order.
+ * - "all"    → every status, in STATUS_ORDER order.
+ *
+ * Pure helper so the same list drives both production rendering and tests.
+ */
+export function statusesForView(view: PlannerView): PostStatus[] {
+  if (view === "all") return [...STATUS_ORDER];
+  return STATUS_ORDER.filter((s) => !TERMINAL_STATUSES.has(s));
 }
