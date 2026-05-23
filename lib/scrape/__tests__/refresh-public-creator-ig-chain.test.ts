@@ -136,4 +136,120 @@ describe("refreshPublicCreator — Instagram fallback chain", () => {
     expect(igCreatorPostsRapid).not.toHaveBeenCalled();
     expect(igGraph).not.toHaveBeenCalled();
   });
+
+  it("falls through to RapidAPI when the web API returns an empty array", async () => {
+    // Regression for the `if (!scrapedVideos)` bug: `[]` is truthy, so the
+    // previous implementation short-circuited the chain whenever IG's web
+    // endpoint replied with an empty array (rate-limited / banned / 0 posts).
+    process.env.RAPIDAPI_KEY = "test-key";
+    findUniqueMock.mockResolvedValueOnce(igCreator);
+
+    igWeb.mockResolvedValueOnce([]); // empty, not error
+    igCreatorPostsRapid.mockResolvedValueOnce([
+      {
+        platformVideoId: "vidR1",
+        caption: "from rapid",
+        thumbnailUrl: null,
+        mediaUrl: null,
+        postUrl: "https://www.instagram.com/reel/RRR/",
+        viewCount: 0,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: new Date(),
+      },
+    ]);
+
+    const result = await refreshPublicCreator("c-ig");
+
+    expect(igWeb).toHaveBeenCalledWith("someone");
+    // Critical: the empty array MUST NOT short-circuit the chain.
+    expect(igCreatorPostsRapid).toHaveBeenCalledWith("someone");
+    expect(igGraph).not.toHaveBeenCalled();
+    expect(result.error).toBeUndefined();
+    expect(result.videosFound).toBe(1);
+  });
+
+  it("falls through to Graph API when BOTH web API and RapidAPI return empty arrays", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    findUniqueMock.mockResolvedValueOnce(igCreator);
+
+    igWeb.mockResolvedValueOnce([]);
+    igCreatorPostsRapid.mockResolvedValueOnce([]);
+    igGraph.mockResolvedValueOnce([
+      {
+        platformVideoId: "vidG1",
+        caption: "from graph",
+        thumbnailUrl: null,
+        mediaUrl: null,
+        postUrl: "https://www.instagram.com/reel/GGG/",
+        viewCount: 0,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: new Date(),
+      },
+    ]);
+
+    // Provide a usable IG auth so the Graph branch can run.
+    const result = await refreshPublicCreator("c-ig", {
+      accessToken: "tok",
+      platformUserId: "pu",
+    });
+
+    expect(igWeb).toHaveBeenCalled();
+    expect(igCreatorPostsRapid).toHaveBeenCalled();
+    expect(igGraph).toHaveBeenCalled();
+    expect(result.error).toBeUndefined();
+    expect(result.videosFound).toBe(1);
+  });
+
+  it("reports an error (instead of silently succeeding) when every fallback returns 0 videos", async () => {
+    process.env.RAPIDAPI_KEY = "test-key";
+    findUniqueMock.mockResolvedValueOnce(igCreator);
+
+    igWeb.mockResolvedValueOnce([]);
+    igCreatorPostsRapid.mockResolvedValueOnce([]);
+    igGraph.mockResolvedValueOnce([]);
+
+    const result = await refreshPublicCreator("c-ig", {
+      accessToken: "tok",
+      platformUserId: "pu",
+    });
+
+    // Previously: lastScrapedAt was bumped + scrapeError cleared (lie).
+    // Now: the chain throws with all three "returned 0 videos" notes.
+    expect(result.error).toBeDefined();
+    expect(result.error).toMatch(/All methods failed/);
+    expect(result.error).toMatch(/Web API: returned 0 videos/);
+    expect(result.error).toMatch(/RapidAPI: returned 0 videos/);
+    expect(result.error).toMatch(/Graph API: returned 0 videos/);
+    expect(result.videosFound).toBe(0);
+  });
+
+  it("logs a distinctive WARN tag when RAPIDAPI_KEY is missing (operator-action signal)", async () => {
+    delete process.env.RAPIDAPI_KEY;
+    findUniqueMock.mockResolvedValueOnce(igCreator);
+
+    // Force fallthrough into the RapidAPI branch by emptying the web API.
+    igWeb.mockResolvedValueOnce([]);
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const result = await refreshPublicCreator("c-ig");
+    const loggedCalls = warnSpy.mock.calls.slice();
+    warnSpy.mockRestore();
+
+    // The exact tag operators grep in Railway logs.
+    const matched = loggedCalls.some((args) =>
+      args.some(
+        (a) =>
+          typeof a === "string" &&
+          a.includes("bail=no-rapidapi-key") &&
+          a.includes("RAPIDAPI_KEY not set"),
+      ),
+    );
+    expect(matched).toBe(true);
+    // RapidAPI helper must never be invoked when the key is missing.
+    expect(igCreatorPostsRapid).not.toHaveBeenCalled();
+    // The function still surfaces the no-key reason in the final error.
+    expect(result.error).toMatch(/no RAPIDAPI_KEY/i);
+  });
 });
