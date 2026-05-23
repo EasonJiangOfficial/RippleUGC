@@ -45,6 +45,14 @@ import { format, parseISO } from "date-fns";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { useToast } from "@/lib/toast-context";
+import { StatusPicker } from "@/components/posts/StatusPicker";
+import {
+  applyOptimisticStatus,
+  mergeWithPending,
+  rollbackStatus,
+  toastMessageForError,
+} from "@/lib/planner/status-picker";
 import {
   coerceStatus,
   deriveSlideoutArgs,
@@ -180,10 +188,35 @@ export function PostPlannerTable({
   onRowClick,
   refreshKey,
 }: PostPlannerTableProps) {
+  const toast = useToast();
   const [campaigns, setCampaigns] = useState<ApiCampaign[]>([]);
   const [posts, setPosts] = useState<ApiPost[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [query, setQuery] = useState("");
+  /**
+   * In-flight status mutations keyed by post id. The value is the post's
+   * status BEFORE the optimistic write — used by the rollback path so we
+   * can revert the row to its previous group/position on a 4xx/5xx response.
+   *
+   * Tracking it here (rather than threading rollback state through the
+   * StatusPicker) keeps the picker dumb and centralizes "the row currently
+   * has a pending mutation" knowledge in the parent, where we can both:
+   *   - Disable the picker on the affected row to prevent double-mutations.
+   *   - Suppress polling-based status overwrites for that row (we don't
+   *     want a stale poll response clobbering the optimistic value mid-write).
+   */
+  const [pendingStatus, setPendingStatus] = useState<
+    ReadonlyMap<string, PostStatus>
+  >(() => new Map());
+  // Ref mirror so the polling fetch (stable useCallback) reads the LATEST
+  // pending set without re-creating the closure on every mutation.
+  //
+  // Updated SYNCHRONOUSLY at every mutation site below — not via useEffect.
+  // codex-review-3: a useEffect-based mirror lags by a render, leaving a
+  // window where setPendingStatus has run but the ref still reads empty.
+  // A poll resolving in that window would call mergeWithPending with an
+  // empty Map and clobber the optimistic write.
+  const pendingStatusRef = useRef<ReadonlyMap<string, PostStatus>>(new Map());
   // View tab — "active" hides terminal-status posts, "all" shows everything.
   // We start with DEFAULT_VIEW for SSR consistency, then hydrate from
   // localStorage after mount (mirrors the deviations pattern below).
@@ -200,6 +233,23 @@ export function PostPlannerTable({
   // fresher result. Use a monotonic sequence id: only apply the response if
   // it's still the most recent issued request.
 
+  // Mutator that keeps pendingStatusRef in lock-step with setPendingStatus.
+  // Call this from every mutation site so the ref is current BEFORE any
+  // setPosts / setPendingStatus call returns, eliminating the lag window
+  // a useEffect-based mirror would leave open.
+  const setPendingStatusSafe = useCallback(
+    (
+      updater: (
+        prev: ReadonlyMap<string, PostStatus>,
+      ) => ReadonlyMap<string, PostStatus>,
+    ) => {
+      const next = updater(pendingStatusRef.current);
+      pendingStatusRef.current = next;
+      setPendingStatus(next);
+    },
+    [],
+  );
+
   const fetchSeq = useRef(0);
 
   const fetchData = useCallback(async () => {
@@ -215,7 +265,12 @@ export function PostPlannerTable({
       // Drop the result if a newer request was issued while we awaited.
       if (mySeq !== fetchSeq.current) return;
       setCampaigns(campaignsData);
-      setPosts(postsData);
+      // Merge incoming server posts with any locally-pending optimistic
+      // statuses so a stale poll doesn't clobber an in-flight optimistic
+      // write (codex-review-2 race fix).
+      setPosts((prev) =>
+        mergeWithPending(postsData, prev, pendingStatusRef.current),
+      );
     } catch (err) {
       // Surface in dev — recoverable in prod via the next poll cycle.
       // eslint-disable-next-line no-console
@@ -273,6 +328,12 @@ export function PostPlannerTable({
   // logic already drops zero-post status buckets, so reducing the input set
   // is the cleanest way to hide them. Delegated to visiblePostsForView so
   // the same filter runs in tests (no parallel re-implementation).
+  //
+  // We do NOT overlay `pendingStatus` here. The optimistic write directly
+  // mutates `posts` immediately (so the row jumps to the new group right
+  // away). pendingStatus tracks the PRE-mutation status so a 4xx/5xx
+  // rollback can restore the original — it isn't a source-of-truth for
+  // the current displayed status.
   const visiblePosts: PlannerPost[] = useMemo(() => {
     return visiblePostsForView(posts as PlannerPost[], view);
   }, [posts, view]);
@@ -341,6 +402,76 @@ export function PostPlannerTable({
       onRowClick(args.campaignId, args.date, args.postId);
     },
     [onRowClick, today],
+  );
+
+  // ─── Status-picker mutation ─────────────────────────────────────────────
+  //
+  // Flow:
+  //   1. Snapshot the row's CURRENT status so we can roll back on failure.
+  //   2. Optimistically patch the local `posts` array (row jumps to new
+  //      group instantly).
+  //   3. PATCH /api/posts/[id]. On non-OK, restore the row to its snapshot
+  //      and surface the server's structured error body via the toast.
+  //   4. On OK, the existing 15s poll / ripple:planner-refresh listener
+  //      will pick up the server's canonical row state — no extra fetch
+  //      needed (and an extra fetch racing the pending state would re-
+  //      complicate the rollback path).
+  const handleStatusChange = useCallback(
+    async (postId: string, nextStatus: PostStatus) => {
+      // Delegate the optimistic-write logic to the extracted reducer so
+      // production and the unit tests call the SAME pure function
+      // (codex-review-2).
+      const { posts: optimistic, previousStatus } = applyOptimisticStatus(
+        posts,
+        postId,
+        nextStatus,
+      );
+      if (previousStatus === null) return; // unknown post id or no-op
+
+      // Mark this row as having a pending mutation: protects against
+      // double-clicks AND ensures the polling fetch's mergeWithPending
+      // call preserves the optimistic status until PATCH confirms. The
+      // Safe variant updates the ref BEFORE state so a poll resolving
+      // immediately can't see a stale empty pending set.
+      setPendingStatusSafe((prev) => {
+        const next = new Map(prev);
+        next.set(postId, previousStatus);
+        return next;
+      });
+      setPosts(optimistic);
+
+      try {
+        const res = await fetch(`/api/posts/${postId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        if (!res.ok) {
+          let body: unknown = null;
+          try {
+            body = await res.json();
+          } catch {
+            // Tolerate empty / non-JSON bodies — toastMessageForError
+            // falls back to its generic copy.
+          }
+          setPosts((prev) => rollbackStatus(prev, postId, previousStatus));
+          toast.error(toastMessageForError(body));
+        }
+      } catch (err) {
+        setPosts((prev) => rollbackStatus(prev, postId, previousStatus));
+        toast.error(
+          err instanceof Error ? err.message : "Network error changing status",
+        );
+      } finally {
+        setPendingStatusSafe((prev) => {
+          if (!prev.has(postId)) return prev;
+          const next = new Map(prev);
+          next.delete(postId);
+          return next;
+        });
+      }
+    },
+    [posts, toast],
   );
 
   /**
@@ -505,6 +636,8 @@ export function PostPlannerTable({
                         }
                         onRowClick={handleRowClick}
                         onNewInBrand={handleNewInBrand}
+                        onStatusChange={handleStatusChange}
+                        pendingStatus={pendingStatus}
                       />
                     ))}
                   </div>
@@ -527,6 +660,8 @@ interface BrandTableProps {
   onToggle: () => void;
   onRowClick: (post: ApiPost) => void;
   onNewInBrand: (campaignId: string) => void;
+  onStatusChange: (postId: string, next: PostStatus) => void;
+  pendingStatus: ReadonlyMap<string, PostStatus>;
 }
 
 function BrandTable({
@@ -535,6 +670,8 @@ function BrandTable({
   onToggle,
   onRowClick,
   onNewInBrand,
+  onStatusChange,
+  pendingStatus,
 }: BrandTableProps) {
   // Resolve a campaignId to pre-fill on "+ New page".
   //   - Single campaign in this brand group → seed that campaign.
@@ -624,6 +761,8 @@ function BrandTable({
                   key={post.id}
                   post={post as ApiPost}
                   onClick={() => onRowClick(post as ApiPost)}
+                  isPending={pendingStatus.has(post.id)}
+                  onStatusChange={(next) => onStatusChange(post.id, next)}
                 />
               ))}
 
@@ -649,7 +788,14 @@ function BrandTable({
 
 // ─── Row (single post) ─────────────────────────────────────────────────────
 
-function Row({ post, onClick }: { post: ApiPost; onClick: () => void }) {
+interface RowProps {
+  readonly post: ApiPost;
+  readonly onClick: () => void;
+  readonly isPending: boolean;
+  readonly onStatusChange: (next: PostStatus) => void;
+}
+
+function Row({ post, onClick, isPending, onStatusChange }: RowProps) {
   // Use coerceStatus so an unknown/new Prisma enum value renders in a sensible
   // bucket instead of silently falling through with a SCHEDULED pill but
   // mismatched `isPublished` semantics.
@@ -662,16 +808,9 @@ function Row({ post, onClick }: { post: ApiPost; onClick: () => void }) {
 
   return (
     <div
-      role="button"
-      tabIndex={0}
+      role="row"
       onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onClick();
-        }
-      }}
-      className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-2 text-xs items-center cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03] focus:outline-none focus-visible:bg-blue-600/5 focus-visible:ring-2 focus-visible:ring-blue-600/40 border-b border-themed/40 last:border-b-0 transition-colors"
+      className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-2 text-xs items-center cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03] border-b border-themed/40 last:border-b-0 transition-colors"
     >
       {/* Thumbnail */}
       <div className="w-7 h-7 rounded-md overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
@@ -691,20 +830,56 @@ function Row({ post, onClick }: { post: ApiPost; onClick: () => void }) {
         )}
       </div>
 
-      {/* Name — bold first line, plain in Notion style */}
-      <div className="min-w-0">
-        <p className="text-themed font-medium truncate">
+      {/* Name — real <button> for keyboard a11y. The row container is
+        * non-interactive (role="row" without tabIndex) so AT sees the Name
+        * cell as the single tabbable action per row. Codex-review-2 fix:
+        * removes the button-in-button violation that the original
+        * role="button" row had with the picker's <button> trigger. */}
+      <div role="cell" className="min-w-0">
+        <button
+          type="button"
+          onClick={(e) => {
+            // Row container's onClick already opens the slideout — stop
+            // propagation so the slideout opens exactly once per click.
+            e.stopPropagation();
+            onClick();
+          }}
+          className="text-left w-full text-themed font-medium truncate focus:outline-none focus-visible:underline focus-visible:decoration-blue-500"
+        >
           {firstLine(post.description)}
-        </p>
+        </button>
       </div>
 
-      {/* Status pill */}
-      <div>
-        <span
-          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium ${pill.className}`}
+      {/* Status pill — Notion-style picker trigger.
+       *
+       * The wrapping <div> with onClick={stopPropagation} catches the click
+       * BEFORE it bubbles to the row's slideout-open handler. The picker
+       * itself opens on the inner button's click. Keyboard activation on
+       * the row (Enter/Space) still opens the slideout — only mouse clicks
+       * on the pill area open the picker.
+       */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          // Don't let row's keyboard handler swallow picker activation.
+          if (e.key === "Enter" || e.key === " ") {
+            e.stopPropagation();
+          }
+        }}
+      >
+        <StatusPicker
+          current={status}
+          onSelect={onStatusChange}
+          disabled={isPending}
         >
-          {pill.label}
-        </span>
+          <span
+            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium ${pill.className} ${
+              isPending ? "opacity-60" : ""
+            }`}
+          >
+            {pill.label}
+          </span>
+        </StatusPicker>
       </div>
 
       {/* Platforms */}
