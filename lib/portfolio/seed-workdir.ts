@@ -32,18 +32,19 @@ import { GenerationError } from "./generation-error";
  * Skills the portfolio generation pipeline depends on. Order:
  *   1. `ugc-portfolio-maker` — the entrypoint command the worker invokes
  *      via the prompt "Run /ugc-portfolio-maker against ./brief.json ...".
- *   2-5. The four design helpers it chains into:
+ *   2-6. The five design helpers it chains into:
  *      - `ui-ux-pro-max`        (design intelligence + token data)
  *      - `design-taste-frontend` (sr. UI/UX engineering rules)
  *      - `critique`             (visual hierarchy + cognitive load review)
  *      - `bolder`               (amplify safe / boring designs)
+ *      - `overdrive`            (push past the safe-template frame — vibe-conditional)
  *
  * These are vendored into the repo at `.claude/skills/<name>/` and shipped
  * via the worker Dockerfile's `COPY . .`. Listed here so the seed step
  * fails loudly with a phase-tagged error if any one of them is missing.
  *
  * See `.gitignore` — `.claude/*` is excluded with explicit re-include
- * exceptions for these five directories so they're tracked in git.
+ * exceptions for these six directories so they're tracked in git.
  */
 export const PORTFOLIO_SKILL_NAMES = [
   "ugc-portfolio-maker",
@@ -51,6 +52,7 @@ export const PORTFOLIO_SKILL_NAMES = [
   "design-taste-frontend",
   "critique",
   "bolder",
+  "overdrive",
 ] as const;
 
 export interface SeedWorkdirOptions {

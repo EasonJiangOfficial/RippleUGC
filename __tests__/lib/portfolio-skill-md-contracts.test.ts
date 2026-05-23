@@ -180,7 +180,14 @@ describe("SKILL.md — Example UGC eyebrow constraint", () => {
     // The constraint must be attached to ExampleUGC specifically so Claude
     // applies it when writing the brief's ExampleUGC copy, not buried in a
     // generic "section copy" guideline that's easy to skim past.
-    const match = skill.match(/Example UGC[\s\S]{0,400}eyebrow[\s\S]{0,600}/i);
+    //
+    // Scope: search AFTER the Step 2.5 plan section (which also names
+    // "Example UGC" as a content section) so we hit the section-table row
+    // and the dedicated eyebrow-constraint block.
+    const afterStep25Idx = skill.search(/### Step 3 — Select and order sections/);
+    expect(afterStep25Idx, "Step 3 heading must exist").toBeGreaterThanOrEqual(0);
+    const afterStep25 = skill.slice(afterStep25Idx);
+    const match = afterStep25.match(/Example UGC[\s\S]{0,400}eyebrow[\s\S]{0,600}/i);
     expect(match, "expected an ExampleUGC-scoped eyebrow guidance block").not.toBeNull();
     if (match) {
       expect(match[0]).toMatch(/"Featured Work"|"Brand Campaigns"/);
@@ -596,5 +603,269 @@ describe("SKILL.md — Step 7b failure-path contract (codex P1.3)", () => {
     expect(step7).toMatch(/criticalFindings\[\]/);
     expect(step7).toMatch(/recommendedChanges\[\]/);
     expect(step7).toMatch(/layoutViolations\[\]/);
+  });
+});
+
+// ─── Step 2.5: Design plan phase (plan.md is a hard prerequisite) ────────────
+
+describe("SKILL.md — Step 2.5 design plan phase", () => {
+  // Scope every assertion to the Step 2.5 section so an incidental mention
+  // of "plan" elsewhere in the file can't accidentally satisfy these checks.
+  // NOTE: Step 2.5 contains a fenced markdown code block whose contents
+  // include `## 1. ...` headings — we must NOT terminate on those. Only
+  // terminate on the next `### Step` heading.
+  const step25Match = skill.match(/### Step 2\.5[\s\S]*?(?=\n### Step \d)/);
+  const step25 = step25Match ? step25Match[0] : "";
+
+  it("Step 2.5 exists with the mandatory-design-plan title", () => {
+    expect(step25).not.toBe("");
+    expect(skill).toMatch(/### Step 2\.5[^\n]*plan[^\n]*MANDATORY/i);
+  });
+
+  it("Step 2.5 mandates writing <workdir>/plan.md BEFORE writing any code", () => {
+    expect(step25.toLowerCase()).toContain("plan.md");
+    expect(step25.toLowerCase()).toMatch(/mandatory|must/);
+    // Order constraint: plan.md must be written BEFORE Steps 3-6.
+    // The clause may wrap across a line break — collapse whitespace.
+    const collapsed = step25.toLowerCase().replace(/\s+/g, " ");
+    expect(collapsed).toMatch(
+      /before (writing )?any code|before (step|steps) 3|before composition/,
+    );
+  });
+
+  it("Step 2.5 declares 'finishing without plan.md is a task failure' (same MUST-language as Step 7)", () => {
+    // Mirrors the Step 7 design-review chain's failure language so a future
+    // reader knows the plan is as load-bearing as the review chain.
+    expect(step25.toLowerCase()).toMatch(/task failure|run is incomplete|incomplete[\s\S]{0,80}run/);
+  });
+
+  it("Step 2.5 mentions all 8 mandatory plan sections verbatim", () => {
+    // The 8 plan sections are the design contract — if any goes missing
+    // from SKILL.md, Claude has no instruction to produce it. Pin all 8
+    // headings as literal strings so they cannot drift.
+    expect(step25).toContain("Creator narrative & brand position");
+    expect(step25).toContain("Design direction");
+    expect(step25).toContain("Sections plan");
+    expect(step25).toContain("Motion philosophy");
+    expect(step25).toContain("Skills to invoke");
+    expect(step25).toContain("Effects & accent moments");
+    expect(step25).toContain("Anti-goals");
+    expect(step25).toContain("Build verification checklist");
+  });
+
+  it("Step 2.5 documents the 60fps GPU-only motion rule", () => {
+    // The motion-philosophy plan section must call out the GPU-acceleration
+    // rule so Claude can't write "we'll animate width/height" into the plan.
+    expect(step25).toMatch(/60fps/);
+    expect(step25.toLowerCase()).toMatch(/transform.{0,40}opacity|gpu/);
+  });
+
+  it("Step 2.5 documents reduced-motion handling in the plan", () => {
+    expect(step25.toLowerCase()).toMatch(/reduced[- ]?motion|prefers-reduced-motion/);
+  });
+
+  it("Step 2.5 mandates per-section coverage in the Sections plan", () => {
+    // The Sections plan must explicitly name the 9 content sections so
+    // Claude can't skip writing per-section design moves. Use canonical
+    // section names (matching the section table) so /critique's
+    // plan-vs-execution check doesn't false-positive on naming drift.
+    expect(step25).toMatch(/Hero/);
+    expect(step25).toMatch(/Niches|NicheTags/);
+    expect(step25).toMatch(/MetricsBand|Metrics/);
+    expect(step25).toMatch(/ExampleUGC|Example UGC/);
+    expect(step25).toMatch(/BrandBreakdown|Brand breakdown/);
+    expect(step25).toMatch(/BrandsMarquee|Brands marquee|Trusted by/);
+    expect(step25).toMatch(/Testimonials/);
+    expect(step25).toMatch(/About/);
+    expect(step25).toMatch(/ContactCTA|Contact/);
+  });
+
+  it("Step 2.5 excludes the structural shell from the plan", () => {
+    // TrialCountdownBanner / SiteNav / Footer are part of the scaffold
+    // contract — they must NOT be part of the per-creator plan, and the
+    // skill must say so explicitly so /critique doesn't false-positive
+    // on their omission.
+    expect(step25).toContain("TrialCountdownBanner");
+    expect(step25).toContain("SiteNav");
+    expect(step25).toContain("Footer");
+    expect(step25.toLowerCase()).toMatch(/structural shell|scaffold contract/);
+    expect(step25.toLowerCase()).toMatch(/does not belong|not subject to plan-vs-execution|do not belong/);
+  });
+
+  it("Step 2.5 documents that the plan is consumed by Step 7a subagents", () => {
+    // The plan is read by the parallel review subagents — without this
+    // link, the plan would be a dead artifact.
+    expect(step25.toLowerCase()).toMatch(/step 7a/);
+    expect(step25.toLowerCase()).toMatch(/subagent[s]?[\s\S]{0,200}plan\.md|plan\.md[\s\S]{0,200}subagent/);
+  });
+
+  it("Step 2.5 documents that /critique checks execution-vs-plan alignment", () => {
+    expect(step25.toLowerCase()).toMatch(/\/critique[\s\S]{0,200}plan/);
+    expect(step25.toLowerCase()).toMatch(
+      /execution match[\s\S]{0,40}plan|divergence|did[\s\S]{0,40}execution[\s\S]{0,40}match/i,
+    );
+  });
+
+  it("Step 2.5 documents the divergence-tracking contract (append to plan.md)", () => {
+    // If Claude diverges from the plan during composition, it must
+    // document the divergence — silent drift is the failure mode this
+    // prevents.
+    expect(step25.toLowerCase()).toMatch(/divergence|diverge/);
+    expect(step25.toLowerCase()).toMatch(/append|bottom of/);
+  });
+});
+
+// ─── /overdrive vibe-conditional panel + priority order ──────────────────────
+
+describe("SKILL.md — /overdrive vibe-conditional review subagent", () => {
+  const step7Match = skill.match(/### Step 7[\s\S]*?(?=\n### Step 8|\n## )/);
+  const step7 = step7Match ? step7Match[0] : "";
+
+  it("invokes /overdrive in Step 7a", () => {
+    expect(step7).toMatch(/`\/overdrive`/);
+  });
+
+  it("Step 7a vibe table includes /overdrive on BOLD_EDITORIAL / VIBRANT / PLAYFUL rows", () => {
+    // Each vibe row must list /overdrive so Claude knows when to spawn it.
+    const boldRow = step7.split("\n").find((line) => /\| `BOLD_EDITORIAL`/.test(line));
+    expect(boldRow, "BOLD_EDITORIAL row missing from vibe table").toBeTruthy();
+    if (boldRow) expect(boldRow).toContain("/overdrive");
+    const vibrantRow = step7.split("\n").find((line) => /\| `VIBRANT`/.test(line));
+    expect(vibrantRow, "VIBRANT row missing from vibe table").toBeTruthy();
+    if (vibrantRow) expect(vibrantRow).toContain("/overdrive");
+    const playfulRow = step7.split("\n").find((line) => /\| `PLAYFUL`/.test(line));
+    expect(playfulRow, "PLAYFUL row missing from vibe table").toBeTruthy();
+    if (playfulRow) expect(playfulRow).toContain("/overdrive");
+  });
+
+  it("Step 7a vibe table does NOT list /overdrive on MINIMAL / LUXURY / DARK_MODE", () => {
+    // /overdrive's moves contradict restrained vibes — it must be skipped.
+    const minimalRow = step7.split("\n").find((line) => /\| `MINIMAL`/.test(line));
+    expect(minimalRow, "MINIMAL row missing from vibe table").toBeTruthy();
+    if (minimalRow) expect(minimalRow).not.toContain("/overdrive");
+    const luxuryRow = step7.split("\n").find((line) => /\| `LUXURY`/.test(line));
+    expect(luxuryRow, "LUXURY row missing from vibe table").toBeTruthy();
+    if (luxuryRow) expect(luxuryRow).not.toContain("/overdrive");
+    const darkModeRow = step7.split("\n").find((line) => /\| `DARK_MODE`/.test(line));
+    expect(darkModeRow, "DARK_MODE row missing from vibe table").toBeTruthy();
+    if (darkModeRow) expect(darkModeRow).not.toContain("/overdrive");
+  });
+
+  it("Step 7a documents the 5-subagent panel size for non-restrained vibes", () => {
+    // Panel size grew from 4 to 5 with the addition of /overdrive — must
+    // be reflected in the prose.
+    expect(step7).toMatch(/5 subagents|3 or 5|three or five/i);
+  });
+
+  it("/overdrive is explicitly skip-eligible (vibe-conditional) — no spawn-then-ignore middle ground", () => {
+    expect(step7.toLowerCase()).toMatch(/\/overdrive[\s\S]{0,200}skip|skip[\s\S]{0,200}\/overdrive/);
+    expect(step7).toMatch(/\/overdrive skipped|skipped — vibe|skipped because the vibe/);
+  });
+
+  it("contradiction-resolution priority order places /overdrive last (lowest)", () => {
+    expect(step7).toContain(
+      "`/critique` > `/design-taste-frontend` > `/ui-ux-pro-max` > `/bolder` > `/overdrive`",
+    );
+  });
+});
+
+// ─── /overdrive SKILL.md (the new skill) ────────────────────────────────────
+
+describe("/overdrive SKILL.md", () => {
+  const OVERDRIVE_PATH = path.resolve(
+    process.cwd(),
+    ".claude/skills/overdrive/SKILL.md",
+  );
+  const overdrive = readFileSync(OVERDRIVE_PATH, "utf-8");
+
+  it("declares the overdrive frontmatter with name + description + user-invocable", () => {
+    expect(overdrive).toMatch(/^---/);
+    expect(overdrive).toMatch(/name:\s*overdrive/);
+    // Description must mention the key positioning vs /bolder.
+    expect(overdrive.toLowerCase()).toMatch(/maximalist|past conventional limits|statement/);
+    expect(overdrive).toContain("/bolder");
+    expect(overdrive).toMatch(/user-invocable:\s*true/);
+  });
+
+  it("documents the maximalist typography recipe (display sizes 8rem+)", () => {
+    // The clamp recipe is the most-loadbearing concrete move — pin it
+    // verbatim so a future "simplification" can't drop it.
+    expect(overdrive).toMatch(/clamp\(3rem,\s*12vw,\s*14rem\)/);
+    expect(overdrive).toMatch(/font-weight:\s*900/);
+    expect(overdrive).toMatch(/letter-spacing:\s*-0\.02em/);
+    expect(overdrive).toMatch(/line-height:\s*0\.85/);
+  });
+
+  it("documents extreme contrast with single-accent + black/white moments", () => {
+    expect(overdrive.toLowerCase()).toMatch(/extreme contrast|stark|contrast/);
+    expect(overdrive.toLowerCase()).toMatch(/single[- ]accent|one statement color/);
+  });
+
+  it("documents asymmetric off-grid layout moves (rule-breaking)", () => {
+    expect(overdrive.toLowerCase()).toMatch(/asymmetric|off[- ]grid/);
+    expect(overdrive.toLowerCase()).toMatch(/large numerals|numeral/);
+    expect(overdrive.toLowerCase()).toMatch(/vertical[- ]text|writing-mode|sideways/);
+  });
+
+  it("documents layered scroll-driven motion (parallax + stagger groups + reveal distances)", () => {
+    expect(overdrive.toLowerCase()).toMatch(/parallax/);
+    expect(overdrive.toLowerCase()).toMatch(/stagger/);
+    expect(overdrive).toMatch(/60[\s-]?80px|60–80px/);
+    expect(overdrive).toMatch(/28px/); // baseline distance referenced
+  });
+
+  it("honors prefers-reduced-motion (every motion move collapses to instant)", () => {
+    expect(overdrive).toMatch(/prefers-reduced-motion/);
+    expect(overdrive.toLowerCase()).toMatch(/collapse[s]? to instant|transition: none|reduce/);
+  });
+
+  it("documents the effects palette (gradient masks, blur layers, scroll scale/rotate, color cycling, numeral overlays)", () => {
+    expect(overdrive.toLowerCase()).toMatch(/gradient mask|mask-image/);
+    expect(overdrive.toLowerCase()).toMatch(/blur layer|blur\(/);
+    expect(overdrive.toLowerCase()).toMatch(/scale|rotate/);
+    expect(overdrive.toLowerCase()).toMatch(/color cycling|color[\s-]?cycle|hover/);
+    expect(overdrive.toLowerCase()).toMatch(/large[- ]numeral/);
+  });
+
+  it("documents anti-patterns: never break a11y, scaffold contracts, brief personality", () => {
+    expect(overdrive.toLowerCase()).toMatch(/anti[- ]patterns?/);
+    // a11y floor
+    expect(overdrive).toMatch(/WCAG|AA|contrast/);
+    expect(overdrive.toLowerCase()).toMatch(/focus ring/);
+    expect(overdrive.toLowerCase()).toMatch(/semantic html/);
+    // scaffold contracts
+    expect(overdrive).toContain("src/components/**");
+    expect(overdrive).toContain("tokens.css");
+    expect(overdrive).toContain("tailwind.config.ts");
+    expect(overdrive).toContain("index.astro");
+    // personality mismatch on restrained vibes
+    expect(overdrive).toMatch(/MINIMAL|LUXURY|DARK_MODE/);
+  });
+
+  it("defers scaffold-contract authority to the parent ugc-portfolio-maker SKILL.md", () => {
+    // The parent skill owns the authoritative list of allowed touchpoints
+    // (Base.astro font links, public/assets/ copies, etc.) so /overdrive
+    // must not contradict it — it must defer.
+    expect(overdrive).toMatch(/ugc-portfolio-maker SKILL\.md|parent[\s\S]{0,60}skill/i);
+    expect(overdrive.toLowerCase()).toMatch(/defer|authoritative/);
+  });
+
+  it("includes concrete code reference patterns (CSS recipes)", () => {
+    // At least one CSS code block should appear — the recipes are why this
+    // skill is concrete enough to act on.
+    expect(overdrive).toMatch(/```css/);
+  });
+
+  it("documents the 60fps frame rate target with GPU-only animated properties", () => {
+    expect(overdrive).toMatch(/60fps/);
+    expect(overdrive).toMatch(/transform/);
+    expect(overdrive).toMatch(/opacity/);
+    // Layout-triggering props called out as forbidden in transitions.
+    expect(overdrive.toLowerCase()).toMatch(/never animate[\s\S]{0,200}(top|width|height|padding|margin)/);
+  });
+
+  it("includes a verification checklist", () => {
+    expect(overdrive.toLowerCase()).toContain("verify");
+    expect(overdrive).toMatch(/\[ \]/); // checkbox-style
   });
 });

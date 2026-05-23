@@ -17,8 +17,9 @@
 /** Default Claude CLI timeout — 40 minutes.
  *
  * Bumped from 25min after the design-elevation merge added a mandatory
- * 4-skill review chain (`/design-taste-frontend` → `/ui-ux-pro-max` →
- * `/bolder` → `/critique`) that legitimately runs ~25-30min for a complete
+ * review chain (`/design-taste-frontend`, `/ui-ux-pro-max`, `/bolder`,
+ * `/overdrive`, `/critique` — vibe-conditional 3- or 5-subagent panel
+ * fanned out in parallel) that legitimately runs ~25-30min for a complete
  * portfolio generation. Three back-to-back regens hit the 25min cap at
  * exactly the timeout boundary, mid-critique. 40min leaves comfortable
  * headroom without giving up runaway-protection. Capped by

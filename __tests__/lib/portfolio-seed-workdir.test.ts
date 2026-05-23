@@ -355,7 +355,7 @@ describe("seedWorkdirSkills", () => {
 });
 
 describe("PORTFOLIO_SKILL_NAMES", () => {
-  it("lists the five skills the worker's prompt chain depends on", () => {
+  it("lists the six skills the worker's prompt chain depends on", () => {
     // If this list changes, the `.gitignore` re-include block AND the
     // worker Dockerfile must be updated in lockstep — pin it explicitly.
     expect(PORTFOLIO_SKILL_NAMES).toEqual([
@@ -364,7 +364,15 @@ describe("PORTFOLIO_SKILL_NAMES", () => {
       "design-taste-frontend",
       "critique",
       "bolder",
+      "overdrive",
     ]);
+  });
+
+  it("includes overdrive (the maximalist statement-piece reviewer)", () => {
+    // Pin this independently so a casual reorder of the array can't drop
+    // overdrive without a test failure — it's the newest skill and is
+    // therefore most at risk of accidental removal.
+    expect(PORTFOLIO_SKILL_NAMES).toContain("overdrive");
   });
 });
 
