@@ -110,7 +110,17 @@ interface OpeningTag {
  * regex covers both.
  */
 function analyzeOpening(raw: string): OpeningTag {
-  const hasInlineStyle = /\sstyle\s*=\s*\{/.test(raw);
+  // Match `style={…}` BUT reject `style={undefined}` / `style={null}`
+  // explicitly. Codex external audit P1: the previous bare-existence check
+  // would false-pass `style={undefined}` paired with an unrelated
+  // `display: "grid"` reference elsewhere in the same file.
+  const styleMatch = raw.match(/\sstyle\s*=\s*\{\s*([\s\S]*?)\s*\}/);
+  const styleValue = styleMatch?.[1]?.trim() ?? "";
+  const hasInlineStyle =
+    styleMatch !== null &&
+    styleValue !== "undefined" &&
+    styleValue !== "null" &&
+    styleValue !== "";
 
   const classAttrMatch = raw.match(
     /\s(?:class(?::list)?|className)\s*=\s*("[^"]*"|'[^']*'|\{[\s\S]*?\})/,
@@ -147,9 +157,16 @@ describe("portfolio-scaffold — every Reveal.Group has explicit layout", () => 
     // that only carries unrelated CSS (e.g. `style={{ color: "red" }}`)
     // wouldn't fix the bug — codex caught that the bare-style check would
     // false-pass.
+    //
+    // Hardening (codex external audit P1): strip block + line comments
+    // before searching, otherwise a `// display: "grid"` reference in a
+    // doc-string would falsely satisfy the check.
+    const codeOnly = source
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/[^\n]*/g, "");
     const fileDeclaresGridRecipe =
-      /display:\s*["']grid["']/.test(source) ||
-      /gridTemplateColumns\s*:/.test(source);
+      /display:\s*["']grid["']/.test(codeOnly) ||
+      /gridTemplateColumns\s*:/.test(codeOnly);
 
     describe(fileName, () => {
       for (let i = 0; i < openings.length; i += 1) {
@@ -205,7 +222,23 @@ describe("About.astro — capped 320px collage grid", () => {
 
   it("declares display: grid + capped 320px tracks in the style object", () => {
     expect(source).toMatch(/display:\s*["']grid["']/);
-    expect(source).toMatch(/minmax\(\s*0\s*,\s*320px\s*\)/);
+    // Either the 1-photo single-track form OR the multi-photo auto-fit
+    // form must cap tracks at 320px.
+    expect(source).toMatch(/minmax\([^)]*,\s*320px\s*\)/);
+  });
+
+  it("uses auto-fit (not a fixed repeat(2, …)) so the multi-photo grid wraps on narrow viewports", () => {
+    // Codex external audit P1: the previous `repeat(2, minmax(0, 320px))`
+    // form forced two columns at every viewport, shrinking tracks to
+    // ~150px on a 320-375px iPhone — visually cramped and inconsistent
+    // with ExampleUGC's `auto-fit, minmax(min(100%, 240px), 320px)`.
+    // Pin the auto-fit pattern so a future refactor can't silently
+    // re-introduce the cramped narrow-phone layout.
+    const codeStripped = source
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/\/\/[^\n]*/g, "");
+    expect(codeStripped).toMatch(/repeat\(\s*auto-fit/);
+    expect(codeStripped).not.toMatch(/repeat\(\s*2\s*,/);
   });
 
   it("centers the collage so unused space lives in the gutters", () => {
@@ -237,5 +270,128 @@ describe("About.astro — capped 320px collage grid", () => {
       .replace(/\/\/[^\n]*/g, "");
     expect(codeStripped).not.toMatch(/collage\.length\s*>=\s*3/);
     expect(codeStripped).not.toMatch(/i\s*%\s*3\s*===\s*0/);
+  });
+});
+
+/**
+ * Extract every `if (reduceMotion) { … }` body from a TS/TSX source string
+ * using balanced-brace scanning. Required because a non-greedy `\{…\}`
+ * regex stops at the first JSX expression `}` (e.g. `{className}`) and
+ * misses props that follow.
+ */
+function extractIfReduceMotionBlocks(source: string): string[] {
+  const blocks: string[] = [];
+  const opener = /if\s*\(\s*reduceMotion\s*\)\s*\{/g;
+  let match: RegExpExecArray | null;
+  while ((match = opener.exec(source)) !== null) {
+    const startBody = match.index + match[0].length - 1; // index of '{'
+    let depth = 0;
+    for (let i = startBody; i < source.length; i += 1) {
+      const ch = source[i];
+      if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          blocks.push(source.slice(startBody, i + 1));
+          break;
+        }
+      }
+    }
+  }
+  return blocks;
+}
+
+/**
+ * Extract every `<MotionTag …>` opening tag (including multi-line bodies
+ * with JSX expressions). Uses balanced-brace scanning to skip past `{…}`
+ * expressions so a `>` inside an expression doesn't truncate the tag.
+ */
+function extractMotionTagOpenings(source: string): string[] {
+  const tags: string[] = [];
+  const opener = /<MotionTag\b/g;
+  let match: RegExpExecArray | null;
+  while ((match = opener.exec(source)) !== null) {
+    const start = match.index;
+    let depth = 0;
+    for (let i = start; i < source.length; i += 1) {
+      const ch = source[i];
+      if (ch === "{") depth += 1;
+      else if (ch === "}") depth -= 1;
+      else if (ch === ">" && depth === 0) {
+        tags.push(source.slice(start, i + 1));
+        break;
+      }
+    }
+  }
+  return tags;
+}
+
+describe("Reveal.tsx — Reveal.Group MUST forward `style` to both render paths", () => {
+  // Codex external audit P1: About.astro's runtime grid fix depends on
+  // `Reveal.Group` forwarding its `style` prop to the rendered element on
+  // BOTH the motion path AND the reduced-motion path. The earlier contract
+  // test only pinned About.astro source — a future refactor that removed
+  // `style={style}` from `Reveal.tsx` would silently re-break the layout
+  // bug. Pin the forwarding contract here so any drop is caught at test
+  // time, no DOM render needed.
+  const revealPath = path.join(COMPONENTS_DIR, "Reveal.tsx");
+  const revealSource = readFileSync(revealPath, "utf-8");
+
+  // Strip comments before searching so a doc-string reference to
+  // "style is forwarded" can't false-pass the assertions.
+  const codeOnly = revealSource
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "");
+
+  it("GroupProps declares an optional `style?: CSSProperties` prop", () => {
+    expect(codeOnly).toMatch(/style\?\s*:\s*CSSProperties/);
+  });
+
+  it("Group function consumes the `style` prop", () => {
+    // Either explicit destructuring or `props.style` use is acceptable —
+    // both signal the prop is being read out of props.
+    const destructures =
+      /const\s*\{[^}]*\bstyle\b[^}]*\}\s*=\s*props/.test(codeOnly);
+    const dotAccess = /\bprops\.style\b/.test(codeOnly);
+    expect(
+      destructures || dotAccess,
+      "Reveal.tsx Group(...) does not consume the `style` prop — About.astro's grid fix depends on it.",
+    ).toBe(true);
+  });
+
+  it("forwards `style` on the reduced-motion render path", () => {
+    // The reduced-motion branch of `Group(...)` returns a plain `<Tag>`.
+    // It MUST pass style through, otherwise users with
+    // prefers-reduced-motion see a wrapper with no grid recipe and
+    // About.astro's collage breaks.
+    const blocks = extractIfReduceMotionBlocks(codeOnly);
+    expect(
+      blocks.length,
+      "no `if (reduceMotion)` block found in Reveal.tsx",
+    ).toBeGreaterThan(0);
+    // At least one reduced-motion block — the Group's — must forward style.
+    const anyForwardsStyle = blocks.some((block) =>
+      /style\s*=\s*\{\s*style\s*\}/.test(block),
+    );
+    expect(
+      anyForwardsStyle,
+      "Reveal.Group reduced-motion path does not forward `style` — About.astro's grid will silently break for users with prefers-reduced-motion.",
+    ).toBe(true);
+  });
+
+  it("forwards `style` on the motion (Framer Motion) render path", () => {
+    // The motion path renders `<MotionTag …>`. It must pass `style={style}`.
+    const motionTagOpens = extractMotionTagOpenings(codeOnly);
+    expect(
+      motionTagOpens.length,
+      "no <MotionTag> usage found in Reveal.tsx",
+    ).toBeGreaterThan(0);
+    const anyForwardsStyle = motionTagOpens.some((tag) =>
+      /style\s*=\s*\{\s*style\s*\}/.test(tag),
+    );
+    expect(
+      anyForwardsStyle,
+      "no <MotionTag> in Reveal.tsx forwards `style={style}` — Reveal.Group's motion path will drop the inline grid recipe and About.astro's collage will break.",
+    ).toBe(true);
   });
 });
