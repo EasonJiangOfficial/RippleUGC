@@ -138,9 +138,16 @@ export async function refreshPublicCreator(
           `Could not scrape @${creator.username}. All methods failed: ${errors.join(" | ")}`,
         );
       }
-    } else {
+    } else if (creator.platform === "TIKTOK") {
       // TikTok — public profile scraping, no auth needed
       scrapedVideos = await scrapeTikTokInspiration(creator.username);
+    } else {
+      // YOUTUBE (or any future platform) — the worker doesn't have a
+      // YouTube branch yet, so refuse rather than silently fall through to
+      // a different platform's scraper (codex-review-P1-v3).
+      throw new Error(
+        `Scraping for platform "${creator.platform}" is not yet implemented at the worker level — refusing to fall through to a different platform's scraper.`,
+      );
     }
 
     // Upsert videos into the shared PublicCreatorVideo table
