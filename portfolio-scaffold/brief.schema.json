@@ -270,7 +270,13 @@
           "type": ["string", "null"],
           "format": "date-time"
         },
-        "isPaid": { "type": "boolean" }
+        "isPaid": { "type": "boolean" },
+        "upgradeUrl": {
+          "description": "Where the static portfolio's 'Keep this site live' button points. Set to a Ripple-side relay URL ('/portfolio/<id>/keep') that authenticates the creator (the deployed static site is public, so we never bake a magic-link token into the HTML) and forwards to Stripe Checkout. Optional/nullable — when absent the banner falls back to the marketing page.",
+          "type": ["string", "null"],
+          "format": "uri",
+          "maxLength": 512
+        }
       }
     }
   }

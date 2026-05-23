@@ -146,6 +146,10 @@ export async function buildBrief(params: {
     trial: {
       trialEndsAt: portfolio.trialEndsAt?.toISOString() ?? null,
       isPaid: portfolio.status === "PAID",
+      // Suppress the upgrade URL once the portfolio is paid — the banner
+      // self-hides on isPaid anyway, but emitting null is the contract.
+      upgradeUrl:
+        portfolio.status === "PAID" ? null : buildKeepLiveUrl(portfolio.id),
     },
   };
 }

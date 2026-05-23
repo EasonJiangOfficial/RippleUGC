@@ -115,6 +115,19 @@ export interface TrialInfo {
   /** ISO 8601 string, or null when the portfolio is already paid. */
   trialEndsAt: string | null;
   isPaid: boolean;
+  /**
+   * Where the "Keep this site live" button points.
+   *
+   * Set to a Ripple-side relay URL (`/portfolio/<id>/keep`) that authenticates
+   * the creator and forwards to Stripe Checkout. The deployed portfolio is a
+   * public static site, so we never bake a magic-link token into the HTML —
+   * the relay verifies ownership server-side before creating a session.
+   *
+   * Null when the portfolio is already paid (no upgrade needed) or when the
+   * brief was generated without an upgrade URL (legacy regen) — in that case
+   * the banner falls back to the marketing page.
+   */
+  upgradeUrl?: string | null;
 }
 
 export interface PortfolioBrief {
