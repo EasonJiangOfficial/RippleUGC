@@ -541,7 +541,6 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     where: { id, userId: userId! },
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  const isReschedule = post.status === "FAILED";
 
   const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL"];
   if (!editableStatuses.includes(post.status)) {
@@ -564,6 +563,14 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, pipelineStage, manualPostUrls } = parsed.data;
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
+
+  // Reschedule path: FAILED → SCHEDULED retry. A user can opt out by
+  // explicitly cancelling the failed post (`nextStatus === "CANCELLED"`),
+  // which the status-transition matrix allows. Without this carve-out the
+  // reschedule block below would silently flip the post to SCHEDULED and
+  // require a future date, defeating the cancel intent.
+  const isReschedule =
+    post.status === "FAILED" && nextStatus !== "CANCELLED";
 
   // ─── Status transition validation ────────────────────────────────────────
   //

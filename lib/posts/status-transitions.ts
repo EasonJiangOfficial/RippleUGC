@@ -80,7 +80,12 @@ const USER_TRANSITIONS: Readonly<Record<PostStatus, readonly PostStatus[]>> = {
  *   - PARTIALLY_PUBLISHED → PUBLISHED           retry-target succeeded for last failing target
  *   - PARTIALLY_PUBLISHED → FAILED              retry-target exhausted
  *   - PENDING_APPROVAL → SCHEDULED              auto-approve (e.g. brand auto-approve flag)
- *   - * → FAILED                                worker emergency fail (timeout, crash recovery)
+ *
+ * Note: no blanket "* → FAILED" — terminal states (PUBLISHED, CANCELLED,
+ * REJECTED) must not flip to FAILED retroactively because their downstream
+ * artefacts (live IG/TikTok posts, audit notifications) are already settled.
+ * Crash-recovery paths in the worker target PUBLISHING / PARTIALLY_PUBLISHED
+ * rows only.
  */
 const WORKER_EXTRA_TRANSITIONS: Readonly<
   Record<PostStatus, readonly PostStatus[]>
@@ -99,15 +104,23 @@ function unique(values: readonly PostStatus[]): readonly PostStatus[] {
   return Array.from(new Set(values));
 }
 
+const VALID_ACTORS = new Set<StatusActor>(["user", "worker", "system"]);
+
 /**
  * Returns the full list of statuses an actor may move `from` into,
  * NOT including `from` itself (no-op transitions are handled separately
  * by callers — they should short-circuit before validation).
+ *
+ * Defensive: unknown `from` and unknown `actor` both yield an empty list
+ * (never the full status set). This stops a runtime-injected actor from
+ * silently getting worker privileges.
  */
 export function validTransitionsFor(
   from: PostStatus,
   actor: StatusActor = "user",
 ): readonly PostStatus[] {
+  if (!POST_STATUSES.includes(from)) return [];
+  if (!VALID_ACTORS.has(actor)) return [];
   if (actor === "system") {
     return POST_STATUSES.filter((s) => s !== from);
   }

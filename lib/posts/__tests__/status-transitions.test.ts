@@ -31,6 +31,22 @@ const USER_ALLOWED: Record<PostStatus, PostStatus[]> = {
   REJECTED: ["SCHEDULED", "PENDING_APPROVAL"],
 };
 
+// ─── Worker matrix expectations ──────────────────────────────────────────────
+//
+// Workers see USER_ALLOWED ∪ WORKER_EXTRA. The full union below is the
+// regression net for the worker actor. Any drift in
+// WORKER_EXTRA_TRANSITIONS surfaces here.
+const WORKER_ALLOWED: Record<PostStatus, PostStatus[]> = {
+  PENDING_APPROVAL: ["SCHEDULED", "REJECTED", "CANCELLED"], // user + worker auto-approve = SCHEDULED (already in user)
+  SCHEDULED: ["PENDING_APPROVAL", "CANCELLED", "PUBLISHING", "FAILED"],
+  PUBLISHING: ["PUBLISHED", "PARTIALLY_PUBLISHED", "FAILED", "CANCELLED"],
+  PUBLISHED: [], // terminal even for worker
+  PARTIALLY_PUBLISHED: ["PUBLISHED", "FAILED"],
+  FAILED: ["SCHEDULED", "CANCELLED"], // user + worker re-enqueue (SCHEDULED) — already in user
+  CANCELLED: [], // terminal
+  REJECTED: ["SCHEDULED", "PENDING_APPROVAL"], // user only
+};
+
 describe("status-transitions — POST_STATUSES enum", () => {
   it("has all 8 expected statuses, matching prisma/schema.prisma", () => {
     expect([...POST_STATUSES].sort()).toEqual(
@@ -155,6 +171,36 @@ describe("isValidStatusTransition — worker actor", () => {
   });
 });
 
+describe("isValidStatusTransition — worker actor (8×8 matrix)", () => {
+  for (const from of POST_STATUSES) {
+    for (const to of POST_STATUSES) {
+      const expectedAllowed =
+        from !== to && WORKER_ALLOWED[from].includes(to);
+      it(`${from} → ${to} is ${expectedAllowed ? "ALLOWED" : "BLOCKED"} for worker`, () => {
+        expect(isValidStatusTransition(from, to, "worker")).toBe(
+          expectedAllowed,
+        );
+      });
+    }
+  }
+});
+
+describe("isValidStatusTransition — unknown actor (defensive)", () => {
+  it("returns false for an unknown actor", () => {
+    // Cast through unknown to simulate a runtime-injected actor (e.g. a
+    // future caller widens the union but forgets to handle it).
+    const badActor = "admin" as unknown as "user";
+    expect(isValidStatusTransition("SCHEDULED", "CANCELLED", badActor)).toBe(
+      false,
+    );
+    // Even a transition that would be valid under any known actor must be
+    // rejected when the actor is unrecognized.
+    expect(isValidStatusTransition("SCHEDULED", "PENDING_APPROVAL", badActor)).toBe(
+      false,
+    );
+  });
+});
+
 describe("isValidStatusTransition — system actor", () => {
   it("system can do any A → B where A !== B", () => {
     for (const from of POST_STATUSES) {
@@ -248,6 +294,18 @@ describe("validTransitionsFor", () => {
       "CANCELLED",
       "PENDING_APPROVAL",
     ]);
+  });
+
+  it("returns [] for unknown from status (defensive — doesn't leak full enum)", () => {
+    const badFrom = "DRAFT" as unknown as PostStatus;
+    expect(validTransitionsFor(badFrom, "system")).toEqual([]);
+    expect(validTransitionsFor(badFrom, "user")).toEqual([]);
+    expect(validTransitionsFor(badFrom, "worker")).toEqual([]);
+  });
+
+  it("returns [] for unknown actor (defensive — no privilege escalation)", () => {
+    const badActor = "admin" as unknown as "user";
+    expect(validTransitionsFor("SCHEDULED", badActor)).toEqual([]);
   });
 });
 
