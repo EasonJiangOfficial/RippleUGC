@@ -278,13 +278,17 @@ export async function POST(
     });
 
     // Check if all targets are now published — update overall post status
+    // AND auto-sync creativePhase to POSTED (mirrors the worker's
+    // post-publish auto-sync in worker/index.ts so the planner reflects
+    // the live state regardless of which code path published the last
+    // target).
     const remaining = await prisma.postTarget.count({
       where: { scheduledPostId: postId, status: { notIn: ["PUBLISHED", "CANCELLED"] } },
     });
     if (remaining === 0) {
       await prisma.scheduledPost.update({
         where: { id: postId },
-        data: { status: "PUBLISHED" },
+        data: { status: "PUBLISHED", creativePhase: "POSTED" },
       });
     }
 

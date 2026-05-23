@@ -31,11 +31,13 @@ const patchSchema = z.object({
   // "Filming + Editing" / draft state, PENDING_APPROVAL is "Feedback",
   // CANCELLED ends the post.
   status: z.enum(["SCHEDULED", "PENDING_APPROVAL", "CANCELLED"]).optional(),
-  // Planner-only stage marker for content-creation workflow.
-  // null clears it (post falls back to status-derived column).
-  pipelineStage: z
+  // Planner-only creative-production phase. Drives the planner's section
+  // grouping. Independent of `status` — any phase can be set from any
+  // status (no transition matrix). The worker auto-syncs `POSTED` when
+  // it flips status to PUBLISHED / PARTIALLY_PUBLISHED. The DB column is
+  // non-null with default NOT_STARTED so we don't accept null here.
+  creativePhase: z
     .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"])
-    .nullable()
     .optional(),
   // When the user manually flips stage to POSTED, they can attach the
   // live IG / TikTok URLs. We persist them on the ScheduledPost so the
@@ -542,19 +544,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  // Statuses the creator can still edit / move out of via this PATCH route.
-  // REJECTED is included so the creator can fix-and-requeue (matrix allows
-  // REJECTED → SCHEDULED / PENDING_APPROVAL).
-  const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL", "REJECTED"];
-  if (!editableStatuses.includes(post.status)) {
-    return NextResponse.json(
-      { error: post.status === "PUBLISHING"
-        ? "This post is currently being published and cannot be edited"
-        : "Only scheduled, pending, failed, or rejected posts can be edited" },
-      { status: 409 }
-    );
-  }
-
+  // Parse FIRST so we can detect a creative-phase-only edit (which is
+  // allowed from any status, including PUBLISHED) before the editable-
+  // statuses guard rejects it. Per codex pre-design review: the creative
+  // workflow is independent of publishing, so creators must be able to
+  // tag a PUBLISHED post's phase or fix the phase on a CANCELLED post
+  // without first having to un-publish or un-cancel it.
   const body = await req.json();
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
@@ -564,7 +559,34 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, pipelineStage, manualPostUrls } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls } = parsed.data;
+
+  // Determine the OTHER fields the caller is also trying to change. If the
+  // request is "creativePhase-only" (or creativePhase + manualPostUrls,
+  // which goes hand-in-hand) we skip the editable-statuses guard so the
+  // user can tag any post's phase regardless of publishing state.
+  const editsOtherFields =
+    description !== undefined ||
+    hashtags !== undefined ||
+    script !== undefined ||
+    scheduledAt !== undefined ||
+    videoId !== undefined ||
+    postToAccountIds !== undefined ||
+    nextStatus !== undefined;
+
+  // Statuses the creator can still edit / move out of via this PATCH route.
+  // REJECTED is included so the creator can fix-and-requeue (matrix allows
+  // REJECTED → SCHEDULED / PENDING_APPROVAL). Bypass when the request only
+  // touches creativePhase (independent axis — see comment above).
+  const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL", "REJECTED"];
+  if (editsOtherFields && !editableStatuses.includes(post.status)) {
+    return NextResponse.json(
+      { error: post.status === "PUBLISHING"
+        ? "This post is currently being published and cannot be edited"
+        : "Only scheduled, pending, failed, or rejected posts can be edited" },
+      { status: 409 }
+    );
+  }
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
   // Reschedule path: FAILED → SCHEDULED retry. Only treat the request as a
@@ -666,9 +688,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       ...(nextStatus && !isReschedule && nextStatus !== post.status
         ? { status: nextStatus }
         : {}),
-      // Pipeline stage marker (Stages planner view). Independent of
-      // status — purely a content-creation workflow tag.
-      ...(pipelineStage !== undefined ? { pipelineStage } : {}),
+      // Creative-production phase. Independent of status — purely a
+      // content-creation workflow tag. No transition matrix; any value
+      // accepted (zod restricts the literal set). The worker auto-syncs
+      // `POSTED` when it flips status to PUBLISHED / PARTIALLY_PUBLISHED.
+      ...(creativePhase !== undefined ? { creativePhase } : {}),
       // Manual "Posted" URLs: persisted as JSON for the sync worker.
       ...(manualPostUrls
         ? { manualPostUrls: manualPostUrls as object }
@@ -750,9 +774,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
-  // Notify SSE subscribers of the update
+  // Notify SSE subscribers of the update. Include creativePhase so the
+  // planner can react to phase changes in realtime (per codex pre-design
+  // point 6 — without this, rows lag the new phase grouping until the
+  // next 15s poll).
   publishPostEvent(id, {
     status: updated.status,
+    creativePhase: updated.creativePhase,
     ...(newDate ? { scheduledAt: newDate.toISOString() } : {}),
   });
 

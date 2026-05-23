@@ -52,7 +52,7 @@ export function createSubscriber(): IORedis {
 
 export function publishPostEvent(
   postId: string,
-  data: { status: string; scheduledAt?: string }
+  data: { status: string; creativePhase?: string; scheduledAt?: string }
 ): void {
   try {
     const pub = getPublisher();
