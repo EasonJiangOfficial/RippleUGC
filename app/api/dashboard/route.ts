@@ -88,6 +88,8 @@ export async function GET(_req: NextRequest) {
       where: { id: userId! },
       select: {
         plan: true,
+        // adminRole is the authoritative admin gate — see POST handler.
+        adminRole: true,
         dashboardRefreshCount: true,
         dashboardRefreshDate: true,
       },
@@ -214,7 +216,10 @@ export async function GET(_req: NextRequest) {
   // Calculate refresh limits
   const siteSettings = await getSiteSettings();
   const plan = (user?.plan ?? "FREE") as string;
-  const maxRefreshes = (plan === "PRO" || plan === "ADMIN") ? siteSettings.maxProRefreshes : siteSettings.maxFreeRefreshes;
+  // Admin gate is `adminRole === "ADMIN"`, NOT plan. See POST handler for
+  // the full rationale (plan = billing, adminRole = platform permission).
+  const isAdmin = user?.adminRole === "ADMIN";
+  const maxRefreshes = (plan === "PRO" || isAdmin) ? siteSettings.maxProRefreshes : siteSettings.maxFreeRefreshes;
   const isToday =
     user?.dashboardRefreshDate &&
     isSameUtcDay(user.dashboardRefreshDate, new Date());
@@ -358,8 +363,11 @@ export async function GET(_req: NextRequest) {
     youtubeViews: viewsMap["YOUTUBE"] ?? 0,
     refreshCount,
     maxRefreshes,
-    canRefresh: plan === "ADMIN" || refreshCount < maxRefreshes,
+    canRefresh: isAdmin || refreshCount < maxRefreshes,
     plan,
+    // Surfaced so the dashboard UI can suppress the "(used/cap)" suffix
+    // for admins (their cap is effectively unlimited).
+    isAdmin,
     recentPosts: recentPostsWithThumbnails,
     campaigns,
   });
@@ -380,6 +388,11 @@ export async function POST(_req: NextRequest) {
     where: { id: userId! },
     select: {
       plan: true,
+      // adminRole is the authoritative admin gate — NOT plan. plan tracks
+      // billing tier (FREE/PRO), adminRole tracks platform permission. A
+      // typical admin has plan=FREE/PRO but adminRole=ADMIN; the previous
+      // `plan === "ADMIN"` check silently never fired for them.
+      adminRole: true,
       dashboardRefreshCount: true,
       dashboardRefreshDate: true,
     },
@@ -391,7 +404,8 @@ export async function POST(_req: NextRequest) {
 
   const settings = await getSiteSettings();
   const plan = user.plan as string;
-  const maxRefreshes = (plan === "PRO" || plan === "ADMIN") ? settings.maxProRefreshes : settings.maxFreeRefreshes;
+  const isAdmin = user.adminRole === "ADMIN";
+  const maxRefreshes = (plan === "PRO" || isAdmin) ? settings.maxProRefreshes : settings.maxFreeRefreshes;
   // Capture `now` ONCE — the same instant drives both the UTC-day comparison
   // and the row stamp. Re-evaluating `new Date()` in two places can land on
   // opposite sides of 00:00 UTC, which would increment today's count but
@@ -403,7 +417,7 @@ export async function POST(_req: NextRequest) {
     isSameUtcDay(user.dashboardRefreshDate, now);
   const currentCount = isToday ? user.dashboardRefreshCount : 0;
 
-  if (plan !== "ADMIN" && currentCount >= maxRefreshes) {
+  if (!isAdmin && currentCount >= maxRefreshes) {
     return NextResponse.json(
       {
         error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
@@ -420,11 +434,12 @@ export async function POST(_req: NextRequest) {
   // updateMany writes so that under concurrent UTC rollover, the second
   // request can't silently consume a slot for free (codex round-2: a
   // stale-`isToday` write could overwrite the first request's reset with
-  // its own `1` instead of incrementing). Admin bypasses the cap.
+  // its own `1` instead of incrementing). Admin (by adminRole) bypasses
+  // the cap entirely.
   const { claimed, count: postClaimCount } = await claimDailyRefresh(
     prisma.user,
     userId!,
-    plan,
+    { plan, isAdmin },
     maxRefreshes,
     now,
   );
