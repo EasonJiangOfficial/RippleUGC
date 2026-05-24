@@ -19,6 +19,7 @@
 
 import { useEffect, useState } from "react";
 import { Loader2, AlertCircle } from "lucide-react";
+import { Toggle } from "@/components/ui/Toggle";
 
 export type TikTokPrivacyLevel =
   | "PUBLIC_TO_EVERYONE"
@@ -529,27 +530,28 @@ function InteractionToggle({
   onChange: (checked: boolean) => void;
   testId: string;
 }) {
+  // `testId` is unique per account+interaction, so we reuse it for the
+  // <label htmlFor> wiring — that keeps the row text clickable like the
+  // original <label><input> pattern did.
+  const switchId = `${testId}-switch`;
   return (
     <label
+      htmlFor={switchId}
       className={`flex items-center justify-between gap-2 ${
         disabled ? "opacity-40 cursor-not-allowed" : "cursor-pointer"
       }`}
       title={disabled ? disabledReason : undefined}
     >
       <span className="text-sm text-themed">{label}</span>
-      <span className="relative inline-flex items-center">
-        <input
-          type="checkbox"
-          checked={checked}
-          disabled={disabled}
-          onChange={(e) => {
-            if (!disabled) onChange(e.target.checked);
-          }}
-          className="sr-only peer"
-          data-testid={testId}
-        />
-        <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
-      </span>
+      <Toggle
+        id={switchId}
+        checked={checked}
+        onChange={onChange}
+        disabled={disabled}
+        ariaLabel={label}
+        tone="blue"
+        testId={testId}
+      />
     </label>
   );
 }

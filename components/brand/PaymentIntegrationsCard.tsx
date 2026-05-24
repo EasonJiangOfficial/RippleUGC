@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { Spinner } from "@/components/ui/Spinner";
+import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
@@ -726,7 +727,12 @@ function LiveModeToggle({ live, setLive }: LiveModeToggleProps) {
 
   return (
     <div className="rounded-lg border border-themed p-3 space-y-2">
-      <label className="flex items-center justify-between cursor-pointer select-none">
+      <label
+        htmlFor="live-mode-switch"
+        className={`flex items-center justify-between select-none ${
+          liveAllowed ? "cursor-pointer" : "cursor-not-allowed"
+        }`}
+      >
         <span className="flex items-center gap-2 text-sm text-themed">
           {live ? (
             <ShieldAlert className="h-4 w-4 text-amber-500" />
@@ -735,27 +741,14 @@ function LiveModeToggle({ live, setLive }: LiveModeToggleProps) {
           )}
           Live mode
         </span>
-        <input
-          type="checkbox"
+        <Toggle
+          id="live-mode-switch"
           checked={live && liveAllowed}
+          onChange={setLive}
           disabled={!liveAllowed}
-          onChange={(e) => setLive(e.target.checked)}
-          className="sr-only peer"
+          ariaLabel="Toggle live mode"
+          tone="emerald"
         />
-        <div
-          className={`relative h-6 w-11 rounded-full transition-colors ${
-            live && liveAllowed
-              ? "bg-emerald-500/80"
-              : "bg-black/10 dark:bg-white/10"
-          } ${!liveAllowed ? "opacity-50" : ""}`}
-          onClick={() => liveAllowed && setLive(!live)}
-        >
-          <div
-            className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-              live && liveAllowed ? "translate-x-5" : "translate-x-0.5"
-            }`}
-          />
-        </div>
       </label>
       <p className="text-xs text-themed-dim">{hint}</p>
     </div>

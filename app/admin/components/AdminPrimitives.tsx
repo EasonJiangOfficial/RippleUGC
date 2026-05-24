@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Toggle, type ToggleTone } from "@/components/ui/Toggle";
 
 /**
  * AdminPrimitives — small shared building blocks used across every admin
@@ -15,6 +16,11 @@ import { cn } from "@/lib/utils";
  */
 
 // ─── Toggle (on/off switch) ─────────────────────────────────────────────────
+//
+// `AdminToggle` is a thin alias over the canonical `Toggle` component
+// (`components/ui/Toggle.tsx`). It only exists so existing admin call sites
+// don't have to be rewritten and so the default tone matches the admin
+// palette (emerald). New code should import `Toggle` directly.
 
 interface AdminToggleProps {
   checked: boolean;
@@ -22,8 +28,8 @@ interface AdminToggleProps {
   label: string;
   /** Optional descriptive text under the label. */
   description?: string;
-  /** Tone for the "on" state — defaults to brand primary (emerald). */
-  tone?: "emerald" | "blue" | "danger";
+  /** Tone for the "on" state — defaults to admin primary (emerald). */
+  tone?: ToggleTone;
   disabled?: boolean;
 }
 
@@ -35,46 +41,15 @@ export function AdminToggle({
   tone = "emerald",
   disabled,
 }: AdminToggleProps) {
-  const onColor =
-    tone === "emerald"
-      ? "bg-emerald-500"
-      : tone === "danger"
-        ? "bg-red-500"
-        : "bg-blue-600";
-
   return (
-    <label
-      className={cn(
-        "flex cursor-pointer items-start gap-3 rounded-xl p-2 -mx-2 transition-colors hover:bg-[var(--surface-hover)]",
-        disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
-      )}
-    >
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        disabled={disabled}
-        onClick={() => onChange(!checked)}
-        className={cn(
-          "relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]",
-          checked ? onColor : "bg-[var(--surface-secondary)] ring-1 ring-[var(--glass-border)]",
-        )}
-      >
-        <span
-          className={cn(
-            "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform",
-            checked ? "translate-x-[22px]" : "translate-x-0.5",
-          )}
-        />
-      </button>
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-themed">{label}</p>
-        {description && (
-          <p className="mt-0.5 text-xs text-themed-muted">{description}</p>
-        )}
-      </div>
-    </label>
+    <Toggle
+      checked={checked}
+      onChange={onChange}
+      label={label}
+      description={description}
+      tone={tone}
+      disabled={disabled}
+    />
   );
 }
 

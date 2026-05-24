@@ -239,14 +239,23 @@ export function PaymentControlModal({
                 </span>
               </span>
             </span>
+            {/*
+             * Visual switch only — the outer <button aria-pressed> is the
+             * actual interactive control (the whole row is the hit target),
+             * so we render the switch as a decorative inline-flex pill that
+             * matches the canonical Toggle geometry (20x36 track, 16x16
+             * thumb, symmetric 2px gutters). This stays in sync with
+             * components/ui/Toggle.tsx's `sm` size.
+             */}
             <span
-              className={`relative w-9 h-5 rounded-full shrink-0 transition-colors ${
+              aria-hidden
+              className={`relative inline-flex items-center w-9 h-5 rounded-full shrink-0 transition-colors ${
                 ignore ? "bg-amber-500" : "bg-themed-dim/40"
               }`}
             >
               <span
-                className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
-                  ignore ? "translate-x-4" : "translate-x-0"
+                className={`inline-block w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
+                  ignore ? "translate-x-[18px]" : "translate-x-[2px]"
                 }`}
               />
             </span>
