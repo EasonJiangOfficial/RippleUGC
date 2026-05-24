@@ -7,7 +7,6 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
-import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import {
   UploadCloud,
@@ -117,7 +116,7 @@ interface ExistingPost {
   script: string | null;
   hashtags: string | null;
   status: string;
-  creativePhase:
+  pipelineStage:
     | "NOT_STARTED"
     | "FILMING"
     | "EDITING"
@@ -691,7 +690,7 @@ export function PlannerSlideout({
       const res = await fetch(`/api/posts/${existingPost.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ creativePhase: next, manualPostUrls: urls }),
+        body: JSON.stringify({ pipelineStage: next, manualPostUrls: urls }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -720,61 +719,6 @@ export function PlannerSlideout({
     setPendingStage(null);
     setPostedIgUrl("");
     setPostedTtUrl("");
-  };
-
-  // ─── Draft finalize handler ───────────────────────────────────────────────
-
-  const [isFinalizing, setIsFinalizing] = useState(false);
-
-  /**
-   * Force the draft into the publish queue by re-PATCHing scheduledAt with
-   * the post's current value. This is the SAME endpoint the regular
-   * Reschedule flow uses — the only reason we need a separate UI handle is
-   * that draft rows skipped the enqueue on initial creation (videoId=null,
-   * zero targets at that point). Once both are attached, re-touching the
-   * scheduledAt crosses canEnqueue and the BullMQ job lands.
-   *
-   * Guards mirror handleSubmit's preflight: future timestamp, target
-   * accounts present, etc.
-   */
-  const handleFinalizeDraft = async () => {
-    if (!existingPost) return;
-    if (!existingPost.video) {
-      toast.error("Attach a video before scheduling.");
-      return;
-    }
-    if (existingPost.targets.length === 0) {
-      toast.error("Add at least one account before scheduling.");
-      return;
-    }
-    const when = new Date(existingPost.scheduledAt);
-    if (isNaN(when.getTime())) {
-      toast.error("Scheduled time is invalid — set a new time first.");
-      return;
-    }
-    if (when <= new Date()) {
-      toast.error("Pick a future schedule time using Change Time.");
-      return;
-    }
-    setIsFinalizing(true);
-    try {
-      const res = await fetch(`/api/posts/${existingPost.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scheduledAt: when.toISOString() }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to schedule");
-      }
-      toast.success("Scheduled! It'll publish at the chosen time.");
-      await refreshExistingPost(existingPost.id);
-      (onPostUpdated ?? onPostCreated)();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to schedule");
-    } finally {
-      setIsFinalizing(false);
-    }
   };
 
   // ─── Reschedule handler ───────────────────────────────────────────────────
@@ -1236,25 +1180,6 @@ export function PlannerSlideout({
     const canEdit = existingPost.status === "SCHEDULED" || existingPost.status === "PENDING_APPROVAL";
     const canReschedule = existingPost.status === "FAILED" || canEdit;
 
-    // ─── Draft detection / finalize-to-schedule wiring ─────────────────────
-    //
-    // Rows minted via the planner's "+ Add" affordance land in the DB as
-    // status=SCHEDULED but with videoId=null and zero targets — drafts. The
-    // PATCH /api/posts/[id] route refuses to enqueue a publish job until BOTH
-    // a video and ≥1 target exist (see canEnqueue guard added in b04f850).
-    //
-    // Surface that requirement explicitly to the user, plus a one-click
-    // "Schedule Post" CTA that re-pings PATCH scheduledAt — the same path
-    // the regular Reschedule button uses — once the draft is complete. With
-    // a video + targets present, that PATCH crosses the canEnqueue gate and
-    // the BullMQ publish job lands in the queue.
-    const isDraftRow =
-      existingPost.status === "SCHEDULED" &&
-      (!existingPost.video || existingPost.targets.length === 0);
-    const hasVideoAttached = Boolean(existingPost.video);
-    const hasAccountsAttached = existingPost.targets.length > 0;
-    const canFinalizeNow = canEdit && hasVideoAttached && hasAccountsAttached;
-
     return (
       <div className="space-y-5">
         {/* Header: Campaign + Status + Actions */}
@@ -1290,60 +1215,6 @@ export function PlannerSlideout({
           </div>
         </div>
 
-        {/* Draft-finish banner — surfaces what's needed before the post can
-            be scheduled, plus a one-click Schedule CTA once everything is
-            attached. Only renders for editable rows so PUBLISHED / FAILED
-            posts don't show it. */}
-        {isDraftRow && canEdit && (
-          <div
-            data-testid="draft-finish-banner"
-            className="rounded-xl border border-blue-500/30 bg-blue-500/[0.05] p-4 space-y-3"
-          >
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-              <span className="text-xs font-semibold text-themed">
-                Draft — finish setup to schedule
-              </span>
-            </div>
-            <ul className="text-xs text-themed-muted space-y-1.5">
-              <li className="flex items-center gap-2">
-                <span
-                  className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center text-[9px] font-bold ${
-                    hasVideoAttached
-                      ? "bg-green-500/20 border-green-500/40 text-green-400"
-                      : "border-themed text-themed-dim"
-                  }`}
-                >
-                  {hasVideoAttached ? "✓" : ""}
-                </span>
-                Attach a video
-              </li>
-              <li className="flex items-center gap-2">
-                <span
-                  className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center text-[9px] font-bold ${
-                    hasAccountsAttached
-                      ? "bg-green-500/20 border-green-500/40 text-green-400"
-                      : "border-themed text-themed-dim"
-                  }`}
-                >
-                  {hasAccountsAttached ? "✓" : ""}
-                </span>
-                Pick at least one account
-              </li>
-            </ul>
-            <Button
-              size="sm"
-              data-testid="finalize-draft-button"
-              onClick={handleFinalizeDraft}
-              isLoading={isFinalizing}
-              disabled={!canFinalizeNow}
-              className="w-full"
-            >
-              {canFinalizeNow ? "Schedule Post" : "Finish setup to schedule"}
-            </Button>
-          </div>
-        )}
-
         {/* Pipeline stage dropdown — manual stage override.
             Selecting "Posted" prompts for the live IG/TikTok URL(s) so we
             can attach them via PFM for tracking. */}
@@ -1352,7 +1223,7 @@ export function PlannerSlideout({
           <select
             data-testid="stage-dropdown"
             className="text-xs surface-secondary border border-themed rounded-lg px-2 py-1 text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
-            value={existingPost.creativePhase ?? ""}
+            value={existingPost.pipelineStage ?? ""}
             onChange={async (e) => {
               const next = e.target.value as
                 | "NOT_STARTED"
@@ -1450,26 +1321,6 @@ export function PlannerSlideout({
                 </button>
               )}
             </div>
-          </div>
-        )}
-
-        {/* Empty-video placeholder — DRAFT posts created via the planner's
-            "+ Add" rows start with no video attached. Surface an Add Video
-            CTA that toggles the SAME upload/drive panel used for Replace,
-            so a draft can be finished without leaving the slideout. */}
-        {!existingPost.video && canEdit && (
-          <div
-            data-testid="add-video-cta"
-            className="rounded-xl border-2 border-dashed border-themed bg-black/[0.02] dark:bg-white/[0.02] px-4 py-6 flex flex-col items-center justify-center gap-2"
-          >
-            <UploadCloud className="w-6 h-6 text-themed-dim" />
-            <p className="text-sm text-themed-muted">No video attached yet</p>
-            <button
-              onClick={() => setShowReplace(true)}
-              className="text-xs text-blue-500 hover:text-blue-400 transition-colors px-3 py-1 rounded-lg bg-blue-500/10 border border-blue-500/30"
-            >
-              Add Video
-            </button>
           </div>
         )}
 
@@ -1704,18 +1555,11 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Per-target status — render when targets exist OR when the
-            post is still editable so DRAFT posts (zero targets) can have
-            accounts attached without leaving the slideout. */}
-        {(existingPost.targets.length > 0 || canEdit) && (
+        {/* Per-target status */}
+        {existingPost.targets.length > 0 && (
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="text-xs font-medium text-themed-dim">
-                Accounts
-                {existingPost.targets.length === 0 && (
-                  <span className="ml-1 text-themed-dim">(none yet)</span>
-                )}
-              </label>
+              <label className="text-xs font-medium text-themed-dim">Accounts</label>
               {canEdit && !isEditingAccounts && (
                 <button
                   onClick={() => {
@@ -2282,28 +2126,29 @@ export function PlannerSlideout({
                 unavoidable. */}
             {!brandRequireApproval && (
               <label
-                htmlFor="post-now-switch"
-                className="flex items-center gap-2 text-xs font-medium text-themed-muted cursor-pointer select-none"
+                className="flex items-center gap-2 text-xs font-medium text-themed-muted cursor-pointer"
                 data-testid="post-now-toggle"
               >
                 <span>Post now</span>
-                <Toggle
-                  id="post-now-switch"
-                  checked={postNowMode}
-                  onChange={(on) => {
-                    if (on) {
-                      const target =
-                        Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
-                      setScheduledAt(toLocalDatetimeString(new Date(target)));
-                      if (runWarmup) setRunWarmup(false);
-                      if (feedbackEnabled) setFeedbackEnabled(false);
-                    }
-                    setPostNowMode(on);
-                  }}
-                  ariaLabel="Post now"
-                  tone="blue"
-                  size="sm"
-                />
+                <span className="relative inline-flex items-center">
+                  <input
+                    type="checkbox"
+                    checked={postNowMode}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      if (on) {
+                        const target =
+                          Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
+                        setScheduledAt(toLocalDatetimeString(new Date(target)));
+                        if (runWarmup) setRunWarmup(false);
+                        if (feedbackEnabled) setFeedbackEnabled(false);
+                      }
+                      setPostNowMode(on);
+                    }}
+                    className="sr-only peer"
+                  />
+                  <span className="w-9 h-5 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:shadow-sm after:transition-all peer-checked:after:translate-x-4" />
+                </span>
               </label>
             )}
           </div>
@@ -2342,14 +2187,18 @@ export function PlannerSlideout({
               Pre-warms the session for ~5 min before publishing so the post lands reliably. Turn off for immediate publishing.
             </p>
           </div>
-          <Toggle
-            checked={runWarmup}
-            onChange={setRunWarmup}
-            ariaLabel="Run warmup before posting"
-            tone="blue"
-            testId="warmup-toggle"
-            className="flex-shrink-0 ml-3"
-          />
+          <label
+            className="relative inline-flex items-center cursor-pointer flex-shrink-0 ml-3"
+            data-testid="warmup-toggle"
+          >
+            <input
+              type="checkbox"
+              checked={runWarmup}
+              onChange={() => setRunWarmup(!runWarmup)}
+              className="sr-only peer"
+            />
+            <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
+          </label>
         </div>
 
         {/* Account checkboxes */}
@@ -2500,16 +2349,23 @@ export function PlannerSlideout({
                 </p>
               </div>
             </div>
-            <Toggle
-              checked={effectiveFeedbackEnabled && isPro}
-              onChange={() => {
-                if (!isPro || feedbackLocked) return;
-                setFeedbackEnabled(!feedbackEnabled);
-              }}
-              disabled={!isPro || feedbackLocked}
-              ariaLabel="Enable post feedback"
-              tone="blue"
-            />
+            <label
+              className={`relative inline-flex items-center ${
+                !isPro || feedbackLocked ? "cursor-not-allowed" : "cursor-pointer"
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={effectiveFeedbackEnabled && isPro}
+                onChange={() => {
+                  if (!isPro || feedbackLocked) return;
+                  setFeedbackEnabled(!feedbackEnabled);
+                }}
+                disabled={!isPro || feedbackLocked}
+                className="sr-only peer"
+              />
+              <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
+            </label>
           </div>
           {effectiveFeedbackEnabled && !hasMessagingConnected && !isBrandCampaign && (
             <p className="mt-3 text-xs text-amber-400">

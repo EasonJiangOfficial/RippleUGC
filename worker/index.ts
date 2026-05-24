@@ -102,6 +102,17 @@ const worker = new Worker<PublishJobData>(
       console.log(`[worker] Post ${scheduledPostId} not found (deleted?) — skipping`);
       return;
     }
+    if (!post.videoId || !post.video) {
+      // ScheduledPost.videoId is nullable per migration
+      // `20260524_scheduled_post_nullable_video_id_for_drafts`. A post with
+      // no video cannot be published.
+      console.log(`[worker] Post ${scheduledPostId} has no video — skipping publish`);
+      await prisma.scheduledPost.update({
+        where: { id: scheduledPostId },
+        data: { status: "FAILED" },
+      });
+      return;
+    }
 
     // Stale job check:
     // Every code path that enqueues a publish-post job MUST set
@@ -256,25 +267,13 @@ const worker = new Worker<PublishJobData>(
     }
     publishPostEvent(scheduledPostId, { status: "PUBLISHING" });
 
-    // 2. Verify video still exists before publishing. The publish path is
-    //    only entered via POST /api/posts (which validates a non-null
-    //    videoId) + a BullMQ job enqueue, so reaching here without a
-    //    videoId is a structural bug — handle it as a clean FAILED rather
-    //    than letting `findUnique({ id: null })` throw at runtime. Also
-    //    makes the type checker happy now that `videoId` is nullable.
-    const videoCheck = post.videoId
-      ? await prisma.video.findUnique({
-          where: { id: post.videoId },
-          select: { storagePath: true },
-        })
-      : null;
+    // 2. Verify video still exists before publishing
+    const videoCheck = await prisma.video.findUnique({
+      where: { id: post.videoId },
+      select: { storagePath: true },
+    });
     if (!videoCheck) {
-      await log(
-        "ERROR",
-        post.videoId
-          ? "Video file not found — it may have been deleted. Aborting publish."
-          : "Post has no video attached — cannot publish. Aborting.",
-      );
+      await log("ERROR", "Video file not found — it may have been deleted. Aborting publish.");
       await prisma.scheduledPost.update({
         where: { id: scheduledPostId },
         data: { status: "FAILED" },
@@ -575,11 +574,7 @@ const worker = new Worker<PublishJobData>(
             platform: account.platform,
             platformPostId,
             caption: finalCaption,
-            // post.video is guaranteed non-null here — the videoCheck
-            // early-return above bails on null/missing video. Optional
-            // chain is purely a type-narrowing concession to the new
-            // nullable `videoId` schema.
-            mediaUrl: post.video?.thumbnailPath
+            mediaUrl: post.video.thumbnailPath
               ? getPublicUrl(post.video.thumbnailPath)
               : null,
             postedAt: publishedAt,
@@ -657,24 +652,11 @@ const worker = new Worker<PublishJobData>(
             ? "CANCELLED"
             : // Defensive fallback — no targets in any known bucket.
               "FAILED";
-    // Auto-sync `creativePhase` to POSTED on successful publish so the
-    // planner reflects the live state without a manual click. Worker
-    // success is authoritative for POSTED — see lib/planner/creative-phase.ts.
-    // Conditional per codex pre-design point 5: don't move the phase
-    // backwards on FAILED / CANCELLED outcomes (leave the user's prior
-    // phase intact so they can iterate).
-    const phaseSync =
-      finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED"
-        ? { creativePhase: "POSTED" as const }
-        : {};
     await prisma.scheduledPost.update({
       where: { id: scheduledPostId },
-      data: { status: finalStatus, ...phaseSync },
+      data: { status: finalStatus },
     });
-    publishPostEvent(scheduledPostId, {
-      status: finalStatus,
-      ...(phaseSync.creativePhase ? { creativePhase: phaseSync.creativePhase } : {}),
-    });
+    publishPostEvent(scheduledPostId, { status: finalStatus });
 
     await log(
       anyFailed ? "ERROR" : "INFO",
