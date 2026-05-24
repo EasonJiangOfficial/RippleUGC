@@ -16,7 +16,7 @@
  * caller's stale `currentCount + 1` (codex r3 second finding).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { claimDailyRefresh } from "@/lib/refresh-cap";
+import { claimDailyRefresh, flooredRemaining } from "@/lib/refresh-cap";
 
 type UpdateManyArgs = {
   where: Record<string, unknown>;
@@ -62,7 +62,7 @@ describe("claimDailyRefresh — branch A: same-day under cap → increment", () 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       user as any,
       "u1",
-      "PRO",
+      { plan: "PRO", isAdmin: false },
       3,
       NOW,
     );
@@ -86,7 +86,7 @@ describe("claimDailyRefresh — branch B: new day → set to 1", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       user as any,
       "u1",
-      "PRO",
+      { plan: "PRO", isAdmin: false },
       3,
       NOW,
     );
@@ -114,7 +114,7 @@ describe("claimDailyRefresh — at cap → returns claimed:false", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       user as any,
       "u1",
-      "PRO",
+      { plan: "PRO", isAdmin: false },
       3,
       NOW,
     );
@@ -147,7 +147,7 @@ describe("claimDailyRefresh — concurrent UTC-rollover false-429 avoidance", ()
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       user as any,
       "u1",
-      "PRO",
+      { plan: "PRO", isAdmin: false },
       3,
       NOW,
     );
@@ -176,7 +176,7 @@ describe("claimDailyRefresh — cap of 0 disables the feature", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       user as any,
       "u1",
-      "PRO",
+      { plan: "PRO", isAdmin: false },
       0,
       NOW,
     );
@@ -191,7 +191,10 @@ describe("claimDailyRefresh — cap of 0 disables the feature", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       user as any,
       "u-admin",
-      "ADMIN",
+      // Typical admin has plan=PRO/FREE but adminRole=ADMIN — isAdmin
+      // alone is the bypass gate. Setting plan="ADMIN" here would also
+      // work but defeats the test's intent.
+      { plan: "PRO", isAdmin: true },
       0,
       NOW,
     );
@@ -208,7 +211,7 @@ describe("claimDailyRefresh — ADMIN bypass", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       user as any,
       "u-admin",
-      "ADMIN",
+      { plan: "PRO", isAdmin: true },
       3,
       NOW,
     );
@@ -221,6 +224,79 @@ describe("claimDailyRefresh — ADMIN bypass", () => {
     });
     expect(user.updateManyCalls[0].where).toEqual({ id: "u-admin" });
   });
+
+  // ───────────────────────────────────────────────────────────────────
+  // Regression: the *real* bug fix — admin gate is driven by
+  // `User.adminRole`, NOT `User.plan`. The previous implementation
+  // checked `plan === "ADMIN"`, which silently never fired for the
+  // common case of an admin on a FREE/PRO billing plan. These tests
+  // pin the new behaviour by varying `plan` while keeping
+  // `isAdmin: true`.
+  // ───────────────────────────────────────────────────────────────────
+  it("admin on a FREE plan bypasses the cap (the bug we just fixed)", async () => {
+    const user = makeUser([{ count: 1 }], 42);
+    const res = await claimDailyRefresh(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      user as any,
+      "u-admin-free",
+      { plan: "FREE", isAdmin: true },
+      1, // cap is 1 — without bypass, the second call would 429
+      NOW,
+    );
+
+    expect(res.claimed).toBe(true);
+    expect(res.count).toBe(42);
+    // Admin branch uses the unconditional WHERE `{ id }` (no cap clause).
+    expect(user.updateManyCalls[0].where).toEqual({ id: "u-admin-free" });
+  });
+
+  it("admin on a FREE plan always claims regardless of current count", async () => {
+    const user = makeUser([{ count: 1 }], 100);
+    const res = await claimDailyRefresh(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      user as any,
+      "u-admin",
+      { plan: "FREE", isAdmin: true },
+      // Cap=1 with an already-at-cap user would 429 any non-admin.
+      1,
+      NOW,
+    );
+    expect(res.claimed).toBe(true);
+  });
+
+  it("non-admin on FREE plan with cap=0 always returns claimed:false", async () => {
+    const user = makeUser([]); // no updateMany should be invoked
+    const res = await claimDailyRefresh(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      user as any,
+      "u-free",
+      { plan: "FREE", isAdmin: false },
+      0,
+      NOW,
+    );
+    expect(res.claimed).toBe(false);
+    expect(user.updateManyCalls).toHaveLength(0);
+  });
+
+  it("plan='ADMIN' WITHOUT isAdmin does NOT bypass the cap", async () => {
+    // Defensive: the old code keyed on plan, the new code keys on
+    // isAdmin. If someone reverts to passing plan='ADMIN' but
+    // isAdmin=false (shouldn't happen, but pinning the contract),
+    // we must enforce the cap normally.
+    const user = makeUser([{ count: 0 }, { count: 0 }, { count: 0 }]);
+    const res = await claimDailyRefresh(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      user as any,
+      "u-weird",
+      { plan: "ADMIN", isAdmin: false },
+      3,
+      NOW,
+    );
+    expect(res.claimed).toBe(false);
+    // All three branches (A, B, C-retry) attempted — i.e. went through
+    // the normal capped path, not the admin shortcut.
+    expect(user.updateManyCalls).toHaveLength(3);
+  });
 });
 
 describe("claimDailyRefresh — `now` is reused, not re-evaluated", () => {
@@ -230,7 +306,7 @@ describe("claimDailyRefresh — `now` is reused, not re-evaluated", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       user as any,
       "u1",
-      "PRO",
+      { plan: "PRO", isAdmin: false },
       3,
       NOW,
     );
@@ -259,7 +335,7 @@ describe("claimDailyRefresh — future-dated rows are treated as 'not today'", (
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       user as any,
       "u1",
-      "PRO",
+      { plan: "PRO", isAdmin: false },
       3,
       NOW,
     );
@@ -283,7 +359,7 @@ describe("claimDailyRefresh — future-dated rows are treated as 'not today'", (
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       user as any,
       "u1",
-      "PRO",
+      { plan: "PRO", isAdmin: false },
       3,
       NOW,
     );
@@ -310,7 +386,7 @@ describe("claimDailyRefresh — post-claim count from authoritative row read", (
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       user as any,
       "u1",
-      "PRO",
+      { plan: "PRO", isAdmin: false },
       5, // wider cap so the count can plausibly be 3
       NOW,
     );
@@ -319,5 +395,29 @@ describe("claimDailyRefresh — post-claim count from authoritative row read", (
     // Authoritative read says count is 3 — caller would have estimated
     // `pre + 1` (often `2`); the helper's `count` field corrects that.
     expect(res.count).toBe(3);
+  });
+});
+
+describe("flooredRemaining — UI helper never returns a negative count", () => {
+  it("returns cap-used when used < cap", () => {
+    expect(flooredRemaining(3, 1)).toBe(2);
+    expect(flooredRemaining(10, 0)).toBe(10);
+  });
+
+  it("returns 0 when used === cap", () => {
+    expect(flooredRemaining(3, 3)).toBe(0);
+  });
+
+  it("returns 0 (NOT negative) when used > cap (admin bypass case)", () => {
+    // Admins keep incrementing the counter past the cap because the
+    // bypass branch unconditionally increments. The UI must not render
+    // "-2 refreshes left" or disable the button on a negative number.
+    expect(flooredRemaining(3, 5)).toBe(0);
+    expect(flooredRemaining(1, 999)).toBe(0);
+  });
+
+  it("returns 0 when cap is 0 (feature disabled)", () => {
+    expect(flooredRemaining(0, 0)).toBe(0);
+    expect(flooredRemaining(0, 1)).toBe(0);
   });
 });
