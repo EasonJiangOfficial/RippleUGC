@@ -13,7 +13,6 @@ import { checkRateLimit } from "@/lib/rate-limit";
 import { trackPublishedPost } from "@/lib/sync/track-published-post";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
-import { publishPostEvent } from "@/lib/redis-pubsub";
 
 const schema = z.object({
   targetId: z.string().min(1),
@@ -44,6 +43,14 @@ export async function POST(
     include: { video: true },
   });
   if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  if (!post.video) {
+    // Per migration `20260524_scheduled_post_nullable_video_id_for_drafts`,
+    // ScheduledPost.videoId can be null. A retry requires a media file.
+    return NextResponse.json(
+      { error: "Post has no video — cannot retry without media" },
+      { status: 409 },
+    );
+  }
 
   const target = await prisma.postTarget.findFirst({
     where: { id: targetId, scheduledPostId: postId },
@@ -185,22 +192,6 @@ export async function POST(
     );
   }
 
-  // Retry-target only runs on posts that already attempted a publish (the
-  // target is FAILED or stuck PUBLISHING). DRAFT posts have no targets at
-  // all, so reaching here without `post.video` would be a structural bug
-  // (target exists, post has no video) — surface a clear 409 instead of
-  // crashing on the `post.video.storagePath` access. Also keeps TypeScript
-  // happy now that `videoId` is nullable on the schema.
-  if (!post.video) {
-    return NextResponse.json(
-      {
-        error:
-          "This post has no video attached — finish setting it up in the slideout before retrying.",
-      },
-      { status: 409 },
-    );
-  }
-
   // Log
   await prisma.postLog.create({
     data: {
@@ -294,38 +285,14 @@ export async function POST(
       },
     });
 
-    // Recompute the parent post's final status now that this target is
-    // PUBLISHED. Mirrors the worker's logic at worker/index.ts:630 so the
-    // two code paths agree:
-    //   - All targets PUBLISHED                                 -> PUBLISHED
-    //   - At least one PUBLISHED + at least one CANCELLED       -> PARTIALLY_PUBLISHED
-    //     (CANCELLED targets ARE counted as "didn't go live")
-    //   - No non-published-non-cancelled targets remain         -> done
-    // Codex pass-3 P3: the previous version unconditionally wrote
-    // PUBLISHED when remaining=0, which over-reports success when a
-    // sibling target was cancelled mid-flight.
-    const targetCounts = await prisma.postTarget.groupBy({
-      by: ["status"],
-      where: { scheduledPostId: postId },
-      _count: { _all: true },
+    // Check if all targets are now published — update overall post status
+    const remaining = await prisma.postTarget.count({
+      where: { scheduledPostId: postId, status: { notIn: ["PUBLISHED", "CANCELLED"] } },
     });
-    const countOf = (s: string): number =>
-      targetCounts.find((g) => g.status === s)?._count._all ?? 0;
-    const liveCount = countOf("PUBLISHED");
-    const totalTargets = targetCounts.reduce((acc, g) => acc + g._count._all, 0);
-    const remaining = totalTargets - liveCount - countOf("CANCELLED");
-    if (remaining === 0 && liveCount > 0) {
-      const allLive = liveCount === totalTargets;
-      const finalStatus = allLive ? "PUBLISHED" : "PARTIALLY_PUBLISHED";
+    if (remaining === 0) {
       await prisma.scheduledPost.update({
         where: { id: postId },
-        data: { status: finalStatus, creativePhase: "POSTED" },
-      });
-      // Notify SSE subscribers so the planner reflects the new live state
-      // immediately (parity with the worker's post-publish event).
-      publishPostEvent(postId, {
-        status: finalStatus,
-        creativePhase: "POSTED",
+        data: { status: "PUBLISHED" },
       });
     }
 

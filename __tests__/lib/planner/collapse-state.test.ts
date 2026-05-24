@@ -1,130 +1,228 @@
 /**
- * Tests for lib/planner/collapse-state.ts — phase-keyed expand/collapse
- * persistence. Storage key bumped to v2 to invalidate legacy
- * PostStatus-based deviation sets.
+ * Tests for lib/planner/collapse-state.ts — verifies defaults, deviation
+ * semantics, toggle behavior, and localStorage round-trip.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
-  phaseKey,
+  statusKey,
   brandKey,
-  phaseDefaultExpanded,
-  brandDefaultExpanded,
-  isPhaseExpanded,
+  readDeviationSet,
+  writeDeviationSet,
+  isStatusExpanded,
   isBrandExpanded,
-  togglePhaseKey,
+  toggleStatusKey,
   toggleBrandKey,
-  showAllKey,
-  isShowAll,
-  toggleShowAll,
-  ROW_LIMIT_PER_BRAND,
+  toggleKey,
+  statusDefaultExpanded,
+  brandDefaultExpanded,
 } from "@/lib/planner/collapse-state";
 
+// ─── Mock localStorage on globalThis (node test env) ────────────────────────
+
+class MemoryStorage {
+  private map = new Map<string, string>();
+  getItem(k: string): string | null {
+    return this.map.has(k) ? (this.map.get(k) as string) : null;
+  }
+  setItem(k: string, v: string): void {
+    this.map.set(k, String(v));
+  }
+  removeItem(k: string): void {
+    this.map.delete(k);
+  }
+  clear(): void {
+    this.map.clear();
+  }
+  get length(): number {
+    return this.map.size;
+  }
+  key(i: number): string | null {
+    return [...this.map.keys()][i] ?? null;
+  }
+}
+
+let storage: MemoryStorage;
+
+beforeEach(() => {
+  storage = new MemoryStorage();
+  // Install both `window` and `window.localStorage` for the modules to find.
+  vi.stubGlobal("window", { localStorage: storage });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+// ─── Key builders ───────────────────────────────────────────────────────────
+
 describe("key builders", () => {
-  it("phaseKey", () => {
-    expect(phaseKey("FILMING")).toBe("phase:FILMING");
+  it("statusKey()", () => {
+    expect(statusKey("SCHEDULED")).toBe("status:SCHEDULED");
+    expect(statusKey("PUBLISHED")).toBe("status:PUBLISHED");
   });
-  it("brandKey", () => {
-    expect(brandKey("EDITING", "b-1")).toBe("brand:EDITING:b-1");
-  });
-});
-
-describe("phaseDefaultExpanded", () => {
-  it("active phases default expanded", () => {
-    expect(phaseDefaultExpanded("NOT_STARTED")).toBe(true);
-    expect(phaseDefaultExpanded("FILMING")).toBe(true);
-    expect(phaseDefaultExpanded("EDITING")).toBe(true);
-    expect(phaseDefaultExpanded("FEEDBACK")).toBe(true);
-  });
-  it("POSTED defaults collapsed", () => {
-    expect(phaseDefaultExpanded("POSTED")).toBe(false);
+  it("brandKey()", () => {
+    expect(brandKey("SCHEDULED", "brand-1")).toBe("brand:SCHEDULED:brand-1");
+    expect(brandKey("PUBLISHED", "cmp-XYZ")).toBe("brand:PUBLISHED:cmp-XYZ");
   });
 });
 
-describe("isPhaseExpanded (deviation toggles default)", () => {
-  it("FILMING (default expanded) with no deviation -> expanded", () => {
-    expect(isPhaseExpanded("FILMING", new Set())).toBe(true);
+// ─── Defaults ──────────────────────────────────────────────────────────────
+
+describe("defaults", () => {
+  it("active statuses default to expanded", () => {
+    expect(statusDefaultExpanded("SCHEDULED")).toBe(true);
+    expect(statusDefaultExpanded("PUBLISHING")).toBe(true);
+    expect(statusDefaultExpanded("PENDING_APPROVAL")).toBe(true);
   });
-  it("FILMING (default expanded) with deviation -> collapsed", () => {
-    expect(isPhaseExpanded("FILMING", new Set(["phase:FILMING"]))).toBe(false);
+  it("terminal statuses default to collapsed", () => {
+    expect(statusDefaultExpanded("PUBLISHED")).toBe(false);
+    expect(statusDefaultExpanded("FAILED")).toBe(false);
+    expect(statusDefaultExpanded("CANCELLED")).toBe(false);
+    expect(statusDefaultExpanded("REJECTED")).toBe(false);
+    expect(statusDefaultExpanded("PARTIALLY_PUBLISHED")).toBe(false);
   });
-  it("POSTED (default collapsed) with no deviation -> collapsed", () => {
-    expect(isPhaseExpanded("POSTED", new Set())).toBe(false);
-  });
-  it("POSTED (default collapsed) with deviation -> expanded", () => {
-    expect(isPhaseExpanded("POSTED", new Set(["phase:POSTED"]))).toBe(true);
+  it("brand groups always default to expanded", () => {
+    expect(brandDefaultExpanded()).toBe(true);
   });
 });
+
+// ─── isStatusExpanded ───────────────────────────────────────────────────────
+
+describe("isStatusExpanded — active statuses (default expanded)", () => {
+  it("returns TRUE when no deviation is recorded", () => {
+    expect(isStatusExpanded("SCHEDULED", new Set())).toBe(true);
+  });
+  it("returns FALSE when the user explicitly collapsed it", () => {
+    expect(isStatusExpanded("SCHEDULED", new Set(["status:SCHEDULED"]))).toBe(false);
+  });
+});
+
+describe("isStatusExpanded — terminal statuses (default collapsed)", () => {
+  it("returns FALSE when no deviation is recorded", () => {
+    expect(isStatusExpanded("PUBLISHED", new Set())).toBe(false);
+    expect(isStatusExpanded("FAILED", new Set())).toBe(false);
+  });
+  it("returns TRUE when the user explicitly expanded it", () => {
+    expect(isStatusExpanded("PUBLISHED", new Set(["status:PUBLISHED"]))).toBe(true);
+  });
+});
+
+// ─── isBrandExpanded ────────────────────────────────────────────────────────
 
 describe("isBrandExpanded", () => {
-  it("default expanded", () => {
-    expect(brandDefaultExpanded()).toBe(true);
-    expect(isBrandExpanded("FILMING", "b-1", new Set())).toBe(true);
+  it("returns TRUE by default", () => {
+    expect(isBrandExpanded("SCHEDULED", "brand-1", new Set())).toBe(true);
   });
-  it("deviation collapses", () => {
+  it("returns FALSE when user collapsed the brand group", () => {
     expect(
-      isBrandExpanded("FILMING", "b-1", new Set(["brand:FILMING:b-1"])),
+      isBrandExpanded("SCHEDULED", "brand-1", new Set(["brand:SCHEDULED:brand-1"])),
     ).toBe(false);
   });
 });
 
-describe("toggle helpers (immutable)", () => {
-  it("togglePhaseKey adds when absent", () => {
-    const next = togglePhaseKey("FILMING", new Set());
-    expect(next.has("phase:FILMING")).toBe(true);
+// ─── toggleKey / toggleStatusKey / toggleBrandKey ──────────────────────────
+
+describe("toggleKey", () => {
+  it("adds key when missing, returns NEW set", () => {
+    const initial = new Set<string>();
+    const next = toggleKey(initial, "foo");
+    expect(next.has("foo")).toBe(true);
+    // Immutability: original untouched.
+    expect(initial.size).toBe(0);
+    // Identity: new Set, not same reference.
+    expect(next).not.toBe(initial);
   });
-  it("togglePhaseKey removes when present", () => {
-    const next = togglePhaseKey("FILMING", new Set(["phase:FILMING"]));
-    expect(next.has("phase:FILMING")).toBe(false);
-  });
-  it("toggleBrandKey adds when absent", () => {
-    const next = toggleBrandKey("FILMING", "b-1", new Set());
-    expect(next.has("brand:FILMING:b-1")).toBe(true);
+  it("removes key when present", () => {
+    const initial = new Set<string>(["foo"]);
+    const next = toggleKey(initial, "foo");
+    expect(next.has("foo")).toBe(false);
   });
 });
 
-// ─── FIX 3 — Show all (per-brand row-limit override) ─────────────────────
-
-describe("ROW_LIMIT_PER_BRAND constant", () => {
-  it("is the documented default of 10", () => {
-    expect(ROW_LIMIT_PER_BRAND).toBe(10);
+describe("toggleStatusKey + toggleBrandKey", () => {
+  it("collapsing an active status records a deviation", () => {
+    const next = toggleStatusKey("SCHEDULED", new Set());
+    expect(isStatusExpanded("SCHEDULED", next)).toBe(false);
+  });
+  it("expanding a terminal status records a deviation", () => {
+    const next = toggleStatusKey("PUBLISHED", new Set());
+    expect(isStatusExpanded("PUBLISHED", next)).toBe(true);
+  });
+  it("toggling a brand flips its expansion state", () => {
+    const open = new Set<string>();
+    const closed = toggleBrandKey("SCHEDULED", "brand-1", open);
+    const reopened = toggleBrandKey("SCHEDULED", "brand-1", closed);
+    expect(isBrandExpanded("SCHEDULED", "brand-1", open)).toBe(true);
+    expect(isBrandExpanded("SCHEDULED", "brand-1", closed)).toBe(false);
+    expect(isBrandExpanded("SCHEDULED", "brand-1", reopened)).toBe(true);
   });
 });
 
-describe("showAllKey", () => {
-  it("uses the (phase, brand) tuple as the storage key", () => {
-    expect(showAllKey("FILMING", "b-1")).toBe("FILMING:b-1");
+// ─── Persistence round-trip ─────────────────────────────────────────────────
+
+describe("localStorage round-trip", () => {
+  it("read returns empty Set when nothing is stored", () => {
+    expect(readDeviationSet().size).toBe(0);
+  });
+
+  it("write + read preserves the Set contents", () => {
+    const original = new Set(["status:SCHEDULED", "brand:PUBLISHED:b-1"]);
+    writeDeviationSet(original);
+    const round = readDeviationSet();
+    expect(round.has("status:SCHEDULED")).toBe(true);
+    expect(round.has("brand:PUBLISHED:b-1")).toBe(true);
+    expect(round.size).toBe(2);
+  });
+
+  it("read returns empty Set on corrupted JSON", () => {
+    storage.setItem("planner-table-deviations-v1", "{not valid json");
+    expect(readDeviationSet().size).toBe(0);
+  });
+
+  it("read returns empty Set when stored value is not an array", () => {
+    storage.setItem(
+      "planner-table-deviations-v1",
+      JSON.stringify({ this: "is not an array" }),
+    );
+    expect(readDeviationSet().size).toBe(0);
+  });
+
+  it("read filters out non-string entries", () => {
+    storage.setItem(
+      "planner-table-deviations-v1",
+      JSON.stringify(["status:SCHEDULED", 42, null, "brand:PUBLISHED:x"]),
+    );
+    const round = readDeviationSet();
+    expect(round.size).toBe(2);
+    expect(round.has("status:SCHEDULED")).toBe(true);
+    expect(round.has("brand:PUBLISHED:x")).toBe(true);
+  });
+
+  it("write swallows quota errors silently", () => {
+    // Replace localStorage with one that throws on setItem.
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: () => null,
+        setItem: () => {
+          throw new Error("QuotaExceeded");
+        },
+        removeItem: () => {},
+      },
+    });
+    // Should not throw.
+    expect(() => writeDeviationSet(new Set(["foo"]))).not.toThrow();
   });
 });
 
-describe("isShowAll", () => {
-  it("default (empty set) is false — collapsed-to-first-N", () => {
-    expect(isShowAll("FILMING", "b-1", new Set())).toBe(false);
-  });
-  it("membership in the set means expanded", () => {
-    expect(
-      isShowAll("FILMING", "b-1", new Set([showAllKey("FILMING", "b-1")])),
-    ).toBe(true);
-  });
-  it("entries are scoped per (phase, brand) — different keys don't collide", () => {
-    const set = new Set([showAllKey("FILMING", "b-1")]);
-    expect(isShowAll("EDITING", "b-1", set)).toBe(false);
-    expect(isShowAll("FILMING", "b-2", set)).toBe(false);
-  });
-});
+// ─── SSR safety ────────────────────────────────────────────────────────────
 
-describe("toggleShowAll (immutable)", () => {
-  it("adds when absent", () => {
-    const next = toggleShowAll("FILMING", "b-1", new Set());
-    expect(next.has("FILMING:b-1")).toBe(true);
+describe("SSR safety (no window)", () => {
+  it("readDeviationSet returns empty Set when window is undefined", () => {
+    vi.stubGlobal("window", undefined);
+    expect(readDeviationSet().size).toBe(0);
   });
-  it("removes when present", () => {
-    const next = toggleShowAll("FILMING", "b-1", new Set(["FILMING:b-1"]));
-    expect(next.has("FILMING:b-1")).toBe(false);
-  });
-  it("returns a NEW Set (immutability)", () => {
-    const original = new Set<string>();
-    const next = toggleShowAll("FILMING", "b-1", original);
-    expect(next).not.toBe(original);
-    expect(original.size).toBe(0);
+  it("writeDeviationSet is a no-op when window is undefined", () => {
+    vi.stubGlobal("window", undefined);
+    expect(() => writeDeviationSet(new Set(["foo"]))).not.toThrow();
   });
 });

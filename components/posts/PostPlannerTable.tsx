@@ -3,42 +3,32 @@
 /**
  * PostPlannerTable — Notion-style database table for the post planner.
  *
- * Sections are grouped by `creativePhase` (NOT_STARTED -> FILMING ->
- * EDITING -> FEEDBACK -> POSTED), independent of the publishing pipeline
- * `status` (which still drives the worker). Status is shown as a small
- * secondary badge on each row so creators see worker-side state at a
- * glance.
+ * Visual model (matching a Notion database with toggled grouping):
+ *   ─── ▼ Scheduled ──────────────────────────── 12 posts ──
+ *     ▼ liftoff                                       6
+ *        ┌─ Aa Name      Status   Platforms  Reference  Scheduled  Views
+ *        │  Post 1       Scheduled  ig tt    + Add ref  May 22     —
+ *        │  Post 2       Scheduled  yt       (thumb)…   May 23     —
+ *        + New page
+ *     ▼ phrasly                                       6
+ *        ...
+ *   ─── ▶ Published ──────────────────────────── 4 posts ──
  *
  * Wiring:
- *   - Fetches `/api/posts` + `/api/campaigns`.
- *   - Polls every 15s.
+ *   - Fetches `/api/posts` + `/api/campaigns` (same as PostPlanner).
+ *   - Polls every 15s to mirror PostPlanner behavior.
  *   - Listens for `ripple:planner-refresh` window events.
- *   - Row click -> `onRowClick(campaignId, scheduledDate, postId)`, the
- *     existing slideout signature.
+ *   - Row click → `onRowClick(campaignId, scheduledDate, postId)`, the
+ *     existing slideout signature used by PlannerSlideout.
+ *
+ * State:
+ *   - `deviations` Set<string> persisted in localStorage via
+ *     lib/planner/collapse-state.ts (default expand/collapse computed there).
+ *   - `query` for the search bar (filters by description or brand label).
  */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  DndContext,
-  PointerSensor,
-  KeyboardSensor,
-  useSensor,
-  useSensors,
-  closestCenter,
-  useDroppable,
-  type DragEndEvent,
-  type DragStartEvent,
-  type DragOverEvent,
-  DragOverlay,
-} from "@dnd-kit/core";
-import {
-  SortableContext,
-  useSortable,
-  verticalListSortingStrategy,
-  sortableKeyboardCoordinates,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import {
   ChevronRight,
   Type as TypeIcon,
@@ -51,9 +41,6 @@ import {
   Inbox,
   Image as ImageIcon,
   Video as VideoIcon,
-  Layers,
-  X,
-  GripVertical,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -66,11 +53,11 @@ import {
   type ReferenceVideoCellPost,
 } from "@/components/posts/ReferenceVideoCell";
 import {
-  applyOptimisticPhase,
+  applyOptimisticStatus,
   mergeWithPending,
-  rollbackPhase,
+  rollbackStatus,
   toastMessageForError,
-} from "@/lib/planner/creative-phase-picker";
+} from "@/lib/planner/status-picker";
 import {
   applyReferenceVideoChange,
   mergeReferenceVideoWithPending,
@@ -85,36 +72,18 @@ import {
   platformsForPost,
   type PlannerCampaign,
   type PlannerPost,
-  type PhaseGroup,
+  type StatusGroup,
   type BrandGroup,
   type PostStatus,
 } from "@/lib/planner/grouping";
 import {
-  PHASE_PILL_STYLES,
-  coerceCreativePhase,
-  type CreativePhase,
-} from "@/lib/planner/creative-phase";
-import { EmptyStatusRow } from "@/components/posts/EmptyStatusRow";
-import {
-  isPhaseExpanded,
+  isStatusExpanded,
   isBrandExpanded,
   readDeviationSet,
   writeDeviationSet,
-  togglePhaseKey,
+  toggleStatusKey,
   toggleBrandKey,
-  isShowAll,
-  readShowAllSet,
-  toggleShowAll,
-  writeShowAllSet,
 } from "@/lib/planner/collapse-state";
-import {
-  sliceBrandPosts,
-} from "@/lib/planner/brand-row-limit";
-import {
-  computeSortOrder,
-  rebalanceSortOrders,
-  type SortOrderRow,
-} from "@/lib/planner/sort-order";
 import {
   DEFAULT_VIEW,
   readView,
@@ -122,33 +91,26 @@ import {
   writeView,
   type PlannerView,
 } from "@/lib/planner/view-state";
-import {
-  QUICK_ADD_SLOT,
-  buildSections,
-  deriveAddPostArgs,
-} from "@/lib/planner/sections";
-import {
-  buildOptimisticDraft,
-  makeTempDraftId,
-  reconcileOptimisticDraft,
-  rollbackOptimisticDraft,
-  type OptimisticPost,
-} from "@/lib/planner/draft-row";
-import {
-  buildPlaceholderRows,
-  isPlaceholderRow,
-} from "@/lib/planner/placeholder-rows";
-import { deleteActionFor } from "@/lib/planner/delete-decision";
+
+// ─── Props ─────────────────────────────────────────────────────────────────
 
 export interface PostPlannerTableProps {
+  /**
+   * Open the existing PlannerSlideout. Matches the legacy PostPlanner
+   * `onBlockClick` signature so the wiring in app/posts/create/page.tsx
+   * stays unchanged.
+   */
   onRowClick: (
     campaignId: string,
     date: string,
     postId?: string,
     slotIndex?: number,
   ) => void;
+  /** Increment to force a data refresh (set by parent after slideout closes). */
   refreshKey?: number;
 }
+
+// ─── Local API types (mirrors the JSON returned by /api/posts) ─────────────
 
 interface ApiCampaign {
   id: string;
@@ -156,14 +118,6 @@ interface ApiCampaign {
   color: string | null;
   brandId: string | null;
   brand?: { id: string; brandName: string | null } | null;
-  /**
-   * Daily video target — drives placeholder-row generation for the
-   * NOT_STARTED section. The API already returns this field from GET
-   * /api/campaigns (it's a column on the Campaign model). Defaults to 0
-   * defensively so older clients without the field don't crash, but real
-   * data always carries the value.
-   */
-  dailyVideos?: number;
 }
 
 interface ApiTarget {
@@ -174,23 +128,19 @@ interface ApiTarget {
 interface ApiPost {
   id: string;
   status: string;
-  /** Server-default NOT_STARTED — see prisma/schema.prisma CreativePhase. */
-  creativePhase: string;
   description: string | null;
   scheduledAt: string;
   campaignId: string | null;
   video?: { id: string; filename: string; thumbnailUrl: string | null } | null;
   targets?: ApiTarget[];
+  // Reference-video link fields (additive, nullable — backend ships these
+  // on every GET /api/posts response when the columns are populated).
   referenceVideoType?: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO" | null;
   referenceVideoId?: string | null;
   referenceVideoSnapshot?: unknown;
-  /**
-   * FIX 4 — DnD sort order. Server-side this is an `Int` (see schema).
-   * The planner orders sections by sortOrder DESC; reorders use a
-   * fractional-indexing midpoint between adjacent rows.
-   */
-  sortOrder?: number;
 }
+
+// ─── Platform icon strip ───────────────────────────────────────────────────
 
 function PlatformGlyph({ platform }: { platform: string }) {
   const common = "w-3.5 h-3.5";
@@ -209,6 +159,8 @@ function PlatformGlyph({ platform }: { platform: string }) {
       );
   }
 }
+
+// ─── Helpers ───────────────────────────────────────────────────────────────
 
 function formatViews(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
@@ -233,6 +185,7 @@ function firstLine(text: string | null): string {
   return line.length > 80 ? `${line.slice(0, 80)}…` : line;
 }
 
+// Filter posts by query (description contains OR brand label contains).
 function matchesQuery(
   post: PlannerPost,
   brandLabel: string,
@@ -244,6 +197,8 @@ function matchesQuery(
   return (post.description ?? "").toLowerCase().includes(q);
 }
 
+// ─── Main component ────────────────────────────────────────────────────────
+
 export function PostPlannerTable({
   onRowClick,
   refreshKey,
@@ -253,85 +208,73 @@ export function PostPlannerTable({
   const [posts, setPosts] = useState<ApiPost[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [query, setQuery] = useState("");
-  const [pendingPhase, setPendingPhase] = useState<
-    ReadonlyMap<string, CreativePhase>
+  /**
+   * In-flight status mutations keyed by post id. The value is the post's
+   * status BEFORE the optimistic write — used by the rollback path so we
+   * can revert the row to its previous group/position on a 4xx/5xx response.
+   *
+   * Tracking it here (rather than threading rollback state through the
+   * StatusPicker) keeps the picker dumb and centralizes "the row currently
+   * has a pending mutation" knowledge in the parent, where we can both:
+   *   - Disable the picker on the affected row to prevent double-mutations.
+   *   - Suppress polling-based status overwrites for that row (we don't
+   *     want a stale poll response clobbering the optimistic value mid-write).
+   */
+  const [pendingStatus, setPendingStatus] = useState<
+    ReadonlyMap<string, PostStatus>
   >(() => new Map());
-  const pendingPhaseRef = useRef<ReadonlyMap<string, CreativePhase>>(new Map());
+  // Ref mirror so the polling fetch (stable useCallback) reads the LATEST
+  // pending set without re-creating the closure on every mutation.
+  //
+  // Updated SYNCHRONOUSLY at every mutation site below — not via useEffect.
+  // codex-review-3: a useEffect-based mirror lags by a render, leaving a
+  // window where setPendingStatus has run but the ref still reads empty.
+  // A poll resolving in that window would call mergeWithPending with an
+  // empty Map and clobber the optimistic write.
+  const pendingStatusRef = useRef<ReadonlyMap<string, PostStatus>>(new Map());
+
+  /**
+   * In-flight reference-video mutations keyed by post id. Used the same
+   * way as pendingStatus: a row in this set has the LOCAL reference
+   * fields preserved across polling refreshes so a stale 15s poll
+   * doesn't bounce the chip back to its pre-mutation state
+   * (codex-review-pass-2-2).
+   *
+   * Stored as a ref because the polling fetch needs the LATEST value
+   * synchronously, not the value captured when fetchData's closure was
+   * created.
+   */
   const pendingRefVideoRef = useRef<Set<string>>(new Set());
 
-  /**
-   * Optimistic-draft temp ids currently waiting on POST /api/posts/draft.
-   * fetchData() preserves these rows verbatim across polling refreshes so
-   * a poll resolving mid-flight doesn't drop the placeholder before the
-   * server response lands. Each createDraftPost() call adds its tempId
-   * here on optimistic insert, removes it on either reconcile or rollback.
-   * Stored as a ref so the polling closure reads the LATEST value.
-   */
-  const pendingDraftRef = useRef<Set<string>>(new Set());
-
-  /**
-   * Set of currently-in-flight + Add clicks (per-campaign or "global"
-   * for unbound + Add). Used to disable re-clicking the same button
-   * while its draft is being created — prevents double-clicks from
-   * minting two draft rows when the user impatiently re-clicks.
-   */
-  const [pendingAdds, setPendingAdds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  // View tab — "active" hides terminal-status posts, "all" shows everything.
+  // We start with DEFAULT_VIEW for SSR consistency, then hydrate from
+  // localStorage after mount (mirrors the deviations pattern below).
   const [view, setView] = useState<PlannerView>(DEFAULT_VIEW);
   const [deviations, setDeviations] = useState<Set<string>>(() => new Set());
-  const [showAllSet, setShowAllSet] = useState<Set<string>>(() => new Set());
   const [today, setToday] = useState<string>(() => format(new Date(), "yyyy-MM-dd"));
   const prevRefreshKey = useRef(refreshKey);
 
-  /**
-   * FIX 2 — placeholder rows the user dismissed (X icon). Stored as a
-   * Set of placeholder ids so a dismissal survives polling refreshes
-   * for the rest of the session (resets at midnight when `today` ticks).
-   */
-  const [dismissedPlaceholders, setDismissedPlaceholders] = useState<Set<string>>(
-    () => new Set(),
-  );
+  // ─── Data fetch ──────────────────────────────────────────────────────────
+  //
+  // The planner triggers fetchData from FOUR places (initial mount,
+  // refreshKey change, 15s poll, ripple:planner-refresh event). Without
+  // ordering protection, a stale request that completes late can clobber a
+  // fresher result. Use a monotonic sequence id: only apply the response if
+  // it's still the most recent issued request.
 
-  /**
-   * FIX 2 — confirm dialog for deleting SCHEDULED / PUBLISHING posts.
-   * Closed when null; carries the post snapshot when a confirm is open.
-   */
-  const [deleteConfirm, setDeleteConfirm] = useState<{
-    postId: string;
-    title: string;
-  } | null>(null);
-
-  /**
-   * FIX 4 — drag overlay snapshot. `activeId` is the id of the row
-   * currently being dragged; the DragOverlay renders a faded clone in
-   * the cursor while the original stays in place. `activeOverPhase`
-   * tracks the phase header the cursor is currently hovering so the
-   * destination is highlighted.
-   */
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [activeOverPhase, setActiveOverPhase] = useState<CreativePhase | null>(
-    null,
-  );
-
-  /**
-   * FIX 4 — clear today's date set whenever it rolls over so dismissed
-   * placeholder ids (which encode today's date) are freshly available
-   * to be regenerated.
-   */
-  useEffect(() => {
-    setDismissedPlaceholders(new Set());
-  }, [today]);
-
-  const setPendingPhaseSafe = useCallback(
+  // Mutator that keeps pendingStatusRef in lock-step with setPendingStatus.
+  // Call this from every mutation site so the ref is current BEFORE any
+  // setPosts / setPendingStatus call returns, eliminating the lag window
+  // a useEffect-based mirror would leave open.
+  const setPendingStatusSafe = useCallback(
     (
       updater: (
-        prev: ReadonlyMap<string, CreativePhase>,
-      ) => ReadonlyMap<string, CreativePhase>,
+        prev: ReadonlyMap<string, PostStatus>,
+      ) => ReadonlyMap<string, PostStatus>,
     ) => {
-      const next = updater(pendingPhaseRef.current);
-      pendingPhaseRef.current = next;
-      setPendingPhase(next);
+      const next = updater(pendingStatusRef.current);
+      pendingStatusRef.current = next;
+      setPendingStatus(next);
     },
     [],
   );
@@ -348,53 +291,44 @@ export function PostPlannerTable({
       if (!campaignsRes.ok || !postsRes.ok) return;
       const campaignsData = (await campaignsRes.json()) as ApiCampaign[];
       const postsData = (await postsRes.json()) as ApiPost[];
+      // Drop the result if a newer request was issued while we awaited.
       if (mySeq !== fetchSeq.current) return;
       setCampaigns(campaignsData);
+      // Merge incoming server posts with any locally-pending optimistic
+      // writes so a stale 15s poll doesn't clobber an in-flight mutation:
+      //   * Status picker — pendingStatusRef (codex-review-2)
+      //   * Reference video — pendingRefVideoRef (codex-review-pass-2-2)
       setPosts((prev) => {
-        // Codex P1.4 / P1.5: suppress restoring rows that the user has
-        // optimistically deleted. The DELETE handler holds the row id
-        // in pendingDeleteRef until the API resolves; during that
-        // window we must not let a stale poll re-insert it.
-        const filteredIncoming =
-          pendingDeleteRef.current.size === 0
-            ? postsData
-            : postsData.filter((p) => !pendingDeleteRef.current.has(p.id));
-        const phaseMerged = mergeWithPending(
-          filteredIncoming,
+        const statusMerged = mergeWithPending(
+          postsData,
           prev,
-          pendingPhaseRef.current,
+          pendingStatusRef.current,
         );
-        const refMerged = mergeReferenceVideoWithPending(
-          phaseMerged,
+        return mergeReferenceVideoWithPending(
+          statusMerged,
           prev,
           pendingRefVideoRef.current,
         ) as ApiPost[];
-        // Re-attach any optimistic temp drafts that are still in flight
-        // (POST /api/posts/draft hasn't returned yet). Without this, a
-        // poll resolving between the optimistic setPosts and the fetch
-        // response would silently drop the placeholder. The reconcile
-        // step still runs on the POST response, swapping temp → real id
-        // (or appending if the poll already swept it in).
-        if (pendingDraftRef.current.size === 0) return refMerged;
-        const tempRows = prev.filter((p) => pendingDraftRef.current.has(p.id));
-        if (tempRows.length === 0) return refMerged;
-        return [...refMerged, ...tempRows];
       });
     } catch (err) {
+      // Surface in dev — recoverable in prod via the next poll cycle.
       // eslint-disable-next-line no-console
       console.warn("[planner-table] data fetch failed:", err);
     } finally {
+      // Only flip loading off for the latest request, otherwise we may
+      // hide the spinner before the latest one completes.
       if (mySeq === fetchSeq.current) setIsLoading(false);
     }
   }, []);
 
+  // Initial fetch + load collapse state from localStorage (after mount only).
   useEffect(() => {
     fetchData();
     setDeviations(readDeviationSet());
-    setShowAllSet(readShowAllSet());
     setView(readView());
   }, [fetchData]);
 
+  // Refresh on refreshKey change.
   useEffect(() => {
     if (prevRefreshKey.current !== refreshKey) {
       prevRefreshKey.current = refreshKey;
@@ -402,17 +336,22 @@ export function PostPlannerTable({
     }
   }, [refreshKey, fetchData]);
 
+  // Poll every 15s.
   useEffect(() => {
     const id = setInterval(() => fetchData(), 15_000);
     return () => clearInterval(id);
   }, [fetchData]);
 
+  // External refresh signal (kept compatible with the existing
+  // `ripple:planner-refresh` event used elsewhere in the app).
   useEffect(() => {
     const handler = () => fetchData();
     window.addEventListener("ripple:planner-refresh", handler);
     return () => window.removeEventListener("ripple:planner-refresh", handler);
   }, [fetchData]);
 
+  // Recompute "today" at midnight so the "+ New page" button targets the
+  // correct date if the user leaves the page open across days.
   useEffect(() => {
     const id = setInterval(() => {
       const nowKey = format(new Date(), "yyyy-MM-dd");
@@ -421,48 +360,35 @@ export function PostPlannerTable({
     return () => clearInterval(id);
   }, []);
 
+  // ─── Group computation ──────────────────────────────────────────────────
+
+  // View filter — applied BEFORE grouping so empty terminal status groups
+  // disappear entirely in "active" view (no orphan headers). The grouping
+  // logic already drops zero-post status buckets, so reducing the input set
+  // is the cleanest way to hide them. Delegated to visiblePostsForView so
+  // the same filter runs in tests (no parallel re-implementation).
+  //
+  // We do NOT overlay `pendingStatus` here. The optimistic write directly
+  // mutates `posts` immediately (so the row jumps to the new group right
+  // away). pendingStatus tracks the PRE-mutation status so a 4xx/5xx
+  // rollback can restore the original — it isn't a source-of-truth for
+  // the current displayed status.
   const visiblePosts: PlannerPost[] = useMemo(() => {
     return visiblePostsForView(posts as PlannerPost[], view);
   }, [posts, view]);
 
-  /**
-   * Augment the visible-posts list with synthetic placeholder rows that
-   * represent each campaign's `dailyVideos` quota for upcoming days. The
-   * placeholders only land in the NOT_STARTED section (where the helper
-   * always emits creativePhase=NOT_STARTED), so other phases see exactly
-   * the real rows.
-   *
-   * Skipped while a search query is active — placeholders aren't searchable
-   * content and would clutter the result list.
-   */
-  const postsWithPlaceholders: PlannerPost[] = useMemo(() => {
-    if (query.trim()) return visiblePosts;
-    const notStarted = visiblePosts.filter(
-      (p) => coerceCreativePhase(p.creativePhase) === "NOT_STARTED",
-    );
-    const placeholders = buildPlaceholderRows({
-      today,
-      campaigns: campaigns
-        .filter((c) => typeof c.dailyVideos === "number" && c.dailyVideos > 0)
-        .map((c) => ({ id: c.id, dailyVideos: c.dailyVideos as number })),
-      existingNotStarted: notStarted,
-    });
-    // FIX 2 — drop any placeholders the user dismissed via the hover-X.
-    const kept = placeholders.filter((p) => !dismissedPlaceholders.has(p.id));
-    if (kept.length === 0) return visiblePosts;
-    return [...visiblePosts, ...kept];
-  }, [visiblePosts, campaigns, today, query, dismissedPlaceholders]);
+  const grouped: StatusGroup[] = useMemo(() => {
+    return groupPosts(visiblePosts, campaigns as PlannerCampaign[]);
+  }, [visiblePosts, campaigns]);
 
-  const grouped: PhaseGroup[] = useMemo(() => {
-    return groupPosts(postsWithPlaceholders, campaigns as PlannerCampaign[]);
-  }, [postsWithPlaceholders, campaigns]);
-
-  const filtered: PhaseGroup[] = useMemo(() => {
+  // Apply search filter — produces a parallel structure where empty groups
+  // are dropped so the search results look clean.
+  const filtered: StatusGroup[] = useMemo(() => {
     if (!query.trim()) return grouped;
-    const out: PhaseGroup[] = [];
-    for (const phaseGroup of grouped) {
+    const out: StatusGroup[] = [];
+    for (const status of grouped) {
       const brandGroups: BrandGroup[] = [];
-      for (const brand of phaseGroup.brandGroups) {
+      for (const brand of status.brandGroups) {
         const keptPosts = brand.posts.filter((p) =>
           matchesQuery(p, brand.label, query),
         );
@@ -471,33 +397,25 @@ export function PostPlannerTable({
       }
       if (brandGroups.length === 0) continue;
       const totalPosts = brandGroups.reduce((acc, g) => acc + g.posts.length, 0);
-      out.push({ phase: phaseGroup.phase, totalPosts, brandGroups });
+      out.push({ status: status.status, totalPosts, brandGroups });
     }
     return out;
   }, [grouped, query]);
 
-  const totalVisiblePosts = useMemo(
-    () => filtered.reduce((acc, g) => acc + g.totalPosts, 0),
-    [filtered],
-  );
+  // ─── Toggle handlers ────────────────────────────────────────────────────
 
-  const sections = useMemo(
-    () => buildSections(filtered, view, query),
-    [filtered, view, query],
-  );
-
-  const handleTogglePhase = useCallback((phase: CreativePhase) => {
+  const handleToggleStatus = useCallback((status: PostStatus) => {
     setDeviations((prev) => {
-      const next = togglePhaseKey(phase, prev);
+      const next = toggleStatusKey(status, prev);
       writeDeviationSet(next);
       return next;
     });
   }, []);
 
   const handleToggleBrand = useCallback(
-    (phase: CreativePhase, groupKey: string) => {
+    (status: PostStatus, groupKey: string) => {
       setDeviations((prev) => {
-        const next = toggleBrandKey(phase, groupKey, prev);
+        const next = toggleBrandKey(status, groupKey, prev);
         writeDeviationSet(next);
         return next;
       });
@@ -505,643 +423,7 @@ export function PostPlannerTable({
     [],
   );
 
-  /**
-   * FIX 3 — "Show all (N)" / "Show less" toggle for a brand sub-group.
-   * Per-(phase, brand) state persists in localStorage so a polling
-   * refresh doesn't collapse the user's expansion.
-   */
-  const handleToggleShowAll = useCallback(
-    (phase: CreativePhase, groupKey: string) => {
-      setShowAllSet((prev) => {
-        const next = toggleShowAll(phase, groupKey, prev);
-        writeShowAllSet(next);
-        return next;
-      });
-    },
-    [],
-  );
-
-  /**
-   * FIX 2 — dismiss a placeholder row locally (no API hit; placeholders
-   * are synthetic). The id is encoded with today's date, so dismissals
-   * naturally reset at midnight when the placeholder generator picks a
-   * fresh date string.
-   */
-  const handleDismissPlaceholder = useCallback((placeholderId: string) => {
-    setDismissedPlaceholders((prev) => {
-      if (prev.has(placeholderId)) return prev;
-      const next = new Set(prev);
-      next.add(placeholderId);
-      return next;
-    });
-  }, []);
-
-  /**
-   * FIX 2 — DELETE a real post optimistically. Real rows in
-   * NOT_STARTED/FILMING/EDITING/FEEDBACK delete immediately; SCHEDULED
-   * and PUBLISHING rows are confirmed via dialog (caller decides).
-   *
-   * Optimistic: snapshot the row, drop it from local state, fire the
-   * DELETE, and re-insert on failure with a toast.
-   */
-  /**
-   * Codex P1.4/P1.5: track delete-in-flight ids so:
-   *   - the fetchData polling preservation pass can SUPPRESS restoring
-   *     a row we're actively deleting (success path), AND
-   *   - the rollback de-dupes via `prev.some(p.id === postId)` instead
-   *     of blindly appending (would double-list the row if a poll had
-   *     already restored it between optimistic removal and failure).
-   */
-  const pendingDeleteRef = useRef<Set<string>>(new Set());
-
-  const handleDeletePost = useCallback(
-    async (postId: string): Promise<void> => {
-      // Snapshot for rollback. Skip if the row is already gone (e.g.
-      // double-click triggered two requests).
-      let snapshot: ApiPost | null = null;
-      setPosts((prev) => {
-        const found = prev.find((p) => p.id === postId);
-        if (!found) return prev;
-        snapshot = found;
-        return prev.filter((p) => p.id !== postId);
-      });
-      if (!snapshot) return;
-
-      // Mark as in-flight so the fetchData poll-merge skips this row
-      // if it tries to push it back in.
-      pendingDeleteRef.current.add(postId);
-      // Invalidate any in-flight fetch so it can't restore the row.
-      fetchSeq.current += 1;
-
-      try {
-        const res = await fetch(`/api/posts/${postId}`, { method: "DELETE" });
-        if (!res.ok) {
-          let body: unknown = null;
-          try {
-            body = await res.json();
-          } catch {
-            /* ignore */
-          }
-          // Rollback: re-insert ONLY IF the row isn't already back. A
-          // poll that resolved between our optimistic remove and the
-          // failure may have already restored it (without sortOrder /
-          // metadata changes, that's fine — keep the polled copy).
-          setPosts((prev) => {
-            if (prev.some((p) => p.id === postId)) return prev;
-            return [...prev, snapshot as ApiPost];
-          });
-          const msg =
-            body &&
-            typeof body === "object" &&
-            "error" in (body as Record<string, unknown>) &&
-            typeof (body as { error: unknown }).error === "string"
-              ? (body as { error: string }).error
-              : "Couldn't delete post";
-          toast.error(msg);
-        } else {
-          // Success — if polling restored the row before DELETE
-          // resolved, sweep it back out so the user doesn't see a
-          // zombie.
-          setPosts((prev) => {
-            if (!prev.some((p) => p.id === postId)) return prev;
-            return prev.filter((p) => p.id !== postId);
-          });
-        }
-      } catch (err) {
-        setPosts((prev) => {
-          if (prev.some((p) => p.id === postId)) return prev;
-          return [...prev, snapshot as ApiPost];
-        });
-        toast.error(
-          err instanceof Error ? err.message : "Network error — couldn't delete",
-        );
-      } finally {
-        pendingDeleteRef.current.delete(postId);
-        fetchSeq.current += 1;
-      }
-    },
-    [toast],
-  );
-
-  /**
-   * FIX 2 — entry point from the row-level X icon. Decides between
-   * silent dismiss (placeholder), immediate delete (early phases), or
-   * a confirm dialog (SCHEDULED/PUBLISHING). POSTED is hidden upstream
-   * so the X icon never renders for it.
-   */
-  const handleRowDeleteRequest = useCallback(
-    (post: ApiPost) => {
-      const action = deleteActionFor({
-        postId: post.id,
-        status: post.status,
-        creativePhase: post.creativePhase,
-      });
-      switch (action) {
-        case "dismiss":
-          handleDismissPlaceholder(post.id);
-          return;
-        case "confirm":
-          // SCHEDULED + PUBLISHING are the "will-publish" statuses —
-          // confirm before destruction so the user can't accidentally
-          // trash a post that's seconds from going live.
-          setDeleteConfirm({
-            postId: post.id,
-            title: firstLine(post.description),
-          });
-          return;
-        case "delete":
-          // Early-phase real posts (NOT_STARTED / FILMING / EDITING /
-          // FEEDBACK pre-publish) delete optimistically — no worker work
-          // is wasted.
-          void handleDeletePost(post.id);
-          return;
-        case "hidden":
-          // X icon shouldn't render for POSTED; defensive no-op.
-          return;
-      }
-    },
-    [handleDismissPlaceholder, handleDeletePost],
-  );
-
-  const confirmScheduledDelete = useCallback(() => {
-    if (!deleteConfirm) return;
-    const postId = deleteConfirm.postId;
-    setDeleteConfirm(null);
-    void handleDeletePost(postId);
-  }, [deleteConfirm, handleDeletePost]);
-
-  // ─── FIX 4 — Drag and drop ──────────────────────────────────────────────
-
-  /**
-   * dnd-kit sensors. PointerSensor with a small activation distance so a
-   * plain click on the row body still opens the slideout (the grip
-   * handle's own activation also works because it covers the same
-   * pointer events). KeyboardSensor wires arrow-key reordering for a11y.
-   */
-  const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: { distance: 6 },
-    }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates,
-    }),
-  );
-
-  /**
-   * Build the (phase, campaignId) → ordered real-post-id list. Codex
-   * pass-1 P1.1: DnD math MUST scope by the (phase, campaign) section
-   * the user actually sees, not the whole phase. A drop "between" rows
-   * from a different campaign would otherwise compute neighbours from
-   * the wrong section and persist a sortOrder on the dragged row's
-   * original campaign, scrambling both sections.
-   *
-   * Key shape: `${phase}|${campaignId ?? '__uncat__'}` so the
-   * uncategorised bucket is distinguishable from any real campaign.
-   *
-   * Also flat-listed under `dndIdsByPhase` so SortableContext can
-   * register the phase-level sortable. SortableContext on a flat
-   * id list across brands is still useful because dnd-kit needs to
-   * KNOW the id during drag — neighbour math, however, is per
-   * (phase, campaign) below.
-   */
-  const sectionKey = useCallback(
-    (phase: CreativePhase, campaignId: string | null): string =>
-      `${phase}|${campaignId ?? "__uncat__"}`,
-    [],
-  );
-
-  /**
-   * Codex pass-1 P2.2: the per-phase SortableContext id list must mirror
-   * the VISIBLE row list — otherwise keyboard-sorting could navigate to
-   * rows the user can't see (hidden behind "Show all"), and the index
-   * math would diverge from the DOM. We re-run the same sliceBrandPosts
-   * the BrandTable uses so the two stay in lockstep.
-   */
-  const dndIdsByPhase = useMemo(() => {
-    const out = new Map<CreativePhase, string[]>();
-    for (const section of sections) {
-      const ids: string[] = [];
-      for (const brand of section.brandGroups) {
-        const slice = sliceBrandPosts({
-          posts: brand.posts,
-          isShowAll: isShowAll(section.phase, brand.key, showAllSet),
-        });
-        for (const post of slice.visible) {
-          if (isPlaceholderRow(post.id)) continue;
-          ids.push(post.id);
-        }
-      }
-      out.set(section.phase, ids);
-    }
-    return out;
-  }, [sections, showAllSet]);
-
-  /**
-   * Per-section ordered id list keyed by `${phase}|${campaignId}`.
-   * THIS is what handleDragEnd consults for neighbour computation —
-   * never the phase-flat list.
-   */
-  const dndIdsBySection = useMemo(() => {
-    const out = new Map<string, string[]>();
-    for (const section of sections) {
-      for (const brand of section.brandGroups) {
-        // A brand group can contain posts from multiple campaigns
-        // (e.g. uncategorised bucket); bucket strictly by campaignId.
-        // Mirror sliceBrandPosts so hidden rows aren't drop targets.
-        const slice = sliceBrandPosts({
-          posts: brand.posts,
-          isShowAll: isShowAll(section.phase, brand.key, showAllSet),
-        });
-        for (const post of slice.visible) {
-          if (isPlaceholderRow(post.id)) continue;
-          const key = sectionKey(section.phase, post.campaignId);
-          const list = out.get(key);
-          if (list) {
-            list.push(post.id);
-          } else {
-            out.set(key, [post.id]);
-          }
-        }
-      }
-    }
-    return out;
-  }, [sections, sectionKey, showAllSet]);
-
-  /**
-   * Lookup: postId → its current phase + adjacent siblings. Used by
-   * onDragEnd to compute the new sortOrder from neighbours.
-   */
-  const findPostById = useCallback(
-    (postId: string): ApiPost | undefined => {
-      return posts.find((p) => p.id === postId);
-    },
-    [posts],
-  );
-
-  /**
-   * PATCH a single post with sortOrder (and optionally creativePhase).
-   * Optimistic: the caller has already applied the change to local
-   * state. We just persist; on failure, refetch to re-sync and toast.
-   */
-  const patchSortOrder = useCallback(
-    async (
-      postId: string,
-      sortOrder: number,
-      creativePhase?: CreativePhase,
-    ): Promise<boolean> => {
-      try {
-        const body: Record<string, unknown> = { sortOrder };
-        if (creativePhase) body.creativePhase = creativePhase;
-        const res = await fetch(`/api/posts/${postId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-        if (!res.ok) {
-          let parsed: unknown = null;
-          try {
-            parsed = await res.json();
-          } catch {
-            /* ignore */
-          }
-          const msg =
-            parsed &&
-            typeof parsed === "object" &&
-            "error" in (parsed as Record<string, unknown>) &&
-            typeof (parsed as { error: unknown }).error === "string"
-              ? (parsed as { error: string }).error
-              : "Couldn't reorder post";
-          toast.error(msg);
-          return false;
-        }
-        return true;
-      } catch (err) {
-        toast.error(
-          err instanceof Error ? err.message : "Network error during reorder",
-        );
-        return false;
-      }
-    },
-    [toast],
-  );
-
-  /**
-   * Batch-rebalance a section's sortOrders to a clean integer sequence.
-   * Fires when the midpoint math signals an over-tight gap. Best-effort:
-   * a failure here doesn't undo the user's drop (the per-row PATCH
-   * already succeeded). We just log + toast so the user sees that
-   * subsequent drops in the same section might need a follow-up.
-   */
-  const rebalanceSection = useCallback(
-    async (
-      phase: CreativePhase,
-      campaignId: string | null,
-      sectionRows: ReadonlyArray<SortOrderRow>,
-    ): Promise<void> => {
-      if (sectionRows.length < 2) return;
-      const rebalanced = rebalanceSortOrders(sectionRows);
-      // Apply optimistically — every row in the section gets a fresh
-      // sortOrder.
-      const rebalancedById = new Map<string, number>();
-      for (const r of rebalanced) rebalancedById.set(r.id, r.sortOrder);
-      setPosts((prev) =>
-        prev.map((p) =>
-          rebalancedById.has(p.id)
-            ? { ...p, sortOrder: rebalancedById.get(p.id) }
-            : p,
-        ),
-      );
-      try {
-        const res = await fetch("/api/posts/rebalance-sort-order", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            phase,
-            campaignId,
-            sortOrders: rebalanced,
-          }),
-        });
-        if (!res.ok) {
-          // eslint-disable-next-line no-console
-          console.warn(
-            `[planner-dnd] rebalance failed for ${phase}/${campaignId ?? "uncat"}`,
-          );
-          // Don't toast — the section is still functional; next reorder
-          // will recompute from the (now-stale) midpoints.
-        }
-      } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn("[planner-dnd] rebalance network error:", err);
-      }
-    },
-    [],
-  );
-
-  /**
-   * Latest `posts` state, accessible from async closures without
-   * triggering re-renders. Codex P1.2: sectionRowsFor used to read
-   * `posts` via useCallback closure, which captured the PRE-optimistic
-   * snapshot when invoked from handleDragEnd → the rebalance batch
-   * could overwrite the just-moved row with its stale sortOrder. The
-   * ref always reflects the latest setPosts result.
-   */
-  const postsRef = useRef<ApiPost[]>([]);
-  useEffect(() => {
-    postsRef.current = posts;
-  }, [posts]);
-
-  const sectionRowsFor = useCallback(
-    (phase: CreativePhase, campaignId: string | null): SortOrderRow[] => {
-      const out: SortOrderRow[] = [];
-      for (const p of postsRef.current) {
-        if (isPlaceholderRow(p.id)) continue;
-        if (coerceCreativePhase(p.creativePhase) !== phase) continue;
-        if ((p.campaignId ?? null) !== (campaignId ?? null)) continue;
-        if (typeof p.sortOrder !== "number") continue;
-        out.push({ id: p.id, sortOrder: p.sortOrder });
-      }
-      out.sort((a, b) => b.sortOrder - a.sortOrder);
-      return out;
-    },
-    [],
-  );
-
-  const handleDragStart = useCallback((evt: DragStartEvent) => {
-    setActiveId(String(evt.active.id));
-  }, []);
-
-  const handleDragOver = useCallback(
-    (evt: DragOverEvent) => {
-      if (!evt.over) {
-        setActiveOverPhase(null);
-        return;
-      }
-      const overId = String(evt.over.id);
-      // Phase-header droppables are id'd "phase-drop:<PHASE>"; row
-      // droppables are the post id.
-      if (overId.startsWith("phase-drop:")) {
-        const ph = overId.slice("phase-drop:".length);
-        if (
-          ph === "NOT_STARTED" ||
-          ph === "FILMING" ||
-          ph === "EDITING" ||
-          ph === "FEEDBACK" ||
-          ph === "POSTED"
-        ) {
-          setActiveOverPhase(ph as CreativePhase);
-          return;
-        }
-      }
-      // Row drop — find the phase of the row we're hovering.
-      const over = findPostById(overId);
-      if (over) {
-        setActiveOverPhase(coerceCreativePhase(over.creativePhase));
-      }
-    },
-    [findPostById],
-  );
-
-  const handleDragEnd = useCallback(
-    async (evt: DragEndEvent) => {
-      const draggedId = String(evt.active.id);
-      const overId = evt.over ? String(evt.over.id) : null;
-      setActiveId(null);
-      setActiveOverPhase(null);
-      if (!overId) return;
-
-      const dragged = findPostById(draggedId);
-      if (!dragged) return;
-      // Placeholders aren't draggable, but belt-and-braces — never let
-      // a synthetic id reach the PATCH endpoint.
-      if (isPlaceholderRow(draggedId)) return;
-
-      const fromPhase = coerceCreativePhase(dragged.creativePhase);
-      const fromCampaign = dragged.campaignId ?? null;
-
-      // Cross-phase drop on a phase header → re-phase + append to TOP.
-      // Stays in the dragged row's original campaign (we don't change
-      // brand-affiliation via DnD; that would be confusing UX).
-      if (overId.startsWith("phase-drop:")) {
-        const toPhase = overId.slice("phase-drop:".length) as CreativePhase;
-        if (toPhase === fromPhase) return; // no-op
-        if (fromPhase === "POSTED") {
-          toast.error("Posted rows can only be reordered within Posted.");
-          return;
-        }
-        // Codex P1.1: scope by (toPhase, fromCampaign). The destination
-        // section is the SAME campaign in a different phase.
-        const destRows = sectionRowsFor(toPhase, fromCampaign);
-        const top = destRows[0]?.sortOrder ?? 0;
-        const { sortOrder, needsRebalance } = computeSortOrder(
-          null,
-          top > 0 ? { id: "__head__", sortOrder: top } : null,
-        );
-
-        setPosts((prev) =>
-          prev.map((p) =>
-            p.id === draggedId
-              ? { ...p, creativePhase: toPhase, sortOrder }
-              : p,
-          ),
-        );
-
-        const ok = await patchSortOrder(draggedId, sortOrder, toPhase);
-        if (!ok) {
-          fetchData();
-          return;
-        }
-        if (needsRebalance) {
-          // Codex pass-2 P1.A: build snapshot in INTENT order, not by
-          // sorting by sortOrder (which can be duplicated at clamps).
-          // Drop-on-phase-header always lands AT THE TOP of the
-          // destination section.
-          await rebalanceSection(toPhase, fromCampaign, [
-            { id: draggedId, sortOrder },
-            ...destRows.filter((r) => r.id !== draggedId),
-          ]);
-        }
-        return;
-      }
-
-      // Within- or cross-phase row drop — overId is another row id.
-      if (overId === draggedId) return;
-      const overPost = findPostById(overId);
-      if (!overPost) return;
-      const overPhase = coerceCreativePhase(overPost.creativePhase);
-      const overCampaign = overPost.campaignId ?? null;
-
-      // Codex P1.1: cross-CAMPAIGN drops are NOT supported via row-drop.
-      // We honour the move-to-phase intent by dropping at the top of the
-      // dragged row's own (campaign, overPhase) section. Otherwise the
-      // neighbour math would compute against the wrong section and the
-      // user's row would visually land in the wrong campaign group.
-      const isCrossCampaign = overCampaign !== fromCampaign;
-      const isCrossPhase = overPhase !== fromPhase;
-      if (isCrossPhase && fromPhase === "POSTED") {
-        toast.error("Posted rows can only be reordered within Posted.");
-        return;
-      }
-      if (isCrossCampaign) {
-        // Fall back to "drop at top of (fromCampaign, overPhase)" —
-        // same behaviour as dropping on the phase header.
-        if (overPhase === fromPhase) return; // no-op (same section)
-        const destRows = sectionRowsFor(overPhase, fromCampaign);
-        const top = destRows[0]?.sortOrder ?? 0;
-        const { sortOrder, needsRebalance } = computeSortOrder(
-          null,
-          top > 0 ? { id: "__head__", sortOrder: top } : null,
-        );
-        setPosts((prev) =>
-          prev.map((p) =>
-            p.id === draggedId
-              ? { ...p, creativePhase: overPhase, sortOrder }
-              : p,
-          ),
-        );
-        const ok = await patchSortOrder(draggedId, sortOrder, overPhase);
-        if (!ok) {
-          fetchData();
-          return;
-        }
-        if (needsRebalance) {
-          // Codex pass-2 P1.A: INTENT order — top of destination.
-          await rebalanceSection(overPhase, fromCampaign, [
-            { id: draggedId, sortOrder },
-            ...destRows.filter((r) => r.id !== draggedId),
-          ]);
-        }
-        return;
-      }
-
-      // Same campaign — compute neighbours from the (overPhase,
-      // overCampaign) section, excluding the dragged row.
-      const sectionIds = dndIdsBySection.get(sectionKey(overPhase, overCampaign)) ?? [];
-      const filtered = sectionIds.filter((id) => id !== draggedId);
-      const overIndex = filtered.indexOf(overId);
-      if (overIndex < 0) return;
-
-      // DESC render: "above" the over row has LARGER sortOrder.
-      // prev = id at (overIndex - 1) or null (dropping at top).
-      const prevId = overIndex > 0 ? filtered[overIndex - 1] : null;
-      const prevRow = prevId
-        ? (() => {
-            const p = findPostById(prevId);
-            return p && typeof p.sortOrder === "number"
-              ? { id: p.id, sortOrder: p.sortOrder }
-              : null;
-          })()
-        : null;
-      const nextRow = (() => {
-        const p = findPostById(overId);
-        return p && typeof p.sortOrder === "number"
-          ? { id: p.id, sortOrder: p.sortOrder }
-          : null;
-      })();
-
-      const { sortOrder, needsRebalance } = computeSortOrder(prevRow, nextRow);
-
-      setPosts((prev) =>
-        prev.map((p) =>
-          p.id === draggedId
-            ? {
-                ...p,
-                ...(isCrossPhase ? { creativePhase: overPhase } : {}),
-                sortOrder,
-              }
-            : p,
-        ),
-      );
-
-      const ok = await patchSortOrder(
-        draggedId,
-        sortOrder,
-        isCrossPhase ? overPhase : undefined,
-      );
-      if (!ok) {
-        fetchData();
-        return;
-      }
-
-      if (needsRebalance) {
-        // Codex pass-2 P1.A: when computeSortOrder returns a duplicate
-        // (gap≤1 or MIN/MAX clamp), sorting the rebalance snapshot by
-        // sortOrder becomes ambiguous and stable sort can preserve the
-        // OLD (pre-drop) order — the rebalance then re-codes the wrong
-        // sequence. Build the snapshot in INTENT order directly: take
-        // the pre-drop section without the dragged row, then re-insert
-        // the dragged row above `overId` (= INSERT BEFORE in DESC).
-        const preDrop = sectionRowsFor(overPhase, fromCampaign);
-        const withoutDragged = preDrop.filter((r) => r.id !== draggedId);
-        const overIndexInSection = withoutDragged.findIndex(
-          (r) => r.id === overId,
-        );
-        const insertAt = overIndexInSection < 0 ? 0 : overIndexInSection;
-        const intentOrdered: SortOrderRow[] = [
-          ...withoutDragged.slice(0, insertAt),
-          { id: draggedId, sortOrder },
-          ...withoutDragged.slice(insertAt),
-        ];
-        await rebalanceSection(overPhase, fromCampaign, intentOrdered);
-      }
-    },
-    [
-      findPostById,
-      dndIdsBySection,
-      sectionKey,
-      sectionRowsFor,
-      patchSortOrder,
-      rebalanceSection,
-      fetchData,
-      toast,
-    ],
-  );
-
-  /**
-   * The row currently being dragged — passed to <DragOverlay /> so the
-   * cursor follows a faded clone while the original snaps back to its
-   * sortable slot.
-   */
-  const activePost = activeId ? findPostById(activeId) ?? null : null;
+  // ─── View tab change ────────────────────────────────────────────────────
 
   const handleViewChange = useCallback((next: PlannerView) => {
     setView((prev) => {
@@ -1151,303 +433,116 @@ export function PostPlannerTable({
     });
   }, []);
 
-  /**
-   * Ref to createDraftPost so handleRowClick can call into it without a
-   * forward-reference compile error (createDraftPost is declared later in
-   * this component). Reassigned every render to the latest closure.
-   */
-  const createDraftRef = useRef<
-    (
-      campaignId: string,
-      scheduledAtIso: string,
-      slotIndex: number,
-    ) => Promise<void>
-  >(async () => {});
-
-  /**
-   * Monotonic counter for placeholder-row clicks. createDraftPost de-dupes
-   * by `${campaignId}:${slotIndex}`; using a fresh slot per click avoids
-   * silent debouncing when the user clicks two different placeholders in
-   * the same campaign within the in-flight window.
-   */
-  const placeholderClickCounterRef = useRef(0);
+  // ─── Row interaction ────────────────────────────────────────────────────
 
   const handleRowClick = useCallback(
     (post: ApiPost) => {
-      // Placeholder rows aren't persisted — clicking one runs the same
-      // draft-creation flow as the per-section "+ Add" button so the row
-      // becomes a real ScheduledPost. We seed it with the placeholder's
-      // campaign + scheduledAt so the user sees the row land on the same
-      // day/time they clicked.
-      if (isPlaceholderRow(post.id)) {
-        const args = deriveSlideoutArgs(post as PlannerPost, today);
-        // Per-click counter so clicks across distinct placeholders within
-        // the same campaign get unique pendingAdds keys (otherwise the
-        // second click would be silently debounced by the
-        // `${campaignId}:${slotIndex}` key in createDraftPost). Bumping
-        // a ref keeps the counter monotonic for the session — slot index
-        // collisions with regular "+ Add" buttons (QUICK_ADD_SLOT=1000)
-        // are avoided by starting above 100_000.
-        placeholderClickCounterRef.current += 1;
-        const slotKey = 100_000 + placeholderClickCounterRef.current;
-        void createDraftRef.current(
-          args.campaignId,
-          post.scheduledAt,
-          slotKey,
-        );
-        return;
-      }
       const args = deriveSlideoutArgs(post as PlannerPost, today);
       onRowClick(args.campaignId, args.date, args.postId);
     },
     [onRowClick, today],
   );
 
-  const handlePhaseChange = useCallback(
-    async (postId: string, nextPhase: CreativePhase) => {
-      // Placeholder rows aren't backed by a real ScheduledPost — a PATCH
-      // to /api/posts/placeholder:... would 404. Silently ignore phase
-      // changes on placeholders; the user has to click the row first to
-      // mint a real draft, after which the phase picker works normally.
-      if (isPlaceholderRow(postId)) return;
-      const { posts: optimistic, previousPhase } = applyOptimisticPhase(
+  // ─── Status-picker mutation ─────────────────────────────────────────────
+  //
+  // Flow:
+  //   1. Snapshot the row's CURRENT status so we can roll back on failure.
+  //   2. Optimistically patch the local `posts` array (row jumps to new
+  //      group instantly).
+  //   3. PATCH /api/posts/[id]. On non-OK, restore the row to its snapshot
+  //      and surface the server's structured error body via the toast.
+  //   4. On OK, the existing 15s poll / ripple:planner-refresh listener
+  //      will pick up the server's canonical row state — no extra fetch
+  //      needed (and an extra fetch racing the pending state would re-
+  //      complicate the rollback path).
+  const handleStatusChange = useCallback(
+    async (postId: string, nextStatus: PostStatus) => {
+      // Delegate the optimistic-write logic to the extracted reducer so
+      // production and the unit tests call the SAME pure function
+      // (codex-review-2).
+      const { posts: optimistic, previousStatus } = applyOptimisticStatus(
         posts,
         postId,
-        nextPhase,
+        nextStatus,
       );
-      if (previousPhase === null) return;
+      if (previousStatus === null) return; // unknown post id or no-op
 
-      setPendingPhaseSafe((prev) => {
+      // Mark this row as having a pending mutation: protects against
+      // double-clicks AND ensures the polling fetch's mergeWithPending
+      // call preserves the optimistic status until PATCH confirms. The
+      // Safe variant updates the ref BEFORE state so a poll resolving
+      // immediately can't see a stale empty pending set.
+      setPendingStatusSafe((prev) => {
         const next = new Map(prev);
-        next.set(postId, previousPhase);
+        next.set(postId, previousStatus);
         return next;
       });
       setPosts(optimistic);
-
-      // Invalidate any in-flight fetches issued BEFORE the mutation. If we
-      // didn't bump the sequence here a poll started pre-PATCH could
-      // resolve after the PATCH succeeds AND after the pending entry is
-      // cleared, clobbering the optimistic phase with the pre-PATCH
-      // server value (codex-review on creativePhase merge — P2 race).
-      fetchSeq.current += 1;
 
       try {
         const res = await fetch(`/api/posts/${postId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ creativePhase: nextPhase }),
+          body: JSON.stringify({ status: nextStatus }),
         });
         if (!res.ok) {
           let body: unknown = null;
           try {
             body = await res.json();
           } catch {
-            /* ignore */
+            // Tolerate empty / non-JSON bodies — toastMessageForError
+            // falls back to its generic copy.
           }
-          setPosts((prev) => rollbackPhase(prev, postId, previousPhase));
+          setPosts((prev) => rollbackStatus(prev, postId, previousStatus));
           toast.error(toastMessageForError(body));
         }
       } catch (err) {
-        setPosts((prev) => rollbackPhase(prev, postId, previousPhase));
+        setPosts((prev) => rollbackStatus(prev, postId, previousStatus));
         toast.error(
-          err instanceof Error ? err.message : "Network error changing phase",
+          err instanceof Error ? err.message : "Network error changing status",
         );
       } finally {
-        setPendingPhaseSafe((prev) => {
+        setPendingStatusSafe((prev) => {
           if (!prev.has(postId)) return prev;
           const next = new Map(prev);
           next.delete(postId);
           return next;
         });
-        // Bump again on completion so any fetch that was in-flight DURING
-        // the mutation is also discarded — fully closes the race window.
-        fetchSeq.current += 1;
       }
     },
-    [posts, toast, setPendingPhaseSafe],
+    [posts, toast, setPendingStatusSafe],
   );
 
   /**
-   * Create a DRAFT ScheduledPost row IMMEDIATELY (Notion-style "+ Add"):
-   *   1. Mint an optimistic placeholder row + insert it into local state
-   *      so the table reflects the click without waiting on the network.
-   *   2. POST /api/posts/draft. On 201, reconcile temp→real id so the row
-   *      is wired to the DB (no duplicate, no flicker).
-   *   3. Open the slideout in EDIT mode with the real post id, ready for
-   *      optional editing. Closing without changes keeps the row — it's
-   *      already in the DB.
-   *   4. On error, roll back the optimistic row and toast the user.
+   * "+ New page" inside a brand group → open the slideout pre-filled with
+   * that campaign and today's date (mirrors the existing "Add post" CTA).
    *
-   * The two entry points (per-phase "+ Add" footer / placeholder, and
-   * per-brand "+ New page") share this exact orchestration so the UX is
-   * identical whichever button the user clicks. The optimistic placeholder
-   * carries `creativePhase: NOT_STARTED` so it appears in the correct
-   * phase section immediately, matching the server-side default applied
-   * by POST /api/posts/draft.
+   * `slotIndex` is STABLE per (campaignId, date) — slot 1000 is the
+   * "quick-add" slot. PlannerSlideout auto-saves drafts under the key
+   *   planner-draft:{campaignId}:{date}:1000
+   * and removes the draft on successful submit. Using a stable index
+   * means a user who clicks "+ New page" → types a draft → closes
+   * without submitting → clicks "+ New page" again will CONTINUE
+   * editing the same draft. This is the desired Notion-style behavior
+   * and avoids the orphaned-draft accumulation that a `Date.now()`-based
+   * slot would cause (codex-review-2 finding).
    */
-  const createDraftPost = useCallback(
-    async (
-      campaignId: string,
-      scheduledAtIso: string,
-      slotIndex: number,
-    ): Promise<void> => {
-      // In-flight guard: a single + Add button is keyed by its
-      // (campaignId, slotIndex) so the user can click into different
-      // sections in parallel (different keys), but double-clicking the
-      // SAME button before the previous draft is created silently
-      // de-dupes. Empty campaignId is shared across all per-section
-      // adds so the global "Add to status" footer also gets a
-      // proper debounce.
-      const addKey = `${campaignId}:${slotIndex}`;
-      if (pendingAdds.has(addKey)) {
-        return;
-      }
-      setPendingAdds((prev) => {
-        const next = new Set(prev);
-        next.add(addKey);
-        return next;
-      });
-
-      const tempId = makeTempDraftId();
-      const placeholder = buildOptimisticDraft({
-        tempId,
-        campaignId,
-        scheduledAtIso,
-      });
-
-      // 1. Optimistic insert (immutable update — never mutate `posts`).
-      //    Also mark this temp id as pending so polling refreshes preserve
-      //    the placeholder row instead of dropping it (codex-review-1).
-      pendingDraftRef.current.add(tempId);
-      setPosts((prev) => [...prev, placeholder as ApiPost]);
-
-      try {
-        // 2. Persist the draft. The endpoint applies sensible defaults
-        //    (NOT_STARTED creativePhase, empty description, null videoId)
-        //    and enforces plan gating + campaign ownership.
-        const res = await fetch("/api/posts/draft", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ...(campaignId ? { campaignId } : {}),
-            scheduledAt: scheduledAtIso,
-          }),
-        });
-        if (!res.ok) {
-          // Surface the server's structured message when available so a
-          // plan-gated user sees an actionable upgrade prompt instead of
-          // a generic "couldn't add row".
-          let body: unknown = null;
-          try {
-            body = await res.json();
-          } catch {
-            // Tolerate empty / non-JSON bodies.
-          }
-          pendingDraftRef.current.delete(tempId);
-          setPosts((prev) =>
-            rollbackOptimisticDraft(prev as OptimisticPost[], tempId) as ApiPost[],
-          );
-          const serverMessage =
-            body &&
-            typeof body === "object" &&
-            "error" in (body as Record<string, unknown>) &&
-            typeof (body as { error: unknown }).error === "string" &&
-            (body as { error: string }).error.trim()
-              ? (body as { error: string }).error
-              : "Couldn't add a draft row.";
-          toast.error(serverMessage);
-          return;
-        }
-
-        const realPost = (await res.json()) as ApiPost;
-
-        // 3. Replace the placeholder with the canonical server row. We
-        //    swap-in-place (not append) so the table doesn't reorder
-        //    around the user's cursor.
-        setPosts((prev) =>
-          reconcileOptimisticDraft(
-            prev as OptimisticPost[],
-            tempId,
-            realPost as OptimisticPost,
-          ) as ApiPost[],
-        );
-        // No longer pending — the row now has a real id and won't be
-        // touched by the polling preservation pass.
-        pendingDraftRef.current.delete(tempId);
-
-        // 4. Open the slideout in EDIT mode with the REAL post id. The
-        //    slideout will fetch /api/posts/[id] and pre-load the draft
-        //    for the user to fill in. Closing without saving is fine —
-        //    the row is already persisted.
-        onRowClick(campaignId, scheduledAtIso.slice(0, 10), realPost.id, slotIndex);
-      } catch (err) {
-        // Network error / unhandled — roll back. Always clean up the
-        // pending set so a permanently-failed click doesn't leak a
-        // ghost row through subsequent polls.
-        pendingDraftRef.current.delete(tempId);
-        setPosts((prev) =>
-          rollbackOptimisticDraft(prev as OptimisticPost[], tempId) as ApiPost[],
-        );
-        toast.error(
-          err instanceof Error
-            ? err.message
-            : "Network error — couldn't add a draft row.",
-        );
-      } finally {
-        // Always release the click guard — even on error paths — so the
-        // user can immediately retry the same button.
-        setPendingAdds((prev) => {
-          if (!prev.has(addKey)) return prev;
-          const next = new Set(prev);
-          next.delete(addKey);
-          return next;
-        });
-      }
-    },
-    [onRowClick, toast, pendingAdds],
-  );
-
-  // Keep the forward-ref pointer current so handleRowClick's closure can
-  // invoke the latest createDraftPost without depending on its identity.
-  useEffect(() => {
-    createDraftRef.current = createDraftPost;
-  }, [createDraftPost]);
-
-  /**
-   * "+ New page" inside a brand group → create a draft pre-bound to that
-   * campaign, then open the slideout in edit mode.
-   */
+  const QUICK_ADD_SLOT = 1000;
   const handleNewInBrand = useCallback(
     (campaignId: string) => {
-      // Mirrors the legacy create path: today @ 09:00 local. The server
-      // applies the same default when scheduledAt is omitted, but passing
-      // it explicitly keeps optimistic and canonical rows visually identical.
-      const scheduled = new Date();
-      scheduled.setHours(9, 0, 0, 0);
-      void createDraftPost(campaignId, scheduled.toISOString(), QUICK_ADD_SLOT);
+      onRowClick(campaignId, today, undefined, QUICK_ADD_SLOT);
     },
-    [createDraftPost],
+    [onRowClick, today],
   );
 
   /**
-   * "Add a post" from a per-phase EmptyStatusRow (empty placeholder OR
-   * footer). Delegates the campaign/date/slot shape to the pure
-   * `deriveAddPostArgs` helper so both production wiring and the unit
-   * tests exercise the SAME function. The new draft row is server-defaulted
-   * to NOT_STARTED — the phase the user clicked is informational only,
-   * since the slideout doesn't currently accept a phase prefill.
+   * Optimistic reference-video link/unlink — invoked by ReferenceVideoCell
+   * (and the picker / viewer underneath it). The cell does the PATCH
+   * itself and rolls back on failure; this handler just keeps the local
+   * posts array in sync so the row's chip flips instantly. The next
+   * poll's response then merges cleanly because the chip fields are
+   * exactly what the server would return.
    */
-  const handleAddToPhase = useCallback(
-    (_phase: CreativePhase) => {
-      void _phase; // reserved for future slideout phase prefill support
-      const args = deriveAddPostArgs(today);
-      const scheduled = new Date(args.date);
-      scheduled.setHours(9, 0, 0, 0);
-      void createDraftPost(args.campaignId, scheduled.toISOString(), args.slotIndex);
-    },
-    [createDraftPost, today],
-  );
-
   const handleReferenceVideoChange = useCallback(
     (postId: string, change: ReferenceVideoChange) => {
       setPosts(
@@ -1457,6 +552,13 @@ export function PostPlannerTable({
     [],
   );
 
+  /**
+   * Pending-state signal from the cell. Add/remove the post id in a Set
+   * that the poll merger reads. We use a ref (mutated synchronously)
+   * because a poll resolving in the same microtask as the cell's onChange
+   * needs to read the latest pending set, not a stale closure capture
+   * (codex-review-pass-2-2).
+   */
   const handleReferenceVideoPendingChange = useCallback(
     (postId: string, pending: boolean) => {
       if (pending) {
@@ -1468,6 +570,8 @@ export function PostPlannerTable({
     [],
   );
 
+  // ─── Loading / empty ────────────────────────────────────────────────────
+
   if (isLoading) {
     return (
       <div className="flex h-[40vh] items-center justify-center">
@@ -1476,19 +580,19 @@ export function PostPlannerTable({
     );
   }
 
+  // ─── Render ─────────────────────────────────────────────────────────────
+
   return (
-    <DndContext
-      sensors={sensors}
-      collisionDetection={closestCenter}
-      onDragStart={handleDragStart}
-      onDragOver={handleDragOver}
-      onDragEnd={handleDragEnd}
-      onDragCancel={() => {
-        setActiveId(null);
-        setActiveOverPhase(null);
-      }}
-    >
     <div className="space-y-4">
+      {/* View-tab strip (Notion-style) — Active | All.
+       *
+       * Implemented as a segmented BUTTON GROUP (aria-pressed) instead of a
+       * full ARIA tabs pattern. The full tabs pattern would require a paired
+       * tabpanel, aria-controls, roving tabIndex, and arrow-key navigation —
+       * overkill for a simple visibility toggle that does not own its own
+       * content region (the underlying table doesn't swap, it just filters).
+       * `aria-pressed` correctly conveys the toggle state to screen readers.
+       */}
       <div
         className="inline-flex items-center gap-1 p-1 surface-secondary rounded-lg w-fit"
         role="group"
@@ -1514,6 +618,7 @@ export function PostPlannerTable({
         })}
       </div>
 
+      {/* Search bar (Notion-style) */}
       <div className="flex items-center gap-3">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim" />
@@ -1527,307 +632,135 @@ export function PostPlannerTable({
           />
         </div>
         <div className="text-xs text-themed-dim ml-auto">
-          {totalVisiblePosts} posts
+          {filtered.reduce((acc, g) => acc + g.totalPosts, 0)} posts
         </div>
       </div>
 
-      {query.trim() && sections.length === 0 && (
+      {/* Empty state */}
+      {filtered.length === 0 && (
         <GlassCard className="p-12 text-center">
           <Inbox className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
           <p className="text-lg text-themed-muted">
-            No posts match your search.
+            {query.trim()
+              ? "No posts match your search."
+              : "No posts yet — create one from a campaign."}
           </p>
         </GlassCard>
       )}
 
-      {sections.map((phaseGroup) => {
-        const expanded = isPhaseExpanded(phaseGroup.phase, deviations);
-        const isDropHighlight = activeOverPhase === phaseGroup.phase && activeId !== null;
-        const sortableIds = dndIdsByPhase.get(phaseGroup.phase) ?? [];
+      {/* Status sections */}
+      {filtered.map((statusGroup) => {
+        const expanded = isStatusExpanded(statusGroup.status, deviations);
+        const pill = STATUS_PILL_STYLES[statusGroup.status];
 
         return (
-          <PhaseSection
-            key={phaseGroup.phase}
-            phase={phaseGroup.phase}
-            totalPosts={phaseGroup.totalPosts}
-            expanded={expanded}
-            isDropHighlight={isDropHighlight}
-            onToggle={() => handleTogglePhase(phaseGroup.phase)}
-            sortableIds={sortableIds}
-          >
-            {phaseGroup.isEmpty ? (
-              <EmptyStatusRow
-                phase={phaseGroup.phase}
-                variant="empty"
-                onAdd={() => handleAddToPhase(phaseGroup.phase)}
-              />
-            ) : (
-              <>
-                {phaseGroup.brandGroups.map((brand) => (
-                  <BrandTable
-                    key={brand.key}
-                    phase={phaseGroup.phase}
-                    brand={brand}
-                    expanded={isBrandExpanded(
-                      phaseGroup.phase,
-                      brand.key,
-                      deviations,
-                    )}
-                    onToggle={() =>
-                      handleToggleBrand(phaseGroup.phase, brand.key)
-                    }
-                    onRowClick={handleRowClick}
-                    onNewInBrand={handleNewInBrand}
-                    onPhaseChange={handlePhaseChange}
-                    pendingPhase={pendingPhase}
-                    onReferenceVideoChange={handleReferenceVideoChange}
-                    onReferenceVideoPendingChange={
-                      handleReferenceVideoPendingChange
-                    }
-                    onDeleteRequest={handleRowDeleteRequest}
-                    isShowAll={isShowAll(phaseGroup.phase, brand.key, showAllSet)}
-                    onToggleShowAll={() =>
-                      handleToggleShowAll(phaseGroup.phase, brand.key)
-                    }
-                  />
-                ))}
-                <EmptyStatusRow
-                  phase={phaseGroup.phase}
-                  variant="footer"
-                  onAdd={() => handleAddToPhase(phaseGroup.phase)}
-                />
-              </>
-            )}
-          </PhaseSection>
+          <section key={statusGroup.status} aria-labelledby={`status-${statusGroup.status}`}>
+            {/* Status header — chevron + colored pill + count */}
+            <button
+              type="button"
+              onClick={() => handleToggleStatus(statusGroup.status)}
+              className="group w-full flex items-center gap-2 py-2 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] rounded-lg px-1 -mx-1 transition-colors"
+              aria-expanded={expanded}
+              aria-controls={`status-content-${statusGroup.status}`}
+              id={`status-${statusGroup.status}`}
+            >
+              <motion.span
+                animate={{ rotate: expanded ? 90 : 0 }}
+                transition={{ type: "spring", stiffness: 400, damping: 25 }}
+                className="text-themed-muted"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </motion.span>
+              <span
+                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${pill.className}`}
+              >
+                {pill.label}
+              </span>
+              <span className="text-xs text-themed-dim">
+                {statusGroup.totalPosts}{" "}
+                {statusGroup.totalPosts === 1 ? "post" : "posts"}
+              </span>
+              <div className="flex-1 h-px bg-black/5 dark:bg-white/5 ml-2" />
+            </button>
+
+            {/* Status content (brand sub-groups + their tables) */}
+            <AnimatePresence initial={false}>
+              {expanded && (
+                <motion.div
+                  id={`status-content-${statusGroup.status}`}
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.18, ease: "easeOut" }}
+                  className="overflow-hidden"
+                >
+                  <div className="pl-5 py-2 space-y-4">
+                    {statusGroup.brandGroups.map((brand) => (
+                      <BrandTable
+                        key={brand.key}
+                        status={statusGroup.status}
+                        brand={brand}
+                        expanded={isBrandExpanded(
+                          statusGroup.status,
+                          brand.key,
+                          deviations,
+                        )}
+                        onToggle={() =>
+                          handleToggleBrand(statusGroup.status, brand.key)
+                        }
+                        onRowClick={handleRowClick}
+                        onNewInBrand={handleNewInBrand}
+                        onStatusChange={handleStatusChange}
+                        pendingStatus={pendingStatus}
+                        onReferenceVideoChange={handleReferenceVideoChange}
+                        onReferenceVideoPendingChange={
+                          handleReferenceVideoPendingChange
+                        }
+                      />
+                    ))}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
         );
       })}
     </div>
-
-    {/* FIX 4 — DragOverlay: faded clone follows the cursor while the
-        original snaps back into place via the sortable transform. */}
-    <DragOverlay dropAnimation={null}>
-      {activePost ? (
-        <DragGhost
-          title={
-            isPlaceholderRow(activePost.id)
-              ? "Click to fill slot"
-              : firstLine(activePost.description)
-          }
-        />
-      ) : null}
-    </DragOverlay>
-
-    {/* FIX 2 — Confirm dialog for SCHEDULED / PUBLISHING deletes. */}
-    {deleteConfirm && (
-      <DeleteConfirmDialog
-        title={deleteConfirm.title}
-        onCancel={() => setDeleteConfirm(null)}
-        onConfirm={confirmScheduledDelete}
-      />
-    )}
-    </DndContext>
   );
 }
 
-// ─── FIX 4 — Phase section wrapper (droppable + sortable context) ─────────
-
-interface PhaseSectionProps {
-  readonly phase: CreativePhase;
-  readonly totalPosts: number;
-  readonly expanded: boolean;
-  readonly isDropHighlight: boolean;
-  readonly onToggle: () => void;
-  readonly sortableIds: ReadonlyArray<string>;
-  readonly children: React.ReactNode;
-}
-
-function PhaseSection({
-  phase,
-  totalPosts,
-  expanded,
-  isDropHighlight,
-  onToggle,
-  sortableIds,
-  children,
-}: PhaseSectionProps) {
-  const pill = PHASE_PILL_STYLES[phase];
-  // Phase header is itself a droppable so a user can drop AT the
-  // section level (e.g. on an empty phase or to "append to top").
-  const { setNodeRef } = useDroppable({ id: `phase-drop:${phase}` });
-
-  return (
-    <section
-      aria-labelledby={`phase-${phase}`}
-      ref={setNodeRef}
-      className={`rounded-xl transition-colors ${
-        isDropHighlight
-          ? "ring-2 ring-blue-500/60 ring-offset-2 ring-offset-transparent bg-blue-500/[0.04]"
-          : ""
-      }`}
-    >
-      <button
-        type="button"
-        onClick={onToggle}
-        className="group w-full flex items-center gap-2 py-2 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] rounded-lg px-1 -mx-1 transition-colors"
-        aria-expanded={expanded}
-        aria-controls={`phase-content-${phase}`}
-        id={`phase-${phase}`}
-      >
-        <motion.span
-          animate={{ rotate: expanded ? 90 : 0 }}
-          transition={{ type: "spring", stiffness: 400, damping: 25 }}
-          className="text-themed-muted"
-        >
-          <ChevronRight className="w-4 h-4" />
-        </motion.span>
-        <span
-          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${pill.className}`}
-        >
-          {pill.label}
-        </span>
-        <span className="text-xs text-themed-dim">
-          {totalPosts} {totalPosts === 1 ? "post" : "posts"}
-        </span>
-        <div className="flex-1 h-px bg-black/5 dark:bg-white/5 ml-2" />
-      </button>
-
-      <AnimatePresence initial={false}>
-        {expanded && (
-          <motion.div
-            id={`phase-content-${phase}`}
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.18, ease: "easeOut" }}
-            className="overflow-hidden"
-          >
-            <div className="pl-5 py-2 space-y-4">
-              <SortableContext
-                items={sortableIds as string[]}
-                strategy={verticalListSortingStrategy}
-              >
-                {children}
-              </SortableContext>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </section>
-  );
-}
-
-// ─── FIX 4 — DragOverlay ghost ────────────────────────────────────────────
-
-function DragGhost({ title }: { title: string }) {
-  return (
-    <div className="px-3 py-3 rounded-xl bg-white dark:bg-white/[0.08] border border-themed shadow-2xl scale-[1.02] opacity-90 max-w-md">
-      <div className="flex items-center gap-2 text-themed text-sm font-medium truncate">
-        <GripVertical className="w-3.5 h-3.5 text-themed-dim shrink-0" />
-        <span className="truncate">{title}</span>
-      </div>
-    </div>
-  );
-}
-
-// ─── FIX 2 — Confirm dialog for SCHEDULED / PUBLISHING deletes ────────────
-
-function DeleteConfirmDialog({
-  title,
-  onCancel,
-  onConfirm,
-}: {
-  readonly title: string;
-  readonly onCancel: () => void;
-  readonly onConfirm: () => void;
-}) {
-  // Trap Escape → cancel. Focus trap not required for a single-button
-  // dialog this small, but keyboard cancel is non-negotiable.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Confirm delete"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      onClick={onCancel}
-    >
-      <div
-        className="max-w-sm w-full rounded-2xl bg-white dark:bg-neutral-900 border border-themed shadow-2xl p-5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="text-base font-semibold text-themed">
-          Delete this scheduled post?
-        </h2>
-        <p className="mt-2 text-sm text-themed-muted">
-          It won&apos;t publish. This can&apos;t be undone.
-        </p>
-        <p className="mt-2 text-xs text-themed-dim truncate" title={title}>
-          {title}
-        </p>
-        <div className="mt-5 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-3 py-1.5 text-xs rounded-md bg-black/5 dark:bg-white/10 text-themed-muted hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            autoFocus
-            className="px-3 py-1.5 text-xs rounded-md bg-red-600 text-white hover:bg-red-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60"
-          >
-            Delete
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
+// ─── BrandTable (one brand sub-group with its own table) ────────────────────
 
 interface BrandTableProps {
-  phase: CreativePhase;
+  status: PostStatus;
   brand: BrandGroup;
   expanded: boolean;
   onToggle: () => void;
   onRowClick: (post: ApiPost) => void;
   onNewInBrand: (campaignId: string) => void;
-  onPhaseChange: (postId: string, next: CreativePhase) => void;
-  pendingPhase: ReadonlyMap<string, CreativePhase>;
+  onStatusChange: (postId: string, next: PostStatus) => void;
+  pendingStatus: ReadonlyMap<string, PostStatus>;
   onReferenceVideoChange: (postId: string, change: ReferenceVideoChange) => void;
   onReferenceVideoPendingChange: (postId: string, pending: boolean) => void;
-  /** FIX 2 — row-level X icon → request delete (placeholder/dialog/optimistic). */
-  onDeleteRequest: (post: ApiPost) => void;
-  /** FIX 3 — true when the user has clicked "Show all (N)". */
-  isShowAll: boolean;
-  /** FIX 3 — toggle the "Show all" expansion for this brand. */
-  onToggleShowAll: () => void;
 }
 
 function BrandTable({
-  phase,
   brand,
   expanded,
   onToggle,
   onRowClick,
   onNewInBrand,
-  onPhaseChange,
-  pendingPhase,
+  onStatusChange,
+  pendingStatus,
   onReferenceVideoChange,
   onReferenceVideoPendingChange,
-  onDeleteRequest,
-  isShowAll: isShowAllProp,
-  onToggleShowAll,
 }: BrandTableProps) {
-  void phase; // reserved for future per-phase brand affordances (codex-review hook)
+  // Resolve a campaignId to pre-fill on "+ New page".
+  //   - Single campaign in this brand group → seed that campaign.
+  //   - Multiple campaigns (brand-merged group) → leave EMPTY so the slideout
+  //     forces an explicit campaign pick. Picking the first post's campaign
+  //     would silently create posts under the wrong campaign for brand groups
+  //     that merge multiple programs.
   const seedCampaignId = useMemo(() => {
     const ids = new Set<string>();
     for (const p of brand.posts) {
@@ -1842,6 +775,7 @@ function BrandTable({
 
   return (
     <div>
+      {/* Brand pill row */}
       <button
         type="button"
         onClick={onToggle}
@@ -1877,19 +811,14 @@ function BrandTable({
             transition={{ duration: 0.15, ease: "easeOut" }}
             className="overflow-hidden"
           >
-            <div className="space-y-2">
-              {/* Column headers — match the per-row block grid so labels
-                  line up over their cells. The 44px first column aligns
-                  with the thumbnail tile inside each block-card. */}
-              <div className="grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-1 text-[10px] uppercase tracking-wider text-themed-dim">
+            <div className="border border-themed rounded-xl overflow-hidden surface-card">
+              {/* Column headers — one extra column (Reference) inserted
+               *  between Platforms and Scheduled. */}
+              <div className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-1.5 text-[10px] uppercase tracking-wider text-themed-dim border-b border-themed bg-black/[0.02] dark:bg-white/[0.02]">
                 <div />
                 <div className="flex items-center gap-1">
                   <TypeIcon className="w-3 h-3" />
                   Name
-                </div>
-                <div className="flex items-center gap-1">
-                  <Layers className="w-3 h-3" />
-                  Phase
                 </div>
                 <div className="flex items-center gap-1">
                   <CircleDot className="w-3 h-3" />
@@ -1913,63 +842,27 @@ function BrandTable({
                 </div>
               </div>
 
-              {(() => {
-                // FIX 3 — slice to first ROW_LIMIT_PER_BRAND real rows
-                // unless the user has clicked "Show all". Placeholders
-                // always render and are excluded from the count.
-                const slice = sliceBrandPosts({
-                  posts: brand.posts,
-                  isShowAll: isShowAllProp,
-                });
-                return slice.visible.map((post) => (
-                  <SortableRow
-                    key={post.id}
-                    post={post as ApiPost}
-                    onClick={() => onRowClick(post as ApiPost)}
-                    isPending={pendingPhase.has(post.id)}
-                    onPhaseChange={(next) => onPhaseChange(post.id, next)}
-                    onReferenceVideoChange={onReferenceVideoChange}
-                    onReferenceVideoPendingChange={onReferenceVideoPendingChange}
-                    brandColor={brand.color}
-                    isPlaceholder={isPlaceholderRow(post.id)}
-                    onDeleteRequest={() => onDeleteRequest(post as ApiPost)}
-                  />
-                ));
-              })()}
+              {/* Rows */}
+              {brand.posts.map((post) => (
+                <Row
+                  key={post.id}
+                  post={post as ApiPost}
+                  onClick={() => onRowClick(post as ApiPost)}
+                  isPending={pendingStatus.has(post.id)}
+                  onStatusChange={(next) => onStatusChange(post.id, next)}
+                  onReferenceVideoChange={onReferenceVideoChange}
+                  onReferenceVideoPendingChange={onReferenceVideoPendingChange}
+                />
+              ))}
 
-              {/* FIX 3 — "Show all (N)" / "Show less" footer. Renders
-                  only when the brand has more than ROW_LIMIT_PER_BRAND
-                  real rows. Placeholders are excluded from the count. */}
-              {(() => {
-                const slice = sliceBrandPosts({
-                  posts: brand.posts,
-                  isShowAll: isShowAllProp,
-                });
-                if (!slice.showLink) return null;
-                return (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleShowAll();
-                    }}
-                    aria-expanded={isShowAllProp}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed/60"
-                  >
-                    {isShowAllProp
-                      ? "Show less"
-                      : `Show all (${slice.realCount})`}
-                  </button>
-                );
-              })()}
-
+              {/* + New page footer (Notion-style) */}
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   onNewInBrand(seedCampaignId);
                 }}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed"
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors border-t border-themed"
               >
                 <Plus className="w-3.5 h-3.5" />
                 New page
@@ -1982,11 +875,13 @@ function BrandTable({
   );
 }
 
+// ─── Row (single post) ─────────────────────────────────────────────────────
+
 interface RowProps {
   readonly post: ApiPost;
   readonly onClick: () => void;
   readonly isPending: boolean;
-  readonly onPhaseChange: (next: CreativePhase) => void;
+  readonly onStatusChange: (next: PostStatus) => void;
   readonly onReferenceVideoChange: (
     postId: string,
     change: ReferenceVideoChange,
@@ -1995,102 +890,29 @@ interface RowProps {
     postId: string,
     pending: boolean,
   ) => void;
-  /** Brand color drives the left edge accent on each block-card row. */
-  readonly brandColor: string;
-  /**
-   * Synthetic placeholder row generated from a campaign's dailyVideos
-   * quota — not a real ScheduledPost. Renders with a muted, dashed-border
-   * card so the user sees it's a slot to fill, not an existing draft.
-   */
-  readonly isPlaceholder?: boolean;
-  /** FIX 2 — request delete via the row-level X icon. */
-  readonly onDeleteRequest: () => void;
-}
-
-/**
- * FIX 4 — Sortable wrapper for `Row`. Each real post becomes a dnd-kit
- * sortable; placeholders skip useSortable so they remain in place and
- * can't be dragged or accept drops.
- */
-function SortableRow(props: RowProps) {
-  // Placeholders aren't reorderable — render the plain Row directly so
-  // dnd-kit doesn't attach listeners.
-  if (props.isPlaceholder) {
-    return <Row {...props} dragAttrs={null} dragListeners={null} dragRef={null} isDragging={false} />;
-  }
-  return <SortableRowInner {...props} />;
-}
-
-function SortableRowInner(props: RowProps) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: props.post.id });
-
-  const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    // Hide the original during drag — the DragOverlay renders the
-    // ghost. Without this, dnd-kit's slot stays visible and competes
-    // with the overlay, which looks janky.
-    opacity: isDragging ? 0.4 : 1,
-  };
-
-  return (
-    <div ref={setNodeRef} style={style}>
-      <Row
-        {...props}
-        dragAttrs={attributes as unknown as Record<string, unknown>}
-        dragListeners={(listeners as unknown as Record<string, unknown>) ?? null}
-        dragRef={null}
-        isDragging={isDragging}
-      />
-    </div>
-  );
-}
-
-interface RowRenderProps extends RowProps {
-  readonly dragAttrs: Record<string, unknown> | null;
-  readonly dragListeners: Record<string, unknown> | null;
-  readonly dragRef: ((node: HTMLElement | null) => void) | null;
-  readonly isDragging: boolean;
 }
 
 function Row({
   post,
   onClick,
   isPending,
-  onPhaseChange,
+  onStatusChange,
   onReferenceVideoChange,
   onReferenceVideoPendingChange,
-  brandColor,
-  isPlaceholder,
-  onDeleteRequest,
-  dragAttrs,
-  dragListeners,
-  isDragging,
-}: RowRenderProps) {
-  const phase: CreativePhase = coerceCreativePhase(post.creativePhase);
-  const phasePill = PHASE_PILL_STYLES[phase];
+}: RowProps) {
+  // Use coerceStatus so an unknown/new Prisma enum value renders in a sensible
+  // bucket instead of silently falling through with a SCHEDULED pill but
+  // mismatched `isPublished` semantics.
   const status: PostStatus = coerceStatus(post.status);
-  const statusPill = STATUS_PILL_STYLES[status];
+  const pill = STATUS_PILL_STYLES[status];
   const platforms = platformsForPost(post as PlannerPost);
   const views = totalViewsForPost(post as PlannerPost);
   const thumb = post.video?.thumbnailUrl ?? null;
   const isPublished = status === "PUBLISHED" || status === "PARTIALLY_PUBLISHED";
-  // FIX 2 — X icon visibility delegated to the pure decision helper so
-  // the rule stays consistent with handleRowDeleteRequest's branching.
-  const showDelete =
-    deleteActionFor({
-      postId: post.id,
-      status: post.status,
-      creativePhase: post.creativePhase,
-    }) !== "hidden";
 
+  // Adapt this row's reference-video fields into the cell's expected shape.
+  // The cell decodes the snapshot defensively, so the unknown `Json` blob
+  // passes straight through.
   const refCellPost: ReferenceVideoCellPost = {
     id: post.id,
     referenceVideoType: post.referenceVideoType ?? null,
@@ -2098,66 +920,19 @@ function Row({
     referenceVideoSnapshot: post.referenceVideoSnapshot ?? null,
   };
 
-  // Block-card row visual — restores the pre-Notion-table per-post block
-  // look: rounded card, brand-color left border, more padding, soft border,
-  // hover:shadow lift. Keeps the same column layout so existing meta cells
-  // (Phase, Status, Platforms, Reference, Scheduled, Views) render in place.
   return (
     <div
       role="row"
-      data-placeholder={isPlaceholder ? "true" : undefined}
       onClick={onClick}
-      className={`group relative grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-3 text-xs items-center cursor-pointer rounded-xl transition-all ${
-        isPlaceholder
-          ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100"
-          : "border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed"
-      } ${isDragging ? "shadow-2xl" : ""}`}
-      style={{ borderLeft: `3px ${isPlaceholder ? "dashed" : "solid"} ${brandColor}` }}
+      className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-2 text-xs items-center cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03] border-b border-themed/40 last:border-b-0 transition-colors"
     >
-      {/* FIX 4 — Drag handle. Only rendered for real (non-placeholder)
-          rows. Sits absolutely so it doesn't shift the row's column
-          grid. Reveals on hover; always reachable via keyboard via the
-          dnd-kit `attributes` on this button. */}
-      {!isPlaceholder && dragListeners && dragAttrs && (
-        <button
-          type="button"
-          aria-label="Drag to reorder"
-          {...dragAttrs}
-          {...(dragListeners as Record<string, (e: unknown) => void>)}
-          onClick={(e) => e.stopPropagation()}
-          className="absolute -left-5 top-1/2 -translate-y-1/2 p-1 text-themed-dim opacity-0 group-hover:opacity-100 hover:text-themed-muted cursor-grab active:cursor-grabbing focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-blue-600/60 rounded transition-opacity"
-        >
-          <GripVertical className="w-3.5 h-3.5" />
-        </button>
-      )}
-
-      {/* FIX 2 — Hover-reveal X delete icon. Real <button> for a11y
-          (Tab + Enter / Space). Hidden for POSTED rows entirely. */}
-      {showDelete && (
-        <button
-          type="button"
-          aria-label={
-            isPlaceholder
-              ? "Dismiss this placeholder slot"
-              : "Delete this post"
-          }
-          onClick={(e) => {
-            e.stopPropagation();
-            onDeleteRequest();
-          }}
-          onKeyDown={(e) => {
-            // Prevent the row-level click handler from firing when the
-            // user activates the icon with Enter / Space.
-            if (e.key === "Enter" || e.key === " ") e.stopPropagation();
-          }}
-          className="absolute top-1.5 right-1.5 p-1 rounded-md text-themed-dim opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-600/60 transition-opacity"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      )}
-      <div className="w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+      {/* Thumbnail */}
+      <div className="w-7 h-7 rounded-md overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
         {thumb ? (
-          /* eslint-disable-next-line @next/next/no-img-element */
+          // Plain <img> intentional — videos are short-lived signed URLs, no
+          // benefit from next/image optimization, and we'd otherwise need to
+          // whitelist Supabase domains in next.config.
+          // eslint-disable-next-line @next/next/no-img-element
           <img
             src={thumb}
             alt=""
@@ -2165,56 +940,63 @@ function Row({
             loading="lazy"
           />
         ) : (
-          <ImageIcon className="w-4 h-4 text-themed-dim" />
+          <ImageIcon className="w-3 h-3 text-themed-dim" />
         )}
       </div>
 
+      {/* Name — real <button> for keyboard a11y. The row container is
+        * non-interactive (role="row" without tabIndex) so AT sees the Name
+        * cell as the single tabbable action per row. Codex-review-2 fix:
+        * removes the button-in-button violation that the original
+        * role="button" row had with the picker's <button> trigger. */}
       <div role="cell" className="min-w-0">
         <button
           type="button"
           onClick={(e) => {
+            // Row container's onClick already opens the slideout — stop
+            // propagation so the slideout opens exactly once per click.
             e.stopPropagation();
             onClick();
           }}
-          className={`text-left w-full truncate focus:outline-none focus-visible:underline focus-visible:decoration-blue-500 ${
-            isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
-          }`}
+          className="text-left w-full text-themed font-medium truncate focus:outline-none focus-visible:underline focus-visible:decoration-blue-500"
         >
-          {isPlaceholder ? "Click to fill slot" : firstLine(post.description)}
+          {firstLine(post.description)}
         </button>
       </div>
 
+      {/* Status pill — Notion-style picker trigger.
+       *
+       * The wrapping <div> with onClick={stopPropagation} catches the click
+       * BEFORE it bubbles to the row's slideout-open handler. The picker
+       * itself opens on the inner button's click. Keyboard activation on
+       * the row (Enter/Space) still opens the slideout — only mouse clicks
+       * on the pill area open the picker.
+       */}
       <div
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          // Don't let row's keyboard handler swallow picker activation.
           if (e.key === "Enter" || e.key === " ") {
             e.stopPropagation();
           }
         }}
       >
         <StatusPicker
-          current={phase}
-          onSelect={onPhaseChange}
-          disabled={isPending || isPlaceholder}
+          current={status}
+          onSelect={onStatusChange}
+          disabled={isPending}
         >
           <span
-            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium ${phasePill.className} ${
-              isPending || isPlaceholder ? "opacity-60" : ""
+            className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium ${pill.className} ${
+              isPending ? "opacity-60" : ""
             }`}
           >
-            {phasePill.label}
+            {pill.label}
           </span>
         </StatusPicker>
       </div>
 
-      <div title={`Publishing status: ${statusPill.label}`}>
-        <span
-          className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-medium ${statusPill.className}`}
-        >
-          {statusPill.label}
-        </span>
-      </div>
-
+      {/* Platforms */}
       <div className="flex items-center gap-1.5">
         {platforms.length === 0 ? (
           <span className="text-themed-dim">—</span>
@@ -2223,30 +1005,28 @@ function Row({
         )}
       </div>
 
+      {/* Reference video — opens picker (empty) or viewer (linked).
+       *  Same wrapping pattern as the status picker — stop propagation so
+       *  the row's slideout-open handler doesn't fire on chip interaction. */}
       <div
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") e.stopPropagation();
         }}
       >
-        {isPlaceholder ? (
-          // Placeholder rows aren't backed by a real ScheduledPost — the
-          // reference-video PATCH would 404. Show a passive "—" instead so
-          // the user clicks the row body to mint a real draft first.
-          <span className="text-themed-dim text-xs">—</span>
-        ) : (
-          <ReferenceVideoCell
-            post={refCellPost}
-            onChange={onReferenceVideoChange}
-            onPendingChange={onReferenceVideoPendingChange}
-          />
-        )}
+        <ReferenceVideoCell
+          post={refCellPost}
+          onChange={onReferenceVideoChange}
+          onPendingChange={onReferenceVideoPendingChange}
+        />
       </div>
 
+      {/* Scheduled date — underlined like a Notion link cell */}
       <div className="text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2">
         {formatScheduled(post.scheduledAt)}
       </div>
 
+      {/* Views (only for published) */}
       <div className="text-right tabular-nums text-themed-muted">
         {isPublished && views > 0 ? formatViews(views) : <span className="text-themed-dim">—</span>}
       </div>

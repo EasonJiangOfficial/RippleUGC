@@ -130,9 +130,7 @@ export async function POST(req: Request) {
   const yesterday = new Date(now.getTime() - 86400000);
   const tomorrow = new Date(now.getTime() + 86400000);
 
-  // Published post (yesterday). Tutorial posts skip the worker so we set
-  // creativePhase manually here — published posts should land in POSTED
-  // (matches the worker auto-sync rule for real publishes).
+  // Published post (yesterday)
   const post1 = await prisma.scheduledPost.create({
     data: {
       userId: userId!,
@@ -142,7 +140,6 @@ export async function POST(req: Request) {
       hashtags: "#ugc #creator #collab #viral #fyp",
       scheduledAt: yesterday,
       status: "PUBLISHED",
-      creativePhase: "POSTED",
       targets: {
         create: [
           {
