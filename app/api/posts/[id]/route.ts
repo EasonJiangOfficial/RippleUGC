@@ -48,6 +48,16 @@ const patchSchema = z.object({
       tiktok: z.string().url().optional(),
     })
     .optional(),
+  // FIX 4 — drag-and-drop sort order. The client picks a midpoint
+  // between adjacent rows' sortOrders (see lib/planner/sort-order.ts)
+  // and PATCHes the moved row. Cross-phase moves combine a sortOrder
+  // with a creativePhase change in the SAME request — the server
+  // applies both transactionally so the row never appears in the
+  // wrong section. The editable-statuses gate (below) is BYPASSED for
+  // sortOrder-only / sortOrder+creativePhase requests for the same
+  // reason creativePhase is bypassed: reordering is independent of
+  // the publishing pipeline.
+  sortOrder: z.number().int().min(1).max(2_000_000_000).optional(),
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -559,7 +569,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder } = parsed.data;
 
   // Determine the OTHER fields the caller is also trying to change. The
   // editable-statuses guard is BYPASSED only when the request is
@@ -568,6 +578,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // creativePhase change). A URL-only PATCH on a PUBLISHED post would
   // sidestep the guard with no business reason — gate it.
   // (Codex review pass 2 — P2.)
+  //
+  // FIX 4: sortOrder is treated like creativePhase — purely a planner
+  // affordance, independent of publishing. A POSTED row can still be
+  // reordered within its phase section without 409ing.
   const editsOtherFields =
     description !== undefined ||
     hashtags !== undefined ||
@@ -700,6 +714,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       // accepted (zod restricts the literal set). The worker auto-syncs
       // `POSTED` when it flips status to PUBLISHED / PARTIALLY_PUBLISHED.
       ...(creativePhase !== undefined ? { creativePhase } : {}),
+      // FIX 4 — planner DnD sort order. The client computes a midpoint
+      // between adjacent rows and PATCHes the moved row; the server
+      // just persists the integer. Cross-phase moves combine `sortOrder`
+      // with `creativePhase` in the SAME request so the move appears
+      // atomically in the destination section.
+      ...(sortOrder !== undefined ? { sortOrder } : {}),
       // Manual "Posted" URLs: persisted as JSON for the sync worker.
       ...(manualPostUrls
         ? { manualPostUrls: manualPostUrls as object }
@@ -799,10 +819,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // Notify SSE subscribers of the update. Include creativePhase so the
   // planner can react to phase changes in realtime (per codex pre-design
   // point 6 — without this, rows lag the new phase grouping until the
-  // next 15s poll).
+  // next 15s poll). FIX 4: include sortOrder too so cross-tab DnD stays
+  // in sync without waiting for the polling refresh.
   publishPostEvent(id, {
     status: updated.status,
     creativePhase: updated.creativePhase,
+    sortOrder: updated.sortOrder,
     ...(newDate ? { scheduledAt: newDate.toISOString() } : {}),
   });
 

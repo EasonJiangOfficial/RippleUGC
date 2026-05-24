@@ -469,7 +469,16 @@ export async function GET(req: NextRequest) {
       userId: userId!,
       ...(status ? { status: status as typeof validStatuses[number] } : {}),
     },
-    orderBy: { scheduledAt: "asc" },
+    // FIX 4: sortOrder DESC so the DnD-driven planner order is the
+    // canonical order on the wire. scheduledAt is a tiebreaker for
+    // legacy rows that haven't been touched since the backfill.
+    //
+    // Codex pass-1 P2.5: the 500-row cap is unchanged from the prior
+    // `scheduledAt asc` order. Most heavy users sit under it; if a
+    // power user does breach it they should switch to the per-status
+    // filter (e.g. ?status=SCHEDULED) which slices the same 500 cap
+    // against a smaller universe.
+    orderBy: [{ sortOrder: "desc" }, { scheduledAt: "asc" }],
     take: 500,
     include: {
       video: { select: { id: true, filename: true, storagePath: true, thumbnailPath: true } },

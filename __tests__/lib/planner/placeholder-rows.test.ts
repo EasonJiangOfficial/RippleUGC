@@ -1,6 +1,10 @@
 /**
  * Tests for lib/planner/placeholder-rows.ts — synthetic NOT_STARTED rows
  * generated from each campaign's dailyVideos quota.
+ *
+ * FIX 1: helper now only generates placeholders for TODAY (user's local
+ * timezone). Future-day windows were dropped because they cluttered the
+ * NOT_STARTED section with rows the user couldn't act on yet.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -17,8 +21,8 @@ describe("PLACEHOLDER constants", () => {
   it("prefix is the documented value", () => {
     expect(PLACEHOLDER_ID_PREFIX).toBe("placeholder:");
   });
-  it("default lookahead window is 7 days", () => {
-    expect(PLACEHOLDER_LOOKAHEAD_DAYS).toBe(7);
+  it("lookahead window collapsed to TODAY only (FIX 1)", () => {
+    expect(PLACEHOLDER_LOOKAHEAD_DAYS).toBe(1);
   });
 });
 
@@ -54,8 +58,6 @@ describe("placeholderScheduledAt", () => {
     expect(new Date(iso).getTime()).toBeGreaterThan(0);
   });
   it("clamps to 23:00 to keep within a single calendar day", () => {
-    // perDay=1 → stepHours=0 → all slots at 09:00. Force a high slot
-    // index to confirm the clamp still keeps the timestamp valid.
     const iso = placeholderScheduledAt("2026-05-23", 50, 24);
     const d = new Date(iso);
     expect(d.getHours()).toBeLessThanOrEqual(23);
@@ -63,25 +65,28 @@ describe("placeholderScheduledAt", () => {
   });
 });
 
-describe("buildPlaceholderRows", () => {
-  it("emits dailyVideos × lookaheadDays rows when there are no real posts", () => {
+describe("buildPlaceholderRows — TODAY-ONLY (FIX 1)", () => {
+  it("emits exactly dailyVideos rows for today, never multiplies across days", () => {
     const out = buildPlaceholderRows({
       today: "2026-05-23",
-      lookaheadDays: 3,
+      // lookaheadDays is now ignored — even a huge value can't expand
+      // beyond today.
+      lookaheadDays: 30,
       campaigns: [{ id: "cmp-1", dailyVideos: 2 }],
       existingNotStarted: [],
     });
-    expect(out).toHaveLength(6); // 2 × 3
+    expect(out).toHaveLength(2);
     expect(out.every((p) => isPlaceholderRow(p.id))).toBe(true);
     expect(out.every((p) => p.creativePhase === "NOT_STARTED")).toBe(true);
     expect(out.every((p) => p.status === "SCHEDULED")).toBe(true);
     expect(out.every((p) => p.campaignId === "cmp-1")).toBe(true);
+    // Every placeholder must encode today's date — never a future date.
+    expect(out.every((p) => p.id.startsWith("placeholder:cmp-1:2026-05-23:"))).toBe(true);
   });
 
   it("skips campaigns with dailyVideos <= 0", () => {
     const out = buildPlaceholderRows({
       today: "2026-05-23",
-      lookaheadDays: 2,
       campaigns: [
         { id: "cmp-zero", dailyVideos: 0 },
         { id: "cmp-neg", dailyVideos: -1 },
@@ -89,11 +94,11 @@ describe("buildPlaceholderRows", () => {
       ],
       existingNotStarted: [],
     });
-    expect(out).toHaveLength(2); // only cmp-real
+    expect(out).toHaveLength(1); // only cmp-real
     expect(out.every((p) => p.campaignId === "cmp-real")).toBe(true);
   });
 
-  it("subtracts real rows from the per-day deficit", () => {
+  it("subtracts real TODAY rows from the deficit", () => {
     // Campaign needs 3/day. Today already has 2 real rows — only 1 placeholder.
     const today = "2026-05-23";
     const realToday: PlannerPost[] = [
@@ -102,9 +107,6 @@ describe("buildPlaceholderRows", () => {
         status: "SCHEDULED",
         creativePhase: "NOT_STARTED",
         description: null,
-        // Use a known YYYY-MM-DD that the localDateString helper agrees with.
-        // Constructing the date with the same Date(y,m-1,d,h) the helper
-        // uses ensures the timezone math is consistent across CI envs.
         scheduledAt: new Date(2026, 4, 23, 12, 0).toISOString(),
         campaignId: "cmp-1",
       },
@@ -119,7 +121,6 @@ describe("buildPlaceholderRows", () => {
     ];
     const out = buildPlaceholderRows({
       today,
-      lookaheadDays: 1,
       campaigns: [{ id: "cmp-1", dailyVideos: 3 }],
       existingNotStarted: realToday,
     });
@@ -127,10 +128,32 @@ describe("buildPlaceholderRows", () => {
     expect(out[0].id.startsWith("placeholder:cmp-1:2026-05-23")).toBe(true);
   });
 
-  it("emits nothing when the day is fully booked", () => {
+  it("ignores real rows scheduled for OTHER days when computing today's deficit", () => {
+    // FIX 1 edge case: a row scheduled for tomorrow used to crowd out a
+    // placeholder on tomorrow's date. With TODAY-ONLY, tomorrow's row is
+    // irrelevant — today still needs the full quota.
+    const today = "2026-05-23";
+    const tomorrow = new Date(2026, 4, 24, 10, 0);
+    const out = buildPlaceholderRows({
+      today,
+      campaigns: [{ id: "cmp-1", dailyVideos: 2 }],
+      existingNotStarted: [
+        {
+          id: "tomorrow-row",
+          status: "SCHEDULED",
+          creativePhase: "NOT_STARTED",
+          description: null,
+          scheduledAt: tomorrow.toISOString(),
+          campaignId: "cmp-1",
+        },
+      ],
+    });
+    expect(out).toHaveLength(2);
+  });
+
+  it("emits nothing when today is fully booked", () => {
     const out = buildPlaceholderRows({
       today: "2026-05-23",
-      lookaheadDays: 1,
       campaigns: [{ id: "cmp-1", dailyVideos: 1 }],
       existingNotStarted: [
         {
@@ -156,23 +179,9 @@ describe("buildPlaceholderRows", () => {
     ).toEqual([]);
   });
 
-  it("returns empty when lookaheadDays <= 0", () => {
-    expect(
-      buildPlaceholderRows({
-        today: "2026-05-23",
-        lookaheadDays: 0,
-        campaigns: [{ id: "cmp-1", dailyVideos: 5 }],
-        existingNotStarted: [],
-      }),
-    ).toEqual([]);
-  });
-
   it("ignores real posts with no campaignId (no double-counting)", () => {
-    // A real post without campaignId can't possibly fill cmp-1's quota.
-    // Confirm the helper doesn't mistakenly subtract it.
     const out = buildPlaceholderRows({
       today: "2026-05-23",
-      lookaheadDays: 1,
       campaigns: [{ id: "cmp-1", dailyVideos: 2 }],
       existingNotStarted: [
         {
@@ -188,10 +197,9 @@ describe("buildPlaceholderRows", () => {
     expect(out).toHaveLength(2);
   });
 
-  it("multiple campaigns each get their own quota", () => {
+  it("multiple campaigns each get their own quota for today", () => {
     const out = buildPlaceholderRows({
       today: "2026-05-23",
-      lookaheadDays: 1,
       campaigns: [
         { id: "cmp-a", dailyVideos: 2 },
         { id: "cmp-b", dailyVideos: 3 },
@@ -201,5 +209,28 @@ describe("buildPlaceholderRows", () => {
     expect(out).toHaveLength(5);
     expect(out.filter((p) => p.campaignId === "cmp-a")).toHaveLength(2);
     expect(out.filter((p) => p.campaignId === "cmp-b")).toHaveLength(3);
+  });
+
+  it("rolls over at midnight — yesterday's real rows don't crowd today", () => {
+    // After midnight the `today` arg flips. Yesterday's real rows are
+    // scheduled-at yesterday, so they no longer count against today's
+    // deficit. The helper must mint a fresh 2-per-day quota.
+    const today = "2026-05-24"; // a tick past midnight
+    const out = buildPlaceholderRows({
+      today,
+      campaigns: [{ id: "cmp-1", dailyVideos: 2 }],
+      existingNotStarted: [
+        {
+          id: "yesterday-row",
+          status: "SCHEDULED",
+          creativePhase: "NOT_STARTED",
+          description: null,
+          scheduledAt: new Date(2026, 4, 23, 22, 0).toISOString(),
+          campaignId: "cmp-1",
+        },
+      ],
+    });
+    expect(out).toHaveLength(2);
+    expect(out.every((p) => p.id.startsWith("placeholder:cmp-1:2026-05-24:"))).toBe(true);
   });
 });
