@@ -128,13 +128,16 @@ describe("buildBrief — trial.upgradeUrl", () => {
     );
   });
 
-  it.each([
-    "PENDING",
-    "GENERATING",
-    "GENERATION_FAILED",
-    "DELETED",
-  ] as const)(
-    "sets trial.upgradeUrl to null for a %s portfolio (not in the relay allowlist)",
+  // Regression guard for the "every regen produces a marketing-link banner"
+  // bug. The brief is built while the worker is mid-generation, so the row
+  // status is GENERATING (or PENDING / GENERATION_FAILED on retry races) at
+  // the moment buildBrief runs. The previous LIVE_TRIAL/TAKEN_DOWN-only
+  // allowlist produced `upgradeUrl: null` for every regen output, so the
+  // deployed scaffold fell back to the marketing link and creators could
+  // not pay from their own banner. The fix populates the URL whenever the
+  // portfolio is not yet paid — covering every transient state.
+  it.each(["LIVE_TRIAL", "TAKEN_DOWN", "PENDING", "GENERATING", "GENERATION_FAILED"] as const)(
+    "populates trial.upgradeUrl for a non-paid %s portfolio (relay handles status defensively)",
     async (status) => {
       const brief = await buildBrief({
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -142,9 +145,62 @@ describe("buildBrief — trial.upgradeUrl", () => {
         assets: [],
         adminBrands: [],
       });
-      expect(brief.trial.upgradeUrl).toBeNull();
+      expect(brief.trial.upgradeUrl).toBe(
+        "https://rippleugc.com/portfolio/pf_abc123/keep",
+      );
+      expect(brief.trial.isPaid).toBe(false);
     },
   );
+
+  it("sets trial.upgradeUrl to null when the portfolio is DELETED-but-still-isPaid? No: DELETED maps to !isPaid so URL is emitted; the relay short-circuits with a 404 page", async () => {
+    // Documenting intent: DELETED is filtered downstream by the relay page
+    // (returns NotFoundShell) and API (returns generic 401, enumeration-safe).
+    // We emit the URL because the brief contract is "is the creator paid?"
+    // and downstream layers own status semantics. The relay never lets a
+    // DELETED portfolio reach checkout.
+    const brief = await buildBrief({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      portfolio: makePortfolio({ status: "DELETED" }) as any,
+      assets: [],
+      adminBrands: [],
+    });
+    expect(brief.trial.upgradeUrl).toBe(
+      "https://rippleugc.com/portfolio/pf_abc123/keep",
+    );
+    expect(brief.trial.isPaid).toBe(false);
+  });
+
+  // Explicit regression test for the live-HTML bug observed at
+  // easonjiang.rippleugc.com: a regenerated portfolio shipped with
+  // `upgradeUrl: null`, so the scaffold rendered the marketing link instead
+  // of the keep-live relay. Pin the contract for GENERATING explicitly so
+  // any future refactor that re-narrows the gate fails loudly.
+  it("populates trial.upgradeUrl during a regeneration run (status=GENERATING)", async () => {
+    const brief = await buildBrief({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      portfolio: makePortfolio({ status: "GENERATING" }) as any,
+      assets: [],
+      adminBrands: [],
+      feedback: "Make the hero punchier",
+    });
+    expect(brief.trial.upgradeUrl).toBe(
+      "https://rippleugc.com/portfolio/pf_abc123/keep",
+    );
+    expect(brief.trial.isPaid).toBe(false);
+  });
+
+  it("sets trial.upgradeUrl to null only when the portfolio is PAID", async () => {
+    // The semantic contract: PAID is the ONLY status that nulls the URL.
+    // Pinning this explicitly so a future allowlist regression is caught.
+    const brief = await buildBrief({
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      portfolio: makePortfolio({ status: "PAID" }) as any,
+      assets: [],
+      adminBrands: [],
+    });
+    expect(brief.trial.upgradeUrl).toBeNull();
+    expect(brief.trial.isPaid).toBe(true);
+  });
 
   it("uses NEXTAUTH_URL when set", async () => {
     process.env.NEXTAUTH_URL = "https://staging.rippleugc.com";
