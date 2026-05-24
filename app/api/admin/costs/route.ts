@@ -131,7 +131,11 @@ function getManualServices(overrides: CostOverrides): ServiceCost[] {
       name: "RapidAPI",
       category: "api",
       monthlyCost: 0,
-      usage: "Instagram scraping (instagram-scraper-stable-api)",
+      // Migrated May 2026: instagram-scraper-stable-api → instagram-looter2
+      // (irrors-apis). Same RAPIDAPI_KEY env var, separate per-API
+      // subscription on the RapidAPI dashboard. Looter2 also serves
+      // hashtag/user-feed work via the tiktok-api23 unrelated provider.
+      usage: "Instagram scraping (instagram-looter2)",
       plan: "Free tier",
       isManual: true,
     },
