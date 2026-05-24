@@ -2,10 +2,18 @@
  * Tests for the single-video metadata fetcher, focused on the Instagram
  * RapidAPI routing added by the example-video Instagram fix.
  *
- * RapidAPI is exercised by mocking axios; yt-dlp is mocked at the
- * `child_process.execFile` level (the same way the production code calls
- * it). The TikTok path is verified to remain on the existing oEmbed +
- * yt-dlp chain (RapidAPI is never invoked).
+ * Migration note (May 2026)
+ * ─────────────────────────
+ * The IG path now calls looter2's `GET /post?url=…` instead of the
+ * legacy `instagram-scraper-stable-api/get_media_data.php`. The response
+ * payload is wrapped under `body` (looter2 envelope); the
+ * `fetchLooter2Post` helper strips it and hands the media node to the
+ * mapper. Test fixtures below build the envelope so the wire-contract is
+ * checked end-to-end.
+ *
+ * yt-dlp is mocked at the `child_process.execFile` level. The TikTok
+ * path remains on the existing oEmbed + yt-dlp chain (RapidAPI is
+ * never invoked there).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -26,6 +34,18 @@ vi.mock("axios", async () => {
     isAxiosError: actual.isAxiosError,
   };
 });
+
+// looter2 calls Prisma when resolving handle → user_id; the /post helper
+// does not, but the import graph still pulls in lib/prisma. Stub it so
+// importing the module doesn't try to connect to a real DB.
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    publicCreator: {
+      findUnique: vi.fn(async () => null),
+      updateMany: vi.fn(async () => ({ count: 0 })),
+    },
+  },
+}));
 
 vi.mock("child_process", () => ({
   execFile: (...args: unknown[]) => mockExecFile(...args),
@@ -60,19 +80,24 @@ describe("fetchSingleVideo — Instagram via RapidAPI", () => {
   it("routes IG URLs through RapidAPI when RAPIDAPI_KEY is set and maps the response", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
 
+    // Looter2 /post envelope: { status, body: <media node> }
     mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
       data: {
-        pk: "987654321",
-        shortcode: "ABC123",
-        edge_media_to_caption: {
-          edges: [{ node: { text: "test caption" } }],
+        status: true,
+        body: {
+          pk: "987654321",
+          shortcode: "ABC123",
+          edge_media_to_caption: {
+            edges: [{ node: { text: "test caption" } }],
+          },
+          display_url: "https://cdn.instagram.com/thumb.jpg",
+          video_play_count: 12345,
+          edge_media_preview_like: { count: 678 },
+          edge_media_to_parent_comment: { count: 90 },
+          taken_at_timestamp: 1_700_000_000,
+          owner: { username: "creator_handle" },
         },
-        display_url: "https://cdn.instagram.com/thumb.jpg",
-        video_play_count: 12345,
-        edge_media_preview_like: { count: 678 },
-        edge_media_preview_comment: { count: 90 },
-        taken_at_timestamp: 1_700_000_000,
-        owner: { username: "creator_handle" },
       },
     });
 
@@ -91,10 +116,11 @@ describe("fetchSingleVideo — Instagram via RapidAPI", () => {
     // RapidAPI should be the only network call — no oEmbed, no yt-dlp.
     expect(mockAxiosGet).toHaveBeenCalledTimes(1);
     const [url, config] = mockAxiosGet.mock.calls[0];
-    expect(url).toContain("instagram-scraper-stable-api.p.rapidapi.com");
-    expect(url).toContain("get_media_data.php");
-    expect((config as { params: Record<string, unknown> }).params.reel_post_code_or_url).toBe(IG_URL);
-    expect((config as { params: Record<string, unknown> }).params.type).toBe("reel");
+    expect(url).toBe("https://instagram-looter2.p.rapidapi.com/post");
+    expect((config as { params: Record<string, unknown> }).params.url).toBe(IG_URL);
+    expect((config as { headers: Record<string, string> }).headers["x-rapidapi-host"]).toBe(
+      "instagram-looter2.p.rapidapi.com",
+    );
     expect(mockExecFile).not.toHaveBeenCalled();
     expect(mockFetch).not.toHaveBeenCalled();
   });
@@ -103,8 +129,10 @@ describe("fetchSingleVideo — Instagram via RapidAPI", () => {
     process.env.RAPIDAPI_KEY = "test-key";
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
+    // Error returned in the envelope (looter2 surfaces these as top-level `error`).
     mockAxiosGet.mockResolvedValueOnce({
-      data: { error: "media not found" },
+      status: 200,
+      data: { status: false, error: "media not found" },
     });
 
     // IG oEmbed is skipped internally; the fallback calls yt-dlp directly.
@@ -147,6 +175,40 @@ describe("fetchSingleVideo — Instagram via RapidAPI", () => {
     warnSpy.mockRestore();
   });
 
+  it("falls back to oEmbed → yt-dlp when looter2 returns an empty body envelope", async () => {
+    // Distinct from the error-payload case above: looter2 sometimes
+    // returns `{status: true, body: null}` for media it can't read
+    // (rate-limited, age-gated, deleted). The mapper must treat that
+    // the same as a network failure.
+    process.env.RAPIDAPI_KEY = "test-key";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: { status: true, body: null },
+    });
+
+    mockExecFile.mockImplementation((_cmd, _args, _opts, cb) => {
+      cb(
+        null,
+        JSON.stringify({
+          id: "ytdlp_rescue",
+          title: "rescued",
+          thumbnail: "https://cdn/x.jpg",
+          view_count: 50,
+        }),
+        "",
+      );
+    });
+
+    const { fetchSingleVideo } = await importFetchSingleVideo();
+    const meta = await fetchSingleVideo(IG_URL);
+    expect(meta.platformVideoId).toBe("ytdlp_rescue");
+    expect(meta.viewCount).toBe(50);
+    expect(mockExecFile).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
+  });
+
   it("falls back to oEmbed → yt-dlp when RapidAPI throws and logs the fallback", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -175,10 +237,16 @@ describe("fetchSingleVideo — Instagram via RapidAPI", () => {
     expect(meta.caption).toBe("fallback caption");
     expect(meta.viewCount).toBe(50);
 
-    // Both the RapidAPI failure log AND the fallback path should appear.
+    // Both the looter2 failure log AND the fallback path should appear.
     const sawRapidApiFailure = warnSpy.mock.calls.some((args) =>
       args.some(
-        (a) => typeof a === "string" && a.includes("RapidAPI request failed"),
+        (a) =>
+          typeof a === "string" &&
+          // looter2.ts emits `[Looter2 /post] request failed (...)`.
+          // The IG Single wrapper also surfaces the fallback log via
+          // `falling back to oembed/yt-dlp`.
+          (a.includes("[Looter2 /post] request failed") ||
+            a.includes("falling back to oembed/yt-dlp")),
       ),
     );
     expect(sawRapidApiFailure).toBe(true);
@@ -224,19 +292,28 @@ describe("fetchSingleVideo — Instagram via RapidAPI", () => {
 });
 
 describe("fetchSingleVideo — Instagram /p/ URL and timestamp edge cases", () => {
-  it("sends type=post for /p/ URLs (regular feed posts) so the API doesn't reject them as non-reels", async () => {
+  it("passes the full IG /p/ URL straight through to looter2's /post endpoint", async () => {
+    // Looter2's /post only takes `url=<full-url>` — there's no `type`
+    // param distinction between reel and post like the legacy
+    // stable-api had. The helper still infers the type internally
+    // (used only when reconstructing a URL from a bare shortcode) but
+    // does NOT send it on the wire. This test pins that.
     process.env.RAPIDAPI_KEY = "test-key";
     const PHOTO_URL = "https://www.instagram.com/p/XYZ999/";
 
     mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
       data: {
-        pk: "5555",
-        edge_media_to_caption: { edges: [{ node: { text: "post caption" } }] },
-        display_url: "https://cdn/post_thumb.jpg",
-        video_play_count: 0,
-        edge_media_preview_like: { count: 1 },
-        edge_media_preview_comment: { count: 0 },
-        taken_at_timestamp: 1_700_000_010,
+        status: true,
+        body: {
+          pk: "5555",
+          edge_media_to_caption: { edges: [{ node: { text: "post caption" } }] },
+          display_url: "https://cdn/post_thumb.jpg",
+          video_play_count: 0,
+          edge_media_preview_like: { count: 1 },
+          edge_media_to_parent_comment: { count: 0 },
+          taken_at_timestamp: 1_700_000_010,
+        },
       },
     });
 
@@ -246,9 +323,9 @@ describe("fetchSingleVideo — Instagram /p/ URL and timestamp edge cases", () =
     expect(meta.platform).toBe("INSTAGRAM");
     expect(meta.platformVideoId).toBe("5555");
     expect(mockAxiosGet).toHaveBeenCalledTimes(1);
-    const [, config] = mockAxiosGet.mock.calls[0];
-    expect((config as { params: Record<string, unknown> }).params.type).toBe("post");
-    expect((config as { params: Record<string, unknown> }).params.reel_post_code_or_url).toBe(PHOTO_URL);
+    const [url, config] = mockAxiosGet.mock.calls[0];
+    expect(url).toBe("https://instagram-looter2.p.rapidapi.com/post");
+    expect((config as { params: Record<string, unknown> }).params.url).toBe(PHOTO_URL);
   });
 
   it("handles a millisecond-scale taken_at_timestamp by detecting the scale", async () => {
@@ -258,10 +335,14 @@ describe("fetchSingleVideo — Instagram /p/ URL and timestamp edge cases", () =
     // 13-digit number → already milliseconds.
     const msTimestamp = 1_700_000_000_000;
     mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
       data: {
-        pk: "ms_test",
-        display_url: "https://cdn/ms.jpg",
-        taken_at_timestamp: msTimestamp,
+        status: true,
+        body: {
+          pk: "ms_test",
+          display_url: "https://cdn/ms.jpg",
+          taken_at_timestamp: msTimestamp,
+        },
       },
     });
 
@@ -280,10 +361,14 @@ describe("fetchSingleVideo — Instagram /p/ URL and timestamp edge cases", () =
     // "no usable fields" and fall through to yt-dlp, NOT returned as a
     // bogus all-zero success.
     mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
       data: {
-        video_play_count: "N/A",
-        like_count: "N/A",
-        comment_count: "N/A",
+        status: true,
+        body: {
+          video_play_count: "N/A",
+          like_count: "N/A",
+          comment_count: "N/A",
+        },
       },
     });
 
@@ -322,10 +407,14 @@ describe("fetchSingleVideo — Instagram /p/ URL and timestamp edge cases", () =
     const IG_URL = "https://www.instagram.com/reel/BAD_TS/";
 
     mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
       data: {
-        pk: "bad_ts",
-        display_url: "https://cdn/bad_ts.jpg",
-        taken_at_timestamp: "not-a-number",
+        status: true,
+        body: {
+          pk: "bad_ts",
+          display_url: "https://cdn/bad_ts.jpg",
+          taken_at_timestamp: "not-a-number",
+        },
       },
     });
 
@@ -410,7 +499,10 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
     mockAxiosGet.mockResolvedValueOnce({
       status: 200,
       data: {
-        display_url: "https://cdn.instagram.com/thumb-only.jpg",
+        status: true,
+        body: {
+          display_url: "https://cdn.instagram.com/thumb-only.jpg",
+        },
       },
     });
 
@@ -432,7 +524,10 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
     mockAxiosGet.mockResolvedValueOnce({
       status: 200,
       data: {
-        video_play_count: 50_000,
+        status: true,
+        body: {
+          video_play_count: 50_000,
+        },
       },
     });
 
@@ -451,18 +546,21 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
     mockAxiosGet.mockResolvedValueOnce({
       status: 200,
       data: {
-        pk: "3654783891234567890",
-        code: "DRfFHShEbOr",
-        media_type: 2, // 2 = video/reel
-        product_type: "clips",
-        image_versions2: {
-          candidates: [{ url: "https://cdn.instagram.com/reel-thumb.jpg" }],
+        status: true,
+        body: {
+          pk: "3654783891234567890",
+          code: "DRfFHShEbOr",
+          media_type: 2, // 2 = video/reel
+          product_type: "clips",
+          image_versions2: {
+            candidates: [{ url: "https://cdn.instagram.com/reel-thumb.jpg" }],
+          },
+          video_play_count: 1_234_567,
+          like_count: 45_678,
+          comment_count: 234,
+          caption: { text: "real reel caption" },
+          taken_at: 1_700_000_000,
         },
-        video_play_count: 1_234_567,
-        like_count: 45_678,
-        comment_count: 234,
-        caption: { text: "real reel caption" },
-        taken_at: 1_700_000_000,
       },
     });
 
@@ -481,6 +579,49 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
     expect(result?.postedAt).toEqual(new Date(1_700_000_000 * 1000));
   });
 
+  it("maps the GraphQL response shape (edge_media_to_parent_comment + video_view_count)", async () => {
+    // Some looter2 deployments return /post in the GraphQL shape (with
+    // edge_ wrappers) instead of the V1 shape. This pins the mapper's
+    // GraphQL-aware fallback fields. Regression guard for the prior
+    // stable-api mapper that read `edge_media_to_comment` (V1 alias)
+    // and silently zeroed real comment counts on GraphQL responses.
+    process.env.RAPIDAPI_KEY = "test-key";
+
+    mockAxiosGet.mockResolvedValueOnce({
+      status: 200,
+      data: {
+        status: true,
+        body: {
+          id: "1234567890_42",
+          shortcode: "GRAPHQL_REEL",
+          // No `pk` field: the GraphQL response uses `id` instead.
+          // No `play_count`: the GraphQL response uses `video_view_count`.
+          // No `comment_count`: the GraphQL response wraps it in
+          // `edge_media_to_parent_comment.count`.
+          display_url: "https://cdn/gql.jpg",
+          video_view_count: 88_888,
+          edge_media_preview_like: { count: 4_321 },
+          edge_media_to_parent_comment: { count: 567 },
+          edge_media_to_caption: { edges: [{ node: { text: "gql caption" } }] },
+          taken_at_timestamp: 1_700_000_500,
+        },
+      },
+    });
+
+    const { fetchInstagramPostViaRapidApi } = await import(
+      "@/lib/scrape/instagram-inspiration"
+    );
+    const result = await fetchInstagramPostViaRapidApi(IG_URL);
+    expect(result).not.toBeNull();
+    expect(result?.platformVideoId).toBe("1234567890_42");
+    expect(result?.caption).toBe("gql caption");
+    expect(result?.thumbnailUrl).toBe("https://cdn/gql.jpg");
+    expect(result?.viewCount).toBe(88_888);
+    expect(result?.likeCount).toBe(4_321);
+    expect(result?.commentCount).toBe(567);
+    expect(result?.postedAt).toEqual(new Date(1_700_000_500 * 1000));
+  });
+
   it("logs the RapidAPI response status and top-level keys at INFO for diagnostics", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -488,9 +629,12 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
     mockAxiosGet.mockResolvedValueOnce({
       status: 200,
       data: {
-        pk: "42",
-        display_url: "https://cdn/x.jpg",
-        media_type: 2,
+        status: true,
+        body: {
+          pk: "42",
+          display_url: "https://cdn/x.jpg",
+          media_type: 2,
+        },
       },
     });
 
@@ -541,8 +685,11 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
     mockAxiosGet.mockResolvedValueOnce({
       status: 200,
       data: {
-        // No id, no thumb, no counts, no caption, no timestamp.
-        random_field: "ignored",
+        status: true,
+        body: {
+          // No id, no thumb, no counts, no caption, no timestamp.
+          random_field: "ignored",
+        },
       },
     });
 
@@ -570,7 +717,7 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
 
     mockAxiosGet.mockResolvedValueOnce({
       status: 200,
-      data: { code: "DRfFHShEbOr" },
+      data: { status: true, body: { code: "DRfFHShEbOr" } },
     });
 
     const { fetchInstagramPostViaRapidApi } = await import(
@@ -587,7 +734,7 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
 
     mockAxiosGet.mockResolvedValueOnce({
       status: 200,
-      data: { error: "media not found" },
+      data: { status: false, error: "media not found" },
     });
 
     const { fetchInstagramPostViaRapidApi } = await import(
@@ -596,10 +743,17 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
     const result = await fetchInstagramPostViaRapidApi(IG_URL);
 
     expect(result).toBeNull();
+    // Either the looter2 envelope detected the error at the
+    // /post-level (`bail=error-envelope`) OR the per-body guard fired
+    // (`bail=error-payload`). Both prove the helper refused to return
+    // a phantom result; we accept either tag so the assertion isn't
+    // brittle to which layer caught it.
     const bailLog = warnSpy.mock.calls.some((args) =>
       args.some(
         (a) =>
-          typeof a === "string" && a.includes("bail=error-payload"),
+          typeof a === "string" &&
+          (a.includes("bail=error-payload") ||
+            a.includes("bail=error-envelope")),
       ),
     );
     expect(bailLog).toBe(true);

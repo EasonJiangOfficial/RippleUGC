@@ -9,10 +9,19 @@
  * RapidAPI endpoint doesn't promise newest-first order, so an in-between
  * known-old item must not silently truncate the rest of the response.
  * See codex round-2 P1 for the regression history.
+ *
+ * Migration note (May 2026)
+ * ─────────────────────────
+ * The wire-shape now matches looter2's `GET /user-feeds?id=<userId>` —
+ * items live under `body.items` with a `next_max_id` cursor. The cutoff
+ * rule is unchanged but the helper now calls /id once (then caches),
+ * then pages /user-feeds.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const mockAxiosPost = vi.fn();
+const mockAxiosGet = vi.fn();
+const mockFindUnique = vi.fn();
+const mockUpdateMany = vi.fn(async () => ({ count: 1 }));
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -20,16 +29,31 @@ vi.mock("axios", async () => {
     ...actual,
     default: {
       ...actual.default,
-      post: (...args: unknown[]) => mockAxiosPost(...args),
-      get: vi.fn(),
+      get: (...args: unknown[]) => mockAxiosGet(...args),
+      post: vi.fn(),
     },
     isAxiosError: actual.isAxiosError,
   };
 });
 
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    publicCreator: {
+      findUnique: (...args: unknown[]) => mockFindUnique(...args),
+      updateMany: (...args: unknown[]) => mockUpdateMany(...args),
+    },
+  },
+}));
+
 beforeEach(() => {
-  mockAxiosPost.mockReset();
+  mockAxiosGet.mockReset();
+  mockFindUnique.mockReset();
+  mockUpdateMany.mockReset();
+  mockUpdateMany.mockResolvedValue({ count: 1 });
   process.env.RAPIDAPI_KEY = "test-key";
+  // Warm cache: every test in this file uses cached igUserId so the
+  // mocks only need to enqueue /user-feeds responses.
+  mockFindUnique.mockResolvedValue({ id: "cached-row", igUserId: "1234" });
 });
 
 afterEach(() => {
@@ -45,7 +69,7 @@ async function importHelper() {
   return import("@/lib/scrape/instagram-inspiration");
 }
 
-/** Build a minimal RapidAPI post payload (video / reel). */
+/** Build a minimal looter2 /user-feeds item (video / reel, V1 shape). */
 function videoPost(id: string, takenAtSeconds: number) {
   return {
     pk: id,
@@ -61,26 +85,32 @@ function videoPost(id: string, takenAtSeconds: number) {
   };
 }
 
-describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
+/** Build a looter2 /user-feeds response envelope. */
+function feedResponse(items: Array<Record<string, unknown>>) {
+  return {
+    data: {
+      status: true,
+      body: { items, next_max_id: null, more_available: false },
+    },
+  };
+}
+
+describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   beforeEach(() => {
     vi.setSystemTime(new Date(NOW_S * 1000));
   });
 
   it("filters out every known + > 30d-old post in the response", async () => {
-    // All three old posts ("known-old", "older1", "older2") are stored
-    // → all three are filtered. Recent posts (< 30d) pass through.
-    mockAxiosPost.mockResolvedValueOnce({
-      data: {
-        posts: [
-          videoPost("n1", NOW_S - 1 * DAY_S),
-          videoPost("n2", NOW_S - 5 * DAY_S),
-          videoPost("n3", NOW_S - 20 * DAY_S),
-          videoPost("known-old", NOW_S - 60 * DAY_S),
-          videoPost("older1", NOW_S - 90 * DAY_S),
-          videoPost("older2", NOW_S - 120 * DAY_S),
-        ],
-      },
-    });
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        videoPost("n1", NOW_S - 1 * DAY_S),
+        videoPost("n2", NOW_S - 5 * DAY_S),
+        videoPost("n3", NOW_S - 20 * DAY_S),
+        videoPost("known-old", NOW_S - 60 * DAY_S),
+        videoPost("older1", NOW_S - 90 * DAY_S),
+        videoPost("older2", NOW_S - 120 * DAY_S),
+      ]),
+    );
     const { scrapeInstagramViaRapidApi } = await importHelper();
 
     const videos = await scrapeInstagramViaRapidApi("u", 50, {
@@ -91,24 +121,19 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
   });
 
   it("does NOT filter old UNKNOWN posts — they're backfill gaps, scrape them", async () => {
-    // Only "known-old" is in the DB. The other two old posts are gaps and
-    // must be kept in the result so we can close the gap on this pass.
-    mockAxiosPost.mockResolvedValueOnce({
-      data: {
-        posts: [
-          videoPost("n1", NOW_S - 5 * DAY_S),
-          videoPost("gap-old", NOW_S - 60 * DAY_S),
-          videoPost("n3", NOW_S - 90 * DAY_S),
-          videoPost("known-old", NOW_S - 100 * DAY_S),
-        ],
-      },
-    });
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        videoPost("n1", NOW_S - 5 * DAY_S),
+        videoPost("gap-old", NOW_S - 60 * DAY_S),
+        videoPost("n3", NOW_S - 90 * DAY_S),
+        videoPost("known-old", NOW_S - 100 * DAY_S),
+      ]),
+    );
     const { scrapeInstagramViaRapidApi } = await importHelper();
 
     const videos = await scrapeInstagramViaRapidApi("u", 50, {
       knownPlatformPostIds: new Set(["known-old"]),
     });
-    // gap-old + n3 (both old but unknown) survive; known-old is filtered.
     expect(videos.map((v) => v.platformVideoId)).toEqual([
       "n1",
       "gap-old",
@@ -117,18 +142,13 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
   });
 
   it("continues past a known + old item to a LATER recent unknown post (codex round-2 P1 regression)", async () => {
-    // Provider doesn't guarantee newest-first order. If a recent upload
-    // comes AFTER a known-old item in the response, the filter-only
-    // semantics must keep it — early-break logic would silently lose it.
-    mockAxiosPost.mockResolvedValueOnce({
-      data: {
-        posts: [
-          videoPost("recent1", NOW_S - 1 * DAY_S),
-          videoPost("known-old", NOW_S - 60 * DAY_S), // filtered, NOT a stop
-          videoPost("recent-late", NOW_S - 3 * DAY_S), // must survive
-        ],
-      },
-    });
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        videoPost("recent1", NOW_S - 1 * DAY_S),
+        videoPost("known-old", NOW_S - 60 * DAY_S), // filtered, NOT a stop
+        videoPost("recent-late", NOW_S - 3 * DAY_S), // must survive
+      ]),
+    );
     const { scrapeInstagramViaRapidApi } = await importHelper();
 
     const videos = await scrapeInstagramViaRapidApi("u", 50, {
@@ -141,21 +161,18 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
   });
 
   it("does NOT stop on a recent KNOWN post — recent posts always re-scraped for fresh metrics", async () => {
-    mockAxiosPost.mockResolvedValueOnce({
-      data: {
-        posts: [
-          videoPost("n1", NOW_S - 1 * DAY_S),
-          videoPost("known-recent", NOW_S - 10 * DAY_S),
-          videoPost("n3", NOW_S - 20 * DAY_S),
-        ],
-      },
-    });
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        videoPost("n1", NOW_S - 1 * DAY_S),
+        videoPost("known-recent", NOW_S - 10 * DAY_S),
+        videoPost("n3", NOW_S - 20 * DAY_S),
+      ]),
+    );
     const { scrapeInstagramViaRapidApi } = await importHelper();
 
     const videos = await scrapeInstagramViaRapidApi("u", 50, {
       knownPlatformPostIds: new Set(["known-recent"]),
     });
-    // Walker visits all three because the known one is < 30d old.
     expect(videos.map((v) => v.platformVideoId)).toEqual([
       "n1",
       "known-recent",
@@ -164,17 +181,12 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
   });
 
   it("returns [] when every old post in the response is known (incremental no-op refresh)", async () => {
-    // Both posts old + known → both filtered → empty result. Cutoff
-    // applied; callers use the WithCutoff variant to distinguish from
-    // a true "scrape failed / no posts" empty.
-    mockAxiosPost.mockResolvedValueOnce({
-      data: {
-        posts: [
-          videoPost("known-old-1", NOW_S - 60 * DAY_S),
-          videoPost("known-old-2", NOW_S - 90 * DAY_S),
-        ],
-      },
-    });
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        videoPost("known-old-1", NOW_S - 60 * DAY_S),
+        videoPost("known-old-2", NOW_S - 90 * DAY_S),
+      ]),
+    );
     const { scrapeInstagramViaRapidApi } = await importHelper();
 
     const videos = await scrapeInstagramViaRapidApi("u", 50, {
@@ -184,15 +196,13 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
   });
 
   it("first-ever sync (empty knownIds) → returns ALL posts (no cutoff fires)", async () => {
-    mockAxiosPost.mockResolvedValueOnce({
-      data: {
-        posts: [
-          videoPost("a", NOW_S - 1 * DAY_S),
-          videoPost("b", NOW_S - 50 * DAY_S),
-          videoPost("c", NOW_S - 200 * DAY_S),
-        ],
-      },
-    });
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        videoPost("a", NOW_S - 1 * DAY_S),
+        videoPost("b", NOW_S - 50 * DAY_S),
+        videoPost("c", NOW_S - 200 * DAY_S),
+      ]),
+    );
     const { scrapeInstagramViaRapidApi } = await importHelper();
 
     const videos = await scrapeInstagramViaRapidApi("u", 50, {
@@ -202,15 +212,12 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
   });
 
   it("no incremental options → existing behavior (returns all posts)", async () => {
-    // Backwards-compat: omitting the options arg keeps the legacy flow.
-    mockAxiosPost.mockResolvedValueOnce({
-      data: {
-        posts: [
-          videoPost("a", NOW_S - 60 * DAY_S),
-          videoPost("b", NOW_S - 90 * DAY_S),
-        ],
-      },
-    });
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        videoPost("a", NOW_S - 60 * DAY_S),
+        videoPost("b", NOW_S - 90 * DAY_S),
+      ]),
+    );
     const { scrapeInstagramViaRapidApi } = await importHelper();
 
     const videos = await scrapeInstagramViaRapidApi("u");
@@ -218,21 +225,18 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
   });
 
   it("exactly 30d-old + known post is NOT treated as stop signal (boundary)", async () => {
-    mockAxiosPost.mockResolvedValueOnce({
-      data: {
-        posts: [
-          videoPost("n1", NOW_S - 1 * DAY_S),
-          videoPost("known-boundary", NOW_S - 30 * DAY_S), // exactly 30d
-          videoPost("older", NOW_S - 100 * DAY_S),
-        ],
-      },
-    });
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        videoPost("n1", NOW_S - 1 * DAY_S),
+        videoPost("known-boundary", NOW_S - 30 * DAY_S),
+        videoPost("older", NOW_S - 100 * DAY_S),
+      ]),
+    );
     const { scrapeInstagramViaRapidApi } = await importHelper();
 
     const videos = await scrapeInstagramViaRapidApi("u", 50, {
       knownPlatformPostIds: new Set(["known-boundary"]),
     });
-    // Boundary post is rescraped; walker continues to "older".
     expect(videos.map((v) => v.platformVideoId)).toEqual([
       "n1",
       "known-boundary",
@@ -241,17 +245,13 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
   });
 
   it("fetchInstagramCreatorPostsViaRapidApi forwards incremental options + applies filter", async () => {
-    // "known-old" is the only post in our DB → only it is filtered.
-    // The 80d-old "kept-unknown" is a backfill gap and stays in the result.
-    mockAxiosPost.mockResolvedValueOnce({
-      data: {
-        posts: [
-          videoPost("recent", NOW_S - 1 * DAY_S),
-          videoPost("known-old", NOW_S - 60 * DAY_S),
-          videoPost("kept-unknown", NOW_S - 80 * DAY_S),
-        ],
-      },
-    });
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        videoPost("recent", NOW_S - 1 * DAY_S),
+        videoPost("known-old", NOW_S - 60 * DAY_S),
+        videoPost("kept-unknown", NOW_S - 80 * DAY_S),
+      ]),
+    );
     const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
 
     const videos = await fetchInstagramCreatorPostsViaRapidApi("u", 50, {
@@ -264,17 +264,12 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
   });
 
   it("WithCutoff variant exposes cutoffApplied=true when at least one known + old item is filtered (codex P1-2 distinction)", async () => {
-    // Both posts are known + old → both filtered → empty videos, cutoff
-    // applied. The chain uses `cutoffApplied=true` to treat this as a
-    // successful zero-upsert incremental refresh, not a scrape failure.
-    mockAxiosPost.mockResolvedValueOnce({
-      data: {
-        posts: [
-          videoPost("known-old-a", NOW_S - 60 * DAY_S),
-          videoPost("known-old-b", NOW_S - 80 * DAY_S),
-        ],
-      },
-    });
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        videoPost("known-old-a", NOW_S - 60 * DAY_S),
+        videoPost("known-old-b", NOW_S - 80 * DAY_S),
+      ]),
+    );
     const { fetchInstagramCreatorPostsViaRapidApiWithCutoff } =
       await importHelper();
 
@@ -288,14 +283,12 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
   });
 
   it("WithCutoff variant exposes cutoffApplied=false when no cutoff fires (drained whole feed)", async () => {
-    mockAxiosPost.mockResolvedValueOnce({
-      data: {
-        posts: [
-          videoPost("a", NOW_S - 1 * DAY_S),
-          videoPost("b", NOW_S - 5 * DAY_S),
-        ],
-      },
-    });
+    mockAxiosGet.mockResolvedValueOnce(
+      feedResponse([
+        videoPost("a", NOW_S - 1 * DAY_S),
+        videoPost("b", NOW_S - 5 * DAY_S),
+      ]),
+    );
     const { fetchInstagramCreatorPostsViaRapidApiWithCutoff } =
       await importHelper();
 
@@ -308,11 +301,8 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff", () => {
     expect(result.videos.map((v) => v.platformVideoId)).toEqual(["a", "b"]);
   });
 
-  it("WithCutoff variant exposes cutoffApplied=false on truly-empty RapidAPI response (failure case)", async () => {
-    // RapidAPI returned 0 posts → not a cutoff, just a bad/empty response.
-    // The chain in refresh-public-creator uses this flag to decide whether
-    // to fall through to Graph API.
-    mockAxiosPost.mockResolvedValueOnce({ data: { posts: [] } });
+  it("WithCutoff variant exposes cutoffApplied=false on truly-empty looter2 response (failure case)", async () => {
+    mockAxiosGet.mockResolvedValueOnce(feedResponse([]));
     const { fetchInstagramCreatorPostsViaRapidApiWithCutoff } =
       await importHelper();
 

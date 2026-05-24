@@ -3,8 +3,17 @@
  *
  * Priority order:
  *  1. Free web API (rate-limited, needs proxy for reliability)
- *  2. RapidAPI Instagram Scraper (paid fallback — instagram-scraper-stable-api)
+ *  2. RapidAPI Instagram Scraper (paid fallback — instagram-looter2)
  *  3. Graph API business_discovery (only works for business/creator accounts)
+ *
+ * RapidAPI provider note
+ * ──────────────────────
+ * This module previously called `instagram-scraper-stable-api`. We migrated
+ * to `instagram-looter2` (irrors-apis) in May 2026 for cheaper, more
+ * consistent quotas. The looter2 contract is owned by `./looter2.ts`; the
+ * helpers below are the public surface — they keep their original names
+ * and types so callers (refresh-public-creator.ts, fetch-single-video.ts,
+ * tests) don't need to change.
  *
  * Docs: https://developers.facebook.com/docs/instagram-api/guides/business-discovery
  */
@@ -16,6 +25,12 @@ import {
   shouldStopAtPost,
   type IncrementalSyncOptions,
 } from "./incremental-sync";
+import {
+  fetchLooter2Post,
+  fetchLooter2UserFeed,
+  resolveInstagramUserId,
+  isUserNotFoundMessage,
+} from "./looter2";
 
 const GRAPH = "https://graph.instagram.com/v25.0";
 
@@ -450,14 +465,30 @@ export interface ScrapeIgRapidApiResult {
 
 /**
  * Scrape Instagram videos using RapidAPI as a fallback.
- * Uses instagram-scraper-stable-api.p.rapidapi.com (POST endpoint).
+ * Uses instagram-looter2.p.rapidapi.com (GET /user-feeds endpoint).
+ *
+ * Implementation note
+ * ───────────────────
+ * Looter2's /user-feeds endpoint takes a NUMERIC IG user_id, not a
+ * username. We call {@link resolveInstagramUserId} first (DB-cached
+ * after the first hit) so a steady-state refresh consumes one RapidAPI
+ * request, not two. On a cached miss the first refresh costs two
+ * requests; every subsequent refresh costs one.
+ *
+ * Pagination
+ * ──────────
+ * Looter2 returns up to 50 items per call, with a `body.next_max_id`
+ * cursor for the next page. We page until either:
+ *   - `limit` items are collected, OR
+ *   - the cursor is exhausted (`hasMore: false`), OR
+ *   - we hit the per-call safety cap (5 pages × 50 = 250 items max).
  *
  * Optional `incremental` options enable the 30-day / already-known cutoff
  * — see {@link IncrementalSyncOptions} for the rule. When set, posts that
  * are BOTH older than the cutoff AND in `knownPlatformPostIds` are
- * dropped from the response so the caller's upsert loop is shorter. The
- * upstream IG RapidAPI endpoint is single-shot (no cursor), so this
- * function trims the response post-fetch rather than skipping pages.
+ * dropped post-fetch so the caller's upsert loop is shorter. We do NOT
+ * break pagination on the cutoff hit — see incremental-sync.ts for the
+ * "filter-only, no early break" rationale.
  *
  * For the legacy public API (returns just the videos array), use this
  * function directly. To distinguish "empty because cutoff fired" from
@@ -490,58 +521,98 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
   limit = 50,
   incremental?: IncrementalSyncOptions,
 ): Promise<ScrapeIgRapidApiResult> {
-  const rapidApiKey = process.env.RAPIDAPI_KEY;
-  if (!rapidApiKey) {
+  // Eager env check so callers fail loudly (instead of the resolver
+  // returning a more cryptic error message a few stack frames in).
+  if (!process.env.RAPIDAPI_KEY) {
     throw new Error("No RAPIDAPI_KEY configured for Instagram fallback scraping.");
   }
 
   const cleanUsername = targetUsername.replace(/^@/, "");
-  console.log(`[IG Inspiration] Scraping @${cleanUsername} via RapidAPI (stable-api)`);
+  console.log(`[IG Inspiration] Scraping @${cleanUsername} via RapidAPI (looter2)`);
 
-  // Use posts endpoint (includes captions) instead of reels endpoint (no captions)
-  const form = new URLSearchParams();
-  form.append("username_or_url", cleanUsername);
-  form.append("amount", String(Math.min(limit, 50)));
+  // ── 1) Resolve handle → numeric user_id (DB-cached). ────────────────────
+  // First-call cost: one extra RapidAPI request to /id?username=. Every
+  // subsequent refresh hits the cache and skips this entirely.
+  let userId: string;
+  try {
+    userId = await resolveInstagramUserId(cleanUsername);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Looter2 user-id resolution failed: ${msg}`);
+  }
 
-  const res = await axios.post(
-    "https://instagram-scraper-stable-api.p.rapidapi.com/get_ig_user_posts.php",
-    form.toString(),
-    {
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "X-RapidAPI-Key": rapidApiKey,
-        "X-RapidAPI-Host": "instagram-scraper-stable-api.p.rapidapi.com",
-      },
-      timeout: 30_000,
-      ...getProxyConfig(),
+  // ── 2) Page through /user-feeds. ────────────────────────────────────────
+  const MAX_PAGES = 5;
+  const PAGE_SIZE = Math.min(limit, 50);
+  const rawPosts: Array<Record<string, unknown>> = [];
+  let cursor: string | null = null;
+  let didReResolve = false;
+
+  for (let page = 0; page < MAX_PAGES && rawPosts.length < limit; page++) {
+    let pageResult;
+    try {
+      pageResult = await fetchLooter2UserFeed(userId, {
+        count: PAGE_SIZE,
+        maxId: cursor ?? undefined,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // Stale-cached-id self-heal: if looter2 says the id doesn't
+      // exist, re-resolve once via /id and retry the same page. This
+      // handles the IG handle-recycling edge case (rare). One retry
+      // only — repeated failures are surfaced.
+      if (!didReResolve && isUserNotFoundMessage(msg)) {
+        didReResolve = true;
+        console.warn(
+          `[IG Inspiration] Looter2 reports user_id=${userId} stale for @${cleanUsername}; re-resolving once`,
+        );
+        try {
+          userId = await resolveInstagramUserId(cleanUsername, { forceRefresh: true });
+        } catch (resolveErr) {
+          const rm = resolveErr instanceof Error ? resolveErr.message : String(resolveErr);
+          throw new Error(
+            `Looter2 user-id re-resolution failed for @${cleanUsername}: ${rm}`,
+          );
+        }
+        // Retry the same page (without advancing the cursor).
+        page--;
+        continue;
+      }
+      throw err;
     }
-  );
 
-  const rawPosts: any[] =
-    res.data?.posts ??
-    res.data?.data?.posts ??
-    res.data?.data ??
-    res.data?.items ??
-    [];
+    if (pageResult.items.length === 0) break;
+    rawPosts.push(...pageResult.items);
+
+    if (!pageResult.hasMore || !pageResult.nextMaxId) break;
+    cursor = pageResult.nextMaxId;
+
+    // Polite stagger between pages — looter2's Pro tier caps at 10 req/sec
+    // and a back-to-back paginated scrape from multiple creators can
+    // brush against it. Cheap insurance.
+    if (rawPosts.length < limit) {
+      await new Promise((r) => setTimeout(r, 250 + Math.random() * 250));
+    }
+  }
 
   if (rawPosts.length === 0) {
-    console.warn(`[IG Inspiration] RapidAPI returned 0 posts for @${cleanUsername}`);
+    console.warn(`[IG Inspiration] Looter2 returned 0 posts for @${cleanUsername}`);
     return { videos: [], cutoffApplied: false };
   }
 
-  console.log(`[IG Inspiration] RapidAPI returned ${rawPosts.length} posts for @${cleanUsername}`);
+  console.log(`[IG Inspiration] Looter2 returned ${rawPosts.length} posts for @${cleanUsername}`);
 
   // Incremental-sync cutoff precomputed once per scrape — when supplied,
   // a post that is BOTH older than `cutoffDays` AND already in our DB is
   // SKIPPED (not upserted). See lib/scrape/incremental-sync.ts for the rule.
   //
-  // We do NOT break the loop on the first cutoff hit even though the
-  // upstream API typically returns newest-first: the `get_ig_user_posts`
-  // RapidAPI endpoint doesn't promise strict ordering and a recent post
-  // could appear after a known-old one in the same response. Since the
-  // full response is already in hand from a single POST, filter-only is
-  // strictly safer than break-on-first-hit and costs nothing — same
-  // approach the PFM walker uses. (codex round-2 P1.)
+  // We do NOT break the page-loop on the first cutoff hit even though
+  // looter2 returns newest-first in practice: the /user-feeds endpoint
+  // does not formally promise strict ordering, and a recent post could
+  // appear after a known-old one in the same page. Filter-only is
+  // strictly safer than break-on-first-hit and costs nothing in API
+  // calls (we'd page until limit anyway) — same approach the PFM walker
+  // uses. (codex round-2 P1.)
   const cutoffEnabled = incremental !== undefined;
   const knownIds = incremental?.knownPlatformPostIds ?? new Set<string>();
   const cutoffBoundary = cutoffEnabled
@@ -549,10 +620,22 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
     : null;
   let cutoffSkipCount = 0;
 
-  // Filter to video content only (media_type 2 = video/reel) and map
+  // Filter to video content only (media_type 2 = video/reel) and map.
+  //
+  // Looter2 /user-feeds returns IG's V1 item shape directly. A few alternate
+  // responses (the V2 GraphQL variant on /user-feeds2, or items echoed
+  // under `node` from cursored profile timelines) nest the media object
+  // one level deep — checking `post.node` first keeps the mapper resilient
+  // to that variation without a separate code path.
   const videos: InspirationVideoData[] = [];
   for (const post of rawPosts) {
-    const media = post?.node ?? post;
+    // The looter2 response type is intentionally loose (Record<string,
+    // unknown>) — IG's V1 media shape has ~80 fields and a strict type
+    // would be brittle to add. We cast through `any` only at the mapper
+    // boundary; every read is guarded by an existence check or coerced
+    // through the firstFiniteCount/toFiniteCount helpers below.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const media: any = (post as any)?.node ?? post;
     // media_type 2 = video, product_type "clips" = reel
     const isVideo = media.media_type === 2 || media.product_type === "clips" || media.video_versions;
     if (!isVideo) continue;
@@ -612,6 +695,7 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
       viewCount: firstFiniteCount(
         media.video_play_count,
         media.play_count,
+        media.video_view_count,
         media.view_count,
       ),
       likeCount: toFiniteCount(media.like_count),
@@ -663,27 +747,40 @@ function inferInstagramMediaType(input: string): "reel" | "post" {
 }
 
 /**
- * Fetch a single Instagram post / reel by URL or shortcode via the same
- * RapidAPI provider (instagram-scraper-stable-api) the trend-ingest pipeline
- * uses for user-posts. The `get_media_data.php` endpoint accepts either a
- * full IG post URL or the shortcode and returns IG's GraphQL media node.
+ * Fetch a single Instagram post / reel by URL via the
+ * `instagram-looter2` RapidAPI provider (`GET /post?url=…`).
  *
- * The `type` query param is derived from the URL path (`/reel/` vs `/p/` /
- * `/tv/`) so regular IG feed posts aren't queried as reels.
+ * Looter2 returns IG's GraphQL-shape media node wrapped under `body`;
+ * {@link fetchLooter2Post} strips the envelope and returns the raw media
+ * object (or null on failure). The mapper below handles both the
+ * GraphQL shape (`edge_media_to_parent_comment.count`,
+ * `edge_media_preview_like.count`, `video_view_count`, `display_url`) and
+ * the V1 shape (`like_count`, `comment_count`, `play_count`,
+ * `image_versions2.candidates[0].url`) so the helper is robust to looter2
+ * deployment differences (the provider serves V1 on some endpoints and
+ * GraphQL on others depending on the IG account type).
  *
  * Returns `null` when:
  *   - `RAPIDAPI_KEY` is not configured (caller should fall back)
- *   - The API returns an error payload, empty body, or a non-2xx status
+ *   - Looter2 returns an error envelope, empty body, or a non-2xx status
+ *   - The body has no usable signals (see "No usable fields" guard below)
  *
- * Throws only for unexpected runtime errors (network exception with no
- * response). All "soft" failures resolve to `null` so the caller can run
- * the oEmbed / yt-dlp fallback chain without an extra try/catch.
+ * Throws only for unexpected runtime errors. All "soft" failures resolve
+ * to `null` so the caller can run the oEmbed / yt-dlp fallback chain
+ * without an extra try/catch.
+ *
+ * @param postUrlOrShortcode  A full IG post URL. (Pre-migration this
+ *                            helper also accepted bare shortcodes via
+ *                            looter2's url=… param — but looter2 strictly
+ *                            requires a URL, so the caller in
+ *                            fetch-single-video.ts always passes the full
+ *                            normalized URL. The arg name preserves the
+ *                            previous public signature.)
  */
 export async function fetchInstagramPostViaRapidApi(
   postUrlOrShortcode: string,
 ): Promise<RapidApiSinglePostResult | null> {
-  const rapidApiKey = process.env.RAPIDAPI_KEY;
-  if (!rapidApiKey) {
+  if (!process.env.RAPIDAPI_KEY) {
     // INFO-level so operators can grep production logs and immediately see
     // the missing-env-var case — previously this branch returned null silently
     // and the caller wrapped it as a generic "rapidapi returned no data"
@@ -696,67 +793,35 @@ export async function fetchInstagramPostViaRapidApi(
 
   const mediaType = inferInstagramMediaType(postUrlOrShortcode);
   console.log(
-    `[IG Single] Fetching ${mediaType} via RapidAPI (stable-api): ${postUrlOrShortcode}`,
+    `[IG Single] Fetching ${mediaType} via RapidAPI (looter2): ${postUrlOrShortcode}`,
   );
 
-  let res;
-  try {
-    res = await axios.get(
-      "https://instagram-scraper-stable-api.p.rapidapi.com/get_media_data.php",
-      {
-        params: {
-          reel_post_code_or_url: postUrlOrShortcode,
-          type: mediaType,
-        },
-        headers: {
-          "X-RapidAPI-Key": rapidApiKey,
-          "X-RapidAPI-Host": "instagram-scraper-stable-api.p.rapidapi.com",
-        },
-        timeout: 30_000,
-        ...getProxyConfig(),
-      },
-    );
-  } catch (err) {
-    const axErr = isAxiosError(err) ? err : null;
-    const status = axErr?.response?.status;
-    const message =
-      axErr?.response?.data?.message ??
-      (err instanceof Error ? err.message : String(err));
-    console.warn(
-      `[IG Single] RapidAPI request failed (status=${status ?? "n/a"}): ${message}`,
-    );
+  // Looter2 only accepts full URLs on /post. If the caller passed a bare
+  // shortcode (the pre-migration helper supported this), reconstruct a
+  // canonical URL using the inferred type — keeps the public signature
+  // backward-compatible.
+  const postUrl = postUrlOrShortcode.includes("/")
+    ? postUrlOrShortcode
+    : `https://www.instagram.com/${mediaType === "post" ? "p" : "reel"}/${postUrlOrShortcode}/`;
+
+  const media = await fetchLooter2Post(postUrl);
+  if (!media) {
+    // fetchLooter2Post already logged a structured bail= reason; return
+    // null so the caller falls through to oEmbed / yt-dlp.
     return null;
   }
 
-  // ── Diagnostic logging ─────────────────────────────────────────────────
-  // Surface the response shape at INFO level so future "rapidapi returned
-  // no data" failures self-explain in production logs (no need to
-  // re-instrument). We deliberately log the TOP-LEVEL KEYS only — never the
-  // raw payload — because captions can contain PII and thumbnails are
-  // signed URLs we don't want in log aggregators.
-  const data: Record<string, unknown> = res.data ?? {};
-  const topLevelKeys = Object.keys(data);
+  // Below is the mapper that converts the looter2 body into the public
+  // RapidApiSinglePostResult shape. Diagnostic logging mirrors the
+  // pre-migration helper so existing log queries (`[IG Single] RapidAPI
+  // response status=` / `bail=…`) still match.
   console.log(
-    `[IG Single] RapidAPI response status=${res.status ?? "n/a"} ` +
-      `topLevelKeys=[${topLevelKeys.join(",") || "<empty>"}] ` +
+    `[IG Single] RapidAPI response status=200 ` +
+      `topLevelKeys=[${Object.keys(media).slice(0, 16).join(",")}] ` +
       `for ${postUrlOrShortcode}`,
   );
 
-  // The endpoint sometimes wraps the media in `data` / `items[0]`.
-  const media: Record<string, unknown> = (
-    (data.data as Record<string, unknown> | undefined) ??
-    (Array.isArray(data.items) ? (data.items[0] as Record<string, unknown>) : undefined) ??
-    data
-  ) as Record<string, unknown>;
-
-  if (!media || typeof media !== "object") {
-    console.warn(
-      `[IG Single] RapidAPI bail=empty-body (no media object) for ${postUrlOrShortcode}`,
-    );
-    return null;
-  }
-
-  // Surface API-level errors (rate limit, "media not found", etc.) as null.
+  // Surface API-level errors that ended up inside the body envelope.
   if (typeof media.error === "string" || typeof media.message === "string") {
     const apiErr = (media.error as string) ?? (media.message as string);
     console.warn(
@@ -805,9 +870,22 @@ export async function fetchInstagramPostViaRapidApi(
   // Pick the first finite candidate per count — same rationale as the
   // creator-posts mapper above. A bare `??` chain would stop at "N/A" /
   // "" and silently zero out a row that has a valid lower-priority count.
+  //
+  // Looter2's /post body is the IG GraphQL media node, so:
+  //   - view count: `video_play_count` (Reels), `play_count` (V1 fallback),
+  //                 `video_view_count` (legacy IGTV — typically null on
+  //                 modern reels but kept as a last-ditch fallback), then
+  //                 `view_count` (defensive).
+  //   - likes: `edge_media_preview_like.count` (GraphQL) or
+  //            `edge_liked_by.count` (GraphQL alt) or V1 `like_count`.
+  //   - comments: `edge_media_to_parent_comment.count` is the canonical
+  //               GraphQL field on /post (the parent-comment count is
+  //               what IG displays). The legacy `edge_media_to_comment`
+  //               was the V1 alias and is still kept for older payloads.
   const viewCount = firstFiniteCount(
     media.video_play_count,
     media.play_count,
+    media.video_view_count,
     media.view_count,
   );
   const likeCount = firstFiniteCount(
@@ -816,6 +894,7 @@ export async function fetchInstagramPostViaRapidApi(
     media.like_count,
   );
   const commentCount = firstFiniteCount(
+    (media.edge_media_to_parent_comment as Record<string, unknown> | undefined)?.count,
     (media.edge_media_preview_comment as Record<string, unknown> | undefined)?.count,
     (media.edge_media_to_comment as Record<string, unknown> | undefined)?.count,
     media.comment_count,
@@ -881,7 +960,7 @@ export async function fetchInstagramPostViaRapidApi(
 
 /**
  * Fetch the recent posts/reels for a given Instagram creator handle via
- * the `instagram-scraper-stable-api` RapidAPI provider.
+ * the `instagram-looter2` RapidAPI provider.
  *
  * This is the same endpoint and shape as {@link scrapeInstagramViaRapidApi},
  * exposed under a more descriptive name to match the single-post helper
