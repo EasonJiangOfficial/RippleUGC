@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
+import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import {
   UploadCloud,
@@ -2281,29 +2282,28 @@ export function PlannerSlideout({
                 unavoidable. */}
             {!brandRequireApproval && (
               <label
-                className="flex items-center gap-2 text-xs font-medium text-themed-muted cursor-pointer"
+                htmlFor="post-now-switch"
+                className="flex items-center gap-2 text-xs font-medium text-themed-muted cursor-pointer select-none"
                 data-testid="post-now-toggle"
               >
                 <span>Post now</span>
-                <span className="relative inline-flex items-center">
-                  <input
-                    type="checkbox"
-                    checked={postNowMode}
-                    onChange={(e) => {
-                      const on = e.target.checked;
-                      if (on) {
-                        const target =
-                          Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
-                        setScheduledAt(toLocalDatetimeString(new Date(target)));
-                        if (runWarmup) setRunWarmup(false);
-                        if (feedbackEnabled) setFeedbackEnabled(false);
-                      }
-                      setPostNowMode(on);
-                    }}
-                    className="sr-only peer"
-                  />
-                  <span className="w-9 h-5 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:shadow-sm after:transition-all peer-checked:after:translate-x-4" />
-                </span>
+                <Toggle
+                  id="post-now-switch"
+                  checked={postNowMode}
+                  onChange={(on) => {
+                    if (on) {
+                      const target =
+                        Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
+                      setScheduledAt(toLocalDatetimeString(new Date(target)));
+                      if (runWarmup) setRunWarmup(false);
+                      if (feedbackEnabled) setFeedbackEnabled(false);
+                    }
+                    setPostNowMode(on);
+                  }}
+                  ariaLabel="Post now"
+                  tone="blue"
+                  size="sm"
+                />
               </label>
             )}
           </div>
@@ -2342,18 +2342,14 @@ export function PlannerSlideout({
               Pre-warms the session for ~5 min before publishing so the post lands reliably. Turn off for immediate publishing.
             </p>
           </div>
-          <label
-            className="relative inline-flex items-center cursor-pointer flex-shrink-0 ml-3"
-            data-testid="warmup-toggle"
-          >
-            <input
-              type="checkbox"
-              checked={runWarmup}
-              onChange={() => setRunWarmup(!runWarmup)}
-              className="sr-only peer"
-            />
-            <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
-          </label>
+          <Toggle
+            checked={runWarmup}
+            onChange={setRunWarmup}
+            ariaLabel="Run warmup before posting"
+            tone="blue"
+            testId="warmup-toggle"
+            className="flex-shrink-0 ml-3"
+          />
         </div>
 
         {/* Account checkboxes */}
@@ -2504,23 +2500,16 @@ export function PlannerSlideout({
                 </p>
               </div>
             </div>
-            <label
-              className={`relative inline-flex items-center ${
-                !isPro || feedbackLocked ? "cursor-not-allowed" : "cursor-pointer"
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={effectiveFeedbackEnabled && isPro}
-                onChange={() => {
-                  if (!isPro || feedbackLocked) return;
-                  setFeedbackEnabled(!feedbackEnabled);
-                }}
-                disabled={!isPro || feedbackLocked}
-                className="sr-only peer"
-              />
-              <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
-            </label>
+            <Toggle
+              checked={effectiveFeedbackEnabled && isPro}
+              onChange={() => {
+                if (!isPro || feedbackLocked) return;
+                setFeedbackEnabled(!feedbackEnabled);
+              }}
+              disabled={!isPro || feedbackLocked}
+              ariaLabel="Enable post feedback"
+              tone="blue"
+            />
           </div>
           {effectiveFeedbackEnabled && !hasMessagingConnected && !isBrandCampaign && (
             <p className="mt-3 text-xs text-amber-400">

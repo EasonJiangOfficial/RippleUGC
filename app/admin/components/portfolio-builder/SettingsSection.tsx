@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { CheckCircle2, Loader2, Save, Settings } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { Toggle } from "@/components/ui/Toggle";
 import type { PfBuilderSettings } from "./types";
 
 /** Settings panel — admin-editable Portfolio Maker config. */
@@ -100,26 +101,26 @@ export default function SettingsSection() {
           </h3>
           <Toggle
             label="Generation enabled"
-            hint={
+            description={
               form.generationEnabled
                 ? undefined
                 : "New portfolio submissions are refused"
             }
-            on={form.generationEnabled}
-            onColor="bg-emerald-500"
-            onToggle={() =>
-              setForm({ ...form, generationEnabled: !form.generationEnabled })
+            checked={form.generationEnabled}
+            tone="emerald"
+            onChange={(next) =>
+              setForm({ ...form, generationEnabled: next })
             }
           />
           <Toggle
             label="API fallback (PORTFOLIO_API_FALLBACK)"
-            hint="Allow the metered ANTHROPIC_API_KEY when the subscription is rate-limited"
-            on={form.apiFallbackEnabled}
-            onColor="bg-amber-500"
-            onToggle={() =>
+            description="Allow the metered ANTHROPIC_API_KEY when the subscription is rate-limited"
+            checked={form.apiFallbackEnabled}
+            tone="amber"
+            onChange={(next) =>
               setForm({
                 ...form,
-                apiFallbackEnabled: !form.apiFallbackEnabled,
+                apiFallbackEnabled: next,
               })
             }
           />
@@ -214,37 +215,3 @@ function NumberField({
   );
 }
 
-function Toggle({
-  label,
-  hint,
-  on,
-  onColor,
-  onToggle,
-}: {
-  label: string;
-  hint?: string;
-  on: boolean;
-  onColor: string;
-  onToggle: () => void;
-}) {
-  return (
-    <div>
-      <label className="flex cursor-pointer items-center gap-3">
-        <div
-          className={`relative h-6 w-11 rounded-full transition-colors ${
-            on ? onColor : "bg-zinc-600"
-          }`}
-          onClick={onToggle}
-        >
-          <div
-            className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${
-              on ? "translate-x-[22px]" : "translate-x-0.5"
-            }`}
-          />
-        </div>
-        <span className="text-sm text-themed">{label}</span>
-      </label>
-      {hint && <p className="ml-14 mt-1 text-xs text-themed-dim">{hint}</p>}
-    </div>
-  );
-}

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
+import { Toggle } from "@/components/ui/Toggle";
 import { PLAN_FEATURES } from "@/lib/plan-features";
 import { Check, X, Crown, Sparkles, ArrowRight } from "lucide-react";
 import { motion } from "framer-motion";
@@ -192,24 +193,12 @@ export default function PricingDecidePage() {
           >
             Monthly
           </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={interval === "yearly"}
-            aria-label="Toggle yearly billing"
-            onClick={() =>
-              setInterval((i) => (i === "monthly" ? "yearly" : "monthly"))
-            }
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors duration-200 ${
-              interval === "yearly" ? "bg-blue-600" : "bg-black/15 dark:bg-white/15"
-            }`}
-          >
-            <span
-              className={`pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow ring-0 transition-transform duration-200 mt-0.5 ${
-                interval === "yearly" ? "translate-x-[22px]" : "translate-x-0.5"
-              }`}
-            />
-          </button>
+          <Toggle
+            checked={interval === "yearly"}
+            onChange={(next) => setInterval(next ? "yearly" : "monthly")}
+            ariaLabel="Toggle yearly billing"
+            tone="blue"
+          />
           <span
             className={`text-sm font-medium transition-colors ${
               interval === "yearly" ? "text-themed" : "text-themed-dim"

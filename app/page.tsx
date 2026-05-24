@@ -32,6 +32,7 @@ import {
   Building2,
 } from "lucide-react";
 import { useInView } from "framer-motion";
+import { Toggle } from "@/components/ui/Toggle";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
@@ -2551,22 +2552,12 @@ export default function LandingPage() {
           <span className={`text-sm font-medium ${!yearly ? "text-gray-900" : "text-gray-500"}`}>
             Monthly
           </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={yearly}
-            aria-label="Toggle yearly billing"
-            onClick={() => setYearly(!yearly)}
-            className={`relative inline-flex items-center h-[26px] w-[48px] shrink-0 cursor-pointer rounded-full transition-colors duration-200 ${
-              yearly ? "bg-blue-600" : "bg-gray-300"
-            }`}
-          >
-            <span
-              className={`pointer-events-none inline-block h-[20px] w-[20px] rounded-full bg-white shadow-sm transition-transform duration-200 ${
-                yearly ? "translate-x-[25px]" : "translate-x-[3px]"
-              }`}
-            />
-          </button>
+          <Toggle
+            checked={yearly}
+            onChange={setYearly}
+            ariaLabel="Toggle yearly billing"
+            tone="blue"
+          />
           <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-500"}`}>
             Yearly
             <span className="ml-1.5 text-xs text-green-600 font-semibold">Save 33%</span>

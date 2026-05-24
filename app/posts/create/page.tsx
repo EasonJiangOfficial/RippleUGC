@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -1067,25 +1068,16 @@ export default function CreatePostPage() {
                                 </span>
                               )}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => {
+                            <Toggle
+                              checked={effectiveOn}
+                              onChange={() => {
                                 if (!canToggle) return;
                                 setAutoApprove(!autoApprove);
                               }}
                               disabled={!canToggle}
-                              className={`relative w-11 h-6 rounded-full transition-colors ${
-                                effectiveOn ? "bg-blue-600" : "bg-black/10 dark:bg-white/10"
-                              } disabled:cursor-not-allowed ${brandLocked ? "" : "disabled:opacity-40"}`}
-                            >
-                              <span
-                                className={`absolute top-0.5 w-5 h-5 rounded-full transition-transform ${
-                                  effectiveOn
-                                    ? "bg-white translate-x-5.5"
-                                    : "bg-black/30 dark:bg-white/30 translate-x-0.5"
-                                }`}
-                              />
-                            </button>
+                              ariaLabel="Auto submit for feedback"
+                              tone="blue"
+                            />
                           </div>
                           {brandLocked ? (
                             <p className="text-xs text-themed-dim mt-1">
