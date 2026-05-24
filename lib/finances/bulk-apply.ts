@@ -33,6 +33,12 @@ export type FetchLike = (
 export async function applyBulkAction(args: {
   earningIds: readonly string[];
   action: FinancesBulkAction;
+  /**
+   * Required when `action === "setCustomPrice"`. Non-negative dollar amount
+   * stamped onto every selected row's paymentOverride. Ignored for the
+   * other actions.
+   */
+  amount?: number;
   fetchImpl?: FetchLike;
 }): Promise<BulkApplyResult> {
   const fetcher = args.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
@@ -46,7 +52,7 @@ export async function applyBulkAction(args: {
   await Promise.all(
     args.earningIds.map(async (earningId) => {
       try {
-        const body = buildBulkActionBody(args.action, earningId);
+        const body = buildBulkActionBody(args.action, earningId, args.amount);
         const res = await fetcher("/api/finances/post-payment", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },

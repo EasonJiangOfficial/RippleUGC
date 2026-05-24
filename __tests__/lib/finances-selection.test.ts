@@ -118,6 +118,30 @@ describe("finances selection — bulk action request body builder", () => {
     const body = buildBulkActionBody("default", "very/special:id?@!");
     expect(body.earningId).toBe("very/special:id?@!");
   });
+
+  it("'setCustomPrice' stamps the rounded amount and un-ignores", () => {
+    expect(buildBulkActionBody("setCustomPrice", "row-4", 7.5)).toEqual({
+      earningId: "row-4",
+      ignorePayment: false,
+      paymentOverride: 7.5,
+    });
+  });
+
+  it("'setCustomPrice' throws when amount is missing", () => {
+    expect(() => buildBulkActionBody("setCustomPrice", "row-5")).toThrow(
+      /non-negative/i,
+    );
+  });
+
+  it("'setCustomPrice' throws on negative or non-finite amounts", () => {
+    expect(() => buildBulkActionBody("setCustomPrice", "row-6", -1)).toThrow();
+    expect(() =>
+      buildBulkActionBody("setCustomPrice", "row-7", Number.POSITIVE_INFINITY),
+    ).toThrow();
+    expect(() =>
+      buildBulkActionBody("setCustomPrice", "row-8", Number.NaN),
+    ).toThrow();
+  });
 });
 
 describe("finances selection — labels", () => {
@@ -125,5 +149,6 @@ describe("finances selection — labels", () => {
     expect(bulkActionLabel("default")).toBe("Use default pay");
     expect(bulkActionLabel("ignore")).toBe("Ignore");
     expect(bulkActionLabel("unignore")).toBe("Un-ignore");
+    expect(bulkActionLabel("setCustomPrice")).toBe("Set custom price");
   });
 });
