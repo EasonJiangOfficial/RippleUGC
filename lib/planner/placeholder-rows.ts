@@ -2,17 +2,23 @@
  * Daily placeholder-row generation for the planner table.
  *
  * The user-visible goal: a creator who has set `Campaign.dailyVideos = 3`
- * should see THREE empty rows for each upcoming day in the NOT_STARTED
- * section — so when they sit down to film, the table already shows the
- * exact number of videos they're committed to producing that day.
+ * should see THREE empty rows for TODAY in the NOT_STARTED section — so
+ * when they sit down to film, the table already shows the exact number
+ * of videos they're committed to producing today.
  *
  * Implementation choice — CLIENT-SIDE placeholders (not persisted):
  *   - No nightly cron, no schema change.
  *   - Placeholders are recomputed every render from the campaign's
- *     dailyVideos × the next N days minus any real rows that already
- *     occupy a slot for that (campaign, day).
+ *     dailyVideos minus any real rows that already occupy a slot for
+ *     TODAY (in the user's local timezone).
  *   - On click, the existing draft-creation flow runs — the placeholder
  *     is replaced by a real ScheduledPost.
+ *
+ * TODAY-ONLY (FIX 1): we deliberately do NOT generate placeholders for
+ * future days. Doing so cluttered the NOT_STARTED section with rows the
+ * user couldn't act on until that day arrived, and made the count badge
+ * meaningless ("12 posts" when there are zero real posts). One day of
+ * placeholders matches the user's actual filming queue.
  *
  * Placeholder ids follow the convention `placeholder:<campaignId>:<date>:<slot>`
  * so callers can cheaply test `isPlaceholderRow(id)` without inspecting
@@ -20,8 +26,12 @@
  */
 import type { PlannerPost } from "./grouping";
 
-/** Default lookahead window — covers the user's whole week + next week. */
-export const PLACEHOLDER_LOOKAHEAD_DAYS = 7;
+/**
+ * @deprecated Kept exported so older imports don't break, but FIX 1 made
+ * the helper ignore the lookahead window entirely — placeholders are
+ * generated for TODAY only.
+ */
+export const PLACEHOLDER_LOOKAHEAD_DAYS = 1;
 
 /** Stable prefix so any code path can detect a placeholder cheaply. */
 export const PLACEHOLDER_ID_PREFIX = "placeholder:";
@@ -37,16 +47,21 @@ export interface PlaceholderCampaignTarget {
 }
 
 export interface PlaceholderArgs {
-  /** Today's local-date string (YYYY-MM-DD), used as the window start. */
+  /** Today's local-date string (YYYY-MM-DD) — the ONLY day we fill. */
   readonly today: string;
-  /** Number of days from today (inclusive) to generate placeholders for. */
+  /**
+   * @deprecated FIX 1 — ignored. The helper now only generates placeholders
+   * for `today`. Field is kept on the type so existing call sites don't
+   * stop compiling, but the value is no longer read.
+   */
   readonly lookaheadDays?: number;
   /** Campaigns to scan. Only those with dailyVideos > 0 produce placeholders. */
   readonly campaigns: ReadonlyArray<PlaceholderCampaignTarget>;
   /**
    * All real (non-placeholder) NOT_STARTED posts. The function counts how
-   * many already exist per (campaign, day) and only fills the deficit so a
-   * day with the full quota of real rows doesn't pick up extra placeholders.
+   * many already exist per (campaign, day) for TODAY and only fills the
+   * deficit so a day with the full quota of real rows doesn't pick up
+   * extra placeholders.
    */
   readonly existingNotStarted: ReadonlyArray<PlannerPost>;
 }
@@ -100,29 +115,25 @@ function localDateString(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-/** Step `today` forward by `n` calendar days (local). */
-function addDays(todayIso: string, n: number): string {
-  const [y, m, d] = todayIso.split("-").map((s) => parseInt(s, 10));
-  const dt = new Date(y, m - 1, d + n);
-  return localDateString(dt);
-}
-
 /**
- * Generate placeholder rows for the NOT_STARTED section. Returns an empty
- * array when no campaign has a positive dailyVideos target, when the
- * lookahead window is non-positive, or when every (campaign, day) slot is
- * already filled by real rows.
+ * Generate placeholder rows for the NOT_STARTED section — TODAY ONLY.
+ *
+ * FIX 1: previously walked a `lookaheadDays` window. That cluttered the
+ * NOT_STARTED section with rows the user couldn't act on yet. Now the
+ * helper only fills the deficit for today (in the user's local timezone),
+ * matching what the creator's filming queue actually looks like.
+ *
+ * Returns an empty array when no campaign has a positive dailyVideos
+ * target or when today is fully booked by real rows.
  *
  * Pure function — no I/O, no random, no clock reads beyond what `today`
  * provides. Easy to unit test deterministically.
  */
 export function buildPlaceholderRows(args: PlaceholderArgs): PlannerPost[] {
-  const lookahead = args.lookaheadDays ?? PLACEHOLDER_LOOKAHEAD_DAYS;
-  if (lookahead <= 0) return [];
-
-  // Count real NOT_STARTED rows per (campaignId, day). A row's "day" is
-  // its scheduledAt's local-date string.
-  const realCount = new Map<string, number>(); // key = `${campaignId}|${date}`
+  // Count real NOT_STARTED rows for TODAY only — future-day rows can't
+  // crowd out today's placeholder generation.
+  const today = args.today;
+  const realCount = new Map<string, number>(); // key = campaignId
   for (const p of args.existingNotStarted) {
     if (!p.campaignId) continue;
     let day: string;
@@ -131,27 +142,24 @@ export function buildPlaceholderRows(args: PlaceholderArgs): PlannerPost[] {
     } catch {
       continue;
     }
-    const key = `${p.campaignId}|${day}`;
-    realCount.set(key, (realCount.get(key) ?? 0) + 1);
+    if (day !== today) continue;
+    realCount.set(p.campaignId, (realCount.get(p.campaignId) ?? 0) + 1);
   }
 
   const out: PlannerPost[] = [];
   for (const c of args.campaigns) {
     if (!c.dailyVideos || c.dailyVideos <= 0) continue;
-    for (let i = 0; i < lookahead; i++) {
-      const date = addDays(args.today, i);
-      const have = realCount.get(`${c.id}|${date}`) ?? 0;
-      const need = Math.max(0, c.dailyVideos - have);
-      for (let slot = 0; slot < need; slot++) {
-        out.push({
-          id: makePlaceholderId(c.id, date, slot),
-          status: "SCHEDULED",
-          creativePhase: "NOT_STARTED",
-          description: null,
-          scheduledAt: placeholderScheduledAt(date, slot, c.dailyVideos),
-          campaignId: c.id,
-        });
-      }
+    const have = realCount.get(c.id) ?? 0;
+    const need = Math.max(0, c.dailyVideos - have);
+    for (let slot = 0; slot < need; slot++) {
+      out.push({
+        id: makePlaceholderId(c.id, today, slot),
+        status: "SCHEDULED",
+        creativePhase: "NOT_STARTED",
+        description: null,
+        scheduledAt: placeholderScheduledAt(today, slot, c.dailyVideos),
+        campaignId: c.id,
+      });
     }
   }
   return out;

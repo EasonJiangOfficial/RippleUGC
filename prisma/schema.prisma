@@ -387,6 +387,17 @@ model ScheduledPost {
   // The sync worker uses these to attach via Post for Me for metrics.
   manualPostUrls  Json?
 
+  // ─── Planner sort order (FIX 4) ─────────────────────────────────────────
+  // Drives the planner's drag-and-drop row order within each phase section.
+  // Fractional-indexing style integer: rows are sorted by `sortOrder DESC`
+  // (newest at top by default — derived from createdAt's epoch ms during
+  // backfill, see migration 20260524_scheduled_post_sort_order). On reorder
+  // the client picks the midpoint between adjacent rows' sortOrders so
+  // we don't rewrite siblings on every move. When midpoints get tight
+  // (< 1 apart), the section batch-rebalances to a clean integer
+  // sequence via POST /api/posts/rebalance-sort-order.
+  sortOrder       Int       @default(0)
+
   // ─── Reference video (planner inspiration link) ───────────────────────────
   // Optional pointer to the inspiration video the user is recreating. Loose
   // by design — no FK because the row in TrendVideo / PublicCreatorVideo can
@@ -421,6 +432,10 @@ model ScheduledPost {
   @@index([status, scheduledAt])
   @@index([creativePhase])
   @@index([referenceVideoType, referenceVideoId])
+  // Hottest read path for the DnD planner — render order per phase
+  // section is `ORDER BY sortOrder DESC`. See migration
+  // 20260524_scheduled_post_sort_order.
+  @@index([userId, creativePhase, sortOrder(sort: Desc)])
 }
 
 model PostTarget {

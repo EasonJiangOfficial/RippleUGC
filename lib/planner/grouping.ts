@@ -82,6 +82,12 @@ export interface PlannerPost {
   campaignId: string | null;
   video?: { id: string; thumbnailUrl: string | null } | null;
   targets?: PlannerPostTarget[];
+  /**
+   * FIX 4 — DnD-driven row order within a phase section. Optional on
+   * the type because synthetic placeholder rows and legacy clients
+   * don't carry it.
+   */
+  sortOrder?: number | null;
 }
 
 // ─── Output shapes ──────────────────────────────────────────────────────────
@@ -158,8 +164,19 @@ export function groupPosts(
     const brandGroups = [...brandBucket.values()]
       .map((g) => ({
         ...g,
-        posts: [...g.posts].sort((a, b) =>
-          new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()),
+        // FIX 4 — render order is sortOrder DESC. Falls back to
+        // scheduledAt DESC for legacy rows that haven't been touched
+        // since the backfill (sortOrder === undefined / null) so the
+        // existing newest-first feel survives.
+        posts: [...g.posts].sort((a, b) => {
+          const sa = a.sortOrder ?? -Infinity;
+          const sb = b.sortOrder ?? -Infinity;
+          if (sa !== sb) return sb - sa;
+          return (
+            new Date(b.scheduledAt).getTime() -
+            new Date(a.scheduledAt).getTime()
+          );
+        }),
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
     const totalPosts = brandGroups.reduce((acc, g) => acc + g.posts.length, 0);
@@ -174,8 +191,19 @@ export function groupPosts(
     const brandGroups = [...brandBucket.values()]
       .map((g) => ({
         ...g,
-        posts: [...g.posts].sort((a, b) =>
-          new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()),
+        // FIX 4 — render order is sortOrder DESC. Falls back to
+        // scheduledAt DESC for legacy rows that haven't been touched
+        // since the backfill (sortOrder === undefined / null) so the
+        // existing newest-first feel survives.
+        posts: [...g.posts].sort((a, b) => {
+          const sa = a.sortOrder ?? -Infinity;
+          const sb = b.sortOrder ?? -Infinity;
+          if (sa !== sb) return sb - sa;
+          return (
+            new Date(b.scheduledAt).getTime() -
+            new Date(a.scheduledAt).getTime()
+          );
+        }),
       }))
       .sort((a, b) => a.label.localeCompare(b.label));
     const totalPosts = brandGroups.reduce((acc, g) => acc + g.posts.length, 0);
