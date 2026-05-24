@@ -698,8 +698,22 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
         media.video_view_count,
         media.view_count,
       ),
-      likeCount: toFiniteCount(media.like_count),
-      commentCount: toFiniteCount(media.comment_count),
+      // Like / comment counts: prefer V1 plain fields, then fall back
+      // to the GraphQL edge wrappers. Looter2 normally returns V1 on
+      // /user-feeds, but the V2 GraphQL fields may appear when the
+      // provider falls back to /user-feeds2 internally. (Codex review
+      // P2-3 — parity with the single-post mapper.)
+      likeCount: firstFiniteCount(
+        media.like_count,
+        (media.edge_media_preview_like as Record<string, unknown> | undefined)?.count,
+        (media.edge_liked_by as Record<string, unknown> | undefined)?.count,
+      ),
+      commentCount: firstFiniteCount(
+        media.comment_count,
+        (media.edge_media_to_parent_comment as Record<string, unknown> | undefined)?.count,
+        (media.edge_media_preview_comment as Record<string, unknown> | undefined)?.count,
+        (media.edge_media_to_comment as Record<string, unknown> | undefined)?.count,
+      ),
       postedAt,
     });
 

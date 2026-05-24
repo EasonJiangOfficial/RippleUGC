@@ -19,9 +19,10 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const mockAxiosGet = vi.fn();
-const mockFindUnique = vi.fn();
-const mockUpdateMany = vi.fn(async () => ({ count: 1 }));
+// Typed mocks — see instagram-creator-posts-rapidapi.test.ts for why.
+const mockAxiosGet = vi.fn<(...args: unknown[]) => unknown>();
+const mockFindUnique = vi.fn<(arg?: unknown) => unknown>();
+const mockUpdateMany = vi.fn<(arg?: unknown) => unknown>(async () => ({ count: 1 }));
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -36,11 +37,14 @@ vi.mock("axios", async () => {
   };
 });
 
+// Per-arg wrappers to avoid TS2556 from `(...args: unknown[]) =>
+// mock(...args)` widening Prisma's method types — see the longer
+// note in instagram-creator-posts-rapidapi.test.ts.
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     publicCreator: {
-      findUnique: (...args: unknown[]) => mockFindUnique(...args),
-      updateMany: (...args: unknown[]) => mockUpdateMany(...args),
+      findUnique: (arg: unknown) => mockFindUnique(arg),
+      updateMany: (arg: unknown) => mockUpdateMany(arg),
     },
   },
 }));

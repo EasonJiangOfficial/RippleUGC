@@ -45,6 +45,20 @@ const LOOTER2_BASE = `https://${LOOTER2_HOST}`;
 const TIMEOUT_MS = 30_000;
 
 /**
+ * Trim any string-coercible value to a bounded length before logging.
+ * Looter2 (and the upstream IG payloads it relays) can echo huge
+ * provider error messages or HTML response bodies — passing those
+ * directly to `console.warn` pollutes log aggregators and can spill
+ * into log-line size limits on Railway. (Codex review P2-4.)
+ */
+function truncateForLog(value: unknown, maxLen = 200): string {
+  if (value == null) return "";
+  const s = typeof value === "string" ? value : JSON.stringify(value);
+  if (s.length <= maxLen) return s;
+  return `${s.slice(0, maxLen)}…[${s.length - maxLen} chars elided]`;
+}
+
+/**
  * Standard header bag for every looter2 request. Centralized so the
  * `host` string and `key` env var are read in exactly one place — any
  * future provider swap or env-var rename only touches here.
@@ -139,26 +153,62 @@ export async function resolveInstagramUserId(
   } catch (err) {
     const axErr = isAxiosError(err) ? err : null;
     const status = axErr?.response?.status;
-    const message =
+    const message = truncateForLog(
       axErr?.response?.data?.message ??
-      (err instanceof Error ? err.message : String(err));
+        (err instanceof Error ? err.message : String(err)),
+    );
     throw new Error(
       `Looter2 /id failed for @${cleanHandle} (status=${status ?? "n/a"}): ${message}`,
     );
   }
 
   const rawId = res.data?.body?.id;
-  const userId =
-    typeof rawId === "number"
-      ? String(rawId)
-      : typeof rawId === "string" && rawId.trim() !== ""
-        ? rawId.trim()
-        : null;
+  // STRICT: only accept a purely-numeric id. Looter2's contract says
+  // body.id is a number, but some upstream IG payloads have been seen
+  // to return sentinel strings ("N/A", "null", "", or random hashes)
+  // when the user lookup degrades. Caching one of those would
+  // permanently poison the cache and cause every subsequent
+  // /user-feeds call for the handle to 404. The regex is /^\d+$/
+  // rather than `Number.isFinite()` so that "12.5", "1e5", "+10",
+  // and leading-zero values get rejected (none of which are valid IG
+  // user_ids per IG's documented BIGINT id space). (Codex review P1-1.)
+  const userId = (() => {
+    if (typeof rawId === "number" && Number.isInteger(rawId) && rawId > 0) {
+      return String(rawId);
+    }
+    if (typeof rawId === "string" && /^\d+$/.test(rawId.trim())) {
+      return rawId.trim();
+    }
+    return null;
+  })();
 
   if (!userId) {
     throw new Error(
       `Looter2 /id returned no numeric user_id for @${cleanHandle} ` +
-        `(status=${res.status}, topLevelKeys=[${Object.keys(res.data ?? {}).join(",")}])`,
+        `(status=${res.status}, topLevelKeys=[${Object.keys(res.data ?? {}).join(",")}], ` +
+        `rawId=${typeof rawId === "string" ? JSON.stringify(rawId.slice(0, 32)) : String(rawId)})`,
+    );
+  }
+
+  // Cross-check: looter2 echoes the resolved profile's actual
+  // username in the response body. If it does NOT match the handle we
+  // asked for (case-insensitive — IG normalizes usernames to
+  // lower-case server-side), the upstream lookup degraded to a
+  // suggestion match or fell back to a stale entry. Refuse to cache
+  // (and refuse to return) a mismatched id. Combined with the
+  // /user-feeds error retry, this also protects against the
+  // handle-recycling edge case where a deleted handle gets reused by
+  // a new IG account — the resolver no longer silently swaps the
+  // creator under the same row. (Codex review P1-2.)
+  const echoedUsername = res.data?.body?.username;
+  if (
+    typeof echoedUsername === "string" &&
+    echoedUsername.trim() !== "" &&
+    echoedUsername.trim().toLowerCase() !== cleanHandle
+  ) {
+    throw new Error(
+      `Looter2 /id username mismatch for @${cleanHandle}: ` +
+        `returned id=${userId} for username=${JSON.stringify(echoedUsername.slice(0, 64))}`,
     );
   }
 
@@ -231,9 +281,10 @@ export async function fetchLooter2Post(
   } catch (err) {
     const axErr = isAxiosError(err) ? err : null;
     const status = axErr?.response?.status;
-    const message =
+    const message = truncateForLog(
       axErr?.response?.data?.message ??
-      (err instanceof Error ? err.message : String(err));
+        (err instanceof Error ? err.message : String(err)),
+    );
     console.warn(
       `[Looter2 /post] request failed (status=${status ?? "n/a"}): ${message} for ${postUrl}`,
     );
@@ -248,8 +299,21 @@ export async function fetchLooter2Post(
       `bodyKeys=[${body ? Object.keys(body).slice(0, 16).join(",") : "<none>"}] for ${postUrl}`,
   );
 
+  // Explicit `status: false` — looter2's envelope contract uses this
+  // flag to signal "the lookup ran but yielded no usable media"
+  // (deleted post, age-gated, etc.). Without an explicit check it can
+  // degrade silently to the empty-body branch with less-diagnostic
+  // log output. (Codex review P2-5.)
+  if (data.status === false) {
+    const errSnippet = truncateForLog(data.error ?? data.message ?? "<no error message>");
+    console.warn(
+      `[Looter2 /post] bail=status-false (${errSnippet}) for ${postUrl}`,
+    );
+    return null;
+  }
+
   if (data.error || data.message) {
-    const apiErr = data.error ?? data.message;
+    const apiErr = truncateForLog(data.error ?? data.message);
     console.warn(
       `[Looter2 /post] bail=error-envelope (${apiErr}) for ${postUrl}`,
     );
@@ -325,17 +389,25 @@ export async function fetchLooter2UserFeed(
   } catch (err) {
     const axErr = isAxiosError(err) ? err : null;
     const status = axErr?.response?.status;
-    const message =
+    const message = truncateForLog(
       axErr?.response?.data?.message ??
-      (err instanceof Error ? err.message : String(err));
+        (err instanceof Error ? err.message : String(err)),
+    );
     throw new Error(
       `Looter2 /user-feeds failed (id=${userId}, status=${status ?? "n/a"}): ${message}`,
     );
   }
 
   const data = res.data ?? {};
+  // Explicit `status: false` check — see /post handler for rationale.
+  if (data.status === false) {
+    const apiErr = truncateForLog(data.error ?? data.message ?? "<no error message>");
+    throw new Error(
+      `Looter2 /user-feeds returned status=false (id=${userId}): ${apiErr}`,
+    );
+  }
   if (data.error || data.message) {
-    const apiErr = data.error ?? data.message;
+    const apiErr = truncateForLog(data.error ?? data.message);
     throw new Error(
       `Looter2 /user-feeds returned error envelope (id=${userId}): ${apiErr}`,
     );

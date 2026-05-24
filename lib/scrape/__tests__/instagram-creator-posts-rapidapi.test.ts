@@ -24,13 +24,15 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const mockAxiosGet = vi.fn();
-const mockAxiosPost = vi.fn();
+// Typed mocks — vi.fn<…>() lets us pass `arg: unknown` through the
+// Prisma method wrappers below without TS2554 widening errors.
+const mockAxiosGet = vi.fn<(...args: unknown[]) => unknown>();
+const mockAxiosPost = vi.fn<(...args: unknown[]) => unknown>();
 
 // Prisma mocks — looter2.ts:resolveInstagramUserId reads PublicCreator
 // for the cache hit and writes back on miss.
-const mockFindUnique = vi.fn();
-const mockUpdateMany = vi.fn(async () => ({ count: 1 }));
+const mockFindUnique = vi.fn<(arg?: unknown) => unknown>();
+const mockUpdateMany = vi.fn<(arg?: unknown) => unknown>(async () => ({ count: 1 }));
 
 vi.mock("axios", async () => {
   const actual = await vi.importActual<typeof import("axios")>("axios");
@@ -45,11 +47,16 @@ vi.mock("axios", async () => {
   };
 });
 
+// Inline arrow wrappers (instead of `(...args: unknown[]) =>
+// mockFindUnique(...args)`) — the latter widens the call signature
+// and trips `TS2556: A spread argument must either have a tuple type
+// or be passed to a rest parameter` against Prisma's generated method
+// types. Wrapping per-method preserves the natural inference path.
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     publicCreator: {
-      findUnique: (...args: unknown[]) => mockFindUnique(...args),
-      updateMany: (...args: unknown[]) => mockUpdateMany(...args),
+      findUnique: (arg: unknown) => mockFindUnique(arg),
+      updateMany: (arg: unknown) => mockUpdateMany(arg),
     },
   },
 }));
@@ -312,6 +319,40 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     expect(videos[0].viewCount).toBe(9999);
   });
 
+  it("rejects (does NOT cache) when /id echoes a different username (handle-recycling guard)", async () => {
+    // Codex P1-2 regression guard: if looter2 returns an id paired
+    // with a DIFFERENT username than the handle we asked for, the
+    // resolver must refuse to cache or return that id — otherwise we
+    // could silently swap a creator's content under the same row.
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce(null); // cold cache
+    mockAxiosGet.mockResolvedValueOnce(idResponse(99999, "different_account"));
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    await expect(
+      fetchInstagramCreatorPostsViaRapidApi("expected_handle"),
+    ).rejects.toThrow(/username mismatch/);
+
+    // CRITICAL: must NOT have written the wrong id to the cache.
+    expect(mockUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("rejects non-numeric user_ids in /id response (cache-poison guard)", async () => {
+    // Codex P1-1: any non-digit response (sentinel string, hash,
+    // etc.) must be rejected so we never cache garbage.
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce(null);
+    mockAxiosGet.mockResolvedValueOnce({
+      data: { status: true, body: { id: "N/A", username: "u" } },
+    });
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    await expect(
+      fetchInstagramCreatorPostsViaRapidApi("u"),
+    ).rejects.toThrow(/no numeric user_id/);
+    expect(mockUpdateMany).not.toHaveBeenCalled();
+  });
+
   it("re-resolves the user_id once on 'user not found' (stale cache self-heal)", async () => {
     // Cached id is stale (e.g., handle was re-registered to a different IG
     // user). Looter2 reports "user not found". Resolver re-fires once and
@@ -328,8 +369,10 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
       .mockRejectedValueOnce(
         Object.assign(new Error("user not found"), { isAxiosError: false }),
       )
-      // /id re-resolution returns a fresh id.
-      .mockResolvedValueOnce(idResponse(11111))
+      // /id re-resolution returns a fresh id — echoed username MUST
+      // match the handle (the resolver now rejects mismatched usernames
+      // per codex P1-2). Default fixture's "someuser" wouldn't match.
+      .mockResolvedValueOnce(idResponse(11111, "recycled-handle"))
       // Retry /user-feeds succeeds.
       .mockResolvedValueOnce(feedResponse([videoItem("v1")]));
 

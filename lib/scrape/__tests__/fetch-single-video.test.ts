@@ -743,17 +743,18 @@ describe("fetchInstagramPostViaRapidApi — loosened guard for reels", () => {
     const result = await fetchInstagramPostViaRapidApi(IG_URL);
 
     expect(result).toBeNull();
-    // Either the looter2 envelope detected the error at the
-    // /post-level (`bail=error-envelope`) OR the per-body guard fired
-    // (`bail=error-payload`). Both prove the helper refused to return
-    // a phantom result; we accept either tag so the assertion isn't
-    // brittle to which layer caught it.
+    // Any of the three bail tags counts — the helper has multiple
+    // layers (status: false envelope check, error-envelope tag, per-
+    // body error-payload guard), each catching a slightly different
+    // failure mode. We accept whichever fires first so the assertion
+    // is robust to future layer-ordering changes.
     const bailLog = warnSpy.mock.calls.some((args) =>
       args.some(
         (a) =>
           typeof a === "string" &&
           (a.includes("bail=error-payload") ||
-            a.includes("bail=error-envelope")),
+            a.includes("bail=error-envelope") ||
+            a.includes("bail=status-false")),
       ),
     );
     expect(bailLog).toBe(true);
