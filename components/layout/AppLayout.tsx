@@ -12,6 +12,7 @@ import { Menu, X } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { HelpWidget } from "@/components/help/HelpWidget";
+import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 
 export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const { data: session, status } = useSession();
@@ -22,21 +23,15 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
 
-  const isAuthPage = pathname.startsWith("/login") || pathname.startsWith("/register") || pathname === "/forgot-password";
-  const isPreviewPage = pathname.startsWith("/preview");
-  const isLegalPage = pathname === "/privacy" || pathname === "/terms";
-  const isInvitePage = pathname.startsWith("/invites");
-  // /pricing and /pricing/decide both render without the app shell. The
-  // decision page is a full-screen trial gate — keeping the sidebar off it
-  // means an expired-trial user cannot navigate away without deciding.
-  const isPricingPage = pathname === "/pricing" || pathname.startsWith("/pricing/");
-  // Portfolio Maker is a hybrid route: anonymous visitors use it as a public,
-  // no-login tool, but a logged-in creator should see it inside the normal
-  // app shell (sidebar + nav). So it never forces a login redirect, yet it
-  // is NOT treated as shell-less when the user is authenticated.
-  const isPortfolioMaker = pathname.startsWith("/portfolio-maker");
-  const isPublicPage = pathname === "/" || pathname === "/admin" || isAuthPage || isPreviewPage || isLegalPage || isInvitePage || isPricingPage || isPortfolioMaker;
-  const isOnboarding = pathname === "/onboarding" || pathname === "/onboarding/brand";
+  // Pathname classification lives in lib/route-classification.ts so the
+  // rules are unit-testable without React/jsdom. The /portfolio/ relay
+  // (`/portfolio/[id]/keep`) is treated as public + shell-less there —
+  // adding it inline here previously meant unauthenticated visitors saw
+  // only a loading spinner before being redirected to /login (the deployed
+  // portfolio's "Keep this site live" button visitor is almost never
+  // logged into Ripple).
+  const { isPublicPage, isOnboarding, isPortfolioMaker, isPortfolioRelay } =
+    classifyRoute(pathname);
 
   useEffect(() => {
     if (status === "unauthenticated" && !isPublicPage) {
@@ -71,13 +66,14 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
     );
   }
 
-  // Portfolio Maker is shell-less only for anonymous visitors. An
-  // authenticated creator on /portfolio-maker falls through to the full app
-  // shell below so the sidebar/nav render around it.
-  const isShellLessPage =
-    (isPublicPage && !(isPortfolioMaker && status === "authenticated")) ||
-    isOnboarding ||
-    status === "unauthenticated";
+  // Portfolio Maker is shell-less only for anonymous visitors (logged-in
+  // creators see the public tool inside the normal sidebar). The
+  // /portfolio/[id]/keep relay stays shell-less for EVERY visitor — see
+  // lib/route-classification.ts for the full rule set.
+  const isShellLessPage = isShellLessRoute(
+    { isPublicPage, isOnboarding, isPortfolioMaker, isPortfolioRelay },
+    status,
+  );
 
   // If on public/auth/onboarding page or unauthenticated, don't show sidebar
   if (isShellLessPage) {

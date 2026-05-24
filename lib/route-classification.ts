@@ -1,0 +1,103 @@
+/**
+ * Pure pathname classifiers used by AppLayout to decide:
+ *
+ *   1. Should the route force a /login redirect for unauthenticated users?
+ *      (`isPublicPage` — when false, AppLayout pushes /login.)
+ *   2. Should the route render WITHOUT the sidebar/app-shell chrome?
+ *      (`isShellLessPage` — true for marketing, auth, the trial-gate
+ *      decision page, the public Portfolio Maker tool, and the public
+ *      `/portfolio/[id]/keep` relay.)
+ *
+ * Extracted here so the rules are unit-testable without spinning up React,
+ * NextAuth, or jsdom. AppLayout still owns the loading-state UI and the
+ * router.push side-effects — this module only answers boolean questions
+ * about a given pathname (+ auth status for the one rule that needs it).
+ *
+ * Adding a new route? Add a `pathname.startsWith(...)` line here and a
+ * matching test case in `__tests__/route-classification.test.ts` — never
+ * tack on a new boolean directly inside AppLayout.
+ */
+
+export type AuthStatus = "loading" | "unauthenticated" | "authenticated";
+
+export interface RouteClassification {
+  isPublicPage: boolean;
+  isOnboarding: boolean;
+  isPortfolioMaker: boolean;
+  /**
+   * `/portfolio` and `/portfolio/[id]/keep` — the public payment relay
+   * reached from a deployed static portfolio's "Keep this site live"
+   * button. Visitors are almost always not logged into Ripple.
+   */
+  isPortfolioRelay: boolean;
+}
+
+export function classifyRoute(pathname: string): RouteClassification {
+  const isAuthPage =
+    pathname.startsWith("/login") ||
+    pathname.startsWith("/register") ||
+    pathname === "/forgot-password";
+  const isPreviewPage = pathname.startsWith("/preview");
+  const isLegalPage = pathname === "/privacy" || pathname === "/terms";
+  const isInvitePage = pathname.startsWith("/invites");
+  // /pricing and /pricing/decide both render without the app shell. The
+  // decision page is a full-screen trial gate — keeping the sidebar off it
+  // means an expired-trial user cannot navigate away without deciding.
+  const isPricingPage =
+    pathname === "/pricing" || pathname.startsWith("/pricing/");
+  // Portfolio Maker is a hybrid route: anonymous visitors use it as a
+  // public, no-login tool, but a logged-in creator should see it inside
+  // the normal app shell.
+  const isPortfolioMaker = pathname.startsWith("/portfolio-maker");
+  // The /portfolio/ namespace currently only contains the public payment
+  // relay `/portfolio/[id]/keep`. The trailing "/" disambiguates from
+  // /portfolio-maker so the prefix match can never collide. Any future
+  // /portfolio/* route that needs auth must opt in explicitly (server-side
+  // redirect in its own page) rather than rely on this client gate.
+  const isPortfolioRelay =
+    pathname === "/portfolio" || pathname.startsWith("/portfolio/");
+  const isOnboarding =
+    pathname === "/onboarding" || pathname === "/onboarding/brand";
+
+  const isPublicPage =
+    pathname === "/" ||
+    pathname === "/admin" ||
+    isAuthPage ||
+    isPreviewPage ||
+    isLegalPage ||
+    isInvitePage ||
+    isPricingPage ||
+    isPortfolioMaker ||
+    isPortfolioRelay;
+
+  return {
+    isPublicPage,
+    isOnboarding,
+    isPortfolioMaker,
+    isPortfolioRelay,
+  };
+}
+
+/**
+ * Should the route render WITHOUT the app shell (no sidebar)?
+ *
+ * Rules:
+ *   - Portfolio Maker becomes shell-FULL only for AUTHENTICATED visitors
+ *     (logged-in creators get the normal app chrome around the public tool).
+ *   - The /portfolio/ relay is ALWAYS shell-less — it's a single-purpose
+ *     payment confirmation step and the sidebar would be confusing /
+ *     misleading for any non-Ripple visitor.
+ *   - Onboarding and any unauthenticated visitor also render shell-less.
+ */
+export function isShellLessRoute(
+  route: RouteClassification,
+  status: AuthStatus,
+): boolean {
+  return (
+    (route.isPublicPage &&
+      !(route.isPortfolioMaker && status === "authenticated")) ||
+    route.isPortfolioRelay ||
+    route.isOnboarding ||
+    status === "unauthenticated"
+  );
+}
