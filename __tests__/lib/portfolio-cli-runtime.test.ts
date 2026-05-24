@@ -32,11 +32,11 @@ function makeLoggerSpy() {
 }
 
 describe("resolveCliTimeoutMs", () => {
-  it("returns the 25-minute default when the env var is unset", () => {
+  it("returns the 40-minute default when the env var is unset", () => {
     const logger = makeLoggerSpy();
     const out = resolveCliTimeoutMs({}, logger);
     expect(out).toBe(DEFAULT_CLI_TIMEOUT_MS);
-    expect(out).toBe(25 * 60 * 1000);
+    expect(out).toBe(40 * 60 * 1000);
     // No warn — unset is the common case.
     expect(logger.warn).not.toHaveBeenCalled();
   });
@@ -148,7 +148,7 @@ describe("resolveCliTimeoutMs", () => {
   });
 
   it("formatTimeoutShort renders durations the operator can scan", () => {
-    expect(formatTimeoutShort(DEFAULT_CLI_TIMEOUT_MS)).toBe("25m");
+    expect(formatTimeoutShort(DEFAULT_CLI_TIMEOUT_MS)).toBe("40m");
     expect(formatTimeoutShort(90 * 1000)).toBe("1m 30s");
     expect(formatTimeoutShort(45 * 1000)).toBe("45s");
     expect(formatTimeoutShort(60 * 60 * 1000)).toBe("60m");

@@ -662,6 +662,15 @@ model PublicCreator {
   isPopular      Boolean @default(false)
   popularNicheId String?
   popularRank    Int     @default(0)
+  // ─── Instagram Looter2 user-id cache ────────────────────────────────────────
+  // Looter2's /user-feeds endpoint requires the numeric IG user_id, NOT the
+  // username. Resolving handle→id is a separate `/id?username=` call that
+  // burns a full RapidAPI request. We cache the result here so a creator
+  // refresh consumes 1 RapidAPI call (feed) instead of 2 (id + feed). Set
+  // by lib/scrape/looter2.ts:resolveInstagramUserId on first resolution.
+  // INSTAGRAM-only — unused for TIKTOK / YOUTUBE.
+  igUserId           String?
+  igUserIdResolvedAt DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
