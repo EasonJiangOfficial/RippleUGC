@@ -19,31 +19,43 @@
  *   heading — section title
  *   lead    — optional supporting line
  *
- * LAYOUT CONTRACT (always-capped grid + 375px-first):
- *   - Uses `repeat(auto-fit, minmax(min(100%, 240px), 320px))` UNCONDITIONALLY
- *     so the grid:
- *     * wraps to ONE column on a 375px-wide viewport (minmax floors to 100%
- *       when the parent is narrower than the min target — no horizontal scroll
- *       on iPhone-SE-class devices) WITH the single tile capped at 320px wide
- *       (the upper bound), not stretched to viewport width,
- *     * fills to the natural max (3–4 cols) on desktop, each track capped at
- *       320px so extra horizontal space lives in the GUTTERS, not inside
- *       the tiles,
- *     * NEVER stretches a tile — the `1fr` variant was removed because at
- *       N ≥ 4 items on a 375px viewport the single resolved column expanded
- *       to fill the entire viewport width, rendering each screenshot
- *       full-bleed and stacked vertically (the exact bug we ship-tested).
- *   - Combined with `justify-content: center`, unused horizontal space is
- *     distributed symmetrically around the grid rather than inside any tile.
- *   - Every tile is bounded by `aspect-[4/5]` so a screenshot with extreme
- *     proportions can't shove neighbours off-screen.
+ * LAYOUT CONTRACT (STRICT cols + hard per-tile cap — matches About.astro):
+ *   - The grid uses a HARD column count (not auto-fit guessing):
+ *       * 1-2 items  → `repeat(2, 1fr)`
+ *       * 3+ items   → `repeat(3, 1fr)`  (always 3, never wider)
+ *     This survives the same React-island / Tailwind-JIT edge cases as
+ *     About.astro: a strict column count in inline CSSProperties is always
+ *     respected regardless of class-name forwarding quirks.
+ *   - Each `<Reveal.Item>` carries a HARD `max-w-[220px]` per-tile cap with
+ *     `mx-auto` centering inside its 1fr cell. That keeps each thumbnail
+ *     at ≤220×275 (4/5 portrait) on ANY viewport — desktop gutters absorb
+ *     the extra horizontal space inside each cell, not inside the tile.
+ *     220px (vs About's 200px) reflects that these are screenshot thumbs
+ *     with readable text, not lifestyle photography.
+ *   - No `auto-fit`. No `1fr` track upper bound on items. No
+ *     `justify-content: center` on the grid (with strict cols + per-tile
+ *     mx-auto, centering is per-cell, not section-wide). These were the
+ *     anti-patterns from the previous recipe that produced inconsistent
+ *     tile sizes on narrower desktop viewports (3 cols of 300px at 900px
+ *     tablet width = STILL huge; 1-2 cols of 240-320px on a 500-600px
+ *     window = HUGE tiles).
+ *   - `aspect-[4/5]` is preserved on each tile — viral screenshots are
+ *     portrait by shape.
+ *
+ * Tile sizes by viewport (always strict cols, always ≤220px wide):
+ *   - Desktop (1280px+):  3 cols, each tile centered in its 1fr cell,
+ *                         capped at 220×275 — gutters absorb extra space.
+ *   - Tablet (~768-900px): 3 cols, ~220×275 with tighter cell widths.
+ *   - Mobile (<640px):    3 cols of ~120×150 each — proper small thumbs.
+ *   - 1-2 items (any viewport): 2-col grid, ≤220×275 per tile.
  *
  * `/critique` checklist:
- *   [x] No tile renders wider than 320px regardless of item count or viewport.
- *   [x] No dead horizontal space inside any tile (space lives in gutters).
+ *   [x] No tile renders wider than 220px regardless of item count or viewport.
+ *   [x] No `auto-fit` / no `1fr` track upper bound that could let a tile sprawl.
  *   [x] No image renders viewport-width outside the Hero.
- *   [x] 375px viewport: one tight column at ≤320px, captions readable.
+ *   [x] 375px viewport: 3 small thumbs per row, captions readable.
  */
+import type { CSSProperties } from "react";
 import SectionHeader from "./SectionHeader.astro";
 import Reveal from "./Reveal.tsx";
 
@@ -71,36 +83,47 @@ const {
   lead = "A snapshot of the content I've been making — every piece tagged with its organic reach.",
 } = Astro.props;
 
-// Always use the CAPPED grid variant — no item-count threshold.
+// STRICT-column grid passed via INLINE STYLE — same pattern as About.astro.
 //
-// History: an earlier version branched on `items.length >= 4` and switched
-// to a `minmax(min(100%, 240px), 1fr)` variant for "long rows". The `1fr`
-// upper bound meant each resolved track STRETCHED to fill the container.
-// On a 375px viewport the wrap-to-one-column case turned that single track
-// into a viewport-width tile: images rendered giant + stacked vertically.
-// Five viral screenshots tripped the threshold and the live site shipped
-// with that bug (user-confirmed via screenshot).
+// History (two rounds of bugs that this recipe fixes):
 //
-// The fix is to drop the threshold entirely and ALWAYS clamp each track at
-// 320px:
-//   - On 375px viewports `min(100%, 240px) = 240px` is the lower bound, the
-//     upper bound is 320px, so the single resulting column is at most 320px
-//     wide regardless of item count.
-//   - On wider viewports the auto-fit fills to 3-4 columns of ~320px each,
-//     with extra horizontal space distributed via `justify-content: center`
-//     into the GUTTERS (outside any tile), not into the tracks.
+//   1. Original `items.length >= 4` branch flipped between a CAPPED variant
+//      (`minmax(min(100%, 240px), 320px)`) and a STRETCH variant
+//      (`minmax(min(100%, 240px), 1fr)`). On 375px the `1fr` upper bound
+//      blew each tile up to viewport width.
+//   2. The "always-capped" auto-fit recipe
+//      (`repeat(auto-fit, minmax(min(100%, 240px), 320px))` + justify-center)
+//      LOOKED safe but produced too-big tiles on narrower desktop viewports.
+//      At a 900px tablet width, auto-fit fits exactly 3 tracks of 300px
+//      each (the cap minus gap math doesn't help because each track is
+//      still at the 240-320px upper bound). At a 500-600px window, 1-2
+//      cols of 240-320px = HUGE tiles. User-confirmed via screenshot.
 //
-// `items` is intentionally unread by this expression — the grid layout no
-// longer depends on item count, only on viewport width.
+// The About.astro fix established the correct pattern for portfolio thumbs:
+// strict column counts (not auto-fit guessing) + a HARD per-tile max-width
+// cap. ExampleUGC sits in the full-width `container-page` (not About's
+// narrower asymmetric photo column) so it can afford 3 columns instead of
+// About's 2 — but the principle is the same:
+//
+//   - `repeat(3, 1fr)` always (or `repeat(2, 1fr)` for the 1-2 item case,
+//     to avoid an awkward 2-tiles-in-a-3-col grid with a phantom empty
+//     third cell).
+//   - Each tile is capped at `max-w-[220px]` with `mx-auto` so the 1fr
+//     cell width is irrelevant — the thumb stays compact and centered.
+//   - NO `justify-content: center` on the grid (the strict-col grid fills
+//     its container by design; per-cell centering happens via mx-auto on
+//     each Reveal.Item).
 //
 // `Reveal.Group` is a React island, so `style` MUST be a CSSProperties
 // object (not a CSS string), otherwise React drops it on the floor.
-// `gridTemplateColumns` is the camelCased React form of
-// `grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 320px))`.
-const gridStyle = {
-  gridTemplateColumns:
-    "repeat(auto-fit, minmax(min(100%, 240px), 320px))",
-  justifyContent: "center",
+const gridStyle: CSSProperties = {
+  display: "grid",
+  // Strict column count, no auto-fit. 2 cols for 1-2 items (avoids an
+  // empty third cell), 3 cols for 3+ items (matches the full-width
+  // `container-page` parent). Per-tile max-w-[220px] keeps each thumb
+  // small even when the 1fr cell is wide.
+  gridTemplateColumns: items.length <= 2 ? "repeat(2, 1fr)" : "repeat(3, 1fr)",
+  gap: "0.75rem",
 };
 ---
 
@@ -118,7 +141,7 @@ const gridStyle = {
           client:visible
           stagger={0.06}
           delay={0.05}
-          class="mt-12 grid gap-4 sm:gap-5"
+          class="mt-12"
           style={gridStyle}
         >
           {items.map((item) => (
@@ -127,7 +150,7 @@ const gridStyle = {
               direction="up"
               distance={20}
               scale={0.97}
-              class="group flex w-full max-w-[320px] flex-col overflow-hidden rounded-card border border-border bg-bg shadow-card transition-transform duration-300 hover:-translate-y-1"
+              class="group mx-auto flex w-full max-w-[220px] flex-col overflow-hidden rounded-card border border-border bg-bg shadow-card transition-transform duration-300 hover:-translate-y-1"
             >
               <div class="relative aspect-[4/5] overflow-hidden bg-surface-alt">
                 <img
