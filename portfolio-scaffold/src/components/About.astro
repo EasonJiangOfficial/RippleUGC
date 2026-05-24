@@ -38,7 +38,7 @@ const title = heading ?? `Hey, I'm ${firstName}`;
 const collage = photos.slice(0, 4);
 const hasCollage = collage.length > 0;
 
-// Content-count-aware collage grid passed via INLINE STYLE (not just Tailwind
+// STRICT 2-column collage grid passed via INLINE STYLE (not just Tailwind
 // classes) so the layout survives even if Tailwind's JIT drops a dynamically
 // composed class. This is the same bug class as the historical ExampleUGC
 // regression: `Reveal.Group` is a React island, and earlier builds rendered
@@ -51,34 +51,37 @@ const hasCollage = collage.length > 0;
 // `Reveal.tsx#GroupProps` the prop is forwarded onto both the motion path
 // AND the reduced-motion path.
 //
-// Track recipe — matches the proven `ExampleUGC.astro` pattern:
-//   `repeat(auto-fit, minmax(min(100%, 240px), 320px))`
-// The `min(100%, 240px)` lower bound is the key fix: on a narrow phone
-// viewport (container ≈ 343px wide on a 375px iPhone), two 240px tracks
-// plus the 1rem gap don't fit (240+240+16 = 496 > 343), so `auto-fit`
-// collapses to one column and each tile gets the full 320px cap. On a
-// ≥544px viewport two 240-320px columns fit side by side. Using
-// `repeat(2, minmax(0, …))` instead (the previous form) forced two
-// columns at every viewport, shrinking tracks to ~150px on a 320-375px
-// phone — a real narrow-phone regression vs the established
-// ExampleUGC grid (codex external audit P1).
+// Why STRICT 2 columns (no auto-fit) — user-confirmed live desktop bug:
+//   The previous `repeat(auto-fit, minmax(min(100%, 240px), 320px))` recipe
+//   looked safe on paper. But this collage sits inside the About section's
+//   asymmetric layout (`lg:grid-cols-[1fr_0.9fr]`). At narrow desktop
+//   viewports (1024-1300px) the photo column resolves to ~540-680px wide.
+//   auto-fit with a 240px min + 1rem gap fits at most 2 tracks, and at
+//   ~570px wide each track can climb to its 320px upper bound — but
+//   AT 1024px the column is so narrow that auto-fit can collapse to a
+//   SINGLE 320px track, leaving an aspect-square 320×320 photo per row.
+//   Combined with `aspect-square` and a column wider than 320px, the auto-
+//   fit guesswork produces inconsistent tile sizes (small on huge screens,
+//   chunky on mid-desktop). User reported huge stacked thumbs on desktop.
 //
-// Tile counts:
-//   1 photo  → single centered tile, capped at 320px
-//   2-4 photos → `auto-fit` wraps based on viewport; capped at 320px per
-//                track. The 3-photo case asks for an asymmetric portrait
-//                spine (photo 0 row-spans 2), which only reads as a
-//                collage when two columns are present; on narrow viewports
-//                it degrades to a 1-col stack which is the intended
-//                graceful fallback (vs a cramped half-width 2-col).
+//   Fix: use a HARD `repeat(2, 1fr)` grid AND cap each tile at `max-w-[200px]`
+//   with `mx-auto` so each cell is centered. The grid is always 2 columns
+//   at every viewport (≥640px we get 200px-wide tiles with comfortable
+//   gutters; <640px we get ~160px-wide tiles on a 375px iPhone, still 2-up).
+//   With `aspect-[4/5]` each tile is 200×250 portrait — feels editorial,
+//   not square-heavy, and never balloons.
+//
+// Tile counts (always 2 cols):
+//   1 photo  → single 200px tile, left-aligned in column 1
+//   2 photos → one row of 2 small thumbs
+//   3 photos → 2 rows (asymmetric: photo 0 row-spans 2 as a portrait spine)
+//   4 photos → compact 2×2 of small thumbs
 const collageGridStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns:
-    collage.length <= 1
-      ? "minmax(0, 320px)"
-      : "repeat(auto-fit, minmax(min(100%, 240px), 320px))",
-  justifyContent: "center",
-  gap: "1rem",
+  // ALWAYS 2 columns, no auto-fit guessing. The per-tile max-w-[200px] cap
+  // keeps thumbs small even when the photo column is wide.
+  gridTemplateColumns: "repeat(2, 1fr)",
+  gap: "0.75rem",
 };
 ---
 
@@ -122,10 +125,13 @@ const collageGridStyle: CSSProperties = {
                 distance={22}
                 scale={0.95}
                 class:list={[
-                  // Per-tile max-width cap is a belt-and-braces guard: even
-                  // if the parent grid recipe somehow failed to apply, no
-                  // single photo can balloon past 320px wide.
-                  "w-full max-w-[320px] overflow-hidden rounded-card border border-border shadow-card",
+                  // HARD per-tile cap at 200px wide, regardless of viewport
+                  // or grid column width. `mx-auto` centers each tile in
+                  // its cell (the parent grid is `repeat(2, 1fr)` so cells
+                  // can be wider than 200px on big screens — `mx-auto`
+                  // keeps the thumb compact and centered instead of
+                  // stretching).
+                  "mx-auto w-full max-w-[200px] overflow-hidden rounded-card border border-border shadow-card",
                   // Asymmetric row-span ONLY fires on the 3-photo case: the
                   // first tile becomes a portrait spine (col 1 rows 1-2)
                   // and photos 2 + 3 fill col 2 stacked, producing a clean
@@ -141,9 +147,21 @@ const collageGridStyle: CSSProperties = {
                   loading="lazy"
                   class:list={[
                     "h-full w-full object-cover transition-transform duration-500 hover:scale-105",
-                    collage.length === 3 && i === 0
-                      ? "aspect-[3/5]"
-                      : "aspect-square",
+                    // 3-photo case: photo 0 is the row-spanned spine — its
+                    // WRAPPER stretches to fill both rows + gap, so the
+                    // `<img>` inherits that height via `h-full`. Any
+                    // `aspect-*` class on the img would be overridden by
+                    // h-full when the wrapper is row-spanned (codex round-3
+                    // catch). The spine ends up tall by construction:
+                    // 200px wide × (2 × 250px + 12px gap) = 200 × 512
+                    // (roughly 2:5 — a deliberate editorial spine, NOT the
+                    // 3:5 the previous code documented). The two right-
+                    // column tiles below remain 4:5 (200 × 250).
+                    //
+                    // All other tiles use 4:5 portrait — 200px wide × 250px
+                    // tall — feels editorial, not the square-heavy 200×200
+                    // that read as too chunky in the previous square layout.
+                    collage.length === 3 && i === 0 ? "" : "aspect-[4/5]",
                   ]}
                 />
               </Reveal.Item>

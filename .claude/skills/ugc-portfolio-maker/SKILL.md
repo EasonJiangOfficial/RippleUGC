@@ -360,7 +360,7 @@ About (`About.astro`) / Contact (`ContactCTA.astro`):
   | 5 | Brand breakdown | `BrandBreakdown.astro` | Per-brand partnership ledger — period + result stats; rows DERIVED by `deriveBrandBreakdown` from viral assets grouped by `brand` |
   | 6 | Trusted by | `BrandsMarquee.astro` | Brand logo / name wall (`form.brands`) |
   | 7 | Testimonials | `Testimonials.astro` | Quote cards from brand contacts (`form.testimonials`) — column count is content-count-aware (1 quote → centered max-width card, 2 → 2-col, 3+ → 3-col) |
-  | 8 | About | `About.astro` | Bio + lifestyle photo collage — **collage MUST be a 1-col single-tile (N=1), 2-col pair (N=2), or 2×2 row-spanned grid (N≥3). Each photo is a constrained tile (max ~400px). NEVER vertically stack full-width photos.** |
+  | 8 | About | `About.astro` | Bio + lifestyle photo collage — **collage MUST use a STRICT `repeat(2, 1fr)` grid at every viewport (no auto-fit) with each tile capped at `max-w-[200px]` via `mx-auto`. Tiles are `aspect-[4/5]` portrait (200×250); the 3-photo case uses a `row-span-2` portrait spine (3:5). NEVER vertically stack full-width photos.** |
   | 9 | Contact | `ContactCTA.astro` | Full-bleed "Work with me" CTA, email, booking link, socials |
   | 10 | Footer | `Footer.astro` | Name, socials, attribution |
 
