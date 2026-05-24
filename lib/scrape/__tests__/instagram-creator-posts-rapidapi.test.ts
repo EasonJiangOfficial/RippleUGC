@@ -402,6 +402,38 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     expect(mockUpdateMany).toHaveBeenCalledTimes(1);
   });
 
+  it("queries Prisma with the user-supplied (original-case) handle, not lower-cased", async () => {
+    // The project's other PublicCreator writers store username as
+    // passed at upsert time — lib/brand-inspiration.ts and
+    // lib/inspiration/popular-creators.ts both omit toLowerCase().
+    // The resolver must use the SAME casing for findUnique +
+    // updateMany so it doesn't silently MISS rows that were created
+    // with mixed-case handles. Lower-casing here would have caused a
+    // ~2x quota burn for every refresh of a mixed-case creator.
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce(null);
+    mockAxiosGet
+      .mockResolvedValueOnce(idResponse(42, "mixedcasehandle"))
+      .mockResolvedValueOnce(feedResponse([videoItem("v1")]));
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    await fetchInstagramCreatorPostsViaRapidApi("MixedCaseHandle");
+
+    // findUnique was called with the ORIGINAL casing.
+    expect(mockFindUnique).toHaveBeenCalledTimes(1);
+    const findArg = mockFindUnique.mock.calls[0]?.[0] as
+      | { where: { platform_username: { username: string } } }
+      | undefined;
+    expect(findArg?.where.platform_username.username).toBe("MixedCaseHandle");
+
+    // updateMany also uses the original casing.
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+    const updArg = mockUpdateMany.mock.calls[0]?.[0] as
+      | { where: { username: string } }
+      | undefined;
+    expect(updArg?.where.username).toBe("MixedCaseHandle");
+  });
+
   it("re-resolves the user_id once on 'user not found' (stale cache self-heal)", async () => {
     // Cached id is stale (e.g., handle was re-registered to a different IG
     // user). Looter2 reports "user not found". Resolver re-fires once and

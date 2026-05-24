@@ -119,10 +119,21 @@ export async function resolveInstagramUserId(
   handle: string,
   options: { forceRefresh?: boolean } = {},
 ): Promise<string> {
-  const cleanHandle = handle.replace(/^@/, "").trim().toLowerCase();
-  if (!cleanHandle) {
+  // Strip a leading "@" but keep the user-supplied casing for the
+  // Prisma lookup — the project stores PublicCreator.username
+  // as-passed at upsert time (lib/brand-inspiration.ts &
+  // lib/inspiration/popular-creators.ts), so a lower-case lookup
+  // would MISS rows created with mixed-case handles. The /id and
+  // /user-feeds queries are made with the same string; looter2
+  // normalizes case internally.
+  const rawHandle = handle.replace(/^@/, "").trim();
+  if (!rawHandle) {
     throw new Error("resolveInstagramUserId: empty handle");
   }
+  // Lower-case form used ONLY for the post-resolution username-match
+  // check (IG normalizes to lower-case on its own side, so the
+  // server-echoed username is reliably lower-case).
+  const cleanHandle = rawHandle.toLowerCase();
 
   // 1) DB cache — single index hit on the @@unique(platform, username) key.
   // We deliberately do not look up by `igUserId` here; the auth boundary
@@ -131,7 +142,7 @@ export async function resolveInstagramUserId(
   if (!options.forceRefresh) {
     const cached = await prisma.publicCreator
       .findUnique({
-        where: { platform_username: { platform: "INSTAGRAM", username: cleanHandle } },
+        where: { platform_username: { platform: "INSTAGRAM", username: rawHandle } },
         select: { id: true, igUserId: true },
       })
       .catch(() => null);
@@ -140,7 +151,10 @@ export async function resolveInstagramUserId(
     }
   }
 
-  // 2) Hit looter2 /id?username=…
+  // 2) Hit looter2 /id?username=… — use lower-cased form (looter2
+  // normalizes internally but IG's canonical form is lower-case, so
+  // passing it explicitly avoids any chance of a mixed-case echo
+  // confusing the username-match check below).
   const headers = looter2Headers();
   let res: { data: LooterIdResponse; status: number };
   try {
@@ -225,15 +239,20 @@ export async function resolveInstagramUserId(
   // 3) Best-effort backfill of the cache. A failed UPDATE must not
   // bubble up — the resolved id is the contract; the cache is an
   // optimization only.
+  //
+  // updateMany (not update) so we also seed any duplicate-cased rows
+  // (rare — the @@unique constraint prevents (INSTAGRAM,"MyUser") and
+  // (INSTAGRAM,"myuser") from coexisting in practice, but the catch
+  // is cheap insurance against historical drift).
   await prisma.publicCreator
     .updateMany({
-      where: { platform: "INSTAGRAM", username: cleanHandle },
+      where: { platform: "INSTAGRAM", username: rawHandle },
       data: { igUserId: userId, igUserIdResolvedAt: new Date() },
     })
     .catch((err: unknown) => {
       const m = err instanceof Error ? err.message : String(err);
       console.warn(
-        `[Looter2 resolver] Cache update failed for @${cleanHandle}: ${m}`,
+        `[Looter2 resolver] Cache update failed for @${rawHandle}: ${m}`,
       );
     });
 
