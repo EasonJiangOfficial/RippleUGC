@@ -390,6 +390,11 @@ export default function CampaignDetailPage() {
   const [refreshingViews, setRefreshingViews] = useState(false);
   const [refreshesRemaining, setRefreshesRemaining] = useState<number>(1);
   const [maxRefreshes, setMaxRefreshes] = useState<number>(1);
+  // Mirrors the API's `isAdmin` flag — admins bypass the daily refresh
+  // cap entirely (User.adminRole === "ADMIN"). When true, we render
+  // "unlimited" instead of "(remaining/cap)" and never disable the button
+  // for hitting a quota.
+  const [refreshIsAdmin, setRefreshIsAdmin] = useState<boolean>(false);
 
   // Revenue editing
   const [editingRevenue, setEditingRevenue] = useState(false);
@@ -654,8 +659,12 @@ export default function CampaignDetailPage() {
       }
       if (refreshRes.ok) {
         const rd = await refreshRes.json();
-        setRefreshesRemaining(rd.refreshesRemaining);
+        // Floor at 0 — admins (cap bypass) can have refreshesUsed > cap,
+        // which would otherwise produce a negative "remaining" and disable
+        // the button. Defensive even though the API also floors.
+        setRefreshesRemaining(Math.max(0, Number(rd.refreshesRemaining ?? 0)));
         setMaxRefreshes(rd.maxRefreshes);
+        setRefreshIsAdmin(Boolean(rd.isAdmin));
       }
       if (videosRes.ok) {
         const vd = await videosRes.json();
@@ -774,7 +783,9 @@ export default function CampaignDetailPage() {
   };
 
   const handleRefreshViews = async () => {
-    if (refreshingViews || refreshesRemaining <= 0) return;
+    // Admins ignore the remaining-count gate — their cap is effectively
+    // unlimited and the count can sit at 0 after the API floors it.
+    if (refreshingViews || (!refreshIsAdmin && refreshesRemaining <= 0)) return;
     setRefreshingViews(true);
     try {
       const res = await fetch(`/api/campaigns/${id}/refresh-views`, { method: "POST" });
@@ -783,10 +794,16 @@ export default function CampaignDetailPage() {
         toast.error(data.error ?? "Refresh failed");
         return;
       }
-      setRefreshesRemaining(data.refreshesRemaining);
+      // Floor at 0 — admin's used count can exceed the cap.
+      const remaining = Math.max(0, Number(data.refreshesRemaining ?? 0));
+      setRefreshesRemaining(remaining);
       if (data.maxRefreshes) setMaxRefreshes(data.maxRefreshes);
+      if (typeof data.isAdmin === "boolean") setRefreshIsAdmin(data.isAdmin);
       const errors = data.syncErrors?.length > 0 ? ` (${data.syncErrors.join(", ")})` : "";
-      toast.success(`Synced ${data.synced} videos${errors} — ${data.refreshesRemaining} refresh${data.refreshesRemaining !== 1 ? "es" : ""} remaining`);
+      const remainingMsg = data.isAdmin
+        ? "unlimited refreshes (admin)"
+        : `${remaining} refresh${remaining !== 1 ? "es" : ""} remaining`;
+      toast.success(`Synced ${data.synced} videos${errors} — ${remainingMsg}`);
 
       // Re-fetch videos after a delay to allow matching job to complete
       setTimeout(async () => {
@@ -1934,13 +1951,21 @@ export default function CampaignDetailPage() {
                 </div>
                 <button
                   onClick={handleRefreshViews}
-                  disabled={refreshingViews || refreshesRemaining <= 0}
+                  disabled={refreshingViews || (!refreshIsAdmin && refreshesRemaining <= 0)}
                   className="flex items-center gap-1.5 text-xs text-themed-muted hover:text-themed disabled:opacity-40 disabled:pointer-events-none transition-colors border border-themed hover:border-black/20 dark:hover:border-white/20 rounded-lg px-3 py-1.5"
-                  title={`${refreshesRemaining} refresh${refreshesRemaining !== 1 ? "es" : ""} remaining today`}
+                  title={
+                    refreshIsAdmin
+                      ? "Unlimited refreshes (admin)"
+                      : `${refreshesRemaining} refresh${refreshesRemaining !== 1 ? "es" : ""} remaining today`
+                  }
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${refreshingViews ? "animate-spin" : ""}`} />
                   {refreshingViews ? "Syncing…" : "Sync & Refresh"}
-                  <span className="text-themed-dim ml-0.5">({refreshesRemaining}/{maxRefreshes})</span>
+                  {refreshIsAdmin ? (
+                    <span className="text-themed-dim ml-0.5">(unlimited)</span>
+                  ) : (
+                    <span className="text-themed-dim ml-0.5">({refreshesRemaining}/{maxRefreshes})</span>
+                  )}
                 </button>
               </div>
 
