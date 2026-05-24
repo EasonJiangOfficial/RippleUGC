@@ -166,6 +166,8 @@ export async function buildBrief(params: {
     }),
   );
 
+  const isPaid = portfolio.status === "PAID";
+
   return {
     schemaVersion: 1,
     portfolioId: portfolio.id,
@@ -176,20 +178,27 @@ export async function buildBrief(params: {
     assets: [...briefAssets, ...adminBrandAssets],
     trial: {
       trialEndsAt: portfolio.trialEndsAt?.toISOString() ?? null,
-      isPaid: portfolio.status === "PAID",
-      // Only emit the upgrade URL for statuses the keep relay will actually
-      // accept (LIVE_TRIAL + TAKEN_DOWN — same allowlist as
-      // `app/api/portfolio/[id]/keep/route.ts`). For PAID / DELETED /
-      // PENDING / GENERATING / GENERATION_FAILED we return null so the
-      // banner falls back to the marketing page rather than dead-ending the
-      // creator on a 409 from the relay. In practice the worker only builds
-      // a brief while the portfolio is being generated, but this contract
-      // protects against a regen run that races a status change.
-      upgradeUrl:
-        portfolio.status === "LIVE_TRIAL" ||
-        portfolio.status === "TAKEN_DOWN"
-          ? buildKeepLiveUrl(portfolio.id)
-          : null,
+      isPaid,
+      // Populate the upgrade URL whenever the portfolio is NOT paid — the
+      // banner's job is "let the creator pay if they haven't yet."
+      //
+      // The previous LIVE_TRIAL/TAKEN_DOWN allowlist was too narrow: the
+      // brief is ALWAYS built while the worker is generating the site, so
+      // `portfolio.status` is `GENERATING` at this exact moment for every
+      // regeneration. That made `upgradeUrl` permanently null on every
+      // regen output, and the deployed scaffold fell back to the marketing
+      // link — creators could not pay from their own banner.
+      //
+      // Semantic gate (`!isPaid`) reflects intent directly and naturally
+      // covers every non-paid status (LIVE_TRIAL, TAKEN_DOWN, GENERATING,
+      // PENDING, GENERATION_FAILED, DELETED). The downstream relay
+      // (`app/portfolio/[id]/keep/page.tsx`) and API
+      // (`app/api/portfolio/[id]/keep/route.ts`) defensively re-check the
+      // status and either short-circuit (DELETED → 404, PAID → already-
+      // paid screen) or return a friendly 409 ("not ready yet") — so an
+      // emitted URL that lands on a non-payable status fails closed with
+      // user-friendly copy instead of dead-ending the banner.
+      upgradeUrl: isPaid ? null : buildKeepLiveUrl(portfolio.id),
     },
   };
 }
