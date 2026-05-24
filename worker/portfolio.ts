@@ -99,8 +99,10 @@ import { validateDistDir, validateOutDir } from "@/lib/portfolio/validate-out-di
 import {
   computeSkillSourceHash,
   downloadSkillOutputCache,
+  skillOutputCacheKey,
   uploadSkillOutputCache,
 } from "@/lib/portfolio/skill-output-cache";
+import { logPlanMd } from "@/lib/portfolio/plan-md-log";
 import {
   sendPortfolioLiveEmail,
   sendGenerationFailedEmail,
@@ -1296,6 +1298,54 @@ async function generatePortfolio(
         ),
     });
     logger.info("./out directory present");
+
+    // Surface the design plan (Step 2.5 contract) into the live log.
+    //
+    // Why here: this runs BEFORE the npm install / build steps so the
+    // plan is visible to the admin / creator alongside the per-step
+    // progress, and on BOTH paths (cache hit AND fresh CLI run) since
+    // ./out/_meta/plan.md rides into the S3 tarball with the rest of
+    // ./out/. Without this echo the live regen log captured every other
+    // Step 2.5 checkpoint (`Final Gate /critique` checklist, divergence
+    // counts, etc.) but never the plan itself — admins debugging a
+    // regen had no record of what the skill planned.
+    //
+    // The canonical path is <workdir>/out/_meta/plan.md (per SKILL.md
+    // Step 2.5). The helper also falls back to <workdir>/plan.md (the
+    // workdir-root miswrite path, preserved by the workdir-root cleanup
+    // step's allowlist) so the live log still shows the plan even if
+    // Claude wrote it to the wrong place. Both paths are best-effort:
+    // read failures log a WARN and never fail the job (the plan is an
+    // audit/observability artifact, not a build dependency).
+    //
+    // Belt-and-braces: wrap the whole thing in try/catch so a future
+    // contract change to skillOutputCacheKey (which validates its
+    // inputs + throws on malformed strings) cannot fail an otherwise-
+    // healthy generation. The current call is provably safe —
+    // SKILL_SOURCE_HASH resolves at boot, portfolioId is DB-vetted,
+    // briefHash is sha256 hex — but observability paths must never
+    // gate the build pipeline.
+    try {
+      logPlanMd({
+        workdir,
+        logger,
+        // S3 cache key the full plan rides into — echoed alongside
+        // the truncated body so an admin debugging a regen can pull
+        // the full plan from S3 even if the live log truncated it.
+        s3CacheKey: skillOutputCacheKey(
+          SKILL_SOURCE_HASH,
+          portfolioId,
+          briefHash,
+        ),
+      });
+    } catch (e) {
+      // logPlanMd itself is throw-safe, but the s3CacheKey computation
+      // could theoretically throw on a future input-validation change.
+      // Swallow + WARN so the build proceeds.
+      logger.warn(
+        `plan-md: log step failed (continuing): ${(e as Error).message ?? String(e)}`,
+      );
+    }
 
     // 6a. Cache the skill output for the NEXT retry.
     //

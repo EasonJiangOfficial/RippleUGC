@@ -199,21 +199,47 @@ skills sequentially (the full parallel 3-or-5-skill chain happens in Step 7a):
 
 ### Step 2.5 — Write the design plan (MANDATORY)
 
-**This step is non-optional. You MUST write `<workdir>/plan.md` BEFORE writing
-any code (Steps 3–6). Finishing the run without `plan.md` on disk is a task
-failure — the run is incomplete.** This is the same MUST-language as Step 7's
-design-review chain — treat it the same way.
+**This step is non-optional. You MUST write `<workdir>/out/_meta/plan.md`
+BEFORE writing any code (Steps 3–6). Finishing the run without `plan.md` on
+disk is a task failure — the run is incomplete.** This is the same
+MUST-language as Step 7's design-review chain — treat it the same way.
+
+**Target path — `./out/_meta/plan.md` (NOT the workdir root).** plan.md MUST
+be written to `<workdir>/out/_meta/plan.md` (create the `_meta/` subdir of
+`./out/` if it does not exist). Reasons — all three are load-bearing:
+
+  1. **Survives cleanup.** The worker runs a defensive workdir-root cleanup
+     between the CLI exit and the build that strips every non-allowlisted
+     direct child of the workdir root. Anything you write at
+     `<workdir>/plan.md` is removed before the build. Writing inside
+     `./out/` (a preserved/protected directory) keeps the plan on disk.
+  2. **Included in the skill-output cache.** The worker's S3 cache tarball
+     captures `./out/` after a successful run, so anything under
+     `./out/_meta/` rides into the tarball and is retrievable post-hoc for
+     audit. A file at the workdir root never makes it into the cache and
+     cannot be inspected after the job ends.
+  3. **Not served as a public route.** Astro's static-routes generator
+     only emits routes for files under `src/pages/*.astro`. A markdown
+     file under `./out/_meta/` is part of the project source tree but is
+     NOT served by the built site, so the design contract stays internal.
+
+Do NOT write plan.md anywhere else. Specifically: NOT at `<workdir>/plan.md`
+(workdir root — gets stripped), NOT inside `<workdir>/out/src/pages/`
+(would become a public route), NOT inside `<workdir>/out/public/` (would
+be served as a static asset). The exact path is
+`<workdir>/out/_meta/plan.md` — the worker reads it from there for the
+live log surface and the S3 cache picks it up automatically.
 
 The plan is the comprehensive design contract for THIS creator's portfolio.
 Every subsequent step reads it as authoritative: composition executes it, the
 Step 7a parallel review subagents evaluate "did the execution match the plan",
 and the final `/critique` gate checks for plan-vs-execution divergence.
 
-Write `<workdir>/plan.md` with EVERY one of the eight sections below. Each
-section is mandatory — do not skip any heading even when a creator has no
-data for it (write "skip — no data" under the heading instead). The headings
-are read by /critique and by the Step 7a subagents to confirm coverage, so
-keep the exact heading text:
+Write `<workdir>/out/_meta/plan.md` with EVERY one of the eight sections
+below. Each section is mandatory — do not skip any heading even when a
+creator has no data for it (write "skip — no data" under the heading
+instead). The headings are read by /critique and by the Step 7a subagents
+to confirm coverage, so keep the exact heading text:
 
 ```markdown
 # Portfolio Generation Plan
@@ -298,18 +324,21 @@ About (`About.astro`) / Contact (`ContactCTA.astro`):
 
 - **Composition (Step 5) executes the plan.** If you diverge from `plan.md`
   during composition, document the divergence in a `## Divergences` section
-  appended to the bottom of `plan.md` with the reason — never silently drift.
-- **Step 7a parallel review subagents read `<workdir>/plan.md`** as additional
-  context. Each subagent's Task prompt MUST include a reference to `plan.md`
-  so the reviews evaluate "did the execution match the plan?" alongside their
-  own skill lens.
+  appended to the bottom of `<workdir>/out/_meta/plan.md` with the reason —
+  never silently drift.
+- **Step 7a parallel review subagents read `<workdir>/out/_meta/plan.md`**
+  as additional context. Each subagent's Task prompt MUST include a
+  reference to `out/_meta/plan.md` so the reviews evaluate "did the
+  execution match the plan?" alongside their own skill lens.
 - **Step 7d `/critique` final gate** adds a check: "did the execution match
-  `plan.md`? If not, was the divergence justified (documented under
-  `## Divergences`) or accidental?" Accidental divergence is a layout
-  violation and triggers the loop-back.
-- **Live log surface.** The plan should be picked up by the worker's live log
-  surface so the operator sees the design contract for this run alongside the
-  per-step progress.
+  `<workdir>/out/_meta/plan.md`? If not, was the divergence justified
+  (documented under `## Divergences`) or accidental?" Accidental divergence
+  is a layout violation and triggers the loop-back.
+- **Live log surface.** The worker reads `<workdir>/out/_meta/plan.md`
+  after the CLI exits and logs its first ~1500 chars at INFO so the
+  operator sees the design contract for this run alongside the per-step
+  progress. The full file rides into the S3 skill-output cache so the
+  full plan is retrievable post-hoc.
 
 ### Step 3 — Select and order sections
 
@@ -455,15 +484,16 @@ is considered complete. See its checklist additions below.
 > shared brief + tokens. A creator portfolio's value is COHERENT voice + tight
 > stylistic consistency — that must come from one mind, not a fan-out.
 
-**Execute `plan.md` (from Step 2.5).** The plan is the authoritative design
-contract for this run. Compose `index.astro` against it: section order,
-eyebrow / heading / lead copy direction, per-section design moves, statement
-moments, motion philosophy all come from the plan. If you diverge from the
-plan during composition (e.g. dropping a section the plan said would render
-because the assets turned out unusable, swapping a Magic component because
-the props couldn't be honored), document the divergence in a `## Divergences`
-section appended to the bottom of `plan.md` with the reason. Never silently
-drift.
+**Execute `<workdir>/out/_meta/plan.md` (from Step 2.5).** The plan is
+the authoritative design contract for this run. Compose `index.astro`
+against it: section order, eyebrow / heading / lead copy direction,
+per-section design moves, statement moments, motion philosophy all come
+from the plan. If you diverge from the plan during composition (e.g.
+dropping a section the plan said would render because the assets turned
+out unusable, swapping a Magic component because the props couldn't be
+honored), document the divergence in a `## Divergences` section appended
+to the bottom of `<workdir>/out/_meta/plan.md` with the reason. Never
+silently drift.
 
 - In `index.astro`, resolve assets with `assetsByKind` / `firstAsset` /
   `publicAssetPath` (already imported) and pass them as props.
@@ -601,9 +631,10 @@ Each `Task` invocation MUST:
      (`/design-taste-frontend`, `/ui-ux-pro-max`, `/bolder`, `/overdrive`,
      or `/critique`).
   2. Specifies the composed-page input (paths to `index.astro`,
-     `tokens.css`, `plan.md`, and any other files changed in Steps 2.5–6).
-     The subagent MUST read `plan.md` and evaluate "did the execution
-     match the plan?" alongside its own skill lens.
+     `tokens.css`, `out/_meta/plan.md`, and any other files changed in
+     Steps 2.5–6). The subagent MUST read `out/_meta/plan.md` and
+     evaluate "did the execution match the plan?" alongside its own
+     skill lens.
   3. Specifies the brief context: `brief.form.aesthetic.vibe`,
      `brief.form.niches`, and a one-line creator summary so the subagent
      has just enough context without re-reading the entire brief.
@@ -783,7 +814,7 @@ loop-back:
     optional brand chips + view-count sub-captions — never `<iframe>` to
     TikTok / Instagram / YouTube.
   - **Execution matches `plan.md`.** `/critique` MUST read
-    `<workdir>/plan.md` and confirm the composed page honors the design
+    `<workdir>/out/_meta/plan.md` and confirm the composed page honors the design
     contract: content section list matches (or every dropped content
     section is noted in `## Divergences` with a reason), statement
     moments match, motion philosophy matches, anti-goals are not
@@ -861,13 +892,15 @@ specific changes to a previously generated site.
 **Design plan confirmation** — emit a `[skill:NOTE]` line so the live log
 carries the audit trail:
 
-- [ ] ✅ `plan.md` written to `<workdir>/plan.md` BEFORE Step 3 (Step 2.5)
-      and contains all eight mandatory sections (Creator narrative & brand
-      position; Design direction; Sections plan; Motion philosophy; Skills
-      to invoke; Effects & accent moments; Anti-goals; Build verification
-      checklist).
+- [ ] ✅ `plan.md` written to `<workdir>/out/_meta/plan.md` BEFORE Step 3
+      (Step 2.5) and contains all eight mandatory sections (Creator
+      narrative & brand position; Design direction; Sections plan; Motion
+      philosophy; Skills to invoke; Effects & accent moments; Anti-goals;
+      Build verification checklist). Writing to the workdir root
+      (`<workdir>/plan.md`) is WRONG — the worker's defensive cleanup
+      strips it before the build and the plan is lost.
 - [ ] ✅ Any execution divergence from `plan.md` documented in a
-      `## Divergences` section appended to `plan.md`.
+      `## Divergences` section appended to `<workdir>/out/_meta/plan.md`.
 
 **Design-review chain confirmation** — emit a `[skill:NOTE]` line for each
 of these so the live log carries the audit trail:

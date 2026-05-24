@@ -622,7 +622,7 @@ describe("SKILL.md — Step 2.5 design plan phase", () => {
     expect(skill).toMatch(/### Step 2\.5[^\n]*plan[^\n]*MANDATORY/i);
   });
 
-  it("Step 2.5 mandates writing <workdir>/plan.md BEFORE writing any code", () => {
+  it("Step 2.5 mandates writing <workdir>/out/_meta/plan.md BEFORE writing any code", () => {
     expect(step25.toLowerCase()).toContain("plan.md");
     expect(step25.toLowerCase()).toMatch(/mandatory|must/);
     // Order constraint: plan.md must be written BEFORE Steps 3-6.
@@ -631,6 +631,40 @@ describe("SKILL.md — Step 2.5 design plan phase", () => {
     expect(collapsed).toMatch(
       /before (writing )?any code|before (step|steps) 3|before composition/,
     );
+  });
+
+  it("Step 2.5 targets the canonical path ./out/_meta/plan.md (NOT the workdir root)", () => {
+    // The plan.md location is load-bearing: the workdir-root cleanup
+    // strips files at <workdir>/plan.md before the build, so a plan
+    // written there is LOST. The canonical path
+    // <workdir>/out/_meta/plan.md lives inside the preserved ./out/
+    // tree (survives cleanup), rides into the S3 skill-output cache
+    // tarball (retrievable post-hoc), and is not served as a public
+    // route (Astro only routes src/pages/*.astro). All three properties
+    // matter — the SKILL.md text must spell out the canonical path
+    // verbatim so Claude can't drift back to the workdir-root miswrite.
+    expect(step25).toContain("<workdir>/out/_meta/plan.md");
+    // Also assert that the worker's downstream pickup is documented —
+    // without this, a future Claude could believe plan.md is a dead
+    // artifact and stop writing it.
+    expect(step25.toLowerCase()).toMatch(/live log|s3|cache/);
+  });
+
+  it("Step 2.5 explains WHY the canonical path is preferred (survives cleanup + in cache + not served)", () => {
+    // The three rationales are what stop a future SKILL.md edit from
+    // "simplifying" the path back to <workdir>/plan.md. Each rationale
+    // must be present so the load-bearing properties are documented.
+    const lower = step25.toLowerCase();
+    expect(lower).toMatch(/survives|cleanup|strip/);
+    expect(lower).toMatch(/cache|tarball|s3/);
+    expect(lower).toMatch(/not (served|a public route)|public route/);
+  });
+
+  it("Step 2.5 explicitly forbids writing plan.md to the workdir root", () => {
+    // A "DO NOT write plan.md at <workdir>/plan.md" sentence guards
+    // against drift — without it, Claude could "helpfully" put plan.md
+    // at the workdir root because that's where the brief.json lives.
+    expect(step25).toMatch(/NOT at `?<workdir>\/plan\.md`?|NOT[\s\S]{0,30}workdir root/i);
   });
 
   it("Step 2.5 declares 'finishing without plan.md is a task failure' (same MUST-language as Step 7)", () => {
@@ -712,6 +746,26 @@ describe("SKILL.md — Step 2.5 design plan phase", () => {
     // prevents.
     expect(step25.toLowerCase()).toMatch(/divergence|diverge/);
     expect(step25.toLowerCase()).toMatch(/append|bottom of/);
+  });
+});
+
+describe("SKILL.md — Step 2.5 plan.md downstream-consumer references", () => {
+  // These checks live OUTSIDE the Step 2.5 section because they pin the
+  // completion checklist + critique checklist references to the canonical
+  // path. The completion checklist sits much later in the file but it
+  // is the LAST line of defense — if the checklist still says "workdir
+  // root", Claude will follow that even if Step 2.5 was correctly
+  // updated.
+  it("the completion checklist names ./out/_meta/plan.md as the required path", () => {
+    expect(skill).toMatch(/`plan\.md` written to `<workdir>\/out\/_meta\/plan\.md`/);
+  });
+
+  it("the completion checklist warns against the workdir-root miswrite", () => {
+    // The checklist line must explicitly note that <workdir>/plan.md
+    // is WRONG so a future regression where Claude defaults to the
+    // workdir-root path is caught by the checklist self-check.
+    const checklistTail = skill.slice(skill.indexOf("Design plan confirmation"));
+    expect(checklistTail).toMatch(/<workdir>\/plan\.md.{0,200}WRONG|strip/i);
   });
 });
 

@@ -91,6 +91,24 @@ describe("shouldPreserve — narrow allowlist policy", () => {
     expect(shouldPreserve(".gitignore")).toBe(true);
   });
 
+  it("preserves plan.md at the workdir root (defense-in-depth for the Step 2.5 miswrite path)", () => {
+    // SKILL.md Step 2.5's canonical path is <workdir>/out/_meta/plan.md
+    // (lives inside the preserved ./out/ tree, rides into the S3 cache
+    // tarball, surfaced into the live log by the worker). If Claude
+    // writes plan.md at the workdir root anyway — observed in live regen
+    // logs — this allowlist entry preserves the file instead of stripping
+    // it, so the worker's plan-md-logger fallback still finds it and the
+    // creator's design contract is not silently lost.
+    //
+    // Safety: plan.md is NOT a resolver-walks-up file (Astro doesn't
+    // read it during the build) and NOT a sensitive-config file (no
+    // npm install behavior), so leaving it at the workdir root cannot
+    // re-introduce the original Astro tsconfig failure mode this module
+    // exists to prevent, and cannot inject package-manager config.
+    expect(shouldPreserve("plan.md")).toBe(true);
+    expect(WORKDIR_ROOT_PRESERVED.has("plan.md")).toBe(true);
+  });
+
   it("REMOVES dotfiles that could plant package-manager / runtime config", () => {
     // The narrow allowlist is intentional: a hostile generation must not be
     // able to plant `.env.local`, `.npmrc`, etc. at the workdir root that
@@ -279,6 +297,42 @@ describe("cleanWorkdirRoot — removes stray scaffold leftovers", () => {
     expect(result.removed).toEqual(["alpha.md", "mid.txt", "zeta.md"]);
     expect(result.preserved).toEqual(["assets", "brief.json", "out"]);
     expect(result.failed).toEqual([]);
+  });
+
+  it("preserves a workdir-root plan.md while still stripping stray tsconfig / package.json", () => {
+    // End-to-end: a plan.md at the workdir root (the Step 2.5 miswrite
+    // path) is preserved, but the cleanup still does its primary job
+    // of stripping the scaffold leftover tsconfig.json / package.json
+    // that would otherwise replay the Astro resolver failure.
+    const { workdir, base } = makeWorkdir();
+    cleanup.push(base);
+
+    writeFileSync(
+      path.join(workdir, "plan.md"),
+      "# Portfolio Generation Plan\n\n## 1. Creator narrative\n- ...",
+    );
+    writeFileSync(
+      path.join(workdir, "tsconfig.json"),
+      JSON.stringify({ extends: "astro/tsconfigs/strict" }),
+    );
+    writeFileSync(
+      path.join(workdir, "package.json"),
+      JSON.stringify({ name: "scaffold" }),
+    );
+    mkdirSync(path.join(workdir, "out"), { recursive: true });
+
+    const logger = makeLogger();
+    const result = cleanWorkdirRoot({ workdir, logger });
+
+    // plan.md survives.
+    expect(result.preserved).toContain("plan.md");
+    expect(existsSync(path.join(workdir, "plan.md"))).toBe(true);
+
+    // Critical scaffold leftovers stripped — the primary cleanup job
+    // is unaffected by the new allowlist entry.
+    expect(result.removed).toContain("tsconfig.json");
+    expect(result.removed).toContain("package.json");
+    expect(existsSync(path.join(workdir, "tsconfig.json"))).toBe(false);
   });
 
   it("strips .env.local and .npmrc — narrow allowlist guards against config injection", () => {
