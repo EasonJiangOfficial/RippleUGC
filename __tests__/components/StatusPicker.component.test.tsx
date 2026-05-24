@@ -84,7 +84,8 @@ describe('<StatusPicker /> — open state', () => {
     const items = screen.getAllByRole('menuitem');
     const disabled = items.filter((el) => el.hasAttribute('disabled'));
     expect(disabled).toHaveLength(1);
-    expect(disabled[0]).toHaveAttribute('id', 'phase-picker-opt-EDITING');
+    // Assert via visible label (semantic) rather than the internal DOM id.
+    expect(disabled[0]).toHaveTextContent('Editing');
   });
 
   it('clicking an enabled option fires onSelect(phase) and closes the menu', async () => {
@@ -99,10 +100,10 @@ describe('<StatusPicker /> — open state', () => {
     await user.click(screen.getByRole('button'));
     await screen.findByRole('menu');
 
-    // Click the FILMING menuitem.
-    const filmingItem = document.getElementById('phase-picker-opt-FILMING');
-    expect(filmingItem).not.toBeNull();
-    await user.click(filmingItem!);
+    // Use the visible label rather than the internal DOM id — survives
+    // any future refactor of the picker's id-generation scheme.
+    const filmingItem = screen.getByRole('menuitem', { name: /Filming/i });
+    await user.click(filmingItem);
 
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith('FILMING');
@@ -123,10 +124,9 @@ describe('<StatusPicker /> — open state', () => {
     await user.click(screen.getByRole('button'));
     await screen.findByRole('menu');
 
-    const currentItem = document.getElementById('phase-picker-opt-FILMING');
-    expect(currentItem).not.toBeNull();
-    // The disabled attribute prevents click handler from firing.
-    await user.click(currentItem!);
+    const currentItem = screen.getByRole('menuitem', { name: /Filming/i });
+    // The disabled attribute prevents the click handler from firing.
+    await user.click(currentItem);
 
     expect(onSelect).not.toHaveBeenCalled();
   });

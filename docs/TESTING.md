@@ -3,6 +3,13 @@
 Three-tier test stack. Each tier answers a different question, so they're
 run independently. CI runs all three; locally you usually only need one.
 
+| Tier | Tooling | Where | What it validates |
+|------|---------|-------|-------------------|
+| 1 — E2E             | Playwright + Chromium                   | `e2e/`                                              | Cross-cutting user flows in the real running app |
+| 2 — Component       | Vitest + jsdom + React Testing Library  | `__tests__/components/*.component.test.tsx`         | Visible behaviour of a single component         |
+| 3 — API integration | Vitest (node env) + module-level mocks  | `__tests__/api/*.test.ts`                           | Route handler logic with prisma/queue/SDK mocked |
+| 4 — Unit            | Vitest (node env)                       | `__tests__/lib/`, `lib/__tests__/`, `__tests__/worker/` | Pure helpers, schema, worker logic |
+
 ## Quick start
 
 ```bash
@@ -134,6 +141,13 @@ for the canonical pattern — mock the lib boundary (not the SDK), use
 against must be declared INSIDE the `vi.mock(...)` factory and then
 re-imported via `await import(...)` — see
 `__tests__/api/posts-reference-video-route.test.ts` for the pattern.
+
+Note: an earlier draft of this PR added `msw` as a dependency for
+network-layer mocking, but every test in the current Tier-3 set mocks
+at the lib boundary (cheaper, more deterministic) and Tier 2 stubs
+`global.fetch` directly. `msw` was removed before merge. Re-add it the
+first time a test genuinely needs HTTP-level interception (e.g. when
+testing a third-party SDK we can't easily mock at the module level).
 
 ## Tier 4 — Unit / worker / lib (`__tests__/lib`, `__tests__/worker`, `lib/__tests__`)
 

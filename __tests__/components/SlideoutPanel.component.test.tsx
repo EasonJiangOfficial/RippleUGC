@@ -49,33 +49,47 @@ describe('<SlideoutPanel /> — visibility', () => {
 describe('<SlideoutPanel /> — close paths', () => {
   it('clicking the backdrop fires onClose', async () => {
     const onClose = vi.fn();
-    const user = userEvent.setup();
     render(
       <SlideoutPanel open={true} onClose={onClose} title="X">
-        <div>body</div>
+        <div data-testid="body">body</div>
       </SlideoutPanel>,
     );
 
-    // The backdrop is the first portaled div with bg-black/40.
-    const backdrop = document.querySelector('.bg-black\\/40');
-    expect(backdrop).not.toBeNull();
-    await user.click(backdrop as Element);
+    // The backdrop is the only fixed-position sibling of the panel that
+    // doesn't contain the title or the body content — so we identify it
+    // structurally rather than by Tailwind class (which would brake on a
+    // theme refactor). The panel and the body are reachable via role +
+    // testid; the backdrop is the remaining `fixed.inset-0` element.
+    const body = screen.getByTestId('body');
+    const allFixed = Array.from(document.querySelectorAll('[class*="fixed"]'));
+    const backdrop = allFixed.find(
+      (el) => !el.contains(body) && el !== body,
+    );
+    expect(backdrop, 'backdrop element not found').toBeDefined();
 
+    // fireEvent (not userEvent) — the backdrop intentionally has no
+    // pointer-events handler beyond onClick, so the synthetic click is
+    // the semantic equivalent of what userEvent would dispatch.
+    backdrop!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('clicking the × button fires onClose', async () => {
+  it('clicking the × button (only button in the header when no children render one) fires onClose', async () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
     render(
       <SlideoutPanel open={true} onClose={onClose} title="X">
+        {/* No children buttons — ensures the only button in the doc is the × close. */}
         <div>body</div>
       </SlideoutPanel>,
     );
 
-    // The × button is the only button in the panel when no children render one.
+    // Single button assertion makes the test self-validating: if the
+    // SlideoutPanel ever sprouts another header button (e.g. a help
+    // affordance), this assertion forces the test to be updated rather
+    // than silently clicking the wrong control.
     const buttons = screen.getAllByRole('button');
-    // First button is the × close (header has only the close button).
+    expect(buttons).toHaveLength(1);
     await user.click(buttons[0]);
 
     expect(onClose).toHaveBeenCalledTimes(1);

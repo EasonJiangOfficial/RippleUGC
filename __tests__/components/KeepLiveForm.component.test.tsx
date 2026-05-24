@@ -9,7 +9,14 @@
  *
  * Coverage:
  *   - Renders email input + submit button.
- *   - Empty submit shows inline "Please enter your email" message.
+ *   - Clicking submit with an empty `required` input does NOT POST
+ *     (native HTML5 validation blocks the submit BEFORE our onSubmit
+ *     handler runs). Note: this asserts the network-level no-op only.
+ *     The component's JS-side empty-trimmed-string guard (which fires
+ *     "Please enter your email" on whitespace-only input) is exercised
+ *     indirectly via the type-then-submit flows below — a focused unit
+ *     test of that branch would require bypassing the `required` attr,
+ *     which is out of scope for this RTL surface.
  *   - Successful submit triggers window.location.href = checkoutUrl.
  *   - 401 (email mismatch) shows enumeration-safe generic copy.
  *   - 429 shows rate-limit copy.

@@ -37,7 +37,10 @@ beforeEach(() => {
   requireProUserMock.mockResolvedValue({ userId: "user-1", error: null });
   listInspirationVideosMock.mockResolvedValue({
     items: [
-      { type: "TREND", id: "t1", createdAt: "2026-05-01T00:00:00Z" },
+      // The card type values match `ReferenceVideoType` on the wire —
+      // TREND_VIDEO / PUBLIC_CREATOR_VIDEO. Using the wrong literal here
+      // would let a bad type-mapping change slip through.
+      { type: "TREND_VIDEO", id: "t1", createdAt: "2026-05-01T00:00:00Z" },
     ],
     nextCursor: null,
   });
@@ -112,7 +115,7 @@ describe("GET /api/inspiration/videos", () => {
     const body = await res.json();
     expect(body).toEqual({
       items: [
-        { type: "TREND", id: "t1", createdAt: "2026-05-01T00:00:00Z" },
+        { type: "TREND_VIDEO", id: "t1", createdAt: "2026-05-01T00:00:00Z" },
       ],
       nextCursor: null,
     });

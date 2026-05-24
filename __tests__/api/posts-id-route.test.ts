@@ -34,9 +34,15 @@ const scheduledPostDeleteMock = vi.fn();
 const videoFindFirstMock = vi.fn();
 const videoDeleteMock = vi.fn();
 const connectedAccountFindManyMock = vi.fn();
+const postTargetCreateMock = vi.fn();
 const postTargetCreateManyMock = vi.fn();
 const postTargetDeleteManyMock = vi.fn();
+const postTargetUpdateManyMock = vi.fn();
+const postTargetCountMock = vi.fn();
+const engagementSessionFindManyMock = vi.fn();
+const engagementSessionUpdateManyMock = vi.fn();
 const postQueueGetJobMock = vi.fn();
+const postQueueAddMock = vi.fn();
 const engagementQueueGetJobMock = vi.fn();
 const publishPostEventMock = vi.fn();
 const deleteStorageObjectMock = vi.fn();
@@ -60,8 +66,15 @@ vi.mock("@/lib/prisma", () => ({
       findMany: (args: unknown) => connectedAccountFindManyMock(args),
     },
     postTarget: {
+      create: (args: unknown) => postTargetCreateMock(args),
       createMany: (args: unknown) => postTargetCreateManyMock(args),
       deleteMany: (args: unknown) => postTargetDeleteManyMock(args),
+      updateMany: (args: unknown) => postTargetUpdateManyMock(args),
+      count: (args: unknown) => postTargetCountMock(args),
+    },
+    engagementSession: {
+      findMany: (args: unknown) => engagementSessionFindManyMock(args),
+      updateMany: (args: unknown) => engagementSessionUpdateManyMock(args),
     },
   },
 }));
@@ -69,6 +82,7 @@ vi.mock("@/lib/prisma", () => ({
 vi.mock("@/lib/queue", () => ({
   postQueue: {
     getJob: (id: string) => postQueueGetJobMock(id),
+    add: (...args: unknown[]) => postQueueAddMock(...args),
   },
   engagementQueue: {
     getJob: (id: string) => engagementQueueGetJobMock(id),
@@ -138,9 +152,17 @@ beforeEach(() => {
   );
   scheduledPostDeleteMock.mockResolvedValue(SCHEDULED_POST);
   postQueueGetJobMock.mockResolvedValue(null);
+  postQueueAddMock.mockResolvedValue(undefined);
   engagementQueueGetJobMock.mockResolvedValue(null);
   publishPostEventMock.mockResolvedValue(undefined);
   deleteStorageObjectMock.mockResolvedValue(undefined);
+  connectedAccountFindManyMock.mockResolvedValue([]);
+  postTargetDeleteManyMock.mockResolvedValue({ count: 0 });
+  postTargetCreateMock.mockResolvedValue({});
+  postTargetUpdateManyMock.mockResolvedValue({ count: 0 });
+  postTargetCountMock.mockResolvedValue(0);
+  engagementSessionFindManyMock.mockResolvedValue([]);
+  engagementSessionUpdateManyMock.mockResolvedValue({ count: 0 });
 });
 
 // ─── PATCH — auth + ownership ──────────────────────────────────────────────
@@ -248,6 +270,71 @@ describe("PATCH /api/posts/[id] — scheduledAt time buffer", () => {
     });
     expect(res.status).toBe(200);
     expect(scheduledPostUpdateMock).toHaveBeenCalled();
+  });
+});
+
+// ─── PATCH — postToAccountIds ownership (security) ─────────────────────────
+
+describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
+  it("returns 400 when one or more accounts do not belong to the user", async () => {
+    // The caller asks to attach two accounts, but only one is owned by
+    // the session user. The handler MUST reject the whole request.
+    connectedAccountFindManyMock.mockResolvedValueOnce([
+      { id: "acct-owned" },
+      // Note: acct-stolen is NOT returned — owner mismatch.
+    ]);
+
+    const res = await PATCH(
+      makePatch("post-1", {
+        postToAccountIds: ["acct-owned", "acct-stolen"],
+      }),
+      { params: Promise.resolve({ id: "post-1" }) },
+    );
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/one or more accounts/i);
+
+    // CRITICAL: no targets were deleted or created.
+    expect(postTargetDeleteManyMock).not.toHaveBeenCalled();
+    expect(postTargetCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("scopes the ownership query by session userId", async () => {
+    connectedAccountFindManyMock.mockResolvedValueOnce([{ id: "acct-1" }]);
+
+    await PATCH(
+      makePatch("post-1", { postToAccountIds: ["acct-1"] }),
+      { params: Promise.resolve({ id: "post-1" }) },
+    );
+
+    // The find query MUST include the session user id — without it, any
+    // account in the table could be attached cross-account.
+    expect(connectedAccountFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { in: ["acct-1"] }, userId: "user-1" },
+      }),
+    );
+  });
+
+  it("replaces targets atomically when ownership passes (deleteMany then create-per-account)", async () => {
+    connectedAccountFindManyMock.mockResolvedValueOnce([
+      { id: "acct-1" },
+      { id: "acct-2" },
+    ]);
+
+    const res = await PATCH(
+      makePatch("post-1", { postToAccountIds: ["acct-1", "acct-2"] }),
+      { params: Promise.resolve({ id: "post-1" }) },
+    );
+    expect(res.status).toBe(200);
+
+    // Old targets cleared.
+    expect(postTargetDeleteManyMock).toHaveBeenCalledWith({
+      where: { scheduledPostId: "post-1" },
+    });
+
+    // New targets created — one per account.
+    expect(postTargetCreateMock).toHaveBeenCalledTimes(2);
   });
 });
 
