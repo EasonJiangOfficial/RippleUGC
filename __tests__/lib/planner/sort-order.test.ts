@@ -15,6 +15,7 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  computeNewRowSortOrder,
   computeSortOrder,
   rebalanceSortOrders,
   moveRow,
@@ -196,3 +197,53 @@ describe("moveRow", () => {
     );
   });
 });
+
+describe("computeNewRowSortOrder — fresh-row create path (codex audit P1)", () => {
+  it("empty section (null) → INITIAL_TOP_SORT_ORDER, no rebalance", () => {
+    const { sortOrder, needsRebalance } = computeNewRowSortOrder(null);
+    expect(sortOrder).toBe(INITIAL_TOP_SORT_ORDER);
+    expect(needsRebalance).toBe(false);
+  });
+
+  it("non-empty section steps above the current max", () => {
+    const { sortOrder, needsRebalance } = computeNewRowSortOrder(123_456);
+    expect(sortOrder).toBe(123_456 + REBALANCE_STEP);
+    expect(needsRebalance).toBe(false);
+  });
+
+  it("backfilled epoch-seconds (~1.7e9) still fits with one STEP of headroom", () => {
+    const epoch = 1_750_000_000;
+    const { sortOrder, needsRebalance } = computeNewRowSortOrder(epoch);
+    expect(sortOrder).toBe(epoch + REBALANCE_STEP);
+    expect(sortOrder).toBeLessThan(MAX_SORT_ORDER);
+    expect(needsRebalance).toBe(false);
+  });
+
+  it("at the MAX ceiling → clamps and trips needsRebalance", () => {
+    const { sortOrder, needsRebalance } = computeNewRowSortOrder(
+      MAX_SORT_ORDER - 1,
+    );
+    expect(sortOrder).toBe(MAX_SORT_ORDER);
+    expect(needsRebalance).toBe(true);
+  });
+
+  it("non-finite input (NaN, Infinity) falls back to INITIAL_TOP", () => {
+    expect(computeNewRowSortOrder(Number.NaN).sortOrder).toBe(
+      INITIAL_TOP_SORT_ORDER,
+    );
+    expect(computeNewRowSortOrder(Number.POSITIVE_INFINITY).sortOrder).toBe(
+      INITIAL_TOP_SORT_ORDER,
+    );
+  });
+
+  it("currentMax below MIN_SORT_ORDER is clamped before stepping", () => {
+    // Defends against a corrupt/0 legacy row sneaking past the migration.
+    const { sortOrder } = computeNewRowSortOrder(-5);
+    expect(sortOrder).toBe(MIN_SORT_ORDER + REBALANCE_STEP);
+  });
+
+  it("fractional input is floored", () => {
+    expect(computeNewRowSortOrder(100.9).sortOrder).toBe(100 + REBALANCE_STEP);
+  });
+});
+

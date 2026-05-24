@@ -16,6 +16,7 @@ import { getPublicUrl } from "@/lib/storage";
 import { createNotification } from "@/lib/notification-service";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { toNumOrNull } from "@/lib/money";
+import { computeNewRowSortOrder } from "@/lib/planner/sort-order";
 
 const createSchema = z.object({
   videoId: z.string().min(1),
@@ -292,6 +293,19 @@ export async function POST(req: NextRequest) {
   // Brand campaigns with requireApproval always start as PENDING_APPROVAL
   const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
+  // FIX (codex audit P1): newly-created posts must land at the TOP of
+  // the planner section (`ORDER BY sortOrder DESC`). Without an explicit
+  // sortOrder the schema default `0` would push them BELOW every
+  // legacy/backfilled row (the 20260524 migration seeds historical rows
+  // with their epoch-second sortOrder, ~1.7e9 in 2026). Fresh posts
+  // default to creativePhase=NOT_STARTED, so we read the max in that
+  // section (per-user) and step above it.
+  const topMaxRow = await prisma.scheduledPost.aggregate({
+    where: { userId: userId!, creativePhase: "NOT_STARTED" },
+    _max: { sortOrder: true },
+  });
+  const newSortOrder = computeNewRowSortOrder(topMaxRow._max.sortOrder).sortOrder;
+
   const post = await prisma.scheduledPost.create({
     data: {
       userId: userId!,
@@ -301,6 +315,7 @@ export async function POST(req: NextRequest) {
       scheduledAt: scheduledDate,
       recordWarmup,
       status: initialStatus,
+      sortOrder: newSortOrder,
       ...(hashtags ? { hashtags } : {}),
       ...(firstComment ? { firstComment } : {}),
       ...(campaignId ? { campaignId } : {}),

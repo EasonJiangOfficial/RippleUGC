@@ -36,6 +36,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canCreatePost } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { computeNewRowSortOrder } from "@/lib/planner/sort-order";
 
 // ─── Schema ────────────────────────────────────────────────────────────────
 
@@ -130,6 +131,19 @@ export async function POST(req: NextRequest) {
       ? new Date(scheduledAt)
       : defaultScheduledAt();
 
+    // FIX (codex audit P1): seed sortOrder above the section's current
+    // max so the draft lands at the TOP (planner section renders DESC).
+    // Without this, the schema default `0` sinks fresh drafts below
+    // every legacy row backfilled by the 20260524 sort-order migration.
+    const draftPhase = creativePhase ?? "NOT_STARTED";
+    const topMaxRow = await prisma.scheduledPost.aggregate({
+      where: { userId: userId!, creativePhase: draftPhase },
+      _max: { sortOrder: true },
+    });
+    const newSortOrder = computeNewRowSortOrder(
+      topMaxRow._max.sortOrder,
+    ).sortOrder;
+
     const draft = await prisma.scheduledPost.create({
       data: {
         userId: userId!,
@@ -137,10 +151,11 @@ export async function POST(req: NextRequest) {
         description: "",
         scheduledAt: scheduledDate,
         status: "SCHEDULED",
+        sortOrder: newSortOrder,
         // creativePhase is the canonical planner-section column on
         // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
         // NOT_STARTED is the spec'd default for fresh drafts.
-        creativePhase: creativePhase ?? "NOT_STARTED",
+        creativePhase: draftPhase,
         ...(campaignId ? { campaignId } : {}),
       },
       include: {

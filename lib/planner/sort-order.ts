@@ -162,6 +162,39 @@ export function rebalanceSortOrders(
 }
 
 /**
+ * Compute the sortOrder for a brand-new row landing at the TOP of a
+ * section. The planner renders sections `ORDER BY sortOrder DESC`, so
+ * "top" = largest value.
+ *
+ *   - Empty section (`currentMax === null`) → INITIAL_TOP_SORT_ORDER.
+ *   - Section with existing rows → currentMax + REBALANCE_STEP, clamped
+ *     to MAX_SORT_ORDER. needsRebalance trips when the clamp would
+ *     produce a duplicate at the ceiling.
+ *
+ * Use this on every new-row create path (POST /api/posts,
+ * POST /api/posts/draft) so freshly scheduled / drafted posts land
+ * above existing rows instead of sinking to the bottom at sortOrder=0
+ * (the schema's sentinel "needs backfill" value).
+ */
+export function computeNewRowSortOrder(
+  currentMax: number | null,
+): ComputeSortOrderResult {
+  if (currentMax === null || !Number.isFinite(currentMax)) {
+    return { sortOrder: INITIAL_TOP_SORT_ORDER, needsRebalance: false };
+  }
+  // Clamp the input — a backfilled epoch-seconds value can be ~1.7e9
+  // and currentMax+STEP would still fit in INT32, but if the ceiling
+  // has already been hit we want to flag a rebalance instead of
+  // overflowing.
+  const safeMax = Math.max(MIN_SORT_ORDER, Math.floor(currentMax));
+  const candidate = safeMax + REBALANCE_STEP;
+  if (candidate >= MAX_SORT_ORDER) {
+    return { sortOrder: MAX_SORT_ORDER, needsRebalance: true };
+  }
+  return { sortOrder: candidate, needsRebalance: false };
+}
+
+/**
  * Move helper: takes a section's current rows (in display order),
  * returns the rows after the drag with the moved item in its new slot.
  *
