@@ -263,6 +263,10 @@ export default function FinancesPage() {
   // UnifiedVideo id; the post-payment API handles both shapes).
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isBulkApplying, setIsBulkApplying] = useState(false);
+  // True while the bulk "Set custom price" PaymentControlModal is open. We
+  // reuse the same modal as the per-row click flow via its `bulkSelection`
+  // prop — keeps the input UX consistent with the single-row case.
+  const [bulkCustomPriceOpen, setBulkCustomPriceOpen] = useState(false);
 
   const fetchFinances = () => {
     const params = new URLSearchParams();
@@ -338,6 +342,7 @@ export default function FinancesPage() {
 
   const runBulkAction = async (
     action: FinancesBulkAction,
+    amount?: number,
   ): Promise<void> => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
@@ -353,10 +358,12 @@ export default function FinancesPage() {
         ? "Resetting"
         : action === "ignore"
           ? "Ignoring"
-          : "Un-ignoring";
+          : action === "unignore"
+            ? "Un-ignoring"
+            : "Setting price on";
     toast.info(`${verb} ${ids.length} post${ids.length === 1 ? "" : "s"}…`);
     try {
-      const result = await applyBulkAction({ earningIds: ids, action });
+      const result = await applyBulkAction({ earningIds: ids, action, amount });
       if (result.failed.length === 0) {
         toast.success(
           `Updated ${result.succeeded.length} post${
@@ -382,6 +389,13 @@ export default function FinancesPage() {
         return next;
       });
       fetchFinances();
+      // Bubble up to the caller so callers awaiting completion (e.g. the
+      // bulk PaymentControlModal) know whether to close.
+      if (result.failed.length > 0 && result.succeeded.length === 0) {
+        throw new Error(
+          `Failed to update ${result.failed.length} post${result.failed.length === 1 ? "" : "s"}`,
+        );
+      }
     } finally {
       setIsBulkApplying(false);
     }
@@ -778,6 +792,16 @@ export default function FinancesPage() {
             <Button
               variant="secondary"
               size="sm"
+              onClick={() => setBulkCustomPriceOpen(true)}
+              disabled={isBulkApplying}
+              title="Set the same custom dollar amount for every selected payment"
+            >
+              <Pencil className="w-3.5 h-3.5 mr-1.5" />
+              Set custom price
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={() => runBulkAction("ignore")}
               disabled={isBulkApplying}
               title="Exclude selected payments from earnings totals"
@@ -1016,6 +1040,30 @@ export default function FinancesPage() {
             }}
             onSave={(next) => savePaymentControl(editingRow.id, next)}
             onClose={() => setEditingRow(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Bulk "Set custom price" modal — reuses the per-row component via
+          the bulkSelection prop so the input UX stays identical. */}
+      <AnimatePresence>
+        {bulkCustomPriceOpen && selectedIds.size > 0 && (
+          <PaymentControlModal
+            key={`bulk-${selectedIds.size}`}
+            postLabel=""
+            computedAmount={0}
+            current={{ ignorePayment: false, paymentOverride: null }}
+            bulkSelection={Array.from(selectedIds)}
+            onBulkSave={async (amount, ids) => {
+              await runBulkAction("setCustomPrice", amount);
+              // runBulkAction already toasts + refreshes. Hand back control
+              // to the modal so it can close cleanly. Suppress unused var.
+              void ids;
+            }}
+            onSave={async () => {
+              /* unreachable — bulkSelection routes saves through onBulkSave */
+            }}
+            onClose={() => setBulkCustomPriceOpen(false)}
           />
         )}
       </AnimatePresence>

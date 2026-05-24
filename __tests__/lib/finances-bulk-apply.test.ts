@@ -142,4 +142,123 @@ describe("applyBulkAction — empty selection", () => {
     ).toHaveLength(0);
     expect(res).toEqual({ total: 0, succeeded: [], failed: [] });
   });
+
+  it("setCustomPrice with an empty selection is a no-op", async () => {
+    const fetchImpl = vi.fn() as unknown as FetchLike;
+    const res = await applyBulkAction({
+      earningIds: [],
+      action: "setCustomPrice",
+      amount: 42,
+      fetchImpl,
+    });
+    expect(
+      (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls,
+    ).toHaveLength(0);
+    expect(res).toEqual({ total: 0, succeeded: [], failed: [] });
+  });
+});
+
+describe("applyBulkAction — setCustomPrice happy path", () => {
+  it("stamps the amount onto every selected id and un-ignores them", async () => {
+    const fetchImpl = vi.fn(async () => okJson()) as unknown as FetchLike;
+    const res = await applyBulkAction({
+      earningIds: ["a", "b", "c"],
+      action: "setCustomPrice",
+      amount: 12.5,
+      fetchImpl,
+    });
+
+    const mock = fetchImpl as unknown as ReturnType<typeof vi.fn>;
+    expect(mock.mock.calls).toHaveLength(3);
+    expect(res.total).toBe(3);
+    expect(res.succeeded.sort()).toEqual(["a", "b", "c"]);
+    expect(res.failed).toEqual([]);
+
+    // Every PATCH carries the same amount + paymentOverride + un-ignore.
+    const bodies = mock.mock.calls.map((c) =>
+      JSON.parse((c[1] as { body: string }).body),
+    );
+    for (const body of bodies) {
+      expect(body.paymentOverride).toBe(12.5);
+      expect(body.ignorePayment).toBe(false);
+      expect(typeof body.earningId).toBe("string");
+    }
+    expect(bodies.map((b) => b.earningId).sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("rounds the amount to two decimal places (avoids floating drift)", async () => {
+    const fetchImpl = vi.fn(async () => okJson()) as unknown as FetchLike;
+    await applyBulkAction({
+      earningIds: ["row-1"],
+      action: "setCustomPrice",
+      amount: 9.99999,
+      fetchImpl,
+    });
+    const body = JSON.parse(
+      ((fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1] as {
+        body: string;
+      }).body,
+    );
+    expect(body.paymentOverride).toBe(10);
+  });
+
+  it("rejects synchronously when amount is missing or invalid", async () => {
+    const fetchImpl = vi.fn(async () => okJson()) as unknown as FetchLike;
+    // Missing amount → every row reported as failed (throws inside try).
+    const res = await applyBulkAction({
+      earningIds: ["x", "y"],
+      action: "setCustomPrice",
+      fetchImpl,
+    });
+    expect(res.succeeded).toEqual([]);
+    expect(res.failed).toHaveLength(2);
+    for (const f of res.failed) {
+      expect(f.error).toMatch(/non-negative/i);
+    }
+    // No HTTP calls fired — bad input is rejected before fetch.
+    expect(
+      (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls,
+    ).toHaveLength(0);
+  });
+});
+
+describe("applyBulkAction — setCustomPrice partial failure rollback", () => {
+  it("succeeded rows stay applied; failed rows are reported for retry", async () => {
+    // Server simulation: row "fail-me" stays at its original state (not
+    // updated server-side); the other two get the new amount. This mirrors
+    // the production rollback semantics — failures don't poison successes,
+    // and the caller can re-select only the failed rows to retry.
+    const fetchImpl = vi.fn(async (_url, init) => {
+      const body = JSON.parse((init as { body: string }).body);
+      if (body.earningId === "fail-me") {
+        return errJson(409, { error: "Payment locked" });
+      }
+      return okJson();
+    }) as unknown as FetchLike;
+
+    const res = await applyBulkAction({
+      earningIds: ["ok-1", "fail-me", "ok-2"],
+      action: "setCustomPrice",
+      amount: 25,
+      fetchImpl,
+    });
+
+    expect(res.total).toBe(3);
+    expect(res.succeeded.sort()).toEqual(["ok-1", "ok-2"]);
+    expect(res.failed).toEqual([
+      { earningId: "fail-me", error: "Payment locked" },
+    ]);
+
+    // All three rows still hit the endpoint with the same payload shape —
+    // confirms the failed row was attempted (not silently skipped), so the
+    // server is the single source of rollback truth.
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock
+      .calls;
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      const body = JSON.parse((call[1] as { body: string }).body);
+      expect(body.paymentOverride).toBe(25);
+      expect(body.ignorePayment).toBe(false);
+    }
+  });
 });

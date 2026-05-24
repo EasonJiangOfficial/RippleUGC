@@ -40,6 +40,20 @@ interface PaymentControlModalProps {
    */
   onSave: (next: PaymentControlState) => Promise<void>;
   onClose: () => void;
+  /**
+   * When provided, the modal renders in BULK mode: it sets a single custom
+   * price across every id in `bulkSelection` instead of editing one row.
+   * The ignore toggle and reset button are hidden — bulk mode is exclusively
+   * for stamping a custom amount. Pair with `onBulkSave`.
+   */
+  bulkSelection?: readonly string[];
+  /**
+   * Called instead of `onSave` when `bulkSelection` is non-empty. The parent
+   * is responsible for fanning out the amount across `ids` (typically via
+   * `applyBulkAction` with action="setCustomPrice"). Promise should reject
+   * with an Error if the whole batch fails so the modal can surface it.
+   */
+  onBulkSave?: (amount: number, ids: readonly string[]) => Promise<void>;
 }
 
 function formatMoney(n: number): string {
@@ -52,7 +66,17 @@ export function PaymentControlModal({
   current,
   onSave,
   onClose,
+  bulkSelection,
+  onBulkSave,
 }: PaymentControlModalProps) {
+  // Bulk mode is engaged only when the caller passes a non-empty selection
+  // AND a corresponding save callback. We avoid implicit fallbacks — the
+  // single-row path stays exactly the same as before.
+  const isBulkMode =
+    Array.isArray(bulkSelection) &&
+    bulkSelection.length > 0 &&
+    typeof onBulkSave === "function";
+  const bulkCount = isBulkMode ? bulkSelection!.length : 0;
   const [ignore, setIgnore] = useState(current.ignorePayment);
   const [amountText, setAmountText] = useState(
     current.paymentOverride !== null
@@ -82,13 +106,15 @@ export function PaymentControlModal({
     return () => document.removeEventListener("keydown", handler);
   }, [onClose, isSaving]);
 
-  // Focus the amount input on open (unless the post is ignored).
+  // Focus the amount input on open (unless the post is ignored — but in
+  // bulk mode there's no "ignored" state, the input is always the primary
+  // affordance).
   useEffect(() => {
-    if (!current.ignorePayment) {
+    if (isBulkMode || !current.ignorePayment) {
       inputRef.current?.focus();
       inputRef.current?.select();
     }
-  }, [current.ignorePayment]);
+  }, [current.ignorePayment, isBulkMode]);
 
   const hasOverride = amountText.trim() !== "";
 
@@ -99,9 +125,14 @@ export function PaymentControlModal({
     return Math.round(n * 100) / 100;
   };
 
-  const isDirty =
-    ignore !== current.ignorePayment ||
-    parsedOverride() !== current.paymentOverride;
+  // In bulk mode the "dirty" concept changes: the user is stamping a NEW
+  // amount across many rows, so we require a numeric entry (no clearing).
+  // In single-row mode we keep the original behavior — dirty when any field
+  // diverges from the current persisted state.
+  const isDirty = isBulkMode
+    ? hasOverride && parsedOverride() !== null && !Number.isNaN(parsedOverride())
+    : ignore !== current.ignorePayment ||
+      parsedOverride() !== current.paymentOverride;
 
   const hasAnyCustom = current.ignorePayment || current.paymentOverride !== null;
 
@@ -124,6 +155,29 @@ export function PaymentControlModal({
     const override = parsedOverride();
     if (Number.isNaN(override)) {
       setErrorMsg("Enter a valid non-negative amount.");
+      return;
+    }
+    if (isBulkMode) {
+      // Bulk path: stamp the SAME custom amount across every selected id.
+      // We require a number (not null) — setting a "blank" price across
+      // many rows isn't a meaningful action; if the user wants the default
+      // they should use "Use default pay" instead.
+      if (override === null) {
+        setErrorMsg("Enter an amount to apply to all selected posts.");
+        return;
+      }
+      setErrorMsg(null);
+      setIsSaving(true);
+      try {
+        await onBulkSave!(override, bulkSelection!);
+        onClose();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Failed to save. Try again.",
+        );
+      } finally {
+        setIsSaving(false);
+      }
       return;
     }
     await commit({ ignorePayment: ignore, paymentOverride: override });
@@ -165,25 +219,32 @@ export function PaymentControlModal({
             </div>
             <div className="min-w-0">
               <h3 className="text-base font-semibold text-themed leading-tight">
-                Post payment
+                {isBulkMode ? "Set custom price" : "Post payment"}
               </h3>
               <p className="text-xs text-themed-muted truncate mt-0.5">
-                {postLabel}
+                {isBulkMode
+                  ? `Apply to ${bulkCount} selected post${bulkCount === 1 ? "" : "s"}`
+                  : postLabel}
               </p>
             </div>
           </div>
 
-          {/* Computed default reference */}
-          <div className="flex items-center justify-between rounded-xl surface-secondary px-3 py-2 mb-4">
-            <span className="text-xs text-themed-muted">Campaign default</span>
-            <span className="text-sm font-semibold text-themed">
-              {formatMoney(computedAmount)}
-            </span>
-          </div>
+          {/* Computed default reference — single-row only; in bulk mode each
+              row has its own default, so showing one number would mislead. */}
+          {!isBulkMode && (
+            <div className="flex items-center justify-between rounded-xl surface-secondary px-3 py-2 mb-4">
+              <span className="text-xs text-themed-muted">Campaign default</span>
+              <span className="text-sm font-semibold text-themed">
+                {formatMoney(computedAmount)}
+              </span>
+            </div>
+          )}
 
           {/* Set custom payment amount */}
           <label className="block text-xs font-medium text-themed-muted mb-1.5">
-            Set payment amount
+            {isBulkMode
+              ? `Set the same amount for all ${bulkCount} post${bulkCount === 1 ? "" : "s"}`
+              : "Set payment amount"}
           </label>
           <div className="flex items-center gap-1.5 mb-1">
             <span className="text-themed-muted text-sm">$</span>
@@ -203,16 +264,25 @@ export function PaymentControlModal({
                   handleSave();
                 }
               }}
-              disabled={isSaving || ignore}
-              placeholder={`Default (${formatMoney(computedAmount)})`}
+              disabled={isSaving || (!isBulkMode && ignore)}
+              placeholder={
+                isBulkMode
+                  ? "Enter amount in USD"
+                  : `Default (${formatMoney(computedAmount)})`
+              }
               className="flex-1 h-9 text-sm"
             />
           </div>
           <p className="text-[11px] text-themed-dim mb-4">
-            Leave blank to use the campaign-computed amount.
+            {isBulkMode
+              ? "Each selected post will be stamped with this exact amount."
+              : "Leave blank to use the campaign-computed amount."}
           </p>
 
-          {/* Ignore payment toggle */}
+          {/* Ignore payment toggle — single-row only. Bulk mode is purely
+              for stamping a custom price; the ignore action has its own
+              bulk button on the selection bar. */}
+          {!isBulkMode && (
           <button
             type="button"
             onClick={() => setIgnore((v) => !v)}
@@ -260,6 +330,7 @@ export function PaymentControlModal({
               />
             </span>
           </button>
+          )}
 
           {errorMsg && (
             <p className="text-xs text-red-500 mb-3" role="alert">
@@ -280,20 +351,22 @@ export function PaymentControlModal({
               <Check className="w-3.5 h-3.5 mr-1" />
               Save
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={handleReset}
-              disabled={isSaving || !hasAnyCustom}
-              title={
-                hasAnyCustom
-                  ? "Clear override and un-ignore — revert to campaign default"
-                  : "Already using the campaign default"
-              }
-            >
-              <RotateCcw className="w-3.5 h-3.5 mr-1" />
-              Reset to default
-            </Button>
+            {!isBulkMode && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={handleReset}
+                disabled={isSaving || !hasAnyCustom}
+                title={
+                  hasAnyCustom
+                    ? "Clear override and un-ignore — revert to campaign default"
+                    : "Already using the campaign default"
+                }
+              >
+                <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                Reset to default
+              </Button>
+            )}
           </div>
         </div>
       </motion.div>

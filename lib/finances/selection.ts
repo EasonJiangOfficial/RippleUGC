@@ -22,8 +22,16 @@
  *  - "unignore": clear excludeFromEarnings on selected rows (without
  *    touching any payment override). Useful when a creator wants to bring
  *    several previously-ignored rows back into their totals.
+ *  - "setCustomPrice": stamp a single custom dollar amount onto every
+ *    selected row (and un-ignore them — setting a price implies you want
+ *    the row to count). Mirrors the modal's "Set payment amount" input
+ *    applied across many rows. Requires an `amount` companion arg.
  */
-export type FinancesBulkAction = "default" | "ignore" | "unignore";
+export type FinancesBulkAction =
+  | "default"
+  | "ignore"
+  | "unignore"
+  | "setCustomPrice";
 
 /**
  * Tri-state for the header / master checkbox. The component renders:
@@ -113,6 +121,7 @@ export interface BulkActionRequestBody {
 export function buildBulkActionBody(
   action: FinancesBulkAction,
   earningId: string,
+  amount?: number,
 ): BulkActionRequestBody {
   switch (action) {
     case "default":
@@ -127,6 +136,22 @@ export function buildBulkActionBody(
       return { earningId, ignorePayment: true };
     case "unignore":
       return { earningId, ignorePayment: false };
+    case "setCustomPrice": {
+      // Mirror PaymentControlModal "Save" with a typed amount — stamp the
+      // custom override and un-ignore (setting a price implies you want
+      // the row to count). Throws loudly if the caller forgot `amount`;
+      // a silent default would corrupt the user's totals.
+      if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) {
+        throw new Error(
+          "setCustomPrice requires a non-negative finite amount",
+        );
+      }
+      return {
+        earningId,
+        ignorePayment: false,
+        paymentOverride: Math.round(amount * 100) / 100,
+      };
+    }
   }
 }
 
@@ -142,5 +167,7 @@ export function bulkActionLabel(action: FinancesBulkAction): string {
       return "Ignore";
     case "unignore":
       return "Un-ignore";
+    case "setCustomPrice":
+      return "Set custom price";
   }
 }
