@@ -1,0 +1,156 @@
+/**
+ * Regression tests for the AppLayout pathname classifier.
+ *
+ * Originally /portfolio/[id]/keep was NOT in the public-page allowlist.
+ * Result: an unauthenticated visitor (the typical case — the deployed
+ * static portfolio's "Keep this site live" button visitor) saw only a
+ * loading spinner, then got redirected to /login when the next-auth
+ * status flipped to "unauthenticated". The page body looked completely
+ * empty (only the document title rendered).
+ *
+ * These tests pin the classification so the regression cannot return
+ * silently. Adding a new route? Add a case here AND in
+ * `lib/route-classification.ts`.
+ */
+import { describe, it, expect } from "vitest";
+import {
+  classifyRoute,
+  isShellLessRoute,
+  type AuthStatus,
+} from "@/lib/route-classification";
+
+describe("classifyRoute — public + shell-less rules", () => {
+  describe("public allowlist (no /login redirect)", () => {
+    const cases: Array<[string, string]> = [
+      ["/", "marketing root"],
+      ["/admin", "admin login landing"],
+      ["/login", "login page"],
+      ["/login/magic-link", "nested login route"],
+      ["/register", "register page"],
+      ["/register/brand", "nested register route"],
+      ["/forgot-password", "forgot password"],
+      ["/preview/abc123", "preview campaign"],
+      ["/privacy", "privacy policy"],
+      ["/terms", "terms of service"],
+      ["/invites/abc", "brand invite"],
+      ["/pricing", "pricing root"],
+      ["/pricing/decide", "trial-gate decide page"],
+      ["/portfolio-maker", "portfolio maker root"],
+      ["/portfolio-maker/check-email", "portfolio maker resend link"],
+      ["/portfolio", "portfolio relay root (edge case)"],
+      ["/portfolio/cmphfarkb0000la04uv22f5xm/keep", "keep-live relay (the regression)"],
+      ["/portfolio/anything", "any /portfolio/* sub-route"],
+    ];
+    for (const [pathname, label] of cases) {
+      it(`treats ${label} (${pathname}) as public`, () => {
+        expect(classifyRoute(pathname).isPublicPage).toBe(true);
+      });
+    }
+  });
+
+  describe("auth-gated routes (FORCE /login redirect)", () => {
+    const cases: Array<[string, string]> = [
+      ["/dashboard", "dashboard"],
+      ["/campaigns", "campaigns list"],
+      ["/campaigns/abc/edit", "campaign edit"],
+      ["/posts/abc", "post detail"],
+      ["/settings", "settings"],
+      ["/account", "account"],
+      ["/portfolios", "creator portfolios list (NOT the public relay)"],
+      ["/admin/users", "admin sub-route"],
+    ];
+    for (const [pathname, label] of cases) {
+      it(`treats ${label} (${pathname}) as NON-public`, () => {
+        expect(classifyRoute(pathname).isPublicPage).toBe(false);
+      });
+    }
+  });
+
+  describe("portfolio-relay vs portfolio-maker disambiguation", () => {
+    it("marks /portfolio/<id>/keep as relay (NOT portfolio-maker)", () => {
+      const r = classifyRoute("/portfolio/cmpid/keep");
+      expect(r.isPortfolioRelay).toBe(true);
+      expect(r.isPortfolioMaker).toBe(false);
+    });
+
+    it("marks /portfolio-maker as portfolio-maker (NOT relay)", () => {
+      const r = classifyRoute("/portfolio-maker");
+      expect(r.isPortfolioMaker).toBe(true);
+      expect(r.isPortfolioRelay).toBe(false);
+    });
+
+    it("marks /portfolio-maker/check-email as portfolio-maker (NOT relay)", () => {
+      const r = classifyRoute("/portfolio-maker/check-email");
+      expect(r.isPortfolioMaker).toBe(true);
+      expect(r.isPortfolioRelay).toBe(false);
+    });
+  });
+
+  describe("onboarding routes", () => {
+    it("marks /onboarding as onboarding", () => {
+      expect(classifyRoute("/onboarding").isOnboarding).toBe(true);
+    });
+    it("marks /onboarding/brand as onboarding", () => {
+      expect(classifyRoute("/onboarding/brand").isOnboarding).toBe(true);
+    });
+    it("does not mark dashboard as onboarding", () => {
+      expect(classifyRoute("/dashboard").isOnboarding).toBe(false);
+    });
+  });
+});
+
+describe("isShellLessRoute — sidebar visibility", () => {
+  const statuses: AuthStatus[] = ["loading", "unauthenticated", "authenticated"];
+
+  describe("/portfolio/[id]/keep is shell-less for EVERY visitor", () => {
+    const route = classifyRoute("/portfolio/abc/keep");
+    for (const status of statuses) {
+      it(`status=${status} → shell-less`, () => {
+        expect(isShellLessRoute(route, status)).toBe(true);
+      });
+    }
+  });
+
+  describe("/portfolio-maker is shell-less ONLY for non-authenticated", () => {
+    const route = classifyRoute("/portfolio-maker");
+    it("loading → shell-less", () => {
+      expect(isShellLessRoute(route, "loading")).toBe(true);
+    });
+    it("unauthenticated → shell-less", () => {
+      expect(isShellLessRoute(route, "unauthenticated")).toBe(true);
+    });
+    it("authenticated → shell-FULL (sidebar visible)", () => {
+      expect(isShellLessRoute(route, "authenticated")).toBe(false);
+    });
+  });
+
+  describe("/dashboard requires the shell", () => {
+    const route = classifyRoute("/dashboard");
+    it("authenticated → shell-FULL", () => {
+      expect(isShellLessRoute(route, "authenticated")).toBe(false);
+    });
+    it("unauthenticated → shell-less (the layout will also redirect)", () => {
+      // Unauthenticated users get a shell-less fallback render while the
+      // router.push("/login") fires in the AppLayout useEffect.
+      expect(isShellLessRoute(route, "unauthenticated")).toBe(true);
+    });
+  });
+
+  describe("/onboarding is always shell-less", () => {
+    const route = classifyRoute("/onboarding");
+    for (const status of statuses) {
+      it(`status=${status} → shell-less`, () => {
+        expect(isShellLessRoute(route, status)).toBe(true);
+      });
+    }
+  });
+
+  describe("marketing root behaves like a public page", () => {
+    const route = classifyRoute("/");
+    for (const status of statuses) {
+      it(`status=${status} → shell-less`, () => {
+        expect(isShellLessRoute(route, status)).toBe(true);
+      });
+    }
+  });
+});
