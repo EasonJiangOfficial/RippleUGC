@@ -203,9 +203,12 @@ describe("portfolio-scaffold — every Reveal.Group has explicit layout", () => 
   }
 });
 
-describe("About.astro — capped 320px collage grid", () => {
+describe("About.astro — STRICT 2-column collage grid (no auto-fit)", () => {
   const aboutPath = path.join(COMPONENTS_DIR, "About.astro");
   const source = readFileSync(aboutPath, "utf-8");
+  const codeStripped = source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n]*/g, "");
 
   it("passes an inline style prop to Reveal.Group (not just Tailwind classes)", () => {
     // The historical live bug: About.astro shipped with `class:list` only
@@ -220,39 +223,57 @@ describe("About.astro — capped 320px collage grid", () => {
     }
   });
 
-  it("declares display: grid + capped 320px tracks in the style object", () => {
+  it("declares display: grid in the style object", () => {
     expect(source).toMatch(/display:\s*["']grid["']/);
-    // Either the 1-photo single-track form OR the multi-photo auto-fit
-    // form must cap tracks at 320px.
-    expect(source).toMatch(/minmax\([^)]*,\s*320px\s*\)/);
   });
 
-  it("uses auto-fit (not a fixed repeat(2, …)) so the multi-photo grid wraps on narrow viewports", () => {
-    // Codex external audit P1: the previous `repeat(2, minmax(0, 320px))`
-    // form forced two columns at every viewport, shrinking tracks to
-    // ~150px on a 320-375px iPhone — visually cramped and inconsistent
-    // with ExampleUGC's `auto-fit, minmax(min(100%, 240px), 320px)`.
-    // Pin the auto-fit pattern so a future refactor can't silently
-    // re-introduce the cramped narrow-phone layout.
-    const codeStripped = source
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/\/\/[^\n]*/g, "");
-    expect(codeStripped).toMatch(/repeat\(\s*auto-fit/);
-    expect(codeStripped).not.toMatch(/repeat\(\s*2\s*,/);
+  it("uses a STRICT `repeat(2, 1fr)` grid (no auto-fit guesswork)", () => {
+    // User-confirmed live desktop bug: the previous
+    // `repeat(auto-fit, minmax(min(100%, 240px), 320px))` recipe was
+    // unsafe inside the About section's asymmetric `lg:grid-cols-[1fr_0.9fr]`
+    // parent. At narrow desktop viewports the photo column resolved to
+    // ~540-680px wide and auto-fit collapsed to a SINGLE 320px column,
+    // leaving an aspect-square 320×320 photo per row stacked vertically.
+    // The fix is to use a HARD 2-column grid at every viewport so the
+    // layout is identical regardless of container width.
+    expect(codeStripped).toMatch(/repeat\(\s*2\s*,\s*1fr\s*\)/);
+    // Pin: no auto-fit anywhere in live code — the strict 2-col grid is
+    // intentionally deterministic.
+    expect(codeStripped).not.toMatch(/repeat\(\s*auto-fit/);
+    // Pin: the historic 320px upper bound is gone from live code (the
+    // per-tile cap now lives on each Reveal.Item via `max-w-[200px]`).
+    expect(codeStripped).not.toMatch(/minmax\([^)]*,\s*320px\s*\)/);
   });
 
-  it("centers the collage so unused space lives in the gutters", () => {
-    expect(source).toMatch(/justifyContent:\s*["']center["']/);
+  it("does NOT use `justify-content: center` (with 2 fixed cols + per-tile max-w, centering is per-cell via mx-auto)", () => {
+    // History: the auto-fit grid needed `justify-content: center` because
+    // the auto-fit track total could be narrower than the container, so
+    // extra space had to live in the outer gutters. The strict 2-col grid
+    // fills the container by design (each cell is 1fr), and each tile is
+    // individually centered in its cell via `mx-auto` on the Reveal.Item.
+    // A redundant `justify-content: center` on the grid is harmless but
+    // we pin it OUT to keep the contract explicit.
+    expect(codeStripped).not.toMatch(/justifyContent\s*:/);
   });
 
-  it("caps every Reveal.Item at max-w-[320px] so no photo can sprawl", () => {
-    // Defense in depth: even if the parent grid recipe somehow failed,
-    // each tile is independently capped.
+  it("caps every Reveal.Item at max-w-[200px] so no photo can sprawl", () => {
+    // HARD per-tile cap. Even on a 1300px desktop viewport with a ~680px
+    // photo column, the tile stays a small 200px thumb (centered in its
+    // 1fr cell via mx-auto).
     const itemOpenings = source.match(/<Reveal\.Item\b[\s\S]*?>/g) ?? [];
     expect(itemOpenings.length).toBeGreaterThan(0);
     for (const opening of itemOpenings) {
-      expect(opening).toContain("max-w-[320px]");
+      expect(opening).toContain("max-w-[200px]");
+      expect(opening).toContain("mx-auto");
     }
+  });
+
+  it("uses aspect-[4/5] portrait (not aspect-square) for non-spine tiles", () => {
+    // 200px × 200px squares read as too chunky on a 2×2 grid. Portrait 4:5
+    // (200×250) feels editorial and less square-heavy.
+    expect(codeStripped).toMatch(/aspect-\[4\/5\]/);
+    // Pin: no aspect-square in live code (only the 3-photo spine uses 3/5).
+    expect(codeStripped).not.toMatch(/aspect-square/);
   });
 
   it("gates the row-span asymmetry to the 3-photo case only", () => {
@@ -265,9 +286,6 @@ describe("About.astro — capped 320px collage grid", () => {
     // it so a future refactor can't silently re-introduce either bug.
     expect(source).toMatch(/collage\.length\s*===\s*3\s*&&\s*i\s*===\s*0/);
     // Belt + braces: the buggy >=3 form must not reappear in live code.
-    const codeStripped = source
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/\/\/[^\n]*/g, "");
     expect(codeStripped).not.toMatch(/collage\.length\s*>=\s*3/);
     expect(codeStripped).not.toMatch(/i\s*%\s*3\s*===\s*0/);
   });
