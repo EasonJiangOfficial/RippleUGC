@@ -836,8 +836,14 @@ export async function fetchInstagramPostViaRapidApi(
   );
 
   // Surface API-level errors that ended up inside the body envelope.
+  // Cap the message length so a verbose upstream error doesn't pollute
+  // log aggregators. (Codex round-2 P2.)
   if (typeof media.error === "string" || typeof media.message === "string") {
-    const apiErr = (media.error as string) ?? (media.message as string);
+    const rawErr = (media.error as string) ?? (media.message as string);
+    const apiErr =
+      rawErr.length > 200
+        ? `${rawErr.slice(0, 200)}…[${rawErr.length - 200} chars elided]`
+        : rawErr;
     console.warn(
       `[IG Single] RapidAPI bail=error-payload (${apiErr}) for ${postUrlOrShortcode}`,
     );

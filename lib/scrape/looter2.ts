@@ -163,21 +163,31 @@ export async function resolveInstagramUserId(
   }
 
   const rawId = res.data?.body?.id;
-  // STRICT: only accept a purely-numeric id. Looter2's contract says
+  // STRICT: only accept a positive integer id. Looter2's contract says
   // body.id is a number, but some upstream IG payloads have been seen
   // to return sentinel strings ("N/A", "null", "", or random hashes)
   // when the user lookup degrades. Caching one of those would
   // permanently poison the cache and cause every subsequent
-  // /user-feeds call for the handle to 404. The regex is /^\d+$/
-  // rather than `Number.isFinite()` so that "12.5", "1e5", "+10",
-  // and leading-zero values get rejected (none of which are valid IG
-  // user_ids per IG's documented BIGINT id space). (Codex review P1-1.)
+  // /user-feeds call for the handle to 404. The string-path regex
+  // `/^[1-9]\d*$/` rejects "12.5", "1e5", "+10", "0", leading-zero
+  // sentinels like "000123", and any non-digit input (none of which
+  // are valid IG user_ids per IG's documented BIGINT id space).
+  // (Codex review P1-1 + round-2 P2.)
   const userId = (() => {
     if (typeof rawId === "number" && Number.isInteger(rawId) && rawId > 0) {
       return String(rawId);
     }
-    if (typeof rawId === "string" && /^\d+$/.test(rawId.trim())) {
-      return rawId.trim();
+    if (typeof rawId === "string") {
+      const trimmed = rawId.trim();
+      // Reject:
+      //   - non-digit input ("N/A", "null", "user-not-found", etc.)
+      //   - leading-zero strings ("0", "000123") — IG ids never have
+      //     leading zeros and parsing them later as numbers via the
+      //     fallback path could mask sentinel values.
+      //   - the literal "0" — IG user_ids are strictly positive.
+      if (/^[1-9]\d*$/.test(trimmed)) {
+        return trimmed;
+      }
     }
     return null;
   })();
@@ -329,8 +339,9 @@ export async function fetchLooter2Post(
 
   // Some looter2 deployments echo errors inside body as well.
   if (typeof (body as Record<string, unknown>).error === "string") {
+    const bodyErr = truncateForLog((body as { error: string }).error);
     console.warn(
-      `[Looter2 /post] bail=body-error (${(body as { error: string }).error}) for ${postUrl}`,
+      `[Looter2 /post] bail=body-error (${bodyErr}) for ${postUrl}`,
     );
     return null;
   }

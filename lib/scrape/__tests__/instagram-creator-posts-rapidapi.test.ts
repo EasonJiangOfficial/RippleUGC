@@ -353,6 +353,55 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     expect(mockUpdateMany).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["0", "literal zero"],
+    ["000123", "leading-zero string"],
+    ["12.5", "decimal"],
+    ["1e5", "scientific notation"],
+    ["+12", "signed positive"],
+    ["-12", "signed negative"],
+    ["abc", "non-digit"],
+  ])("rejects bogus user_id %j (%s) so the cache is never poisoned (Codex round-2 P2)", async (bogusId) => {
+    // IG user_ids are strictly positive integers with no leading
+    // zeros. Accepting any of these would let a sentinel value poison
+    // the cache. (Whitespace-padded numeric strings like " 12 " ARE
+    // accepted — the resolver trims first; that's intentional.)
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce(null);
+    mockAxiosGet.mockResolvedValueOnce({
+      data: { status: true, body: { id: bogusId, username: "u" } },
+    });
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    await expect(
+      fetchInstagramCreatorPostsViaRapidApi("u"),
+    ).rejects.toThrow(/no numeric user_id/);
+    expect(mockUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("accepts mixed-case echoed username from /id (case-insensitive match)", async () => {
+    // IG normalizes usernames to lower-case server-side, but provider
+    // responses occasionally echo the original casing (e.g. "InstagramUser").
+    // The resolver's username-match check must be case-insensitive.
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce(null);
+    mockAxiosGet
+      .mockResolvedValueOnce({
+        data: {
+          status: true,
+          body: { id: 123, username: "MyHandle" }, // mixed case
+        },
+      })
+      .mockResolvedValueOnce(feedResponse([videoItem("v1")]));
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    // Caller passes lower-case (the helper lowercases internally too).
+    const videos = await fetchInstagramCreatorPostsViaRapidApi("myhandle");
+    expect(videos).toHaveLength(1);
+    // Cache was written despite the casing difference.
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+  });
+
   it("re-resolves the user_id once on 'user not found' (stale cache self-heal)", async () => {
     // Cached id is stale (e.g., handle was re-registered to a different IG
     // user). Looter2 reports "user not found". Resolver re-fires once and
