@@ -58,6 +58,24 @@ import { sanitizeLogEntry } from "./log-sanitize";
  * workdir root would let a hostile generation read or override package
  * manager / runtime config. The hidden allowlist below covers only the
  * scaffold's own harmless leftovers.
+ *
+ * `plan.md` — defense-in-depth allowlist entry. The skill's Step 2.5
+ * authoritative path is `<workdir>/out/_meta/plan.md` (lives INSIDE the
+ * `out/` preserved tree, survives this cleanup, rides into the S3 cache
+ * tarball, is picked up by the worker's live log surface). But Claude has
+ * historically dropped `plan.md` at the workdir root anyway — observed in
+ * live regen logs where this cleanup then warned `removed stray
+ * workdir-root file plan.md` and the auditable plan was lost forever.
+ * Allowlisting `plan.md` here means the misplaced file is preserved
+ * instead of stripped. The worker's plan-md-logger first looks under
+ * `./out/_meta/` (the canonical path) and falls back to `<workdir>/plan.md`
+ * so admins still see the design contract in the live log even on the
+ * misplaced-write path.
+ *
+ * `plan.md` is NOT a resolver-walks-up file (Astro doesn't read it) and
+ * NOT a sensitive-config file (no `npm install` behavior), so leaving it
+ * at the workdir root is safe — it neither breaks the build nor exposes
+ * a config-injection surface.
  */
 export const WORKDIR_ROOT_PRESERVED: ReadonlySet<string> = new Set([
   ".claude",
@@ -67,6 +85,7 @@ export const WORKDIR_ROOT_PRESERVED: ReadonlySet<string> = new Set([
   "out",
   "brief.json",
   "assets",
+  "plan.md",
 ]);
 
 /**
