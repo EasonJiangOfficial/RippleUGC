@@ -179,6 +179,9 @@ describe("PATCH /api/posts/[id]/reference-video — link path", () => {
   });
 
   it("returns 500 with a safe message on any other failure", async () => {
+    // Silence the route's intentional console.error so CI output stays
+    // clean — the test still asserts the operator-side log fires.
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     linkReferenceVideoMock.mockRejectedValueOnce(new Error("DB write failed: pg state 42P02"));
     const res = await PATCH(
       req({ type: "TREND_VIDEO", referenceVideoId: "x" }),
@@ -188,6 +191,8 @@ describe("PATCH /api/posts/[id]/reference-video — link path", () => {
     const body = await res.json();
     expect(body.error).toBe("Failed to update reference video.");
     expect(JSON.stringify(body)).not.toMatch(/pg state/);
+    expect(errSpy).toHaveBeenCalled();
+    errSpy.mockRestore();
   });
 });
 

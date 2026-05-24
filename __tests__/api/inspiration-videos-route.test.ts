@@ -99,6 +99,9 @@ describe("GET /api/inspiration/videos", () => {
   });
 
   it("returns 500 with a safe error message when the lib throws (no internals)", async () => {
+    // Silence the route's intentional console.error so CI output stays
+    // clean — real unexpected logs in other tests remain visible.
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     listInspirationVideosMock.mockRejectedValueOnce(
       new Error("PostgreSQL connection terminated"),
     );
@@ -108,6 +111,9 @@ describe("GET /api/inspiration/videos", () => {
     expect(body.error).toBe("Failed to load inspiration videos.");
     // The PG internals are NEVER surfaced to the client.
     expect(JSON.stringify(body)).not.toMatch(/PostgreSQL/);
+    // The route DID log the failure server-side (operator-visible).
+    expect(errSpy).toHaveBeenCalled();
+    errSpy.mockRestore();
   });
 
   it("returns the page shape { items, nextCursor } unchanged from the lib", async () => {

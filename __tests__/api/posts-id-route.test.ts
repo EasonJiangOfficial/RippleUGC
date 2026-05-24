@@ -376,6 +376,10 @@ describe("DELETE /api/posts/[id]", () => {
   });
 
   it("does NOT crash when BullMQ getJob throws (queue unavailable)", async () => {
+    // The route logs a console.warn for queue-cleanup failures. Stub it
+    // so CI output stays clean; the test asserts the warn fired so the
+    // operator-side visibility is still validated.
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     postQueueGetJobMock.mockRejectedValueOnce(new Error("Redis down"));
     const res = await DELETE(makeDelete("post-1"), {
       params: Promise.resolve({ id: "post-1" }),
@@ -383,6 +387,8 @@ describe("DELETE /api/posts/[id]", () => {
     expect(res.status).toBe(200);
     // The delete still ran despite the queue failure.
     expect(scheduledPostDeleteMock).toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 
   it("attempts to clean up engagement jobs for each engagement session", async () => {
