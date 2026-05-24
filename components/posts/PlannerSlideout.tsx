@@ -722,6 +722,59 @@ export function PlannerSlideout({
 
   // ─── Reschedule handler ───────────────────────────────────────────────────
 
+  const [isFinalizing, setIsFinalizing] = useState(false);
+
+  /**
+   * Force the draft into the publish queue by re-PATCHing scheduledAt with
+   * the post's current value. This is the SAME endpoint the regular
+   * Reschedule flow uses — the only reason we need a separate UI handle is
+   * that draft rows skipped the enqueue on initial creation (videoId=null,
+   * zero targets at that point). Once both are attached, re-touching the
+   * scheduledAt crosses canEnqueue and the BullMQ job lands.
+   *
+   * Guards mirror handleSubmit's preflight: future timestamp, target
+   * accounts present, etc.
+   */
+  const handleFinalizeDraft = async () => {
+    if (!existingPost) return;
+    if (!existingPost.video) {
+      toast.error("Attach a video before scheduling.");
+      return;
+    }
+    if (existingPost.targets.length === 0) {
+      toast.error("Add at least one account before scheduling.");
+      return;
+    }
+    const when = new Date(existingPost.scheduledAt);
+    if (isNaN(when.getTime())) {
+      toast.error("Scheduled time is invalid — set a new time first.");
+      return;
+    }
+    if (when <= new Date()) {
+      toast.error("Pick a future schedule time using Change Time.");
+      return;
+    }
+    setIsFinalizing(true);
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scheduledAt: when.toISOString() }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to schedule");
+      }
+      toast.success("Scheduled! It'll publish at the chosen time.");
+      await refreshExistingPost(existingPost.id);
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to schedule");
+    } finally {
+      setIsFinalizing(false);
+    }
+  };
+
   const handleReschedule = async () => {
     if (!rescheduleDate || !existingPost) return;
     setIsRescheduling(true);
@@ -1179,6 +1232,25 @@ export function PlannerSlideout({
     const canEdit = existingPost.status === "SCHEDULED" || existingPost.status === "PENDING_APPROVAL";
     const canReschedule = existingPost.status === "FAILED" || canEdit;
 
+    // ─── Draft detection / finalize-to-schedule wiring ─────────────────────
+    //
+    // Rows minted via the planner's "+ Add" affordance land in the DB as
+    // status=SCHEDULED but with videoId=null and zero targets — drafts. The
+    // PATCH /api/posts/[id] route refuses to enqueue a publish job until BOTH
+    // a video and ≥1 target exist (see canEnqueue guard added in b04f850).
+    //
+    // Surface that requirement explicitly to the user, plus a one-click
+    // "Schedule Post" CTA that re-pings PATCH scheduledAt — the same path
+    // the regular Reschedule button uses — once the draft is complete. With
+    // a video + targets present, that PATCH crosses the canEnqueue gate and
+    // the BullMQ publish job lands in the queue.
+    const isDraftRow =
+      existingPost.status === "SCHEDULED" &&
+      (!existingPost.video || existingPost.targets.length === 0);
+    const hasVideoAttached = Boolean(existingPost.video);
+    const hasAccountsAttached = existingPost.targets.length > 0;
+    const canFinalizeNow = canEdit && hasVideoAttached && hasAccountsAttached;
+
     return (
       <div className="space-y-5">
         {/* Header: Campaign + Status + Actions */}
@@ -1213,6 +1285,60 @@ export function PlannerSlideout({
             )}
           </div>
         </div>
+
+        {/* Draft-finish banner — surfaces what's needed before the post can
+            be scheduled, plus a one-click Schedule CTA once everything is
+            attached. Only renders for editable rows so PUBLISHED / FAILED
+            posts don't show it. */}
+        {isDraftRow && canEdit && (
+          <div
+            data-testid="draft-finish-banner"
+            className="rounded-xl border border-blue-500/30 bg-blue-500/[0.05] p-4 space-y-3"
+          >
+            <div className="flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
+              <span className="text-xs font-semibold text-themed">
+                Draft — finish setup to schedule
+              </span>
+            </div>
+            <ul className="text-xs text-themed-muted space-y-1.5">
+              <li className="flex items-center gap-2">
+                <span
+                  className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center text-[9px] font-bold ${
+                    hasVideoAttached
+                      ? "bg-green-500/20 border-green-500/40 text-green-400"
+                      : "border-themed text-themed-dim"
+                  }`}
+                >
+                  {hasVideoAttached ? "✓" : ""}
+                </span>
+                Attach a video
+              </li>
+              <li className="flex items-center gap-2">
+                <span
+                  className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center text-[9px] font-bold ${
+                    hasAccountsAttached
+                      ? "bg-green-500/20 border-green-500/40 text-green-400"
+                      : "border-themed text-themed-dim"
+                  }`}
+                >
+                  {hasAccountsAttached ? "✓" : ""}
+                </span>
+                Pick at least one account
+              </li>
+            </ul>
+            <Button
+              size="sm"
+              data-testid="finalize-draft-button"
+              onClick={handleFinalizeDraft}
+              isLoading={isFinalizing}
+              disabled={!canFinalizeNow}
+              className="w-full"
+            >
+              {canFinalizeNow ? "Schedule Post" : "Finish setup to schedule"}
+            </Button>
+          </div>
+        )}
 
         {/* Pipeline stage dropdown — manual stage override.
             Selecting "Posted" prompts for the live IG/TikTok URL(s) so we

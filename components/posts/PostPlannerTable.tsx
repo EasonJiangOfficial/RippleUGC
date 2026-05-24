@@ -100,6 +100,11 @@ import {
   rollbackOptimisticDraft,
   type OptimisticPost,
 } from "@/lib/planner/draft-row";
+import {
+  buildPlaceholderRows,
+  isPlaceholderRow,
+  PLACEHOLDER_LOOKAHEAD_DAYS,
+} from "@/lib/planner/placeholder-rows";
 
 export interface PostPlannerTableProps {
   onRowClick: (
@@ -117,6 +122,14 @@ interface ApiCampaign {
   color: string | null;
   brandId: string | null;
   brand?: { id: string; brandName: string | null } | null;
+  /**
+   * Daily video target — drives placeholder-row generation for the
+   * NOT_STARTED section. The API already returns this field from GET
+   * /api/campaigns (it's a column on the Campaign model). Defaults to 0
+   * defensively so older clients without the field don't crash, but real
+   * data always carries the value.
+   */
+  dailyVideos?: number;
 }
 
 interface ApiTarget {
@@ -323,9 +336,36 @@ export function PostPlannerTable({
     return visiblePostsForView(posts as PlannerPost[], view);
   }, [posts, view]);
 
+  /**
+   * Augment the visible-posts list with synthetic placeholder rows that
+   * represent each campaign's `dailyVideos` quota for upcoming days. The
+   * placeholders only land in the NOT_STARTED section (where the helper
+   * always emits creativePhase=NOT_STARTED), so other phases see exactly
+   * the real rows.
+   *
+   * Skipped while a search query is active — placeholders aren't searchable
+   * content and would clutter the result list.
+   */
+  const postsWithPlaceholders: PlannerPost[] = useMemo(() => {
+    if (query.trim()) return visiblePosts;
+    const notStarted = visiblePosts.filter(
+      (p) => coerceCreativePhase(p.creativePhase) === "NOT_STARTED",
+    );
+    const placeholders = buildPlaceholderRows({
+      today,
+      lookaheadDays: PLACEHOLDER_LOOKAHEAD_DAYS,
+      campaigns: campaigns
+        .filter((c) => typeof c.dailyVideos === "number" && c.dailyVideos > 0)
+        .map((c) => ({ id: c.id, dailyVideos: c.dailyVideos as number })),
+      existingNotStarted: notStarted,
+    });
+    if (placeholders.length === 0) return visiblePosts;
+    return [...visiblePosts, ...placeholders];
+  }, [visiblePosts, campaigns, today, query]);
+
   const grouped: PhaseGroup[] = useMemo(() => {
-    return groupPosts(visiblePosts, campaigns as PlannerCampaign[]);
-  }, [visiblePosts, campaigns]);
+    return groupPosts(postsWithPlaceholders, campaigns as PlannerCampaign[]);
+  }, [postsWithPlaceholders, campaigns]);
 
   const filtered: PhaseGroup[] = useMemo(() => {
     if (!query.trim()) return grouped;
@@ -383,8 +423,52 @@ export function PostPlannerTable({
     });
   }, []);
 
+  /**
+   * Ref to createDraftPost so handleRowClick can call into it without a
+   * forward-reference compile error (createDraftPost is declared later in
+   * this component). Reassigned every render to the latest closure.
+   */
+  const createDraftRef = useRef<
+    (
+      campaignId: string,
+      scheduledAtIso: string,
+      slotIndex: number,
+    ) => Promise<void>
+  >(async () => {});
+
+  /**
+   * Monotonic counter for placeholder-row clicks. createDraftPost de-dupes
+   * by `${campaignId}:${slotIndex}`; using a fresh slot per click avoids
+   * silent debouncing when the user clicks two different placeholders in
+   * the same campaign within the in-flight window.
+   */
+  const placeholderClickCounterRef = useRef(0);
+
   const handleRowClick = useCallback(
     (post: ApiPost) => {
+      // Placeholder rows aren't persisted — clicking one runs the same
+      // draft-creation flow as the per-section "+ Add" button so the row
+      // becomes a real ScheduledPost. We seed it with the placeholder's
+      // campaign + scheduledAt so the user sees the row land on the same
+      // day/time they clicked.
+      if (isPlaceholderRow(post.id)) {
+        const args = deriveSlideoutArgs(post as PlannerPost, today);
+        // Per-click counter so clicks across distinct placeholders within
+        // the same campaign get unique pendingAdds keys (otherwise the
+        // second click would be silently debounced by the
+        // `${campaignId}:${slotIndex}` key in createDraftPost). Bumping
+        // a ref keeps the counter monotonic for the session — slot index
+        // collisions with regular "+ Add" buttons (QUICK_ADD_SLOT=1000)
+        // are avoided by starting above 100_000.
+        placeholderClickCounterRef.current += 1;
+        const slotKey = 100_000 + placeholderClickCounterRef.current;
+        void createDraftRef.current(
+          args.campaignId,
+          post.scheduledAt,
+          slotKey,
+        );
+        return;
+      }
       const args = deriveSlideoutArgs(post as PlannerPost, today);
       onRowClick(args.campaignId, args.date, args.postId);
     },
@@ -393,6 +477,11 @@ export function PostPlannerTable({
 
   const handlePhaseChange = useCallback(
     async (postId: string, nextPhase: CreativePhase) => {
+      // Placeholder rows aren't backed by a real ScheduledPost — a PATCH
+      // to /api/posts/placeholder:... would 404. Silently ignore phase
+      // changes on placeholders; the user has to click the row first to
+      // mint a real draft, after which the phase picker works normally.
+      if (isPlaceholderRow(postId)) return;
       const { posts: optimistic, previousPhase } = applyOptimisticPhase(
         posts,
         postId,
@@ -589,6 +678,12 @@ export function PostPlannerTable({
     },
     [onRowClick, toast, pendingAdds],
   );
+
+  // Keep the forward-ref pointer current so handleRowClick's closure can
+  // invoke the latest createDraftPost without depending on its identity.
+  useEffect(() => {
+    createDraftRef.current = createDraftPost;
+  }, [createDraftPost]);
 
   /**
    * "+ New page" inside a brand group → create a draft pre-bound to that
@@ -872,8 +967,11 @@ function BrandTable({
             transition={{ duration: 0.15, ease: "easeOut" }}
             className="overflow-hidden"
           >
-            <div className="border border-themed rounded-xl overflow-hidden surface-card">
-              <div className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-1.5 text-[10px] uppercase tracking-wider text-themed-dim border-b border-themed bg-black/[0.02] dark:bg-white/[0.02]">
+            <div className="space-y-2">
+              {/* Column headers — match the per-row block grid so labels
+                  line up over their cells. The 44px first column aligns
+                  with the thumbnail tile inside each block-card. */}
+              <div className="grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-1 text-[10px] uppercase tracking-wider text-themed-dim">
                 <div />
                 <div className="flex items-center gap-1">
                   <TypeIcon className="w-3 h-3" />
@@ -914,6 +1012,8 @@ function BrandTable({
                   onPhaseChange={(next) => onPhaseChange(post.id, next)}
                   onReferenceVideoChange={onReferenceVideoChange}
                   onReferenceVideoPendingChange={onReferenceVideoPendingChange}
+                  brandColor={brand.color}
+                  isPlaceholder={isPlaceholderRow(post.id)}
                 />
               ))}
 
@@ -923,7 +1023,7 @@ function BrandTable({
                   e.stopPropagation();
                   onNewInBrand(seedCampaignId);
                 }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors border-t border-themed"
+                className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed"
               >
                 <Plus className="w-3.5 h-3.5" />
                 New page
@@ -949,6 +1049,14 @@ interface RowProps {
     postId: string,
     pending: boolean,
   ) => void;
+  /** Brand color drives the left edge accent on each block-card row. */
+  readonly brandColor: string;
+  /**
+   * Synthetic placeholder row generated from a campaign's dailyVideos
+   * quota — not a real ScheduledPost. Renders with a muted, dashed-border
+   * card so the user sees it's a slot to fill, not an existing draft.
+   */
+  readonly isPlaceholder?: boolean;
 }
 
 function Row({
@@ -958,6 +1066,8 @@ function Row({
   onPhaseChange,
   onReferenceVideoChange,
   onReferenceVideoPendingChange,
+  brandColor,
+  isPlaceholder,
 }: RowProps) {
   const phase: CreativePhase = coerceCreativePhase(post.creativePhase);
   const phasePill = PHASE_PILL_STYLES[phase];
@@ -975,13 +1085,23 @@ function Row({
     referenceVideoSnapshot: post.referenceVideoSnapshot ?? null,
   };
 
+  // Block-card row visual — restores the pre-Notion-table per-post block
+  // look: rounded card, brand-color left border, more padding, soft border,
+  // hover:shadow lift. Keeps the same column layout so existing meta cells
+  // (Phase, Status, Platforms, Reference, Scheduled, Views) render in place.
   return (
     <div
       role="row"
+      data-placeholder={isPlaceholder ? "true" : undefined}
       onClick={onClick}
-      className="grid grid-cols-[28px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-2 text-xs items-center cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.03] border-b border-themed/40 last:border-b-0 transition-colors"
+      className={`group grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-3 text-xs items-center cursor-pointer rounded-xl transition-all ${
+        isPlaceholder
+          ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100"
+          : "border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed"
+      }`}
+      style={{ borderLeft: `3px ${isPlaceholder ? "dashed" : "solid"} ${brandColor}` }}
     >
-      <div className="w-7 h-7 rounded-md overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
+      <div className="w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
         {thumb ? (
           /* eslint-disable-next-line @next/next/no-img-element */
           <img
@@ -991,7 +1111,7 @@ function Row({
             loading="lazy"
           />
         ) : (
-          <ImageIcon className="w-3 h-3 text-themed-dim" />
+          <ImageIcon className="w-4 h-4 text-themed-dim" />
         )}
       </div>
 
@@ -1002,9 +1122,11 @@ function Row({
             e.stopPropagation();
             onClick();
           }}
-          className="text-left w-full text-themed font-medium truncate focus:outline-none focus-visible:underline focus-visible:decoration-blue-500"
+          className={`text-left w-full truncate focus:outline-none focus-visible:underline focus-visible:decoration-blue-500 ${
+            isPlaceholder ? "text-themed-dim italic" : "text-themed font-medium"
+          }`}
         >
-          {firstLine(post.description)}
+          {isPlaceholder ? "Click to fill slot" : firstLine(post.description)}
         </button>
       </div>
 
@@ -1019,11 +1141,11 @@ function Row({
         <StatusPicker
           current={phase}
           onSelect={onPhaseChange}
-          disabled={isPending}
+          disabled={isPending || isPlaceholder}
         >
           <span
             className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium ${phasePill.className} ${
-              isPending ? "opacity-60" : ""
+              isPending || isPlaceholder ? "opacity-60" : ""
             }`}
           >
             {phasePill.label}
@@ -1053,11 +1175,18 @@ function Row({
           if (e.key === "Enter" || e.key === " ") e.stopPropagation();
         }}
       >
-        <ReferenceVideoCell
-          post={refCellPost}
-          onChange={onReferenceVideoChange}
-          onPendingChange={onReferenceVideoPendingChange}
-        />
+        {isPlaceholder ? (
+          // Placeholder rows aren't backed by a real ScheduledPost — the
+          // reference-video PATCH would 404. Show a passive "—" instead so
+          // the user clicks the row body to mint a real draft first.
+          <span className="text-themed-dim text-xs">—</span>
+        ) : (
+          <ReferenceVideoCell
+            post={refCellPost}
+            onChange={onReferenceVideoChange}
+            onPendingChange={onReferenceVideoPendingChange}
+          />
+        )}
       </div>
 
       <div className="text-themed-muted tabular-nums underline decoration-themed/40 underline-offset-2">
