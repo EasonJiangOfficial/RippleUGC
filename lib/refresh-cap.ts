@@ -45,9 +45,27 @@ export interface ClaimResult {
 }
 
 /**
+ * Caller-provided context for `claimDailyRefresh`.
+ *
+ * `plan` is the user's billing tier (FREE / PRO / ...) and is preserved
+ * for error-message construction in the caller. `isAdmin` is the
+ * authoritative "bypass the cap entirely" signal sourced from
+ * `User.adminRole === "ADMIN"` — NOT from `plan`, because `plan` tracks
+ * billing while `adminRole` tracks platform permission. The previous
+ * shape (single `plan: string` checked for `"ADMIN"`) silently never
+ * fired the bypass because `adminRole` lives in a different column.
+ */
+export interface ClaimContext {
+  /** User billing plan (FREE | PRO | ADMIN | ...). Used for error copy only. */
+  plan: string;
+  /** True iff `user.adminRole === "ADMIN"`. Sole gate for cap bypass. */
+  isAdmin: boolean;
+}
+
+/**
  * Atomically claim one daily refresh slot for `userId`.
  *
- * - `plan: "ADMIN"` bypasses the cap entirely (still stamps the row so
+ * - `ctx.isAdmin: true` bypasses the cap entirely (still stamps the row so
  *   the dashboard's "X / cap" counter reflects activity).
  * - `now` is captured ONCE by the caller and reused for the UTC-day key
  *   and the row stamp so a request crossing 00:00 UTC can't straddle two
@@ -56,7 +74,7 @@ export interface ClaimResult {
 export async function claimDailyRefresh(
   user: PrismaUserDelegate,
   userId: string,
-  plan: string,
+  ctx: ClaimContext,
   maxRefreshes: number,
   now: Date,
 ): Promise<ClaimResult> {
@@ -71,16 +89,20 @@ export async function claimDailyRefresh(
 
   // Cap of 0 (or negative) means "disabled for this plan". Branch B
   // would still let through one refresh by resetting a stale/null/future
-  // row to `1`, so explicitly short-circuit. ADMIN is the one plan that
-  // bypasses the cap entirely (handled below).
-  if (plan !== "ADMIN" && maxRefreshes <= 0) {
+  // row to `1`, so explicitly short-circuit. Admin (by adminRole) is the
+  // one identity that bypasses the cap entirely (handled below).
+  if (!ctx.isAdmin && maxRefreshes <= 0) {
     return { claimed: false };
   }
 
   // ADMIN: unconditional increment + stamp (no cap, no reset semantics
   // because admins shouldn't be reset to 1 either — they just keep
   // going). Same WHERE shape so we can use `updateMany` for everyone.
-  if (plan === "ADMIN") {
+  // Gate by `ctx.isAdmin` (User.adminRole), NOT by ctx.plan — those are
+  // different fields and `plan === "ADMIN"` would never fire for the
+  // typical admin who is on a FREE/PRO billing plan but has
+  // adminRole=ADMIN.
+  if (ctx.isAdmin) {
     const res = await user.updateMany({
       where: { id: userId },
       data: {
@@ -162,6 +184,19 @@ export async function claimDailyRefresh(
     return { claimed: true, count };
   }
   return { claimed: false };
+}
+
+/**
+ * UI-facing helper: compute "refreshes remaining today" for display,
+ * floored at zero. Admins' `used` can exceed `cap` (because the cap is
+ * bypassed entirely), and a negative remaining count would otherwise
+ * disable the refresh button or render as "-2 refreshes left". This
+ * mirrors the API response's `refreshesRemaining` so callers can use
+ * either path consistently.
+ */
+export function flooredRemaining(cap: number, used: number): number {
+  const remaining = cap - used;
+  return remaining > 0 ? remaining : 0;
 }
 
 /** Read the user's authoritative post-claim count from the row. */

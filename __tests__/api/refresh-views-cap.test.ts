@@ -98,13 +98,18 @@ vi.mock("@/lib/queue", () => ({
 // lib/__tests__/refresh-cap.test.ts.
 const claimDailyRefreshMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/refresh-cap", () => ({
+  // 3rd argument is now `ctx: { plan, isAdmin }` (was bare `plan` string).
+  // `isAdmin` is sourced from `User.adminRole === "ADMIN"`, distinct from
+  // the `plan` billing tier. See lib/refresh-cap.ts for the rationale.
   claimDailyRefresh: (
     user: unknown,
     userId: string,
-    plan: string,
+    ctx: { plan: string; isAdmin: boolean },
     maxRefreshes: number,
     now: Date,
-  ) => claimDailyRefreshMock(user, userId, plan, maxRefreshes, now),
+  ) => claimDailyRefreshMock(user, userId, ctx, maxRefreshes, now),
+  flooredRemaining: (cap: number, used: number) =>
+    cap - used > 0 ? cap - used : 0,
 }));
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -177,10 +182,10 @@ describe("POST /api/dashboard — Pro daily refresh cap", () => {
     expect(body.refreshCount).toBe(3);
     expect(body.maxRefreshes).toBe(3);
     expect(claimDailyRefreshMock).toHaveBeenCalledOnce();
-    const [, userIdArg, planArg, capArg] =
+    const [, userIdArg, ctxArg, capArg] =
       claimDailyRefreshMock.mock.calls[0];
     expect(userIdArg).toBe("u-pro");
-    expect(planArg).toBe("PRO");
+    expect(ctxArg).toEqual({ plan: "PRO", isAdmin: false });
     expect(capArg).toBe(3);
   });
 
@@ -321,10 +326,16 @@ describe("POST /api/dashboard — Pro daily refresh cap", () => {
     expect(body.error).toMatch(/Upgrade to Pro/i);
   });
 
-  it("Admin bypasses the precheck even when count exceeds the Pro cap", async () => {
+  it("Admin (adminRole=ADMIN, plan=FREE) bypasses the precheck even when count exceeds the cap", async () => {
+    // The bug: previous code keyed admin off `plan === "ADMIN"`, so a
+    // user with plan=FREE but adminRole=ADMIN was treated as a non-admin
+    // and hit the cap. The fix routes the admin gate through
+    // User.adminRole. This test pins that the route reads adminRole and
+    // passes isAdmin:true to the helper.
     authedAs("u-admin");
     findUniqueUserMock.mockResolvedValueOnce({
-      plan: "ADMIN",
+      plan: "FREE", // intentionally NOT "ADMIN" — billing tier ≠ admin
+      adminRole: "ADMIN",
       dashboardRefreshCount: 999,
       dashboardRefreshDate: new Date(),
     });
@@ -336,8 +347,8 @@ describe("POST /api/dashboard — Pro daily refresh cap", () => {
 
     expect(res.status).toBe(200);
     expect(claimDailyRefreshMock).toHaveBeenCalledOnce();
-    const [, , planArg] = claimDailyRefreshMock.mock.calls[0];
-    expect(planArg).toBe("ADMIN");
+    const [, , ctxArg] = claimDailyRefreshMock.mock.calls[0];
+    expect(ctxArg).toEqual({ plan: "FREE", isAdmin: true });
   });
 
   it("response uses post-claim count from helper, not stale pre-claim count", async () => {

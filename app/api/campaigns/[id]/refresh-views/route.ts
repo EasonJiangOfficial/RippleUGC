@@ -25,6 +25,11 @@ type Params = { params: Promise<{ id: string }> };
 async function getRefreshStatus(
   user: {
     plan: string;
+    // adminRole gates the "unlimited" cap behaviour — NOT plan. plan is
+    // the billing tier (FREE/PRO); adminRole is the platform permission.
+    // The previous shape (no adminRole, `plan === "ADMIN"` checks) never
+    // fired the bypass for the typical admin on a FREE/PRO billing plan.
+    adminRole: string;
     dashboardRefreshCount: number;
     dashboardRefreshDate: Date | null;
   },
@@ -36,8 +41,9 @@ async function getRefreshStatus(
 ) {
   const settings = await getSiteSettings();
   const plan = (user.plan ?? "FREE") as string;
+  const isAdmin = user.adminRole === "ADMIN";
   const maxRefreshes =
-    (plan === "PRO" || plan === "ADMIN") ? settings.maxProRefreshes : settings.maxFreeRefreshes;
+    (plan === "PRO" || isAdmin) ? settings.maxProRefreshes : settings.maxFreeRefreshes;
   // UTC-anchored day boundary — matches /api/dashboard so a date rollover at
   // 00:00 UTC resets the counter consistently across both refresh entry
   // points. The previous `isSameDay` (date-fns) used the server's local TZ,
@@ -47,7 +53,7 @@ async function getRefreshStatus(
     user.dashboardRefreshDate !== null &&
     isSameUtcDay(user.dashboardRefreshDate, now);
   const usedToday = isToday ? user.dashboardRefreshCount : 0;
-  return { plan, maxRefreshes, usedToday, isToday };
+  return { plan, isAdmin, maxRefreshes, usedToday, isToday };
 }
 
 export async function POST(_req: NextRequest, { params }: Params) {
@@ -72,6 +78,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
     where: { id: userId! },
     select: {
       plan: true,
+      adminRole: true,
       dashboardRefreshCount: true,
       dashboardRefreshDate: true,
     },
@@ -84,9 +91,9 @@ export async function POST(_req: NextRequest, { params }: Params) {
   // Capture `now` ONCE — drives both the UTC-day check below and the
   // atomic claim's row stamp. See `getRefreshStatus` for why this matters.
   const now = new Date();
-  const { maxRefreshes, usedToday, isToday } = await getRefreshStatus(user, now);
+  const { maxRefreshes, usedToday, isAdmin } = await getRefreshStatus(user, now);
 
-  if (user.plan !== "ADMIN" && usedToday >= maxRefreshes) {
+  if (!isAdmin && usedToday >= maxRefreshes) {
     return NextResponse.json(
       {
         error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
@@ -110,7 +117,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
   const { claimed, count: postClaimCount } = await claimDailyRefresh(
     prisma.user,
     userId!,
-    user.plan,
+    { plan: user.plan, isAdmin },
     maxRefreshes,
     now,
   );
@@ -205,8 +212,14 @@ export async function POST(_req: NextRequest, { params }: Params) {
 
   return NextResponse.json({
     refreshesUsed: newUsed,
+    // Floored at 0 — for admins (cap bypass) newUsed can exceed maxRefreshes;
+    // a negative "remaining" would disable the UI button at the next
+    // render.
     refreshesRemaining: Math.max(0, maxRefreshes - newUsed),
     maxRefreshes,
+    // Surfaced so the UI can render "unlimited" instead of the "(used/cap)"
+    // suffix for admins. See app/campaigns/[id]/page.tsx.
+    isAdmin,
     synced: totalSynced,
     syncErrors,
   });
@@ -231,6 +244,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     where: { id: userId! },
     select: {
       plan: true,
+      adminRole: true,
       dashboardRefreshCount: true,
       dashboardRefreshDate: true,
     },
@@ -240,11 +254,17 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
   }
 
-  const { maxRefreshes, usedToday } = await getRefreshStatus(user);
+  const { maxRefreshes, usedToday, isAdmin } = await getRefreshStatus(user);
 
   return NextResponse.json({
     refreshesUsed: usedToday,
-    refreshesRemaining: maxRefreshes - usedToday,
+    // Floored at 0 — admin's usedToday can exceed maxRefreshes (no cap
+    // enforcement) and a negative value would otherwise disable the UI
+    // button immediately.
+    refreshesRemaining: Math.max(0, maxRefreshes - usedToday),
     maxRefreshes,
+    // Lets the UI render "unlimited" instead of "(remaining/cap)" for
+    // admins, who are never actually rate-limited.
+    isAdmin,
   });
 }
