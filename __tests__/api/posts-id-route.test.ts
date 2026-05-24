@@ -1,0 +1,317 @@
+/**
+ * Tests for /api/posts/[id] — PATCH + DELETE handlers.
+ *
+ * The route is heavy (864 lines) so this test file covers the highest-
+ * value branches that have been breaking lately:
+ *
+ *   PATCH:
+ *     - 401 on missing session.
+ *     - 404 on cross-user post id (ownership scoping).
+ *     - 400 on invalid scheduledAt format.
+ *     - 409 when editing non-editable status (e.g. PUBLISHED) with a
+ *       non-creative-phase field.
+ *     - 200 with creativePhase-only update on a PUBLISHED post
+ *       (creative-phase bypass).
+ *     - 200 with scheduledAt update on a SCHEDULED post in the future.
+ *     - 400 when scheduledAt is inside the 30s buffer.
+ *
+ *   DELETE:
+ *     - 401 on missing session.
+ *     - 404 on cross-user post id.
+ *     - 200 on owned post (queue removal failures are non-fatal).
+ *
+ * External deps mocked: requireSession, prisma, queue, redis-pubsub, storage.
+ * The test does NOT exercise SSE event publication or BullMQ wiring — those
+ * are integration concerns covered separately.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const requireSessionMock = vi.fn();
+const scheduledPostFindFirstMock = vi.fn();
+const scheduledPostUpdateMock = vi.fn();
+const scheduledPostDeleteMock = vi.fn();
+const videoFindFirstMock = vi.fn();
+const videoDeleteMock = vi.fn();
+const connectedAccountFindManyMock = vi.fn();
+const postTargetCreateManyMock = vi.fn();
+const postTargetDeleteManyMock = vi.fn();
+const postQueueGetJobMock = vi.fn();
+const engagementQueueGetJobMock = vi.fn();
+const publishPostEventMock = vi.fn();
+const deleteStorageObjectMock = vi.fn();
+
+vi.mock("@/lib/session", () => ({
+  requireSession: () => requireSessionMock(),
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    scheduledPost: {
+      findFirst: (args: unknown) => scheduledPostFindFirstMock(args),
+      update: (args: unknown) => scheduledPostUpdateMock(args),
+      delete: (args: unknown) => scheduledPostDeleteMock(args),
+    },
+    video: {
+      findFirst: (args: unknown) => videoFindFirstMock(args),
+      delete: (args: unknown) => videoDeleteMock(args),
+    },
+    connectedAccount: {
+      findMany: (args: unknown) => connectedAccountFindManyMock(args),
+    },
+    postTarget: {
+      createMany: (args: unknown) => postTargetCreateManyMock(args),
+      deleteMany: (args: unknown) => postTargetDeleteManyMock(args),
+    },
+  },
+}));
+
+vi.mock("@/lib/queue", () => ({
+  postQueue: {
+    getJob: (id: string) => postQueueGetJobMock(id),
+  },
+  engagementQueue: {
+    getJob: (id: string) => engagementQueueGetJobMock(id),
+  },
+}));
+
+vi.mock("@/lib/redis-pubsub", () => ({
+  publishPostEvent: (...args: unknown[]) => publishPostEventMock(...args),
+}));
+
+vi.mock("@/lib/storage", () => ({
+  createSignedDownloadUrl: vi.fn().mockResolvedValue("https://signed/url"),
+  deleteStorageObject: (k: string) => deleteStorageObjectMock(k),
+  getPublicUrl: (k: string) => `https://public/${k}`,
+}));
+
+// Money helpers are pure — pass through the real impl.
+vi.mock("@/lib/money", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/money")>(
+    "@/lib/money",
+  );
+  return actual;
+});
+
+import { PATCH, DELETE } from "@/app/api/posts/[id]/route";
+
+function makePatch(id: string, body: unknown): NextRequest {
+  return new NextRequest(`http://localhost/api/posts/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function makeDelete(id: string): NextRequest {
+  return new NextRequest(`http://localhost/api/posts/${id}`, {
+    method: "DELETE",
+  });
+}
+
+const SCHEDULED_POST = {
+  id: "post-1",
+  userId: "user-1",
+  status: "SCHEDULED",
+  creativePhase: "NOT_STARTED",
+  scheduledAt: new Date("2026-12-01T12:00:00Z"),
+  description: "",
+  videoId: null,
+  campaignId: "cmp-1",
+  video: null,
+  engagementSessions: [],
+};
+
+const PUBLISHED_POST = {
+  ...SCHEDULED_POST,
+  id: "post-2",
+  status: "PUBLISHED",
+  creativePhase: "POSTED",
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  requireSessionMock.mockResolvedValue({ userId: "user-1", error: null });
+  scheduledPostFindFirstMock.mockResolvedValue(SCHEDULED_POST);
+  scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+    Promise.resolve({ ...SCHEDULED_POST, ...data, id: where.id }),
+  );
+  scheduledPostDeleteMock.mockResolvedValue(SCHEDULED_POST);
+  postQueueGetJobMock.mockResolvedValue(null);
+  engagementQueueGetJobMock.mockResolvedValue(null);
+  publishPostEventMock.mockResolvedValue(undefined);
+  deleteStorageObjectMock.mockResolvedValue(undefined);
+});
+
+// ─── PATCH — auth + ownership ──────────────────────────────────────────────
+
+describe("PATCH /api/posts/[id] — auth + ownership", () => {
+  it("returns 401 when the session is missing", async () => {
+    requireSessionMock.mockResolvedValueOnce({
+      userId: null,
+      error: new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+      }),
+    });
+    const res = await PATCH(makePatch("post-1", { creativePhase: "FILMING" }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 404 when the post is not owned by the session user", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(null);
+    const res = await PATCH(makePatch("post-1", { creativePhase: "FILMING" }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(404);
+    // Verify the lookup was scoped by userId.
+    expect(scheduledPostFindFirstMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "post-1", userId: "user-1" },
+      }),
+    );
+  });
+});
+
+// ─── PATCH — schema ────────────────────────────────────────────────────────
+
+describe("PATCH /api/posts/[id] — schema", () => {
+  it("returns 400 on an invalid scheduledAt format", async () => {
+    const res = await PATCH(makePatch("post-1", { scheduledAt: "not-a-date" }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 400 on a status outside the user-allowed enum", async () => {
+    const res = await PATCH(makePatch("post-1", { status: "PUBLISHED" }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 400 on an unknown creativePhase value", async () => {
+    const res = await PATCH(makePatch("post-1", { creativePhase: "INVENTED" }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(400);
+  });
+});
+
+// ─── PATCH — editable-status guard ────────────────────────────────────────
+
+describe("PATCH /api/posts/[id] — editable-status guard", () => {
+  it("returns 409 when editing description on a PUBLISHED post", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(PUBLISHED_POST);
+    const res = await PATCH(
+      makePatch("post-2", { description: "new copy" }),
+      { params: Promise.resolve({ id: "post-2" }) },
+    );
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toMatch(/scheduled, pending, failed, or rejected/i);
+  });
+
+  it("ALLOWS a creativePhase-only update on a PUBLISHED post (bypass)", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(PUBLISHED_POST);
+    const res = await PATCH(makePatch("post-2", { creativePhase: "FILMING" }), {
+      params: Promise.resolve({ id: "post-2" }),
+    });
+    expect(res.status).toBe(200);
+    expect(scheduledPostUpdateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "post-2" },
+        data: expect.objectContaining({ creativePhase: "FILMING" }),
+      }),
+    );
+  });
+});
+
+// ─── PATCH — time buffer ──────────────────────────────────────────────────
+
+describe("PATCH /api/posts/[id] — scheduledAt time buffer", () => {
+  it("rejects a scheduledAt inside the 30-second SCHEDULED buffer", async () => {
+    const tenSecondsAhead = new Date(Date.now() + 10_000).toISOString();
+    const res = await PATCH(makePatch("post-1", { scheduledAt: tenSecondsAhead }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/30 seconds in the future/i);
+  });
+
+  it("accepts a scheduledAt well in the future", async () => {
+    const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const res = await PATCH(makePatch("post-1", { scheduledAt: future }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(scheduledPostUpdateMock).toHaveBeenCalled();
+  });
+});
+
+// ─── DELETE ────────────────────────────────────────────────────────────────
+
+describe("DELETE /api/posts/[id]", () => {
+  it("returns 401 when the session is missing", async () => {
+    requireSessionMock.mockResolvedValueOnce({
+      userId: null,
+      error: new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+      }),
+    });
+    const res = await DELETE(makeDelete("post-1"), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 404 on a non-owned post", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(null);
+    const res = await DELETE(makeDelete("post-1"), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(404);
+    expect(scheduledPostDeleteMock).not.toHaveBeenCalled();
+  });
+
+  it("deletes the post + returns { success: true } on the happy path", async () => {
+    const res = await DELETE(makeDelete("post-1"), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ success: true });
+    expect(scheduledPostDeleteMock).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "post-1" } }),
+    );
+  });
+
+  it("does NOT crash when BullMQ getJob throws (queue unavailable)", async () => {
+    postQueueGetJobMock.mockRejectedValueOnce(new Error("Redis down"));
+    const res = await DELETE(makeDelete("post-1"), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(200);
+    // The delete still ran despite the queue failure.
+    expect(scheduledPostDeleteMock).toHaveBeenCalled();
+  });
+
+  it("attempts to clean up engagement jobs for each engagement session", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce({
+      ...SCHEDULED_POST,
+      engagementSessions: [{ id: "sess-1" }, { id: "sess-2" }],
+    });
+    const fakeJob = { remove: vi.fn().mockResolvedValue(undefined) };
+    engagementQueueGetJobMock.mockResolvedValue(fakeJob as unknown as null);
+
+    const res = await DELETE(makeDelete("post-1"), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(200);
+
+    // Pre + post jobs per session × 2 sessions = 4 calls.
+    expect(engagementQueueGetJobMock).toHaveBeenCalledTimes(4);
+  });
+});
