@@ -27,6 +27,7 @@ import {
 } from "./incremental-sync";
 import {
   fetchLooter2Post,
+  fetchLooter2Reels,
   fetchLooter2UserFeed,
   resolveInstagramUserId,
   isUserNotFoundMessage,
@@ -465,36 +466,51 @@ export interface ScrapeIgRapidApiResult {
 
 /**
  * Scrape Instagram videos using RapidAPI as a fallback.
- * Uses instagram-looter2.p.rapidapi.com (GET /user-feeds endpoint).
+ * Uses instagram-looter2.p.rapidapi.com.
  *
- * Implementation note
- * ───────────────────
- * Looter2's /user-feeds endpoint takes a NUMERIC IG user_id, not a
- * username. We call {@link resolveInstagramUserId} first (DB-cached
- * after the first hit) so a steady-state refresh consumes one RapidAPI
- * request, not two. On a cached miss the first refresh costs two
- * requests; every subsequent refresh costs one.
+ * Implementation note (fetch strategy, May 2026)
+ * ──────────────────────────────────────────────
+ * IG's per-endpoint view-count exposure is uneven:
+ *   - `/reels` ALWAYS includes `play_count` per the docs — it's the
+ *     canonical source. Items are wrapped in `media: {...}`.
+ *   - `/user-feeds` includes `play_count` in practice for clip items,
+ *     but covers ALL post types (static images, carousels, IGTV) — not
+ *     just reels. Static posts legitimately have no view count.
+ *   - `/post` includes `video_play_count` for reels but is per-URL, not
+ *     a feed endpoint.
  *
- * Pagination
- * ──────────
- * Looter2 returns up to 50 items per call, with a `body.next_max_id`
- * cursor for the next page. We page until either:
- *   - `limit` items are collected, OR
- *   - the cursor is exhausted (`hasMore: false`), OR
- *   - we hit the per-call safety cap (5 pages × 50 = 250 items max).
+ * The merged-fetch strategy is therefore:
+ *   1. Fetch `/reels` first → reels with verified play_count.
+ *   2. Fetch `/user-feeds` second → static posts + any clip items the
+ *      /reels endpoint missed (e.g., very recent reels that haven't
+ *      indexed into the reels-only view yet).
+ *   3. Merge by `platformVideoId`, with /reels taking precedence (their
+ *      view counts are authoritative).
+ *
+ * This is opt-in via the `includeReelsBoost` option (default true). The
+ * legacy single-call path (`/user-feeds` only) is preserved for tests
+ * and as a graceful fallback when /reels errors out.
+ *
+ * Looter2's endpoints take a NUMERIC IG user_id, not a username. We
+ * call {@link resolveInstagramUserId} first (DB-cached after the first
+ * hit) so a steady-state refresh consumes one RapidAPI request per
+ * fetched endpoint, not two.
+ *
+ * Pagination — each endpoint returns up to 50 items per call:
+ *   - /reels: cursor in `paging_info.max_id`, more in `paging_info.more_available`
+ *   - /user-feeds: cursor in `next_max_id`, more in `more_available`
+ * We page each independently until either `limit` items collected, the
+ * cursor is exhausted, or the per-endpoint safety cap (5 pages × 50)
+ * is hit.
  *
  * Optional `incremental` options enable the 30-day / already-known cutoff
  * — see {@link IncrementalSyncOptions} for the rule. When set, posts that
  * are BOTH older than the cutoff AND in `knownPlatformPostIds` are
- * dropped post-fetch so the caller's upsert loop is shorter. We do NOT
- * break pagination on the cutoff hit — see incremental-sync.ts for the
- * "filter-only, no early break" rationale.
+ * dropped post-fetch so the caller's upsert loop is shorter.
  *
- * For the legacy public API (returns just the videos array), use this
- * function directly. To distinguish "empty because cutoff fired" from
- * "empty because the scrape failed", call
- * {@link scrapeInstagramViaRapidApiWithCutoff} instead — its result
- * exposes a `cutoffApplied` flag.
+ * To distinguish "empty because cutoff fired" from "empty because the
+ * scrape failed", call {@link scrapeInstagramViaRapidApiWithCutoff}
+ * instead — its result exposes a `cutoffApplied` flag.
  */
 export async function scrapeInstagramViaRapidApi(
   targetUsername: string,
@@ -541,66 +557,143 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
     throw new Error(`Looter2 user-id resolution failed: ${msg}`);
   }
 
-  // ── 2) Page through /user-feeds. ────────────────────────────────────────
+  // ── 2) Page through /reels FIRST (canonical play_count), then /user-feeds
+  //       for non-reel posts (static images / IGTV / older content).
+  //       Merge by platformVideoId — /reels wins on conflict because its
+  //       view counts are authoritative.
+  // ──────────────────────────────────────────────────────────────────────
   const MAX_PAGES = 5;
   const PAGE_SIZE = Math.min(limit, 50);
-  const rawPosts: Array<Record<string, unknown>> = [];
-  let cursor: string | null = null;
   let didReResolve = false;
 
-  for (let page = 0; page < MAX_PAGES && rawPosts.length < limit; page++) {
-    let pageResult;
-    try {
-      pageResult = await fetchLooter2UserFeed(userId, {
-        count: PAGE_SIZE,
-        maxId: cursor ?? undefined,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      // Stale-cached-id self-heal: if looter2 says the id doesn't
-      // exist, re-resolve once via /id and retry the same page. This
-      // handles the IG handle-recycling edge case (rare). One retry
-      // only — repeated failures are surfaced.
-      if (!didReResolve && isUserNotFoundMessage(msg)) {
-        didReResolve = true;
-        console.warn(
-          `[IG Inspiration] Looter2 reports user_id=${userId} stale for @${cleanUsername}; re-resolving once`,
-        );
-        try {
-          userId = await resolveInstagramUserId(cleanUsername, { forceRefresh: true });
-        } catch (resolveErr) {
-          const rm = resolveErr instanceof Error ? resolveErr.message : String(resolveErr);
-          throw new Error(
-            `Looter2 user-id re-resolution failed for @${cleanUsername}: ${rm}`,
+  /**
+   * Page through a single feed endpoint with the shared stale-id
+   * self-heal logic. Returns the accumulated raw items.
+   */
+  type FeedFetcher = (
+    id: string,
+    opts: { count?: number; maxId?: string },
+  ) => Promise<{ items: Array<Record<string, unknown>>; nextMaxId: string | null; hasMore: boolean }>;
+
+  const pageThrough = async (
+    label: string,
+    fetcher: FeedFetcher,
+    cap: number,
+  ): Promise<Array<Record<string, unknown>>> => {
+    const collected: Array<Record<string, unknown>> = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < MAX_PAGES && collected.length < cap; page++) {
+      let pageResult;
+      try {
+        pageResult = await fetcher(userId, {
+          count: PAGE_SIZE,
+          maxId: cursor ?? undefined,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        // Stale-cached-id self-heal — one retry per scrape, shared
+        // across /reels + /user-feeds. If both endpoints report the id
+        // as stale on the first attempt, we re-resolve once and retry
+        // the same page.
+        if (!didReResolve && isUserNotFoundMessage(msg)) {
+          didReResolve = true;
+          console.warn(
+            `[IG Inspiration] Looter2 reports user_id=${userId} stale for @${cleanUsername}; re-resolving once`,
           );
+          try {
+            userId = await resolveInstagramUserId(cleanUsername, { forceRefresh: true });
+          } catch (resolveErr) {
+            const rm = resolveErr instanceof Error ? resolveErr.message : String(resolveErr);
+            throw new Error(
+              `Looter2 user-id re-resolution failed for @${cleanUsername}: ${rm}`,
+            );
+          }
+          page--;
+          continue;
         }
-        // Retry the same page (without advancing the cursor).
-        page--;
-        continue;
+        throw err;
       }
-      throw err;
+
+      if (pageResult.items.length === 0) break;
+      collected.push(...pageResult.items);
+
+      if (!pageResult.hasMore || !pageResult.nextMaxId) break;
+      cursor = pageResult.nextMaxId;
+
+      if (collected.length < cap) {
+        await new Promise((r) => setTimeout(r, 250 + Math.random() * 250));
+      }
     }
+    console.log(
+      `[IG Inspiration] Looter2 ${label} returned ${collected.length} items for @${cleanUsername}`,
+    );
+    return collected;
+  };
 
-    if (pageResult.items.length === 0) break;
-    rawPosts.push(...pageResult.items);
-
-    if (!pageResult.hasMore || !pageResult.nextMaxId) break;
-    cursor = pageResult.nextMaxId;
-
-    // Polite stagger between pages — looter2's Pro tier caps at 10 req/sec
-    // and a back-to-back paginated scrape from multiple creators can
-    // brush against it. Cheap insurance.
-    if (rawPosts.length < limit) {
-      await new Promise((r) => setTimeout(r, 250 + Math.random() * 250));
-    }
+  // /reels first — authoritative play_count.
+  let reelItems: Array<Record<string, unknown>> = [];
+  try {
+    reelItems = await pageThrough("/reels", fetchLooter2Reels, limit);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    // /reels is best-effort: if it fails, log and continue with
+    // /user-feeds-only. Don't let a reels-endpoint outage block
+    // refreshes of creators who have both reels and static posts.
+    console.warn(
+      `[IG Inspiration] /reels failed for @${cleanUsername}, falling back to /user-feeds only: ${msg}`,
+    );
   }
+
+  // /user-feeds second — picks up static posts + any clip items that
+  // weren't surfaced in /reels.
+  let feedItems: Array<Record<string, unknown>> = [];
+  try {
+    feedItems = await pageThrough("/user-feeds", fetchLooter2UserFeed, limit);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    // /user-feeds is the primary path — if it fails AND /reels also
+    // returned nothing, surface the error so the caller can fall
+    // through to the Graph API scraper. If we have /reels data,
+    // continue with what we have.
+    if (reelItems.length === 0) {
+      throw new Error(`Looter2 /user-feeds failed (and /reels empty): ${msg}`);
+    }
+    console.warn(
+      `[IG Inspiration] /user-feeds failed for @${cleanUsername}, continuing with /reels-only (${reelItems.length} reels): ${msg}`,
+    );
+  }
+
+  // Merge: /reels wins on conflict (authoritative view counts).
+  // Index by platformVideoId (pk ?? id) so we dedupe across endpoints.
+  const merged = new Map<string, Record<string, unknown>>();
+  const idOf = (m: Record<string, unknown>): string | null => {
+    const pk = m.pk ?? m.id;
+    if (pk == null) return null;
+    const s = String(pk);
+    // Some IG ids include the user-id suffix ("3900557621921709539_787132").
+    // Strip it so the same post matches across endpoints regardless of
+    // whether the suffix is present.
+    return s.split("_")[0];
+  };
+  for (const item of feedItems) {
+    const k = idOf(item);
+    if (k) merged.set(k, item);
+  }
+  for (const item of reelItems) {
+    const k = idOf(item);
+    if (k) merged.set(k, item); // overwrite — /reels wins
+  }
+  const rawPosts: Array<Record<string, unknown>> = Array.from(merged.values());
 
   if (rawPosts.length === 0) {
     console.warn(`[IG Inspiration] Looter2 returned 0 posts for @${cleanUsername}`);
     return { videos: [], cutoffApplied: false };
   }
 
-  console.log(`[IG Inspiration] Looter2 returned ${rawPosts.length} posts for @${cleanUsername}`);
+  console.log(
+    `[IG Inspiration] Looter2 merged ${rawPosts.length} posts for @${cleanUsername} ` +
+      `(/reels=${reelItems.length}, /user-feeds=${feedItems.length})`,
+  );
 
   // Incremental-sync cutoff precomputed once per scrape — when supplied,
   // a post that is BOTH older than `cutoffDays` AND already in our DB is

@@ -1,23 +1,30 @@
 /**
- * Live smoke test for the looter2 migration.
+ * Live smoke test for the looter2 integration after the FLAT-shape +
+ * /reels-first fix (May 2026).
  *
- * Runs three categories of checks against the real RapidAPI key in
- * .env.local. Does NOT write to the DB (uses an in-memory shim for the
- * id-resolver cache so we can test cold-path resolution without
- * mutating PublicCreator).
+ * Runs four categories of checks against the real RapidAPI key in
+ * .env.local. Does NOT write to the DB (uses an in-memory Prisma stub
+ * via dependency injection at runtime — we just call the low-level
+ * looter2 helpers directly so no DB hits).
  *
  *   1. GET /id?username=… for 3 known public IG handles.
- *   2. GET /user-feeds?id=… for the resolved ids — assert view_count
- *      > 0 on at least one item per handle.
- *   3. GET /post?url=… for 3 known public IG reel URLs — assert
- *      view_count > 0 on each.
+ *      Asserts: top-level `user_id` is a positive integer string AND
+ *      `username` echoes the queried handle.
+ *   2. GET /reels?id=… for the resolved ids — asserts at least one
+ *      item has play_count > 0 (THE FIX: this was always 0 before).
+ *   3. GET /user-feeds?id=… — asserts items array non-empty and at
+ *      least one item has a usable platformVideoId (`pk` field).
+ *   4. GET /post?url=… for 3 real public reel URLs (discovered from
+ *      /reels above so they're guaranteed to exist) — asserts
+ *      video_play_count > 0 on each AND the error envelope is NOT
+ *      `{ status: false, errorMessage }`.
+ *   5. /search?query=…&select=users — at least one user returned.
+ *   6. /tag-feeds?query=… — `data.hashtag` populated.
  *
  * Usage
  *   npx dotenv -e .env.local -- npx tsx scripts/smoke-test-looter2.ts
  *
- * Exits non-zero if any handle fails to resolve / scrape, or if EVERY
- * checked single-post returns view_count=0 (a hard signal that the
- * /post endpoint doesn't expose view counts for our key tier).
+ * Exits non-zero if any check fails.
  */
 import axios from "axios";
 
@@ -31,18 +38,15 @@ const HOST = "instagram-looter2.p.rapidapi.com";
 const headers = { "x-rapidapi-key": KEY, "x-rapidapi-host": HOST };
 const TIMEOUT = 30_000;
 
-// Three public, established creator handles + three real reel URLs.
-// Chosen as established US-EN creators that should always exist + have
-// public view counts. Replace if any get banned.
-const HANDLES = ["instagram", "khabane00", "lewishamilton"];
-const POST_URLS = [
-  "https://www.instagram.com/reel/C7nGqVqxKQ-/", // generic public reel
-  "https://www.instagram.com/reel/C7E3IGgxQqY/",
-  "https://www.instagram.com/reel/C8XSnVeyXh8/",
-];
+// Three public, established creator handles. Picked for stability:
+// - natgeo: 200M+ followers, daily clips, always public.
+// - instagram: platform's own account, always public.
+// - leomessi: 500M+ followers, also reliably public.
+// (khabane00 was removed after going private in May 2026.)
+const HANDLES = ["natgeo", "instagram", "leomessi"];
 
 interface SmokeRow {
-  category: "id" | "user-feeds" | "post";
+  category: "id" | "reels" | "user-feeds" | "post" | "search" | "tag-feeds";
   subject: string;
   status: "ok" | "fail";
   detail: string;
@@ -51,28 +55,12 @@ interface SmokeRow {
 
 const results: SmokeRow[] = [];
 
-async function getJson<T = unknown>(path: string, params: Record<string, unknown>) {
+async function getJson<T = Record<string, unknown>>(path: string, params: Record<string, unknown>) {
   return axios.get<T>(`https://${HOST}${path}`, {
     params,
     headers,
     timeout: TIMEOUT,
   });
-}
-
-interface IdRow {
-  status?: boolean;
-  body?: { id?: number | string };
-}
-
-interface FeedRow {
-  status?: boolean;
-  body?: { items?: Array<Record<string, unknown>>; next_max_id?: string | null };
-}
-
-interface PostRow {
-  status?: boolean;
-  body?: Record<string, unknown>;
-  error?: string;
 }
 
 function firstFinite(...candidates: unknown[]): number {
@@ -86,129 +74,352 @@ function firstFinite(...candidates: unknown[]): number {
   return 0;
 }
 
-async function smokeIdAndFeed(handle: string): Promise<string | null> {
-  let userId: string | null = null;
+/**
+ * Unwrap a looter2 response — prefer the FLAT layout (top-level fields)
+ * and fall back to `body.X` for legacy deployments. Same logic the
+ * production helpers use.
+ */
+function unwrap(data: Record<string, unknown>): Record<string, unknown> {
+  if (!data || typeof data !== "object") return {};
+  const body = data.body;
+  if (body && typeof body === "object" && !Array.isArray(body)) {
+    return body as Record<string, unknown>;
+  }
+  return data;
+}
+
+async function smokeId(handle: string): Promise<string | null> {
   try {
-    const idRes = await getJson<IdRow>("/id", { username: handle });
-    const rawId = idRes.data?.body?.id;
-    userId =
-      typeof rawId === "number"
+    const idRes = await getJson("/id", { username: handle });
+    const data = idRes.data as Record<string, unknown>;
+    if (data.status === false) {
+      results.push({
+        category: "id",
+        subject: handle,
+        status: "fail",
+        detail: `status=false (errorMessage=${data.errorMessage ?? "<none>"})`,
+      });
+      return null;
+    }
+    const p = unwrap(data);
+    const rawId = p.user_id ?? p.id;
+    const userId =
+      typeof rawId === "number" && Number.isInteger(rawId) && rawId > 0
         ? String(rawId)
-        : typeof rawId === "string" && rawId.trim() !== ""
+        : typeof rawId === "string" && /^[1-9]\d*$/.test(rawId.trim())
           ? rawId.trim()
           : null;
+    const echoedUsername = typeof p.username === "string" ? p.username : null;
+    const usernameOk =
+      !echoedUsername ||
+      echoedUsername.trim().toLowerCase() === handle.toLowerCase();
     results.push({
       category: "id",
       subject: handle,
-      status: userId ? "ok" : "fail",
-      detail: userId ? `id=${userId}` : `no id in body (keys=${Object.keys(idRes.data?.body ?? {})})`,
+      status: userId && usernameOk ? "ok" : "fail",
+      detail: userId
+        ? `id=${userId}, echoedUsername=${echoedUsername}`
+        : `no user_id (rawId=${JSON.stringify(rawId)}, keys=[${Object.keys(data).join(",")}])`,
     });
+    return userId;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    results.push({ category: "id", subject: handle, status: "fail", detail: msg });
+    results.push({
+      category: "id",
+      subject: handle,
+      status: "fail",
+      detail: err instanceof Error ? err.message : String(err),
+    });
     return null;
   }
-
-  if (!userId) return null;
-
-  try {
-    const feedRes = await getJson<FeedRow>("/user-feeds", { id: userId, count: 12 });
-    const items = feedRes.data?.body?.items ?? [];
-    const videoCounts = items
-      .map((it) =>
-        firstFinite(
-          it.video_play_count,
-          it.play_count,
-          it.video_view_count,
-          it.view_count,
-        ),
-      )
-      .filter((n) => n > 0);
-    const maxView = videoCounts.length ? Math.max(...videoCounts) : 0;
-    results.push({
-      category: "user-feeds",
-      subject: handle,
-      status: items.length > 0 ? "ok" : "fail",
-      detail: `items=${items.length}, items_with_view_count>0=${videoCounts.length}, max_view=${maxView}`,
-      viewCount: maxView,
-    });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    results.push({ category: "user-feeds", subject: handle, status: "fail", detail: msg });
-  }
-  return userId;
 }
 
-async function smokePost(url: string): Promise<void> {
+async function smokeReels(handle: string, userId: string): Promise<string[]> {
+  // Returns the reel codes discovered, for /post smoke.
   try {
-    const postRes = await getJson<PostRow>("/post", { url });
-    const body = postRes.data?.body;
-    if (!body) {
+    const r = await getJson("/reels", { id: userId, count: 6 });
+    const data = r.data as Record<string, unknown>;
+    if (data.status === false) {
       results.push({
-        category: "post",
-        subject: url,
+        category: "reels",
+        subject: handle,
         status: "fail",
-        detail: `no body (topLevelKeys=${Object.keys(postRes.data ?? {})}, error=${postRes.data?.error ?? "<none>"})`,
+        detail: `status=false (errorMessage=${data.errorMessage ?? "<none>"})`,
+      });
+      return [];
+    }
+    const p = unwrap(data);
+    const itemsRaw = p.items as Array<Record<string, unknown>> | undefined;
+    if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
+      results.push({
+        category: "reels",
+        subject: handle,
+        status: "fail",
+        detail: `no items (paging_info=${JSON.stringify(p.paging_info)})`,
+      });
+      return [];
+    }
+    // Each item is { media: {...} } — unwrap to the media object.
+    const medias = itemsRaw
+      .map((it) =>
+        it.media && typeof it.media === "object" && !Array.isArray(it.media)
+          ? (it.media as Record<string, unknown>)
+          : (it as Record<string, unknown>),
+      )
+      .filter((m) => m && typeof m === "object");
+
+    const playCounts = medias
+      .map((m) => firstFinite(m.play_count, m.video_play_count))
+      .filter((n) => n > 0);
+    const maxView = playCounts.length ? Math.max(...playCounts) : 0;
+    results.push({
+      category: "reels",
+      subject: handle,
+      status: maxView > 0 ? "ok" : "fail",
+      detail: `items=${medias.length}, items_with_play_count>0=${playCounts.length}, max_view=${maxView}`,
+      viewCount: maxView,
+    });
+    return medias
+      .map((m) => (typeof m.code === "string" ? m.code : null))
+      .filter((c): c is string => c !== null);
+  } catch (err) {
+    results.push({
+      category: "reels",
+      subject: handle,
+      status: "fail",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+    return [];
+  }
+}
+
+async function smokeUserFeed(handle: string, userId: string): Promise<void> {
+  try {
+    const r = await getJson("/user-feeds", { id: userId, count: 6 });
+    const data = r.data as Record<string, unknown>;
+    if (data.status === false) {
+      results.push({
+        category: "user-feeds",
+        subject: handle,
+        status: "fail",
+        detail: `status=false (errorMessage=${data.errorMessage ?? "<none>"})`,
       });
       return;
     }
-    const viewCount = firstFinite(
-      body.video_play_count,
-      body.play_count,
-      body.video_view_count,
-      body.view_count,
-    );
+    const p = unwrap(data);
+    const itemsRaw = p.items as Array<Record<string, unknown>> | undefined;
+    if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
+      results.push({
+        category: "user-feeds",
+        subject: handle,
+        status: "fail",
+        detail: `no items (next_max_id=${p.next_max_id})`,
+      });
+      return;
+    }
+    const withId = itemsRaw.filter((i) => i.pk != null || i.id != null).length;
+    const captionLen = itemsRaw.filter((i) => {
+      const c = i.caption as Record<string, unknown> | undefined;
+      return typeof c?.text === "string" && (c.text as string).length > 0;
+    }).length;
+    results.push({
+      category: "user-feeds",
+      subject: handle,
+      status: withId > 0 ? "ok" : "fail",
+      detail: `items=${itemsRaw.length}, with_pk_or_id=${withId}, with_caption=${captionLen}, next_max_id=${p.next_max_id ? "yes" : "no"}`,
+    });
+  } catch (err) {
+    results.push({
+      category: "user-feeds",
+      subject: handle,
+      status: "fail",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function smokePost(reelCode: string): Promise<void> {
+  const url = `https://www.instagram.com/reel/${reelCode}/`;
+  try {
+    const r = await getJson("/post", { url });
+    const data = r.data as Record<string, unknown>;
+    if (data.status === false) {
+      results.push({
+        category: "post",
+        subject: reelCode,
+        status: "fail",
+        detail: `status=false (errorMessage=${data.errorMessage ?? "<none>"})`,
+      });
+      return;
+    }
+    const p = unwrap(data);
+    const viewCount = firstFinite(p.video_play_count, p.video_view_count, p.play_count);
     const hasThumb =
-      typeof body.display_url === "string" ||
-      typeof body.thumbnail_url === "string" ||
-      Boolean(
-        (body.image_versions2 as Record<string, unknown> | undefined)?.candidates,
-      );
+      typeof p.display_url === "string" ||
+      typeof p.thumbnail_src === "string" ||
+      Boolean((p.image_versions2 as Record<string, unknown> | undefined)?.candidates);
+    const captionEdges = (p.edge_media_to_caption as Record<string, unknown> | undefined)
+      ?.edges as Array<{ node?: { text?: unknown } }> | undefined;
     const captionLen =
-      typeof (body.caption as Record<string, unknown> | undefined)?.text === "string"
-        ? ((body.caption as Record<string, unknown>).text as string).length
-        : typeof body.caption === "string"
-          ? (body.caption as string).length
-          : 0;
+      typeof captionEdges?.[0]?.node?.text === "string"
+        ? (captionEdges[0].node!.text as string).length
+        : 0;
+    const likeCount = firstFinite(
+      (p.edge_media_preview_like as Record<string, unknown> | undefined)?.count,
+    );
+    const commentCount = firstFinite(
+      (p.edge_media_to_parent_comment as Record<string, unknown> | undefined)?.count,
+    );
     results.push({
       category: "post",
-      subject: url,
-      status: hasThumb ? "ok" : "fail",
-      detail: `viewCount=${viewCount}, hasThumb=${hasThumb}, captionLen=${captionLen}`,
+      subject: reelCode,
+      status: viewCount > 0 && hasThumb ? "ok" : "fail",
+      detail: `viewCount=${viewCount}, hasThumb=${hasThumb}, captionLen=${captionLen}, likes=${likeCount}, comments=${commentCount}`,
       viewCount,
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    results.push({ category: "post", subject: url, status: "fail", detail: msg });
+    results.push({
+      category: "post",
+      subject: reelCode,
+      status: "fail",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function smokeSearch(query: string): Promise<void> {
+  try {
+    const r = await getJson("/search", { query, select: "users" });
+    const data = r.data as Record<string, unknown>;
+    if (data.status === false) {
+      results.push({
+        category: "search",
+        subject: query,
+        status: "fail",
+        detail: `status=false (errorMessage=${data.errorMessage ?? "<none>"})`,
+      });
+      return;
+    }
+    const usersRaw = (data.users ?? (unwrap(data) as Record<string, unknown>).users) as
+      | Array<Record<string, unknown>>
+      | undefined;
+    const count = Array.isArray(usersRaw) ? usersRaw.length : 0;
+    results.push({
+      category: "search",
+      subject: query,
+      status: count > 0 ? "ok" : "fail",
+      detail: `users=${count}`,
+    });
+  } catch (err) {
+    results.push({
+      category: "search",
+      subject: query,
+      status: "fail",
+      detail: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function smokeTagFeed(tag: string): Promise<void> {
+  try {
+    const r = await getJson("/tag-feeds", { query: tag });
+    const data = r.data as Record<string, unknown>;
+    if (data.status === false) {
+      results.push({
+        category: "tag-feeds",
+        subject: tag,
+        status: "fail",
+        detail: `status=false`,
+      });
+      return;
+    }
+    const wrapper =
+      (data.data as Record<string, unknown> | undefined) ??
+      (unwrap(data) as Record<string, unknown>);
+    const hashtag = wrapper?.hashtag as Record<string, unknown> | undefined;
+    const recentEdges = (hashtag?.edge_hashtag_to_media as Record<string, unknown> | undefined)
+      ?.edges as Array<unknown> | undefined;
+    const count = Array.isArray(recentEdges) ? recentEdges.length : 0;
+    results.push({
+      category: "tag-feeds",
+      subject: tag,
+      status: hashtag && count > 0 ? "ok" : "fail",
+      detail: `hashtag=${hashtag?.name ?? "<none>"}, recent_edges=${count}`,
+    });
+  } catch (err) {
+    results.push({
+      category: "tag-feeds",
+      subject: tag,
+      status: "fail",
+      detail: err instanceof Error ? err.message : String(err),
+    });
   }
 }
 
 (async () => {
-  console.log("─── /id + /user-feeds smoke (3 handles) ───");
+  console.log("─── /id smoke (3 handles) ───");
+  const userIds: Array<{ handle: string; userId: string | null }> = [];
   for (const h of HANDLES) {
-    await smokeIdAndFeed(h);
+    const userId = await smokeId(h);
+    userIds.push({ handle: h, userId });
     await new Promise((r) => setTimeout(r, 600));
   }
 
-  console.log("─── /post smoke (3 reel URLs) ───");
-  for (const url of POST_URLS) {
-    await smokePost(url);
+  console.log("─── /reels smoke + discover reel codes for /post ───");
+  const reelCodesByHandle: Array<{ handle: string; codes: string[] }> = [];
+  for (const { handle, userId } of userIds) {
+    if (!userId) continue;
+    const codes = await smokeReels(handle, userId);
+    reelCodesByHandle.push({ handle, codes });
     await new Promise((r) => setTimeout(r, 600));
   }
+
+  console.log("─── /user-feeds smoke ───");
+  for (const { handle, userId } of userIds) {
+    if (!userId) continue;
+    await smokeUserFeed(handle, userId);
+    await new Promise((r) => setTimeout(r, 600));
+  }
+
+  console.log("─── /post smoke (use codes discovered from /reels above) ───");
+  // Take one code per handle (the first reel surfaced by /reels).
+  for (const { handle, codes } of reelCodesByHandle) {
+    const code = codes[0];
+    if (!code) {
+      results.push({
+        category: "post",
+        subject: handle,
+        status: "fail",
+        detail: "no reel codes available from /reels probe",
+      });
+      continue;
+    }
+    await smokePost(code);
+    await new Promise((r) => setTimeout(r, 600));
+  }
+
+  console.log("─── /search + /tag-feeds smoke (discovery helpers) ───");
+  await smokeSearch("travel");
+  await new Promise((r) => setTimeout(r, 600));
+  await smokeTagFeed("travel");
 
   // Pretty-print summary.
   console.log("\n─── RESULTS ───");
   for (const r of results) {
     const tag = r.status === "ok" ? "OK  " : "FAIL";
-    console.log(`[${tag}] ${r.category.padEnd(11)} ${r.subject.slice(0, 70).padEnd(70)} ${r.detail}`);
+    console.log(
+      `[${tag}] ${r.category.padEnd(11)} ${r.subject.slice(0, 60).padEnd(60)} ${r.detail}`,
+    );
   }
 
   const failures = results.filter((r) => r.status === "fail");
   const postsChecked = results.filter((r) => r.category === "post");
   const postsWithViews = postsChecked.filter((r) => (r.viewCount ?? 0) > 0);
+  const reelsChecked = results.filter((r) => r.category === "reels");
+  const reelsWithViews = reelsChecked.filter((r) => (r.viewCount ?? 0) > 0);
 
   console.log(
     `\nTotals: ${results.length - failures.length}/${results.length} OK, ` +
+      `${reelsWithViews.length}/${reelsChecked.length} /reels have viewCount > 0, ` +
       `${postsWithViews.length}/${postsChecked.length} /post items have viewCount > 0`,
   );
 
@@ -216,9 +427,9 @@ async function smokePost(url: string): Promise<void> {
     console.error(`\n${failures.length} smoke check(s) failed — see details above.`);
     process.exit(1);
   }
-  if (postsChecked.length > 0 && postsWithViews.length === 0) {
+  if (reelsChecked.length > 0 && reelsWithViews.length === 0) {
     console.error(
-      "\nEVERY /post item returned viewCount=0. Migration would regress view counts — investigate before merging.",
+      "\nEVERY /reels response returned 0 viewCount — view-count fix didn't land. Investigate before merging.",
     );
     process.exit(2);
   }
