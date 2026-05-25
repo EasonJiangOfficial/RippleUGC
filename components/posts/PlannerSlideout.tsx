@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { Badge } from "@/components/ui/Badge";
@@ -40,12 +40,7 @@ import {
   type TikTokSettings,
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
-import {
-  YouTubePostSettings,
-  DEFAULT_YOUTUBE_SETTINGS,
-  isYouTubeSettingsValid,
-  type YouTubeSettings,
-} from "@/components/posts/YouTubePostSettings";
+import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
 import { useSession } from "next-auth/react";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
@@ -116,13 +111,6 @@ interface ExistingPost {
   script: string | null;
   hashtags: string | null;
   status: string;
-  pipelineStage:
-    | "NOT_STARTED"
-    | "FILMING"
-    | "EDITING"
-    | "FEEDBACK"
-    | "POSTED"
-    | null;
   rejectionReason: string | null;
   scheduledAt: string;
   createdAt: string;
@@ -143,32 +131,6 @@ interface ExistingPost {
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-/** Terminal target states that count as "complete" on the progress bar. */
-const PROGRESS_DONE_TARGET_STATUSES: ReadonlySet<string> = new Set([
-  "PUBLISHED",
-  "FAILED",
-  "CANCELLED",
-]);
-
-/**
- * Terminal post-level statuses — the authoritative stop signal for polling.
- * Keyed off the post, never the targets: the worker can finalize a post while
- * intentionally leaving a stuck target in PUBLISHING for manual retry, so a
- * "drain until every target is terminal" rule would poll forever.
- */
-const TERMINAL_POST_STATUSES: ReadonlySet<string> = new Set([
-  "PUBLISHED",
-  "PARTIALLY_PUBLISHED",
-  "FAILED",
-  "CANCELLED",
-  "REJECTED",
-]);
-
-/** Fast cadence while actively publishing — progress should feel live. */
-const PUBLISH_POLL_INTERVAL_MS = 2_500;
-/** Slow cadence while merely waiting to publish (SCHEDULED / PENDING_APPROVAL). */
-const WAITING_POLL_INTERVAL_MS = 15_000;
 
 function fmtNumber(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -240,7 +202,17 @@ export function PlannerSlideout({
   const toast = useToast();
   const router = useRouter();
 
+  // ─── Posting gate ─────────────────────────────────────────────────────────
+  // Posting is hidden behind a Coming Soon CTA for normal users until each
+  // platform's publish permission is approved (Meta
+  // `instagram_business_content_publish`, TikTok `video.publish`, etc.).
+  // Admins (incl. the seeded App Review reviewer account) bypass the gate so
+  // the full flow can be exercised for the App Review screencast.
   const { data: sessionData } = useSession();
+  const sessionAdminRole = (sessionData?.user as { adminRole?: string } | undefined)
+    ?.adminRole;
+  const sessionEmail = sessionData?.user?.email ?? null;
+  const postingEnabled = canPostForUser(sessionAdminRole, sessionEmail);
 
   // ─── Pro plan check ───────────────────────────────────────────────────────
   const [isPro, setIsPro] = useState(false);
@@ -300,16 +272,6 @@ export function PlannerSlideout({
   const [existingPost, setExistingPost] = useState<ExistingPost | null>(null);
   const [loadingPost, setLoadingPost] = useState(false);
 
-  // Manual "Posted" stage prompts for the live IG / TikTok URL(s) so we can
-  // attach them via PFM for engagement tracking. Pending stage holds the
-  // selection while the modal is open; cleared on cancel or apply.
-  const [showPostedUrlPrompt, setShowPostedUrlPrompt] = useState(false);
-  const [pendingStage, setPendingStage] = useState<
-    "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "POSTED" | null
-  >(null);
-  const [postedIgUrl, setPostedIgUrl] = useState("");
-  const [postedTtUrl, setPostedTtUrl] = useState("");
-
   // ─── Feedback state ─────────────────────────────────────────────────────────
 
   const [feedbackEnabled, setFeedbackEnabled] = useState(true);
@@ -325,13 +287,6 @@ export function PlannerSlideout({
   // the TikTokPostSettings component below.
   const [tiktokSettingsByAccount, setTiktokSettingsByAccount] = useState<
     Record<string, TikTokSettings>
-  >({});
-  // Per-YouTube-account settings keyed by connectedAccountId. Required for
-  // every selected YouTube account — title + privacy + category + an
-  // explicit made-for-kids choice (COPPA, no default). Filled via the
-  // YouTubePostSettings component below.
-  const [youtubeSettingsByAccount, setYoutubeSettingsByAccount] = useState<
-    Record<string, YouTubeSettings>
   >({});
   const hasMessagingConnected = (campaignMessagingIntegrations?.length ?? 0) > 0;
 
@@ -440,6 +395,7 @@ export function PlannerSlideout({
   // ─── Filter valid accounts ──────────────────────────────────────────────────
 
   const validAccounts = campaignAccounts.filter((a) => {
+    if (!YOUTUBE_ENABLED && a.platform === "YOUTUBE") return false;
     if (!a.tokenExpiresAt) return true;
     return new Date(a.tokenExpiresAt) > new Date();
   });
@@ -450,7 +406,6 @@ export function PlannerSlideout({
     if (!open) return;
 
     submittedRef.current = false;
-    publishToastShownRef.current = false;
 
     // Reset transient state
     setFile(null);
@@ -458,7 +413,6 @@ export function PlannerSlideout({
     setUploadProgress(0);
     setIsSubmitting(false);
     setExistingPost(null);
-    setPostGone(false);
 
     // Try restoring a saved draft for this slot
     const draft = !existingPostId ? getSavedDraft() : null;
@@ -504,123 +458,66 @@ export function PlannerSlideout({
     // Fetch existing post if editing
     if (existingPostId) {
       setLoadingPost(true);
-      const seq = ++fetchSeqRef.current;
       fetch(`/api/posts/${existingPostId}`)
         .then((res) => {
           if (!res.ok) throw new Error("Failed to load post");
           return res.json();
         })
         .then((data: ExistingPost) => {
-          // Ignore if a newer open/refresh has already superseded this load.
-          if (seq !== fetchSeqRef.current) return;
           setExistingPost(data);
-          prevStatusRef.current = data.status;
         })
         .catch((err) => {
           console.error(err);
           toast.error("Failed to load post details.");
         })
-        .finally(() => {
-          if (seq === fetchSeqRef.current) setLoadingPost(false);
-        });
+        .finally(() => setLoadingPost(false));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, existingPostId, prefillDate, initialCampaignId]);
 
-  // ─── Live publish-progress polling ─────────────────────────────────────────
-  //
-  // While a post is publishing (or waiting to publish), poll its PostTarget
-  // statuses + logs so the progress bar advances continuously without a
-  // refresh. Polling stops once the *post* reaches a terminal status.
+  // ─── Real-time updates via SSE ─────────────────────────────────────────────
 
   const prevStatusRef = useRef(existingPost?.status);
-  const publishToastShownRef = useRef(false);
-  // Monotonic counter — discards out-of-order responses so a slow "PUBLISHING"
-  // payload can't clobber a fresher one. Claimed by EVERY refresh (polls AND
-  // mutation refreshes) *before* its GET, so the two can't race into stale
-  // state regardless of which response lands first.
-  const fetchSeqRef = useRef(0);
-  // Set once a refresh sees a 404 — the post no longer exists, so polling stops.
-  const [postGone, setPostGone] = useState(false);
+  useEffect(() => {
+    if (!existingPost || !["PUBLISHING", "PENDING_APPROVAL", "SCHEDULED"].includes(existingPost.status)) return;
 
-  // Centralised refresh used by both the poll loop and mutation handlers.
-  // Claims the sequence number BEFORE issuing the GET, then applies the
-  // response only if no newer refresh has been started since.
-  const refreshExistingPost = useCallback(
-    async (postId: string): Promise<void> => {
-      const seq = ++fetchSeqRef.current;
+    const eventSource = new EventSource(`/api/posts/${existingPost.id}/events`);
+
+    eventSource.onmessage = (event) => {
       try {
-        const res = await fetch(`/api/posts/${postId}`);
-        if (res.status === 404) {
-          // Post was deleted elsewhere — stop polling, leave current view.
-          if (seq === fetchSeqRef.current) setPostGone(true);
-          return;
-        }
-        if (!res.ok) return; // transient 5xx/429 — next poll tick retries
-        const post = (await res.json()) as ExistingPost;
-        // Drop if a newer refresh has already superseded this one.
-        if (seq !== fetchSeqRef.current) return;
-        setExistingPost(post);
-        if (prevStatusRef.current && post.status !== prevStatusRef.current) {
-          window.dispatchEvent(new CustomEvent("ripple:planner-refresh"));
-        }
-        prevStatusRef.current = post.status;
+        JSON.parse(event.data); // validate the payload
+        // Re-fetch the full post to get all details
+        fetch(`/api/posts/${existingPost.id}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((post) => {
+            if (post) {
+              setExistingPost(post);
+              if (prevStatusRef.current && post.status !== prevStatusRef.current) {
+                window.dispatchEvent(new CustomEvent("ripple:planner-refresh"));
+              }
+              prevStatusRef.current = post.status;
+            }
+          });
       } catch {
-        // Transient network error — next poll tick retries.
+        // Ignore malformed messages
       }
-    },
-    [],
-  );
-
-  // Which polling cadence (if any) the current post status calls for. Stop
-  // polling once the *post* reaches a terminal status (see TERMINAL_POST_STATUSES
-  // — the post is the authoritative done signal).
-  //   - PUBLISHING → fast cadence so the progress bar advances live
-  //   - SCHEDULED / PENDING_APPROVAL → slow cadence; just waiting for pickup
-  //   - terminal post status / post gone (404) → no polling
-  const pollIntervalMs: number | null =
-    !existingPost || postGone || TERMINAL_POST_STATUSES.has(existingPost.status)
-      ? null
-      : existingPost.status === "PUBLISHING"
-        ? PUBLISH_POLL_INTERVAL_MS
-        : existingPost.status === "SCHEDULED" ||
-            existingPost.status === "PENDING_APPROVAL"
-          ? WAITING_POLL_INTERVAL_MS
-          : null;
-
-  const pollPostId = existingPost?.id;
-
-  // Self-scheduling poll loop: each poll fully resolves before the next is
-  // scheduled, so a slow GET can never pile up overlapping requests.
-  useEffect(() => {
-    if (!pollPostId || pollIntervalMs === null) return;
-
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const tick = async () => {
-      await refreshExistingPost(pollPostId);
-      if (cancelled) return;
-      timer = setTimeout(tick, pollIntervalMs);
     };
 
-    timer = setTimeout(tick, pollIntervalMs);
-
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
+    eventSource.onerror = () => {
+      // SSE connection lost — fall back to a single refetch after 5s
+      eventSource.close();
+      setTimeout(() => {
+        fetch(`/api/posts/${existingPost.id}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((post) => {
+            if (post) setExistingPost(post);
+          })
+          .catch(() => {});
+      }, 5000);
     };
-  }, [pollPostId, pollIntervalMs, refreshExistingPost]);
 
-  // One-time toast when the slideout first observes a publish in progress.
-  useEffect(() => {
-    if (existingPost?.status === "PUBLISHING" && !publishToastShownRef.current) {
-      publishToastShownRef.current = true;
-      toast.info(
-        "Publishing in progress — feel free to click off and come back later",
-      );
-    }
-  }, [existingPost?.status, toast]);
+    return () => eventSource.close();
+  }, [existingPost?.id, existingPost?.status]);
 
   // ─── Save caption/hashtags handler ────────────────────────────────────────
 
@@ -642,7 +539,8 @@ export function PlannerSlideout({
       }
       toast.success("Caption updated!");
       setIsEditingCaption(false);
-      await refreshExistingPost(existingPost.id);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update");
@@ -670,55 +568,14 @@ export function PlannerSlideout({
       }
       toast.success("Accounts updated!");
       setIsEditingAccounts(false);
-      await refreshExistingPost(existingPost.id);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update accounts");
     } finally {
       setIsSavingAccounts(false);
     }
-  };
-
-  // ─── Pipeline-stage handler ───────────────────────────────────────────────
-
-  const applyPipelineStage = async (
-    next: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "POSTED",
-    urls?: { instagram?: string; tiktok?: string },
-  ) => {
-    if (!existingPost) return;
-    try {
-      const res = await fetch(`/api/posts/${existingPost.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pipelineStage: next, manualPostUrls: urls }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error ?? "Failed to update stage");
-      }
-      await refreshExistingPost(existingPost.id);
-      (onPostUpdated ?? onPostCreated)();
-      toast.success(`Stage set to ${next}`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to update stage");
-    }
-  };
-
-  const handlePostedUrlConfirm = async () => {
-    const ig = postedIgUrl.trim();
-    const tt = postedTtUrl.trim();
-    if (!ig && !tt) {
-      toast.error("Enter at least one URL (Instagram or TikTok)");
-      return;
-    }
-    await applyPipelineStage("POSTED", {
-      instagram: ig || undefined,
-      tiktok: tt || undefined,
-    });
-    setShowPostedUrlPrompt(false);
-    setPendingStage(null);
-    setPostedIgUrl("");
-    setPostedTtUrl("");
   };
 
   // ─── Reschedule handler ───────────────────────────────────────────────────
@@ -739,7 +596,8 @@ export function PlannerSlideout({
       toast.success("Post rescheduled!");
       setShowReschedule(false);
       // Re-fetch post data
-      await refreshExistingPost(existingPost.id);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to reschedule");
@@ -764,12 +622,14 @@ export function PlannerSlideout({
         throw new Error(err.error ?? "Retry failed");
       }
       toast.success("Published successfully!");
-      await refreshExistingPost(existingPost.id);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
       (onPostUpdated ?? onPostCreated)();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Retry failed");
       // Re-fetch to get updated logs
-      await refreshExistingPost(existingPost.id);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
     } finally {
       setRetryingTargetId(null);
     }
@@ -811,7 +671,8 @@ export function PlannerSlideout({
 
       toast.success("Video replaced!");
       setShowReplace(false);
-      await refreshExistingPost(existingPost.id);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to replace video");
     } finally {
@@ -842,7 +703,8 @@ export function PlannerSlideout({
       toast.success("Video replaced from Drive!");
       setShowReplace(false);
       setReplaceDriveUrl("");
-      await refreshExistingPost(existingPost.id);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to replace video");
     } finally {
@@ -903,13 +765,6 @@ export function PlannerSlideout({
         delete copy[id];
         return copy;
       });
-      // Drop YouTube settings for an account that's no longer selected
-      setYoutubeSettingsByAccount((prev) => {
-        if (!(id in prev)) return prev;
-        const copy = { ...prev };
-        delete copy[id];
-        return copy;
-      });
     } else {
       next.add(id);
       // Seed default settings if it's a TikTok account
@@ -917,19 +772,6 @@ export function PlannerSlideout({
       if (acc?.platform === "TIKTOK") {
         setTiktokSettingsByAccount((prev) =>
           id in prev ? prev : { ...prev, [id]: { ...DEFAULT_TIKTOK_SETTINGS } },
-        );
-      }
-      // Seed default settings if it's a YouTube account — prefill the
-      // title from the caption's first line so the user rarely retypes it.
-      if (acc?.platform === "YOUTUBE") {
-        const prefillTitle = description.split("\n")[0]?.trim().slice(0, 100) ?? "";
-        setYoutubeSettingsByAccount((prev) =>
-          id in prev
-            ? prev
-            : {
-                ...prev,
-                [id]: { ...DEFAULT_YOUTUBE_SETTINGS, title: prefillTitle },
-              },
         );
       }
     }
@@ -970,20 +812,13 @@ export function PlannerSlideout({
     if (selectedAccounts.size === 0) {
       return toast.error("Select at least one account.");
     }
-    // Post Now mode bypasses the user-supplied scheduledAt entirely — we
-    // compute the timestamp at submit time so it's always fresh.
-    let scheduleDate: Date;
-    if (postNowMode) {
-      const target = Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
-      scheduleDate = new Date(target);
-    } else {
-      if (!scheduledAt) {
-        return toast.error("Please select a schedule time.");
-      }
-      scheduleDate = new Date(scheduledAt);
-      if (isNaN(scheduleDate.getTime()) || scheduleDate <= new Date()) {
-        return toast.error("Schedule time must be in the future.");
-      }
+    if (!scheduledAt) {
+      return toast.error("Please select a schedule time.");
+    }
+
+    const scheduleDate = new Date(scheduledAt);
+    if (isNaN(scheduleDate.getTime()) || scheduleDate <= new Date()) {
+      return toast.error("Schedule time must be in the future.");
     }
 
     // TikTok compliance: every selected TikTok account must have all
@@ -999,23 +834,6 @@ export function PlannerSlideout({
       if (!s || !isTikTokSettingsValid(s)) {
         return toast.error(
           `TikTok @${acc?.username ?? id}: please pick a privacy level for this account.`,
-        );
-      }
-    }
-
-    // YouTube compliance: every selected YouTube account must have a
-    // title, a visibility, a category, and an explicit made-for-kids
-    // choice (COPPA — no default).
-    const youtubeAccountIds = Array.from(selectedAccounts).filter((id) => {
-      const acc = validAccounts.find((a) => a.id === id);
-      return acc?.platform === "YOUTUBE";
-    });
-    for (const id of youtubeAccountIds) {
-      const s = youtubeSettingsByAccount[id];
-      const acc = validAccounts.find((a) => a.id === id);
-      if (!s || !isYouTubeSettingsValid(s)) {
-        return toast.error(
-          `YouTube ${acc?.username ?? id}: add a title and choose whether the video is made for kids.`,
         );
       }
     }
@@ -1096,28 +914,6 @@ export function PlannerSlideout({
           // every TIKTOK accountId has a matching entry.
           ...(tiktokAccountIds.length > 0
             ? { tiktokSettings: tiktokSettingsByAccount }
-            : {}),
-          // Only send youtubeSettings if any YouTube account is selected.
-          // Keyed by connectedAccountId; the backend requires an entry for
-          // every YOUTUBE accountId. madeForKids has been validated to a
-          // non-null boolean above (isYouTubeSettingsValid).
-          ...(youtubeAccountIds.length > 0
-            ? {
-                youtubeSettings: Object.fromEntries(
-                  youtubeAccountIds.map((id) => {
-                    const s = youtubeSettingsByAccount[id];
-                    return [
-                      id,
-                      {
-                        title: s.title.trim(),
-                        privacy: s.privacy,
-                        categoryId: s.categoryId,
-                        madeForKids: s.madeForKids === true,
-                      },
-                    ];
-                  }),
-                ),
-              }
             : {}),
         }),
       });
@@ -1215,41 +1011,6 @@ export function PlannerSlideout({
           </div>
         </div>
 
-        {/* Pipeline stage dropdown — manual stage override.
-            Selecting "Posted" prompts for the live IG/TikTok URL(s) so we
-            can attach them via PFM for tracking. */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-medium text-themed-muted">Stage:</span>
-          <select
-            data-testid="stage-dropdown"
-            className="text-xs surface-secondary border border-themed rounded-lg px-2 py-1 text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
-            value={existingPost.pipelineStage ?? ""}
-            onChange={async (e) => {
-              const next = e.target.value as
-                | "NOT_STARTED"
-                | "FILMING"
-                | "EDITING"
-                | "FEEDBACK"
-                | "POSTED"
-                | "";
-              if (!next) return;
-              if (next === "POSTED") {
-                setShowPostedUrlPrompt(true);
-                setPendingStage("POSTED");
-                return;
-              }
-              await applyPipelineStage(next);
-            }}
-          >
-            <option value="">— Auto —</option>
-            <option value="NOT_STARTED">Not started</option>
-            <option value="FILMING">Filming</option>
-            <option value="EDITING">Editing</option>
-            <option value="FEEDBACK">Feedback</option>
-            <option value="POSTED">Posted</option>
-          </select>
-        </div>
-
         {/* Rejection reason banner */}
         {existingPost.status === "REJECTED" && (
           <div className="rounded-xl bg-red-500/5 border border-red-500/30 p-4">
@@ -1280,18 +1041,14 @@ export function PlannerSlideout({
             </div>
             {(() => {
               const total = existingPost.targets.length;
-              const done = existingPost.targets.filter((t) =>
-                PROGRESS_DONE_TARGET_STATUSES.has(t.status),
-              ).length;
+              const done = existingPost.targets.filter((t) => t.status === "PUBLISHED" || t.status === "FAILED").length;
               const pct = total > 0 ? Math.round((done / total) * 100) : 0;
               return (
                 <div>
                   <div className="w-full h-2 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
-                    <div className="h-full bg-amber-400 transition-all duration-500 ease-out" style={{ width: `${pct}%` }} />
+                    <div className="h-full bg-amber-400 transition-all duration-500" style={{ width: `${pct}%` }} />
                   </div>
-                  <p className="text-[10px] text-themed-dim mt-1">
-                    {done}/{total} targets · {pct}% · updating live
-                  </p>
+                  <p className="text-[10px] text-themed-dim mt-1">{done}/{total} targets · {pct}%</p>
                 </div>
               );
             })()}
@@ -1721,72 +1478,6 @@ export function PlannerSlideout({
             {isDeleting ? "Deleting..." : "Delete"}
           </button>
         </div>
-
-        {/* Posted URL prompt — opens when the user manually flips stage
-            to "Posted". URLs feed PFM's importer so we can keep tracking
-            engagement on natively-posted content. */}
-        {showPostedUrlPrompt && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-            <div className="w-full max-w-md surface-card border border-themed rounded-2xl p-6 space-y-4">
-              <div>
-                <h3 className="text-base font-semibold text-themed">
-                  Mark as Posted
-                </h3>
-                <p className="mt-1 text-xs text-themed-muted">
-                  Paste the live post URLs so we can pull engagement metrics
-                  through Post for Me.
-                </p>
-              </div>
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs font-medium text-themed-muted mb-1">
-                    Instagram URL
-                  </label>
-                  <input
-                    type="url"
-                    value={postedIgUrl}
-                    onChange={(e) => setPostedIgUrl(e.target.value)}
-                    placeholder="https://www.instagram.com/reel/..."
-                    className="w-full px-3 py-2 text-sm surface-secondary border border-themed rounded-lg text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-themed-muted mb-1">
-                    TikTok URL
-                  </label>
-                  <input
-                    type="url"
-                    value={postedTtUrl}
-                    onChange={(e) => setPostedTtUrl(e.target.value)}
-                    placeholder="https://www.tiktok.com/@.../video/..."
-                    className="w-full px-3 py-2 text-sm surface-secondary border border-themed rounded-lg text-themed focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowPostedUrlPrompt(false);
-                    setPendingStage(null);
-                    setPostedIgUrl("");
-                    setPostedTtUrl("");
-                  }}
-                  className="px-3 py-2 text-xs font-medium text-themed-muted hover:text-themed bg-black/5 dark:bg-white/5 hover:bg-black/10 dark:hover:bg-white/10 rounded-lg transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handlePostedUrlConfirm}
-                  className="px-3 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors"
-                >
-                  Save & Track
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     );
   }
@@ -2119,62 +1810,58 @@ export function PlannerSlideout({
               <Clock className="w-4 h-4" />
               Schedule
             </label>
-            {/* Post Now toggle — when ON the scheduled date is forced to
-                "now" and the Schedule button reads "Post Now". Disables
-                warmup + personal feedback (both add lead time). Hidden on
-                brand-required-approval campaigns where the 5 min lead is
-                unavoidable. */}
+            {/* Post Now — short-circuits scheduling for immediate publish.
+                Useful for app-review screencasts (no waiting) and demos.
+                Implementation notes:
+                  - toLocalDatetimeString truncates to minute precision, so
+                    raw now+45s would land in the past for ~half the minute.
+                    Round UP to the next minute boundary, with a 90 s floor.
+                    That guarantees ≥30 s clear of the backend min buffer
+                    (and ≥0 s clear after truncation) in every case.
+                  - Personal feedback would otherwise push the backend
+                    min-buffer to 5 min, so we disable it.
+                  - Warmup needs 5 min of lead time — also disable.
+                  - Brand-required approval is unavoidable (5 min lead),
+                    so we hide Post Now entirely on those campaigns. */}
             {!brandRequireApproval && (
-              <label
-                className="flex items-center gap-2 text-xs font-medium text-themed-muted cursor-pointer"
-                data-testid="post-now-toggle"
-              >
-                <span>Post now</span>
-                <span className="relative inline-flex items-center">
-                  <input
-                    type="checkbox"
-                    checked={postNowMode}
-                    onChange={(e) => {
-                      const on = e.target.checked;
-                      if (on) {
-                        const target =
-                          Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
-                        setScheduledAt(toLocalDatetimeString(new Date(target)));
-                        if (runWarmup) setRunWarmup(false);
-                        if (feedbackEnabled) setFeedbackEnabled(false);
-                      }
-                      setPostNowMode(on);
-                    }}
-                    className="sr-only peer"
-                  />
-                  <span className="w-9 h-5 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:shadow-sm after:transition-all peer-checked:after:translate-x-4" />
-                </span>
-              </label>
-            )}
-          </div>
-          {postNowMode ? (
-            <div className="w-full px-4 py-3 rounded-xl border border-themed bg-black/5 dark:bg-white/5 text-sm text-themed flex items-center justify-between">
-              <span className="inline-flex items-center gap-2">
-                <Clock className="w-4 h-4 text-blue-500" />
-                Posting immediately when you hit the button
-              </span>
               <button
                 type="button"
-                onClick={() => setPostNowMode(false)}
-                className="text-xs text-themed-dim hover:text-themed underline"
+                onClick={() => {
+                  // True "post now" — round up to the next minute mark
+                  // at least 15 s ahead (worst case ~75 s, best case ~15 s).
+                  // postNowMode=true tells the backend to allow the 10 s
+                  // minimum buffer instead of the default 30 s, so the
+                  // job picks up almost immediately.
+                  const target =
+                    Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
+                  setScheduledAt(toLocalDatetimeString(new Date(target)));
+                  if (runWarmup) setRunWarmup(false);
+                  if (feedbackEnabled) setFeedbackEnabled(false);
+                  setPostNowMode(true);
+                }}
+                className="text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors inline-flex items-center gap-1"
+                data-testid="post-now-button"
               >
-                Schedule instead
+                <Clock className="w-3 h-3" />
+                Post now
               </button>
-            </div>
-          ) : (
-            <DateTimePicker
-              value={scheduledAt}
-              onChange={(val) => setScheduledAt(val)}
-              min={getLocalNow()}
-              className="w-full"
-              minLeadMinutes={runWarmup || effectiveFeedbackEnabled ? 5 : 0}
-            />
-          )}
+            )}
+          </div>
+          <DateTimePicker
+            value={scheduledAt}
+            onChange={(val) => {
+              setScheduledAt(val);
+              // Manual change after a Post Now click clears the
+              // postNow mode so the user can re-schedule out into
+              // the future without the 10 s backend buffer in play.
+              if (postNowMode) setPostNowMode(false);
+            }}
+            min={getLocalNow()}
+            className="w-full"
+            // Buffer mirrors the backend: 5 min if anything has to happen
+            // before publish (warmup or approval), else 0 (any future time).
+            minLeadMinutes={runWarmup || effectiveFeedbackEnabled ? 5 : 0}
+          />
         </div>
 
         {/* Warmup toggle (per-post override) */}
@@ -2293,30 +1980,6 @@ export function PlannerSlideout({
                 setTiktokTooLongByAccount((prev) =>
                   prev[acc.id] === tooLong ? prev : { ...prev, [acc.id]: tooLong },
                 )
-              }
-            />
-          ))}
-
-        {/* YouTube per-account settings. One section per selected YouTube
-            account — title, visibility, category, made-for-kids (COPPA). */}
-        {Array.from(selectedAccounts)
-          .map((id) => validAccounts.find((a) => a.id === id))
-          .filter(
-            (a): a is NonNullable<typeof a> => !!a && a.platform === "YOUTUBE",
-          )
-          .map((acc) => (
-            <YouTubePostSettings
-              key={acc.id}
-              accountId={acc.id}
-              username={acc.username}
-              settings={
-                youtubeSettingsByAccount[acc.id] ?? DEFAULT_YOUTUBE_SETTINGS
-              }
-              onChange={(next) =>
-                setYoutubeSettingsByAccount((prev) => ({
-                  ...prev,
-                  [acc.id]: next,
-                }))
               }
             />
           ))}
@@ -2478,40 +2141,56 @@ export function PlannerSlideout({
           );
         })()}
 
-        <Button
-          type="submit"
-          variant="primary"
-          size="lg"
-          className="w-full"
-          isLoading={isUploading || isSubmitting}
-          disabled={
-            !hasVideo ||
-            !campaignId ||
-            selectedAccounts.size === 0 ||
-            (!postNowMode && !scheduledAt) ||
-            (effectiveFeedbackEnabled && isPro && !hasMessagingConnected && !isBrandCampaign) ||
-            Array.from(selectedAccounts).some((id) => {
-              const acc = validAccounts.find((a) => a.id === id);
-              if (acc?.platform !== "TIKTOK") return false;
-              const s = tiktokSettingsByAccount[id];
-              if (!s || !isTikTokSettingsValid(s)) return true;
-              if (tiktokTooLongByAccount[id]) return true;
-              return false;
-            }) ||
-            Array.from(selectedAccounts).some((id) => {
-              const acc = validAccounts.find((a) => a.id === id);
-              if (acc?.platform !== "YOUTUBE") return false;
-              const s = youtubeSettingsByAccount[id];
-              return !s || !isYouTubeSettingsValid(s);
-            })
-          }
-        >
-          {postNowMode
-            ? "Post Now"
-            : effectiveFeedbackEnabled && isPro
-              ? "Submit for Approval"
-              : "Schedule Post"}
-        </Button>
+        {/* Submit — gated by canPostForUser while we await Meta/TikTok app
+            review for content publishing scopes. Admin-role users (incl. the
+            seeded App Review reviewer account) keep full access so the
+            posting flow stays recordable for App Review. */}
+        {!postingEnabled ? (
+          <div className="space-y-2">
+            <Button
+              type="button"
+              variant="primary"
+              size="lg"
+              className="w-full"
+              disabled
+              aria-disabled="true"
+              title="Scheduling is coming soon"
+            >
+              Schedule Post — Coming Soon
+            </Button>
+            <p className="text-center text-xs text-themed-dim">
+              We&apos;re polishing the scheduling pipeline. You can still draft posts, set hashtags, script, and pull inspiration — they&apos;ll save as drafts.
+            </p>
+          </div>
+        ) : (
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            className="w-full"
+            isLoading={isUploading || isSubmitting}
+            disabled={
+              !hasVideo ||
+              !campaignId ||
+              selectedAccounts.size === 0 ||
+              !scheduledAt ||
+              (effectiveFeedbackEnabled && isPro && !hasMessagingConnected && !isBrandCampaign) ||
+              Array.from(selectedAccounts).some((id) => {
+                const acc = validAccounts.find((a) => a.id === id);
+                if (acc?.platform !== "TIKTOK") return false;
+                const s = tiktokSettingsByAccount[id];
+                if (!s || !isTikTokSettingsValid(s)) return true;
+                // CSG Point 1: block submit when video exceeds the
+                // creator's max_video_post_duration_sec on any selected
+                // TikTok account.
+                if (tiktokTooLongByAccount[id]) return true;
+                return false;
+              })
+            }
+          >
+            {effectiveFeedbackEnabled && isPro ? "Submit for Approval" : "Schedule Post"}
+          </Button>
+        )}
       </form>
     );
   }
