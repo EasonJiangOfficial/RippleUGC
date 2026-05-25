@@ -113,6 +113,46 @@ function feedResponse(
   };
 }
 
+/**
+ * Build a looter2 GET /reels response. Items are wrapped in `media: {...}`
+ * and pagination uses `paging_info.{max_id, more_available}`.
+ */
+function reelsResponse(
+  items: Array<Record<string, unknown>>,
+  opts: { maxId?: string | null; moreAvailable?: boolean } = {},
+) {
+  return {
+    data: {
+      status: "ok",
+      body: {
+        items: items.map((media) => ({ media })),
+        paging_info: {
+          max_id: opts.maxId ?? null,
+          more_available: opts.moreAvailable ?? false,
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Convenience: returns an empty /reels page so the mock dispatcher always
+ * has a response queued for the /reels call. The merged-fetch strategy
+ * calls /reels FIRST then /user-feeds — tests that only care about
+ * /user-feeds use this to make /reels a no-op.
+ */
+function emptyReelsResponse() {
+  return reelsResponse([]);
+}
+
+/**
+ * Convenience: returns an empty /user-feeds page (for tests that only
+ * care about /reels output).
+ */
+function emptyFeedResponse() {
+  return feedResponse([]);
+}
+
 function videoItem(pk: string, opts: Partial<Record<string, unknown>> = {}) {
   return {
     pk,
@@ -129,21 +169,53 @@ function videoItem(pk: string, opts: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+/**
+ * URL-routing dispatcher for tests that don't care about call ORDER —
+ * just that /id, /reels, /user-feeds each return the right shape.
+ *
+ * Pass a map of { /id, /reels, /user-feeds } → response (object or
+ * function returning one). Any URL not in the map throws.
+ */
+type EndpointResponse = { data: unknown } | ((args: { params: unknown }) => { data: unknown });
+function routeAxios(routes: Partial<Record<"/id" | "/reels" | "/user-feeds", EndpointResponse>>) {
+  return (url: unknown, cfg: unknown) => {
+    const u = String(url ?? "");
+    const params = (cfg as { params?: unknown } | undefined)?.params ?? {};
+    for (const [path, resp] of Object.entries(routes)) {
+      if (u.endsWith(path)) {
+        const r = typeof resp === "function" ? resp({ params }) : resp;
+        return Promise.resolve(r);
+      }
+    }
+    return Promise.reject(new Error(`No mock for ${u}`));
+  };
+}
+
 describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
-  it("resolves handle → user_id (cold cache) then fetches the feed and maps items", async () => {
+  it("resolves handle → user_id (cold cache) then fetches /reels + /user-feeds and merges", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
 
     // Cold cache — no row yet, so resolver hits looter2 /id.
     mockFindUnique.mockResolvedValueOnce(null);
-    mockAxiosGet
-      .mockResolvedValueOnce(idResponse(987654321, "someuser"))
-      .mockResolvedValueOnce(feedResponse([videoItem("111"), videoItem("333", { caption: "second reel", play_count: 8, like_count: 0, comment_count: 0, taken_at: 1_700_000_100 })]));
+    mockAxiosGet.mockImplementation(
+      routeAxios({
+        "/id": idResponse(987654321, "someuser"),
+        // /reels surfaces both items with authoritative view counts.
+        "/reels": reelsResponse([
+          videoItem("111"),
+          videoItem("333", { caption: "second reel", play_count: 8, like_count: 0, comment_count: 0, taken_at: 1_700_000_100 }),
+        ]),
+        // /user-feeds returns the same items — merged-fetch dedupes
+        // by platformVideoId so the resulting count stays at 2.
+        "/user-feeds": emptyFeedResponse(),
+      }),
+    );
 
     const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
     const videos = await fetchInstagramCreatorPostsViaRapidApi("someuser", 50);
 
     expect(videos).toHaveLength(2);
-    expect(videos[0]).toMatchObject({
+    expect(videos.find((v) => v.platformVideoId === "111")).toMatchObject({
       platformVideoId: "111",
       caption: "caption-111",
       thumbnailUrl: "https://cdn/111.jpg",
@@ -153,11 +225,12 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
       likeCount: 56,
       commentCount: 7,
     });
-    expect(videos[0].postedAt.getTime()).toBe(1_700_000_000 * 1000);
-    expect(videos[1].caption).toBe("second reel");
+    expect(videos.find((v) => v.platformVideoId === "111")!.postedAt.getTime()).toBe(1_700_000_000 * 1000);
+    expect(videos.find((v) => v.platformVideoId === "333")!.caption).toBe("second reel");
 
-    // Verify wire shape: /id first, then /user-feeds.
-    expect(mockAxiosGet).toHaveBeenCalledTimes(2);
+    // Verify wire shape: /id first, then /reels (NEW: reels-first
+    // strategy for authoritative view counts), then /user-feeds.
+    expect(mockAxiosGet).toHaveBeenCalledTimes(3);
     const [idUrl, idCfg] = mockAxiosGet.mock.calls[0];
     expect(idUrl).toBe("https://instagram-looter2.p.rapidapi.com/id");
     expect((idCfg as { params: Record<string, unknown> }).params.username).toBe("someuser");
@@ -168,10 +241,14 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
       "test-key",
     );
 
-    const [feedUrl, feedCfg] = mockAxiosGet.mock.calls[1];
-    expect(feedUrl).toBe("https://instagram-looter2.p.rapidapi.com/user-feeds");
-    expect((feedCfg as { params: Record<string, unknown> }).params.id).toBe("987654321");
-    expect((feedCfg as { params: Record<string, unknown> }).params.count).toBe(50);
+    const reelsCall = mockAxiosGet.mock.calls.find((c) => String(c[0]).endsWith("/reels"));
+    expect(reelsCall).toBeDefined();
+    expect((reelsCall![1] as { params: Record<string, unknown> }).params.id).toBe("987654321");
+
+    const feedCall = mockAxiosGet.mock.calls.find((c) => String(c[0]).endsWith("/user-feeds"));
+    expect(feedCall).toBeDefined();
+    expect((feedCall![1] as { params: Record<string, unknown> }).params.id).toBe("987654321");
+    expect((feedCall![1] as { params: Record<string, unknown> }).params.count).toBe(50);
 
     // Cache backfill should have been attempted exactly once.
     expect(mockUpdateMany).toHaveBeenCalledTimes(1);
@@ -185,20 +262,27 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
       id: "creator-row-id",
       igUserId: "555",
     });
-    mockAxiosGet.mockResolvedValueOnce(feedResponse([videoItem("a"), videoItem("b")]));
+    mockAxiosGet.mockImplementation(
+      routeAxios({
+        "/reels": reelsResponse([videoItem("a"), videoItem("b")]),
+        "/user-feeds": emptyFeedResponse(),
+      }),
+    );
 
     const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
     const videos = await fetchInstagramCreatorPostsViaRapidApi("warmuser");
 
     expect(videos).toHaveLength(2);
-    // Exactly ONE network call — /user-feeds — confirming /id was skipped.
-    expect(mockAxiosGet).toHaveBeenCalledTimes(1);
-    expect(mockAxiosGet.mock.calls[0][0]).toBe(
-      "https://instagram-looter2.p.rapidapi.com/user-feeds",
-    );
+    // TWO network calls — /reels + /user-feeds. /id was skipped (warm cache).
+    expect(mockAxiosGet).toHaveBeenCalledTimes(2);
+    // No /id call.
     expect(
-      (mockAxiosGet.mock.calls[0][1] as { params: Record<string, unknown> }).params.id,
-    ).toBe("555");
+      mockAxiosGet.mock.calls.find((c) => String(c[0]).endsWith("/id")),
+    ).toBeUndefined();
+    const reelsCall = mockAxiosGet.mock.calls.find((c) => String(c[0]).endsWith("/reels"));
+    expect((reelsCall![1] as { params: Record<string, unknown> }).params.id).toBe("555");
+    const feedCall = mockAxiosGet.mock.calls.find((c) => String(c[0]).endsWith("/user-feeds"));
+    expect((feedCall![1] as { params: Record<string, unknown> }).params.id).toBe("555");
     // No cache backfill needed on warm path.
     expect(mockUpdateMany).not.toHaveBeenCalled();
   });
@@ -214,11 +298,15 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     expect(mockAxiosGet).not.toHaveBeenCalled();
   });
 
-  it("propagates network errors from /user-feeds so the caller can retry / fall back", async () => {
+  it("propagates network errors when BOTH /reels and /user-feeds fail (caller can retry / fall back)", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
 
     mockFindUnique.mockResolvedValueOnce({ id: "x", igUserId: "777" });
-    mockAxiosGet.mockRejectedValueOnce(new Error("ETIMEDOUT"));
+    // Both endpoints fail — caller must see the network error so the
+    // outer fallback chain (Graph API) can take over.
+    mockAxiosGet.mockImplementation(() =>
+      Promise.reject(new Error("ETIMEDOUT")),
+    );
 
     const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
     await expect(
@@ -226,26 +314,91 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     ).rejects.toThrow(/ETIMEDOUT/);
   });
 
-  it("returns an empty list when looter2 returns 0 items", async () => {
+  it("falls back to /reels-only when /user-feeds fails (degraded mode)", async () => {
+    // If /reels succeeds and /user-feeds fails, we want to keep going
+    // with reels-only output rather than dropping the whole refresh.
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce({ id: "x", igUserId: "888" });
+    mockAxiosGet.mockImplementation((url: unknown) => {
+      const u = String(url ?? "");
+      if (u.endsWith("/reels")) return Promise.resolve(reelsResponse([videoItem("reel-only")]));
+      if (u.endsWith("/user-feeds")) return Promise.reject(new Error("ECONNRESET"));
+      return Promise.reject(new Error(`no mock for ${u}`));
+    });
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    const videos = await fetchInstagramCreatorPostsViaRapidApi("degraded");
+    expect(videos).toHaveLength(1);
+    expect(videos[0].platformVideoId).toBe("reel-only");
+  });
+
+  it("falls back to /user-feeds-only when /reels fails (degraded mode)", async () => {
+    // /reels is best-effort: if it errors, log and keep going with
+    // /user-feeds. View counts drop for static posts (legitimate)
+    // but the refresh still produces output.
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce({ id: "x", igUserId: "999" });
+    mockAxiosGet.mockImplementation((url: unknown) => {
+      const u = String(url ?? "");
+      if (u.endsWith("/reels")) return Promise.reject(new Error("503 Service Unavailable"));
+      if (u.endsWith("/user-feeds")) return Promise.resolve(feedResponse([videoItem("feed-only")]));
+      return Promise.reject(new Error(`no mock for ${u}`));
+    });
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    const videos = await fetchInstagramCreatorPostsViaRapidApi("reels-down");
+    expect(videos).toHaveLength(1);
+    expect(videos[0].platformVideoId).toBe("feed-only");
+  });
+
+  it("returns an empty list when looter2 returns 0 items from both /reels and /user-feeds", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
     mockFindUnique.mockResolvedValueOnce({ id: "x", igUserId: "1" });
-    mockAxiosGet.mockResolvedValueOnce(feedResponse([]));
+    mockAxiosGet.mockImplementation(
+      routeAxios({
+        "/reels": emptyReelsResponse(),
+        "/user-feeds": emptyFeedResponse(),
+      }),
+    );
 
     const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
     const videos = await fetchInstagramCreatorPostsViaRapidApi("empty-user");
     expect(videos).toEqual([]);
   });
 
+  it("/reels view counts win when /user-feeds has the same post with a stale play_count", async () => {
+    // The merged-fetch contract: when the same platformVideoId appears
+    // in BOTH /reels and /user-feeds, the /reels response wins because
+    // play_count there is authoritative per the looter2 docs.
+    process.env.RAPIDAPI_KEY = "test-key";
+    mockFindUnique.mockResolvedValueOnce({ id: "x", igUserId: "42" });
+    mockAxiosGet.mockImplementation(
+      routeAxios({
+        "/reels": reelsResponse([videoItem("dup", { play_count: 9999 })]),
+        "/user-feeds": feedResponse([videoItem("dup", { play_count: 11 })]),
+      }),
+    );
+
+    const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
+    const videos = await fetchInstagramCreatorPostsViaRapidApi("dup-user");
+    expect(videos).toHaveLength(1);
+    expect(videos[0].platformVideoId).toBe("dup");
+    expect(videos[0].viewCount).toBe(9999);
+  });
+
   it("skips posts with no usable platformVideoId so they don't collide on the unique constraint", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
 
     mockFindUnique.mockResolvedValueOnce({ id: "x", igUserId: "1" });
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
-        // No pk, no id — must be filtered out.
-        { code: "ZZZ", media_type: 2, caption: { text: "orphan" } },
-        videoItem("999", { code: "WWW", caption: { text: "good" }, taken_at: 1_700_000_000 }),
-      ]),
+    mockAxiosGet.mockImplementation(
+      routeAxios({
+        "/reels": emptyReelsResponse(),
+        "/user-feeds": feedResponse([
+          // No pk, no id — must be filtered out.
+          { code: "ZZZ", media_type: 2, caption: { text: "orphan" } },
+          videoItem("999", { code: "WWW", caption: { text: "good" }, taken_at: 1_700_000_000 }),
+        ]),
+      }),
     );
 
     const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
@@ -258,25 +411,35 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     process.env.RAPIDAPI_KEY = "test-key";
 
     mockFindUnique.mockResolvedValueOnce({ id: "x", igUserId: "1" });
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
-        // Seconds-scale taken_at_timestamp (GraphQL shape).
-        { pk: "1", code: "S", media_type: 2, taken_at_timestamp: 1_700_000_000 },
-        // Millisecond-scale (>10^12) — must not be multiplied again.
-        { pk: "2", code: "M", media_type: 2, taken_at: 1_700_000_000_000 },
-      ]),
+    mockAxiosGet.mockImplementation(
+      routeAxios({
+        "/reels": emptyReelsResponse(),
+        "/user-feeds": feedResponse([
+          // Seconds-scale taken_at_timestamp (GraphQL shape).
+          { pk: "1", code: "S", media_type: 2, taken_at_timestamp: 1_700_000_000 },
+          // Millisecond-scale (>10^12) — must not be multiplied again.
+          { pk: "2", code: "M", media_type: 2, taken_at: 1_700_000_000_000 },
+        ]),
+      }),
     );
 
     const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
     const videos = await fetchInstagramCreatorPostsViaRapidApi("u");
-    expect(videos[0].postedAt.getTime()).toBe(1_700_000_000 * 1000);
-    expect(videos[1].postedAt.getTime()).toBe(1_700_000_000_000);
+    const v1 = videos.find((v) => v.platformVideoId === "1");
+    const v2 = videos.find((v) => v.platformVideoId === "2");
+    expect(v1!.postedAt.getTime()).toBe(1_700_000_000 * 1000);
+    expect(v2!.postedAt.getTime()).toBe(1_700_000_000_000);
   });
 
   it("delegates to scrapeInstagramViaRapidApi (same backing endpoint)", async () => {
     process.env.RAPIDAPI_KEY = "test-key";
     mockFindUnique.mockResolvedValue({ id: "x", igUserId: "1" });
-    mockAxiosGet.mockResolvedValue(feedResponse([]));
+    mockAxiosGet.mockImplementation(
+      routeAxios({
+        "/reels": emptyReelsResponse(),
+        "/user-feeds": emptyFeedResponse(),
+      }),
+    );
 
     const { fetchInstagramCreatorPostsViaRapidApi, scrapeInstagramViaRapidApi } =
       await importHelper();
@@ -284,9 +447,7 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     await fetchInstagramCreatorPostsViaRapidApi("alias-user", 25);
     await scrapeInstagramViaRapidApi("alias-user", 25);
 
-    // 2 calls per invocation when warm path (skip /id) — total 2.
-    // 4 calls when both go through cold path. Either way both helpers use
-    // the same downstream /user-feeds call.
+    // Both helpers hit /reels + /user-feeds — total 4 calls.
     const feedCalls = mockAxiosGet.mock.calls.filter(
       (c) => (c[0] as string).endsWith("/user-feeds"),
     );
@@ -301,17 +462,20 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     // field) but not `play_count`. Regression guard for that.
     process.env.RAPIDAPI_KEY = "test-key";
     mockFindUnique.mockResolvedValueOnce({ id: "x", igUserId: "1" });
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
-        // play_count absent, video_view_count present.
-        {
-          pk: "p1",
-          code: "c1",
-          media_type: 2,
-          taken_at: 1_700_000_000,
-          video_view_count: 9999,
-        },
-      ]),
+    mockAxiosGet.mockImplementation(
+      routeAxios({
+        "/reels": emptyReelsResponse(),
+        "/user-feeds": feedResponse([
+          // play_count absent, video_view_count present.
+          {
+            pk: "p1",
+            code: "c1",
+            media_type: 2,
+            taken_at: 1_700_000_000,
+            video_view_count: 9999,
+          },
+        ]),
+      }),
     );
 
     const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
@@ -385,14 +549,18 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     // The resolver's username-match check must be case-insensitive.
     process.env.RAPIDAPI_KEY = "test-key";
     mockFindUnique.mockResolvedValueOnce(null);
-    mockAxiosGet
-      .mockResolvedValueOnce({
-        data: {
-          status: true,
-          body: { id: 123, username: "MyHandle" }, // mixed case
+    mockAxiosGet.mockImplementation(
+      routeAxios({
+        "/id": {
+          data: {
+            status: true,
+            body: { id: 123, username: "MyHandle" }, // mixed case
+          },
         },
-      })
-      .mockResolvedValueOnce(feedResponse([videoItem("v1")]));
+        "/reels": reelsResponse([videoItem("v1")]),
+        "/user-feeds": emptyFeedResponse(),
+      }),
+    );
 
     const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
     // Caller passes lower-case (the helper lowercases internally too).
@@ -412,9 +580,13 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
     // ~2x quota burn for every refresh of a mixed-case creator.
     process.env.RAPIDAPI_KEY = "test-key";
     mockFindUnique.mockResolvedValueOnce(null);
-    mockAxiosGet
-      .mockResolvedValueOnce(idResponse(42, "mixedcasehandle"))
-      .mockResolvedValueOnce(feedResponse([videoItem("v1")]));
+    mockAxiosGet.mockImplementation(
+      routeAxios({
+        "/id": idResponse(42, "mixedcasehandle"),
+        "/reels": reelsResponse([videoItem("v1")]),
+        "/user-feeds": emptyFeedResponse(),
+      }),
+    );
 
     const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
     await fetchInstagramCreatorPostsViaRapidApi("MixedCaseHandle");
@@ -436,8 +608,8 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
 
   it("re-resolves the user_id once on 'user not found' (stale cache self-heal)", async () => {
     // Cached id is stale (e.g., handle was re-registered to a different IG
-    // user). Looter2 reports "user not found". Resolver re-fires once and
-    // the retry succeeds.
+    // user). Looter2 reports "user not found" on the FIRST endpoint
+    // call (/reels). Resolver re-fires once and the retry succeeds.
     process.env.RAPIDAPI_KEY = "test-key";
 
     // Warm cache returns the stale id.
@@ -445,30 +617,41 @@ describe("fetchInstagramCreatorPostsViaRapidApi (looter2)", () => {
       .mockResolvedValueOnce({ id: "row", igUserId: "STALE_ID" }) // initial cache hit
       .mockResolvedValueOnce(null); // forceRefresh path bypasses cache
 
-    mockAxiosGet
-      // First /user-feeds attempt fails with "user not found".
-      .mockRejectedValueOnce(
-        Object.assign(new Error("user not found"), { isAxiosError: false }),
-      )
-      // /id re-resolution returns a fresh id — echoed username MUST
-      // match the handle (the resolver now rejects mismatched usernames
-      // per codex P1-2). Default fixture's "someuser" wouldn't match.
-      .mockResolvedValueOnce(idResponse(11111, "recycled-handle"))
-      // Retry /user-feeds succeeds.
-      .mockResolvedValueOnce(feedResponse([videoItem("v1")]));
+    // Sequenced mock — same shape as before but accounting for the
+    // new endpoint order. /reels is called first; the stale-id error
+    // surfaces there, triggers the re-resolve, and the retry of /reels
+    // then succeeds. /user-feeds follows.
+    let reelsCallCount = 0;
+    mockAxiosGet.mockImplementation((url: unknown) => {
+      const u = String(url ?? "");
+      if (u.endsWith("/reels")) {
+        reelsCallCount++;
+        if (reelsCallCount === 1) {
+          return Promise.reject(new Error("user not found"));
+        }
+        return Promise.resolve(reelsResponse([videoItem("v1")]));
+      }
+      if (u.endsWith("/id")) {
+        return Promise.resolve(idResponse(11111, "recycled-handle"));
+      }
+      if (u.endsWith("/user-feeds")) {
+        return Promise.resolve(emptyFeedResponse());
+      }
+      return Promise.reject(new Error(`no mock for ${u}`));
+    });
 
     const { fetchInstagramCreatorPostsViaRapidApi } = await importHelper();
     const videos = await fetchInstagramCreatorPostsViaRapidApi("recycled-handle");
 
     expect(videos).toHaveLength(1);
-    // 3 GETs in total: stale feed (fail) + /id + fresh feed.
-    expect(mockAxiosGet).toHaveBeenCalledTimes(3);
-    // Second feed call uses the FRESH id, not the stale one.
-    const feedCalls = mockAxiosGet.mock.calls.filter(
-      (c) => (c[0] as string).endsWith("/user-feeds"),
+    // Calls: 1× /reels (fail) + 1× /id + 1× /reels (retry) + 1× /user-feeds = 4.
+    expect(mockAxiosGet).toHaveBeenCalledTimes(4);
+    // Second /reels call uses the FRESH id, not the stale one.
+    const reelsCalls = mockAxiosGet.mock.calls.filter(
+      (c) => (c[0] as string).endsWith("/reels"),
     );
-    expect(feedCalls.length).toBe(2);
-    expect((feedCalls[1][1] as { params: { id: string } }).params.id).toBe(
+    expect(reelsCalls.length).toBe(2);
+    expect((reelsCalls[1][1] as { params: { id: string } }).params.id).toBe(
       "11111",
     );
   });

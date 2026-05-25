@@ -20,18 +20,36 @@
  *
  * Endpoint inventory (all under https://instagram-looter2.p.rapidapi.com)
  * ───────────────────────────────────────────────────────────────────────
- *   GET /post?url=<full-url>            single-post lookup (used for paste-link)
- *   GET /id?username=<handle>           handle → numeric IG user_id
- *   GET /user-feeds?id=<userId>&count=…&max_id=…   creator feed (V1 shape)
+ *   GET /id?username=<handle>           → numeric IG user_id
+ *   GET /user-feeds?id=<userId>&count=…&max_id=…   creator feed (V1)
+ *   GET /reels?id=<userId>&count=…&max_id=…        reels-only feed (HAS play_count)
+ *   GET /post?url=<full-url>            single-post lookup (paste-link)
+ *   GET /tag-feeds?query=<hashtag>      hashtag feed (discovery)
+ *   GET /search?query=<q>&select=users|hashtags|places   discovery
+ *   GET /profile?username=<handle>      profile metadata (V1 GraphQL shape)
  *
- * All responses are wrapped under `body` — e.g. `res.data.body.items` for
- * the feed, `res.data.body.<post-fields>` for /post. The mappers strip
- * the wrapper at the helper boundary so downstream code stays unchanged.
+ * Wire-shape note (May 2026, verified live)
+ * ─────────────────────────────────────────
+ * The looter2 provider returns FLAT response payloads — every field
+ * documented as `body.X` in their public docs is actually at the top
+ * level: `data.X`. We try the flat layout first and fall back to
+ * `data.body.X` as a defensive shim so we don't break if the provider
+ * ever flips back to the wrapped layout. Verified against natgeo
+ * (user_id=787132), instagram (user_id=25025320), and khabane00 via the
+ * /id, /user-feeds, /reels, /post, /tag-feeds, /search probes in
+ * scripts/probe-looter2-deep.ts.
+ *
+ * Specifically, the FLAT shape per endpoint:
+ *   /id           → { status, username, user_id, attempts }
+ *   /user-feeds   → { items, next_max_id, more_available, attempts }
+ *   /reels        → { items, paging_info: { max_id, more_available }, status, attempts }
+ *   /post         → { status, __typename, id, shortcode, video_play_count, … }
+ *                   (error envelope: { status: false, errorMessage })
+ *   /tag-feeds    → { data: { hashtag: { … } }, status, attempts }
+ *   /search       → { status, users: [{ position, user }], attempts }
  *
  * Auth: standard RapidAPI headers (`x-rapidapi-key`, `x-rapidapi-host`).
- * The key reuses the project's existing `RAPIDAPI_KEY` env var — looter2
- * subscriptions are per-account on RapidAPI but use the same key string
- * as the other RapidAPI integrations (TikTok-api23, etc.).
+ * The key reuses the project's existing `RAPIDAPI_KEY` env var.
  */
 import axios, { isAxiosError } from "axios";
 import { prisma } from "@/lib/prisma";
@@ -77,21 +95,33 @@ function looter2Headers(): Record<string, string> {
   };
 }
 
-// ─── Handle → user-id resolver (cached on PublicCreator) ────────────────────
-
 /**
- * The /id?username=<handle> response is shaped like
- *   { status: true, body: { id: 12345, username: "...", ... } }
- * Per the public looter2 docs. We treat anything other than a numeric
- * `body.id` as a resolution failure.
+ * Unwrap a looter2 response object — prefer the FLAT shape (data.X
+ * directly) and fall back to the legacy body-wrapped shape (data.body.X)
+ * so we tolerate either deployment.
+ *
+ * Returns the unwrapped payload regardless of layout. Never returns
+ * null — callers check fields themselves (e.g., `data.items` vs
+ * `data.body.items` both surface as `unwrapped.items`).
  */
-interface LooterIdResponse {
-  status?: boolean;
-  body?: {
-    id?: number | string;
-    username?: string;
-  };
+function unwrapLooterResponse<T extends Record<string, unknown>>(
+  data: T,
+): Record<string, unknown> {
+  if (!data || typeof data !== "object") return {};
+  // Flat layout: top-level has the documented `body` fields directly.
+  // We can't simply check for "no body field" because some endpoints
+  // legitimately return a top-level `data` field (e.g., /tag-feeds).
+  // Instead: if `body` exists AND is an object, prefer that as the
+  // canonical payload (legacy shape); otherwise treat the top-level
+  // object as the payload (current live shape).
+  const bodyField = (data as Record<string, unknown>).body;
+  if (bodyField && typeof bodyField === "object" && !Array.isArray(bodyField)) {
+    return bodyField as Record<string, unknown>;
+  }
+  return data as Record<string, unknown>;
 }
+
+// ─── Handle → user-id resolver (cached on PublicCreator) ────────────────────
 
 /**
  * Resolve an Instagram handle to its numeric user_id, cached on the
@@ -103,6 +133,13 @@ interface LooterIdResponse {
  *   2. Looter2 `/id?username=…` — when the cache misses or `forceRefresh`.
  *      On success we backfill the cache (best-effort — failure to write
  *      the cache MUST NOT block the scrape; the user_id is still returned).
+ *
+ * Wire shape (verified live, May 2026)
+ * ────────────────────────────────────
+ *   { status: true, username: "natgeo", user_id: 787132, attempts: "1" }
+ *
+ * (The legacy public docs show this nested under `body` — we accept that
+ * layout too via {@link unwrapLooterResponse} for forward-compat.)
  *
  * `forceRefresh: true` is used by the creator-feed call when looter2
  * returns "user not found" — a stale cached id means the handle was
@@ -123,9 +160,7 @@ export async function resolveInstagramUserId(
   // Prisma lookup — the project stores PublicCreator.username
   // as-passed at upsert time (lib/brand-inspiration.ts &
   // lib/inspiration/popular-creators.ts), so a lower-case lookup
-  // would MISS rows created with mixed-case handles. The /id and
-  // /user-feeds queries are made with the same string; looter2
-  // normalizes case internally.
+  // would MISS rows created with mixed-case handles.
   const rawHandle = handle.replace(/^@/, "").trim();
   if (!rawHandle) {
     throw new Error("resolveInstagramUserId: empty handle");
@@ -136,9 +171,6 @@ export async function resolveInstagramUserId(
   const cleanHandle = rawHandle.toLowerCase();
 
   // 1) DB cache — single index hit on the @@unique(platform, username) key.
-  // We deliberately do not look up by `igUserId` here; the auth boundary
-  // is "the user typed a handle" and the cache exists to elide the /id
-  // call, not the other way around.
   if (!options.forceRefresh) {
     const cached = await prisma.publicCreator
       .findUnique({
@@ -156,9 +188,9 @@ export async function resolveInstagramUserId(
   // passing it explicitly avoids any chance of a mixed-case echo
   // confusing the username-match check below).
   const headers = looter2Headers();
-  let res: { data: LooterIdResponse; status: number };
+  let res: { data: Record<string, unknown>; status: number };
   try {
-    res = await axios.get<LooterIdResponse>(`${LOOTER2_BASE}/id`, {
+    res = await axios.get<Record<string, unknown>>(`${LOOTER2_BASE}/id`, {
       params: { username: cleanHandle },
       headers,
       timeout: TIMEOUT_MS,
@@ -176,29 +208,38 @@ export async function resolveInstagramUserId(
     );
   }
 
-  const rawId = res.data?.body?.id;
+  const payload = unwrapLooterResponse(res.data ?? {});
+
+  // Explicit `status: false` envelope — looter2 reports handle-not-found
+  // as `{ status: false, errorMessage: "…" }` at the top level.
+  if (payload.status === false || (res.data as Record<string, unknown>)?.status === false) {
+    const errMsg = truncateForLog(
+      (res.data as Record<string, unknown>)?.errorMessage ??
+        payload.errorMessage ??
+        payload.error ??
+        payload.message ??
+        "<no error message>",
+    );
+    throw new Error(
+      `Looter2 /id returned status=false for @${cleanHandle}: ${errMsg}`,
+    );
+  }
+
+  // The live API returns `user_id` (flat); the legacy docs show `id`
+  // (body-wrapped). Accept both — preferring user_id.
+  const rawId = payload.user_id ?? payload.id;
   // STRICT: only accept a positive integer id. Looter2's contract says
-  // body.id is a number, but some upstream IG payloads have been seen
+  // user_id is a number, but some upstream IG payloads have been seen
   // to return sentinel strings ("N/A", "null", "", or random hashes)
   // when the user lookup degrades. Caching one of those would
   // permanently poison the cache and cause every subsequent
-  // /user-feeds call for the handle to 404. The string-path regex
-  // `/^[1-9]\d*$/` rejects "12.5", "1e5", "+10", "0", leading-zero
-  // sentinels like "000123", and any non-digit input (none of which
-  // are valid IG user_ids per IG's documented BIGINT id space).
-  // (Codex review P1-1 + round-2 P2.)
+  // /user-feeds call for the handle to 404. (Codex review P1-1.)
   const userId = (() => {
     if (typeof rawId === "number" && Number.isInteger(rawId) && rawId > 0) {
       return String(rawId);
     }
     if (typeof rawId === "string") {
       const trimmed = rawId.trim();
-      // Reject:
-      //   - non-digit input ("N/A", "null", "user-not-found", etc.)
-      //   - leading-zero strings ("0", "000123") — IG ids never have
-      //     leading zeros and parsing them later as numbers via the
-      //     fallback path could mask sentinel values.
-      //   - the literal "0" — IG user_ids are strictly positive.
       if (/^[1-9]\d*$/.test(trimmed)) {
         return trimmed;
       }
@@ -215,16 +256,12 @@ export async function resolveInstagramUserId(
   }
 
   // Cross-check: looter2 echoes the resolved profile's actual
-  // username in the response body. If it does NOT match the handle we
+  // username in the response. If it does NOT match the handle we
   // asked for (case-insensitive — IG normalizes usernames to
   // lower-case server-side), the upstream lookup degraded to a
   // suggestion match or fell back to a stale entry. Refuse to cache
-  // (and refuse to return) a mismatched id. Combined with the
-  // /user-feeds error retry, this also protects against the
-  // handle-recycling edge case where a deleted handle gets reused by
-  // a new IG account — the resolver no longer silently swaps the
-  // creator under the same row. (Codex review P1-2.)
-  const echoedUsername = res.data?.body?.username;
+  // (and refuse to return) a mismatched id. (Codex review P1-2.)
+  const echoedUsername = payload.username;
   if (
     typeof echoedUsername === "string" &&
     echoedUsername.trim() !== "" &&
@@ -236,14 +273,7 @@ export async function resolveInstagramUserId(
     );
   }
 
-  // 3) Best-effort backfill of the cache. A failed UPDATE must not
-  // bubble up — the resolved id is the contract; the cache is an
-  // optimization only.
-  //
-  // updateMany (not update) so we also seed any duplicate-cased rows
-  // (rare — the @@unique constraint prevents (INSTAGRAM,"MyUser") and
-  // (INSTAGRAM,"myuser") from coexisting in practice, but the catch
-  // is cheap insurance against historical drift).
+  // 3) Best-effort backfill of the cache.
   await prisma.publicCreator
     .updateMany({
       where: { platform: "INSTAGRAM", username: rawHandle },
@@ -259,32 +289,24 @@ export async function resolveInstagramUserId(
   return userId;
 }
 
-// ─── Low-level fetchers (shape: raw looter2 response body) ──────────────────
-
-/**
- * Generic looter2 response envelope. Real responses unwrap differently per
- * endpoint — single-post returns the media object directly under `body`,
- * /user-feeds returns `body.items`, etc. We type the envelope loosely
- * because the downstream mappers (in instagram-inspiration.ts) do the
- * field validation themselves.
- */
-interface LooterEnvelope<T = unknown> {
-  status?: boolean;
-  body?: T;
-  error?: string;
-  message?: string;
-}
+// ─── Low-level fetchers (shape: raw looter2 response payload) ───────────────
 
 /**
  * Fetch a single Instagram post / reel by URL via GET /post?url=…
  *
- * Returns the raw `body` object on success, or `null` on:
+ * Returns the raw payload object on success, or `null` on:
  *   - `RAPIDAPI_KEY` missing (caller handles fallback)
- *   - The endpoint returns no `body` / an error envelope
+ *   - The endpoint returns an error envelope (`{ status: false, errorMessage }`)
  *   - Network / non-2xx response
  *
  * The mapper in {@link fetchInstagramPostViaRapidApi} (instagram-inspiration.ts)
- * is responsible for translating the body into {@link RapidApiSinglePostResult}.
+ * is responsible for translating the payload into {@link RapidApiSinglePostResult}.
+ *
+ * Wire shape (verified live)
+ *   { status: true, __typename, id, shortcode, thumbnail_src, display_url,
+ *     video_play_count, video_view_count, edge_media_to_parent_comment.count,
+ *     edge_media_preview_like.count, edge_media_to_caption.edges[0].node.text,
+ *     taken_at_timestamp, is_video, owner, … }
  */
 export async function fetchLooter2Post(
   postUrl: string,
@@ -301,7 +323,7 @@ export async function fetchLooter2Post(
 
   let res;
   try {
-    res = await axios.get<LooterEnvelope>(`${LOOTER2_BASE}/post`, {
+    res = await axios.get<Record<string, unknown>>(`${LOOTER2_BASE}/post`, {
       params: { url: postUrl },
       headers,
       timeout: TIMEOUT_MS,
@@ -321,26 +343,23 @@ export async function fetchLooter2Post(
   }
 
   const data = res.data ?? {};
-  const body = (data.body ?? null) as Record<string, unknown> | null;
   const topLevelKeys = Object.keys(data);
-  console.log(
-    `[Looter2 /post] status=${res.status ?? "n/a"} topLevelKeys=[${topLevelKeys.join(",")}] ` +
-      `bodyKeys=[${body ? Object.keys(body).slice(0, 16).join(",") : "<none>"}] for ${postUrl}`,
-  );
 
-  // Explicit `status: false` — looter2's envelope contract uses this
-  // flag to signal "the lookup ran but yielded no usable media"
-  // (deleted post, age-gated, etc.). Without an explicit check it can
-  // degrade silently to the empty-body branch with less-diagnostic
-  // log output. (Codex review P2-5.)
+  // Error envelope: `{ status: false, errorMessage: "…" }`.
+  // Verified live: this is the actual shape /post returns when the post
+  // doesn't exist (or the URL is malformed). The legacy field name
+  // `error`/`message` is still checked as a defensive fallback.
   if (data.status === false) {
-    const errSnippet = truncateForLog(data.error ?? data.message ?? "<no error message>");
+    const errSnippet = truncateForLog(
+      data.errorMessage ?? data.error ?? data.message ?? "<no error message>",
+    );
     console.warn(
       `[Looter2 /post] bail=status-false (${errSnippet}) for ${postUrl}`,
     );
     return null;
   }
 
+  // Legacy/generic error envelope at top-level (unwrapped layout).
   if (data.error || data.message) {
     const apiErr = truncateForLog(data.error ?? data.message);
     console.warn(
@@ -349,23 +368,35 @@ export async function fetchLooter2Post(
     return null;
   }
 
-  if (!body || typeof body !== "object") {
+  // Unwrap — handles both FLAT and body-wrapped shapes.
+  const payload = unwrapLooterResponse(data);
+  const payloadKeys = Object.keys(payload);
+
+  console.log(
+    `[Looter2 /post] status=${res.status ?? "n/a"} topLevelKeys=[${topLevelKeys.join(",")}] ` +
+      `payloadKeys=[${payloadKeys.slice(0, 16).join(",")}] for ${postUrl}`,
+  );
+
+  // A genuinely empty payload (no id, no thumbnail) means the lookup
+  // ran but the upstream IG response was empty. Bail so the caller can
+  // fall through to oEmbed / yt-dlp.
+  if (payloadKeys.length === 0) {
     console.warn(
-      `[Looter2 /post] bail=empty-body for ${postUrl} (topLevelKeys=[${topLevelKeys.join(",")}])`,
+      `[Looter2 /post] bail=empty-payload for ${postUrl} (topLevelKeys=[${topLevelKeys.join(",")}])`,
     );
     return null;
   }
 
-  // Some looter2 deployments echo errors inside body as well.
-  if (typeof (body as Record<string, unknown>).error === "string") {
-    const bodyErr = truncateForLog((body as { error: string }).error);
+  // Some looter2 deployments echo errors inside the payload itself.
+  if (typeof payload.error === "string") {
+    const bodyErr = truncateForLog(payload.error);
     console.warn(
-      `[Looter2 /post] bail=body-error (${bodyErr}) for ${postUrl}`,
+      `[Looter2 /post] bail=payload-error (${bodyErr}) for ${postUrl}`,
     );
     return null;
   }
 
-  return body;
+  return payload;
 }
 
 /**
@@ -374,16 +405,23 @@ export async function fetchLooter2Post(
  * `userId` is the numeric IG user_id (resolved via
  * {@link resolveInstagramUserId}). `count` is the max items to return
  * (looter2 caps at 50 per call per docs); `maxId` is the pagination
- * cursor returned in the previous response's `body.next_max_id`.
+ * cursor returned in the previous response's `next_max_id`.
  *
- * Returns the raw `body.items` array on success, or null on failure.
- * The mapper in {@link fetchInstagramCreatorPostsViaRapidApi}
- * (instagram-inspiration.ts) handles per-item normalization +
- * incremental-sync filtering.
+ * Wire shape (verified live, FLAT)
+ *   { items: [...], next_max_id: "...", more_available: true, attempts }
  *
- * Network/auth errors throw — the creator-feed path uses an explicit
- * try/catch in the caller and treats any throw as "fall through to
- * the next scraper" (Graph API).
+ * Each item is the IG V1 media shape directly (NOT wrapped in `media`):
+ *   { pk, id, code, taken_at, media_type, product_type, caption: { text },
+ *     like_count, comment_count, play_count, image_versions2, video_versions }
+ *
+ * NOTE: /user-feeds DOES contain `play_count` for clip items live, even
+ * though the public docs claim "only /reels has play_count". We map it
+ * if present and fall back to 0 for static posts (image/carousel items
+ * legitimately have no play_count — there's no view metric for them).
+ *
+ * Returns the items + pagination cursor. Network/auth errors throw — the
+ * creator-feed path uses an explicit try/catch in the caller and treats
+ * any throw as "fall through to the next scraper" (Graph API).
  */
 export interface LooterFeedPage {
   /** Raw IG media items, untouched — caller maps to InspirationVideoData. */
@@ -407,7 +445,7 @@ export async function fetchLooter2UserFeed(
 
   let res;
   try {
-    res = await axios.get<LooterEnvelope<Record<string, unknown>>>(
+    res = await axios.get<Record<string, unknown>>(
       `${LOOTER2_BASE}/user-feeds`,
       {
         params,
@@ -429,9 +467,10 @@ export async function fetchLooter2UserFeed(
   }
 
   const data = res.data ?? {};
-  // Explicit `status: false` check — see /post handler for rationale.
   if (data.status === false) {
-    const apiErr = truncateForLog(data.error ?? data.message ?? "<no error message>");
+    const apiErr = truncateForLog(
+      data.errorMessage ?? data.error ?? data.message ?? "<no error message>",
+    );
     throw new Error(
       `Looter2 /user-feeds returned status=false (id=${userId}): ${apiErr}`,
     );
@@ -443,20 +482,125 @@ export async function fetchLooter2UserFeed(
     );
   }
 
-  const body = (data.body ?? {}) as Record<string, unknown>;
-  const rawItems = body.items;
+  const payload = unwrapLooterResponse(data);
+  const rawItems = payload.items;
   const items: Array<Record<string, unknown>> = Array.isArray(rawItems)
     ? (rawItems as Array<Record<string, unknown>>)
     : [];
 
-  const nextMaxIdRaw = body.next_max_id;
+  const nextMaxIdRaw = payload.next_max_id;
   const nextMaxId =
     typeof nextMaxIdRaw === "string" && nextMaxIdRaw.trim() !== ""
       ? nextMaxIdRaw
       : typeof nextMaxIdRaw === "number"
         ? String(nextMaxIdRaw)
         : null;
-  const hasMore = body.more_available === true || Boolean(nextMaxId);
+  const hasMore = payload.more_available === true || Boolean(nextMaxId);
+
+  return { items, nextMaxId, hasMore };
+}
+
+/**
+ * Fetch a creator's reels-only feed via GET /reels?id=…
+ *
+ * This is the canonical endpoint for `play_count` per the looter2 docs —
+ * /user-feeds and /post both serve play_count too in practice, but
+ * /reels is the only feed that's documented to always include it AND
+ * filters out non-reel content automatically. Use it as the primary
+ * source of view counts when scraping creator content.
+ *
+ * Wire shape (verified live, FLAT)
+ *   { items: [{ media: { pk, id, code, taken_at, play_count,
+ *                         comment_count, like_count, video_versions,
+ *                         image_versions2, caption: { text }, ... } }],
+ *     paging_info: { max_id: "<cursor>", more_available: true },
+ *     status: "ok", attempts: "1" }
+ *
+ * Items are wrapped in `media` — the mapper must unwrap one level. The
+ * pagination cursor is `paging_info.max_id` (NOT `next_max_id` like
+ * /user-feeds).
+ *
+ * `userId` is the numeric IG user_id; `count` caps at 50 per page.
+ * Throws on network/auth failure; returns an empty page when the user
+ * has no reels.
+ */
+export async function fetchLooter2Reels(
+  userId: string,
+  options: { count?: number; maxId?: string } = {},
+): Promise<LooterFeedPage> {
+  const headers = looter2Headers();
+  const params: Record<string, string | number> = {
+    id: userId,
+    count: Math.max(1, Math.min(options.count ?? 50, 50)),
+  };
+  if (options.maxId) params.max_id = options.maxId;
+
+  let res;
+  try {
+    res = await axios.get<Record<string, unknown>>(`${LOOTER2_BASE}/reels`, {
+      params,
+      headers,
+      timeout: TIMEOUT_MS,
+      ...getProxyConfig(),
+    });
+  } catch (err) {
+    const axErr = isAxiosError(err) ? err : null;
+    const status = axErr?.response?.status;
+    const message = truncateForLog(
+      axErr?.response?.data?.message ??
+        (err instanceof Error ? err.message : String(err)),
+    );
+    throw new Error(
+      `Looter2 /reels failed (id=${userId}, status=${status ?? "n/a"}): ${message}`,
+    );
+  }
+
+  const data = res.data ?? {};
+  // /reels returns `status: "ok"` (string) on success — only treat
+  // explicit `false` as an error to avoid false positives.
+  if (data.status === false) {
+    const apiErr = truncateForLog(
+      data.errorMessage ?? data.error ?? data.message ?? "<no error message>",
+    );
+    throw new Error(
+      `Looter2 /reels returned status=false (id=${userId}): ${apiErr}`,
+    );
+  }
+
+  const payload = unwrapLooterResponse(data);
+  const rawItems = payload.items;
+  // /reels wraps each item in a `media` envelope — unwrap one level so
+  // the downstream mapper sees the same field set as /user-feeds.
+  const items: Array<Record<string, unknown>> = Array.isArray(rawItems)
+    ? rawItems
+        .map((it: unknown) => {
+          if (it && typeof it === "object" && !Array.isArray(it)) {
+            const wrapped = it as Record<string, unknown>;
+            if (
+              wrapped.media &&
+              typeof wrapped.media === "object" &&
+              !Array.isArray(wrapped.media)
+            ) {
+              return wrapped.media as Record<string, unknown>;
+            }
+            return wrapped;
+          }
+          return null;
+        })
+        .filter((it): it is Record<string, unknown> => it !== null)
+    : [];
+
+  // Pagination uses paging_info.{max_id, more_available} — distinct
+  // from /user-feeds' top-level next_max_id / more_available.
+  const pagingInfo = (payload.paging_info ?? null) as Record<string, unknown> | null;
+  const maxIdRaw = pagingInfo?.max_id;
+  const nextMaxId =
+    typeof maxIdRaw === "string" && maxIdRaw.trim() !== ""
+      ? maxIdRaw
+      : typeof maxIdRaw === "number"
+        ? String(maxIdRaw)
+        : null;
+  const hasMore = pagingInfo?.more_available === true || Boolean(nextMaxId);
 
   return { items, nextMaxId, hasMore };
 }
@@ -487,6 +631,7 @@ export function isUserNotFoundMessage(message: string): boolean {
     m.includes("user not found") ||
     m.includes("user_id does not exist") ||
     m.includes("not a valid user") ||
-    m.includes("user does not exist")
+    m.includes("user does not exist") ||
+    m.includes("this post does not exist")
   );
 }

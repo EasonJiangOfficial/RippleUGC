@@ -99,14 +99,45 @@ function feedResponse(items: Array<Record<string, unknown>>) {
   };
 }
 
+/**
+ * Build a looter2 /reels response envelope (items wrapped in `media`).
+ * Used by the merged-fetch tests below; in the cutoff tests we route
+ * /reels to empty so the cutoff logic is exercised on /user-feeds.
+ */
+function reelsResponse(items: Array<Record<string, unknown>>) {
+  return {
+    data: {
+      status: "ok",
+      body: {
+        items: items.map((media) => ({ media })),
+        paging_info: { max_id: null, more_available: false },
+      },
+    },
+  };
+}
+
+/**
+ * URL-routing dispatcher that lets the cutoff tests stay focused on
+ * /user-feeds. /reels is returned empty by default since the merged-
+ * fetch path calls both endpoints.
+ */
+function routeForCutoff(feedItems: Array<Record<string, unknown>>) {
+  return (url: unknown) => {
+    const u = String(url ?? "");
+    if (u.endsWith("/reels")) return Promise.resolve(reelsResponse([]));
+    if (u.endsWith("/user-feeds")) return Promise.resolve(feedResponse(feedItems));
+    return Promise.reject(new Error(`no mock for ${u}`));
+  };
+}
+
 describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   beforeEach(() => {
     vi.setSystemTime(new Date(NOW_S * 1000));
   });
 
   it("filters out every known + > 30d-old post in the response", async () => {
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
         videoPost("n1", NOW_S - 1 * DAY_S),
         videoPost("n2", NOW_S - 5 * DAY_S),
         videoPost("n3", NOW_S - 20 * DAY_S),
@@ -125,8 +156,8 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   });
 
   it("does NOT filter old UNKNOWN posts — they're backfill gaps, scrape them", async () => {
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
         videoPost("n1", NOW_S - 5 * DAY_S),
         videoPost("gap-old", NOW_S - 60 * DAY_S),
         videoPost("n3", NOW_S - 90 * DAY_S),
@@ -146,8 +177,8 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   });
 
   it("continues past a known + old item to a LATER recent unknown post (codex round-2 P1 regression)", async () => {
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
         videoPost("recent1", NOW_S - 1 * DAY_S),
         videoPost("known-old", NOW_S - 60 * DAY_S), // filtered, NOT a stop
         videoPost("recent-late", NOW_S - 3 * DAY_S), // must survive
@@ -165,8 +196,8 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   });
 
   it("does NOT stop on a recent KNOWN post — recent posts always re-scraped for fresh metrics", async () => {
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
         videoPost("n1", NOW_S - 1 * DAY_S),
         videoPost("known-recent", NOW_S - 10 * DAY_S),
         videoPost("n3", NOW_S - 20 * DAY_S),
@@ -185,8 +216,8 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   });
 
   it("returns [] when every old post in the response is known (incremental no-op refresh)", async () => {
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
         videoPost("known-old-1", NOW_S - 60 * DAY_S),
         videoPost("known-old-2", NOW_S - 90 * DAY_S),
       ]),
@@ -200,8 +231,8 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   });
 
   it("first-ever sync (empty knownIds) → returns ALL posts (no cutoff fires)", async () => {
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
         videoPost("a", NOW_S - 1 * DAY_S),
         videoPost("b", NOW_S - 50 * DAY_S),
         videoPost("c", NOW_S - 200 * DAY_S),
@@ -216,8 +247,8 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   });
 
   it("no incremental options → existing behavior (returns all posts)", async () => {
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
         videoPost("a", NOW_S - 60 * DAY_S),
         videoPost("b", NOW_S - 90 * DAY_S),
       ]),
@@ -229,8 +260,8 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   });
 
   it("exactly 30d-old + known post is NOT treated as stop signal (boundary)", async () => {
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
         videoPost("n1", NOW_S - 1 * DAY_S),
         videoPost("known-boundary", NOW_S - 30 * DAY_S),
         videoPost("older", NOW_S - 100 * DAY_S),
@@ -249,8 +280,8 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   });
 
   it("fetchInstagramCreatorPostsViaRapidApi forwards incremental options + applies filter", async () => {
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
         videoPost("recent", NOW_S - 1 * DAY_S),
         videoPost("known-old", NOW_S - 60 * DAY_S),
         videoPost("kept-unknown", NOW_S - 80 * DAY_S),
@@ -268,8 +299,8 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   });
 
   it("WithCutoff variant exposes cutoffApplied=true when at least one known + old item is filtered (codex P1-2 distinction)", async () => {
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
         videoPost("known-old-a", NOW_S - 60 * DAY_S),
         videoPost("known-old-b", NOW_S - 80 * DAY_S),
       ]),
@@ -287,8 +318,8 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   });
 
   it("WithCutoff variant exposes cutoffApplied=false when no cutoff fires (drained whole feed)", async () => {
-    mockAxiosGet.mockResolvedValueOnce(
-      feedResponse([
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
         videoPost("a", NOW_S - 1 * DAY_S),
         videoPost("b", NOW_S - 5 * DAY_S),
       ]),
@@ -306,7 +337,7 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
   });
 
   it("WithCutoff variant exposes cutoffApplied=false on truly-empty looter2 response (failure case)", async () => {
-    mockAxiosGet.mockResolvedValueOnce(feedResponse([]));
+    mockAxiosGet.mockImplementation(routeForCutoff([]));
     const { fetchInstagramCreatorPostsViaRapidApiWithCutoff } =
       await importHelper();
 
