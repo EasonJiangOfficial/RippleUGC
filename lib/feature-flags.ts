@@ -12,3 +12,28 @@
 export function isReviewer(adminRole: string | null | undefined): boolean {
   return adminRole === "REVIEWER";
 }
+
+/**
+ * Backwards-compat shim for the pre-redesign PlannerSlideout.
+ *
+ * The "Coming Soon" posting gate was removed when each platform's publish
+ * permission was approved; posting is enabled for everyone now. The shim
+ * lets the older slideout component keep its call site without re-introducing
+ * the gating logic. Returns true unconditionally.
+ */
+export function canPostForUser(
+  _adminRole: string | null | undefined,
+  _email?: string | null,
+): boolean {
+  return true;
+}
+
+/**
+ * Backwards-compat shim for the pre-redesign PlannerSlideout.
+ *
+ * The pre-redesign slideout gated YouTube accounts behind this flag while
+ * Google OAuth verification was pending. Verification is complete; default
+ * to true. `NEXT_PUBLIC_YOUTUBE_ENABLED=false` still hides YouTube if needed.
+ */
+export const YOUTUBE_ENABLED: boolean =
+  process.env.NEXT_PUBLIC_YOUTUBE_ENABLED !== "false";
