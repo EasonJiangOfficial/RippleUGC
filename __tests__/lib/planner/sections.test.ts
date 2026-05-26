@@ -1,5 +1,8 @@
 /**
  * Tests for lib/planner/sections.ts — the render-section builder.
+ *
+ * The legacy Active/All view toggle was removed (2026-05-26) — every
+ * phase, including POSTED, is now always rendered.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -33,28 +36,14 @@ describe("buildSections", () => {
     const filtered: PhaseGroup[] = [
       { phase: "FILMING", totalPosts: 1, brandGroups: emptyBrandGroups },
     ];
-    const sections = buildSections(filtered, "active", "search");
+    const sections = buildSections(filtered, "search");
     expect(sections).toHaveLength(1);
     expect(sections[0].phase).toBe("FILMING");
     expect(sections[0].isEmpty).toBe(false);
   });
 
-  it("browse mode + active view: renders 4 sections, POSTED hidden", () => {
-    const sections = buildSections([], "active", "");
-    expect(sections.map((s) => s.phase)).toEqual([
-      "NOT_STARTED",
-      "FILMING",
-      "EDITING",
-      "FEEDBACK",
-    ]);
-    for (const s of sections) {
-      expect(s.isEmpty).toBe(true);
-      expect(s.totalPosts).toBe(0);
-    }
-  });
-
-  it("browse mode + all view: renders all 5 sections", () => {
-    const sections = buildSections([], "all", "");
+  it("browse mode: always renders all 5 phase sections, even when empty", () => {
+    const sections = buildSections([], "");
     expect(sections.map((s) => s.phase)).toEqual([
       "NOT_STARTED",
       "FILMING",
@@ -62,36 +51,38 @@ describe("buildSections", () => {
       "FEEDBACK",
       "POSTED",
     ]);
+    for (const s of sections) {
+      expect(s.isEmpty).toBe(true);
+      expect(s.totalPosts).toBe(0);
+    }
   });
 
   it("browse mode marks populated sections as isEmpty=false", () => {
     const filtered: PhaseGroup[] = [
       { phase: "FILMING", totalPosts: 3, brandGroups: emptyBrandGroups },
     ];
-    const sections = buildSections(filtered, "active", "");
+    const sections = buildSections(filtered, "");
     const filming = sections.find((s) => s.phase === "FILMING")!;
     expect(filming.isEmpty).toBe(false);
     expect(filming.totalPosts).toBe(3);
 
-    // The other 3 are empty placeholders.
+    // The other 4 are empty placeholders.
     const others = sections.filter((s) => s.phase !== "FILMING");
+    expect(others).toHaveLength(4);
     expect(others.every((s) => s.isEmpty)).toBe(true);
   });
 
   it("whitespace-only query is treated as browse mode", () => {
-    const sections = buildSections([], "active", "   ");
-    expect(sections).toHaveLength(4);
+    const sections = buildSections([], "   ");
+    expect(sections).toHaveLength(5);
   });
 
-  it("active view appends POSTED section when filtered contains rows there (codex P1)", () => {
-    // A POSTED-phase post whose publishing status is still SCHEDULED
-    // would be kept by visiblePostsForView. The section list must
-    // include a POSTED section to host it — otherwise the row vanishes.
+  it("populated POSTED section is rendered like any other phase (regression)", () => {
+    // Previously, the Active view hid POSTED. We now always render it.
     const filtered: PhaseGroup[] = [
       { phase: "POSTED", totalPosts: 1, brandGroups: emptyBrandGroups },
     ];
-    const sections = buildSections(filtered, "active", "");
-    // 4 base sections + 1 extra POSTED section
+    const sections = buildSections(filtered, "");
     expect(sections).toHaveLength(5);
     const posted = sections.find((s) => s.phase === "POSTED")!;
     expect(posted).toBeDefined();

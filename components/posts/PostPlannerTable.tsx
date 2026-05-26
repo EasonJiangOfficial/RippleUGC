@@ -119,13 +119,7 @@ import {
   rebalanceSortOrders,
   type SortOrderRow,
 } from "@/lib/planner/sort-order";
-import {
-  DEFAULT_VIEW,
-  readView,
-  visiblePostsForView,
-  writeView,
-  type PlannerView,
-} from "@/lib/planner/view-state";
+import { visiblePostsForView } from "@/lib/planner/view-state";
 import {
   QUICK_ADD_SLOT,
   buildSections,
@@ -141,6 +135,7 @@ import {
 import {
   buildPlaceholderRows,
   isPlaceholderRow,
+  makePlaceholderId,
 } from "@/lib/planner/placeholder-rows";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
 
@@ -282,7 +277,6 @@ export function PostPlannerTable({
   const [pendingAdds, setPendingAdds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [view, setView] = useState<PlannerView>(DEFAULT_VIEW);
   const [deviations, setDeviations] = useState<Set<string>>(() => new Set());
   const [showAllSet, setShowAllSet] = useState<Set<string>>(() => new Set());
   const [today, setToday] = useState<string>(() => format(new Date(), "yyyy-MM-dd"));
@@ -296,6 +290,32 @@ export function PostPlannerTable({
   const [dismissedPlaceholders, setDismissedPlaceholders] = useState<Set<string>>(
     () => readDismissedPlaceholders(format(new Date(), "yyyy-MM-dd")),
   );
+
+  /**
+   * User-initiated placeholder rows. Created locally when the user clicks
+   * "+ New page" (per-brand) or "+ Add to status" (per-phase footer) so
+   * the planner shows a visible row immediately — slideout opens off to
+   * the side, and without this feedback users assume nothing happened
+   * and keep retrying.
+   *
+   * Pure client state. NO DB write (the /api/posts/draft endpoint is
+   * gated and we don't want orphan rows). Each entry is keyed by a
+   * monotonic id encoded with the `placeholder:` prefix so the existing
+   * `isPlaceholderRow` check picks it up and renders the dashed-border
+   * "Click to fill slot" affordance.
+   *
+   * Lifecycle = one slideout session: entries are cleared when the
+   * slideout closes (parent bumps `refreshKey`) and any newly-saved
+   * posts come back as real rows on the next fetch.
+   */
+  const [extraPlaceholders, setExtraPlaceholders] = useState<
+    ReadonlyArray<{
+      readonly id: string;
+      readonly campaignId: string;
+      readonly slotIndex: number;
+      readonly createdAt: number;
+    }>
+  >([]);
 
   /**
    * FIX 2 — confirm dialog for deleting SCHEDULED / PUBLISHING posts.
@@ -392,12 +412,15 @@ export function PostPlannerTable({
     fetchData();
     setDeviations(readDeviationSet());
     setShowAllSet(readShowAllSet());
-    setView(readView());
   }, [fetchData]);
 
   useEffect(() => {
     if (prevRefreshKey.current !== refreshKey) {
       prevRefreshKey.current = refreshKey;
+      // Slideout closed (parent bumps refreshKey on close) — drop any
+      // user-initiated placeholder rows. The fetchData call below will
+      // replace them with real rows for any posts the user saved.
+      setExtraPlaceholders([]);
       fetchData();
     }
   }, [refreshKey, fetchData]);
@@ -425,8 +448,8 @@ export function PostPlannerTable({
     // Hide orphan drafts (see lib/planner/orphan-filter.ts) — leftover
     // pre-hotfix-#27 stub rows users can't clean up via the UI.
     const real = (posts as PlannerPost[]).filter((p) => !isOrphanDraft(p));
-    return visiblePostsForView(real, view);
-  }, [posts, view]);
+    return visiblePostsForView(real);
+  }, [posts]);
 
   /**
    * Augment the visible-posts list with synthetic placeholder rows that
@@ -452,9 +475,28 @@ export function PostPlannerTable({
     });
     // FIX 2 — drop any placeholders the user dismissed via the hover-X.
     const kept = placeholders.filter((p) => !dismissedPlaceholders.has(p.id));
-    if (kept.length === 0) return visiblePosts;
-    return [...visiblePosts, ...kept];
-  }, [visiblePosts, campaigns, today, query, dismissedPlaceholders]);
+    // User-initiated placeholders from "+ New page" / "+ Add to status"
+    // clicks. They render the same dashed-border "Click to fill slot"
+    // affordance (the renderer keys off `isPlaceholderRow(id)`), giving
+    // the user instant visual feedback while the slideout opens.
+    const userRows: PlannerPost[] = extraPlaceholders.map((e) => ({
+      id: e.id,
+      status: "SCHEDULED",
+      creativePhase: "NOT_STARTED",
+      description: null,
+      scheduledAt: new Date(e.createdAt).toISOString(),
+      campaignId: e.campaignId || null,
+    }));
+    if (kept.length === 0 && userRows.length === 0) return visiblePosts;
+    return [...visiblePosts, ...kept, ...userRows];
+  }, [
+    visiblePosts,
+    campaigns,
+    today,
+    query,
+    dismissedPlaceholders,
+    extraPlaceholders,
+  ]);
 
   const grouped: PhaseGroup[] = useMemo(() => {
     return groupPosts(postsWithPlaceholders, campaigns as PlannerCampaign[]);
@@ -485,8 +527,8 @@ export function PostPlannerTable({
   );
 
   const sections = useMemo(
-    () => buildSections(filtered, view, query),
-    [filtered, view, query],
+    () => buildSections(filtered, query),
+    [filtered, query],
   );
 
   const handleTogglePhase = useCallback((phase: CreativePhase) => {
@@ -1165,14 +1207,6 @@ export function PostPlannerTable({
    */
   const activePost = activeId ? findPostById(activeId) ?? null : null;
 
-  const handleViewChange = useCallback((next: PlannerView) => {
-    setView((prev) => {
-      if (prev === next) return prev;
-      writeView(next);
-      return next;
-    });
-  }, []);
-
   /**
    * Ref to createDraftPost so handleRowClick can call into it without a
    * forward-reference compile error (createDraftPost is declared later in
@@ -1426,12 +1460,34 @@ export function PostPlannerTable({
    * "+ New page" inside a brand group → open the slideout in pure CREATE
    * mode (no existingPostId), pre-bound to that campaign. Matches the
    * pre-redesign UX where the slideout shows the full create form.
+   *
+   * Inserts a transient user placeholder row BEFORE opening the slideout
+   * so the user sees immediate visual feedback that their click landed.
+   * The placeholder lives in `extraPlaceholders` (pure client state, NO
+   * DB write) and clears when the slideout closes via the refreshKey
+   * effect below.
    */
   const handleNewInBrand = useCallback(
     (campaignId: string) => {
       const scheduled = new Date();
       scheduled.setHours(9, 0, 0, 0);
       const date = scheduled.toISOString().slice(0, 10);
+      setExtraPlaceholders((prev) => {
+        // Stack consecutive clicks using a slot offset above QUICK_ADD_SLOT
+        // so each id is unique and the existing `placeholder:` prefix is
+        // preserved (isPlaceholderRow + the dashed-border renderer both
+        // recognise this shape — see lib/planner/placeholder-rows.ts).
+        const slotIndex = QUICK_ADD_SLOT + prev.length + 1;
+        return [
+          ...prev,
+          {
+            id: makePlaceholderId(campaignId, date, slotIndex),
+            campaignId,
+            slotIndex,
+            createdAt: Date.now(),
+          },
+        ];
+      });
       onRowClick(campaignId, date, undefined, QUICK_ADD_SLOT);
     },
     [onRowClick],
@@ -1442,11 +1498,28 @@ export function PostPlannerTable({
    * footer). Opens the slideout in pure CREATE mode so the user sees the
    * full create form. The phase the user clicked is informational only —
    * the slideout doesn't currently accept a phase prefill.
+   *
+   * Inserts a transient user placeholder row BEFORE opening the slideout
+   * (same rationale as handleNewInBrand). The placeholder has no campaign
+   * binding so it renders under the "uncategorized" brand group — the
+   * primary affordance is the immediate visual feedback.
    */
   const handleAddToPhase = useCallback(
     (_phase: CreativePhase) => {
       void _phase; // reserved for future slideout phase prefill support
       const args = deriveAddPostArgs(today);
+      setExtraPlaceholders((prev) => {
+        const slotIndex = QUICK_ADD_SLOT + prev.length + 1;
+        return [
+          ...prev,
+          {
+            id: makePlaceholderId(args.campaignId, args.date, slotIndex),
+            campaignId: args.campaignId,
+            slotIndex,
+            createdAt: Date.now(),
+          },
+        ];
+      });
       onRowClick(args.campaignId, args.date, undefined, args.slotIndex);
     },
     [onRowClick, today],
@@ -1493,31 +1566,6 @@ export function PostPlannerTable({
       }}
     >
     <div className="space-y-4">
-      <div
-        className="inline-flex items-center gap-1 p-1 surface-secondary rounded-lg w-fit"
-        role="group"
-        aria-label="Planner view"
-      >
-        {(["active", "all"] as const).map((v) => {
-          const isActive = view === v;
-          return (
-            <button
-              key={v}
-              type="button"
-              aria-pressed={isActive}
-              onClick={() => handleViewChange(v)}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 ${
-                isActive
-                  ? "bg-[var(--surface)] text-themed shadow-sm"
-                  : "text-themed-dim hover:text-themed-muted"
-              }`}
-            >
-              {v === "active" ? "Active" : "All"}
-            </button>
-          );
-        })}
-      </div>
-
       <div className="flex items-center gap-3">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-themed-dim" />
@@ -2105,33 +2153,44 @@ function Row({
   // look: rounded card, brand-color left border, more padding, soft border,
   // hover:shadow lift. Keeps the same column layout so existing meta cells
   // (Phase, Status, Platforms, Reference, Scheduled, Views) render in place.
+  // Drag listeners are spread onto the row container (not the tiny grip
+  // icon button) so users can click-and-drag anywhere on the row to
+  // reorder. dnd-kit PointerSensor has activationConstraint distance=6,
+  // so a click without movement still triggers `onClick` (slideout open);
+  // 6+ px of movement starts a drag. The grip icon stays as a visual
+  // affordance + keyboard activation target.
+  const rowDragProps =
+    !isPlaceholder && dragListeners && dragAttrs
+      ? {
+          ...(dragAttrs as Record<string, unknown>),
+          ...(dragListeners as Record<string, (e: unknown) => void>),
+        }
+      : {};
+
   return (
     <div
       role="row"
       data-placeholder={isPlaceholder ? "true" : undefined}
+      data-testid="planner-row"
       onClick={onClick}
-      className={`group relative grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-3 text-xs items-center cursor-pointer rounded-xl transition-all ${
+      {...rowDragProps}
+      className={`group relative grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
         isPlaceholder
-          ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100"
-          : "border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed"
+          ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100 cursor-pointer"
+          : "border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed cursor-grab active:cursor-grabbing"
       } ${isDragging ? "shadow-2xl" : ""}`}
       style={{ borderLeft: `3px ${isPlaceholder ? "dashed" : "solid"} ${brandColor}` }}
     >
-      {/* FIX 4 — Drag handle. Only rendered for real (non-placeholder)
-          rows. Sits absolutely so it doesn't shift the row's column
-          grid. Reveals on hover; always reachable via keyboard via the
-          dnd-kit `attributes` on this button. */}
-      {!isPlaceholder && dragListeners && dragAttrs && (
-        <button
-          type="button"
-          aria-label="Drag to reorder"
-          {...dragAttrs}
-          {...(dragListeners as Record<string, (e: unknown) => void>)}
-          onClick={(e) => e.stopPropagation()}
-          className="absolute -left-5 top-1/2 -translate-y-1/2 p-1 text-themed-dim opacity-0 group-hover:opacity-100 hover:text-themed-muted cursor-grab active:cursor-grabbing focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-blue-600/60 rounded transition-opacity"
+      {/* Drag-handle visual cue. The actual drag listeners live on the
+          row container (above) — this icon is a discoverability + keyboard
+          affordance only. */}
+      {!isPlaceholder && (
+        <div
+          aria-hidden="true"
+          className="absolute -left-5 top-1/2 -translate-y-1/2 p-1 text-themed-dim opacity-0 group-hover:opacity-100 pointer-events-none"
         >
           <GripVertical className="w-3.5 h-3.5" />
-        </button>
+        </div>
       )}
 
       {/* FIX 2 — Hover-reveal X delete icon. Real <button> for a11y
