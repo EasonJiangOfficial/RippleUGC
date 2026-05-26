@@ -42,10 +42,14 @@ interface PostForNotification {
   id: string;
   description: string;
   scheduledAt: Date;
-  // Nullable because the underlying Prisma column is nullable per
-  // migration `20260524_scheduled_post_nullable_video_id_for_drafts`.
-  // The notify path is only invoked for posts with a video, so we
-  // tolerate the broader type and short-circuit if it ever lands null.
+  /**
+   * Nullable as of the draft-row migration — DRAFT posts created via
+   * POST /api/posts/draft start with no linked video. notifyNewPost is
+   * only invoked from the regular schedule path (POST /api/posts) where
+   * videoId is still required, so this widening is purely a type-level
+   * compatibility fix. The video lookup tolerates null via an explicit
+   * guard.
+   */
   videoId: string | null;
   status: string;
   campaign: { id: string; name: string } | null;
@@ -84,7 +88,10 @@ export async function notifyNewPost(post: PostForNotification): Promise<NotifyRe
     return result;
   }
 
-  // Generate a long-lived signed URL for the video (24 hours)
+  // Generate a long-lived signed URL for the video (24 hours). Null
+  // videoId means the post is still a DRAFT — notifyNewPost shouldn't
+  // be invoked on drafts, but guard so a stray call falls back to "no
+  // video" cleanly instead of throwing on `findUnique({ id: null })`.
   const video = post.videoId
     ? await prisma.video.findUnique({ where: { id: post.videoId } })
     : null;

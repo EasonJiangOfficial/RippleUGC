@@ -1,0 +1,219 @@
+/**
+ * Tests for POST /api/posts/draft — handler-level integration test.
+ *
+ * Complements __tests__/api/posts-draft-schema.test.ts (which covers the
+ * zod schema). This file exercises the route handler end-to-end with the
+ * session, plan, rate-limit, and Prisma layers mocked so we can:
+ *
+ *   1. Verify unauthorized callers get 401.
+ *   2. Verify plan-gated users get 403.
+ *   3. Verify rate-limit triggers 429.
+ *   4. Verify ownership check on campaignId.
+ *   5. Verify a valid request creates a draft and returns the expected
+ *      shape (matches GET /api/posts list items so the client can splice
+ *      directly into local state).
+ *   6. Verify default scheduledAt + creativePhase application.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+// ─── Mocks ──────────────────────────────────────────────────────────────────
+
+const requireSessionMock = vi.fn();
+const checkRateLimitMock = vi.fn();
+const canCreatePostMock = vi.fn();
+const campaignFindFirstMock = vi.fn();
+const scheduledPostCreateMock = vi.fn();
+
+vi.mock("@/lib/session", () => ({
+  requireSession: () => requireSessionMock(),
+}));
+
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: (...args: unknown[]) => checkRateLimitMock(...args),
+}));
+
+vi.mock("@/lib/plan", () => ({
+  canCreatePost: (uid: string) => canCreatePostMock(uid),
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    campaign: {
+      findFirst: (args: unknown) => campaignFindFirstMock(args),
+    },
+    scheduledPost: {
+      create: (args: unknown) => scheduledPostCreateMock(args),
+    },
+  },
+}));
+
+// Import AFTER mocks are wired so the route picks up the mocked modules.
+import { POST } from "@/app/api/posts/draft/route";
+
+function makeRequest(body: unknown): NextRequest {
+  return new NextRequest("http://localhost/api/posts/draft", {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  // Sensible defaults — happy path. Individual tests override as needed.
+  requireSessionMock.mockResolvedValue({ userId: "user-1", error: null });
+  checkRateLimitMock.mockResolvedValue({ allowed: true });
+  canCreatePostMock.mockResolvedValue({ allowed: true });
+  campaignFindFirstMock.mockResolvedValue({ id: "cmp-1" });
+  scheduledPostCreateMock.mockImplementation(({ data }: any) =>
+    Promise.resolve({
+      id: "draft-123",
+      userId: data.userId,
+      campaignId: data.campaignId ?? null,
+      description: data.description,
+      scheduledAt: data.scheduledAt,
+      status: data.status,
+      creativePhase: data.creativePhase,
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+      campaign: data.campaignId
+        ? { id: "cmp-1", name: "Test", color: "#000", brandId: null }
+        : null,
+    }),
+  );
+});
+
+// ─── Auth + gating ─────────────────────────────────────────────────────────
+
+describe("POST /api/posts/draft — auth + gating", () => {
+  it("returns 401 when the session is missing", async () => {
+    requireSessionMock.mockResolvedValueOnce({
+      userId: null,
+      error: new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 401,
+      }),
+    });
+
+    const res = await POST(makeRequest({}));
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 429 when the rate-limit budget is exhausted", async () => {
+    checkRateLimitMock.mockResolvedValueOnce({ allowed: false });
+
+    const res = await POST(makeRequest({}));
+    expect(res.status).toBe(429);
+    const body = await res.json();
+    expect(body.error).toMatch(/too many requests/i);
+  });
+
+  it("returns 403 when the user's plan blocks post creation", async () => {
+    canCreatePostMock.mockResolvedValueOnce({
+      allowed: false,
+      reason: "Free plan limit reached",
+    });
+
+    const res = await POST(makeRequest({}));
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(body.error).toMatch(/free plan/i);
+    expect(body.upgradeRequired).toBe(true);
+  });
+
+  it("returns 400 when the body has an invalid campaignId (empty string)", async () => {
+    const res = await POST(makeRequest({ campaignId: "" }));
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 400 when the body has an invalid scheduledAt (not ISO)", async () => {
+    const res = await POST(makeRequest({ scheduledAt: "tomorrow at 5" }));
+    expect(res.status).toBe(400);
+  });
+});
+
+// ─── Ownership ─────────────────────────────────────────────────────────────
+
+describe("POST /api/posts/draft — campaign ownership", () => {
+  it("returns 404 when the provided campaignId does not belong to the user", async () => {
+    campaignFindFirstMock.mockResolvedValueOnce(null);
+
+    const res = await POST(makeRequest({ campaignId: "stolen-cmp" }));
+    expect(res.status).toBe(404);
+    // Verify the ownership query was actually scoped to the session user.
+    expect(campaignFindFirstMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "stolen-cmp", userId: "user-1" },
+      }),
+    );
+    expect(scheduledPostCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("skips the ownership check entirely when no campaignId is supplied", async () => {
+    const res = await POST(makeRequest({}));
+    expect(res.status).toBe(201);
+    expect(campaignFindFirstMock).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Defaults ──────────────────────────────────────────────────────────────
+
+describe("POST /api/posts/draft — defaults", () => {
+  it("creates a draft with creativePhase=NOT_STARTED and scheduledAt today @ 09:00 when none provided", async () => {
+    const res = await POST(makeRequest({}));
+    expect(res.status).toBe(201);
+
+    const callArgs = scheduledPostCreateMock.mock.calls[0][0];
+    expect(callArgs.data.creativePhase).toBe("NOT_STARTED");
+    expect(callArgs.data.userId).toBe("user-1");
+    expect(callArgs.data.status).toBe("SCHEDULED");
+    expect(callArgs.data.description).toBe("");
+
+    // scheduledAt should be today at 09:00.
+    const sched = new Date(callArgs.data.scheduledAt);
+    expect(sched.getHours()).toBe(9);
+    expect(sched.getMinutes()).toBe(0);
+  });
+
+  it("honors caller-supplied creativePhase", async () => {
+    const res = await POST(makeRequest({ creativePhase: "EDITING" }));
+    expect(res.status).toBe(201);
+    const callArgs = scheduledPostCreateMock.mock.calls[0][0];
+    expect(callArgs.data.creativePhase).toBe("EDITING");
+  });
+
+  it("honors caller-supplied scheduledAt", async () => {
+    const iso = "2026-12-25T17:30:00.000Z";
+    const res = await POST(makeRequest({ scheduledAt: iso }));
+    expect(res.status).toBe(201);
+    const callArgs = scheduledPostCreateMock.mock.calls[0][0];
+    expect(new Date(callArgs.data.scheduledAt).toISOString()).toBe(iso);
+  });
+});
+
+// ─── Response shape ────────────────────────────────────────────────────────
+
+describe("POST /api/posts/draft — response shape", () => {
+  it("returns the row shape the planner client splices into local state", async () => {
+    const res = await POST(makeRequest({ campaignId: "cmp-1" }));
+    expect(res.status).toBe(201);
+
+    const body = await res.json();
+    // All keys the client's `GET /api/posts` list items expose.
+    expect(body).toMatchObject({
+      id: expect.any(String),
+      status: "SCHEDULED",
+      description: "",
+      scheduledAt: expect.any(String),
+      campaignId: "cmp-1",
+      video: null,
+      targets: [],
+      creativePhase: "NOT_STARTED",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+      campaign: expect.objectContaining({ id: "cmp-1" }),
+    });
+  });
+});

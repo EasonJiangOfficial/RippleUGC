@@ -2,41 +2,53 @@
  * Collapse-state persistence for the Notion-style post planner.
  *
  * Each row in the two-level structure has a unique key:
- *   - Status row:  "status:SCHEDULED"
- *   - Brand row:   "brand:SCHEDULED:<brandGroupKey>"
+ *   - Phase row:   "phase:FILMING"
+ *   - Brand row:   "brand:FILMING:<brandGroupKey>"
  *
  * STORAGE MODEL: a single Set<string> of keys that have "deviated from
  * default". Defaults are:
- *   - Active statuses (PUBLISHING / SCHEDULED / PENDING_APPROVAL) → expanded
- *   - Terminal statuses (PUBLISHED / FAILED / CANCELLED / REJECTED /
- *     PARTIALLY_PUBLISHED) → collapsed
+ *   - Active phases (NOT_STARTED / FILMING / EDITING / FEEDBACK) → expanded
+ *   - Terminal phases (POSTED) → collapsed
  *   - Brand groups → expanded
  *
  * If a key is in the set, the row is rendered with the opposite of its
  * default. This means a fresh user with no localStorage sees the right
  * defaults, AND the set stays small for typical usage.
+ *
+ * Storage key is bumped to v2 to invalidate the legacy PostStatus-based
+ * deviation set — the old "status:SCHEDULED" keys would all read as
+ * "deviated from default" against the new phase axis, silently flipping
+ * every section to its non-default state on first load for existing users.
  */
 
-import { ACTIVE_STATUSES, PostStatus } from "./grouping";
+import { ACTIVE_PHASES, type CreativePhase } from "./creative-phase";
 
-const STORAGE_KEY = "planner-table-deviations-v1";
+const STORAGE_KEY = "planner-table-deviations-v2";
+
+/**
+ * Storage key for FIX 3 — "Show all" per (phase, brandGroupKey).
+ * Separate from the deviation set so the existing expand/collapse
+ * semantics aren't muddied. Default for every brand group is
+ * collapsed-to-first-10; presence in this set means "user clicked
+ * Show all, render every row".
+ */
+const SHOW_ALL_STORAGE_KEY = "planner-table-show-all-v1";
+
+/** Cap before the per-brand row list is truncated and the "Show all" link appears. */
+export const ROW_LIMIT_PER_BRAND = 10;
 
 // ─── Key builders ───────────────────────────────────────────────────────────
 
-export function statusKey(status: PostStatus): string {
-  return `status:${status}`;
+export function phaseKey(phase: CreativePhase): string {
+  return `phase:${phase}`;
 }
 
-export function brandKey(status: PostStatus, brandGroupKey: string): string {
-  return `brand:${status}:${brandGroupKey}`;
+export function brandKey(phase: CreativePhase, brandGroupKey: string): string {
+  return `brand:${phase}:${brandGroupKey}`;
 }
 
 // ─── Storage helpers ────────────────────────────────────────────────────────
 
-/**
- * Read deviation keys from localStorage. Returns an empty Set on any error
- * (SSR, quota, JSON corruption) — collapse state is never load-bearing.
- */
 export function readDeviationSet(): Set<string> {
   if (typeof window === "undefined") return new Set();
   try {
@@ -54,12 +66,6 @@ export function readDeviationSet(): Set<string> {
   }
 }
 
-/**
- * Write the deviation set to localStorage.
- *
- * Swallows quota / availability errors — collapse state is a nice-to-have,
- * not a correctness requirement.
- */
 export function writeDeviationSet(deviations: ReadonlySet<string>): void {
   if (typeof window === "undefined") return;
   try {
@@ -74,9 +80,9 @@ export function writeDeviationSet(deviations: ReadonlySet<string>): void {
 
 // ─── Default lookup ─────────────────────────────────────────────────────────
 
-/** Whether a status group defaults to expanded (true) or collapsed (false). */
-export function statusDefaultExpanded(status: PostStatus): boolean {
-  return ACTIVE_STATUSES.has(status);
+/** Whether a phase group defaults to expanded (true) or collapsed (false). */
+export function phaseDefaultExpanded(phase: CreativePhase): boolean {
+  return ACTIVE_PHASES.has(phase);
 }
 
 /** Brand groups always default to expanded. */
@@ -86,34 +92,22 @@ export function brandDefaultExpanded(): boolean {
 
 // ─── Resolution helpers ─────────────────────────────────────────────────────
 
-/**
- * Whether a status row should currently render as expanded.
- *
- * - Default expanded, key in set → collapsed
- * - Default expanded, key NOT in set → expanded
- * - Default collapsed, key in set → expanded
- * - Default collapsed, key NOT in set → collapsed
- */
-export function isStatusExpanded(
-  status: PostStatus,
+export function isPhaseExpanded(
+  phase: CreativePhase,
   deviations: ReadonlySet<string>,
 ): boolean {
-  const def = statusDefaultExpanded(status);
-  const deviated = deviations.has(statusKey(status));
+  const def = phaseDefaultExpanded(phase);
+  const deviated = deviations.has(phaseKey(phase));
   return deviated ? !def : def;
 }
 
-/**
- * Whether a brand row inside a status should render as expanded.
- * Brands default to expanded; a deviation means user collapsed it.
- */
 export function isBrandExpanded(
-  status: PostStatus,
+  phase: CreativePhase,
   groupKey: string,
   deviations: ReadonlySet<string>,
 ): boolean {
   const def = brandDefaultExpanded();
-  const deviated = deviations.has(brandKey(status, groupKey));
+  const deviated = deviations.has(brandKey(phase, groupKey));
   return deviated ? !def : def;
 }
 
@@ -134,17 +128,80 @@ export function toggleKey(
   return next;
 }
 
-export function toggleStatusKey(
-  status: PostStatus,
+export function togglePhaseKey(
+  phase: CreativePhase,
   current: ReadonlySet<string>,
 ): Set<string> {
-  return toggleKey(current, statusKey(status));
+  return toggleKey(current, phaseKey(phase));
 }
 
 export function toggleBrandKey(
-  status: PostStatus,
+  phase: CreativePhase,
   groupKey: string,
   current: ReadonlySet<string>,
 ): Set<string> {
-  return toggleKey(current, brandKey(status, groupKey));
+  return toggleKey(current, brandKey(phase, groupKey));
+}
+
+// ─── FIX 3 — Show all (per-brand row-limit override) ───────────────────────
+
+/**
+ * Key for a brand's "Show all" expansion state. Independent from the
+ * collapse deviation set so the two affordances can't accidentally
+ * collide on each other's defaults.
+ */
+export function showAllKey(phase: CreativePhase, groupKey: string): string {
+  return `${phase}:${groupKey}`;
+}
+
+/** Read persisted "Show all" keys from localStorage. Empty set on SSR. */
+export function readShowAllSet(): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(SHOW_ALL_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    const out = new Set<string>();
+    for (const v of parsed) {
+      if (typeof v === "string") out.add(v);
+    }
+    return out;
+  } catch {
+    return new Set();
+  }
+}
+
+/** Persist the "Show all" set. No-op on SSR / inaccessible storage. */
+export function writeShowAllSet(set: ReadonlySet<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      SHOW_ALL_STORAGE_KEY,
+      JSON.stringify([...set]),
+    );
+  } catch {
+    /* localStorage unavailable */
+  }
+}
+
+/** Returns true when the (phase, brand) section should render every row. */
+export function isShowAll(
+  phase: CreativePhase,
+  groupKey: string,
+  set: ReadonlySet<string>,
+): boolean {
+  return set.has(showAllKey(phase, groupKey));
+}
+
+/**
+ * Immutable toggle for "Show all". Returns a NEW Set so the caller can
+ * compare references to detect changes.
+ */
+export function toggleShowAll(
+  phase: CreativePhase,
+  groupKey: string,
+  current: ReadonlySet<string>,
+): Set<string> {
+  return toggleKey(current, showAllKey(phase, groupKey));
 }

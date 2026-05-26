@@ -31,11 +31,13 @@ const patchSchema = z.object({
   // "Filming + Editing" / draft state, PENDING_APPROVAL is "Feedback",
   // CANCELLED ends the post.
   status: z.enum(["SCHEDULED", "PENDING_APPROVAL", "CANCELLED"]).optional(),
-  // Planner-only stage marker for content-creation workflow.
-  // null clears it (post falls back to status-derived column).
-  pipelineStage: z
+  // Planner-only creative-production phase. Drives the planner's section
+  // grouping. Independent of `status` — any phase can be set from any
+  // status (no transition matrix). The worker auto-syncs `POSTED` when
+  // it flips status to PUBLISHED / PARTIALLY_PUBLISHED. The DB column is
+  // non-null with default NOT_STARTED so we don't accept null here.
+  creativePhase: z
     .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"])
-    .nullable()
     .optional(),
   // When the user manually flips stage to POSTED, they can attach the
   // live IG / TikTok URLs. We persist them on the ScheduledPost so the
@@ -46,6 +48,16 @@ const patchSchema = z.object({
       tiktok: z.string().url().optional(),
     })
     .optional(),
+  // FIX 4 — drag-and-drop sort order. The client picks a midpoint
+  // between adjacent rows' sortOrders (see lib/planner/sort-order.ts)
+  // and PATCHes the moved row. Cross-phase moves combine a sortOrder
+  // with a creativePhase change in the SAME request — the server
+  // applies both transactionally so the row never appears in the
+  // wrong section. The editable-statuses gate (below) is BYPASSED for
+  // sortOrder-only / sortOrder+creativePhase requests for the same
+  // reason creativePhase is bypassed: reordering is independent of
+  // the publishing pipeline.
+  sortOrder: z.number().int().min(1).max(2_000_000_000).optional(),
 });
 
 type Params = { params: Promise<{ id: string }> };
@@ -542,19 +554,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  // Statuses the creator can still edit / move out of via this PATCH route.
-  // REJECTED is included so the creator can fix-and-requeue (matrix allows
-  // REJECTED → SCHEDULED / PENDING_APPROVAL).
-  const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL", "REJECTED"];
-  if (!editableStatuses.includes(post.status)) {
-    return NextResponse.json(
-      { error: post.status === "PUBLISHING"
-        ? "This post is currently being published and cannot be edited"
-        : "Only scheduled, pending, failed, or rejected posts can be edited" },
-      { status: 409 }
-    );
-  }
-
+  // Parse FIRST so we can detect a creative-phase-only edit (which is
+  // allowed from any status, including PUBLISHED) before the editable-
+  // statuses guard rejects it. Per codex pre-design review: the creative
+  // workflow is independent of publishing, so creators must be able to
+  // tag a PUBLISHED post's phase or fix the phase on a CANCELLED post
+  // without first having to un-publish or un-cancel it.
   const body = await req.json();
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) {
@@ -564,19 +569,57 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, pipelineStage, manualPostUrls } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder } = parsed.data;
+
+  // Determine the OTHER fields the caller is also trying to change. The
+  // editable-statuses guard is BYPASSED only when the request is
+  // creativePhase-only (or creativePhase + manualPostUrls — manualPostUrls
+  // is tied to the manual "Posted" flow and only makes sense alongside a
+  // creativePhase change). A URL-only PATCH on a PUBLISHED post would
+  // sidestep the guard with no business reason — gate it.
+  // (Codex review pass 2 — P2.)
+  //
+  // FIX 4: sortOrder is treated like creativePhase — purely a planner
+  // affordance, independent of publishing. A POSTED row can still be
+  // reordered within its phase section without 409ing.
+  const editsOtherFields =
+    description !== undefined ||
+    hashtags !== undefined ||
+    script !== undefined ||
+    scheduledAt !== undefined ||
+    videoId !== undefined ||
+    postToAccountIds !== undefined ||
+    nextStatus !== undefined ||
+    (manualPostUrls !== undefined && creativePhase === undefined);
+
+  // Statuses the creator can still edit / move out of via this PATCH route.
+  // REJECTED is included so the creator can fix-and-requeue (matrix allows
+  // REJECTED → SCHEDULED / PENDING_APPROVAL). Bypass when the request only
+  // touches creativePhase (independent axis — see comment above).
+  const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL", "REJECTED"];
+  if (editsOtherFields && !editableStatuses.includes(post.status)) {
+    return NextResponse.json(
+      { error: post.status === "PUBLISHING"
+        ? "This post is currently being published and cannot be edited"
+        : "Only scheduled, pending, failed, or rejected posts can be edited" },
+      { status: 409 }
+    );
+  }
   const newDate = scheduledAt ? new Date(scheduledAt) : undefined;
 
   // Reschedule path: FAILED → SCHEDULED retry. Only treat the request as a
-  // reschedule when the user either omits `nextStatus` (implicit retry) or
-  // explicitly sends `SCHEDULED`. Any other nextStatus (CANCELLED to give
-  // up, PENDING_APPROVAL to re-submit, etc.) must run through the
-  // transition matrix so we don't silently rewrite the user's intent.
-  // Without this carve-out the reschedule block below would clobber every
-  // FAILED edit to SCHEDULED, bypassing the matrix entirely.
+  // reschedule when the caller actually expresses retry intent — i.e.
+  // provides a new scheduledAt OR explicitly sends `status: SCHEDULED`.
+  // Without the `(newDate || explicit SCHEDULED)` guard, a `creativePhase`-
+  // only edit on a FAILED post would fall through to the "new scheduledAt
+  // required" branch and 400 — codex-review pass on creativePhase merge
+  // caught this. The creative-phase axis is independent of publishing so
+  // creators must be able to tag/move the phase of a FAILED post without
+  // rescheduling it.
   const isReschedule =
     post.status === "FAILED" &&
-    (nextStatus === undefined || nextStatus === "SCHEDULED");
+    (nextStatus === "SCHEDULED" ||
+      (nextStatus === undefined && newDate !== undefined));
 
   // ─── Status transition validation ────────────────────────────────────────
   //
@@ -666,9 +709,17 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       ...(nextStatus && !isReschedule && nextStatus !== post.status
         ? { status: nextStatus }
         : {}),
-      // Pipeline stage marker (Stages planner view). Independent of
-      // status — purely a content-creation workflow tag.
-      ...(pipelineStage !== undefined ? { pipelineStage } : {}),
+      // Creative-production phase. Independent of status — purely a
+      // content-creation workflow tag. No transition matrix; any value
+      // accepted (zod restricts the literal set). The worker auto-syncs
+      // `POSTED` when it flips status to PUBLISHED / PARTIALLY_PUBLISHED.
+      ...(creativePhase !== undefined ? { creativePhase } : {}),
+      // FIX 4 — planner DnD sort order. The client computes a midpoint
+      // between adjacent rows and PATCHes the moved row; the server
+      // just persists the integer. Cross-phase moves combine `sortOrder`
+      // with `creativePhase` in the SAME request so the move appears
+      // atomically in the destination section.
+      ...(sortOrder !== undefined ? { sortOrder } : {}),
       // Manual "Posted" URLs: persisted as JSON for the sync worker.
       ...(manualPostUrls
         ? { manualPostUrls: manualPostUrls as object }
@@ -713,9 +764,24 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     });
   }
 
-  // If the time changed, (re)schedule the BullMQ job
-  // Only enqueue if the post is SCHEDULED (not PENDING_APPROVAL — that gets enqueued on approval)
-  if (newDate && (updated.status === "SCHEDULED" || isReschedule)) {
+  // If the time changed, (re)schedule the BullMQ job.
+  //
+  // Only enqueue if ALL of:
+  //   - post status is SCHEDULED (PENDING_APPROVAL enqueues on approval)
+  //   - OR we're rescheduling a FAILED post
+  //   - AND there's a real video attached (drafts have videoId = null)
+  //   - AND at least one PostTarget exists (drafts have zero targets)
+  //
+  // Without the video + target guards a PATCH scheduledAt on a draft would
+  // queue a publish job that crashes the worker on its precondition checks.
+  // Count targets via the DB because `updated` from prisma.scheduledPost
+  // .update above doesn't include the targets relation.
+  const canEnqueue =
+    Boolean(newDate) &&
+    (updated.status === "SCHEDULED" || isReschedule) &&
+    Boolean(updated.videoId) &&
+    (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
+  if (canEnqueue && newDate) {
     try {
       // Try removing existing job (may not exist or may be active)
       const job = await postQueue.getJob(`post-${id}`);
@@ -750,9 +816,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
-  // Notify SSE subscribers of the update
+  // Notify SSE subscribers of the update. Include creativePhase so the
+  // planner can react to phase changes in realtime (per codex pre-design
+  // point 6 — without this, rows lag the new phase grouping until the
+  // next 15s poll). FIX 4: include sortOrder too so cross-tab DnD stays
+  // in sync without waiting for the polling refresh.
   publishPostEvent(id, {
     status: updated.status,
+    creativePhase: updated.creativePhase,
+    sortOrder: updated.sortOrder,
     ...(newDate ? { scheduledAt: newDate.toISOString() } : {}),
   });
 
