@@ -37,3 +37,16 @@ export function canPostForUser(
  */
 export const YOUTUBE_ENABLED: boolean =
   process.env.NEXT_PUBLIC_YOUTUBE_ENABLED !== "false";
+
+/**
+ * Disabled per hotfix — was creating orphan-draft rows users couldn't
+ * delete cleanly. The planner no longer calls POST /api/posts/draft
+ * (see hotfix #27). This flag stays off so a future regression that
+ * re-wires the endpoint has to flip it explicitly.
+ *
+ * Default off. To re-enable for an experiment, set
+ *   PLANNER_OPTIMISTIC_DRAFTS=true
+ * in the relevant env file.
+ */
+export const PLANNER_OPTIMISTIC_DRAFTS: boolean =
+  process.env.PLANNER_OPTIMISTIC_DRAFTS === "true";

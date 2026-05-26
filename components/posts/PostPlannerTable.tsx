@@ -107,6 +107,11 @@ import {
   writeShowAllSet,
 } from "@/lib/planner/collapse-state";
 import {
+  readDismissedPlaceholders,
+  writeDismissedPlaceholders,
+} from "@/lib/planner/placeholder-dismissals";
+import { isOrphanDraft } from "@/lib/planner/orphan-filter";
+import {
   sliceBrandPosts,
 } from "@/lib/planner/brand-row-limit";
 import {
@@ -284,12 +289,12 @@ export function PostPlannerTable({
   const prevRefreshKey = useRef(refreshKey);
 
   /**
-   * FIX 2 — placeholder rows the user dismissed (X icon). Stored as a
-   * Set of placeholder ids so a dismissal survives polling refreshes
-   * for the rest of the session (resets at midnight when `today` ticks).
+   * FIX 2 — placeholder rows the user dismissed (X icon). Persisted to
+   * localStorage keyed by today's local date so dismissals survive page
+   * refresh + parent remount. Auto-expires at midnight via the date key.
    */
   const [dismissedPlaceholders, setDismissedPlaceholders] = useState<Set<string>>(
-    () => new Set(),
+    () => readDismissedPlaceholders(format(new Date(), "yyyy-MM-dd")),
   );
 
   /**
@@ -313,13 +318,9 @@ export function PostPlannerTable({
     null,
   );
 
-  /**
-   * FIX 4 — clear today's date set whenever it rolls over so dismissed
-   * placeholder ids (which encode today's date) are freshly available
-   * to be regenerated.
-   */
+  /** Midnight rollover: load the dismissed-placeholder set for the new date. */
   useEffect(() => {
-    setDismissedPlaceholders(new Set());
+    setDismissedPlaceholders(readDismissedPlaceholders(today));
   }, [today]);
 
   const setPendingPhaseSafe = useCallback(
@@ -421,7 +422,10 @@ export function PostPlannerTable({
   }, []);
 
   const visiblePosts: PlannerPost[] = useMemo(() => {
-    return visiblePostsForView(posts as PlannerPost[], view);
+    // Hide orphan drafts (see lib/planner/orphan-filter.ts) — leftover
+    // pre-hotfix-#27 stub rows users can't clean up via the UI.
+    const real = (posts as PlannerPost[]).filter((p) => !isOrphanDraft(p));
+    return visiblePostsForView(real, view);
   }, [posts, view]);
 
   /**
@@ -526,14 +530,18 @@ export function PostPlannerTable({
    * naturally reset at midnight when the placeholder generator picks a
    * fresh date string.
    */
-  const handleDismissPlaceholder = useCallback((placeholderId: string) => {
-    setDismissedPlaceholders((prev) => {
-      if (prev.has(placeholderId)) return prev;
-      const next = new Set(prev);
-      next.add(placeholderId);
-      return next;
-    });
-  }, []);
+  const handleDismissPlaceholder = useCallback(
+    (placeholderId: string) => {
+      setDismissedPlaceholders((prev) => {
+        if (prev.has(placeholderId)) return prev;
+        const next = new Set(prev);
+        next.add(placeholderId);
+        writeDismissedPlaceholders(today, next); // persist across refresh
+        return next;
+      });
+    },
+    [today],
+  );
 
   /**
    * FIX 2 — DELETE a real post optimistically. Real rows in
