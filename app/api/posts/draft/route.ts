@@ -37,6 +37,7 @@ import { prisma } from "@/lib/prisma";
 import { canCreatePost } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
 
 // ─── Schema ────────────────────────────────────────────────────────────────
 
@@ -72,6 +73,15 @@ function defaultScheduledAt(now: Date = new Date()): Date {
 
 export async function POST(req: NextRequest) {
   try {
+    // Disabled per hotfix — was creating orphan-draft rows users couldn't
+    // delete cleanly. Flip PLANNER_OPTIMISTIC_DRAFTS=true to re-enable.
+    if (!PLANNER_OPTIMISTIC_DRAFTS) {
+      return NextResponse.json(
+        { error: "Endpoint disabled" },
+        { status: 410 },
+      );
+    }
+
     const { userId, error } = await requireSession();
     if (error) return error;
 

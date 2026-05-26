@@ -48,6 +48,14 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+// Feature flag — gate the entire route behind PLANNER_OPTIMISTIC_DRAFTS.
+// The flag defaults to OFF per hotfix; the existing happy-path tests below
+// need the route to actually run, so we mock it ON. A dedicated test
+// further down asserts the 410 behavior when it's OFF.
+vi.mock("@/lib/feature-flags", () => ({
+  PLANNER_OPTIMISTIC_DRAFTS: true,
+}));
+
 // Import AFTER mocks are wired so the route picks up the mocked modules.
 import { POST } from "@/app/api/posts/draft/route";
 
@@ -227,5 +235,33 @@ describe("POST /api/posts/draft — response shape", () => {
       referenceVideoSnapshot: null,
       campaign: expect.objectContaining({ id: "cmp-1" }),
     });
+  });
+});
+
+// ─── Feature-flag gate ─────────────────────────────────────────────────────
+
+describe("POST /api/posts/draft — feature flag gate", () => {
+  it("returns 410 Gone when PLANNER_OPTIMISTIC_DRAFTS is disabled", async () => {
+    // Re-import the route with the flag forced OFF, mirroring the
+    // production default. The flag check fires before any downstream
+    // dependency is hit, so we only need to redefine that mock.
+    vi.resetModules();
+    vi.doMock("@/lib/feature-flags", () => ({
+      PLANNER_OPTIMISTIC_DRAFTS: false,
+    }));
+
+    const { POST: PostGated } = await import("@/app/api/posts/draft/route");
+    const req = new NextRequest("http://localhost/api/posts/draft", {
+      method: "POST",
+      body: JSON.stringify({}),
+      headers: { "Content-Type": "application/json" },
+    });
+    const res = await PostGated(req);
+    expect(res.status).toBe(410);
+
+    // Restore the default-on flag mock so any subsequent test in this
+    // file picks up the original.
+    vi.doUnmock("@/lib/feature-flags");
+    vi.resetModules();
   });
 });
