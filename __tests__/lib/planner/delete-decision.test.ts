@@ -1,14 +1,14 @@
 /**
- * Tests for lib/planner/delete-decision.ts — FIX 2 row-level X icon.
+ * Tests for lib/planner/delete-decision.ts — row-level X icon.
  *
  * The helper maps a post's (id, status, phase) to the action the UI
  * should take when the user clicks the X. Branch coverage:
  *
  *   - Placeholder ids always dismiss locally.
  *   - POSTED phase → hidden (X icon never renders).
- *   - SCHEDULED / PUBLISHING → confirm dialog.
- *   - Everything else (NOT_STARTED / FILMING / EDITING / FEEDBACK with
- *     non-SCHEDULED status) → optimistic DELETE.
+ *   - Everything else → optimistic DELETE. PostStatus is internal
+ *     pipeline state now and never user-visible, so the X always
+ *     deletes regardless of SCHEDULED / PUBLISHING / etc.
  */
 import { describe, it, expect } from "vitest";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
@@ -57,37 +57,38 @@ describe("deleteActionFor — POSTED rows hide the icon", () => {
   });
 });
 
-describe("deleteActionFor — confirm before destruction", () => {
-  it("SCHEDULED early-phase rows → confirm", () => {
+describe("deleteActionFor — optimistic delete (no confirm gate)", () => {
+  it("SCHEDULED + NOT_STARTED creativePhase returns delete (no confirm gate)", () => {
     expect(
       deleteActionFor({
         postId: "real-id",
         status: "SCHEDULED",
         creativePhase: "NOT_STARTED",
       }),
-    ).toBe("confirm");
+    ).toBe("delete");
+  });
+
+  it("SCHEDULED + FILMING returns delete (PostStatus is internal-only now)", () => {
     expect(
       deleteActionFor({
         postId: "real-id",
         status: "SCHEDULED",
         creativePhase: "FILMING",
       }),
-    ).toBe("confirm");
+    ).toBe("delete");
   });
 
-  it("PUBLISHING rows → confirm (don't trash a post mid-publish)", () => {
+  it("PUBLISHING + EDITING returns delete (no confirm — pipeline state is hidden)", () => {
     expect(
       deleteActionFor({
         postId: "real-id",
         status: "PUBLISHING",
         creativePhase: "EDITING",
       }),
-    ).toBe("confirm");
+    ).toBe("delete");
   });
-});
 
-describe("deleteActionFor — optimistic delete", () => {
-  it("NOT_STARTED draft (no status) → delete", () => {
+  it("NOT_STARTED draft (PENDING_APPROVAL) → delete", () => {
     expect(
       deleteActionFor({
         postId: "real-id",

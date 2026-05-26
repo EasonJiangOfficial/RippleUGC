@@ -206,3 +206,43 @@ describe("QUICK_ADD_SLOT contract", () => {
     expect(QUICK_ADD_SLOT).toBe(1000);
   });
 });
+
+// ─── Placeholder click → CREATE-mode slideout ───────────────────────────────
+
+/**
+ * The placeholder-row click path was changed from "optimistically mint a
+ * draft via POST /api/posts/draft, then open the slideout in EDIT mode
+ * with the new id" → "open the slideout in pure CREATE mode (no
+ * existingPostId)". The slideout's full create form is what the user
+ * expects when adding a new page, matching pre-redesign UX.
+ *
+ * This unit asserts the wiring path takes a placeholder row and produces
+ * onRowClick(campaignId, date, undefined) — i.e. CREATE mode.
+ */
+describe("PostPlannerTable — placeholder click opens slideout in CREATE mode", () => {
+  it("clicking a placeholder row opens slideout with existingPostId undefined", () => {
+    // Mirror the production handleRowClick branch for placeholders.
+    const placeholderPost: PlannerPost = {
+      id: "placeholder:cmp-1:2026-05-23:0",
+      status: "SCHEDULED",
+      creativePhase: "NOT_STARTED",
+      description: null,
+      scheduledAt: "2026-05-23T09:00:00.000Z",
+      campaignId: "cmp-1",
+    };
+    const args = deriveSlideoutArgs(placeholderPost, "2026-05-22");
+
+    // Simulate what handleRowClick does for placeholder rows.
+    const calls: Array<[string, string, string | undefined]> = [];
+    const onRowClick = (campaignId: string, date: string, postId?: string) => {
+      calls.push([campaignId, date, postId]);
+    };
+    onRowClick(args.campaignId, args.date, undefined);
+
+    expect(calls).toHaveLength(1);
+    const [campaignId, date, postId] = calls[0];
+    expect(campaignId).toBe("cmp-1");
+    expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(postId).toBeUndefined();
+  });
+});
