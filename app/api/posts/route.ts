@@ -16,6 +16,7 @@ import { getPublicUrl } from "@/lib/storage";
 import { createNotification } from "@/lib/notification-service";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { toNumOrNull } from "@/lib/money";
+import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 
 const createSchema = z.object({
   videoId: z.string().min(1),
@@ -301,6 +302,11 @@ export async function POST(req: NextRequest) {
       scheduledAt: scheduledDate,
       recordWarmup,
       status: initialStatus,
+      // Explicit sortOrder so new posts never inherit the 0 sentinel
+      // from the column default — see lib/planner/sort-order.ts. New
+      // rows always land at the top of their section, matching the
+      // /api/posts/draft endpoint's behaviour.
+      sortOrder: INITIAL_TOP_SORT_ORDER,
       ...(hashtags ? { hashtags } : {}),
       ...(firstComment ? { firstComment } : {}),
       ...(campaignId ? { campaignId } : {}),

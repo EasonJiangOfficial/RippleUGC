@@ -80,7 +80,6 @@ import {
   coerceStatus,
   deriveSlideoutArgs,
   groupPosts,
-  STATUS_PILL_STYLES,
   totalViewsForPost,
   platformsForPost,
   type PlannerCampaign,
@@ -624,10 +623,11 @@ export function PostPlannerTable({
   );
 
   /**
-   * FIX 2 — entry point from the row-level X icon. Decides between
-   * silent dismiss (placeholder), immediate delete (early phases), or
-   * a confirm dialog (SCHEDULED/PUBLISHING). POSTED is hidden upstream
-   * so the X icon never renders for it.
+   * Entry point from the row-level X icon. Decides between silent dismiss
+   * (placeholder) and immediate delete. PostStatus is internal pipeline
+   * state now — the only user-facing signal is creativePhase — so there's
+   * no confirm gate. POSTED is hidden upstream so the X icon never renders
+   * for it.
    */
   const handleRowDeleteRequest = useCallback(
     (post: ApiPost) => {
@@ -640,19 +640,8 @@ export function PostPlannerTable({
         case "dismiss":
           handleDismissPlaceholder(post.id);
           return;
-        case "confirm":
-          // SCHEDULED + PUBLISHING are the "will-publish" statuses —
-          // confirm before destruction so the user can't accidentally
-          // trash a post that's seconds from going live.
-          setDeleteConfirm({
-            postId: post.id,
-            title: firstLine(post.description),
-          });
-          return;
         case "delete":
-          // Early-phase real posts (NOT_STARTED / FILMING / EDITING /
-          // FEEDBACK pre-publish) delete optimistically — no worker work
-          // is wasted.
+          // Real posts in any non-POSTED phase delete optimistically.
           void handleDeletePost(post.id);
           return;
         case "hidden":
@@ -898,13 +887,6 @@ export function PostPlannerTable({
         if (coerceCreativePhase(p.creativePhase) !== phase) continue;
         if ((p.campaignId ?? null) !== (campaignId ?? null)) continue;
         if (typeof p.sortOrder !== "number") continue;
-        // sortOrder=0 is the "needs backfill" sentinel — un-migrated rows
-        // or newly-created drafts that haven't been positioned yet. They
-        // must not anchor cross-section drop math: a head row at 0 would
-        // make `next.sortOrder + STEP = 10_000`, which is BELOW realistic
-        // rebalanced/epoch-second seeds and the dropped row would sink to
-        // the bottom of the visual list.
-        if (p.sortOrder <= 0) continue;
         out.push({ id: p.id, sortOrder: p.sortOrder });
       }
       out.sort((a, b) => b.sortOrder - a.sortOrder);
@@ -1206,27 +1188,14 @@ export function PostPlannerTable({
 
   const handleRowClick = useCallback(
     (post: ApiPost) => {
-      // Placeholder rows aren't persisted — clicking one runs the same
-      // draft-creation flow as the per-section "+ Add" button so the row
-      // becomes a real ScheduledPost. We seed it with the placeholder's
-      // campaign + scheduledAt so the user sees the row land on the same
-      // day/time they clicked.
+      // Placeholder rows aren't persisted — clicking one opens the
+      // slideout in pure CREATE mode (no existingPostId) so the user
+      // sees the full create form with all options, matching the
+      // pre-redesign UX. The slideout's localStorage draft persists
+      // user input between sessions.
       if (isPlaceholderRow(post.id)) {
         const args = deriveSlideoutArgs(post as PlannerPost, today);
-        // Per-click counter so clicks across distinct placeholders within
-        // the same campaign get unique pendingAdds keys (otherwise the
-        // second click would be silently debounced by the
-        // `${campaignId}:${slotIndex}` key in createDraftPost). Bumping
-        // a ref keeps the counter monotonic for the session — slot index
-        // collisions with regular "+ Add" buttons (QUICK_ADD_SLOT=1000)
-        // are avoided by starting above 100_000.
-        placeholderClickCounterRef.current += 1;
-        const slotKey = 100_000 + placeholderClickCounterRef.current;
-        void createDraftRef.current(
-          args.campaignId,
-          post.scheduledAt,
-          slotKey,
-        );
+        onRowClick(args.campaignId, args.date, undefined);
         return;
       }
       const args = deriveSlideoutArgs(post as PlannerPost, today);
@@ -1446,38 +1415,33 @@ export function PostPlannerTable({
   }, [createDraftPost]);
 
   /**
-   * "+ New page" inside a brand group → create a draft pre-bound to that
-   * campaign, then open the slideout in edit mode.
+   * "+ New page" inside a brand group → open the slideout in pure CREATE
+   * mode (no existingPostId), pre-bound to that campaign. Matches the
+   * pre-redesign UX where the slideout shows the full create form.
    */
   const handleNewInBrand = useCallback(
     (campaignId: string) => {
-      // Mirrors the legacy create path: today @ 09:00 local. The server
-      // applies the same default when scheduledAt is omitted, but passing
-      // it explicitly keeps optimistic and canonical rows visually identical.
       const scheduled = new Date();
       scheduled.setHours(9, 0, 0, 0);
-      void createDraftPost(campaignId, scheduled.toISOString(), QUICK_ADD_SLOT);
+      const date = scheduled.toISOString().slice(0, 10);
+      onRowClick(campaignId, date, undefined, QUICK_ADD_SLOT);
     },
-    [createDraftPost],
+    [onRowClick],
   );
 
   /**
    * "Add a post" from a per-phase EmptyStatusRow (empty placeholder OR
-   * footer). Delegates the campaign/date/slot shape to the pure
-   * `deriveAddPostArgs` helper so both production wiring and the unit
-   * tests exercise the SAME function. The new draft row is server-defaulted
-   * to NOT_STARTED — the phase the user clicked is informational only,
-   * since the slideout doesn't currently accept a phase prefill.
+   * footer). Opens the slideout in pure CREATE mode so the user sees the
+   * full create form. The phase the user clicked is informational only —
+   * the slideout doesn't currently accept a phase prefill.
    */
   const handleAddToPhase = useCallback(
     (_phase: CreativePhase) => {
       void _phase; // reserved for future slideout phase prefill support
       const args = deriveAddPostArgs(today);
-      const scheduled = new Date(args.date);
-      scheduled.setHours(9, 0, 0, 0);
-      void createDraftPost(args.campaignId, scheduled.toISOString(), args.slotIndex);
+      onRowClick(args.campaignId, args.date, undefined, args.slotIndex);
     },
-    [createDraftPost, today],
+    [onRowClick, today],
   );
 
   const handleReferenceVideoChange = useCallback(
@@ -1937,7 +1901,7 @@ function BrandTable({
                 </div>
                 <div className="flex items-center gap-1">
                   <CalendarDays className="w-3 h-3" />
-                  Scheduled
+                  Date
                 </div>
                 <div className="flex items-center gap-1 justify-end">
                   <Eye className="w-3 h-3" />
@@ -2109,7 +2073,6 @@ function Row({
   const phase: CreativePhase = coerceCreativePhase(post.creativePhase);
   const phasePill = PHASE_PILL_STYLES[phase];
   const status: PostStatus = coerceStatus(post.status);
-  const statusPill = STATUS_PILL_STYLES[status];
   const platforms = platformsForPost(post as PlannerPost);
   const views = totalViewsForPost(post as PlannerPost);
   const thumb = post.video?.thumbnailUrl ?? null;
@@ -2239,13 +2202,11 @@ function Row({
         </StatusPicker>
       </div>
 
-      <div title={`Publishing status: ${statusPill.label}`}>
-        <span
-          className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-medium ${statusPill.className}`}
-        >
-          {statusPill.label}
-        </span>
-      </div>
+      {/* Empty cell — publishing status pill removed. PostStatus is
+          internal pipeline state now; creativePhase (rendered above) is
+          the only user-facing signal. Cell preserved to keep the grid
+          column alignment unchanged. */}
+      <div />
 
       <div className="flex items-center gap-1.5">
         {platforms.length === 0 ? (
