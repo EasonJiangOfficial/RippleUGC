@@ -129,10 +129,15 @@ export function computeSortOrder(
 
   const midpoint = Math.floor((a + b) / 2);
   return {
-    // gap >= REBALANCE_THRESHOLD here (the gap<=1 branch above caught
-    // the tight cases). Midpoint is guaranteed unique.
+    // gap >= 2 here (the gap<=1 branch above caught the tightest cases).
+    // REBALANCE_THRESHOLD is the boundary below which the section is
+    // considered too tight: any gap at or below it schedules a follow-up
+    // batch rebalance, even though the immediate midpoint write is still
+    // a valid unique value. Without this, a section that has compressed
+    // to gap=2 would never schedule cleanup and silently approach the
+    // gap=1 collision regime.
     sortOrder: midpoint,
-    needsRebalance: false,
+    needsRebalance: gap <= REBALANCE_THRESHOLD,
   };
 }
 

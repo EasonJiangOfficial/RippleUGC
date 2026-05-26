@@ -120,16 +120,17 @@ export async function POST(req: NextRequest) {
       // sortOrder. Locking everything in the section under FOR UPDATE
       // serializes any move-into / create-into the section for the
       // duration of the rebalance.
-      const sectionRows = await tx.$queryRawUnsafe<{ id: string }[]>(
-        `SELECT "id" FROM "ScheduledPost"
-           WHERE "userId" = $1
-             AND "creativePhase" = $2::"CreativePhase"
-             AND ("campaignId" IS NOT DISTINCT FROM $3)
-           FOR UPDATE`,
-        userId!,
-        phase,
-        campaignId,
-      );
+      // Prisma's `$queryRawUnsafe` parameter casts (`$N::"CreativePhase"`)
+      // are NOT supported and fail at runtime. Use a tagged-template
+      // `$queryRaw` so the enum cast becomes a static SQL fragment while
+      // the values themselves stay parameterised.
+      const sectionRows = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "ScheduledPost"
+        WHERE "userId" = ${userId!}
+          AND "creativePhase" = ${phase}::"CreativePhase"
+          AND ("campaignId" IS NOT DISTINCT FROM ${campaignId})
+        FOR UPDATE
+      `;
       const sectionIdSet = new Set(sectionRows.map((r) => r.id));
       // Every submitted id must live in the locked section.
       for (const id of ids) {

@@ -124,6 +124,83 @@ describe("BrandTable — '+ New page' seeds campaign id only when unambiguous", 
   });
 });
 
+// ─── handleDragEnd race-condition fallback ─────────────────────────────────
+
+/**
+ * Mirrors the (post-fix) same-section drop neighbour computation from
+ * PostPlannerTable.handleDragEnd. When the memoised dnd id list lags behind
+ * an in-flight PATCH, the `overId` may no longer live in the live section
+ * snapshot. The handler must NOT silently abort — it must fall back to
+ * appending at the tail so the user's drag still lands somewhere visible.
+ */
+interface DnDFakeRow {
+  id: string;
+  sortOrder: number;
+}
+function simulateSameSectionDrop(args: {
+  liveSectionRows: ReadonlyArray<DnDFakeRow>;
+  draggedId: string;
+  overId: string;
+}): { overIndex: number; usedTailFallback: boolean } {
+  const sectionIds = args.liveSectionRows.map((r) => r.id);
+  const filtered = sectionIds.filter((id) => id !== args.draggedId);
+  let overIndex = filtered.indexOf(args.overId);
+  let usedTailFallback = false;
+  if (overIndex < 0) {
+    overIndex = filtered.length;
+    usedTailFallback = true;
+  }
+  return { overIndex, usedTailFallback };
+}
+
+describe("PostPlannerTable — DnD race fallback (CRITICAL 4)", () => {
+  it("happy path: overId is in the live section → exact index", () => {
+    const liveRows: DnDFakeRow[] = [
+      { id: "row-a", sortOrder: 30_000 },
+      { id: "row-b", sortOrder: 20_000 },
+      { id: "row-c", sortOrder: 10_000 },
+    ];
+    const r = simulateSameSectionDrop({
+      liveSectionRows: liveRows,
+      draggedId: "row-a",
+      overId: "row-c",
+    });
+    // After filtering out the dragged row, "row-c" is at index 1.
+    expect(r.overIndex).toBe(1);
+    expect(r.usedTailFallback).toBe(false);
+  });
+
+  it("race: overId NOT in the live snapshot → falls back to tail (does not abort)", () => {
+    // Simulates a concurrent PATCH that moved "row-c" out of the section
+    // between the memo update and the drag end. Pre-fix this returned
+    // overIndex=-1 and the drop was silently discarded.
+    const liveRows: DnDFakeRow[] = [
+      { id: "row-a", sortOrder: 30_000 },
+      { id: "row-b", sortOrder: 20_000 },
+    ];
+    const r = simulateSameSectionDrop({
+      liveSectionRows: liveRows,
+      draggedId: "row-a",
+      overId: "row-c", // missing from live snapshot
+    });
+    // After filtering "row-a", `filtered = ["row-b"]`. Tail fallback
+    // places the drop at index 1 (== filtered.length).
+    expect(r.overIndex).toBe(1);
+    expect(r.usedTailFallback).toBe(true);
+  });
+
+  it("race: both dragged AND over are missing from live → still falls back to tail", () => {
+    const liveRows: DnDFakeRow[] = [{ id: "row-only", sortOrder: 10_000 }];
+    const r = simulateSameSectionDrop({
+      liveSectionRows: liveRows,
+      draggedId: "row-dragged",
+      overId: "row-over",
+    });
+    expect(r.usedTailFallback).toBe(true);
+    expect(r.overIndex).toBe(1);
+  });
+});
+
 describe("QUICK_ADD_SLOT contract", () => {
   it("is the stable 1000 reserved by PlannerSlideout for quick-add drafts", () => {
     expect(QUICK_ADD_SLOT).toBe(1000);

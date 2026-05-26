@@ -36,6 +36,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canCreatePost } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 
 // ─── Schema ────────────────────────────────────────────────────────────────
 
@@ -141,6 +142,11 @@ export async function POST(req: NextRequest) {
         // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
         // NOT_STARTED is the spec'd default for fresh drafts.
         creativePhase: creativePhase ?? "NOT_STARTED",
+        // Explicit sortOrder so drafts never inherit the 0 sentinel from
+        // the column default — see lib/planner/sort-order.ts. Rapid-fire
+        // drafts will collide on this value; the next reorder trips
+        // needsRebalance and the rebalance endpoint cleans up.
+        sortOrder: INITIAL_TOP_SORT_ORDER,
         ...(campaignId ? { campaignId } : {}),
       },
       include: {

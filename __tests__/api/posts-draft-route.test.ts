@@ -66,22 +66,23 @@ beforeEach(() => {
   checkRateLimitMock.mockResolvedValue({ allowed: true });
   canCreatePostMock.mockResolvedValue({ allowed: true });
   campaignFindFirstMock.mockResolvedValue({ id: "cmp-1" });
-  scheduledPostCreateMock.mockImplementation(({ data }: any) =>
-    Promise.resolve({
-      id: "draft-123",
-      userId: data.userId,
-      campaignId: data.campaignId ?? null,
-      description: data.description,
-      scheduledAt: data.scheduledAt,
-      status: data.status,
-      creativePhase: data.creativePhase,
-      referenceVideoType: null,
-      referenceVideoId: null,
-      referenceVideoSnapshot: null,
-      campaign: data.campaignId
-        ? { id: "cmp-1", name: "Test", color: "#000", brandId: null }
-        : null,
-    }),
+  scheduledPostCreateMock.mockImplementation(
+    ({ data }: { data: Record<string, unknown> }) =>
+      Promise.resolve({
+        id: "draft-123",
+        userId: data.userId,
+        campaignId: data.campaignId ?? null,
+        description: data.description,
+        scheduledAt: data.scheduledAt,
+        status: data.status,
+        creativePhase: data.creativePhase,
+        referenceVideoType: null,
+        referenceVideoId: null,
+        referenceVideoSnapshot: null,
+        campaign: data.campaignId
+          ? { id: "cmp-1", name: "Test", color: "#000", brandId: null }
+          : null,
+      }),
   );
 });
 
@@ -181,6 +182,17 @@ describe("POST /api/posts/draft — defaults", () => {
     expect(res.status).toBe(201);
     const callArgs = scheduledPostCreateMock.mock.calls[0][0];
     expect(callArgs.data.creativePhase).toBe("EDITING");
+  });
+
+  it("creates the draft with a POSITIVE sortOrder (never the 0 sentinel)", async () => {
+    // Regression: drafts used to inherit the migration default
+    // (sortOrder=0) which acted as a section "head" and broke
+    // cross-section drop math — see CRITICAL 2 in the code-review notes.
+    const res = await POST(makeRequest({}));
+    expect(res.status).toBe(201);
+    const callArgs = scheduledPostCreateMock.mock.calls[0][0];
+    expect(typeof callArgs.data.sortOrder).toBe("number");
+    expect(callArgs.data.sortOrder).toBeGreaterThan(0);
   });
 
   it("honors caller-supplied scheduledAt", async () => {

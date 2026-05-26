@@ -23,6 +23,7 @@ import {
   INITIAL_TOP_SORT_ORDER,
   MAX_SORT_ORDER,
   MIN_SORT_ORDER,
+  type SortOrderRow,
 } from "@/lib/planner/sort-order";
 
 describe("computeSortOrder", () => {
@@ -78,6 +79,21 @@ describe("computeSortOrder", () => {
     expect(needsRebalance).toBe(false);
   });
 
+  it("midpoint at gap=2 flags rebalance and never produces a collision with the lower neighbour", () => {
+    // Regression: at gap=2 the previous logic returned needsRebalance:false
+    // even though the section had compressed to the edge of the collision
+    // regime. The midpoint (101 here) is still unique vs both neighbours,
+    // but the section MUST schedule a cleanup before the next drop arrives.
+    const prev = { id: "p", sortOrder: 102 };
+    const next = { id: "n", sortOrder: 100 };
+    const { sortOrder, needsRebalance } = computeSortOrder(prev, next);
+    expect(sortOrder).not.toBe(next.sortOrder);
+    expect(sortOrder).not.toBe(prev.sortOrder);
+    expect(sortOrder).toBeGreaterThan(next.sortOrder);
+    expect(sortOrder).toBeLessThan(prev.sortOrder);
+    expect(needsRebalance).toBe(true);
+  });
+
   it("tight midpoint (gap < REBALANCE_THRESHOLD) flags rebalance", () => {
     // gap = 1 → no integer strictly between 100 and 101. Helper
     // returns SOME valid value AND signals needsRebalance so the
@@ -113,6 +129,63 @@ describe("computeSortOrder", () => {
     );
     expect(sortOrder).toBeGreaterThanOrEqual(50);
     expect(sortOrder).toBeLessThanOrEqual(150);
+  });
+});
+
+describe("cross-section drop with sentinel sortOrder=0 head row", () => {
+  // Mirrors the section-rows + computeSortOrder chain that
+  // PostPlannerTable.handleDragEnd uses for cross-section drops. The
+  // sentinel row (sortOrder=0) must be filtered out at source so it
+  // never anchors the neighbour math.
+  interface FakePost {
+    id: string;
+    sortOrder: number;
+  }
+  function sectionRowsFor(rows: ReadonlyArray<FakePost>): SortOrderRow[] {
+    const out: SortOrderRow[] = [];
+    for (const p of rows) {
+      if (typeof p.sortOrder !== "number") continue;
+      if (p.sortOrder <= 0) continue; // sentinel filter
+      out.push({ id: p.id, sortOrder: p.sortOrder });
+    }
+    out.sort((a, b) => b.sortOrder - a.sortOrder);
+    return out;
+  }
+
+  it("drop into a section whose only row has sortOrder=0 places the dropped row above it (not below)", () => {
+    // Destination section has one un-migrated head row at sortOrder=0.
+    // Without the sentinel filter, the dropped row would get
+    // 0 + REBALANCE_STEP = 10_000, which is BELOW realistic
+    // epoch-seeded sortOrders. With the filter, the head is treated as
+    // missing and the dropped row lands at INITIAL_TOP_SORT_ORDER, which
+    // is the canonical "top of empty section" anchor.
+    const destRows = sectionRowsFor([{ id: "head", sortOrder: 0 }]);
+    const top = destRows[0]?.sortOrder ?? 0;
+    const { sortOrder } = computeSortOrder(
+      null,
+      top > 0 ? { id: "__head__", sortOrder: top } : null,
+    );
+    expect(sortOrder).toBe(INITIAL_TOP_SORT_ORDER);
+    // The dropped row's sortOrder must NOT be the sentinel's value or
+    // below it — the user expects "top" to mean visually above the
+    // existing row.
+    expect(sortOrder).toBeGreaterThan(0);
+  });
+
+  it("section with a sentinel row AND a real row anchors on the real row only", () => {
+    const destRows = sectionRowsFor([
+      { id: "sentinel", sortOrder: 0 },
+      { id: "real", sortOrder: 1_700_000_000 }, // epoch-second seed
+    ]);
+    expect(destRows.map((r) => r.id)).toEqual(["real"]);
+    const top = destRows[0]?.sortOrder ?? 0;
+    const { sortOrder } = computeSortOrder(
+      null,
+      top > 0 ? { id: "__head__", sortOrder: top } : null,
+    );
+    // Drop lands ABOVE the epoch-seeded real row, not anchored on the
+    // sentinel.
+    expect(sortOrder).toBeGreaterThan(1_700_000_000);
   });
 });
 

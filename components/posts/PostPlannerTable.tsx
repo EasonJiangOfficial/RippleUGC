@@ -898,6 +898,13 @@ export function PostPlannerTable({
         if (coerceCreativePhase(p.creativePhase) !== phase) continue;
         if ((p.campaignId ?? null) !== (campaignId ?? null)) continue;
         if (typeof p.sortOrder !== "number") continue;
+        // sortOrder=0 is the "needs backfill" sentinel — un-migrated rows
+        // or newly-created drafts that haven't been positioned yet. They
+        // must not anchor cross-section drop math: a head row at 0 would
+        // make `next.sortOrder + STEP = 10_000`, which is BELOW realistic
+        // rebalanced/epoch-second seeds and the dropped row would sink to
+        // the bottom of the visual list.
+        if (p.sortOrder <= 0) continue;
         out.push({ id: p.id, sortOrder: p.sortOrder });
       }
       out.sort((a, b) => b.sortOrder - a.sortOrder);
@@ -1055,14 +1062,38 @@ export function PostPlannerTable({
 
       // Same campaign — compute neighbours from the (overPhase,
       // overCampaign) section, excluding the dragged row.
-      const sectionIds = dndIdsBySection.get(sectionKey(overPhase, overCampaign)) ?? [];
+      //
+      // Codex pass-3: derive `sectionIds` from `postsRef.current` (the
+      // always-live ref) rather than the memoised `dndIdsBySection`. The
+      // memo can be one render behind an in-flight PATCH (e.g. a previous
+      // phase change), and a stale id list makes `overIndex < 0` and
+      // silently aborts the drop with no toast. The memo is still fine
+      // for SortableContext registration; only neighbour math needs the
+      // live snapshot.
+      const liveSectionRows = sectionRowsFor(overPhase, overCampaign);
+      const sectionIds = liveSectionRows.map((r) => r.id);
       const filtered = sectionIds.filter((id) => id !== draggedId);
-      const overIndex = filtered.indexOf(overId);
-      if (overIndex < 0) return;
+      let overIndex = filtered.indexOf(overId);
+      if (overIndex < 0) {
+        // Race: the overId is no longer in the live section (e.g. it
+        // moved during the drag, or sortOrder=0 made sectionRowsFor
+        // drop it). Fall back to appending at the section tail so the
+        // drop still lands somewhere visible — silently aborting would
+        // strand the user with a snapped-back row and no feedback.
+        // eslint-disable-next-line no-console
+        console.warn(
+          "[planner-dnd] overId missing from live section, falling back to tail",
+          { draggedId, overId, section: sectionKey(overPhase, overCampaign) },
+        );
+        overIndex = filtered.length; // tail position
+      }
 
       // DESC render: "above" the over row has LARGER sortOrder.
       // prev = id at (overIndex - 1) or null (dropping at top).
+      // next = id at `overIndex` (= overId in the happy path; null when
+      // we fell back to the tail since `overIndex === filtered.length`).
       const prevId = overIndex > 0 ? filtered[overIndex - 1] : null;
+      const nextId = overIndex < filtered.length ? filtered[overIndex] : null;
       const prevRow = prevId
         ? (() => {
             const p = findPostById(prevId);
@@ -1071,12 +1102,14 @@ export function PostPlannerTable({
               : null;
           })()
         : null;
-      const nextRow = (() => {
-        const p = findPostById(overId);
-        return p && typeof p.sortOrder === "number"
-          ? { id: p.id, sortOrder: p.sortOrder }
-          : null;
-      })();
+      const nextRow = nextId
+        ? (() => {
+            const p = findPostById(nextId);
+            return p && typeof p.sortOrder === "number"
+              ? { id: p.id, sortOrder: p.sortOrder }
+              : null;
+          })()
+        : null;
 
       const { sortOrder, needsRebalance } = computeSortOrder(prevRow, nextRow);
 
@@ -1126,7 +1159,6 @@ export function PostPlannerTable({
     },
     [
       findPostById,
-      dndIdsBySection,
       sectionKey,
       sectionRowsFor,
       patchSortOrder,
