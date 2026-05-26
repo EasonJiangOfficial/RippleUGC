@@ -475,11 +475,48 @@ export default function CampaignDetailPage() {
   const [matchingActive, setMatchingActive] = useState(false);
 
   // Begin a Connect button's OAuth popup, recording the platform so the
-  // focus-fallback knows what was being connected.
+  // focus-fallback knows what was being connected. Spinner is set
+  // synchronously here (not inside runConnectPolling) so the UI reacts
+  // immediately to the click — the polling loop only fires after the
+  // OAuth callback signal arrives, which can be 10s+ later.
   const startConnect = (platform: "instagram" | "tiktok" | "youtube") => {
     oauthPendingRef.current = true;
     pendingPlatformRef.current = platform;
-    openOAuthPopup(`/api/oauth/${platform}?campaignId=${id}`);
+    setConnectingPlatform(
+      platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
+    );
+
+    const popup = openOAuthPopup(`/api/oauth/${platform}?campaignId=${id}`);
+
+    // Watchdog 1: if the popup closes and no signal arrives within 2s,
+    // force runConnectPolling. Covers PFM's hosted success page + COOP
+    // headers, where postMessage / localStorage / focus never fire on
+    // the opener tab.
+    if (popup) {
+      const iv = window.setInterval(() => {
+        let closed = false;
+        try { closed = popup.closed; } catch { closed = false; }
+        if (!closed) return;
+        window.clearInterval(iv);
+        window.setTimeout(() => {
+          if (!pollingActiveRef.current && oauthPendingRef.current) {
+            oauthPendingRef.current = false;
+            void runConnectPolling(platform);
+          }
+        }, 2000);
+      }, 1000);
+      // Safety: stop watching after 10 min even if popup never closes.
+      window.setTimeout(() => window.clearInterval(iv), 10 * 60 * 1000);
+    }
+
+    // Watchdog 2: hard cap on the spinner so a stuck flow doesn't trap
+    // the user. If polling hasn't started by 90s, clear loading state.
+    window.setTimeout(() => {
+      if (!pollingActiveRef.current) {
+        setConnectingPlatform(null);
+        oauthPendingRef.current = false;
+      }
+    }, 90_000);
   };
 
   // Poll after a connect completes: reconcile the PFM account, then keep

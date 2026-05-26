@@ -16,11 +16,11 @@
 const POPUP_WIDTH = 500;
 const POPUP_HEIGHT = 700;
 
-export function openOAuthPopup(url: string): void {
+export function openOAuthPopup(url: string): Window | null {
   const left = Math.round(window.screenX + (window.innerWidth - POPUP_WIDTH) / 2);
   const top = Math.round(window.screenY + (window.innerHeight - POPUP_HEIGHT) / 2);
 
-  window.open(
+  return window.open(
     url,
     "oauth_popup",
     `width=${POPUP_WIDTH},height=${POPUP_HEIGHT},left=${left},top=${top},toolbar=no,menubar=no,location=yes,status=no`,
