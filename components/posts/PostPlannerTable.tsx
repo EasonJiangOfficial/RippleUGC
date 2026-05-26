@@ -2153,33 +2153,44 @@ function Row({
   // look: rounded card, brand-color left border, more padding, soft border,
   // hover:shadow lift. Keeps the same column layout so existing meta cells
   // (Phase, Status, Platforms, Reference, Scheduled, Views) render in place.
+  // Drag listeners are spread onto the row container (not the tiny grip
+  // icon button) so users can click-and-drag anywhere on the row to
+  // reorder. dnd-kit PointerSensor has activationConstraint distance=6,
+  // so a click without movement still triggers `onClick` (slideout open);
+  // 6+ px of movement starts a drag. The grip icon stays as a visual
+  // affordance + keyboard activation target.
+  const rowDragProps =
+    !isPlaceholder && dragListeners && dragAttrs
+      ? {
+          ...(dragAttrs as Record<string, unknown>),
+          ...(dragListeners as Record<string, (e: unknown) => void>),
+        }
+      : {};
+
   return (
     <div
       role="row"
       data-placeholder={isPlaceholder ? "true" : undefined}
+      data-testid="planner-row"
       onClick={onClick}
-      className={`group relative grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-3 text-xs items-center cursor-pointer rounded-xl transition-all ${
+      {...rowDragProps}
+      className={`group relative grid grid-cols-[44px_minmax(0,3fr)_minmax(80px,1fr)_minmax(76px,90px)_minmax(72px,90px)_minmax(120px,180px)_minmax(120px,140px)_minmax(60px,80px)] gap-3 px-3 py-3 text-xs items-center rounded-xl transition-all ${
         isPlaceholder
-          ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100"
-          : "border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed"
+          ? "border border-dashed border-themed/60 bg-transparent hover:bg-black/[0.02] dark:hover:bg-white/[0.04] opacity-70 hover:opacity-100 cursor-pointer"
+          : "border border-themed bg-white dark:bg-white/[0.04] hover:shadow-md hover:bg-black/[0.02] dark:hover:bg-white/[0.07] hover:border-themed cursor-grab active:cursor-grabbing"
       } ${isDragging ? "shadow-2xl" : ""}`}
       style={{ borderLeft: `3px ${isPlaceholder ? "dashed" : "solid"} ${brandColor}` }}
     >
-      {/* FIX 4 — Drag handle. Only rendered for real (non-placeholder)
-          rows. Sits absolutely so it doesn't shift the row's column
-          grid. Reveals on hover; always reachable via keyboard via the
-          dnd-kit `attributes` on this button. */}
-      {!isPlaceholder && dragListeners && dragAttrs && (
-        <button
-          type="button"
-          aria-label="Drag to reorder"
-          {...dragAttrs}
-          {...(dragListeners as Record<string, (e: unknown) => void>)}
-          onClick={(e) => e.stopPropagation()}
-          className="absolute -left-5 top-1/2 -translate-y-1/2 p-1 text-themed-dim opacity-0 group-hover:opacity-100 hover:text-themed-muted cursor-grab active:cursor-grabbing focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-blue-600/60 rounded transition-opacity"
+      {/* Drag-handle visual cue. The actual drag listeners live on the
+          row container (above) — this icon is a discoverability + keyboard
+          affordance only. */}
+      {!isPlaceholder && (
+        <div
+          aria-hidden="true"
+          className="absolute -left-5 top-1/2 -translate-y-1/2 p-1 text-themed-dim opacity-0 group-hover:opacity-100 pointer-events-none"
         >
           <GripVertical className="w-3.5 h-3.5" />
-        </button>
+        </div>
       )}
 
       {/* FIX 2 — Hover-reveal X delete icon. Real <button> for a11y
