@@ -1,0 +1,185 @@
+/**
+ * POST /api/posts/draft — create a minimal DRAFT ScheduledPost row.
+ *
+ * Bound to the planner's Notion-style "+ Add" rows. Click → row appears in
+ * the table INSTANTLY (optimistic on the client) → slideout opens for
+ * optional editing. Closing the slideout without saving keeps the row,
+ * because it's already persisted by this endpoint.
+ *
+ * Contrast with POST /api/posts:
+ *   - POST /api/posts is the regular schedule path. Requires a real
+ *     videoId + accountIds + scheduledAt in the future + per-platform
+ *     compliance settings. Enqueues the BullMQ publish job + warmups.
+ *   - POST /api/posts/draft creates a STUB row with no video, no targets,
+ *     no queue work. Nothing reaches the publish path until the user
+ *     fills it in via the slideout's edit flow (PATCH /api/posts/[id]
+ *     for fields + the existing "schedule" UI for finalizing).
+ *
+ * Defaults applied:
+ *   - userId           — session user
+ *   - campaignId       — caller-supplied (optional, ownership-verified)
+ *   - videoId          — NULL (schema nullable as of 20260523 migration)
+ *   - description      — "" (empty; the slideout will collect real copy)
+ *   - scheduledAt      — caller-supplied OR today @ 09:00 local-ish
+ *   - status           — SCHEDULED (existing default; status is independent
+ *                        of whether the draft has a video yet)
+ *   - creativePhase    — "NOT_STARTED" (planner-only label; the
+ *                        CreativePhase enum lives on ScheduledPost since
+ *                        the 20260523_creative_phase migration)
+ *
+ * Rate-limited (60/min) and plan-gated identically to POST /api/posts so
+ * a free-trial-expired user can't flood the planner with draft rows.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
+import { canCreatePost } from "@/lib/plan";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+
+// ─── Schema ────────────────────────────────────────────────────────────────
+
+const draftSchema = z.object({
+  /** Optional — the planner can call without a campaign (forces picker open). */
+  campaignId: z.string().min(1).optional(),
+  /**
+   * Optional ISO 8601 scheduledAt. We do NOT enforce the future-time buffer
+   * the regular create path uses: drafts are not in the publish queue, so a
+   * "today" timestamp is fine. The user picks the real time later.
+   */
+  scheduledAt: z.string().datetime().optional(),
+  /**
+   * Initial creative-pipeline phase. Defaults to "NOT_STARTED" — the
+   * CreativePhase enum value used by ScheduledPost.creativePhase for
+   * fresh drafts that haven't entered filming/editing/feedback yet.
+   */
+  creativePhase: z
+    .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"])
+    .optional(),
+});
+
+// ─── Helpers ───────────────────────────────────────────────────────────────
+
+/** Default `scheduledAt` for a draft = today at 09:00 in the server's TZ. */
+function defaultScheduledAt(now: Date = new Date()): Date {
+  const d = new Date(now);
+  d.setHours(9, 0, 0, 0);
+  return d;
+}
+
+// ─── POST ──────────────────────────────────────────────────────────────────
+
+export async function POST(req: NextRequest) {
+  try {
+    const { userId, error } = await requireSession();
+    if (error) return error;
+
+    // Same rate-limit budget as POST /api/posts. A planner "+ Add" click is
+    // a single POST so 60/min is generous but bounded — a misbehaving client
+    // can't carpet-bomb draft rows.
+    const rl = await checkRateLimit(`posts:draft:${userId}`, {
+      maxRequests: 60,
+      windowSec: 60,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please slow down." },
+        { status: 429 },
+      );
+    }
+
+    const body = await req.json().catch(() => ({}));
+    const parsed = draftSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.flatten().fieldErrors },
+        { status: 400 },
+      );
+    }
+
+    const { campaignId, scheduledAt, creativePhase } = parsed.data;
+
+    // Plan gating — same gate as POST /api/posts so an expired-trial user
+    // doesn't bypass billing limits just by clicking "+ Add" repeatedly.
+    // The free-trial post counter is intentionally NOT incremented here
+    // (incrementPostUsage runs only when a real, queued post is created)
+    // because a draft is a placeholder until the user actually schedules it.
+    const planCheck = await canCreatePost(userId!);
+    if (!planCheck.allowed) {
+      return NextResponse.json(
+        { error: planCheck.reason, upgradeRequired: true },
+        { status: 403 },
+      );
+    }
+
+    // Campaign ownership verification — mirrors POST /api/posts.
+    if (campaignId) {
+      const campaign = await prisma.campaign.findFirst({
+        where: { id: campaignId, userId: userId! },
+        select: { id: true },
+      });
+      if (!campaign) {
+        return NextResponse.json(
+          { error: "Campaign not found" },
+          { status: 404 },
+        );
+      }
+    }
+
+    const scheduledDate = scheduledAt
+      ? new Date(scheduledAt)
+      : defaultScheduledAt();
+
+    const draft = await prisma.scheduledPost.create({
+      data: {
+        userId: userId!,
+        // videoId omitted → NULL via the new nullable column.
+        description: "",
+        scheduledAt: scheduledDate,
+        status: "SCHEDULED",
+        // creativePhase is the canonical planner-section column on
+        // ScheduledPost (see prisma/schema.prisma CreativePhase enum).
+        // NOT_STARTED is the spec'd default for fresh drafts.
+        creativePhase: creativePhase ?? "NOT_STARTED",
+        // Explicit sortOrder so drafts never inherit the 0 sentinel from
+        // the column default — see lib/planner/sort-order.ts. Rapid-fire
+        // drafts will collide on this value; the next reorder trips
+        // needsRebalance and the rebalance endpoint cleans up.
+        sortOrder: INITIAL_TOP_SORT_ORDER,
+        ...(campaignId ? { campaignId } : {}),
+      },
+      include: {
+        campaign: {
+          select: { id: true, name: true, color: true, brandId: true },
+        },
+      },
+    });
+
+    // Shape mirrors GET /api/posts list items so the client can splice this
+    // row directly into its local `posts` array without a follow-up fetch.
+    return NextResponse.json(
+      {
+        id: draft.id,
+        status: draft.status,
+        description: draft.description,
+        scheduledAt: draft.scheduledAt.toISOString(),
+        campaignId: draft.campaignId,
+        video: null,
+        targets: [],
+        creativePhase: draft.creativePhase,
+        referenceVideoType: draft.referenceVideoType,
+        referenceVideoId: draft.referenceVideoId,
+        referenceVideoSnapshot: draft.referenceVideoSnapshot,
+        campaign: draft.campaign,
+      },
+      { status: 201 },
+    );
+  } catch (err: unknown) {
+    console.error("[posts/draft] POST error:", err);
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 500 },
+    );
+  }
+}
