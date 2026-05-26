@@ -1901,7 +1901,7 @@ function BrandTable({
                 </div>
                 <div className="flex items-center gap-1">
                   <CalendarDays className="w-3 h-3" />
-                  Scheduled
+                  Date
                 </div>
                 <div className="flex items-center gap-1 justify-end">
                   <Eye className="w-3 h-3" />
