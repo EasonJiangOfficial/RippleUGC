@@ -21,6 +21,11 @@ import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard"
 import { useToast } from "@/lib/toast-context";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 import {
+  isPfmManaged,
+  normalisePlatform,
+  resolvePlatformLabel,
+} from "@/lib/oauth-connect-helpers";
+import {
   calcPay,
   viewsByPlatform,
   type ViewBonusTier,
@@ -524,20 +529,34 @@ export default function CampaignDetailPage() {
   // matching runs — so the account, its posts, and the matched videos
   // all appear WITHOUT a manual page refresh. The flow surfaces four
   // live states: connecting → connected → syncing → matching → done.
+  //
+  // For non-PFM platforms (YouTube) the account is persisted directly via
+  // Prisma in the OAuth callback, so we skip the PFM reconcile + scrape +
+  // matching phases — running them would leave the spinner hanging for
+  // up to ~110s on a path that can never produce a result.
   const runConnectPolling = async (platformRaw: string) => {
     const P = platformRaw.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
     if (P !== "INSTAGRAM" && P !== "TIKTOK" && P !== "YOUTUBE") return;
     if (pollingActiveRef.current) return;
     pollingActiveRef.current = true;
     setConnectingPlatform(P);
+    const isPfm = isPfmManaged(P);
     try {
-      // Phase 1 — connect: reconcile + look for the account row.
+      // Phase 1 — connect: look for the account row. For PFM platforms we
+      // also call sync-from-pfm to reconcile the freshly-connected account
+      // into our DB; that endpoint is a no-op for YouTube (PFM doesn't
+      // manage YouTube) so we skip it. Non-PFM platforms save direct via
+      // Prisma in the callback, so the row is there on the first fetch —
+      // 3 attempts ≈ 6s is enough headroom for the callback to finish.
+      const maxAttempts = isPfm ? 8 : 3;
       let found = false;
-      for (let i = 0; i < 8 && !found; i++) {
-        await fetch(
-          `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true`,
-          { method: "POST" },
-        ).catch(() => {});
+      for (let i = 0; i < maxAttempts && !found; i++) {
+        if (isPfm) {
+          await fetch(
+            `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true`,
+            { method: "POST" },
+          ).catch(() => {});
+        }
         const data = await fetchCampaign();
         found = !!data?.connectedAccounts?.some(
           (a) => a.platform.toUpperCase() === P,
@@ -546,6 +565,11 @@ export default function CampaignDetailPage() {
       }
       setConnectingPlatform(null);
       if (!found) return;
+
+      // Non-PFM platforms (YouTube) don't run through the PFM scrape +
+      // cross-platform matching pipeline — once the account is present in
+      // the campaign we're done. Bail out so the spinner clears.
+      if (!isPfm) return;
 
       // Phase 2 — sync: posts scrape in the background. Poll until the
       // synced-video count stops climbing (data-driven, not a fixed
@@ -612,18 +636,28 @@ export default function CampaignDetailPage() {
 
   // Listen for OAuth popup completion and refresh campaign data
   useEffect(() => {
-    const onOAuthComplete = (platform: string) => {
+    const onOAuthComplete = (platformRaw: string | null | undefined) => {
       oauthPendingRef.current = false;
-      const label =
-        platform === "instagram"
-          ? "Instagram"
-          : platform === "youtube"
-            ? "YouTube"
-            : "TikTok";
-      toast.success(`${label} account connected!`);
+      // Defensive lookup — the prior ternary defaulted to "TikTok" for ANY
+      // non-matching string, so YouTube success toasts showed "TikTok
+      // connected". Now: case-insensitive map lookup with a generic
+      // "Account connected" fallback when the platform is unrecognised.
+      const label = resolvePlatformLabel(platformRaw);
+      const normalised = normalisePlatform(platformRaw);
+      if (!normalised) {
+        // Don't silently misroute — surface the malformed payload in dev /
+        // browser logs so we can chase the source.
+        console.warn(
+          "[oauth] unknown platform value from OAuth callback:",
+          platformRaw,
+        );
+      }
+      toast.success(`${label} connected!`);
       // runConnectPolling does the reconcile + poll-until-synced so the
       // account and its posts appear without a manual refresh.
-      void runConnectPolling(platform);
+      // Pass the normalised key when we have one so the polling loop's
+      // PFM check is unambiguous; otherwise pass the raw value through.
+      void runConnectPolling(normalised ?? platformRaw ?? "");
     };
 
     const messageHandler = (e: MessageEvent) => {
