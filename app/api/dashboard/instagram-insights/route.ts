@@ -32,18 +32,30 @@ interface DashboardInstagramResponse {
   readonly accountInsights: AccountInsights | null;
   readonly account: DashboardAccountSummary | null;
   readonly error?: string;
+  /**
+   * Signals to the dashboard widget that the user only has IG accounts
+   * that can't power this widget (Post For Me uses its own auth, not a
+   * Meta access token with `instagram_manage_insights`). The widget
+   * hides itself rather than nag with a useless "Connect Instagram"
+   * button when the user clearly has IG connected for posting.
+   */
+  readonly providerLimitation?: "PFM_ONLY";
 }
 
 export async function GET(): Promise<NextResponse<DashboardInstagramResponse>> {
   const { userId, error } = await requireSession();
   if (error) return error as NextResponse<DashboardInstagramResponse>;
 
-  // Pick the user's first non-disconnected Instagram account.
+  // Pick the user's first non-disconnected Instagram account whose
+  // provider is direct Meta (not POST_FOR_ME). Only direct-Meta tokens
+  // carry the `instagram_manage_insights` scope this widget needs;
+  // PFM-managed accounts post fine but can't power this widget.
   const account = await prisma.connectedAccount.findFirst({
     where: {
       userId: userId!,
       platform: "INSTAGRAM",
       disconnectedAt: null,
+      provider: { not: "POST_FOR_ME" },
     },
     orderBy: { createdAt: "asc" },
     select: {
@@ -55,7 +67,21 @@ export async function GET(): Promise<NextResponse<DashboardInstagramResponse>> {
   });
 
   if (!account) {
-    return NextResponse.json({ accountInsights: null, account: null });
+    // Distinguish "no IG at all" from "PFM-only" so the widget can hide
+    // itself in the latter case instead of nagging to connect.
+    const pfmCount = await prisma.connectedAccount.count({
+      where: {
+        userId: userId!,
+        platform: "INSTAGRAM",
+        disconnectedAt: null,
+        provider: "POST_FOR_ME",
+      },
+    });
+    return NextResponse.json({
+      accountInsights: null,
+      account: null,
+      ...(pfmCount > 0 ? { providerLimitation: "PFM_ONLY" as const } : {}),
+    });
   }
 
   let decryptedToken: string;
