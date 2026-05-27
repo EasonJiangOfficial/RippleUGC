@@ -20,7 +20,8 @@ export type ServiceName =
   | "inspiration-reconciler"
   | "auto-refresh-views"
   | "token-refresh"
-  | "alert-cleanup";
+  | "alert-cleanup"
+  | "stripe-reconciliation";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -46,6 +47,7 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "auto-refresh-views":    25 * 60 * 60 * 1000,  // 25 hours (runs daily)
   "token-refresh":         25 * 60 * 60 * 1000,  // 25 hours (runs daily)
   "alert-cleanup":         25 * 60 * 60 * 1000,  // 25 hours (runs daily)
+  "stripe-reconciliation": 25 * 60 * 60 * 1000,  // 25 hours (runs daily)
 };
 
 let redisClient: IORedis | null = null;

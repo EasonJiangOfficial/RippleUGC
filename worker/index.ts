@@ -1238,6 +1238,50 @@ cron.schedule("30 3 * * *", () => {
   });
 });
 
+// ─── Stripe reconciliation cron — runs daily at 05:00 UTC (post-mortem #11) ─
+// Daily sweep that compares local `User.plan` against each Stripe subscription
+// status. Files alerts for divergence (e.g. local PRO but Stripe says canceled).
+// Does NOT auto-heal — divergences land in the admin UI for triage.
+
+cron.schedule("0 5 * * *", () => {
+  // 15 min TTL — full sweep over every paying user; well under the daily cadence.
+  void withCronLock("stripe-reconciliation", 15 * 60 * 1000, async () => {
+    console.log("[cron] Running Stripe reconciliation...");
+    const start = Date.now();
+    try {
+      const { runStripeReconciliation } = await import("@/lib/stripe/reconcile");
+      const r = await runStripeReconciliation();
+      await heartbeat(
+        "stripe-reconciliation",
+        "ok",
+        `Scanned ${r.scanned}, ${r.divergent} divergent`,
+        Date.now() - start,
+      );
+      if (r.divergent > 0) {
+        console.warn(
+          `[cron] Stripe reconciliation found ${r.divergent} divergent user(s):`,
+          r.diverged,
+        );
+      }
+    } catch (err) {
+      console.error("[cron] Stripe reconciliation error:", err);
+      await heartbeat(
+        "stripe-reconciliation",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_STRIPE_RECONCILIATION,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
 // ─── Heartbeat-staleness check — runs every 15 min (post-mortem #19) ───────
 // Walks every service's heartbeat and files a CRITICAL alert if any
 // service's lastRunAt is older than its expected cadence. Catches the
