@@ -909,15 +909,22 @@ export function PostPlannerTable({
           console.warn(
             `[planner-dnd] rebalance failed for ${phase}/${campaignId ?? "uncat"}`,
           );
-          // Don't toast — the section is still functional; next reorder
-          // will recompute from the (now-stale) midpoints.
+          // Codex HIGH 8: a 409 means the client's batch is missing
+          // rows the server knows about (concurrent edit, stale poll).
+          // Silently warning let local state diverge from the server.
+          // Re-sync immediately so the next drop computes against the
+          // canonical row set.
+          if (res.status === 409) {
+            toast.info("Synced with latest order");
+            fetchData();
+          }
         }
       } catch (err) {
         // eslint-disable-next-line no-console
         console.warn("[planner-dnd] rebalance network error:", err);
       }
     },
-    [],
+    [toast, fetchData],
   );
 
   /**
