@@ -1,16 +1,21 @@
 /**
  * Enrichment — layer 3 of the LightReel-style pipeline.
  *
- * For each un-enriched TrendVideo:
+ * For each un-enriched video:
  *   1. Transcribe the media via Deepgram (skipped gracefully if no media/key).
  *   2. Extract the `hook` — the opening line (first sentence of the
  *      transcript, falling back to the first line of the caption).
  *   3. Classify a short `format` label via a keyword heuristic.
  *   4. Embed `caption + transcript + hook` into a pgvector column (OpenAI).
  *
- * `enrichTrendVideo` is the orchestrator the worker calls. The pure helpers
- * (`extractHook`, `buildEmbeddingInput`, `heuristicFormat`) are exported for
- * unit testing.
+ * `enrichVideo` is the table-agnostic orchestrator the workers call. It takes
+ * an `EnrichableVideo` (whatever the source row looks like) plus a `persist`
+ * callback that writes the enriched columns back to whichever table the video
+ * came from (TrendVideo or PublicCreatorVideo). The pure helpers
+ * (`extractHook`, `buildEmbeddingInput`) are exported for unit testing.
+ *
+ * `enrichTrendVideo` is kept as a thin backwards-compat wrapper so the
+ * existing trend-enrich worker keeps working unchanged.
  */
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
@@ -90,7 +95,20 @@ export function buildEmbeddingInput(parts: {
   return segments.join("\n").trim();
 }
 
-// ─── Enrichment orchestration ───────────────────────────────────────────────
+// ─── Abstract enrichment ────────────────────────────────────────────────────
+
+/**
+ * The minimum a row must expose to flow through the enrichment pipeline.
+ * Either `TrendVideo` or `PublicCreatorVideo` (and future tables) can satisfy
+ * this shape — the pipeline doesn't care which table it came from.
+ */
+export interface EnrichableVideo {
+  id: string;
+  caption: string | null;
+  mediaUrl: string | null;
+  /** Existing transcript, if a prior run already produced one. */
+  transcript?: string | null;
+}
 
 export interface EnrichResult {
   enriched: boolean;
@@ -102,35 +120,51 @@ export interface EnrichResult {
 }
 
 /**
- * Enrich one TrendVideo. Each step degrades gracefully:
+ * Setter callbacks the caller provides — invoked inside `enrichVideo` once
+ * the scalar fields are computed. `persistScalars` writes
+ * `transcript / hook / format / enrichedAt` back to whichever table this row
+ * came from. `persistEmbedding` writes the vector column separately because
+ * Prisma cannot express `Unsupported("vector(1536)")`-typed writes.
+ */
+export interface EnrichPersist {
+  persistScalars: (data: {
+    transcript: string | null;
+    hook: string | null;
+    format: string | null;
+    enrichedAt: Date;
+  }) => Promise<void>;
+  persistEmbedding: (embedding: number[]) => Promise<void>;
+}
+
+/**
+ * Run the enrichment pipeline against any `EnrichableVideo`. Each step
+ * degrades gracefully:
  *  - no media / no Deepgram key → transcript stays null, hook from caption.
  *  - format classification is a pure heuristic — never fails.
  *  - no OpenAI key → embedding skipped (search just won't find this video).
  *
- * Always sets `enrichedAt` so the worker doesn't re-pick the same video,
- * unless there is genuinely nothing to do (no caption and no media).
+ * Always invokes `persist.persistScalars` (which should set `enrichedAt`) so
+ * the worker doesn't re-pick the same video — unless there is genuinely
+ * nothing to do (no caption and no media), in which case we still mark
+ * enriched to break the re-scan loop.
+ *
+ * Skips transcription when `options.skipTranscription` is true — the
+ * popular-creator worker uses this to enforce the 180s shorts-only guard
+ * without losing the rest of the enrichment (caption-only hook + format +
+ * embedding still run).
  */
-export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResult> {
-  const video = await prisma.trendVideo.findUnique({
-    where: { id: trendVideoId },
-    select: {
-      id: true,
-      caption: true,
-      mediaUrl: true,
-      transcript: true,
-      nicheId: true,
-    },
-  });
-
-  if (!video) {
-    return { enriched: false, skippedReason: "not-found", hasTranscript: false, hasEmbedding: false };
-  }
-
+export async function enrichVideo(
+  video: EnrichableVideo,
+  persist: EnrichPersist,
+  options: { skipTranscription?: boolean } = {},
+): Promise<EnrichResult> {
   // Nothing to work with — mark enriched so we don't keep re-scanning it.
   if (!video.caption && !video.mediaUrl) {
-    await prisma.trendVideo.update({
-      where: { id: trendVideoId },
-      data: { enrichedAt: new Date() },
+    await persist.persistScalars({
+      transcript: null,
+      hook: null,
+      format: null,
+      enrichedAt: new Date(),
     });
     return {
       enriched: true,
@@ -141,9 +175,11 @@ export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResu
   }
 
   // 1. Transcribe via Deepgram (reuse an existing transcript if a prior run
-  //    got one). Skipped gracefully when DEEPGRAM_API_KEY is absent.
-  let transcript = video.transcript;
-  if (!transcript && video.mediaUrl) {
+  //    got one). Skipped gracefully when DEEPGRAM_API_KEY is absent, when no
+  //    media URL is present, or when the caller asked us to skip (cost
+  //    guard — e.g., popular-creator videos > 180s).
+  let transcript: string | null = video.transcript ?? null;
+  if (!transcript && video.mediaUrl && !options.skipTranscription) {
     transcript = await transcribeFromUrl(video.mediaUrl);
   }
 
@@ -169,25 +205,21 @@ export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResu
       embedding = await embedText(embeddingInput);
     } catch (err) {
       console.warn(
-        `[enrich] embedding failed for ${trendVideoId}:`,
+        `[enrich] embedding failed for ${video.id}:`,
         err instanceof Error ? err.message : String(err),
       );
     }
   }
 
-  // Persist scalar fields via Prisma; the vector column needs raw SQL.
-  await prisma.trendVideo.update({
-    where: { id: trendVideoId },
-    data: {
-      transcript,
-      hook,
-      format,
-      enrichedAt: new Date(),
-    },
+  await persist.persistScalars({
+    transcript,
+    hook,
+    format,
+    enrichedAt: new Date(),
   });
 
   if (embedding) {
-    await writeEmbedding(trendVideoId, embedding);
+    await persist.persistEmbedding(embedding);
   }
 
   return {
@@ -199,10 +231,58 @@ export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResu
   };
 }
 
+// ─── TrendVideo wrapper (backwards-compat) ──────────────────────────────────
+
 /**
- * Write a vector into the `embedding` column. Prisma's `Unsupported` type has
- * no typed setter, so this goes through raw SQL with the pgvector literal
- * format: a bracketed comma-separated list cast to `vector`.
+ * Enrich one TrendVideo. Thin wrapper kept for backwards compat with the
+ * existing trend-enrich worker — the real work lives in `enrichVideo`.
+ */
+export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResult> {
+  const video = await prisma.trendVideo.findUnique({
+    where: { id: trendVideoId },
+    select: {
+      id: true,
+      caption: true,
+      mediaUrl: true,
+      transcript: true,
+    },
+  });
+
+  if (!video) {
+    return {
+      enriched: false,
+      skippedReason: "not-found",
+      hasTranscript: false,
+      hasEmbedding: false,
+    };
+  }
+
+  return enrichVideo(
+    {
+      id: video.id,
+      caption: video.caption,
+      mediaUrl: video.mediaUrl,
+      transcript: video.transcript,
+    },
+    {
+      persistScalars: async ({ transcript, hook, format, enrichedAt }) => {
+        await prisma.trendVideo.update({
+          where: { id: trendVideoId },
+          data: { transcript, hook, format, enrichedAt },
+        });
+      },
+      persistEmbedding: async (embedding) => {
+        await writeEmbedding(trendVideoId, embedding);
+      },
+    },
+  );
+}
+
+/**
+ * Write a vector into the TrendVideo `embedding` column. Prisma's
+ * `Unsupported` type has no typed setter, so this goes through raw SQL with
+ * the pgvector literal format: a bracketed comma-separated list cast to
+ * `vector`.
  */
 export async function writeEmbedding(
   trendVideoId: string,
@@ -219,5 +299,25 @@ export async function writeEmbedding(
   // Touch updatedAt separately — $executeRaw bypasses Prisma's @updatedAt.
   await prisma.$executeRaw(
     Prisma.sql`UPDATE "TrendVideo" SET "updatedAt" = NOW() WHERE "id" = ${trendVideoId}`,
+  );
+}
+
+/**
+ * Write a vector into the PublicCreatorVideo `embedding` column. Mirrors
+ * `writeEmbedding` for TrendVideo — same pgvector literal format, same raw
+ * SQL approach, just a different table.
+ */
+export async function writePublicCreatorVideoEmbedding(
+  publicCreatorVideoId: string,
+  embedding: number[],
+): Promise<void> {
+  const literal = `[${embedding.map((n) => Number(n)).join(",")}]`;
+  await prisma.$executeRaw`
+    UPDATE "PublicCreatorVideo"
+    SET "embedding" = ${literal}::vector
+    WHERE "id" = ${publicCreatorVideoId}
+  `;
+  await prisma.$executeRaw(
+    Prisma.sql`UPDATE "PublicCreatorVideo" SET "updatedAt" = NOW() WHERE "id" = ${publicCreatorVideoId}`,
   );
 }

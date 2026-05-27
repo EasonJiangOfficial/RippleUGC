@@ -695,12 +695,21 @@ model PublicCreatorVideo {
   commentCount    Int      @default(0)
   postedAt        DateTime
   transcript      String?  @db.Text
+  // ─── Enrichment columns (populated by worker/popular-creator-enrich.ts) ──
+  // Mirrors TrendVideo's enrichment schema so lib/inspiration/enrich.ts can
+  // serve both tables through the same pipeline.
+  hook            String?  @db.Text // opening line — first sentence of transcript/caption
+  format          String?  // LLM-classified short format label
+  /// pgvector(1536) — text-embedding-3-small. Untyped: access via raw SQL only.
+  embedding       Unsupported("vector(1536)")?
+  enrichedAt      DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
   creator PublicCreator @relation(fields: [creatorId], references: [id], onDelete: Cascade)
 
   @@unique([creatorId, platformVideoId])
+  @@index([enrichedAt])
 }
 
 // ─── Competitor Video Inspiration (per-campaign links to PublicCreator) ──────
