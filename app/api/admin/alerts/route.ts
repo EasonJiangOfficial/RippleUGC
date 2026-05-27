@@ -4,7 +4,8 @@
  * Lists SystemAlert rows for the "System Health" admin tab. Supports filter
  * params:
  *   - severity   one of INFO | WARN | ERROR | CRITICAL (comma-separable)
- *   - source     substring match (case-sensitive on the registry-style label)
+ *   - source     comma-separable list of source labels (exact match, IN).
+ *                BACKWARDS-COMPAT: a single value (no comma) still works.
  *   - code       exact match
  *   - state      "open" (default) | "resolved" | "all"
  *   - entityType / entityId  entity-scoped filter
@@ -36,7 +37,13 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     ? severityParam.split(",").map((s) => s.trim()).filter((s) => VALID_SEVERITIES.has(s))
     : [];
 
-  const sourceFilter = searchParams.get("source")?.trim() ?? "";
+  // Parse `source` as a comma-separated list (backwards-compatible — a
+  // single value still works as IN[value]).
+  const sourceParam = searchParams.get("source") ?? "";
+  const sources = sourceParam
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   const codeFilter = searchParams.get("code")?.trim() ?? "";
   const entityType = searchParams.get("entityType")?.trim() ?? "";
   const entityId = searchParams.get("entityId")?.trim() ?? "";
@@ -53,7 +60,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const where: Prisma.SystemAlertWhereInput = {};
   if (severities.length > 0) where.severity = { in: severities };
-  if (sourceFilter) where.source = { contains: sourceFilter };
+  if (sources.length > 0) where.source = { in: sources };
   if (codeFilter) where.code = codeFilter;
   if (entityType) where.entityType = entityType;
   if (entityId) where.entityId = entityId;

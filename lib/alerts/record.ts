@@ -41,6 +41,7 @@ import {
   type AlertSource,
 } from "./registry";
 import { redactForAlert } from "./redact";
+import { shouldRecordAlert } from "./throttle";
 
 /** Hard cap on how long recordAlert is willing to wait on Prisma. */
 const RECORD_TIMEOUT_MS = 1_500;
@@ -116,6 +117,19 @@ function withTimeout<T>(op: Promise<T>, ms: number): Promise<T> {
 export async function recordAlert(input: RecordAlertInput): Promise<void> {
   try {
     const fingerprint = computeFingerprint(input.source, input.code);
+
+    // Distributed throttle — see lib/alerts/throttle.ts. Storm protection:
+    // a fingerprint that fires 100k/sec only writes once per WINDOW_SECONDS
+    // GLOBALLY across all worker replicas, with the suppressed count rolled
+    // into the next write's occurrenceCount via `pendingIncrement` (folded
+    // into the SQL increment expression below). Fail-open on Redis outage.
+    const throttle = await shouldRecordAlert(fingerprint);
+    if (!throttle.proceed) {
+      // Suppressed for this window; the pending counter accumulates in Redis
+      // and rolls into the next allowed write.
+      return;
+    }
+    const pendingIncrement = Math.max(0, throttle.pendingIncrement | 0);
 
     // Build the redacted context. Always include the redacted error in there
     // when one was supplied — the message + stack is the most useful trace.
@@ -198,7 +212,7 @@ export async function recordAlert(input: RecordAlertInput): Promise<void> {
             THEN "SystemAlert"."severity"
             ELSE EXCLUDED."severity"
           END,
-          "occurrenceCount" = "SystemAlert"."occurrenceCount" + 1,
+          "occurrenceCount" = "SystemAlert"."occurrenceCount" + 1 + ${pendingIncrement},
           "message" = EXCLUDED."message",
           "context" = EXCLUDED."context",
           "contextTruncated" = EXCLUDED."contextTruncated",

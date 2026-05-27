@@ -12,7 +12,7 @@
  * a refresh. Pure client component — server-side filtering lives in the
  * API route.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertOctagon,
@@ -25,6 +25,12 @@ import {
   ChevronRight,
   CheckCircle2,
   Loader2,
+  CircleDotDashed,
+  Globe,
+  Clock,
+  Plug,
+  Server,
+  Layers,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 
@@ -90,6 +96,20 @@ const SEVERITY_META: Record<
   },
 };
 
+/**
+ * Map a source string to a lucide icon by its registry prefix. Keeps the
+ * chips visually parseable when there are many sources to choose from.
+ * Falls back to `Layers` for anything unrecognized.
+ */
+function getSourceIcon(source: string): typeof Info {
+  if (source.startsWith("worker/")) return CircleDotDashed;
+  if (source.startsWith("api/")) return Globe;
+  if (source.startsWith("cron/")) return Clock;
+  if (source.startsWith("provider/")) return Plug;
+  if (source.startsWith("internal/")) return Server;
+  return Layers;
+}
+
 function formatRelative(iso: string): string {
   const dt = new Date(iso);
   const diffMs = Date.now() - dt.getTime();
@@ -113,7 +133,8 @@ export default function AdminSystemHealthTab() {
 
   // Filters
   const [severityFilter, setSeverityFilter] = useState<Severity[]>([]);
-  const [sourceFilter, setSourceFilter] = useState("");
+  // Multi-select: empty array means "all sources". Chip toggles add/remove.
+  const [sourceFilter, setSourceFilter] = useState<string[]>([]);
   const [stateFilter, setStateFilter] = useState<"open" | "resolved" | "all">("open");
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
@@ -121,7 +142,8 @@ export default function AdminSystemHealthTab() {
   const buildQuery = useCallback(() => {
     const p = new URLSearchParams();
     if (severityFilter.length > 0) p.set("severity", severityFilter.join(","));
-    if (sourceFilter) p.set("source", sourceFilter);
+    // API accepts comma-separated `source=a,b,c` and matches with `IN`.
+    if (sourceFilter.length > 0) p.set("source", sourceFilter.join(","));
     p.set("state", stateFilter);
     if (q) p.set("q", q);
     p.set("limit", String(PAGE_SIZE));
@@ -197,11 +219,30 @@ export default function AdminSystemHealthTab() {
     );
   };
 
-  const sourceOptions = useMemo(() => {
-    const distinct = new Set<string>();
-    for (const r of rows) distinct.add(r.source);
-    return Array.from(distinct).sort();
+  const toggleSource = (source: string): void => {
+    setOffset(0);
+    setSourceFilter((cur) =>
+      cur.includes(source) ? cur.filter((s) => s !== source) : [...cur, source],
+    );
+  };
+
+  const clearSources = (): void => {
+    setOffset(0);
+    setSourceFilter([]);
+  };
+
+  // Track the union of all sources we've ever seen so chips don't disappear
+  // when the user filters down to a set that excludes some of them.
+  const [knownSources, setKnownSources] = useState<string[]>([]);
+  useEffect(() => {
+    setKnownSources((prev) => {
+      const next = new Set(prev);
+      for (const r of rows) next.add(r.source);
+      return Array.from(next).sort();
+    });
   }, [rows]);
+
+  const sourceOptions = knownSources;
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
@@ -274,22 +315,6 @@ export default function AdminSystemHealthTab() {
             <option value="all">All</option>
           </select>
 
-          <select
-            value={sourceFilter}
-            onChange={(e) => {
-              setOffset(0);
-              setSourceFilter(e.target.value);
-            }}
-            className="text-xs px-2 py-1.5 rounded-md border border-[var(--glass-border)] bg-[var(--surface-secondary)] text-themed max-w-[14rem]"
-          >
-            <option value="">All sources</option>
-            {sourceOptions.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-
           <div className="relative">
             <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-themed-dim pointer-events-none" />
             <input
@@ -304,6 +329,43 @@ export default function AdminSystemHealthTab() {
             />
           </div>
         </div>
+
+        {/* Source chips — multi-select. Empty array == all sources. */}
+        {sourceOptions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 mb-4">
+            <button
+              onClick={clearSources}
+              className={`text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md transition ${
+                sourceFilter.length === 0
+                  ? "bg-[var(--surface-secondary)] text-themed ring-1 ring-[var(--glass-border)]"
+                  : "text-themed-muted hover:text-themed border border-[var(--glass-border)]"
+              }`}
+              aria-pressed={sourceFilter.length === 0}
+            >
+              <Layers className="h-3 w-3" />
+              All sources
+            </button>
+            {sourceOptions.map((s) => {
+              const SourceIcon = getSourceIcon(s);
+              const active = sourceFilter.includes(s);
+              return (
+                <button
+                  key={s}
+                  onClick={() => toggleSource(s)}
+                  className={`text-xs inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md transition font-mono ${
+                    active
+                      ? "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 ring-1 ring-indigo-500/20"
+                      : "text-themed-muted hover:text-themed border border-[var(--glass-border)]"
+                  }`}
+                  aria-pressed={active}
+                >
+                  <SourceIcon className="h-3 w-3" />
+                  {s}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Rows */}
         {loading ? (
