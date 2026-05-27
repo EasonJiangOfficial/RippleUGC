@@ -13,6 +13,7 @@ import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/storage";
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
+import { resolveNonAdminProvider } from "@/lib/providers/registry";
 import { ensureInstagramCompatible } from "@/lib/posting/transcode-for-instagram";
 import { type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
 import { decrypt, encrypt } from "@/lib/encrypt";
@@ -122,6 +123,19 @@ async function heartbeat(
 
 
 // ─── Publish worker ──────────────────────────────────────────────────────────
+
+function assertRequiredProviderEnv() {
+  if (
+    resolveNonAdminProvider() === "POST_FOR_ME" &&
+    !process.env.POST_FOR_ME_API_KEY
+  ) {
+    throw new Error(
+      "POST_FOR_ME_API_KEY is missing in the worker environment. Set it on the worker service before starting publish-post processing.",
+    );
+  }
+}
+
+assertRequiredProviderEnv();
 
 const worker = new Worker<PublishJobData>(
   "publish-post",
@@ -595,6 +609,13 @@ const worker = new Worker<PublishJobData>(
         const result = await publishForAccount(accountForPublish, {
           videoUrl,
           caption: finalCaption,
+          idempotencyKey: target.id,
+          onProviderPostCreated: async (providerPostId) => {
+            await prisma.postTarget.update({
+              where: { id: target.id },
+              data: { providerPostId },
+            });
+          },
           tiktok:
             account.platform === "TIKTOK"
               ? {
@@ -640,6 +661,7 @@ const worker = new Worker<PublishJobData>(
           data: {
             status: "PUBLISHED",
             platformPostId,
+            providerPostId: result.providerPostId,
             publishedAt,
           },
         });

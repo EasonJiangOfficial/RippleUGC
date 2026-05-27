@@ -29,6 +29,13 @@ export type YouTubePrivacy = "public" | "unlisted" | "private";
 export interface PublishOptions {
   videoUrl: string;
   caption: string;
+  /**
+   * Stable caller-owned id for provider-side dedupe/correlation. Publish
+   * paths should pass the PostTarget id so retries reuse the same value.
+   */
+  idempotencyKey?: string;
+  /** Called after an aggregator creates its upstream post, before polling. */
+  onProviderPostCreated?: (providerPostId: string) => Promise<void> | void;
   /** Required for TikTok, ignored for Instagram. */
   tiktok?: {
     privacyLevel:
@@ -55,6 +62,7 @@ export interface PublishOptions {
 
 export interface PublishResult {
   platformPostId: string;
+  providerPostId?: string;
 }
 
 export interface SyncOptions {
