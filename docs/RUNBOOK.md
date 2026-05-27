@@ -1,0 +1,54 @@
+# RippleUGC Operational Runbook
+
+Day-to-day operational procedures for running RippleUGC in production.
+
+---
+
+## Migration deploy procedure
+
+RippleUGC is deployed as two independent services that both talk to the same Supabase Postgres database:
+
+- **Vercel** — the Next.js app (web + API routes)
+- **Railway** — the BullMQ worker (`worker/index.ts`)
+
+Either can deploy without the other, so **both deploy paths run `prisma migrate deploy` independently before their respective service starts**. The command is idempotent — running it twice in close succession is safe.
+
+### How it runs automatically
+
+- **Vercel build (production only):** `package.json#scripts.build` runs `prisma migrate deploy && next build` when `VERCEL_ENV=production`. Preview deploys and local `npm run build` skip the migrate step (preview DBs are typically pointed at the production database; we don't want a preview build mutating production schema). If the migration fails the Vercel deploy is marked failed (red X) and the previous version stays live.
+- **Railway release phase:** `railway.toml` defines a `releaseCommand = "npx prisma migrate deploy"` that runs **once per deploy, before** the worker process boots. If the migration fails, Railway halts the deploy and the previous worker version keeps running against the previous schema.
+
+### Why we run migrations as a pre-deploy step (not at worker boot)
+
+A previous post-mortem proposed putting `prisma migrate deploy` in the worker startup. We rejected that approach because:
+
+1. A bad migration would crash-loop every worker replica on boot.
+2. Vercel could deploy new app code that depends on a new column while the worker (and therefore the migration) is failing — split-brain.
+
+Running migrations as a build/release step means a failed migration **blocks the deploy** before any new code starts running.
+
+### Manual run (incident, hotfix, or first-time setup)
+
+```bash
+export DATABASE_URL="postgresql://...pooler.supabase.com:6543/postgres?pgbouncer=true"
+export DIRECT_URL="postgresql://...pooler.supabase.com:5432/postgres"
+
+npx prisma migrate deploy
+npx prisma migrate status   # confirm "Database schema is up to date"
+```
+
+Use `DIRECT_URL` (port 5432) for migrations — the pgBouncer pooler on 6543 does not support prepared statements that Prisma's migration engine uses.
+
+### What to do when a migration fails on deploy
+
+1. Find the error in the Vercel build log or Railway release log.
+2. Fix the migration locally (`prisma/migrations/<timestamp>_<name>/migration.sql`) or write a follow-up migration that corrects the bad state.
+3. Push the fix. The next deploy will retry `prisma migrate deploy` — already-applied migrations are skipped, only the new one runs.
+4. **Never** edit a migration that has already been applied to production. Always write a new follow-up migration.
+
+If you're stuck mid-deploy with a partially-applied migration, see `prisma migrate resolve --applied <name>` or `--rolled-back <name>` to reconcile the `_prisma_migrations` table by hand.
+
+### Verifying both paths after a deploy
+
+- Vercel: open the deploy log and search for `Applying migration` or `No pending migrations to apply`. Anything else means migrate didn't run.
+- Railway: open the deploy and look at the **Release** step (separate from the Build and Deploy steps) — same log lines.
