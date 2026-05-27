@@ -1,0 +1,20 @@
+# Railway deployment config for the BullMQ worker.
+#
+# `release` runs ONCE per deploy BEFORE any worker process starts. If
+# `prisma migrate deploy` fails, the deploy is halted and the old worker
+# keeps running against the old DB — preventing split-brain where the
+# code expects new columns the DB doesn't have yet.
+#
+# `start` boots the worker. Per docs/DEPLOYMENT.md we intentionally do
+# NOT use the `npm run worker` script (which loads .env.local via
+# dotenv); Railway injects env vars natively.
+#
+# `prisma migrate deploy` is idempotent — re-running it on a no-op
+# deploy is safe. Verbose by default (no --silent) so the Railway
+# release log shows which migrations applied.
+
+[deploy]
+releaseCommand = "npx prisma migrate deploy"
+startCommand = "npx tsx worker/index.ts"
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
