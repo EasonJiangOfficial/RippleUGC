@@ -1,14 +1,29 @@
 /**
  * GET /api/dashboard/posting-consistency
  *
- * Returns per-day published-post counts for the past 365 days, plus
- * derived consistency stats (total / current streak / longest streak).
- * Powers the GitHub-style heatmap on the dashboard.
+ * Returns per-day post counts for the past 365 days, plus derived
+ * consistency stats (total / current streak / longest streak). Powers
+ * the GitHub-style heatmap on the dashboard.
  *
- * A "post" = one ScheduledPost row whose status transitioned to PUBLISHED
- * (or PARTIALLY_PUBLISHED). Counted per ScheduledPost — NOT per PostTarget —
- * to match the "one piece of content = one post" semantic the planner
- * uses (cross-posting to IG+TT+YT counts once).
+ * Source of truth: PlatformPost — every row is one post that went live
+ * on a connected account, regardless of whether RippleUGC scheduled it
+ * or the creator posted manually outside the app and we synced it back
+ * via the platform's feed API. We join through ConnectedAccount.userId
+ * to filter to the current user.
+ *
+ * Counting semantics (user-requested):
+ *   - Active day = a day with ≥1 PlatformPost across any platform.
+ *   - Per-day count = number of DISTINCT platforms that fired that day.
+ *     Cross-posting one piece of content to IG + TikTok + YouTube
+ *     bumps the cell to "3"; posting twice to Instagram on the same
+ *     day still counts as 1 for Instagram (so 1 total, not 2).
+ *   - Streaks (current / longest) are measured in distinct days — any
+ *     active day extends the streak by exactly 1, no matter how many
+ *     platforms fired.
+ *   - totalPosts = Σ per-day platform counts across the window. This
+ *     is the "platform-day" count, not the raw PlatformPost row count —
+ *     so multi-posting to the same platform on the same day doesn't
+ *     inflate the stat.
  *
  * Date keys are local-server-time YYYY-MM-DD; the client maps to its
  * own week grid. Days with zero posts are returned as `count: 0` so the
@@ -40,64 +55,59 @@ function localDateKey(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-export async function GET(): Promise<NextResponse<ConsistencyResponse | { error: string }>> {
-  const { userId, error } = await requireSession();
-  if (error) return error as NextResponse<ConsistencyResponse | { error: string }>;
+/**
+ * Pure aggregation, exported for tests.
+ *
+ * Takes the raw PlatformPost rows (just the two fields we need) plus
+ * the window boundaries and returns the heatmap payload. Keeping this
+ * separate from the route handler lets us unit-test the counting and
+ * streak logic without spinning up a database.
+ */
+export interface PlatformPostRow {
+  readonly postedAt: Date;
+  readonly platform: string;
+}
 
-  const since = new Date();
-  since.setDate(since.getDate() - WINDOW_DAYS + 1);
-  since.setHours(0, 0, 0, 0);
-
-  // Pick a single "post-was-published-at" timestamp per ScheduledPost so
-  // the count is per-post not per-target. The earliest publishedAt across
-  // its targets is the most defensible source of truth — that's when the
-  // content first went live. Falls back to scheduledAt for rows whose
-  // status is PUBLISHED but no target has publishedAt (legacy / manual
-  // POSTED rows).
-  const posts = await prisma.scheduledPost.findMany({
-    where: {
-      userId: userId!,
-      status: { in: ["PUBLISHED", "PARTIALLY_PUBLISHED"] },
-      scheduledAt: { gte: since },
-    },
-    select: {
-      id: true,
-      scheduledAt: true,
-      targets: {
-        select: { publishedAt: true },
-      },
-    },
-  });
-
-  const dayCounts = new Map<string, number>();
-  for (const p of posts) {
-    const candidate = p.targets
-      .map((t) => t.publishedAt?.getTime())
-      .filter((t): t is number => typeof t === "number")
-      .reduce<number | null>((acc, n) => (acc === null || n < acc ? n : acc), null);
-    const when = candidate !== null
-      ? new Date(candidate)
-      : p.scheduledAt;
-    if (when.getTime() < since.getTime()) continue;
-    const key = localDateKey(when);
-    dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
+export function buildConsistencyResponse(
+  rows: ReadonlyArray<PlatformPostRow>,
+  since: Date,
+  now: Date,
+  windowDays: number = WINDOW_DAYS,
+): ConsistencyResponse {
+  // Map<dateKey, Set<platform>> — Set dedupes multiple posts on the
+  // same platform on the same day. Cardinality of the Set = the
+  // per-day count we surface to the client.
+  const dayPlatforms = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (row.postedAt.getTime() < since.getTime()) continue;
+    const key = localDateKey(row.postedAt);
+    const existing = dayPlatforms.get(key);
+    if (existing) {
+      existing.add(row.platform);
+    } else {
+      dayPlatforms.set(key, new Set<string>([row.platform]));
+    }
   }
 
-  // Build the full WINDOW_DAYS series so the client just renders.
+  // Build the full window so the client doesn't have to fill gaps.
   const days: DayBucket[] = [];
   const cursor = new Date(since);
-  for (let i = 0; i < WINDOW_DAYS; i++) {
+  for (let i = 0; i < windowDays; i++) {
     const key = localDateKey(cursor);
-    days.push({ date: key, count: dayCounts.get(key) ?? 0 });
+    const set = dayPlatforms.get(key);
+    days.push({ date: key, count: set ? set.size : 0 });
     cursor.setDate(cursor.getDate() + 1);
   }
 
-  const totalPosts = posts.length;
+  // totalPosts = Σ distinct (day, platform) tuples in the window.
+  let totalPosts = 0;
+  for (const set of dayPlatforms.values()) totalPosts += set.size;
 
-  // Current streak = consecutive days ending today (or yesterday, if no
-  // post today yet — don't break the streak just because the day is
-  // young). Longest streak = max consecutive non-zero run in the window.
-  const today = new Date();
+  // Streaks operate on "was there any post this day" — boolean per
+  // day, not weighted by platform count. Current streak counts back
+  // from today; if today has nothing yet we anchor on yesterday so
+  // the streak doesn't visually reset just because the day is young.
+  const today = new Date(now);
   today.setHours(0, 0, 0, 0);
   const todayKey = localDateKey(today);
   const yesterday = new Date(today);
@@ -105,8 +115,7 @@ export async function GET(): Promise<NextResponse<ConsistencyResponse | { error:
   const yesterdayKey = localDateKey(yesterday);
 
   let currentStreak = 0;
-  // Start counting back from today (or yesterday if today is still empty).
-  const startKey = (dayCounts.get(todayKey) ?? 0) > 0 ? todayKey : yesterdayKey;
+  const startKey = dayPlatforms.has(todayKey) ? todayKey : yesterdayKey;
   const startIdx = days.findIndex((d) => d.date === startKey);
   if (startIdx !== -1) {
     for (let i = startIdx; i >= 0; i--) {
@@ -126,11 +135,45 @@ export async function GET(): Promise<NextResponse<ConsistencyResponse | { error:
     }
   }
 
-  return NextResponse.json({
-    windowDays: WINDOW_DAYS,
+  return {
+    windowDays,
     days,
     totalPosts,
     currentStreak,
     longestStreak,
+  };
+}
+
+export async function GET(): Promise<NextResponse<ConsistencyResponse | { error: string }>> {
+  const { userId, error } = await requireSession();
+  if (error) return error as NextResponse<ConsistencyResponse | { error: string }>;
+
+  const since = new Date();
+  since.setDate(since.getDate() - WINDOW_DAYS + 1);
+  since.setHours(0, 0, 0, 0);
+
+  // Pull every PlatformPost on any of the user's connected accounts in
+  // the window. PlatformPost.postedAt is the authoritative "when did
+  // this go live on the platform" timestamp — same field used for the
+  // dashboard's Recent Activity feed and the Views chart, so the
+  // heatmap stays consistent with the rest of the page.
+  const rows = await prisma.platformPost.findMany({
+    where: {
+      postedAt: { gte: since },
+      connectedAccount: { userId: userId! },
+    },
+    select: {
+      postedAt: true,
+      platform: true,
+    },
   });
+
+  const response = buildConsistencyResponse(
+    rows.map((r) => ({ postedAt: r.postedAt, platform: r.platform })),
+    since,
+    new Date(),
+    WINDOW_DAYS,
+  );
+
+  return NextResponse.json(response);
 }

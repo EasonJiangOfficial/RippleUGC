@@ -12,6 +12,12 @@
  * Pure client component — fetches from /api/dashboard/posting-consistency
  * on mount and re-renders on a 5-min poll so freshly-published posts
  * tint their cell without a manual refresh.
+ *
+ * Layout note: the heatmap now lives inside the lg:col-span-3 column of
+ * the dashboard charts grid (roughly 600-700px wide on desktop). 53
+ * weeks at 10px + 2px gap = ~636px which fits cleanly without forcing
+ * horizontal scroll. We keep `overflow-x-auto` as a safety net for
+ * very narrow viewports / sidebar-collapsed states.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Flame, CalendarDays, Trophy } from "lucide-react";
@@ -196,14 +202,19 @@ export function ConsistencyHeatmap() {
           {error}
         </div>
       ) : data ? (
+        // Cells are 10px (was 12px) so a 53-week year fits inside a
+        // ~640px container without horizontal scroll. Trade-off: cells
+        // are slightly less hover-friendly than GitHub's 11px; still
+        // easily clickable at 10px and the layout-fit win matters more
+        // for the dashboard. overflow-x-auto remains as a fallback for
+        // ultra-narrow viewports.
         <div className="overflow-x-auto pb-1">
           <div className="inline-block min-w-full">
             {/* Month-label row */}
             <div
-              className="grid gap-[3px] mb-1.5"
+              className="grid gap-[2px] mb-1.5 pl-[26px]"
               style={{
                 gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))`,
-                minWidth: weeks.length * 14,
               }}
             >
               {Array.from({ length: weeks.length }).map((_, i) => {
@@ -222,11 +233,11 @@ export function ConsistencyHeatmap() {
             {/* Grid: 7 rows (days of week) × N columns (weeks) */}
             <div className="flex gap-1">
               {/* Day-label column */}
-              <div className="flex flex-col gap-[3px] pr-2">
+              <div className="flex flex-col gap-[2px] pr-1.5">
                 {DAY_LABELS.map((d, i) => (
                   <div
                     key={d}
-                    className="text-[10px] text-themed-dim h-[12px] flex items-center"
+                    className="text-[10px] text-themed-dim h-[10px] flex items-center"
                     style={{ visibility: i % 2 === 1 ? "visible" : "hidden" }}
                   >
                     {d}
@@ -235,11 +246,10 @@ export function ConsistencyHeatmap() {
               </div>
               {/* Week columns */}
               <div
-                className="grid gap-[3px]"
+                className="grid gap-[2px]"
                 style={{
                   gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))`,
                   gridAutoFlow: "column",
-                  minWidth: weeks.length * 14,
                 }}
               >
                 {weeks.map((week, wi) =>
@@ -249,7 +259,7 @@ export function ConsistencyHeatmap() {
                       return (
                         <div
                           key={cellKey}
-                          className="w-[12px] h-[12px] rounded-[2px]"
+                          className="w-[10px] h-[10px] rounded-[2px]"
                         />
                       );
                     }
@@ -258,7 +268,7 @@ export function ConsistencyHeatmap() {
                       <div
                         key={cellKey}
                         title={title}
-                        className={`w-[12px] h-[12px] rounded-[2px] transition-transform hover:scale-125 cursor-default ${intensityClass(day.count)}`}
+                        className={`w-[10px] h-[10px] rounded-[2px] transition-transform hover:scale-125 cursor-default ${intensityClass(day.count)}`}
                       />
                     );
                   }),
