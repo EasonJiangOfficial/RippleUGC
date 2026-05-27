@@ -28,8 +28,16 @@ export const YOUTUBE_CATEGORY_IDS: ReadonlySet<string> = new Set(
   YOUTUBE_CATEGORIES.map((c) => c.id),
 );
 
-/** Default category id used when the user makes no explicit choice. */
-export const DEFAULT_YOUTUBE_CATEGORY_ID = "22"; // People & Blogs
+/**
+ * Default category id used when the user makes no explicit choice.
+ *
+ * YouTube category 24 = Entertainment. Picked as the default for UGC
+ * creator content because most short-form creator videos read as
+ * "entertainment" to viewers + the YouTube algorithm. The user can
+ * still change this per-post via the planner dropdown. See
+ * `YOUTUBE_CATEGORIES` above for the full id-to-name map.
+ */
+export const DEFAULT_YOUTUBE_CATEGORY_ID = "24"; // Entertainment
 
 /** Returns true if `id` is one of the curated, allowed YouTube categories. */
 export function isValidYouTubeCategoryId(id: string): boolean {

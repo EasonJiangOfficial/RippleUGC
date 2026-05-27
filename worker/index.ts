@@ -620,7 +620,11 @@ const worker = new Worker<PublishJobData>(
                       | "public"
                       | "unlisted"
                       | "private") ?? "public",
-                  categoryId: target.youtubeCategoryId ?? "22",
+                  // Default to "24" (Entertainment) for legacy targets
+                  // without an explicit category — matches the planner
+                  // default (DEFAULT_YOUTUBE_CATEGORY_ID). See
+                  // lib/youtube/categories.ts for the full id-to-name map.
+                  categoryId: target.youtubeCategoryId ?? "24",
                   // Guaranteed non-null by the guard above (legacy/malformed
                   // rows already threw). The `?? false` only satisfies the
                   // boolean | null type — it is never reached at runtime.

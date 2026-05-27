@@ -58,7 +58,9 @@ function buildYouTubePublishOptions(
       "Untitled",
     privacyStatus:
       (target.youtubePrivacy as "public" | "unlisted" | "private") ?? "public",
-    categoryId: target.youtubeCategoryId ?? "22",
+    // Default to "24" (Entertainment) — matches the planner default.
+    // See lib/youtube/categories.ts for the full id-to-name map.
+    categoryId: target.youtubeCategoryId ?? "24",
     madeForKids: target.youtubeMadeForKids ?? false,
   };
 }
@@ -182,12 +184,13 @@ describe("worker — buildYouTubePublishOptions", () => {
     expect(opts.categoryId).toBe("27");
   });
 
-  it("defaults categoryId to 22 when youtubeCategoryId is null", () => {
+  it("defaults categoryId to 24 (Entertainment) when youtubeCategoryId is null", () => {
+    // YouTube category 24 = Entertainment. See lib/youtube/categories.ts.
     const opts = buildYouTubePublishOptions(
       makeTarget({ youtubeCategoryId: null }),
       "c",
     );
-    expect(opts.categoryId).toBe("22");
+    expect(opts.categoryId).toBe("24");
   });
 
   it("passes made-for-kids through verbatim (true)", () => {

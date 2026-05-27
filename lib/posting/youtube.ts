@@ -31,14 +31,17 @@ interface PublishResult {
 export interface YouTubePublishOptions {
   /** "public" | "unlisted" | "private" — YouTube Data API privacyStatus. */
   privacyStatus?: "public" | "unlisted" | "private";
-  /** YouTube videoCategory id (e.g. "22" People & Blogs). */
+  /** YouTube videoCategory id (e.g. "24" Entertainment). */
   categoryId?: string;
   /** COPPA self-declared made-for-kids flag. */
   selfDeclaredMadeForKids?: boolean;
 }
 
 const DEFAULT_PRIVACY_STATUS = "public" as const;
-const DEFAULT_CATEGORY_ID = "22"; // People & Blogs
+// YouTube category 24 = Entertainment. Picked as the default for UGC creator
+// content; the user can change per-post in the planner. See
+// lib/youtube/categories.ts for the full id-to-name map.
+const DEFAULT_CATEGORY_ID = "24"; // Entertainment
 
 /**
  * Publish a video to YouTube as a Short.
