@@ -1221,6 +1221,7 @@ export function PostPlannerTable({
       campaignId: string,
       scheduledAtIso: string,
       slotIndex: number,
+      creativePhase?: CreativePhase,
     ) => Promise<void>
   >(async () => {});
 
@@ -1337,6 +1338,7 @@ export function PostPlannerTable({
       campaignId: string,
       scheduledAtIso: string,
       slotIndex: number,
+      creativePhase: CreativePhase = "NOT_STARTED",
     ): Promise<void> => {
       // In-flight guard: a single + Add button is keyed by its
       // (campaignId, slotIndex) so the user can click into different
@@ -1360,6 +1362,7 @@ export function PostPlannerTable({
         tempId,
         campaignId,
         scheduledAtIso,
+        creativePhase,
       });
 
       // 1. Optimistic insert (immutable update — never mutate `posts`).
@@ -1378,6 +1381,7 @@ export function PostPlannerTable({
           body: JSON.stringify({
             ...(campaignId ? { campaignId } : {}),
             scheduledAt: scheduledAtIso,
+            creativePhase,
           }),
         });
         if (!res.ok) {
@@ -1471,10 +1475,15 @@ export function PostPlannerTable({
    * visible — the user manages their own queue via the row-level X.
    */
   const handleNewInBrand = useCallback(
-    (campaignId: string) => {
+    (campaignId: string, phase: CreativePhase = "NOT_STARTED") => {
       const scheduled = new Date();
       scheduled.setHours(9, 0, 0, 0);
-      void createDraftRef.current(campaignId, scheduled.toISOString(), QUICK_ADD_SLOT);
+      void createDraftRef.current(
+        campaignId,
+        scheduled.toISOString(),
+        QUICK_ADD_SLOT,
+        phase,
+      );
     },
     [],
   );
@@ -1482,14 +1491,20 @@ export function PostPlannerTable({
   /**
    * "Add a post" from a per-phase EmptyStatusRow (empty placeholder OR
    * footer). Same flow as handleNewInBrand: real DB draft + slideout
-   * in EDIT mode.
+   * in EDIT mode. The phase the user clicked is carried into the draft
+   * so the row lands directly in that section instead of bouncing
+   * through NOT_STARTED first.
    */
   const handleAddToPhase = useCallback(
-    (_phase: CreativePhase) => {
-      void _phase; // reserved for future slideout phase prefill support
+    (phase: CreativePhase) => {
       const args = deriveAddPostArgs(today);
       const scheduledAtIso = `${args.date}T09:00:00.000Z`;
-      void createDraftRef.current(args.campaignId, scheduledAtIso, args.slotIndex);
+      void createDraftRef.current(
+        args.campaignId,
+        scheduledAtIso,
+        args.slotIndex,
+        phase,
+      );
     },
     [today],
   );
@@ -1820,7 +1835,7 @@ interface BrandTableProps {
   expanded: boolean;
   onToggle: () => void;
   onRowClick: (post: ApiPost) => void;
-  onNewInBrand: (campaignId: string) => void;
+  onNewInBrand: (campaignId: string, phase: CreativePhase) => void;
   onPhaseChange: (postId: string, next: CreativePhase) => void;
   pendingPhase: ReadonlyMap<string, CreativePhase>;
   onReferenceVideoChange: (postId: string, change: ReferenceVideoChange) => void;
@@ -1848,7 +1863,8 @@ function BrandTable({
   isShowAll: isShowAllProp,
   onToggleShowAll,
 }: BrandTableProps) {
-  void phase; // reserved for future per-phase brand affordances (codex-review hook)
+  // `phase` is now forwarded into onNewInBrand so + Add inside a non-default
+  // section creates the draft directly under that phase.
   const seedCampaignId = useMemo(() => {
     const ids = new Set<string>();
     for (const p of brand.posts) {
@@ -1988,7 +2004,7 @@ function BrandTable({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onNewInBrand(seedCampaignId);
+                  onNewInBrand(seedCampaignId, phase);
                 }}
                 className="w-full flex items-center justify-center gap-2 px-3 py-2.5 text-xs text-themed-dim hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-600/5 transition-colors rounded-xl border border-dashed border-themed"
               >

@@ -16,6 +16,12 @@
  * static-media CDN — no general-purpose hosts like `s3.amazonaws.com`.
  */
 export const THUMBNAIL_HOST_ALLOWLIST: readonly string[] = [
+  // Ripple-owned CDN. Admin-curated TrendingFormat example videos and any
+  // other internally-stored thumbnails live behind this domain (Supabase
+  // Storage public bucket aliased through the rippleugc.com zone). Must
+  // be allowed first so admin-managed content always renders.
+  "media.rippleugc.com",
+  "rippleugc.com",
   "cdninstagram.com",
   "scontent.cdninstagram.com",
   "instagram.facebook.com",
@@ -23,6 +29,10 @@ export const THUMBNAIL_HOST_ALLOWLIST: readonly string[] = [
   "tiktokcdn-us.com",
   "googleusercontent.com",
   "fbcdn.net",
+  // Supabase Storage direct host. The proxy still validates each redirect
+  // hop and rejects off-allowlist hosts.
+  "supabase.co",
+  "supabase.in",
 ];
 
 /**

@@ -41,6 +41,19 @@ export interface OptimisticDraftArgs {
    * server will use so the row doesn't visibly jump on reconcile.
    */
   readonly scheduledAtIso: string;
+  /**
+   * Initial planner section to drop the row into. Defaults to NOT_STARTED
+   * to match the server-side default in POST /api/posts/draft. Passing a
+   * specific phase here lets clicks from "+ Add" inside a non-default
+   * section (Filming, Editing, Feedback) land the optimistic row in the
+   * right place without flickering through NOT_STARTED first.
+   */
+  readonly creativePhase?:
+    | "NOT_STARTED"
+    | "FILMING"
+    | "EDITING"
+    | "FEEDBACK"
+    | "POSTED";
 }
 
 /**
@@ -53,10 +66,11 @@ export function buildOptimisticDraft(args: OptimisticDraftArgs): OptimisticPost 
   return {
     id: args.tempId,
     status: "SCHEDULED",
-    // creativePhase mirrors the server-side default in POST /api/posts/draft
-    // so the optimistic row lands in the NOT_STARTED section immediately —
-    // matching where the canonical row will appear after reconcile.
-    creativePhase: "NOT_STARTED",
+    // creativePhase: the optimistic row lands in the caller's chosen
+    // section so "+ Add" inside Filming/Editing/Feedback doesn't visibly
+    // bounce through NOT_STARTED. Server matches via the same field in
+    // the POST /api/posts/draft body.
+    creativePhase: args.creativePhase ?? "NOT_STARTED",
     description: "", // displays as "(untitled)" via firstLine() in PostPlannerTable
     scheduledAt: args.scheduledAtIso,
     campaignId: args.campaignId || null,
