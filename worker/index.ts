@@ -46,6 +46,13 @@ import cron from "node-cron";
 import { withCronLock } from "@/lib/cron-lock";
 import { writeHeartbeat, writeWorkerStarted } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
+import {
+  withWorkerAlerts,
+  attachWorkerEventAlerts,
+} from "@/lib/alerts/wrappers";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { runAlertCleanup } from "@/lib/alerts/cleanup";
 // Side-effect import — registers the fetch-example-video BullMQ worker.
 import "./example-video";
 // Side-effect imports — Inspiration Creators v2: continuous trend ingestion +
@@ -85,7 +92,20 @@ async function heartbeat(
 
 const worker = new Worker<PublishJobData>(
   "publish-post",
-  async (job: Job<PublishJobData>) => {
+  withWorkerAlerts<PublishJobData, void>(
+    {
+      source: ALERT_SOURCES.PUBLISH_POST,
+      code: ALERT_CODES.PUBLISH_FAILED,
+      buildContext: (job) => ({ scheduledPostId: job.data.scheduledPostId }),
+      mapError: (err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/token.*refresh|refresh.*token/i.test(msg)) {
+          return { code: ALERT_CODES.PUBLISH_TOKEN_REFRESH_FAILED };
+        }
+        return;
+      },
+    },
+    async (job: Job<PublishJobData>) => {
     const { scheduledPostId } = job.data;
 
     // 1. Load the scheduled post with its targets and video
@@ -743,8 +763,11 @@ const worker = new Worker<PublishJobData>(
       // Fire-and-forget — don't wait for post-post warmup
     }
   },
+  ),
   { connection: getRedisConnection(), concurrency: 5, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 );
+
+attachWorkerEventAlerts(worker, ALERT_SOURCES.PUBLISH_POST);
 
 worker.on("completed", (job) => {
   console.log(`[worker] Job ${job.id} completed`);
@@ -763,7 +786,17 @@ worker.on("failed", (job, err) => {
 
 const engagementWorker = new Worker<EngagementJobData>(
   "engagement-session",
-  async (job: Job<EngagementJobData>) => {
+  withWorkerAlerts<EngagementJobData, void>(
+    {
+      source: ALERT_SOURCES.ENGAGEMENT,
+      buildContext: (job) => ({
+        sessionId: job.data.sessionId,
+        connectedAccountId: job.data.connectedAccountId,
+        platform: job.data.platform,
+        username: job.data.username,
+      }),
+    },
+    async (job: Job<EngagementJobData>) => {
     const { sessionId, connectedAccountId, platform, username } = job.data;
     console.log(
       `[engagement-worker] Starting ${platform} session ${sessionId} for @${username}`
@@ -817,8 +850,11 @@ const engagementWorker = new Worker<EngagementJobData>(
       await runTikTokEngagement({ sessionId, username, cookies });
     }
   },
+  ),
   { connection: getRedisConnection(), concurrency: 2, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 );
+
+attachWorkerEventAlerts(engagementWorker, ALERT_SOURCES.ENGAGEMENT);
 
 engagementWorker.on("completed", (job) => {
   console.log(`[engagement-worker] Job ${job.id} completed`);
@@ -837,7 +873,15 @@ engagementWorker.on("failed", (job, err) => {
 
 const matchWorker = new Worker<MatchJobData>(
   "match-videos",
-  async (job: Job<MatchJobData>) => {
+  withWorkerAlerts<MatchJobData, void>(
+    {
+      source: ALERT_SOURCES.MATCH_VIDEOS,
+      buildContext: (job) => ({
+        userId: job.data.userId,
+        force: job.data.force,
+      }),
+    },
+    async (job: Job<MatchJobData>) => {
     const { userId, force } = job.data;
     console.log(`[match-worker] Starting match job for user ${userId}`);
 
@@ -866,8 +910,11 @@ const matchWorker = new Worker<MatchJobData>(
       `[match-worker] Scheduled post groups: ${linkResult.groupsCreated}, links: ${linkResult.linksCreated}`
     );
   },
+  ),
   { connection: getRedisConnection(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 );
+
+attachWorkerEventAlerts(matchWorker, ALERT_SOURCES.MATCH_VIDEOS);
 
 matchWorker.on("completed", (job) => {
   console.log(`[match-worker] Job ${job.id} completed`);
@@ -891,6 +938,13 @@ cron.schedule("0 2 * * *", () => {
     } catch (e) {
       console.error("[cron] Token refresh error:", e);
       await heartbeat("token-refresh", "error", e instanceof Error ? e.message : "Unknown error", Date.now() - start);
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_TOKEN_REFRESH,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: e instanceof Error ? e.message : String(e),
+        error: e,
+      });
     }
   });
 });
@@ -921,6 +975,13 @@ cron.schedule("0 4 * * *", () => {
         e instanceof Error ? e.message : "unknown",
         Date.now() - start,
       );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_BRAND_INSPIRATION_RECONCILER,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: e instanceof Error ? e.message : String(e),
+        error: e,
+      });
     }
   });
 });
@@ -974,6 +1035,13 @@ cron.schedule("0 9 * * *", () => {
       }
     } catch (err) {
       console.error("[cron] Token expiry alert error:", err);
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_TOKEN_EXPIRY_ALERTS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
     }
   });
 });
@@ -1042,6 +1110,49 @@ cron.schedule("30 9 * * *", () => {
       }
     } catch (err) {
       console.error("[cron] Trial-end alert error:", err);
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_TRIAL_END_ALERTS,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Alert cleanup cron — runs daily at 03:30 UTC ────────────────────────
+// Prunes old SystemAlert rows according to per-severity TTL + the soft total-
+// row cap. Keeps the alerts table bounded without operator intervention.
+
+cron.schedule("30 3 * * *", () => {
+  // 10 min TTL — daily run; never overruns into the next day.
+  void withCronLock("alert-cleanup", 10 * 60 * 1000, async () => {
+    console.log("[cron] Running alert cleanup...");
+    const start = Date.now();
+    try {
+      const result = await runAlertCleanup();
+      await heartbeat(
+        "alert-cleanup",
+        "ok",
+        `Deleted ${result.deletedByTtl} by TTL, ${result.deletedByCap} by cap; ${result.remaining} remaining`,
+        Date.now() - start,
+      );
+    } catch (err) {
+      console.error("[cron] Alert cleanup error:", err);
+      await heartbeat(
+        "alert-cleanup",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+        Date.now() - start,
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_ALERT_CLEANUP,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
     }
   });
 });
@@ -1087,6 +1198,13 @@ cron.schedule("0 * * * *", () => {
     } catch (err) {
       console.error("[cron] Inspiration refresh error:", err);
       await heartbeat("inspiration-scraper", "error", err instanceof Error ? err.message : "Unknown error");
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
     }
   });
 });
@@ -1232,7 +1350,11 @@ function getNextScheduleTime(
 
 const driveWatchWorker = new Worker(
   "drive-watch",
-  async () => {
+  withWorkerAlerts<unknown, void>(
+    {
+      source: ALERT_SOURCES.DRIVE_WATCH,
+    },
+    async () => {
     console.log("[drive-watch] Polling all active watch folders...");
 
     const folders = await prisma.driveWatchFolder.findMany({
@@ -1263,8 +1385,11 @@ const driveWatchWorker = new Worker(
 
     console.log("[drive-watch] Poll cycle complete");
   },
+  ),
   { connection: getRedisConnection(), concurrency: 1, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 );
+
+attachWorkerEventAlerts(driveWatchWorker, ALERT_SOURCES.DRIVE_WATCH);
 
 type DriveWatchFolderWithRelations = Awaited<
   ReturnType<typeof prisma.driveWatchFolder.findMany>

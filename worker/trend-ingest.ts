@@ -14,6 +14,11 @@ import { prisma } from "@/lib/prisma";
 import { trendIngestQueue, type TrendIngestJobData } from "@/lib/queue";
 import { ingestNiche } from "@/lib/inspiration/ingest";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import {
+  withWorkerAlerts,
+  attachWorkerEventAlerts,
+} from "@/lib/alerts/wrappers";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 
 /** How often the repeatable fan-out job ticks (default hourly). */
@@ -28,7 +33,22 @@ function maxVideosPerNiche(): number {
 
 const trendIngestWorker = new Worker<TrendIngestJobData>(
   "trend-ingest",
-  async (job: Job<TrendIngestJobData>) => {
+  withWorkerAlerts<TrendIngestJobData, unknown>(
+    {
+      source: ALERT_SOURCES.TREND_INGEST,
+      buildContext: (job) => ({
+        fanout: job.data.fanout ?? false,
+        nicheId: job.data.nicheId,
+      }),
+      mapError: (err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/rate.?limit|429|too many requests/i.test(msg)) {
+          return { code: ALERT_CODES.SCRAPE_RATE_LIMITED, severity: "WARN" };
+        }
+        return;
+      },
+    },
+    async (job: Job<TrendIngestJobData>) => {
     // ─── Fan-out tick: enqueue one job per niche ─────────────────────────
     if (job.data.fanout) {
       const niches = await prisma.niche.findMany({ select: { id: true } });
@@ -67,6 +87,7 @@ const trendIngestWorker = new Worker<TrendIngestJobData>(
     }
     return result;
   },
+  ),
   {
     connection: getRedisConnection(),
     concurrency: 2,
@@ -74,6 +95,8 @@ const trendIngestWorker = new Worker<TrendIngestJobData>(
     maxStalledCount: 2,
   },
 );
+
+attachWorkerEventAlerts(trendIngestWorker, ALERT_SOURCES.TREND_INGEST);
 
 trendIngestWorker.on("completed", (job) => {
   console.log(`[trend-ingest] Job ${job.id} completed`);

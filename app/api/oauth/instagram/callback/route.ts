@@ -27,6 +27,8 @@ import { matchQueue } from "@/lib/queue";
 import { migrateLinksAfterReconnect } from "@/lib/matching/migrate-links";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
+import { withRouteAlerts } from "@/lib/alerts/wrappers";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 const IG_SHORT_TOKEN_URL = "https://api.instagram.com/oauth/access_token";
 const IG_LONG_TOKEN_URL = "https://graph.instagram.com/access_token";
@@ -194,7 +196,15 @@ async function fetchIgUsername(
   return username;
 }
 
-export async function GET(req: NextRequest): Promise<NextResponse> {
+export const GET = withRouteAlerts(
+  {
+    source: ALERT_SOURCES.API_OAUTH_INSTAGRAM,
+    code: ALERT_CODES.OAUTH_TOKEN_EXCHANGE_FAILED,
+  },
+  igCallbackHandler,
+);
+
+async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
   // If session expired during the OAuth flow, redirect the popup back to
   // /login with a flash message instead of returning raw JSON 401 — which
   // would leave the popup stuck on an unreadable error page.

@@ -17,11 +17,21 @@ import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 import { isReviewer } from "@/lib/feature-flags";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
 import { dedupeConnectedAccounts } from "@/lib/connected-account/dedupe";
+import { withRouteAlerts } from "@/lib/alerts/wrappers";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const TIKTOK_USER_URL = "https://open.tiktokapis.com/v2/user/info/";
 
-export async function GET(req: NextRequest) {
+export const GET = withRouteAlerts(
+  {
+    source: ALERT_SOURCES.API_OAUTH_TIKTOK,
+    code: ALERT_CODES.OAUTH_TOKEN_EXCHANGE_FAILED,
+  },
+  tiktokCallbackHandler,
+);
+
+async function tiktokCallbackHandler(req: NextRequest) {
   // TikTok domain verification — serve verification token when no OAuth params present
   const { searchParams } = new URL(req.url);
   if (!searchParams.get("code") && !searchParams.get("error")) {

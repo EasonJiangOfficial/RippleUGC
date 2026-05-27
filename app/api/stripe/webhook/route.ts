@@ -15,6 +15,8 @@ import { prisma } from "@/lib/prisma";
 import type Stripe from "stripe";
 import { markPaid } from "@/lib/portfolio/lifecycle";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 /**
  * Handle a $50 one-time portfolio payment. Idempotent — `markPaid` no-ops if
@@ -153,6 +155,13 @@ export async function POST(req: NextRequest) {
     );
   } catch (err) {
     console.error("[stripe/webhook] Signature verification failed:", err);
+    await recordAlert({
+      severity: "WARN",
+      source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      code: ALERT_CODES.STRIPE_WEBHOOK_INVALID_SIGNATURE,
+      message: err instanceof Error ? err.message : String(err),
+      error: err,
+    });
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
   }
 
@@ -247,6 +256,14 @@ export async function POST(req: NextRequest) {
       `[stripe/webhook] Handler error for ${event.type} (event ${event.id}) — acknowledged 200 to stop retries:`,
       err,
     );
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      code: ALERT_CODES.STRIPE_WEBHOOK_HANDLER_FAILED,
+      message: err instanceof Error ? err.message : String(err),
+      error: err,
+      context: { eventType: event.type, eventId: event.id },
+    });
     return NextResponse.json({ received: true, handlerError: true });
   }
 
