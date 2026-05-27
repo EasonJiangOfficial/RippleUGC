@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useCallback, useEffect, useState, useMemo, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -468,6 +468,23 @@ export default function CampaignDetailPage() {
   // message + storage + focus signals can all fire for one connect).
   const pollingActiveRef = useRef(false);
 
+  // Codex CRITICAL 2: track every timer spawned by `startConnect` so we
+  // can clear them on unmount + after a successful polling finish.
+  // Without this the popup-closed watcher interval + the 90s spinner-cap
+  // setTimeout keep firing on a navigated-away component → setState on
+  // unmounted warnings + a slow leak per click.
+  const connectTimersRef = useRef<{
+    interval: number | null;
+    timeouts: number[];
+  }>({ interval: null, timeouts: [] });
+  const clearConnectTimers = useCallback(() => {
+    const { interval, timeouts } = connectTimersRef.current;
+    if (interval !== null) window.clearInterval(interval);
+    for (const t of timeouts) window.clearTimeout(t);
+    connectTimersRef.current = { interval: null, timeouts: [] };
+  }, []);
+  useEffect(() => () => clearConnectTimers(), [clearConnectTimers]);
+
   // Connect-flow UI state: which platform is mid-connect (spinner),
   // mid-post-sync (loading bar on the post counter), or whether the
   // cross-platform matching pass is running after the feed scrape.
@@ -503,25 +520,29 @@ export default function CampaignDetailPage() {
         try { closed = popup.closed; } catch { closed = false; }
         if (!closed) return;
         window.clearInterval(iv);
-        window.setTimeout(() => {
+        const t = window.setTimeout(() => {
           if (!pollingActiveRef.current && oauthPendingRef.current) {
             oauthPendingRef.current = false;
             void runConnectPolling(platform);
           }
         }, 2000);
+        connectTimersRef.current.timeouts.push(t);
       }, 1000);
+      connectTimersRef.current.interval = iv;
       // Safety: stop watching after 10 min even if popup never closes.
-      window.setTimeout(() => window.clearInterval(iv), 10 * 60 * 1000);
+      const safety = window.setTimeout(() => window.clearInterval(iv), 10 * 60 * 1000);
+      connectTimersRef.current.timeouts.push(safety);
     }
 
     // Watchdog 2: hard cap on the spinner so a stuck flow doesn't trap
     // the user. If polling hasn't started by 90s, clear loading state.
-    window.setTimeout(() => {
+    const cap = window.setTimeout(() => {
       if (!pollingActiveRef.current) {
         setConnectingPlatform(null);
         oauthPendingRef.current = false;
       }
     }, 90_000);
+    connectTimersRef.current.timeouts.push(cap);
   };
 
   // Poll after a connect completes: reconcile the PFM account, then keep
@@ -634,6 +655,10 @@ export default function CampaignDetailPage() {
       setSyncingPlatform(null);
       setMatchingActive(false);
       pollingActiveRef.current = false;
+      // Codex CRITICAL 2: once polling concludes (success or failure)
+      // the watchdog timers from startConnect are obsolete — clear them
+      // so they don't leak per click.
+      clearConnectTimers();
     }
   };
 

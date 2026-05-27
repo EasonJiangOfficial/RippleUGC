@@ -835,6 +835,16 @@ export function PlannerSlideout({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    // Codex HIGH 7: when the slideout opened with `existingPostId` set
+    // but the GET hasn't resolved yet, `existingPost` is null → the
+    // blankDraftId branch below evaluates falsy and the submit takes
+    // the POST path, creating a SECOND row for one user action. Block
+    // submit until the draft finishes loading.
+    if (existingPostId && !existingPost) {
+      toast.info("Loading the existing draft — try saving again in a second.");
+      return;
+    }
+
     if (uploadMode === "file" && !file) {
       return toast.error("Please select a video file.");
     }

@@ -909,15 +909,22 @@ export function PostPlannerTable({
           console.warn(
             `[planner-dnd] rebalance failed for ${phase}/${campaignId ?? "uncat"}`,
           );
-          // Don't toast — the section is still functional; next reorder
-          // will recompute from the (now-stale) midpoints.
+          // Codex HIGH 8: a 409 means the client's batch is missing
+          // rows the server knows about (concurrent edit, stale poll).
+          // Silently warning let local state diverge from the server.
+          // Re-sync immediately so the next drop computes against the
+          // canonical row set.
+          if (res.status === 409) {
+            toast.info("Synced with latest order");
+            fetchData();
+          }
         }
       } catch (err) {
         // eslint-disable-next-line no-console
         console.warn("[planner-dnd] rebalance network error:", err);
       }
     },
-    [],
+    [toast, fetchData],
   );
 
   /**
@@ -927,8 +934,26 @@ export function PostPlannerTable({
    * snapshot when invoked from handleDragEnd → the rebalance batch
    * could overwrite the just-moved row with its stale sortOrder. The
    * ref always reflects the latest setPosts result.
+   *
+   * Codex HIGH 6: the useEffect mirror below does NOT fire between a
+   * setPosts call and the next line of the same async function — so an
+   * immediate sectionRowsFor read still saw stale data. `updatePosts`
+   * piggybacks the ref write onto the setter so it updates
+   * SYNCHRONOUSLY. Critical handleDragEnd setPosts call sites use this
+   * wrapper; the useEffect below stays as a safety net for any other
+   * setPosts caller.
    */
   const postsRef = useRef<ApiPost[]>([]);
+  const updatePosts = useCallback(
+    (updater: (prev: ApiPost[]) => ApiPost[]) => {
+      setPosts((prev) => {
+        const next = updater(prev);
+        postsRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
   useEffect(() => {
     postsRef.current = posts;
   }, [posts]);
@@ -1020,7 +1045,7 @@ export function PostPlannerTable({
           top > 0 ? { id: "__head__", sortOrder: top } : null,
         );
 
-        setPosts((prev) =>
+        updatePosts((prev) =>
           prev.map((p) =>
             p.id === draggedId
               ? { ...p, creativePhase: toPhase, sortOrder }
@@ -1074,7 +1099,7 @@ export function PostPlannerTable({
           null,
           top > 0 ? { id: "__head__", sortOrder: top } : null,
         );
-        setPosts((prev) =>
+        updatePosts((prev) =>
           prev.map((p) =>
             p.id === draggedId
               ? { ...p, creativePhase: overPhase, sortOrder }
@@ -1149,7 +1174,7 @@ export function PostPlannerTable({
 
       const { sortOrder, needsRebalance } = computeSortOrder(prevRow, nextRow);
 
-      setPosts((prev) =>
+      updatePosts((prev) =>
         prev.map((p) =>
           p.id === draggedId
             ? {
@@ -1201,6 +1226,7 @@ export function PostPlannerTable({
       rebalanceSection,
       fetchData,
       toast,
+      updatePosts,
     ],
   );
 
