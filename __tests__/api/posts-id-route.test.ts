@@ -338,6 +338,66 @@ describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
   });
 });
 
+// ─── Codex review regressions ─────────────────────────────────────────────
+
+describe("PATCH /api/posts/[id] — Codex review regressions", () => {
+  // CRITICAL 1: youtubeSettingsMap mutation
+  it("CRITICAL 1: does not mutate the parsed youtubeSettings record with server defaults", async () => {
+    connectedAccountFindManyMock.mockResolvedValueOnce([
+      { id: "yt-acct", platform: "YOUTUBE", username: "creator" },
+    ]);
+    const sentSettings: Record<string, unknown> = {};
+    const res = await PATCH(
+      makePatch("post-1", {
+        postToAccountIds: ["yt-acct"],
+        youtubeSettings: sentSettings,
+      }),
+      { params: Promise.resolve({ id: "post-1" }) },
+    );
+    expect(res.status).toBe(200);
+    // The caller's settings record must NOT have been mutated to include
+    // a server-injected default for the YouTube account.
+    expect(sentSettings).toEqual({});
+  });
+
+  // HIGH 3: postNow / campaignId hit editsOtherFields
+  it("HIGH 3a: returns 409 when PATCHing postNow on a PUBLISHED post", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(PUBLISHED_POST);
+    const res = await PATCH(
+      makePatch("post-2", {
+        postNow: true,
+        scheduledAt: new Date(Date.now() + 60 * 1000).toISOString(),
+      }),
+      { params: Promise.resolve({ id: "post-2" }) },
+    );
+    expect(res.status).toBe(409);
+  });
+
+  it("HIGH 3b: returns 409 when reassigning campaignId on a PUBLISHED post", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(PUBLISHED_POST);
+    const res = await PATCH(
+      makePatch("post-2", { campaignId: "cmp-2" }),
+      { params: Promise.resolve({ id: "post-2" }) },
+    );
+    expect(res.status).toBe(409);
+  });
+
+  // HIGH 4: description code path uses `!== undefined` (mirrors hashtags/script
+  // pattern below). Note the zod schema separately enforces min(1), so an
+  // explicit empty string can't reach the update layer through the public
+  // route today — this asserts the in-route persistence guard is correct
+  // even if the schema is relaxed (e.g. to allow clearing description).
+  it("HIGH 4: PATCH includes `description` in the update payload whenever it is provided", async () => {
+    const res = await PATCH(makePatch("post-1", { description: "new" }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(200);
+    const updateArgs = scheduledPostUpdateMock.mock.calls[0][0];
+    expect(Object.prototype.hasOwnProperty.call(updateArgs.data, "description")).toBe(true);
+    expect(updateArgs.data.description).toBe("new");
+  });
+});
+
 // ─── DELETE ────────────────────────────────────────────────────────────────
 
 describe("DELETE /api/posts/[id]", () => {

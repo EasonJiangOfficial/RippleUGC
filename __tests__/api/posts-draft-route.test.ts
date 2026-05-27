@@ -203,6 +203,24 @@ describe("POST /api/posts/draft — defaults", () => {
     expect(callArgs.data.sortOrder).toBeGreaterThan(0);
   });
 
+  it("HIGH 5: two concurrent draft creates get DISTINCT sortOrder values", async () => {
+    // Codex HIGH 5: rapid-fire clicks used to all land on INITIAL_TOP
+    // (1_000_000) → many siblings with identical sortOrder. Now the
+    // route adds a `Date.now() % 1_000_000` offset so each call gets a
+    // unique value. Two near-simultaneous calls should differ unless
+    // they land on the exact same ms; even then the rebalance picks up.
+    const a = await POST(makeRequest({}));
+    // Force at least one ms of separation so the test is deterministic
+    // (the actual fix relies on Date.now() resolution, not on this).
+    await new Promise((r) => setTimeout(r, 2));
+    const b = await POST(makeRequest({}));
+    expect(a.status).toBe(201);
+    expect(b.status).toBe(201);
+    const so1 = scheduledPostCreateMock.mock.calls[0][0].data.sortOrder;
+    const so2 = scheduledPostCreateMock.mock.calls[1][0].data.sortOrder;
+    expect(so1).not.toBe(so2);
+  });
+
   it("honors caller-supplied scheduledAt", async () => {
     const iso = "2026-12-25T17:30:00.000Z";
     const res = await POST(makeRequest({ scheduledAt: iso }));
