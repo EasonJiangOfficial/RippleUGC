@@ -331,9 +331,35 @@ export async function PATCH(req: NextRequest) {
 
   const { userId, plan, adminRole, onboardingCompleted, trialDays } = parsed.data;
 
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, plan: true } });
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, plan: true, stripeSubscriptionId: true },
+  });
   if (!user) {
     return NextResponse.json({ error: "User not found" }, { status: 404 });
+  }
+
+  // Guard against the trial action clobbering a real Stripe subscription.
+  // Setting trialDays would null out `stripeSubscriptionId` even when the
+  // user has an active paid sub on Stripe's side — silently desyncing
+  // local state from Stripe (post-mortem #10). Real Stripe IDs start with
+  // `sub_`; `"admin-override"` is the internal sentinel used by /plan=PRO,
+  // both nulls and that sentinel are fine to clobber, anything else means
+  // there's a real subscription that must be cancelled FIRST on Stripe.
+  if (
+    trialDays !== undefined &&
+    typeof user.stripeSubscriptionId === "string" &&
+    user.stripeSubscriptionId.startsWith("sub_")
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "User has an active Stripe subscription (" +
+          user.stripeSubscriptionId +
+          "). Cancel it on Stripe first, then re-apply the trial — setting it here would desync local state.",
+      },
+      { status: 409 },
+    );
   }
 
   // Build the update payload

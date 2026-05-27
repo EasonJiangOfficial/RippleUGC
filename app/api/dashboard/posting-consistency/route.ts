@@ -175,5 +175,14 @@ export async function GET(): Promise<NextResponse<ConsistencyResponse | { error:
     WINDOW_DAYS,
   );
 
-  return NextResponse.json(response);
+  // Cache the response per-user for 5 minutes. The heatmap polls every 5 min
+  // from the dashboard, so this collapses 12 round-trips/hour/session into
+  // 1 actual scan/hour/user. `private` keeps it per-user (cookie-keyed).
+  // `stale-while-revalidate=60` lets the next request serve the cached body
+  // immediately while a background fetch refreshes.
+  return NextResponse.json(response, {
+    headers: {
+      "Cache-Control": "private, max-age=300, stale-while-revalidate=60",
+    },
+  });
 }

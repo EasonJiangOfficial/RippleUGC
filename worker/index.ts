@@ -1238,6 +1238,50 @@ cron.schedule("30 3 * * *", () => {
   });
 });
 
+// ─── Heartbeat-staleness check — runs every 15 min (post-mortem #19) ───────
+// Walks every service's heartbeat and files a CRITICAL alert if any
+// service's lastRunAt is older than its expected cadence. Catches the
+// silent-Redis-disconnect case that the per-worker `failed` + `stalled`
+// events miss.
+
+cron.schedule("*/15 * * * *", () => {
+  // 5 min TTL — well under the 15-min interval.
+  void withCronLock("heartbeat-staleness", 5 * 60 * 1000, async () => {
+    try {
+      const { checkHeartbeatStaleness } = await import("@/lib/alerts/heartbeat-staleness");
+      const report = await checkHeartbeatStaleness();
+      if (report.staleCount > 0) {
+        console.log(
+          `[cron] Heartbeat-staleness: ${report.staleCount}/${report.scanned} stale (${report.staleServices.join(", ")})`,
+        );
+      }
+    } catch (err) {
+      console.error("[cron] Heartbeat-staleness check error:", err);
+      // Do NOT recordAlert here — if the alerts pipeline is the thing
+      // that's broken, calling it would loop. Console log is enough.
+    }
+  });
+});
+
+// ─── Synthetic alert-health probe — runs every 30 min (post-mortem #20) ────
+// Records one synthetic INFO alert each tick. Admin UI surfaces "Last
+// synthetic" — if the timestamp gets stale (> 60 min) the recordAlert
+// pipeline itself is degraded.
+
+cron.schedule("*/30 * * * *", () => {
+  // 5 min TTL — well under the 30-min interval.
+  void withCronLock("alert-health-probe", 5 * 60 * 1000, async () => {
+    try {
+      const { runSyntheticAlertHealth } = await import("@/lib/alerts/synthetic-health");
+      await runSyntheticAlertHealth();
+    } catch (err) {
+      // Probe failure IS the signal — log to stdout so Railway logs catch
+      // it, but don't try to recordAlert (would loop).
+      console.error("[cron] Synthetic alert-health probe failed:", err);
+    }
+  });
+});
+
 // ─── Approval timeout note ──────────────────────────────────────────────────
 // Posts in PENDING_APPROVAL stay there until manually approved/rejected via
 // Discord/Slack. If the scheduled time passes, the user must set a new time
