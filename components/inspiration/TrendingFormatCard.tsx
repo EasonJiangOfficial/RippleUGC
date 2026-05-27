@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   TrendingUp,
   TrendingDown,
@@ -12,6 +13,7 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { formatCompact } from "./format";
 
 export interface TrendingFormatCardData {
@@ -126,45 +128,58 @@ export function TrendingFormatCard({
       {format.exampleVideos.length > 0 && (
         <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
           {format.exampleVideos.map((v) => (
-            <a
-              key={v.id}
-              href={v.postUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group relative block aspect-[9/16] overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-              aria-label={`Open example video with ${formatCompact(v.viewCount)} views`}
-            >
-              {v.thumbnailUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={v.thumbnailUrl}
-                  alt={v.caption ?? ""}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center text-themed-dim">
-                  <Play className="h-5 w-5" />
-                </div>
-              )}
-              <div className="absolute right-1 top-1">
-                {v.platform === "TIKTOK" ? (
-                  <TikTokIcon className="h-3.5 w-3.5 text-white drop-shadow" />
-                ) : (
-                  <Instagram className="h-3.5 w-3.5 text-white drop-shadow" />
-                )}
-              </div>
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 py-1">
-                <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
-                  <Eye className="h-3 w-3" />
-                  {formatCompact(v.viewCount)}
-                </span>
-              </div>
-            </a>
+            <ExampleVideoThumb key={v.id} video={v} />
           ))}
         </div>
       )}
     </GlassCard>
+  );
+}
+
+/** Per-tile state container so each thumbnail can independently 410-swap. */
+function ExampleVideoThumb({
+  video,
+}: {
+  video: TrendingFormatCardData["exampleVideos"][number];
+}) {
+  const [broken, setBroken] = useState(false);
+  const proxied = proxiedThumbUrl(video.thumbnailUrl);
+  return (
+    <a
+      href={video.postUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="group relative block aspect-[9/16] overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      aria-label={`Open example video with ${formatCompact(video.viewCount)} views`}
+    >
+      {proxied && !broken ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={proxied}
+          alt={video.caption ?? ""}
+          loading="lazy"
+          decoding="async"
+          onError={() => setBroken(true)}
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center text-themed-dim">
+          <Play className="h-5 w-5" />
+        </div>
+      )}
+      <div className="absolute right-1 top-1">
+        {video.platform === "TIKTOK" ? (
+          <TikTokIcon className="h-3.5 w-3.5 text-white drop-shadow" />
+        ) : (
+          <Instagram className="h-3.5 w-3.5 text-white drop-shadow" />
+        )}
+      </div>
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 py-1">
+        <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
+          <Eye className="h-3 w-3" />
+          {formatCompact(video.viewCount)}
+        </span>
+      </div>
+    </a>
   );
 }
