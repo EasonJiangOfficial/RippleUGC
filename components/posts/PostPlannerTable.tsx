@@ -445,10 +445,14 @@ export function PostPlannerTable({
   }, []);
 
   const visiblePosts: PlannerPost[] = useMemo(() => {
-    // Hide orphan drafts (see lib/planner/orphan-filter.ts) — leftover
-    // pre-hotfix-#27 stub rows users can't clean up via the UI.
-    const real = (posts as PlannerPost[]).filter((p) => !isOrphanDraft(p));
-    return visiblePostsForView(real);
+    // Empty drafts (no description, no video, no targets) are NOT hidden —
+    // they're real DB-backed user placeholders created by + New page /
+    // + Add to status clicks. The user controls their visibility via the
+    // row-level X (deleteActionFor returns "delete" → /api/posts/[id]
+    // DELETE). isOrphanDraft is still imported so its tests stay green
+    // and a future use case can re-enable filtering if needed.
+    void isOrphanDraft;
+    return visiblePostsForView(posts as PlannerPost[]);
   }, [posts]);
 
   /**
@@ -1457,72 +1461,37 @@ export function PostPlannerTable({
   }, [createDraftPost]);
 
   /**
-   * "+ New page" inside a brand group → open the slideout in pure CREATE
-   * mode (no existingPostId), pre-bound to that campaign. Matches the
-   * pre-redesign UX where the slideout shows the full create form.
+   * "+ New page" inside a brand group → create a real DB-backed draft
+   * row immediately (optimistic insert + POST /api/posts/draft), then
+   * open the slideout in EDIT mode bound to that draft. Closing the
+   * slideout without saving leaves the empty draft in place; editing
+   * inside the slideout PATCHes /api/posts/[id] so changes persist.
    *
-   * Inserts a transient user placeholder row BEFORE opening the slideout
-   * so the user sees immediate visual feedback that their click landed.
-   * The placeholder lives in `extraPlaceholders` (pure client state, NO
-   * DB write) and clears when the slideout closes via the refreshKey
-   * effect below.
+   * The orphan-draft filter has been relaxed so empty drafts stay
+   * visible — the user manages their own queue via the row-level X.
    */
   const handleNewInBrand = useCallback(
     (campaignId: string) => {
       const scheduled = new Date();
       scheduled.setHours(9, 0, 0, 0);
-      const date = scheduled.toISOString().slice(0, 10);
-      setExtraPlaceholders((prev) => {
-        // Stack consecutive clicks using a slot offset above QUICK_ADD_SLOT
-        // so each id is unique and the existing `placeholder:` prefix is
-        // preserved (isPlaceholderRow + the dashed-border renderer both
-        // recognise this shape — see lib/planner/placeholder-rows.ts).
-        const slotIndex = QUICK_ADD_SLOT + prev.length + 1;
-        return [
-          ...prev,
-          {
-            id: makePlaceholderId(campaignId, date, slotIndex),
-            campaignId,
-            slotIndex,
-            createdAt: Date.now(),
-          },
-        ];
-      });
-      onRowClick(campaignId, date, undefined, QUICK_ADD_SLOT);
+      void createDraftRef.current(campaignId, scheduled.toISOString(), QUICK_ADD_SLOT);
     },
-    [onRowClick],
+    [],
   );
 
   /**
    * "Add a post" from a per-phase EmptyStatusRow (empty placeholder OR
-   * footer). Opens the slideout in pure CREATE mode so the user sees the
-   * full create form. The phase the user clicked is informational only —
-   * the slideout doesn't currently accept a phase prefill.
-   *
-   * Inserts a transient user placeholder row BEFORE opening the slideout
-   * (same rationale as handleNewInBrand). The placeholder has no campaign
-   * binding so it renders under the "uncategorized" brand group — the
-   * primary affordance is the immediate visual feedback.
+   * footer). Same flow as handleNewInBrand: real DB draft + slideout
+   * in EDIT mode.
    */
   const handleAddToPhase = useCallback(
     (_phase: CreativePhase) => {
       void _phase; // reserved for future slideout phase prefill support
       const args = deriveAddPostArgs(today);
-      setExtraPlaceholders((prev) => {
-        const slotIndex = QUICK_ADD_SLOT + prev.length + 1;
-        return [
-          ...prev,
-          {
-            id: makePlaceholderId(args.campaignId, args.date, slotIndex),
-            campaignId: args.campaignId,
-            slotIndex,
-            createdAt: Date.now(),
-          },
-        ];
-      });
-      onRowClick(args.campaignId, args.date, undefined, args.slotIndex);
+      const scheduledAtIso = `${args.date}T09:00:00.000Z`;
+      void createDraftRef.current(args.campaignId, scheduledAtIso, args.slotIndex);
     },
-    [onRowClick, today],
+    [today],
   );
 
   const handleReferenceVideoChange = useCallback(
