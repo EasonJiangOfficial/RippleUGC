@@ -63,11 +63,27 @@ export interface RecordAlertInput {
 }
 
 /**
- * Compute the dedup fingerprint for a (source, code) tuple. Exported so
- * tests can verify the same input produces the same fingerprint.
+ * Compute the dedup fingerprint for a (source, code [, entityType, entityId])
+ * tuple. Exported so tests can verify the same input produces the same
+ * fingerprint.
+ *
+ * Codex finding #3 — when entityType+entityId are both provided we fold them
+ * into the hash so stale-heartbeat alerts for different services (or any
+ * other entity-scoped alert) do NOT collapse into one SystemAlert row. When
+ * either is null/undefined we fall back to the legacy `source:code` shape
+ * to preserve fingerprint identity for the existing callers (publish-post,
+ * stripe-webhook, etc.) and avoid orphaning their currently-open rows.
  */
-export function computeFingerprint(source: string, code: string): string {
-  return createHash("sha256").update(`${source}:${code}`).digest("hex");
+export function computeFingerprint(
+  source: string,
+  code: string,
+  entityType?: string | null,
+  entityId?: string | null,
+): string {
+  const base = `${source}:${code}`;
+  const key =
+    entityType && entityId ? `${base}:${entityType}:${entityId}` : base;
+  return createHash("sha256").update(key).digest("hex");
 }
 
 interface RingBufferEntry {
@@ -116,7 +132,12 @@ function withTimeout<T>(op: Promise<T>, ms: number): Promise<T> {
  */
 export async function recordAlert(input: RecordAlertInput): Promise<void> {
   try {
-    const fingerprint = computeFingerprint(input.source, input.code);
+    const fingerprint = computeFingerprint(
+      input.source,
+      input.code,
+      input.entityType,
+      input.entityId,
+    );
 
     // Distributed throttle — see lib/alerts/throttle.ts. Storm protection:
     // a fingerprint that fires 100k/sec only writes once per WINDOW_SECONDS
@@ -152,13 +173,29 @@ export async function recordAlert(input: RecordAlertInput): Promise<void> {
     // Read existing buffer (best-effort) — only used for the recentOccurrences
     // merge. Severity + reopen are decided atomically in the SQL UPSERT below,
     // so a stale read of the buffer is the worst that can happen here.
-    const existingForBuffer = await withTimeout(
-      prisma.systemAlert.findUnique({
-        where: { fingerprint },
-        select: { recentOccurrences: true },
-      }),
-      RECORD_TIMEOUT_MS,
-    );
+    //
+    // Codex finding #4 — this read is wrapped in its OWN try/catch so a
+    // timeout or transient DB failure on the buffer lookup cannot drop the
+    // atomic UPSERT below. On failure we fall back to a single-entry buffer
+    // (the current occurrence) — the trade-off is one stale buffer write,
+    // not a missed alert.
+    let existingForBuffer: { recentOccurrences: unknown } | null = null;
+    try {
+      existingForBuffer = await withTimeout(
+        prisma.systemAlert.findUnique({
+          where: { fingerprint },
+          select: { recentOccurrences: true },
+        }),
+        RECORD_TIMEOUT_MS,
+      );
+    } catch (err) {
+      // Swallow — buffer continuity is informational. The atomic INSERT
+      // below is what makes recordAlert correct.
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[alerts] recentOccurrences read failed (${input.source}:${input.code}): ${errMsg} — proceeding with single-entry buffer`,
+      );
+    }
     const mergedBuffer = nextRingBuffer(
       existingForBuffer?.recentOccurrences ?? null,
       newRingEntry,

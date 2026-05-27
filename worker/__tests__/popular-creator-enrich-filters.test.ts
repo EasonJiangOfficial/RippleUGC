@@ -25,26 +25,33 @@ function readWorkerSource(filename: string): string {
 describe("popular-creator-enrich worker — WHERE clause", () => {
   const src = readWorkerSource("popular-creator-enrich.ts");
 
-  it("filters the default findMany on `unEnrichable: false`", () => {
-    // Look for the batch-claim where-clause object. Tolerant to formatting:
-    // we just check the relevant key appears in the file.
-    expect(src).toMatch(/unEnrichable:\s*false/);
+  it("filters the default batch claim on `unEnrichable = false` (codex #8 raw SQL)", () => {
+    // Codex finding #8 — the worker now uses SELECT ... FOR UPDATE SKIP
+    // LOCKED inside a transaction (raw SQL) so the legacy `unEnrichable:
+    // false` Prisma key is replaced by the SQL equivalent. Both forms are
+    // accepted here so the test guards against drift in either shape.
+    expect(src).toMatch(/"unEnrichable"\s*=\s*false|unEnrichable:\s*false/);
   });
 
-  it("retains the `enrichedAt: null` filter (we add, not replace)", () => {
-    expect(src).toMatch(/enrichedAt:\s*null/);
+  it("retains the `enrichedAt IS NULL` filter (we add, not replace)", () => {
+    expect(src).toMatch(/"enrichedAt"\s+IS\s+NULL|enrichedAt:\s*null/);
   });
 
-  it("retains the `creator.isPopular = true` scoping", () => {
-    expect(src).toMatch(/isPopular:\s*true/);
+  it("retains the `isPopular = true` scoping", () => {
+    expect(src).toMatch(/"isPopular"\s*=\s*true|isPopular:\s*true/);
   });
 
   it("applies the unEnrichable filter to the videoIds-targeted backfill branch too", () => {
-    // The two WHERE objects (videoIds branch vs creator-popularity branch)
-    // must BOTH include unEnrichable: false — otherwise an admin-triggered
+    // The two WHERE branches (videoIds backfill vs creator-popularity scan)
+    // must BOTH include unEnrichable = false — otherwise an admin-triggered
     // backfill of specific video IDs would silently process dead rows.
-    const matches = src.match(/unEnrichable:\s*false/g) ?? [];
-    expect(matches.length).toBeGreaterThanOrEqual(2);
+    const sqlForm = (src.match(/"unEnrichable"\s*=\s*false/g) ?? []).length;
+    const objForm = (src.match(/unEnrichable:\s*false/g) ?? []).length;
+    expect(sqlForm + objForm).toBeGreaterThanOrEqual(2);
+  });
+
+  it("uses SELECT ... FOR UPDATE SKIP LOCKED for atomic claiming (codex #8)", () => {
+    expect(src).toMatch(/FOR UPDATE.*SKIP LOCKED/i);
   });
 });
 
