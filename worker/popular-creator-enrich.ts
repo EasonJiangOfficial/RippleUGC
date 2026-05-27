@@ -87,10 +87,23 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
     // Backfill jobs may carry a list of specific IDs — run those exactly,
     // ignoring the popularity filter so a creator that lost the flag mid-run
     // still gets enriched once.
+    //
+    // unEnrichable filter (post-mortem #2)
+    // ────────────────────────────────────
+    // The `enrichedAt: null` filter alone is not sufficient: a row marked
+    // `unEnrichable = true` still has null enrichedAt by definition, so a
+    // dead row would otherwise be re-scanned forever. Filtering on both
+    // makes the worker skip rows the backfill script has already proven
+    // can't be enriched (deleted posts, scrape-returned-no-media).
     const where = job.data.videoIds?.length
-      ? { id: { in: job.data.videoIds }, enrichedAt: null }
+      ? {
+          id: { in: job.data.videoIds },
+          enrichedAt: null,
+          unEnrichable: false,
+        }
       : {
           enrichedAt: null,
+          unEnrichable: false,
           creator: { isPopular: true },
         };
 

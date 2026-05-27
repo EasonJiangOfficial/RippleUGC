@@ -1,6 +1,7 @@
 # RippleUGC Operational Runbook
 
-Day-to-day operational procedures for running RippleUGC in production.
+Day-to-day operational procedures for running RippleUGC in production. For
+deeper context see `docs/DEPLOYMENT.md` and the relevant feature docs.
 
 ---
 
@@ -52,3 +53,46 @@ If you're stuck mid-deploy with a partially-applied migration, see `prisma migra
 
 - Vercel: open the deploy log and search for `Applying migration` or `No pending migrations to apply`. Anything else means migrate didn't run.
 - Railway: open the deploy and look at the **Release** step (separate from the Build and Deploy steps) — same log lines.
+
+---
+
+## Deepgram budget
+
+`DEEPGRAM_DAILY_MINUTES_LIMIT` controls how many minutes/day the enrich
+worker will pay Deepgram for ASR. At $0.0043/min standard rate, 1500
+min/day caps daily spend at ~$6.45/day or ~$200/month worst case. The
+2,183-video backfill takes ~24 h to drain at 500 min/day; bump
+temporarily to 1500 to accelerate the backlog, then return to 500
+once steady-state.
+
+The env var is read by `lib/inspiration/asr-budget.ts`; if unset or
+non-positive, the code falls back to 500 min/day. Set it on the Railway
+worker service (not Vercel — the enrich worker runs on Railway). Take
+effect on the next worker restart.
+
+---
+
+## Missing-mediaUrl backfill (post-mortem #2)
+
+When the enrichment queue depth stays flat instead of draining, it's
+usually because a chunk of rows have `mediaUrl IS NULL` and can never be
+transcribed. Run the backfill to either repair the rows or mark them
+`unEnrichable = true` with an auditable reason:
+
+- Admin UI: Inspiration tab → Corpus tools → "Backfill missing mediaUrls"
+  (50 rows per click, 2s pace, ~100s per run).
+- CLI (one-shot, all rows):
+  ```bash
+  npx dotenv -e .env.local -- npx tsx scripts/backfill-missing-mediaurls.ts \
+    --limit 200 --platform INSTAGRAM
+  ```
+- Dry-run (no DB writes):
+  ```bash
+  npx dotenv -e .env.local -- npx tsx scripts/backfill-missing-mediaurls.ts \
+    --dry-run
+  ```
+
+The four per-row outcomes are documented at the top of
+`lib/inspiration/backfill-mediaurls.ts`. The enrich workers
+(`worker/popular-creator-enrich.ts`, `worker/trend-enrich.ts`) filter
+`unEnrichable: false` so a marked row is never re-claimed.

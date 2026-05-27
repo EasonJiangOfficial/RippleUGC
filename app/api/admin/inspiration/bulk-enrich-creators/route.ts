@@ -41,9 +41,13 @@ export async function POST(req: NextRequest) {
   const nicheId = req.nextUrl.searchParams.get("nicheId")?.trim() || undefined;
 
   try {
+    // Mirror the worker's filter exactly (post-mortem #2) — counting rows
+    // with `enrichedAt: null` alone would inflate the "queued" number with
+    // permanently-dead rows that the worker now skips via `unEnrichable: false`.
     const pending = await prisma.publicCreatorVideo.count({
       where: {
         enrichedAt: null,
+        unEnrichable: false,
         creator: {
           isPopular: true,
           ...(nicheId ? { popularNicheId: nicheId } : {}),

@@ -19,6 +19,7 @@ export const ALERT_SOURCES = {
   PUBLISH_POST: "worker/publish-post",
   POPULAR_CREATOR_ENRICH: "worker/popular-creator-enrich",
   POPULAR_CREATOR_DAILY_SYNC: "worker/popular-creator-daily-sync",
+  MEDIA_URL_BACKFILL: "worker/media-url-backfill",
   FORMAT_DISCOVER: "worker/format-discover",
   TREND_INGEST: "worker/trend-ingest",
   TREND_ENRICH: "worker/trend-enrich",
