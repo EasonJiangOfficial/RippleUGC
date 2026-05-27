@@ -8,6 +8,7 @@ import { Shot5Earn } from "./sections/Shot5Earn";
 import { Shot6Feedback } from "./sections/Shot6Feedback";
 import { Shot7Outro } from "./sections/Shot7Outro";
 import { SHOTS } from "./theme";
+import { AudioTrack } from "./AudioTrack";
 
 /**
  * Master RippleUGC demo composition.
@@ -29,6 +30,10 @@ export const RippleUGCDemo: React.FC = () => {
       {inShot(SHOTS.shot5.start, SHOTS.shot5.end) && <Shot5Earn />}
       {inShot(SHOTS.shot6.start, SHOTS.shot6.end) && <Shot6Feedback />}
       {inShot(SHOTS.shot7.start, SHOTS.shot7.end) && <Shot7Outro />}
+
+      {/* Audio bed + per-shot SFX cues. Mounted globally so audio doesn't
+       *  restart when a shot unmounts mid-frame. */}
+      <AudioTrack />
     </AbsoluteFill>
   );
 };
