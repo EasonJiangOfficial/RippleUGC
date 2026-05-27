@@ -8,6 +8,7 @@ import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import { Confetti } from "@/components/ui/Confetti";
+import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
 import { ExpiredTokenBanner } from "@/components/dashboard/ExpiredTokenBanner";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
@@ -829,6 +830,15 @@ export default function DashboardPage() {
           </GlassCard>
         </motion.div>
       </div>
+
+      {/* ── Posting consistency (GitHub-style heatmap) ── */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.22 }}
+      >
+        <ConsistencyHeatmap />
+      </motion.div>
 
       {/* ── Recent Activity ── */}
       <motion.div
