@@ -60,12 +60,12 @@ describe("lib/youtube/categories", () => {
       expect(YOUTUBE_CATEGORY_IDS.has(DEFAULT_YOUTUBE_CATEGORY_ID)).toBe(true);
     });
 
-    it('is "22" (People & Blogs)', () => {
-      expect(DEFAULT_YOUTUBE_CATEGORY_ID).toBe("22");
+    it('is "24" (Entertainment)', () => {
+      expect(DEFAULT_YOUTUBE_CATEGORY_ID).toBe("24");
       const entry = YOUTUBE_CATEGORIES.find(
         (c) => c.id === DEFAULT_YOUTUBE_CATEGORY_ID,
       );
-      expect(entry?.label).toBe("People & Blogs");
+      expect(entry?.label).toBe("Entertainment");
     });
   });
 

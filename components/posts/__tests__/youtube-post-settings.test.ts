@@ -38,8 +38,11 @@ describe("DEFAULT_YOUTUBE_SETTINGS", () => {
     expect(DEFAULT_YOUTUBE_SETTINGS.privacy).toBe("public");
   });
 
-  it("defaults categoryId to a curated id (22)", () => {
-    expect(DEFAULT_YOUTUBE_SETTINGS.categoryId).toBe("22");
+  it("defaults categoryId to 24 (Entertainment) — UGC-friendly", () => {
+    // YouTube category 24 = Entertainment. Picked as the default for UGC
+    // creator content; the user can change per-post in the planner. See
+    // lib/youtube/categories.ts for the full id-to-name map.
+    expect(DEFAULT_YOUTUBE_SETTINGS.categoryId).toBe("24");
   });
 
   it("is itself invalid by default — forces the user to complete it", () => {
