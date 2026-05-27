@@ -27,6 +27,8 @@ import {
   publishFormatCandidate,
 } from "@/lib/inspiration/format-discovery";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
 /** How often the repeatable discovery job ticks (default daily). */
 const DISCOVERY_INTERVAL_MS =
@@ -155,18 +157,50 @@ const formatDiscoveryWorker = new Worker<FormatDiscoveryJobData>(
           continue;
         }
 
+        // Codex finding #6 + #10 — publishFormatCandidate now writes the
+        // clusterHash + clusterEmbedding INSIDE its transaction and returns
+        // a discriminated result. We no longer need a follow-up update for
+        // the cluster hash; we DO need to handle the failure case explicitly.
         const result = await publishFormatCandidate(candidate, llmOut);
-        if (result) {
+        if (result.ok) {
           published++;
-          // Persist the cluster hash so future ticks can short-circuit at
-          // layer 0 before any LLM call.
-          await prisma.trendingFormat.update({
-            where: { id: result.formatId },
-            data: { clusterHash },
-          });
           console.log(
             `[format-discover] published format=${result.formatId} name="${llmOut.name}" members=${candidate.videoRefs.length} clusterHash=${clusterHash.slice(0, 12)}`,
           );
+        } else if (result.kind === "duplicate") {
+          // Codex finding #5 — concurrent publisher already wrote the row.
+          // Bump the existing format's clusterMemberCount (best-effort) so
+          // the audit trail stays accurate, then move on without alerting.
+          skippedClusterHash++;
+          if (result.existingFormatId) {
+            await prisma.trendingFormat
+              .update({
+                where: { id: result.existingFormatId },
+                data: { clusterMemberCount: candidate.videoRefs.length },
+              })
+              .catch(() => {
+                /* informational only */
+              });
+          }
+        } else {
+          // Codex finding #10 — real write failure. Record an alert AND
+          // re-throw so BullMQ marks the job as failed (so the retry +
+          // alert dashboard surface the issue instead of silent data loss).
+          await recordAlert({
+            severity: "ERROR",
+            source: ALERT_SOURCES.FORMAT_DISCOVER,
+            code: ALERT_CODES.FORMAT_DISCOVERY_FAILED,
+            message: `publishFormatCandidate failed for cluster hash=${clusterHash.slice(0, 12)} name="${llmOut.name}"`,
+            error: result.error,
+            context: {
+              clusterHash: clusterHash.slice(0, 12),
+              name: llmOut.name,
+              memberCount: candidate.videoRefs.length,
+            },
+          });
+          throw result.error instanceof Error
+            ? result.error
+            : new Error(String(result.error));
         }
       }
     } catch (err) {
