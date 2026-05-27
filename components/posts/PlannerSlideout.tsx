@@ -894,29 +894,51 @@ export function PlannerSlideout({
       setUploadProgress(90);
       setIsSubmitting(true);
 
-      const postRes = await fetch("/api/posts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          videoId,
-          description,
-          ...(script.trim() ? { script: script.trim() } : {}),
-          ...(hashtags.trim() ? { hashtags: hashtags.trim() } : {}),
-          scheduledAt: scheduleDate.toISOString(),
-          accountIds: Array.from(selectedAccounts),
-          campaignId,
-          feedback: isPro && effectiveFeedbackEnabled,
-          recordWarmup: isPro && recordWarmup,
-          runWarmup,
-          postNow: postNowMode,
-          // Only send tiktokSettings if any TikTok account is selected.
-          // Each entry is keyed by connectedAccountId; the backend validates
-          // every TIKTOK accountId has a matching entry.
-          ...(tiktokAccountIds.length > 0
-            ? { tiktokSettings: tiktokSettingsByAccount }
-            : {}),
-        }),
-      });
+      // Blank-draft mode: the planner pre-created an empty ScheduledPost
+      // row when the user clicked "+ Add" so the row appears immediately.
+      // The slideout opened with existingPostId set — we render the full
+      // create form (see the SlideoutPanel branch below) and on submit
+      // we PATCH that draft row instead of POSTing a new one, otherwise
+      // we'd end up with two rows for one user action.
+      const blankDraftId =
+        existingPostId &&
+        existingPost &&
+        !existingPost.video &&
+        (existingPost.targets?.length ?? 0) === 0 &&
+        !existingPost.description
+          ? existingPostId
+          : null;
+
+      const postRes = await fetch(
+        blankDraftId ? `/api/posts/${blankDraftId}` : "/api/posts",
+        {
+          method: blankDraftId ? "PATCH" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            videoId,
+            description,
+            ...(script.trim() ? { script: script.trim() } : {}),
+            ...(hashtags.trim() ? { hashtags: hashtags.trim() } : {}),
+            scheduledAt: scheduleDate.toISOString(),
+            // POST uses `accountIds`; PATCH uses `postToAccountIds` per its
+            // schema. Send the right key for the chosen verb.
+            ...(blankDraftId
+              ? { postToAccountIds: Array.from(selectedAccounts) }
+              : { accountIds: Array.from(selectedAccounts) }),
+            campaignId,
+            feedback: isPro && effectiveFeedbackEnabled,
+            recordWarmup: isPro && recordWarmup,
+            runWarmup,
+            postNow: postNowMode,
+            // Only send tiktokSettings if any TikTok account is selected.
+            // Each entry is keyed by connectedAccountId; the backend validates
+            // every TIKTOK accountId has a matching entry.
+            ...(tiktokAccountIds.length > 0
+              ? { tiktokSettings: tiktokSettingsByAccount }
+              : {}),
+          }),
+        },
+      );
 
       if (!postRes.ok) {
         const d = await postRes.json().catch(() => ({}));
@@ -2217,7 +2239,21 @@ export function PlannerSlideout({
       // cramming. max-w-6xl = 72rem = 1152px.
       width="max-w-6xl"
     >
-      {existingPostId ? renderExistingPost() : renderCreateForm()}
+      {/* Blank-draft detour: when the existing post is an empty draft
+          (no video, no targets, no description), render the full create
+          form so the user has all the options instead of the sparse
+          existing-post view that's designed for filled posts. Save
+          PATCHes /api/posts/[id] in this mode (see handleSubmit). */}
+      {(() => {
+        if (!existingPostId) return renderCreateForm();
+        if (loadingPost) return renderExistingPost();
+        const isBlankDraft =
+          !!existingPost &&
+          !existingPost.video &&
+          (existingPost.targets?.length ?? 0) === 0 &&
+          !existingPost.description;
+        return isBlankDraft ? renderCreateForm() : renderExistingPost();
+      })()}
     </SlideoutPanel>
   );
 }
