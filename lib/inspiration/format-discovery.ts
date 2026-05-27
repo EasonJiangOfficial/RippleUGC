@@ -26,6 +26,7 @@
  *       and any existing format name → reject after the model produced a
  *       collision (cheaper than not running the model would have been).
  */
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
@@ -120,6 +121,34 @@ export function computeCentroid(vectors: number[][]): number[] {
     for (let i = 0; i < dim; i++) sum[i] += v[i];
   }
   return sum.map((s) => s / vectors.length);
+}
+
+/**
+ * Stable cluster identity from the sorted list of member video IDs.
+ *
+ * Why a member-id hash rather than a centroid hash (post-mortem #5 codex
+ * revision): OpenAI's text-embedding-3-small does NOT guarantee bit-exact
+ * determinism, and rounding 1536-dimension floats to 3 decimals fragments
+ * across hundreds of dimensions — the same input can hash differently across
+ * calls. Sorting + hashing the member IDs sidesteps the problem: as long as
+ * the cluster surfaces the same membership, the hash is identical.
+ *
+ * Sort is lexicographic (the IDs are cuid()s, so case-insensitive ordering is
+ * deterministic). 16 bytes (32 hex chars) of sha256 keeps the collision
+ * probability negligible (< 1 in 10^18 even at millions of clusters) while
+ * fitting comfortably in a 64-char VARCHAR.
+ *
+ * Exported so `worker/format-discover.ts` can compute and look the hash up
+ * BEFORE calling `nameFormatViaLLM` — if the hash already exists, the worker
+ * increments the existing format's `clusterMemberCount` and skips naming.
+ */
+export function computeClusterHash(memberVideoIds: string[]): string {
+  // Sort lexicographically for determinism — JavaScript's default Array.sort
+  // is locale-independent for ASCII strings (cuid() is base32-ish ASCII).
+  // We hash every member ID, not a sample, because cluster sizes are small
+  // (min 5, typical ~20).
+  const sorted = [...memberVideoIds].sort();
+  return createHash("sha256").update(sorted.join("|")).digest("hex").slice(0, 32);
 }
 
 /** Levenshtein distance — used by the name fuzzy-dedup layer. */
@@ -442,8 +471,15 @@ export async function isDuplicateOfExistingFormat(
   // ── Layer (b): member-overlap via example videos
   // We split by kind so the IN clause indexes cleanly against
   // platformVideoId (TrendVideo) and platformVideoId / id (PublicCreator).
-  // The example-video table only stores the raw URL + platformVideoId; we
-  // dedup by checking platformVideoId membership.
+  // The example-video table only stores the raw URL + platformVideoId.
+  //
+  // ── platformVideoId scoping (post-mortem #7) ──────────────────────────────
+  // platformVideoId is NOT globally unique — two different videos on different
+  // platforms can share the same numeric id (e.g. an IG media id and a
+  // TikTok video id that happen to be the same digit sequence). Every query
+  // on this column MUST scope by platform too. We pull `platform` alongside
+  // `platformVideoId` from the source tables and check (platform, pvid)
+  // tuple membership.
   const trendIds = candidate.videoRefs
     .filter((r) => r.kind === "TREND_VIDEO")
     .map((r) => r.id);
@@ -452,35 +488,65 @@ export async function isDuplicateOfExistingFormat(
     .map((r) => r.id);
 
   if (trendIds.length + pcvIds.length > 0) {
-    // Resolve each id to its platformVideoId so we can compare against the
-    // example-video rows (which only carry platformVideoId, not the
-    // source-table id).
+    // Resolve each id to its (platform, platformVideoId) tuple so we can
+    // compare against the example-video rows safely.
     const [trendIdMap, pcvIdMap] = await Promise.all([
       trendIds.length > 0
         ? prisma.trendVideo.findMany({
             where: { id: { in: trendIds } },
-            select: { id: true, platformVideoId: true },
+            select: { id: true, platform: true, platformVideoId: true },
           })
         : Promise.resolve([]),
       pcvIds.length > 0
         ? prisma.publicCreatorVideo.findMany({
             where: { id: { in: pcvIds } },
-            select: { id: true, platformVideoId: true },
+            select: {
+              id: true,
+              platformVideoId: true,
+              // PublicCreatorVideo has no direct `platform` column — it lives
+              // on the parent PublicCreator row.
+              creator: { select: { platform: true } },
+            },
           })
         : Promise.resolve([]),
     ]);
-    const platformVideoIds = [
-      ...trendIdMap.map((r) => r.platformVideoId),
-      ...pcvIdMap.map((r) => r.platformVideoId).filter((s): s is string => !!s),
+
+    // Build the (platform, platformVideoId) tuple set we're looking for.
+    const wantedTuples: Array<{ platform: string; platformVideoId: string }> = [
+      ...trendIdMap.map((r) => ({
+        platform: r.platform as string,
+        platformVideoId: r.platformVideoId,
+      })),
+      ...pcvIdMap
+        .filter((r) => !!r.platformVideoId)
+        .map((r) => ({
+          platform: r.creator.platform as string,
+          platformVideoId: r.platformVideoId!,
+        })),
     ];
 
-    if (platformVideoIds.length > 0) {
+    if (wantedTuples.length > 0) {
+      // Fetch every example-video row whose platformVideoId matches ANY of
+      // ours, then filter to the exact (platform, platformVideoId) pairs in
+      // memory. We can't express tuple-membership in a single Prisma `where`
+      // cleanly without raw SQL, but the IN-pre-filter narrows the result
+      // set to candidate matches, and the in-memory filter does the platform
+      // scoping check that post-mortem #7 requires.
       const overlapRows = await prisma.trendingFormatExampleVideo.findMany({
-        where: { platformVideoId: { in: platformVideoIds } },
-        select: { platformVideoId: true },
+        where: {
+          platformVideoId: { in: wantedTuples.map((t) => t.platformVideoId) },
+        },
+        select: { platform: true, platformVideoId: true },
       });
+      const wantedKey = new Set(
+        wantedTuples.map((t) => `${t.platform}:${t.platformVideoId}`),
+      );
       const overlapIds = new Set(
-        overlapRows.map((r) => r.platformVideoId).filter((s): s is string => !!s),
+        overlapRows
+          .filter((r) => !!r.platformVideoId)
+          // Scope by (platform, platformVideoId) — bug-fixed in post-mortem #7.
+          .filter((r) => wantedKey.has(`${r.platform}:${r.platformVideoId!}`))
+          .map((r) => `${r.platform}:${r.platformVideoId!}`),
       );
       const ratio = overlapIds.size / candidate.videoRefs.length;
       if (ratio >= MEMBER_OVERLAP_THRESHOLD) {

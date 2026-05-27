@@ -37,6 +37,7 @@ import {
   type PopularCreatorDailySyncJobData,
 } from "@/lib/queue";
 import { syncCreator } from "@/lib/popular-creator-sync";
+import { upsertEnrichmentBatch } from "@/lib/inspiration/enrichment-batch-run";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 
 /** How often the repeatable sync job ticks (default daily). */
@@ -146,6 +147,27 @@ async function runDailySync(
   // somehow got enqueued twice (a previous tick's straggler + this tick),
   // no duplicate Deepgram call ever fires.
   if (newVideoIds.length > 0) {
+    // ── Post-mortem #8 codex revision: register today's batch BEFORE
+    // enqueueing the enrich jobs, so when the enrich worker later checks
+    // "is the batch complete?", it has the right expected count even on a
+    // fast-completing job.
+    //
+    // The batch row is keyed by date string (YYYY-MM-DD UTC). Multiple
+    // daily-sync ticks within the same day (e.g. an admin manual trigger
+    // after the cron) MERGE into the same row by appending the new IDs to
+    // expectedVideoIds. The format-discovery trigger fires once when
+    // completed + terminal >= expected.
+    try {
+      await upsertEnrichmentBatch(newVideoIds);
+    } catch (err) {
+      // Don't fail the whole tick on a batch-record hiccup — the enrich
+      // worker can fall back to its standalone 15-min poll for these.
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[popular-creator-daily-sync] Failed to upsert EnrichmentBatchRun for ${newVideoIds.length} new videos: ${msg} — chain trigger may not fire today`,
+      );
+    }
+
     try {
       await popularCreatorEnrichQueue.add(
         "daily-sync-enrich",

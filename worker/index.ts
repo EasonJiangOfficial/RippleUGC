@@ -25,7 +25,11 @@ import {
   type TargetSummary,
 } from "@/lib/notifications";
 import type { PublishJobData, EngagementJobData, MatchJobData } from "@/lib/queue";
-import { postQueue, driveWatchQueue } from "@/lib/queue";
+import {
+  postQueue,
+  driveWatchQueue,
+  popularCreatorMetricRefreshQueue,
+} from "@/lib/queue";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
 // `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
 // from this file's old local copy.
@@ -74,6 +78,12 @@ import "./popular-creator-enrich";
 // enrichment. Runs alongside (NOT in place of) the existing scrapeQueue
 // hourly cron, which still handles the broader public-creator pool.
 import "./popular-creator-daily-sync";
+// Tiered metric-refresh worker (post-mortem #4) — keeps view/like/comment
+// counts current on PublicCreatorVideo by picking videos whose
+// lastMetricSyncAt is past their tier interval, capped at
+// METRIC_REFRESH_DAILY_CAP per run. The side-effect import only registers
+// the worker; the daily 06:00 UTC cron below enqueues the tick.
+import "./popular-creator-metric-refresh";
 // Research-agent overhaul Phase 3: clusters enriched videos by embedding
 // cosine similarity and auto-publishes new TrendingFormat rows daily.
 import "./format-discover";
@@ -1374,6 +1384,47 @@ cron.schedule("0 * * * *", () => {
       await recordAlert({
         severity: "ERROR",
         source: ALERT_SOURCES.CRON_INSPIRATION_REFRESH,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+    }
+  });
+});
+
+// ─── Popular-creator metric refresh — daily at 06:00 UTC (post-mortem #4) ───
+// Tiered, capped refresh of PublicCreatorVideo view/like/comment counts.
+// Runs at 06:00 UTC daily; the actual selection + pacing happens inside the
+// dedicated worker via `popularCreatorMetricRefreshQueue.add(...)`. The
+// worker itself is registered via the side-effect import at the top of the
+// file (./popular-creator-metric-refresh).
+
+cron.schedule("0 6 * * *", () => {
+  // 60 min TTL — worst case 1000 videos × 500 ms pace ≈ 9 min real time,
+  // well under the lock window.
+  void withCronLock("popular-creator-metric-refresh", 60 * 60 * 1000, async () => {
+    console.log("[cron] Enqueuing popular-creator metric refresh tick...");
+    try {
+      await popularCreatorMetricRefreshQueue.add(
+        "daily-metric-refresh",
+        {},
+        { jobId: `metric-refresh-${Date.now()}` },
+      );
+      await heartbeat(
+        "popular-creator-metric-refresh",
+        "ok",
+        "Enqueued daily metric refresh tick",
+      );
+    } catch (err) {
+      console.error("[cron] Metric refresh enqueue error:", err);
+      await heartbeat(
+        "popular-creator-metric-refresh",
+        "error",
+        err instanceof Error ? err.message : "Unknown error",
+      );
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.POPULAR_CREATOR_METRIC_REFRESH,
         code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
         message: err instanceof Error ? err.message : String(err),
         error: err,

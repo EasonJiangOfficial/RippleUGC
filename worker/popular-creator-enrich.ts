@@ -18,6 +18,7 @@
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import {
+  formatDiscoveryQueue,
   popularCreatorEnrichQueue,
   type PopularCreatorEnrichJobData,
 } from "@/lib/queue";
@@ -25,6 +26,11 @@ import {
   enrichVideo,
   writePublicCreatorVideoEmbedding,
 } from "@/lib/inspiration/enrich";
+import {
+  markVideoCompleted,
+  markVideoTerminal,
+  tryTriggerFormatDiscovery,
+} from "@/lib/inspiration/enrichment-batch-run";
 import { hasOpenAIKey } from "@/lib/inspiration/openai";
 import { assertWithinDailyAsrBudget } from "@/lib/inspiration/asr-budget";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
@@ -198,12 +204,75 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
         if (res.enriched) enriched++;
         if (res.hasTranscript) withTranscript++;
         if (res.hasEmbedding) withEmbedding++;
+
+        // ── Post-mortem #8 chain trigger: record this video's resolution
+        // on today's EnrichmentBatchRun. A "completed" outcome means the
+        // pipeline finished (transcript optional, embedding optional —
+        // we count any non-throwing finish). A "terminal" outcome is a
+        // hard failure that retrying won't fix (handled below).
+        await markVideoCompleted(video.id).catch((err) => {
+          // Never let a batch-tracking glitch break the enrich job — the
+          // worst case is the format-discovery trigger doesn't fire today,
+          // which the next day's daily cron picks up.
+          console.warn(
+            `[popular-creator-enrich] markVideoCompleted(${video.id}) failed:`,
+            err instanceof Error ? err.message : String(err),
+          );
+        });
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
         console.error(
           `[popular-creator-enrich] Failed to enrich ${video.id}:`,
-          err instanceof Error ? err.message : String(err),
+          msg,
+        );
+        // ── Terminal-failure classification (post-mortem #8): some
+        // failures are NOT recoverable on retry — OpenAI quota exhausted,
+        // Deepgram permanently refusing the media, the video being
+        // un-enrichable. Mark those as terminal so the batch can complete
+        // without waiting forever on a hopeless job.
+        //
+        // Conservatively, ANY enrichVideo throw counts as terminal here —
+        // the worker has `attempts: 1`, so a thrown error already means no
+        // retry will run anyway. Mark terminal so the batch trigger doesn't
+        // stall on a transient infra hiccup that never resolves.
+        await markVideoTerminal(video.id).catch((terminalErr) => {
+          console.warn(
+            `[popular-creator-enrich] markVideoTerminal(${video.id}) failed:`,
+            terminalErr instanceof Error
+              ? terminalErr.message
+              : String(terminalErr),
+          );
+        });
+      }
+    }
+
+    // ── Post-mortem #8 chain trigger (per batch resolution check):
+    // after every job, check whether today's batch is fully resolved. The
+    // function flips `formatDiscoveryTriggered` atomically — only ONE call
+    // across all replicas wins, so the format-discover job is enqueued
+    // exactly once.
+    try {
+      const trigger = await tryTriggerFormatDiscovery();
+      if (trigger.triggered) {
+        await formatDiscoveryQueue.add(
+          "daily-after-enrich",
+          {},
+          { jobId: `format-discover-after-batch-${trigger.date}` },
+        );
+        console.log(
+          `[popular-creator-enrich] Triggered format-discover for batch=${trigger.date} (expected=${trigger.expected} resolved=${trigger.resolved})`,
+        );
+      } else if (trigger.reason === "incomplete") {
+        console.log(
+          `[popular-creator-enrich] Batch incomplete (resolved=${trigger.resolved}/${trigger.expected}) — chain trigger pending`,
         );
       }
+    } catch (err) {
+      // Never let trigger evaluation poison the batch result.
+      console.warn(
+        "[popular-creator-enrich] tryTriggerFormatDiscovery failed:",
+        err instanceof Error ? err.message : String(err),
+      );
     }
 
     console.log(
