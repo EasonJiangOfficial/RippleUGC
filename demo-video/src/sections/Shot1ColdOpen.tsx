@@ -118,19 +118,31 @@ const WordReveal: React.FC<WordRevealProps> = ({
 export const Shot1ColdOpen: React.FC = () => {
   const frame = useCurrentFrame();
 
-  // RGB-split glitch on the ? at frames 84-87
-  const glitchActive = frame >= 84 && frame <= 87;
+  // DESIGN DECISION: Shot 1 and Shot 7 use the dark canvas (#09090b) as
+  // intentional cinematic bookends. The body of the video (shots 2-6) lives
+  // on the canonical light canvas (#f7f7f8). Bookend contrast = hook strength.
+
+  // Brand-blue glitch on the "?" (was using colors.danger red). Pull the
+  // window earlier so it lands inside the existing reveal arc.
+  const glitchActive = frame >= 56 && frame <= 60;
   const glitchOffset = glitchActive ? 4 : 0;
-  const glitchColor = glitchActive ? colors.primary : "rgba(244,244,245,0.4)";
+  const glitchColor = glitchActive ? colors.primary : "rgba(244,244,245,0.55)";
+
+  // "Post-live" pill — visual proof of the hook. Appears bottom-right at
+  // frame ~90 (aligned with notification chime SFX cue at +90).
+  const pillStart = 90;
+  const pillOpacity = clamped(frame, [pillStart, pillStart + 10], [0, 1]);
+  const pillScale = springTo(frame, pillStart, 30, { damping: 14, stiffness: 220 });
+  const pillPulse = 1 + Math.sin((frame - pillStart) * 0.25) * 0.03;
 
   return (
     <AbsoluteFill style={{ background: colors.darkBackground }}>
       <BackgroundGrid dark opacity={0.6} drift={0.04} />
 
-      {/* MID layer — ghost UI cards */}
-      <GhostCard x={140} y={680} rotation={-3} delay={28} width={360} height={220} />
-      <GhostCard x={1400} y={140} rotation={4} delay={36} width={380} height={240} />
-      <GhostCard x={1500} y={760} rotation={-2} delay={44} width={320} height={200} />
+      {/* MID layer — ghost UI cards (pulled earlier for visibility) */}
+      <GhostCard x={140} y={680} rotation={-3} delay={10} width={360} height={220} />
+      <GhostCard x={1400} y={140} rotation={4} delay={16} width={380} height={240} />
+      <GhostCard x={1500} y={760} rotation={-2} delay={22} width={320} height={200} />
 
       {/* Top-left eyebrow + creator label */}
       <div
@@ -146,16 +158,16 @@ export const Shot1ColdOpen: React.FC = () => {
           lineHeight: 1.6,
         }}
       >
-        <div>{typewriter(RIPPLE_LABEL, frame, 6)}</div>
+        <div>{typewriter(RIPPLE_LABEL, frame, 2)}</div>
         <div
           style={{
             marginTop: 6,
             color: colors.darkTextMuted,
             fontSize: 11,
-            opacity: clamped(frame, [18, 36], [0, 1]),
+            opacity: clamped(frame, [10, 26], [0, 1]),
           }}
         >
-          {typewriter(KIRA_LABEL, frame, 18, 0.7)}
+          {typewriter(KIRA_LABEL, frame, 10, 0.7)}
         </div>
       </div>
 
@@ -169,18 +181,19 @@ export const Shot1ColdOpen: React.FC = () => {
           lineHeight: 1.05,
         }}
       >
-        {/* Line 1: "What if your UGC" */}
+        {/* Line 1: "What if your UGC" — full line by ~f30 */}
         <div style={{ display: "flex", flexWrap: "wrap" }}>
-          <WordReveal text="What" startFrame={12} size={140} />
-          <WordReveal text="if" startFrame={18} size={140} />
-          <WordReveal text="your" startFrame={24} size={140} />
-          <WordReveal text="UGC" startFrame={30} size={140} />
+          <WordReveal text="What" startFrame={6} size={140} />
+          <WordReveal text="if" startFrame={10} size={140} />
+          <WordReveal text="your" startFrame={14} size={140} />
+          <WordReveal text="UGC" startFrame={18} size={140} />
         </div>
-        {/* Line 2: "posted" */}
+        {/* Line 2: "posted" — lands at ~f34 */}
         <div style={{ marginTop: 12 }}>
-          <WordReveal text={LINE2} startFrame={54} size={140} />
+          <WordReveal text={LINE2} startFrame={28} size={140} />
         </div>
-        {/* Line 3: "itself?" — italic shimmer + glitchy ? */}
+        {/* Line 3: "itself?" — italic shimmer + brand-blue glitchy ?
+            Full headline visible by frame 60. */}
         <div
           style={{
             display: "flex",
@@ -191,8 +204,8 @@ export const Shot1ColdOpen: React.FC = () => {
         >
           <span
             style={{
-              opacity: clamped(frame, [72, 88], [0, 1]),
-              transform: `translateY(${clamped(frame, [72, 88], [60, 0])}px)`,
+              opacity: clamped(frame, [42, 58], [0, 1]),
+              transform: `translateY(${clamped(frame, [42, 58], [60, 0])}px)`,
               fontSize: 160,
               display: "inline-block",
               marginRight: 12,
@@ -200,7 +213,7 @@ export const Shot1ColdOpen: React.FC = () => {
           >
             <Italicize word={ITALIC_WORD} size={160} />
           </span>
-          {/* The question mark with optional RGB glitch */}
+          {/* The question mark with optional brand-blue RGB glitch */}
           <span
             style={{
               position: "relative",
@@ -208,7 +221,7 @@ export const Shot1ColdOpen: React.FC = () => {
               fontWeight: 800,
               fontSize: 144,
               color: glitchColor,
-              opacity: clamped(frame, [82, 90], [0, 1]),
+              opacity: clamped(frame, [52, 60], [0, 1]),
               display: "inline-block",
             }}
           >
@@ -232,7 +245,7 @@ export const Shot1ColdOpen: React.FC = () => {
                     position: "absolute",
                     left: -glitchOffset,
                     top: 0,
-                    color: colors.danger,
+                    color: colors.primaryPale,
                     mixBlendMode: "screen",
                     opacity: 0.5,
                   }}
@@ -245,7 +258,8 @@ export const Shot1ColdOpen: React.FC = () => {
         </div>
       </div>
 
-      {/* "→ now it can." typewriter sub-line */}
+      {/* "→ now it can." typewriter sub-line — earlier so it doesn't crash
+          into the post-live pill */}
       <div
         style={{
           position: "absolute",
@@ -254,12 +268,56 @@ export const Shot1ColdOpen: React.FC = () => {
           fontFamily: fontFamilies.sans,
           fontWeight: 500,
           fontSize: 26,
-          color: "rgba(244,244,245,0.55)",
-          opacity: clamped(frame, [90, 100], [0, 1]),
+          color: "rgba(244,244,245,0.65)",
+          opacity: clamped(frame, [62, 74], [0, 1]),
         }}
       >
-        {typewriter("→ now it can.", frame, 90, 0.5)}
+        {typewriter("→ now it can.", frame, 62, 0.5)}
       </div>
+
+      {/* Visual proof: a "post-live" pill that auto-posts at f90
+          (aligned with the notification chime SFX). */}
+      {frame >= pillStart && (
+        <div
+          style={{
+            position: "absolute",
+            bottom: 96,
+            right: 96,
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+            background: "rgba(37,99,235,0.16)",
+            border: `1px solid ${colors.primary}`,
+            borderRadius: 999,
+            padding: "12px 22px",
+            opacity: pillOpacity,
+            transform: `scale(${0.85 + pillScale * 0.15 * pillPulse})`,
+            boxShadow: `0 0 30px ${colors.primary}66`,
+            fontFamily: fontFamilies.sans,
+          }}
+        >
+          <span
+            style={{
+              width: 10,
+              height: 10,
+              borderRadius: "50%",
+              background: colors.primaryLight,
+              boxShadow: `0 0 0 6px ${colors.primary}44`,
+            }}
+          />
+          <span
+            style={{
+              color: colors.darkForeground,
+              fontWeight: 600,
+              fontSize: 16,
+              letterSpacing: "0.02em",
+            }}
+          >
+            scheduled post · auto-posted ·{" "}
+            <span style={{ color: colors.primaryPale }}>live now</span>
+          </span>
+        </div>
+      )}
     </AbsoluteFill>
   );
 };

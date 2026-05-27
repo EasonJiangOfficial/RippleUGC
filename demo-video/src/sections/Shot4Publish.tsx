@@ -59,15 +59,16 @@ interface PlatformPostProps {
   index: number; // 0 = ig, 1 = tt, 2 = yt
   centerX: number;
   centerY: number;
-  cardFrame: number;
 }
-const PlatformPost: React.FC<PlatformPostProps> = ({ index, centerX, centerY, cardFrame }) => {
+const PlatformPost: React.FC<PlatformPostProps> = ({ index, centerX, centerY }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  // Each card splits from center and travels to its target — start frame relative
-  const splitStart = SHOT_START + 10;
-  const t = springTo(frame, splitStart + index * 3, fps, springs.overshoot);
+  // Each card splits from center and travels to its target. Pulled forward
+  // so trio is visible by f640. Smaller per-card stagger (8 frames) so the
+  // mid-fan-out frame isn't dominated by a single floating card.
+  const splitStart = SHOT_START + 6; // = 606
+  const t = springTo(frame, splitStart + index * 8, fps, springs.overshoot);
   // Source: center of screen
   const sourceX = 960;
   const sourceY = 540;
@@ -82,8 +83,8 @@ const PlatformPost: React.FC<PlatformPostProps> = ({ index, centerX, centerY, ca
       ? 1 + (1 - Math.abs(frame - stretchFrame - 5) / 5) * 0.35
       : 1;
 
-  // Pill cascade
-  const pillStart = SHOT_START + 60;
+  // Pill cascade — pulled forward so status flips before audio cues
+  const pillStart = SHOT_START + 36;
   const pillStagger = index * 8;
   // Phase 1: scheduled (60 → 80) ; flip ; publishing (80 → 100) ; flip ; live (100+)
   const localPill = frame - pillStart - pillStagger;
@@ -121,13 +122,24 @@ const PlatformPost: React.FC<PlatformPostProps> = ({ index, centerX, centerY, ca
   const liveX = interpolate(pullback, [0, 1], [centerX, calXVal]);
   const liveY = interpolate(pullback, [0, 1], [centerY, calYVal]);
 
-  // Card dimensions (each platform has its own aspect)
-  const w = index === 0 ? 200 : 160; // IG square / TT portrait / YT portrait
-  const h = index === 0 ? 200 : 280;
+  // Card dimensions (each platform has its own aspect — larger so the
+  // platform badge can be a real trust signal, not a tiny chip)
+  const w = index === 0 ? 260 : 220;
+  const h = index === 0 ? 260 : 360;
 
+  // Per platform: brand-blue gradient body + native platform color JUST on
+  // the badge so viewers can still recognize IG/TT/YT. (Critique fix #3)
   const platformColors = [colors.instagram, colors.tiktok, colors.youtube];
   const platformLabels = ["Instagram", "TikTok", "YouTube"];
   const kinds = ["ig", "tt", "yt"] as const;
+
+  // Subtle per-card hue offset within the blue family — keeps the trio
+  // distinguishable but undeniably brand.
+  const blueGradients = [
+    `linear-gradient(135deg, #2563eb, #93c5fd)`,
+    `linear-gradient(135deg, #1d4ed8, #60a5fa)`,
+    `linear-gradient(135deg, #2563eb, #bfdbfe)`,
+  ];
 
   return (
     <div
@@ -147,39 +159,86 @@ const PlatformPost: React.FC<PlatformPostProps> = ({ index, centerX, centerY, ca
           position: "relative",
           width: "100%",
           height: "100%",
-          borderRadius: 14,
-          background: `linear-gradient(135deg, hsl(${330 + index * 30}, 70%, 88%), hsl(${300 + index * 30}, 60%, 75%))`,
+          borderRadius: 16,
+          background: blueGradients[index],
           border: `1px solid ${colors.glassBorder}`,
           overflow: "hidden",
-          boxShadow: "0 8px 24px rgba(0,0,0,0.10)",
+          boxShadow: "0 12px 32px rgba(37,99,235,0.18)",
         }}
       >
-        {/* Platform tag in corner */}
+        {/* Platform badge — large, native platform color so it reads as
+            a real platform handoff (codex critique pragmatic fix) */}
         <div
           style={{
             position: "absolute",
-            top: 8,
-            left: 8,
-            background: "rgba(255,255,255,0.9)",
-            borderRadius: 8,
-            padding: "4px 8px",
+            top: 12,
+            left: 12,
+            background: "#ffffff",
+            borderRadius: 12,
+            padding: "8px 14px",
             display: "flex",
             alignItems: "center",
-            gap: 6,
+            gap: 10,
             fontFamily: fontFamilies.sans,
-            fontSize: 11,
-            fontWeight: 600,
+            fontSize: 16,
+            fontWeight: 700,
             color: platformColors[index],
+            boxShadow: "0 4px 12px rgba(0,0,0,0.10)",
           }}
         >
-          <PlatformGlyph kind={kinds[index]} size={14} color={platformColors[index]} />
+          <PlatformGlyph kind={kinds[index]} size={32} color={platformColors[index]} />
           {platformLabels[index]}
+        </div>
+
+        {/* Inner glass tile — gives the card body content credibility */}
+        <div
+          style={{
+            position: "absolute",
+            left: 14,
+            right: 14,
+            bottom: 14,
+            height: 60,
+            background: "rgba(255,255,255,0.92)",
+            borderRadius: 12,
+            padding: "10px 14px",
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            boxShadow: "0 4px 12px rgba(0,0,0,0.08)",
+          }}
+        >
+          <div
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: "50%",
+              background: `linear-gradient(135deg, ${colors.primary}, ${colors.primaryPale})`,
+            }}
+          />
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div
+              style={{
+                fontFamily: fontFamilies.sans,
+                fontSize: 12,
+                fontWeight: 700,
+                color: colors.glassText,
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              kira.studio
+            </div>
+            <div style={{ fontSize: 10, color: colors.glassTextDim }}>
+              GRWM · Beauty
+            </div>
+          </div>
         </div>
       </div>
 
       {/* Status pill (under the card, not scaled with pullback) */}
       {pullback < 0.5 && (
-        <div style={{ marginTop: 12, textAlign: "center" }}>
+        <div style={{ marginTop: 14, textAlign: "center" }}>
           <StatusPill status={status} flipProgress={flipProgress} />
         </div>
       )}
@@ -190,15 +249,15 @@ const PlatformPost: React.FC<PlatformPostProps> = ({ index, centerX, centerY, ca
 export const Shot4Publish: React.FC = () => {
   const frame = useCurrentFrame();
 
-  // ── Headline (during 4A) ──────────────────────────────────────────
-  const headlineY = clamped(frame, [SHOT_START + 6, SHOT_START + 36], [40, 0]);
-  const headlineOpacity = clamped(frame, [SHOT_START + 6, SHOT_START + 36], [0, 1]);
+  // ── Headline (lands within first ~20 frames) ─────────────────────
+  const headlineY = clamped(frame, [SHOT_START, SHOT_START + 20], [40, 0]);
+  const headlineOpacity = clamped(frame, [SHOT_START, SHOT_START + 20], [0, 1]);
 
   // ── Parent video (the one being uploaded — center pre-split) ──────
-  const parentFadeOut = clamped(frame, [SHOT_START + 6, SHOT_START + 22], [1, 0]);
+  const parentFadeOut = clamped(frame, [SHOT_START + 4, SHOT_START + 22], [1, 0]);
 
-  // ── Reach spike chart (4C: 720–809) ──────────────────────────────
-  const chartStart = SHOT_START + 120; // 720
+  // ── Reach spike chart (pulled forward so chart lives ≥4s on screen)
+  const chartStart = SHOT_START + 90; // 690
   const chartOpacity = clamped(frame, [chartStart, chartStart + 18], [0, 1]);
   // Line draws left to right over 30 frames
   const lineProgress = clamped(frame, [chartStart, chartStart + 30], [0, 1]);
@@ -218,7 +277,7 @@ export const Shot4Publish: React.FC = () => {
 
       {/* Headline */}
       <div style={{ position: "absolute", top: 96, left: 96 }}>
-        <SectionEyebrow text="PUBLISHING" accent={colors.instagram} />
+        <SectionEyebrow text="PUBLISHING" accent={colors.primary} />
         <div
           style={{
             marginTop: 16,
@@ -236,7 +295,7 @@ export const Shot4Publish: React.FC = () => {
         </div>
       </div>
 
-      {/* Parent video at center (fades when split begins) */}
+      {/* Parent video at center (fades when split begins) — brand blue */}
       <div
         style={{
           position: "absolute",
@@ -244,18 +303,18 @@ export const Shot4Publish: React.FC = () => {
           top: 420,
           width: 192,
           height: 342,
-          background: `linear-gradient(135deg, hsl(340, 70%, 86%), hsl(320, 60%, 72%))`,
+          background: `linear-gradient(135deg, ${colors.primary}, ${colors.primaryPale})`,
           borderRadius: 14,
           border: `1px solid ${colors.glassBorder}`,
           opacity: parentFadeOut,
-          boxShadow: "0 12px 32px rgba(0,0,0,0.10)",
+          boxShadow: "0 12px 32px rgba(37,99,235,0.20)",
         }}
       />
 
       {/* 3 platform posts that split from center */}
-      <PlatformPost index={0} centerX={420} centerY={620} cardFrame={frame} />
-      <PlatformPost index={1} centerX={960} centerY={620} cardFrame={frame} />
-      <PlatformPost index={2} centerX={1500} centerY={620} cardFrame={frame} />
+      <PlatformPost index={0} centerX={420} centerY={620} />
+      <PlatformPost index={1} centerX={960} centerY={620} />
+      <PlatformPost index={2} centerX={1500} centerY={620} />
 
       {/* Reach spike chart at bottom — appears at frame 720 */}
       {frame >= chartStart && (

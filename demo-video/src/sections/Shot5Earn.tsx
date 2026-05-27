@@ -31,7 +31,13 @@ function makeParticles(count: number) {
       y: 0,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed - 3,
-      color: i % 2 === 0 ? colors.primary : colors.success,
+      // Brand-blue palette — primary + primaryLight + primaryPale rotation
+      color:
+        i % 3 === 0
+          ? colors.primary
+          : i % 3 === 1
+            ? colors.primaryLight
+            : colors.primaryPale,
       size: 6 + ((i * 7) % 6),
     });
   }
@@ -43,25 +49,43 @@ export const Shot5Earn: React.FC = () => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  // ── 5A — Counter morph (870–929) ──────────────────────────────────
-  // Views counter (894,772) sits center, then morphs into earnings.
+  // ── 5A — Counter morph (views → bonus across campaigns) ──────────
+  // Views counter (894,772) sits center, then morphs into a single-post
+  // earned figure, then ANIMATES UP to the aggregate (codex critique #4).
   const viewsValue = 894_772;
-  const earnedValue = 1_341.5;
+  const earnedSingle = 1_341.5;
+  const earnedAggregate = 3_865.0;
 
   const morphStart = SHOT_START + 10;
   const morphProgress = clamped(frame, [morphStart, morphStart + 30], [0, 1]);
   // Phase indicator
   const isEarnings = morphProgress > 0.5;
-  const counterLabel = isEarnings ? "EARNED FROM THIS POST" : "VIEWS · LIVE";
-  const counterValue = isEarnings ? formatMoney(earnedValue) : viewsValue.toLocaleString();
-  const counterColor = isEarnings ? colors.success : colors.glassText;
+
+  // Counter ramps from earnedSingle → earnedAggregate over ~60 frames
+  // starting at +50 (after the morph settles).
+  const rampStart = SHOT_START + 50;
+  const rampProgress = clamped(frame, [rampStart, rampStart + 60], [0, 1]);
+  const rampedAmount = interpolate(
+    rampProgress,
+    [0, 1],
+    [earnedSingle, earnedAggregate],
+  );
+
+  // Label changes to reflect the AGGREGATE story.
+  const counterLabel = isEarnings
+    ? "VIEW BONUS ACROSS CAMPAIGNS"
+    : "VIEWS · LIVE";
+  const counterValue = isEarnings
+    ? formatMoney(rampedAmount)
+    : viewsValue.toLocaleString();
+  const counterColor = isEarnings ? colors.primary : colors.glassText;
 
   // Pulse on transition
   const transitionPulse =
     Math.abs(morphProgress - 0.5) < 0.1 ? 1.05 - Math.abs(morphProgress - 0.5) * 5 : 1;
 
-  // ── 5B — View-bonus chip (930–1019) ──────────────────────────────
-  const cardStart = SHOT_START + 60;
+  // ── 5B — View-bonus chip (pulled forward) ────────────────────────
+  const cardStart = SHOT_START + 30;
   const cardOpacity = clamped(frame, [cardStart, cardStart + 18], [0, 1]);
   const cardY = interpolate(
     clamped(frame, [cardStart, cardStart + 18], [0, 1]),
@@ -69,24 +93,24 @@ export const Shot5Earn: React.FC = () => {
     [40, 0],
   );
 
-  const chipStart = SHOT_START + 100;
+  const chipStart = SHOT_START + 80;
   const chipT = springTo(frame, chipStart, fps, springs.snap);
   const chipX = interpolate(chipT, [0, 1], [200, 0]);
   const chipOpacity = clamped(frame, [chipStart, chipStart + 14], [0, 1]);
   const chipRingActive = frame >= chipStart + 16 && frame <= chipStart + 30;
 
-  // ── 5C — Payout drawer slides in (1020–1109) ──────────────────────
-  const drawerStart = SHOT_START + 150;
+  // ── 5C — Payout drawer slides in (codex fix #4: move to +60) ─────
+  const drawerStart = SHOT_START + 60;
   const drawerT = springTo(frame, drawerStart, fps, springs.snap);
   const drawerX = interpolate(drawerT, [0, 1], [800, 0]);
   const drawerOpacity = clamped(frame, [drawerStart, drawerStart + 14], [0, 1]);
 
-  // ── 5D — Paid + toast (1110–1199) ────────────────────────────────
-  const paidStart = SHOT_START + 240;
+  // ── 5D — Paid + toast ────────────────────────────────────────────
+  const paidStart = SHOT_START + 200;
   const paidT = springTo(frame, paidStart, fps, springs.overshoot);
   const paidOpacity = clamped(frame, [paidStart, paidStart + 18], [0, 1]);
 
-  const toastStart = SHOT_START + 310;
+  const toastStart = SHOT_START + 260;
   const toastOpacity = clamped(frame, [toastStart, toastStart + 16], [0, 1]);
   const toastY = interpolate(
     clamped(frame, [toastStart, toastStart + 16], [0, 1]),
@@ -100,7 +124,7 @@ export const Shot5Earn: React.FC = () => {
 
       {/* Headline (left) */}
       <div style={{ position: "absolute", top: 96, left: 96 }}>
-        <SectionEyebrow text="EARNINGS" accent={colors.success} />
+        <SectionEyebrow text="EARNINGS" accent={colors.primary} />
         <div
           style={{
             marginTop: 16,
@@ -175,13 +199,13 @@ export const Shot5Earn: React.FC = () => {
                 fontFamily: fontFamilies.sans,
                 fontSize: 11,
                 fontWeight: 600,
-                color: colors.warning,
+                color: colors.primary,
                 textTransform: "uppercase",
                 letterSpacing: "0.12em",
                 marginBottom: 8,
               }}
             >
-              CAMPAIGN
+              TOP CAMPAIGN THIS MONTH
             </div>
             <div
               style={{
@@ -213,14 +237,14 @@ export const Shot5Earn: React.FC = () => {
                 marginBottom: 6,
               }}
             >
-              Earned
+              Earned from this campaign
             </div>
             <div
               style={{
                 fontFamily: fontFamilies.sans,
                 fontSize: 40,
                 fontWeight: 700,
-                color: colors.success,
+                color: colors.primary,
                 fontVariantNumeric: "tabular-nums",
               }}
             >
@@ -242,8 +266,8 @@ export const Shot5Earn: React.FC = () => {
                 conicRing={chipRingActive}
                 conicAngle={(frame - chipStart) * 6}
                 style={{
-                  background: `${colors.success}10`,
-                  border: `1px solid ${colors.success}33`,
+                  background: `${colors.primary}10`,
+                  border: `1px solid ${colors.primary}33`,
                   display: "inline-block",
                 }}
               >
@@ -255,7 +279,7 @@ export const Shot5Earn: React.FC = () => {
                     fontFamily: fontFamilies.sans,
                   }}
                 >
-                  <span style={{ fontWeight: 700, fontSize: 14, color: colors.success }}>
+                  <span style={{ fontWeight: 700, fontSize: 14, color: colors.primary }}>
                     +$0.50/1K
                   </span>
                   <span style={{ fontSize: 13, color: colors.glassText }}>
@@ -387,7 +411,7 @@ export const Shot5Earn: React.FC = () => {
                 fontFamily: fontFamilies.sans,
                 fontSize: 36,
                 fontWeight: 800,
-                color: colors.success,
+                color: colors.primary,
                 textAlign: "right",
                 fontVariantNumeric: "tabular-nums",
               }}
@@ -418,8 +442,8 @@ export const Shot5Earn: React.FC = () => {
             ) : (
               <div
                 style={{
-                  background: `${colors.success}14`,
-                  color: colors.success,
+                  background: `${colors.primary}14`,
+                  color: colors.primary,
                   fontFamily: fontFamilies.sans,
                   fontSize: 16,
                   fontWeight: 700,
@@ -433,7 +457,7 @@ export const Shot5Earn: React.FC = () => {
                   transform: `scale(${interpolate(paidT, [0, 1], [0.92, 1])})`,
                 }}
               >
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={colors.success} strokeWidth="3">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={colors.primary} strokeWidth="3">
                   <circle cx="12" cy="12" r="10" />
                   <path d="M9 12l2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
@@ -497,8 +521,8 @@ export const Shot5Earn: React.FC = () => {
             variant="surface"
             padding={16}
             style={{
-              border: `1px solid ${colors.discord}40`,
-              boxShadow: `0 12px 30px ${colors.discord}22`,
+              border: `1px solid ${colors.primary}40`,
+              boxShadow: `0 12px 30px ${colors.primary}22`,
             }}
           >
             <div
@@ -514,7 +538,7 @@ export const Shot5Earn: React.FC = () => {
                   width: 32,
                   height: 32,
                   borderRadius: 8,
-                  background: colors.discord,
+                  background: colors.primary,
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",

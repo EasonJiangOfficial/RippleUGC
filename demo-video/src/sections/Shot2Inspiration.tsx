@@ -55,9 +55,12 @@ interface CreatorChipProps {
 const CreatorChip: React.FC<CreatorChipProps> = ({ index, data }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const start = SHOT_START + 115 + index * 4;
+  // Pulled forward: chips begin streaming at ~f180 (was ~f235) so they are
+  // fully visible by f240/8s instead of barely-emerging.
+  const start = SHOT_START + 60 + index * 4;
   const t = springTo(frame, start, fps, springs.snap);
   const x = interpolate(t, [0, 1], [400, 0]);
+  // Higher minimum opacity floor so chips are recognizable, not ghosted.
   const opacity = clamped(frame, [start, start + 12], [0, 1]);
 
   return (
@@ -125,13 +128,15 @@ interface FormatCardProps {
 const FormatCard: React.FC<FormatCardProps> = ({ index, data, totalFrame }) => {
   const frame = totalFrame;
   const { fps } = useVideoConfig();
-  const start = SHOT_START + 135 + index * 4;
+  // Pulled forward: cards begin revealing at ~f170 (50 frames into shot 2)
+  // — was ~f255 — so they're visible during the 8s critique frame.
+  const start = SHOT_START + 50 + index * 4;
   const t = springTo(frame, start, fps, springs.overshoot);
   const y = interpolate(t, [0, 1], [200, 0]);
   const opacity = clamped(frame, [start, start + 18], [0, 1]);
 
-  // Grey-out at frame 270 unless this is the answer
-  const dimStart = SHOT_START + 150;
+  // Grey-out (pulled forward) and answer-rise window — keeps narrative pacing
+  const dimStart = SHOT_START + 110;
   const isDim = !data.isAnswer && frame > dimStart;
   const dimT = clamped(frame, [dimStart, dimStart + 14], [1, 0.3]);
   const blur = !data.isAnswer
@@ -144,7 +149,7 @@ const FormatCard: React.FC<FormatCardProps> = ({ index, data, totalFrame }) => {
   const lift = isAnswer ? -8 * riseT : 0;
   const conicAngle = isAnswer ? (frame - dimStart) * 4 : 0;
 
-  // Lift-off in last 20 frames (frame 340–360)
+  // Lift-off in last 20 frames
   const liftOffStart = SHOT_START + 220;
   const liftOff = isAnswer ? clamped(frame, [liftOffStart, liftOffStart + 20], [0, 1]) : 0;
   const liftY = liftOff * -200;
@@ -247,16 +252,16 @@ export const Shot2Inspiration: React.FC = () => {
   const headlineY = clamped(frame, [SHOT_START + 10, SHOT_START + 40], [40, 0]);
   const headlineOpacity = clamped(frame, [SHOT_START + 10, SHOT_START + 40], [0, 1]);
 
-  // ── 2B — Ask panel (180–269) ──────────────────────────────────────
-  const askStart = SHOT_START + 60; // 180
+  // ── 2B — Ask panel (pulled to +12 so the user sees it by 4s/f140) ─
+  const askStart = SHOT_START + 12; // 132
   const askVisible = frame >= askStart;
   const askScale = springTo(frame, askStart, 30, springs.overshoot);
   const askOpacity = clamped(frame, [askStart, askStart + 18], [0, 1]);
 
-  // Type the question (115 chars per spec but compressed)
+  // Type the question — start immediately after the panel lands
   const question = "What's working for beauty creators this week?";
-  const typeStart = askStart + 18; // 198
-  const typed = typewriter(question, frame, typeStart, 0.7);
+  const typeStart = askStart + 8; // ~140
+  const typed = typewriter(question, frame, typeStart, 0.9);
 
   // Cursor path: enters bottom-right, lands on the input field
   const cursorStart = askStart - 6;
@@ -266,8 +271,8 @@ export const Shot2Inspiration: React.FC = () => {
   const cursorY = interpolate(cursorT, [0, 1], [950, 480]);
   const cursorPressed = frame >= askStart + 14 && frame <= askStart + 18;
 
-  // ── 2C — Answer (270–359) ─────────────────────────────────────────
-  const citationStart = SHOT_START + 170; // 290
+  // ── 2C — Answer ───────────────────────────────────────────────────
+  const citationStart = SHOT_START + 130;
   const citationOpacity = clamped(frame, [citationStart, citationStart + 18], [0, 1]);
 
   return (
@@ -452,7 +457,7 @@ export const Shot2Inspiration: React.FC = () => {
       )}
 
       {/* Cursor */}
-      {frame >= cursorStart && frame < SHOT_START + 170 && (
+      {frame >= cursorStart && frame < SHOT_START + 60 && (
         <Cursor x={cursorX} y={cursorY} pressed={cursorPressed} />
       )}
     </AbsoluteFill>

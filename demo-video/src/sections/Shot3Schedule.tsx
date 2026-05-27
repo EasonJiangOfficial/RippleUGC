@@ -61,13 +61,15 @@ export const Shot3Schedule: React.FC = () => {
   const landedFrame = SHOT_START + 28;
   const slotPulse = clamped(frame, [landedFrame, landedFrame + 24], [0, 1]);
 
-  // ── 3B — Warmup chip + tooltip (420–509) ──────────────────────────
-  const chipStart = SHOT_START + 60;
+  // ── 3B — Warmup chip + tooltip (pulled forward) ───────────────────
+  const chipStart = SHOT_START + 30;
   const chipOpacity = clamped(frame, [chipStart, chipStart + 14], [0, 1]);
   const chipScale = springTo(frame, chipStart, fps, springs.snap);
   const chipPulse = 1 + Math.sin(frame * 0.2) * 0.02;
 
-  const tooltipStart = SHOT_START + 100;
+  // Tooltip — the causal reveal — show immediately after chip
+  const tooltipStart = SHOT_START + 36;
+  // Held visible long after entry; codex critique: animate 36 → 120
   const tooltipOpacity = clamped(frame, [tooltipStart, tooltipStart + 16], [0, 1]);
   const tooltipY = interpolate(
     clamped(frame, [tooltipStart, tooltipStart + 16], [0, 1]),
@@ -75,20 +77,25 @@ export const Shot3Schedule: React.FC = () => {
     [12, 0],
   );
 
-  // ── 3C — Browser silhouette + hearts (510–569) ────────────────────
-  const browserStart = SHOT_START + 150;
+  // ── 3C — Browser silhouette + hearts (pulled forward) ─────────────
+  const browserStart = SHOT_START + 90;
   const browserOpacity = clamped(frame, [browserStart, browserStart + 14], [0, 1]);
 
-  // ── 3D — Countdown (570–599) ──────────────────────────────────────
-  // Countdown ring ticks 04:59 → 00:00 across the full shot for narrative
+  // ── 3D — Countdown ────────────────────────────────────────────────
+  // Hold "04:59" for first 30 frames (frozen, narrative pause), then count
+  // down 04:59 → 00:00 over the rest of the shot.
   const totalSecondsAtStart = 60 * 4 + 59;
-  const elapsedFrames = clamped(frame, [SHOT_START, SHOT_START + 230], [0, totalSecondsAtStart]);
+  const freezeFrames = 30;
+  const tickStartFrame = SHOT_START + freezeFrames;
+  const tickEndFrame = SHOT_START + 230;
+  const elapsedFrames = clamped(
+    frame,
+    [tickStartFrame, tickEndFrame],
+    [0, totalSecondsAtStart],
+  );
   const remainingSeconds = Math.max(0, totalSecondsAtStart - elapsedFrames);
-  // Ring stroke
-  const ringRadius = 92;
-  const ringCircumference = 2 * Math.PI * ringRadius;
+  // Ring stroke — guard divide-by-zero
   const ringProgress = elapsedFrames / totalSecondsAtStart;
-  const ringDashoffset = ringCircumference * (1 - ringProgress);
 
   // Card lift on countdown == 0 (frame 590)
   const liftStart = SHOT_START + 230;
@@ -308,7 +315,7 @@ export const Shot3Schedule: React.FC = () => {
               }}
             >
               <strong style={{ color: colors.primaryPale }}>
-                started 4:59 before your slot
+                started 04:59 before this slot
               </strong>
               <br />
               <span style={{ color: colors.darkTextMuted }}>
@@ -386,16 +393,21 @@ export const Shot3Schedule: React.FC = () => {
                 transform: `translateY(${-((frame - browserStart) * 1.5) % 240}px)`,
               }}
             >
-              {Array.from({ length: 36 }).map((_, i) => (
-                <div
-                  key={i}
-                  style={{
-                    aspectRatio: "1",
-                    background: `hsl(${(i * 27) % 360}, 35%, 88%)`,
-                    borderRadius: 6,
-                  }}
-                />
-              ))}
+              {Array.from({ length: 36 }).map((_, i) => {
+                // Brand-blue monochrome tiles — varied lightness instead of
+                // rainbow pastel pinks/yellows so the entire frame reads brand.
+                const lightness = 78 + ((i * 5) % 16);
+                return (
+                  <div
+                    key={i}
+                    style={{
+                      aspectRatio: "1",
+                      background: `hsl(217, ${28 + ((i * 7) % 18)}%, ${lightness}%)`,
+                      borderRadius: 6,
+                    }}
+                  />
+                );
+              })}
             </div>
           </div>
 
@@ -423,7 +435,7 @@ export const Shot3Schedule: React.FC = () => {
                   transform: `scale(${scale})`,
                 }}
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill={colors.instagram}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill={colors.primary}>
                   <path d="M12 21s-7-4.5-7-11a4 4 0 0 1 7-2.7A4 4 0 0 1 19 10c0 6.5-7 11-7 11z" />
                 </svg>
               </div>
@@ -446,7 +458,7 @@ export const Shot3Schedule: React.FC = () => {
           }}
         >
           {[
-            { label: "likes", value: Math.min(47, Math.floor((frame - browserStart) * 1.0)), color: colors.instagram },
+            { label: "likes", value: Math.min(47, Math.floor((frame - browserStart) * 1.0)), color: colors.primary },
             { label: "scrolls", value: Math.min(312, Math.floor((frame - browserStart) * 6)), color: colors.tiktokAccent },
             { label: "watches", value: Math.min(18, Math.floor((frame - browserStart) * 0.4)), color: colors.warning },
           ].map((row) => (

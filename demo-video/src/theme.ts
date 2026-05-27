@@ -15,26 +15,37 @@ export const colors = {
   glassTextMuted: "#6b7280",
   glassTextDim: "#9ca3af",
 
-  // Semantic
+  // Brand palette is strictly monochromatic blue (per BRAND_GUIDELINES).
+  // Semantic tokens that used to be green/amber/red have been remapped to
+  // brand blues so the entire video reads as one brand. The only places we
+  // keep a non-blue color are PLATFORM glyphs (IG/TT/YT) inside the
+  // Shot4 publish badges — viewers need to recognize the platforms there.
   primary: "#2563eb",
   primaryHover: "#1d4ed8",
   primaryLight: "#3b82f6",
   primaryPale: "#93c5fd",
-  success: "#059669",
-  successLight: "#10b981",
-  warning: "#d97706",
-  warningLight: "#f59e0b",
-  danger: "#dc2626",
+  // Remapped: success → brand blue (was #059669)
+  success: "#2563eb",
+  successLight: "#3b82f6",
+  // Remapped: warning → primary hover blue (was #d97706)
+  warning: "#1d4ed8",
+  warningLight: "#3b82f6",
+  // Danger kept as a deep blue (used only as accent, never glitch)
+  danger: "#1d4ed8",
 
-  // Platform
+  // Platform — ONLY used inside the platform-recognition badge in Shot 4.
+  // Everywhere else, brand blue replaces these.
   instagram: "#E1306C",
   tiktok: "#010101",
-  tiktokAccent: "#6366f1",
+  // tiktokAccent remapped to brand blue (used as section accent elsewhere)
+  tiktokAccent: "#2563eb",
   youtube: "#FF0000",
-  discord: "#5865F2",
+  // discord remapped to brand blue for accent moments (the Discord chrome
+  // itself still uses the dark grey discordBg so it reads as Discord).
+  discord: "#2563eb",
   discordBg: "#36393F",
 
-  // Dark mode (cold open + outro)
+  // Dark mode (cold open + outro bookends — intentional for cinematic feel)
   darkBackground: "#09090b",
   darkForeground: "#f4f4f5",
   darkTextMuted: "#a1a1aa",

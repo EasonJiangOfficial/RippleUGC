@@ -12,44 +12,46 @@ export const Shot7Outro: React.FC = () => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  // ── URL → wordmark morph (1590–1619) ──────────────────────────────
-  // Show "kira.ripplesite.app" and morph letters out, "RippleUGC" in
+  // DESIGN DECISION: Shot 7 (and Shot 1) use the dark canvas as cinematic
+  // bookends. The CTA must still be unmistakably visible — pulled from
+  // SHOT_START + 145 (codex critique: arrived at f1735, only 5 frames before
+  // video end) to SHOT_START + 75 so it has ≥75 frames of dwell time.
+
+  // ── URL → wordmark morph (compressed) ─────────────────────────────
   const morphStart = SHOT_START;
-  const morphEnd = SHOT_START + 30;
+  const morphEnd = SHOT_START + 18;
   const morphT = clamped(frame, [morphStart, morphEnd], [0, 1]);
   const urlOpacity = clamped(morphT, [0, 0.6], [1, 0]);
   const wordmarkOpacity = clamped(morphT, [0.4, 1], [0, 1]);
 
-  // ── Wordmark assemble (1620–1700) ─────────────────────────────────
-  const wmStart = SHOT_START + 30;
-  // "Ripple" letters mask-wipe left-to-right
-  const rippleProgress = clamped(frame, [wmStart, wmStart + 40], [0, 1]);
-  // "UGC" slams in after
-  const ugcStart = wmStart + 40;
+  // ── Wordmark assemble (pulled earlier) ────────────────────────────
+  const wmStart = SHOT_START + 18;
+  const rippleProgress = clamped(frame, [wmStart, wmStart + 24], [0, 1]);
+  const ugcStart = wmStart + 24;
   const ugcT = springTo(frame, ugcStart, fps, { damping: 14, stiffness: 280 });
-  const ugcOpacity = clamped(frame, [ugcStart, ugcStart + 14], [0, 1]);
+  const ugcOpacity = clamped(frame, [ugcStart, ugcStart + 12], [0, 1]);
   const ugcScale = interpolate(ugcT, [0, 1], [0.7, 1]);
   const ugcBlur = interpolate(ugcT, [0, 1], [12, 0]);
 
-  // ── Tagline (1700–1730) ───────────────────────────────────────────
-  const taglineStart = wmStart + 80;
-  const taglineOpacity = clamped(frame, [taglineStart, taglineStart + 18], [0, 1]);
+  // ── Tagline (pulled earlier) ──────────────────────────────────────
+  const taglineStart = SHOT_START + 48;
+  const taglineOpacity = clamped(frame, [taglineStart, taglineStart + 14], [0, 1]);
   const taglineY = interpolate(
-    clamped(frame, [taglineStart, taglineStart + 18], [0, 1]),
+    clamped(frame, [taglineStart, taglineStart + 14], [0, 1]),
     [0, 1],
     [18, 0],
   );
 
-  // ── URL chip (1715–1735) ──────────────────────────────────────────
-  const urlChipStart = wmStart + 95;
-  const urlChipOpacity = clamped(frame, [urlChipStart, urlChipStart + 14], [0, 1]);
-  const urlUnderline = clamped(frame, [urlChipStart + 6, urlChipStart + 26], [0, 1]);
+  // ── URL chip (pulled earlier) ─────────────────────────────────────
+  const urlChipStart = SHOT_START + 60;
+  const urlChipOpacity = clamped(frame, [urlChipStart, urlChipStart + 12], [0, 1]);
+  const urlUnderline = clamped(frame, [urlChipStart + 6, urlChipStart + 22], [0, 1]);
 
-  // ── CTA button (1735–1740) ────────────────────────────────────────
-  const ctaStart = wmStart + 115;
-  const ctaOpacity = clamped(frame, [ctaStart, ctaStart + 12], [0, 1]);
+  // ── CTA button (codex fix #5: visible by SHOT_START + 75) ────────
+  const ctaStart = SHOT_START + 75;
+  const ctaOpacity = clamped(frame, [ctaStart, ctaStart + 10], [0, 1]);
   const ctaT = springTo(frame, ctaStart, fps, springs.snap);
-  // Arrow nudge
+  // Arrow nudge — perpetual gentle pulse
   const arrowNudge = Math.sin(frame * 0.18) * 4;
 
   // ── Recap thumbnail strip (bottom-left, frames 1860 in v1 → here 1590-1610) ──
@@ -61,7 +63,7 @@ export const Shot7Outro: React.FC = () => {
     <AbsoluteFill style={{ background: colors.darkBackground }}>
       <BackgroundGrid dark opacity={0.4} drift={0.04} />
 
-      {/* Recap thumbnails strip (bottom-left, subtle) */}
+      {/* Recap thumbnails strip — all brand-blue monochrome */}
       <div
         style={{
           position: "absolute",
@@ -73,20 +75,20 @@ export const Shot7Outro: React.FC = () => {
         }}
       >
         {[
-          { from: colors.discord },
-          { from: colors.success },
-          { from: colors.primary },
-          { from: colors.instagram },
-          { from: colors.tiktokAccent },
-          { from: colors.youtube },
-        ].map((t, i) => (
+          colors.primary,
+          colors.primaryLight,
+          colors.primaryPale,
+          colors.primaryHover,
+          colors.primaryLight,
+          colors.primary,
+        ].map((c, i) => (
           <div
             key={i}
             style={{
               width: 76,
               height: 44,
               borderRadius: 6,
-              background: `linear-gradient(135deg, ${t.from}88, ${t.from}33)`,
+              background: `linear-gradient(135deg, ${c}88, ${c}33)`,
               border: "1px solid rgba(255,255,255,0.08)",
               filter: "blur(1.5px)",
             }}

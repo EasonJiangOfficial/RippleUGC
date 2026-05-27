@@ -5,7 +5,6 @@ import { fontFamilies } from "../fonts";
 import { Italicize } from "../components/Italicize";
 import { BackgroundGrid } from "../components/BackgroundGrid";
 import { SectionEyebrow } from "../components/SectionEyebrow";
-import { RippleCard } from "../components/RippleCard";
 import { springTo, clamped } from "../utils";
 
 const SHOT_START = 1200;
@@ -99,72 +98,69 @@ export const Shot6Feedback: React.FC = () => {
   // ── 6A — Discord embed appears (1200–1259) ────────────────────────
   const embedStart = SHOT_START - 5;
   const embedT = springTo(frame, embedStart, fps, springs.snap);
-  const embedX = interpolate(embedT, [0, 1], [60, 0]);
+  const embedX = interpolate(embedT, [0, 1], [-60, 0]);
   const embedOpacity = clamped(frame, [embedStart, embedStart + 14], [0, 1]);
 
-  // ── 6C — Portfolio link materializes (1380–1469) ──────────────────
-  const portfolioStart = SHOT_START + 180;
+  // ── 6C — Portfolio reveal (pulled to +90 per codex critique) ──────
+  const portfolioStart = SHOT_START + 90;
   const portfolioOpacity = clamped(frame, [portfolioStart, portfolioStart + 14], [0, 1]);
-  const portfolioScale = springTo(frame, portfolioStart, fps, springs.overshoot);
+  const portfolioT = springTo(frame, portfolioStart, fps, springs.overshoot);
+  const portfolioX = interpolate(portfolioT, [0, 1], [60, 0]);
 
-  // ── LiveLogStream flash (1395 = SHOT_START + 195) ────────────────
-  const logStart = SHOT_START + 195;
+  // ── LiveLogStream flash (relative to portfolio appearance) ───────
+  const logStart = SHOT_START + 105;
   const logVisible = frame >= logStart && frame <= logStart + 18;
   const logOpacity = logVisible ? clamped(frame, [logStart, logStart + 4], [0, 1]) : 0;
 
-  // ── Portfolio paint-in (1470–1559) ────────────────────────────────
-  const paintStart = SHOT_START + 270;
+  // ── Portfolio paint-in (after portfolio frame is on screen) ──────
+  const paintStart = SHOT_START + 130;
 
-  // ── Approval (1560–1589) ──────────────────────────────────────────
-  const approveStart = SHOT_START + 360;
+  // ── Approval (later in shot) ──────────────────────────────────────
+  const approveStart = SHOT_START + 320;
 
   // URL chip glow for shot-7 handoff (last 30 frames)
-  const handoffStart = SHOT_START + 380;
-  const handoffPulse = clamped(frame, [handoffStart, SHOT_START + 390], [0, 1]);
+  const handoffStart = SHOT_START + 360;
+  const handoffPulse = clamped(frame, [handoffStart, SHOT_START + 380], [0, 1]);
+
+  // Layout: section header at top, then 50/50 split
+  // Canvas: 1920 wide. Use 80px gutters. Each pane = (1920 - 80 - 80 - 40) / 2 = 860 wide.
+  const PANE_TOP = 280;
+  const PANE_HEIGHT = 740;
+  const LEFT_PANE_X = 80;
+  const RIGHT_PANE_X = 80 + 860 + 40; // = 980
 
   return (
     <AbsoluteFill style={{ background: colors.background }}>
       <BackgroundGrid opacity={0.4} drift={0.06} />
 
-      {/* LEFT 40% — headline */}
-      <div style={{ position: "absolute", top: 96, left: 96, width: 700 }}>
-        <SectionEyebrow text="FEEDBACK" accent={colors.discord} />
+      {/* Section header — slim, sits at top so both panes are 50/50 */}
+      <div style={{ position: "absolute", top: 80, left: 96, right: 96 }}>
+        <SectionEyebrow text="FEEDBACK · PORTFOLIO" accent={colors.primary} />
         <div
           style={{
-            marginTop: 16,
+            marginTop: 12,
             fontFamily: fontFamilies.sans,
             fontWeight: 800,
-            fontSize: 80,
+            fontSize: 64,
             color: colors.glassText,
             letterSpacing: "-0.025em",
-            lineHeight: 1.02,
-            opacity: clamped(frame, [SHOT_START + 6, SHOT_START + 36], [0, 1]),
+            lineHeight: 1,
+            opacity: clamped(frame, [SHOT_START + 6, SHOT_START + 30], [0, 1]),
           }}
         >
-          Feedback that <Italicize word="finds you" size={88} />.
-        </div>
-        <div
-          style={{
-            marginTop: 18,
-            fontFamily: fontFamilies.sans,
-            fontSize: 18,
-            color: colors.glassTextMuted,
-            maxWidth: 480,
-            opacity: clamped(frame, [SHOT_START + 18, SHOT_START + 50], [0, 1]),
-          }}
-        >
-          Brands review and approve in the channels you already live in.
+          Feedback <Italicize word="finds you" size={72} />. Portfolio{" "}
+          <Italicize word="ships itself" size={72} />.
         </div>
       </div>
 
-      {/* RIGHT 60% — Discord embed window */}
+      {/* LEFT pane — Discord thread */}
       <div
         style={{
           position: "absolute",
-          top: 80,
-          right: 60,
-          width: 1040,
-          height: 920,
+          top: PANE_TOP,
+          left: LEFT_PANE_X,
+          width: 860,
+          height: PANE_HEIGHT,
           opacity: embedOpacity,
           transform: `translateX(${embedX}px)`,
         }}
@@ -176,12 +172,13 @@ export const Shot6Feedback: React.FC = () => {
             height: "100%",
             background: colors.discordBg,
             borderRadius: 14,
-            boxShadow: "0 24px 60px rgba(0,0,0,0.25)",
+            boxShadow: "0 20px 50px rgba(0,0,0,0.22)",
             overflow: "hidden",
-            border: "1px solid rgba(255,255,255,0.06)",
+            border: "1px solid rgba(255,255,255,0.08)",
           }}
         >
-          {/* Discord chrome */}
+          {/* Discord chrome with BRAND-BLUE accent (replaced #5865F2 purple
+              for the hash badge per critique). */}
           <div
             style={{
               display: "flex",
@@ -199,7 +196,7 @@ export const Shot6Feedback: React.FC = () => {
                 width: 28,
                 height: 28,
                 borderRadius: 6,
-                background: colors.discord,
+                background: colors.primary,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -212,31 +209,33 @@ export const Shot6Feedback: React.FC = () => {
             </div>
             <div>
               <div style={{ fontSize: 14, fontWeight: 600 }}>ripple-reviews</div>
-              <div style={{ fontSize: 11, color: colors.darkTextDim }}>142 members · 8 online</div>
+              <div style={{ fontSize: 11, color: colors.darkTextDim }}>
+                142 members · 8 online
+              </div>
             </div>
           </div>
 
           {/* Conversation */}
-          <div style={{ padding: 28, height: "calc(100% - 70px)", overflow: "hidden" }}>
+          <div style={{ padding: 24, height: "calc(100% - 70px)", overflow: "hidden", position: "relative" }}>
             <Message
-              startFrame={SHOT_START + 30}
+              startFrame={SHOT_START + 20}
               avatar="J"
-              avatarColor="#E1306C"
+              avatarColor={colors.primary}
               handle="@brand_jess"
               text="Love this drop, Kira. Got more in this format?"
             />
             <Message
-              startFrame={SHOT_START + 80}
+              startFrame={SHOT_START + 50}
               avatar="K"
-              avatarColor={colors.primary}
+              avatarColor={colors.primaryLight}
               handle="kira.studio"
               caslon
               text="Yep — here's everything else ↓"
             />
             <Message
-              startFrame={SHOT_START + 120}
+              startFrame={SHOT_START + 80}
               avatar="K"
-              avatarColor={colors.primary}
+              avatarColor={colors.primaryLight}
               handle="kira.studio"
               caslon
               text={
@@ -244,8 +243,8 @@ export const Shot6Feedback: React.FC = () => {
                   fresh portfolio live now →{" "}
                   <span
                     style={{
-                      color: colors.primaryLight,
-                      borderBottom: `1px solid ${colors.primaryLight}66`,
+                      color: colors.primaryPale,
+                      borderBottom: `1px solid ${colors.primaryPale}66`,
                       paddingBottom: 1,
                     }}
                   >
@@ -255,175 +254,29 @@ export const Shot6Feedback: React.FC = () => {
               }
             />
 
-            {/* Portfolio preview card (embedded) */}
-            {frame >= portfolioStart && (
-              <div
-                style={{
-                  marginTop: 20,
-                  marginLeft: 52,
-                  opacity: portfolioOpacity,
-                  transform: `scale(${interpolate(portfolioScale, [0, 1], [0.96, 1])})`,
-                  width: 720,
-                  background: "#FAF5EE",
-                  borderRadius: 12,
-                  border: `1px solid rgba(0,0,0,0.06)`,
-                  overflow: "hidden",
-                  boxShadow: "0 12px 28px rgba(0,0,0,0.18)",
-                }}
-              >
-                {/* Browser chrome */}
-                <div
-                  style={{
-                    background: "rgba(255,255,255,0.6)",
-                    padding: "10px 14px",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    borderBottom: "1px solid rgba(0,0,0,0.05)",
-                  }}
-                >
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <div style={{ width: 8, height: 8, borderRadius: 999, background: "#ff5f56" }} />
-                    <div style={{ width: 8, height: 8, borderRadius: 999, background: "#ffbd2e" }} />
-                    <div style={{ width: 8, height: 8, borderRadius: 999, background: "#27c93f" }} />
-                  </div>
-                  <div
-                    style={{
-                      marginLeft: 6,
-                      fontFamily: fontFamilies.mono,
-                      fontSize: 10,
-                      color: "#6b7280",
-                    }}
-                  >
-                    kira.ripplesite.app
-                  </div>
-                </div>
-
-                {/* Portfolio content paint-in */}
-                <div style={{ padding: "28px 32px 24px" }}>
-                  {/* Hero */}
-                  <div
-                    style={{
-                      opacity: clamped(frame, [paintStart, paintStart + 14], [0, 1]),
-                      transform: `translateY(${clamped(frame, [paintStart, paintStart + 14], [12, 0])}px)`,
-                    }}
-                  >
-                    <div
-                      style={{
-                        fontFamily: fontFamilies.display,
-                        fontStyle: "italic",
-                        fontSize: 38,
-                        color: "#1f1f1f",
-                        textAlign: "center",
-                        marginBottom: 8,
-                      }}
-                    >
-                      Kira Studio
-                    </div>
-                    <div
-                      style={{
-                        fontFamily: fontFamilies.sans,
-                        fontSize: 13,
-                        color: "#6b7280",
-                        textAlign: "center",
-                      }}
-                    >
-                      Beauty content for digital-first brands.
-                    </div>
-                  </div>
-                  {/* Hero image */}
-                  <div
-                    style={{
-                      marginTop: 14,
-                      height: 140,
-                      borderRadius: 8,
-                      background: "linear-gradient(135deg, #f5d1d8, #e6a1b5)",
-                      opacity: clamped(frame, [paintStart + 10, paintStart + 24], [0, 1]),
-                      transform: `translateY(${clamped(frame, [paintStart + 10, paintStart + 24], [16, 0])}px)`,
-                    }}
-                  />
-                  {/* Brands row */}
-                  <div
-                    style={{
-                      marginTop: 16,
-                      display: "flex",
-                      gap: 12,
-                      justifyContent: "center",
-                    }}
-                  >
-                    {["BRAND ONE", "BRAND TWO", "BRAND THREE", "BRAND FOUR", "BRAND FIVE"].map(
-                      (b, i) => {
-                        const start = paintStart + 20 + i * 3;
-                        return (
-                          <div
-                            key={b}
-                            style={{
-                              fontFamily: fontFamilies.sans,
-                              fontSize: 10,
-                              fontWeight: 600,
-                              letterSpacing: "0.1em",
-                              color: "#9ca3af",
-                              opacity: clamped(frame, [start, start + 12], [0, 1]),
-                            }}
-                          >
-                            {b}
-                          </div>
-                        );
-                      },
-                    )}
-                  </div>
-
-                  {/* Get in touch CTA */}
-                  <div
-                    style={{
-                      marginTop: 20,
-                      display: "flex",
-                      justifyContent: "center",
-                      opacity: clamped(frame, [paintStart + 60, paintStart + 80], [0, 1]),
-                    }}
-                  >
-                    <div
-                      style={{
-                        background: "#1f1f1f",
-                        color: "#fff",
-                        padding: "8px 18px",
-                        borderRadius: 999,
-                        fontFamily: fontFamilies.sans,
-                        fontSize: 12,
-                        fontWeight: 600,
-                        transform: `translateY(${frame >= paintStart + 80 && Math.floor(frame / 8) % 2 === 0 ? -2 : 0}px)`,
-                        transition: "transform 0.2s",
-                      }}
-                    >
-                      Get in touch →
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* LiveLogStream flash */}
+            {/* LiveLogStream flash overlay */}
             {logVisible && (
               <div
                 style={{
                   position: "absolute",
-                  bottom: 240,
-                  left: 80,
-                  background: "rgba(0,0,0,0.5)",
+                  bottom: 80,
+                  left: 24,
+                  background: "rgba(0,0,0,0.55)",
                   padding: "10px 14px",
                   borderRadius: 8,
                   fontFamily: fontFamilies.mono,
                   fontSize: 11,
                   color: colors.darkTextMuted,
                   opacity: logOpacity,
-                  border: `1px solid ${colors.success}66`,
+                  border: `1px solid ${colors.primary}66`,
                 }}
               >
-                <span style={{ color: colors.success }}>[14:32:09]</span> generating portfolio... ✓
+                <span style={{ color: colors.primaryPale }}>[14:32:09]</span>{" "}
+                generating portfolio... ✓
               </div>
             )}
 
-            {/* Approval message */}
+            {/* Approval message — slides in later */}
             {frame >= approveStart && (
               <div
                 style={{
@@ -434,7 +287,7 @@ export const Shot6Feedback: React.FC = () => {
                 <Message
                   startFrame={approveStart}
                   avatar="J"
-                  avatarColor="#E1306C"
+                  avatarColor={colors.primary}
                   handle="@brand_jess"
                   text={
                     <span>
@@ -443,8 +296,8 @@ export const Shot6Feedback: React.FC = () => {
                         style={{
                           marginLeft: 6,
                           padding: "2px 8px",
-                          background: `${colors.success}30`,
-                          color: colors.successLight,
+                          background: `${colors.primary}30`,
+                          color: colors.primaryPale,
                           borderRadius: 999,
                           fontSize: 11,
                           fontWeight: 600,
@@ -461,22 +314,221 @@ export const Shot6Feedback: React.FC = () => {
         </div>
       </div>
 
+      {/* RIGHT pane — Portfolio (full Kira Studio site, brand-blue palette) */}
+      {frame >= portfolioStart && (
+        <div
+          style={{
+            position: "absolute",
+            top: PANE_TOP,
+            left: RIGHT_PANE_X,
+            width: 860,
+            height: PANE_HEIGHT,
+            opacity: portfolioOpacity,
+            transform: `translateX(${portfolioX}px)`,
+          }}
+        >
+          <div
+            style={{
+              position: "relative",
+              width: "100%",
+              height: "100%",
+              background: colors.surface,
+              borderRadius: 14,
+              boxShadow: "0 20px 50px rgba(0,0,0,0.10)",
+              overflow: "hidden",
+              border: `1px solid ${colors.glassBorder}`,
+            }}
+          >
+            {/* Browser chrome */}
+            <div
+              style={{
+                background: colors.surfaceSecondary,
+                padding: "12px 16px",
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
+                borderBottom: `1px solid ${colors.glassBorder}`,
+              }}
+            >
+              <div style={{ display: "flex", gap: 6 }}>
+                <div style={{ width: 10, height: 10, borderRadius: 999, background: "#ff5f56" }} />
+                <div style={{ width: 10, height: 10, borderRadius: 999, background: "#ffbd2e" }} />
+                <div style={{ width: 10, height: 10, borderRadius: 999, background: "#27c93f" }} />
+              </div>
+              <div
+                style={{
+                  marginLeft: 8,
+                  background: colors.surface,
+                  border: `1px solid ${colors.glassBorder}`,
+                  borderRadius: 8,
+                  padding: "5px 12px",
+                  fontFamily: fontFamilies.mono,
+                  fontSize: 11,
+                  color: colors.glassTextMuted,
+                  flex: 1,
+                  maxWidth: 320,
+                }}
+              >
+                kira.ripplesite.app
+              </div>
+            </div>
+
+            {/* Portfolio content paint-in */}
+            <div style={{ padding: "40px 48px 32px" }}>
+              {/* Hero */}
+              <div
+                style={{
+                  opacity: clamped(frame, [paintStart, paintStart + 14], [0, 1]),
+                  transform: `translateY(${clamped(frame, [paintStart, paintStart + 14], [12, 0])}px)`,
+                  textAlign: "center",
+                }}
+              >
+                <div
+                  style={{
+                    fontFamily: fontFamilies.display,
+                    fontStyle: "italic",
+                    fontSize: 56,
+                    color: colors.glassText,
+                    marginBottom: 10,
+                    letterSpacing: "-0.01em",
+                  }}
+                >
+                  Kira Studio
+                </div>
+                <div
+                  style={{
+                    fontFamily: fontFamilies.sans,
+                    fontSize: 15,
+                    color: colors.glassTextMuted,
+                    letterSpacing: "0.01em",
+                  }}
+                >
+                  Beauty content for digital-first brands.
+                </div>
+              </div>
+
+              {/* Hero image — brand-blue gradient */}
+              <div
+                style={{
+                  marginTop: 24,
+                  height: 200,
+                  borderRadius: 12,
+                  background: `linear-gradient(135deg, ${colors.primary}, ${colors.primaryPale})`,
+                  opacity: clamped(frame, [paintStart + 10, paintStart + 26], [0, 1]),
+                  transform: `translateY(${clamped(frame, [paintStart + 10, paintStart + 26], [16, 0])}px)`,
+                  boxShadow: "0 8px 24px rgba(37,99,235,0.18)",
+                }}
+              />
+
+              {/* Mini work-grid */}
+              <div
+                style={{
+                  marginTop: 16,
+                  display: "grid",
+                  gridTemplateColumns: "1fr 1fr 1fr",
+                  gap: 10,
+                }}
+              >
+                {[0, 1, 2].map((i) => {
+                  const start = paintStart + 20 + i * 5;
+                  const opacity = clamped(frame, [start, start + 12], [0, 1]);
+                  return (
+                    <div
+                      key={i}
+                      style={{
+                        height: 100,
+                        borderRadius: 8,
+                        background: `linear-gradient(135deg, ${colors.primaryLight}, ${colors.primaryPale})`,
+                        opacity,
+                        border: `1px solid ${colors.glassBorder}`,
+                      }}
+                    />
+                  );
+                })}
+              </div>
+
+              {/* Brands row */}
+              <div
+                style={{
+                  marginTop: 20,
+                  display: "flex",
+                  gap: 16,
+                  justifyContent: "center",
+                }}
+              >
+                {["BRAND ONE", "BRAND TWO", "BRAND THREE", "BRAND FOUR", "BRAND FIVE"].map(
+                  (b, i) => {
+                    const start = paintStart + 40 + i * 3;
+                    return (
+                      <div
+                        key={b}
+                        style={{
+                          fontFamily: fontFamilies.sans,
+                          fontSize: 11,
+                          fontWeight: 600,
+                          letterSpacing: "0.12em",
+                          color: colors.glassTextDim,
+                          opacity: clamped(frame, [start, start + 12], [0, 1]),
+                        }}
+                      >
+                        {b}
+                      </div>
+                    );
+                  },
+                )}
+              </div>
+
+              {/* Get in touch CTA */}
+              <div
+                style={{
+                  marginTop: 28,
+                  display: "flex",
+                  justifyContent: "center",
+                  opacity: clamped(frame, [paintStart + 60, paintStart + 80], [0, 1]),
+                }}
+              >
+                <div
+                  style={{
+                    background: colors.primary,
+                    color: "#fff",
+                    padding: "12px 24px",
+                    borderRadius: 999,
+                    fontFamily: fontFamilies.sans,
+                    fontSize: 14,
+                    fontWeight: 600,
+                    boxShadow: `0 8px 24px ${colors.primary}66`,
+                    transform: `translateY(${
+                      frame >= paintStart + 80 && Math.floor(frame / 8) % 2 === 0 ? -2 : 0
+                    }px)`,
+                    transition: "transform 0.2s",
+                  }}
+                >
+                  Get in touch →
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* URL chip pulse glow at the end (for shot-7 handoff) */}
       {frame >= handoffStart && (
         <div
           style={{
             position: "absolute",
             bottom: 60,
-            right: 220,
+            left: "50%",
+            transform: "translateX(-50%)",
             fontFamily: fontFamilies.mono,
-            fontSize: 16,
+            fontSize: 18,
             color: colors.primary,
-            padding: "8px 14px",
+            padding: "10px 18px",
             background: colors.surface,
             border: `1px solid ${colors.primary}`,
             borderRadius: 999,
             boxShadow: `0 0 ${24 + handoffPulse * 24}px ${colors.primary}66`,
             opacity: handoffPulse,
+            fontWeight: 600,
           }}
         >
           kira.ripplesite.app
