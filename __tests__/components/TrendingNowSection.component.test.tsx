@@ -62,6 +62,22 @@ function mockTrendingFetch(items: MockTrendingItem[]): void {
   );
 }
 
+/** Install a fetch mock that records the URLs it was called with. */
+function mockTrendingFetchCapturingUrls(
+  items: MockTrendingItem[],
+): { calls: string[]; fetchMock: ReturnType<typeof vi.fn> } {
+  const calls: string[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    calls.push(typeof input === 'string' ? input : input.toString());
+    return {
+      ok: true,
+      json: vi.fn().mockResolvedValue({ items }),
+    } as unknown as Response;
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return { calls, fetchMock };
+}
+
 describe('<TrendingNowSection /> — client-side pagination', () => {
   beforeEach(() => {
     // Default mock — overridden per-test where needed.
@@ -161,6 +177,85 @@ describe('<TrendingNowSection /> — client-side pagination', () => {
     });
 
     // Page 1 items visible again; page 2 items gone.
+    expect(screen.getByText('@creator1')).toBeInTheDocument();
+    expect(screen.queryByText('@creator11')).not.toBeInTheDocument();
+  });
+});
+
+describe('<TrendingNowSection /> — Daily / Weekly / All recency filter', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('defaults to Weekly and requests recencyDays=7 on mount', async () => {
+    const { calls } = mockTrendingFetchCapturingUrls(buildItems(5));
+
+    render(
+      <TrendingNowSection selectedNiche={null} selectedNicheName={null} />,
+    );
+
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+
+    expect(calls[0]).toContain('recencyDays=7');
+    const weeklyBtn = screen.getByRole('tab', { name: 'Weekly' });
+    expect(weeklyBtn).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('refetches with recencyDays=1 when Daily is selected', async () => {
+    const { calls } = mockTrendingFetchCapturingUrls(buildItems(5));
+    const user = userEvent.setup();
+
+    render(
+      <TrendingNowSection selectedNiche={null} selectedNicheName={null} />,
+    );
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    const initialCallCount = calls.length;
+
+    await user.click(screen.getByRole('tab', { name: 'Daily' }));
+
+    await waitFor(() => expect(calls.length).toBeGreaterThan(initialCallCount));
+    expect(calls.at(-1)).toContain('recencyDays=1');
+  });
+
+  it('omits recencyDays from the query string when All is selected', async () => {
+    const { calls } = mockTrendingFetchCapturingUrls(buildItems(5));
+    const user = userEvent.setup();
+
+    render(
+      <TrendingNowSection selectedNiche={null} selectedNicheName={null} />,
+    );
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    const initialCallCount = calls.length;
+
+    await user.click(screen.getByRole('tab', { name: 'All' }));
+
+    await waitFor(() => expect(calls.length).toBeGreaterThan(initialCallCount));
+    expect(calls.at(-1)).not.toContain('recencyDays');
+  });
+
+  it('resets pagination to page 1 when the recency filter changes', async () => {
+    mockTrendingFetchCapturingUrls(buildItems(25));
+    const user = userEvent.setup();
+
+    render(
+      <TrendingNowSection selectedNiche={null} selectedNicheName={null} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('@creator1')).toBeInTheDocument();
+    });
+
+    // Move off page 1 → page 2.
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+
+    // Flip the recency filter — pagination should snap back to page 1.
+    await user.click(screen.getByRole('tab', { name: 'Daily' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+    });
     expect(screen.getByText('@creator1')).toBeInTheDocument();
     expect(screen.queryByText('@creator11')).not.toBeInTheDocument();
   });

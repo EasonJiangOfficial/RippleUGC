@@ -23,6 +23,18 @@ import { formatCompact } from "./format";
 
 const PAGE_SIZE = 10;
 
+type RecencyRange = "daily" | "weekly" | "all";
+const RECENCY_OPTIONS: ReadonlyArray<{ id: RecencyRange; label: string }> = [
+  { id: "daily", label: "Daily" },
+  { id: "weekly", label: "Weekly" },
+  { id: "all", label: "All" },
+];
+const RECENCY_DAYS: Record<RecencyRange, number | null> = {
+  daily: 1,
+  weekly: 7,
+  all: null,
+};
+
 interface TrendingItem {
   id: string;
   platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
@@ -63,32 +75,41 @@ export function TrendingNowSection({
   // niche filter changes (different list → starting position no longer
   // meaningful).
   const [page, setPage] = useState(1);
+  // Time-range filter — defaults to "weekly". "all" omits recencyDays so the
+  // server applies its default lookback window.
+  const [recencyRange, setRecencyRange] = useState<RecencyRange>("weekly");
   const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
   const visibleItems = useMemo(
     () => items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
     [items, page],
   );
 
-  const fetchFeed = useCallback(async (nicheId: string | null) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = nicheId ? `?nicheId=${encodeURIComponent(nicheId)}` : "";
-      const res = await fetch(`/api/inspiration/trending${qs}`);
-      if (!res.ok) throw new Error("Failed to load the trending feed");
-      const data = await res.json();
-      setItems(data.items ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load feed");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const fetchFeed = useCallback(
+    async (nicheId: string | null, recencyDays: number | null) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams();
+        if (nicheId) params.set("nicheId", nicheId);
+        if (recencyDays != null) params.set("recencyDays", String(recencyDays));
+        const qs = params.toString() ? `?${params.toString()}` : "";
+        const res = await fetch(`/api/inspiration/trending${qs}`);
+        if (!res.ok) throw new Error("Failed to load the trending feed");
+        const data = await res.json();
+        setItems(data.items ?? []);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load feed");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
-    fetchFeed(selectedNiche);
+    fetchFeed(selectedNiche, RECENCY_DAYS[recencyRange]);
     setPage(1);
-  }, [fetchFeed, selectedNiche]);
+  }, [fetchFeed, selectedNiche, recencyRange]);
 
   return (
     <section className="space-y-5" aria-labelledby="trending-now-heading">
@@ -111,10 +132,41 @@ export function TrendingNowSection({
         }
       />
 
+      <div
+        role="tablist"
+        aria-label="Time range"
+        className="flex items-center gap-1 rounded-full surface-secondary p-1 text-xs font-medium w-fit"
+      >
+        {RECENCY_OPTIONS.map((opt) => {
+          const active = opt.id === recencyRange;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setRecencyRange(opt.id)}
+              className={
+                active
+                  ? "rounded-full bg-blue-500/10 px-3 py-1 text-blue-600"
+                  : "rounded-full px-3 py-1 text-themed-muted transition-colors hover:text-themed"
+              }
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+
       {loading ? (
         <SkeletonGrid count={8} shape="9/16" />
       ) : error ? (
-        <ErrorRetry message={error} onRetry={() => fetchFeed(selectedNiche)} />
+        <ErrorRetry
+          message={error}
+          onRetry={() =>
+            fetchFeed(selectedNiche, RECENCY_DAYS[recencyRange])
+          }
+        />
       ) : items.length === 0 ? (
         <EmptyState
           icon={Flame}
