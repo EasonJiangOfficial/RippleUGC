@@ -37,6 +37,7 @@ export const ALERT_SOURCES = {
   CRON_INSPIRATION_REFRESH: "cron/inspiration-refresh",
   CRON_BRAND_INSPIRATION_RECONCILER: "cron/brand-inspiration-reconciler",
   CRON_ALERT_CLEANUP: "cron/alert-cleanup",
+  CRON_STRIPE_RECONCILIATION: "cron/stripe-reconciliation",
   // API routes — only the ones we actively wrap with withRouteAlerts
   API_STRIPE_WEBHOOK: "api/stripe/webhook",
   API_OAUTH_INSTAGRAM: "api/oauth/instagram/callback",
@@ -90,6 +91,8 @@ export const ALERT_CODES = {
   // Stripe webhook
   STRIPE_WEBHOOK_INVALID_SIGNATURE: "STRIPE_WEBHOOK_INVALID_SIGNATURE",
   STRIPE_WEBHOOK_HANDLER_FAILED: "STRIPE_WEBHOOK_HANDLER_FAILED",
+  STRIPE_RECONCILIATION_DIVERGENCE: "STRIPE_RECONCILIATION_DIVERGENCE",
+  STRIPE_RECONCILIATION_FETCH_FAILED: "STRIPE_RECONCILIATION_FETCH_FAILED",
   // PFM / external providers
   PROVIDER_HTTP_ERROR: "PROVIDER_HTTP_ERROR",
   PROVIDER_AUTH_ERROR: "PROVIDER_AUTH_ERROR",
