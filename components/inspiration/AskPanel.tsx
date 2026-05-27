@@ -1,32 +1,15 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, Fragment, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  Sparkles,
-  Send,
-  Loader2,
-  ExternalLink,
-  ArrowUpRight,
-  RotateCcw,
-} from "lucide-react";
-import { TikTokIcon } from "@/components/ui/PlatformIcon";
-import { Instagram } from "lucide-react";
-
-interface Citation {
-  index: number;
-  trendVideoId: string;
-  postUrl: string;
-  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
-  creatorHandle: string;
-  hook: string | null;
-  format: string | null;
-}
+import { Sparkles, Send, Loader2, ArrowUpRight, RotateCcw } from "lucide-react";
+import { CitationCard } from "./CitationCard";
+import type { AskCitation } from "@/lib/inspiration/ask";
 
 interface ChatTurn {
   role: "user" | "assistant";
   text: string;
-  citations?: Citation[];
+  citations?: AskCitation[];
 }
 
 const SUGGESTIONS = [
@@ -45,7 +28,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 interface AskStartResponse {
   id: string;
   status: "pending" | "done" | "failed";
-  citations: Citation[];
+  citations: AskCitation[];
 }
 
 interface AskPollResponse {
@@ -56,7 +39,8 @@ interface AskPollResponse {
 
 /**
  * Ask panel — the hero of the Inspiration page. A RAG research console: ask a
- * question, the agent answers grounded in real trending videos and cites them.
+ * question, the agent answers grounded in real trending videos, creators, and
+ * formats and cites them.
  *
  * The Ask agent runs the Claude Code CLI on the Railway worker (it can't run in
  * a Vercel function), so the flow is async: POST /api/inspiration/ask kicks off
@@ -180,8 +164,8 @@ export function AskPanel() {
                   agent
                 </h2>
                 <p className="max-w-xl text-sm leading-relaxed text-themed-muted">
-                  Every answer is grounded in real trending videos from your
-                  niches — with sources you can open.
+                  Every answer is grounded in real trending videos, creators,
+                  and formats from your niches — with sources you can open.
                 </p>
               </div>
             </div>
@@ -210,7 +194,7 @@ export function AskPanel() {
                 animate={{ height: "auto", opacity: 1 }}
                 exit={{ height: 0, opacity: 0 }}
                 transition={{ type: "spring", stiffness: 300, damping: 32 }}
-                className="mt-5 max-h-[420px] space-y-4 overflow-y-auto"
+                className="mt-5 max-h-[520px] space-y-4 overflow-y-auto"
               >
                 {turns.map((turn, i) => (
                   <motion.div
@@ -228,23 +212,17 @@ export function AskPanel() {
                       className={
                         turn.role === "user"
                           ? "max-w-[80%] rounded-2xl rounded-br-sm bg-[var(--color-primary)] px-4 py-2.5 text-sm text-white"
-                          : "max-w-[90%] space-y-3"
+                          : "w-full max-w-[95%] space-y-3"
                       }
                     >
-                      <p
-                        className={
-                          turn.role === "user"
-                            ? ""
-                            : "whitespace-pre-line rounded-2xl rounded-bl-sm surface-secondary px-4 py-2.5 text-sm text-themed"
-                        }
-                      >
-                        {turn.text}
-                      </p>
-                      {turn.role === "assistant" &&
-                        turn.citations &&
-                        turn.citations.length > 0 && (
-                          <CitationList citations={turn.citations} />
-                        )}
+                      {turn.role === "user" ? (
+                        <p>{turn.text}</p>
+                      ) : (
+                        <AnswerWithCitations
+                          text={turn.text}
+                          citations={turn.citations ?? []}
+                        />
+                      )}
                     </div>
                   </motion.div>
                 ))}
@@ -280,7 +258,7 @@ export function AskPanel() {
                 id="ask-input"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask about hooks, formats, or what's trending…"
+                placeholder="Ask about hooks, formats, creators, or what's trending…"
                 disabled={loading}
                 className="flex-1 bg-transparent px-1 py-1.5 text-sm text-themed outline-none placeholder:text-themed-dim disabled:opacity-50"
               />
@@ -327,36 +305,99 @@ export function AskPanel() {
   );
 }
 
-/** The numbered list of cited videos under an assistant answer. */
-function CitationList({ citations }: { citations: Citation[] }) {
+/**
+ * Renders the assistant answer text with inline [N] markers converted to
+ * clickable mini-anchors that scroll the matching citation card into view,
+ * followed by a horizontal rail of citation cards.
+ */
+function AnswerWithCitations({
+  text,
+  citations,
+}: {
+  text: string;
+  citations: AskCitation[];
+}) {
+  const [flashIndex, setFlashIndex] = useState<number | null>(null);
+
+  // Map index → exists, used to decide which [N] markers are clickable.
+  const indexSet = new Set(citations.map((c) => c.index));
+
+  const scrollToCitation = useCallback((index: number) => {
+    const el = document.getElementById(`cite-${index}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    setFlashIndex(index);
+    // Clear the flash after the highlight animation completes.
+    window.setTimeout(() => setFlashIndex(null), 900);
+  }, []);
+
   return (
-    <div className="space-y-1.5">
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-themed-dim">
-        Sources
-      </p>
-      {citations.map((c) => (
-        <a
-          key={c.trendVideoId}
-          href={c.postUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="group flex items-center gap-2 rounded-lg surface-secondary px-3 py-2 text-xs text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-        >
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-500/15 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
-            {c.index}
-          </span>
-          {c.platform === "TIKTOK" ? (
-            <TikTokIcon className="h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <Instagram className="h-3.5 w-3.5 shrink-0" />
-          )}
-          <span className="flex-1 truncate">
-            @{c.creatorHandle}
-            {c.hook ? ` — ${c.hook}` : ""}
-          </span>
-          <ExternalLink className="h-3 w-3 shrink-0 opacity-0 transition-opacity group-hover:opacity-60" />
-        </a>
-      ))}
-    </div>
+    <>
+      <div className="whitespace-pre-line rounded-2xl rounded-bl-sm surface-secondary px-4 py-2.5 text-sm text-themed">
+        {renderInlineCitations(text, indexSet, scrollToCitation)}
+      </div>
+      {citations.length > 0 && (
+        <div>
+          <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-themed-dim">
+            Sources
+          </p>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {citations.map((c) => (
+              <CitationCard
+                key={`${c.kind}-${c.index}`}
+                citation={c}
+                flash={flashIndex === c.index}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+    </>
   );
+}
+
+/**
+ * Walk `text`, replacing every `[N]` that maps to a known citation with a
+ * clickable mini-anchor button. Unknown indexes pass through as plain text so
+ * the agent can still write `[1] [2]` literals without breaking anything.
+ */
+function renderInlineCitations(
+  text: string,
+  indexSet: Set<number>,
+  onClick: (index: number) => void,
+): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  const regex = /\[(\d+)\]/g;
+  let lastEnd = 0;
+  let key = 0;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    const idx = Number(m[1]);
+    if (m.index > lastEnd) {
+      out.push(
+        <Fragment key={`t-${key++}`}>{text.slice(lastEnd, m.index)}</Fragment>,
+      );
+    }
+    if (indexSet.has(idx)) {
+      out.push(
+        <button
+          key={`c-${key++}`}
+          type="button"
+          onClick={() => onClick(idx)}
+          className="mx-0.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-blue-500/15 px-1 text-[10px] font-semibold text-blue-600 transition-colors hover:bg-blue-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 dark:text-blue-400"
+          aria-label={`Jump to source ${idx}`}
+        >
+          {idx}
+        </button>,
+      );
+    } else {
+      // Unknown index — render as-is so the agent's literal text is preserved.
+      out.push(<Fragment key={`u-${key++}`}>{m[0]}</Fragment>);
+    }
+    lastEnd = regex.lastIndex;
+  }
+  if (lastEnd < text.length) {
+    out.push(<Fragment key={`t-${key++}`}>{text.slice(lastEnd)}</Fragment>);
+  }
+  return out;
 }
