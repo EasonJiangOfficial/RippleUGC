@@ -70,7 +70,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { format, isBefore, isSameDay, subDays } from "date-fns";
+import { format, isBefore, isSameDay, startOfMonth, subDays } from "date-fns";
 
 type SortOption = "recent" | "upcoming" | "oldest";
 type PlatformFilter = "ALL" | "instagram" | "tiktok";
@@ -1078,6 +1078,25 @@ export default function CampaignDetailPage() {
   }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews]);
   const grandTotal = revenueByVideo.reduce((s, r) => s + r.total, 0);
 
+  // "All time" vs "This month" toggle for the Total Earnings card.
+  // Calendar-month (not rolling 30d) — matches the finance page's
+  // semantics so the same number reads the same here. A video counts
+  // for "this month" if any of its posts went live on/after the
+  // first of the current month.
+  const [earningsScope, setEarningsScope] = useState<"all" | "month">("all");
+  const monthCutoff = useMemo(() => startOfMonth(new Date()).getTime(), []);
+  const grandTotalThisMonth = useMemo(() => {
+    return revenueByVideo.reduce((sum, r) => {
+      const postedThisMonth = r.video.posts.some((p) => {
+        const t = new Date(p.postedAt).getTime();
+        return !isNaN(t) && t >= monthCutoff;
+      });
+      return postedThisMonth ? sum + r.total : sum;
+    }, 0);
+  }, [revenueByVideo, monthCutoff]);
+  const displayedEarnings =
+    earningsScope === "month" ? grandTotalThisMonth : grandTotal;
+
   // Group videos by tier for the earnings breakdown summary
   const tierSummary = useMemo(() => {
     const baseTierVideos = revenueByVideo.filter((r) => !r.tier);
@@ -1327,18 +1346,45 @@ export default function CampaignDetailPage() {
           { label: "Published", value: publishedCount, icon: CheckCircle2, color: "text-emerald-400", bg: "bg-emerald-400/10" },
           { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-blue-400", bg: "bg-blue-400/10" },
           { label: "Failed", value: failedCount, icon: AlertOctagon, color: "text-red-400", bg: "bg-red-400/10" },
-          { label: "Total Earnings", value: `$${fmt(grandTotal)}`, icon: DollarSign, color: "text-emerald-400", bg: "bg-emerald-400/10" },
+          {
+            label: earningsScope === "month" ? "Earnings (This month)" : "Total Earnings",
+            value: `$${fmt(displayedEarnings)}`,
+            icon: DollarSign,
+            color: "text-emerald-400",
+            bg: "bg-emerald-400/10",
+            scopeToggle: true as const,
+          },
         ].map((stat, i) => {
           const Icon = stat.icon;
           return (
             <motion.div key={stat.label} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.07 }}>
-              <GlassCard className="flex items-center gap-4 p-5">
-                <div className={`p-3 rounded-xl ${stat.bg} border border-themed`}>
+              <GlassCard className="flex items-center gap-4 p-5 min-w-0">
+                <div className={`p-3 rounded-xl ${stat.bg} border border-themed shrink-0`}>
                   <Icon className={`w-5 h-5 ${stat.color}`} />
                 </div>
-                <div>
-                  <p className="text-xs text-themed-dim">{stat.label}</p>
-                  <p className="text-2xl font-bold text-themed">{stat.value}</p>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-themed-dim truncate">{stat.label}</p>
+                    {"scopeToggle" in stat && stat.scopeToggle && (
+                      <div className="flex gap-0.5 p-0.5 surface-secondary border border-themed rounded-md shrink-0">
+                        {(["all", "month"] as const).map((s) => (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => setEarningsScope(s)}
+                            className={`px-2 py-0.5 rounded-[5px] text-[10px] font-medium transition-colors ${
+                              earningsScope === s
+                                ? "bg-black/10 dark:bg-white/10 text-themed"
+                                : "text-themed-dim hover:text-themed-muted"
+                            }`}
+                          >
+                            {s === "all" ? "All time" : "This month"}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-2xl font-bold text-themed truncate tabular-nums">{stat.value}</p>
                 </div>
               </GlassCard>
             </motion.div>
