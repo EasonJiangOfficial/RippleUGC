@@ -9,6 +9,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { publishForAccount } from "@/lib/providers";
+import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { trackPublishedPost } from "@/lib/sync/track-published-post";
 import { linkFromScheduledPosts } from "@/lib/matching/link-scheduled";
@@ -51,14 +52,11 @@ export async function POST(
   });
   if (!target) return NextResponse.json({ error: "Target not found" }, { status: 404 });
 
-  // Accept FAILED and PUBLISHING. A target stuck in PUBLISHING is the
-  // recovery case: the worker crashed after the atomic claim but before
-  // writing the result, and the worker itself conservatively skips
-  // PUBLISHING targets to avoid an auto double-post. This endpoint is the
-  // user-initiated escape hatch — they accept the small re-post risk.
-  if (target.status !== "FAILED" && target.status !== "PUBLISHING") {
+  // Only retry FAILED targets. PUBLISHING means another worker/request may
+  // still be inside the provider call; accepting it here can double-post.
+  if (target.status !== "FAILED") {
     return NextResponse.json(
-      { error: `Target is ${target.status} — only FAILED or stuck (PUBLISHING) targets can be retried` },
+      { error: `Target is ${target.status} — only FAILED targets can be retried` },
       { status: 409 },
     );
   }
@@ -119,16 +117,13 @@ export async function POST(
     | { kind: "campaign-gone"; reason: string };
 
   const outcome: ClaimOutcome = await prisma.$transaction(async (tx) => {
-    // 1. For a FAILED target, claim atomically (FAILED → PUBLISHING) so a
-    //    double-click can't double-call the platform API. A stuck PUBLISHING
-    //    target is already a manual recovery override and stays as-is.
-    if (target.status === "FAILED") {
-      const claim = await tx.postTarget.updateMany({
-        where: { id: targetId, status: "FAILED" },
-        data: { status: "PUBLISHING" },
-      });
-      if (claim.count === 0) return { kind: "claim-lost" };
-    }
+    // 1. Claim atomically (FAILED → PUBLISHING) so a double-click or two
+    //    platform retry buttons cannot double-call the provider.
+    const claim = await tx.postTarget.updateMany({
+      where: { id: targetId, status: "FAILED" },
+      data: { status: "PUBLISHING" },
+    });
+    if (claim.count === 0) return { kind: "claim-lost" };
 
     // 2. Write-touch the connected account inside this transaction. This is a
     //    no-op data-wise (updatedAt bumps via @updatedAt) but takes a
@@ -216,50 +211,128 @@ export async function POST(
       ? `${post.description}\n\n${post.hashtags}`
       : post.description;
 
-    const result = await publishForAccount(account, {
-      videoUrl,
-      caption: finalCaption,
-      tiktok:
-        account.platform === "TIKTOK"
-          ? {
-              privacyLevel: target.tiktokPrivacyLevel as
-                | "PUBLIC_TO_EVERYONE"
-                | "MUTUAL_FOLLOW_FRIENDS"
-                | "FOLLOWER_OF_CREATOR"
-                | "SELF_ONLY",
-              allowComment: target.tiktokAllowComment,
-              allowDuet: target.tiktokAllowDuet,
-              allowStitch: target.tiktokAllowStitch,
-              isBrandOrganic: target.tiktokIsBrandOrganic,
-              isBrandedContent: target.tiktokIsBrandedContent,
-            }
-          : undefined,
-      // Mirrors the worker's publish path — the retry route previously
-      // omitted this block entirely, so retrying a YouTube target sent
-      // options.youtube=undefined and the provider rejected it.
-      youtube:
-        account.platform === "YOUTUBE"
-          ? {
-              title:
-                target.youtubeTitle?.trim() ||
-                finalCaption.split("\n")[0]?.trim() ||
-                "Untitled",
-              privacyStatus:
-                (target.youtubePrivacy as
-                  | "public"
-                  | "unlisted"
-                  | "private") ?? "public",
-              categoryId: target.youtubeCategoryId ?? "22",
-              madeForKids: target.youtubeMadeForKids ?? false,
-            }
-          : undefined,
-    });
+    let result: { platformPostId: string; providerPostId?: string };
+    if (account.provider === "POST_FOR_ME" && target.providerPostId) {
+      const existing = await getPostForMePublishStatus(target.providerPostId);
+      if (existing.status === "published") {
+        result = {
+          platformPostId: existing.platformPostId,
+          providerPostId: target.providerPostId,
+        };
+      } else if (existing.status === "pending") {
+        await prisma.postTarget.update({
+          where: { id: targetId },
+          data: { status: "FAILED" },
+        });
+        return NextResponse.json(
+          {
+            error:
+              "Post for Me is still processing the previous attempt. Wait for it to finish before retrying to avoid a duplicate post.",
+          },
+          { status: 409 },
+        );
+      } else {
+        result = await publishForAccount(account, {
+          videoUrl,
+          caption: finalCaption,
+          idempotencyKey: target.id,
+          onProviderPostCreated: async (providerPostId) => {
+            await prisma.postTarget.update({
+              where: { id: targetId },
+              data: { providerPostId },
+            });
+          },
+          tiktok:
+            account.platform === "TIKTOK"
+              ? {
+                  privacyLevel: target.tiktokPrivacyLevel as
+                    | "PUBLIC_TO_EVERYONE"
+                    | "MUTUAL_FOLLOW_FRIENDS"
+                    | "FOLLOWER_OF_CREATOR"
+                    | "SELF_ONLY",
+                  allowComment: target.tiktokAllowComment,
+                  allowDuet: target.tiktokAllowDuet,
+                  allowStitch: target.tiktokAllowStitch,
+                  isBrandOrganic: target.tiktokIsBrandOrganic,
+                  isBrandedContent: target.tiktokIsBrandedContent,
+                }
+              : undefined,
+          youtube:
+            account.platform === "YOUTUBE"
+              ? {
+                  title:
+                    target.youtubeTitle?.trim() ||
+                    finalCaption.split("\n")[0]?.trim() ||
+                    "Untitled",
+                  privacyStatus:
+                    (target.youtubePrivacy as
+                      | "public"
+                      | "unlisted"
+                      | "private") ?? "public",
+                  categoryId: target.youtubeCategoryId ?? "22",
+                  madeForKids: target.youtubeMadeForKids ?? false,
+                }
+              : undefined,
+        });
+      }
+    } else {
+      result = await publishForAccount(account, {
+        videoUrl,
+        caption: finalCaption,
+        idempotencyKey: target.id,
+        onProviderPostCreated: async (providerPostId) => {
+          await prisma.postTarget.update({
+            where: { id: targetId },
+            data: { providerPostId },
+          });
+        },
+        tiktok:
+          account.platform === "TIKTOK"
+            ? {
+                privacyLevel: target.tiktokPrivacyLevel as
+                  | "PUBLIC_TO_EVERYONE"
+                  | "MUTUAL_FOLLOW_FRIENDS"
+                  | "FOLLOWER_OF_CREATOR"
+                  | "SELF_ONLY",
+                allowComment: target.tiktokAllowComment,
+                allowDuet: target.tiktokAllowDuet,
+                allowStitch: target.tiktokAllowStitch,
+                isBrandOrganic: target.tiktokIsBrandOrganic,
+                isBrandedContent: target.tiktokIsBrandedContent,
+              }
+            : undefined,
+        // Mirrors the worker's publish path — the retry route previously
+        // omitted this block entirely, so retrying a YouTube target sent
+        // options.youtube=undefined and the provider rejected it.
+        youtube:
+          account.platform === "YOUTUBE"
+            ? {
+                title:
+                  target.youtubeTitle?.trim() ||
+                  finalCaption.split("\n")[0]?.trim() ||
+                  "Untitled",
+                privacyStatus:
+                  (target.youtubePrivacy as
+                    | "public"
+                    | "unlisted"
+                    | "private") ?? "public",
+                categoryId: target.youtubeCategoryId ?? "22",
+                madeForKids: target.youtubeMadeForKids ?? false,
+              }
+            : undefined,
+      });
+    }
     const platformPostId = result.platformPostId;
 
     const publishedAt = new Date();
     await prisma.postTarget.update({
       where: { id: targetId },
-      data: { status: "PUBLISHED", platformPostId, publishedAt },
+      data: {
+        status: "PUBLISHED",
+        platformPostId,
+        providerPostId: result.providerPostId,
+        publishedAt,
+      },
     });
 
     // Register the retried post as a PlatformPost immediately so it is

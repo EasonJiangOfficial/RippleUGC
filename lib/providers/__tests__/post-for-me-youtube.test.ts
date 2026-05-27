@@ -290,7 +290,42 @@ describe("POST_FOR_ME provider — YouTube", () => {
       expect(b.caption).toBe("the description");
       expect(b.social_accounts).toEqual(["sa_yt_xyz"]);
       expect(b.media).toEqual([{ url: "https://cdn/clip.mp4" }]);
-      expect(b.external_id).toMatch(/^account-acc-yt-1-\d+$/);
+      expect(b.external_id).toBe("account-acc-yt-1");
+    });
+
+    it("uses the caller idempotency key as a stable external_id", async () => {
+      mockAxiosPost.mockResolvedValueOnce({ data: { id: "sp_body_stable" } });
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              post_id: "sp_body_stable",
+              success: true,
+              platform_data: { id: "yt_body_stable" },
+            },
+          ],
+        },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+      vi.useFakeTimers();
+
+      const promise = postForMeProvider.publish(makeAccount(), {
+        videoUrl: "https://cdn/clip.mp4",
+        caption: "the description",
+        idempotencyKey: "pt_123",
+        youtube: {
+          title: "Title",
+          privacyStatus: "public",
+          categoryId: "22",
+          madeForKids: false,
+        },
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await promise;
+      vi.useRealTimers();
+
+      const body = mockAxiosPost.mock.calls[0][1] as { external_id: string };
+      expect(body.external_id).toBe("post-target-pt_123");
     });
 
     it("returns the YouTube video id from platform_data.id", async () => {

@@ -160,21 +160,20 @@ describe("pay cycle — PARTIALLY_PUBLISHED posts are paid", () => {
   });
 });
 
-// ─── retry-target accepts stuck PUBLISHING targets (codex review follow-up) ───
+// ─── retry-target only accepts FAILED targets ────────────────────────────────
 
-describe("retry-target — recovers a stuck PUBLISHING target", () => {
+describe("retry-target — avoids retrying in-flight targets", () => {
   /** Mirrors the retry-target status precondition. */
   function isRetryable(status: string): boolean {
-    return status === "FAILED" || status === "PUBLISHING";
+    return status === "FAILED";
   }
 
   it("allows retrying a FAILED target", () => {
     expect(isRetryable("FAILED")).toBe(true);
   });
 
-  it("allows retrying a target stuck in PUBLISHING (worker crashed mid-publish)", () => {
-    // Without this the target would be unrecoverable without manual DB repair.
-    expect(isRetryable("PUBLISHING")).toBe(true);
+  it("does not allow retrying a target still in PUBLISHING", () => {
+    expect(isRetryable("PUBLISHING")).toBe(false);
   });
 
   it("does not allow retrying a PUBLISHED or CANCELLED target", () => {

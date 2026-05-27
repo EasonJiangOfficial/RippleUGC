@@ -195,6 +195,17 @@ interface PfmSocialPostResponse {
   status?: "draft" | "scheduled" | "processing" | "processed";
 }
 
+export type PostForMePublishStatus =
+  | { status: "pending" }
+  | { status: "published"; platformPostId: string }
+  | { status: "failed"; error: string };
+
+function buildExternalId(account: ConnectedAccount, options: PublishOptions): string {
+  return options.idempotencyKey
+    ? `post-target-${options.idempotencyKey}`
+    : `account-${account.id}`;
+}
+
 export const postForMeProvider: PostingProvider = {
   name: "POST_FOR_ME",
 
@@ -329,7 +340,7 @@ export const postForMeProvider: PostingProvider = {
       caption: options.caption,
       social_accounts: [providerAccountId],
       media: [{ url: options.videoUrl }],
-      external_id: `account-${account.id}-${Date.now()}`,
+      external_id: buildExternalId(account, options),
       platform_configurations,
     };
 
@@ -345,9 +356,10 @@ export const postForMeProvider: PostingProvider = {
         `POST_FOR_ME publish returned no post ID: ${JSON.stringify(res.data)}`,
       );
     }
+    await options.onProviderPostCreated?.(postId);
 
     const platformPostId = await pollPostForMePublish(postId);
-    return { platformPostId };
+    return { platformPostId, providerPostId: postId };
   },
 
   async syncPosts(
@@ -475,6 +487,30 @@ export const postForMeProvider: PostingProvider = {
   },
 };
 
+export async function getPostForMePublishStatus(
+  socialPostId: string,
+): Promise<PostForMePublishStatus> {
+  const result = await fetchPostForMePublishResult(socialPostId);
+  if (!result) return { status: "pending" };
+
+  if (result.success === false || result.error) {
+    return {
+      status: "failed",
+      error:
+        typeof result.error === "string"
+          ? result.error
+          : JSON.stringify(result.error ?? "unknown"),
+    };
+  }
+
+  const platformPostId = result.platform_data?.id;
+  if (result.success === true && platformPostId) {
+    return { status: "published", platformPostId };
+  }
+
+  return { status: "pending" };
+}
+
 /**
  * Look up the most-recently-connected Post for Me social account for a
  * given external_id (our user ID) + platform. Used by the OAuth callback
@@ -523,20 +559,7 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
   for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
     await sleep(POLL_INTERVAL_MS);
 
-    // PFM filters by `post_id` (not `social_post_id`). The result row
-    // exposes success: bool + platform_data.id, not status enum.
-    const resultsRes = await axios.get<{ data?: PfmSocialPostResult[] }>(
-      `${getApiBase()}/v1/social-post-results`,
-      {
-        headers: pfmHeaders(),
-        timeout: REQUEST_TIMEOUT_MS,
-        params: { post_id: socialPostId },
-      },
-    );
-
-    const result = (resultsRes.data?.data ?? []).find(
-      (r) => r.post_id === socialPostId,
-    );
+    const result = await fetchPostForMePublishResult(socialPostId);
     if (!result) continue; // not yet recorded — keep polling
 
     if (result.success === false || result.error) {
@@ -557,6 +580,26 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
   }
   throw new Error(
     `POST_FOR_ME publish ${socialPostId} did not complete within timeout`,
+  );
+}
+
+async function fetchPostForMePublishResult(
+  socialPostId: string,
+): Promise<PfmSocialPostResult | null> {
+  // PFM filters by `post_id` (not `social_post_id`). The result row
+  // exposes success: bool + platform_data.id, not status enum.
+  const resultsRes = await axios.get<{ data?: PfmSocialPostResult[] }>(
+    `${getApiBase()}/v1/social-post-results`,
+    {
+      headers: pfmHeaders(),
+      timeout: REQUEST_TIMEOUT_MS,
+      params: { post_id: socialPostId },
+    },
+  );
+
+  return (
+    (resultsRes.data?.data ?? []).find((r) => r.post_id === socialPostId) ??
+    null
   );
 }
 
