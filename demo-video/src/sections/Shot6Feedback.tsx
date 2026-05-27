@@ -484,8 +484,9 @@ export const Shot6Feedback: React.FC = () => {
                   style={{
                     marginLeft: "auto",
                     fontFamily: fontFamilies.mono,
-                    fontSize: 11,
-                    color: colors.glassTextDim,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: colors.glassTextMuted,
                   }}
                 >
                   your reply sent · 10:32 AM
@@ -496,9 +497,10 @@ export const Shot6Feedback: React.FC = () => {
             <div
               style={{
                 fontFamily: fontFamilies.sans,
-                fontSize: 13,
-                color: colors.glassTextMuted,
+                fontSize: 14,
+                color: colors.foreground,
                 fontStyle: "italic",
+                opacity: 0.7,
               }}
             >
               listening for reactions…
@@ -600,7 +602,10 @@ export const Shot6Feedback: React.FC = () => {
                 </div>
               </div>
 
-              {/* Hero image — brand-blue gradient */}
+              {/* Hero image — codex v3 polish #1: layered "case-study video
+                *  preview" feel. Brand-blue gradient backdrop + dotted texture +
+                *  play triangle + duration pill + caption strip so it reads as a
+                *  real portfolio hero rather than a flat gradient swatch. */}
               <div
                 style={{
                   marginTop: 24,
@@ -609,9 +614,87 @@ export const Shot6Feedback: React.FC = () => {
                   background: `linear-gradient(135deg, ${colors.primary}, ${colors.primaryPale})`,
                   opacity: clamped(frame, [paintStart + 10, paintStart + 26], [0, 1]),
                   transform: `translateY(${clamped(frame, [paintStart + 10, paintStart + 26], [16, 0])}px)`,
-                  boxShadow: "0 8px 24px rgba(37,99,235,0.18)",
+                  boxShadow: "0 8px 24px rgba(37,99,235,0.22)",
+                  position: "relative",
+                  overflow: "hidden",
                 }}
-              />
+              >
+                {/* Dotted texture overlay — thumbnail "feel" */}
+                <div
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    backgroundImage:
+                      "radial-gradient(rgba(255,255,255,0.18) 1px, transparent 1px)",
+                    backgroundSize: "14px 14px",
+                    opacity: 0.55,
+                  }}
+                />
+                {/* Center play triangle */}
+                <div
+                  style={{
+                    position: "absolute",
+                    top: "50%",
+                    left: "50%",
+                    transform: "translate(-50%, -50%)",
+                    width: 64,
+                    height: 64,
+                    borderRadius: "50%",
+                    background: "rgba(255,255,255,0.94)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    boxShadow: "0 4px 16px rgba(0,0,0,0.18)",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 0,
+                      height: 0,
+                      borderTop: "12px solid transparent",
+                      borderBottom: "12px solid transparent",
+                      borderLeft: `18px solid ${colors.primary}`,
+                      marginLeft: 4,
+                    }}
+                  />
+                </div>
+                {/* Duration pill — top-right */}
+                <div
+                  style={{
+                    position: "absolute",
+                    top: 12,
+                    right: 12,
+                    padding: "4px 8px",
+                    borderRadius: 6,
+                    background: "rgba(0,0,0,0.55)",
+                    color: "#fff",
+                    fontFamily: fontFamilies.sans,
+                    fontSize: 10,
+                    fontWeight: 600,
+                    letterSpacing: "0.02em",
+                  }}
+                >
+                  0:42 · CASE STUDY
+                </div>
+                {/* Caption strip — bottom */}
+                <div
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    padding: "10px 14px",
+                    background: "linear-gradient(180deg, transparent, rgba(0,0,0,0.35))",
+                    color: "#fff",
+                    fontFamily: fontFamilies.sans,
+                    fontSize: 12,
+                    fontWeight: 500,
+                    letterSpacing: "0.01em",
+                  }}
+                >
+                  Featured · 24 brand collaborations · 6.4M reach
+                </div>
+              </div>
 
               {/* Mini work-grid — codex v2 fix #2: real case-study tiles
                   with logo placeholder + brand label + niche + reach so

@@ -13,9 +13,9 @@ export const Shot7Outro: React.FC = () => {
   const { fps } = useVideoConfig();
 
   // DESIGN DECISION: Shot 7 (and Shot 1) use the dark canvas as cinematic
-  // bookends. The CTA must still be unmistakably visible — pulled from
-  // SHOT_START + 145 (codex critique: arrived at f1735, only 5 frames before
-  // video end) to SHOT_START + 75 so it has ≥75 frames of dwell time.
+  // bookends. The CTA lands at SHOT_START + 60 (frame 1650) and dwells
+  // for the remaining ~3 s of the 150-frame outro — long enough for any
+  // viewer to read the button copy + URL before the video ends.
 
   // ── URL → wordmark morph (compressed) ─────────────────────────────
   const morphStart = SHOT_START;
@@ -47,16 +47,15 @@ export const Shot7Outro: React.FC = () => {
   const urlChipOpacity = clamped(frame, [urlChipStart, urlChipStart + 12], [0, 1]);
   const urlUnderline = clamped(frame, [urlChipStart + 6, urlChipStart + 22], [0, 1]);
 
-  // ── CTA button (codex v2 fix #4: pulled from +75 to +60, giving the
-  // CTA ~30 frames more dwell time before the video ends at f1740) ────
+  // ── CTA button — lands at frame 1650 (≈55 s), ~90 frames / 3 s dwell ────
   const ctaStart = SHOT_START + 60;
   const ctaOpacity = clamped(frame, [ctaStart, ctaStart + 10], [0, 1]);
   const ctaT = springTo(frame, ctaStart, fps, springs.snap);
   // Arrow nudge — perpetual gentle pulse
   const arrowNudge = Math.sin(frame * 0.18) * 4;
 
-  // ── Recap thumbnail strip (bottom-left, frames 1860 in v1 → here 1590-1610) ──
-  // Subtle 30 frames of flash of past shots
+  // ── Recap thumbnail strip (bottom-left) — subtle 30-frame fade of
+  // brand-blue monochromatic flashes from earlier shots ────────────────
   const recapStart = SHOT_START;
   const recapOpacity = clamped(frame, [recapStart, recapStart + 20], [0, 0.35]);
 
