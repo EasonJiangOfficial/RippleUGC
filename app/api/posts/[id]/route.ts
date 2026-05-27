@@ -631,6 +631,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // FIX 4: sortOrder is treated like creativePhase — purely a planner
   // affordance, independent of publishing. A POSTED row can still be
   // reordered within its phase section without 409ing.
+  // Codex HIGH 3: `postNow` and `campaignId` were missing — a crafted
+  // PATCH could sneak `{ postNow: true, scheduledAt: ... }` past the
+  // editable-statuses guard against a PUBLISHED row, since neither field
+  // triggered `editsOtherFields`. Treat both like the rest of the
+  // mutating payload so a PUBLISHED/PUBLISHING/CANCELLED post can't be
+  // reposted or reassigned to another campaign without going through the
+  // normal SCHEDULED/PENDING/FAILED/REJECTED workflow.
   const editsOtherFields =
     description !== undefined ||
     hashtags !== undefined ||
@@ -639,6 +646,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     videoId !== undefined ||
     postToAccountIds !== undefined ||
     nextStatus !== undefined ||
+    postNow !== undefined ||
+    nextCampaignId !== undefined ||
     (manualPostUrls !== undefined && creativePhase === undefined);
 
   // Statuses the creator can still edit / move out of via this PATCH route.
@@ -767,7 +776,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const updated = await prisma.scheduledPost.update({
     where: { id },
     data: {
-      ...(description ? { description } : {}),
+      // Codex HIGH 4: use `!== undefined` so an explicit empty string
+      // clears the description (matches the hashtags/script pattern
+      // below). The truthy check would silently drop "" → keep prior.
+      ...(description !== undefined ? { description } : {}),
       ...(hashtags !== undefined ? { hashtags: hashtags ?? null } : {}),
       ...(script !== undefined ? { script: script ?? null } : {}),
       ...(newDate ? { scheduledAt: newDate } : {}),
@@ -866,7 +878,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     // the post description (capped at 95 chars; YouTube caps title at
     // 100). When `youtubeSettings[accountId]` IS supplied it's honored
     // exactly, so the future UI just slots in without server changes.
-    const youtubeSettingsMap = youtubeSettings ?? {};
+    //
+    // Codex CRITICAL 1: shallow-copy `youtubeSettings` before the
+    // default-injection loop. Without the spread, the loop below would
+    // mutate `parsed.data.youtubeSettings` in place — silently turning
+    // a caller-supplied undefined entry into a server-defaulted one
+    // visible to any later code that re-reads `parsed.data`.
+    const youtubeSettingsMap: NonNullable<typeof youtubeSettings> = {
+      ...(youtubeSettings ?? {}),
+    };
     const fallbackYouTubeTitle =
       (description ?? "").trim().slice(0, 95) || "Untitled post";
     for (const a of ownedAccounts.filter((x) => x.platform === "YOUTUBE")) {

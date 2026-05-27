@@ -153,10 +153,16 @@ export async function POST(req: NextRequest) {
         // NOT_STARTED is the spec'd default for fresh drafts.
         creativePhase: creativePhase ?? "NOT_STARTED",
         // Explicit sortOrder so drafts never inherit the 0 sentinel from
-        // the column default — see lib/planner/sort-order.ts. Rapid-fire
-        // drafts will collide on this value; the next reorder trips
-        // needsRebalance and the rebalance endpoint cleans up.
-        sortOrder: INITIAL_TOP_SORT_ORDER,
+        // the column default — see lib/planner/sort-order.ts.
+        //
+        // Codex HIGH 5: layer a `Date.now() % 1_000_000` offset on top of
+        // INITIAL_TOP_SORT_ORDER so two clicks within the same render
+        // frame get distinct values. The wraparound is ~1000s (~16min)
+        // of ms-resolution offsets before two non-concurrent clicks
+        // could collide — far outside any realistic rapid-fire window.
+        // The next reorder still trips needsRebalance and the rebalance
+        // endpoint cleans up if the section drifts.
+        sortOrder: INITIAL_TOP_SORT_ORDER + (Date.now() % 1_000_000),
         ...(campaignId ? { campaignId } : {}),
       },
       include: {
