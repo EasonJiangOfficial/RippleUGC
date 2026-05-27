@@ -1,0 +1,343 @@
+/**
+ * Tests for lib/alerts/wrappers.ts — withWorkerAlerts, attachWorkerEventAlerts,
+ * withRouteAlerts.
+ *
+ * Strategy: mock `recordAlert` directly so we don't go anywhere near Prisma.
+ * We verify the wrappers compose around the handler correctly, including the
+ * preserve-response-on-error case the Stripe webhook relies on.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const { recordAlertMock } = vi.hoisted(() => ({
+  recordAlertMock: vi.fn(),
+}));
+
+vi.mock("../record", () => ({
+  recordAlert: recordAlertMock,
+}));
+
+// Imports after vi.mock
+import {
+  withWorkerAlerts,
+  attachWorkerEventAlerts,
+  withRouteAlerts,
+} from "../wrappers";
+import { ALERT_CODES, ALERT_SOURCES } from "../registry";
+
+// ─── Minimal Job stub (we only touch a few fields) ─────────────────────────
+
+interface FakeJob<T = unknown> {
+  id: string;
+  name: string;
+  attemptsMade: number;
+  data: T;
+  failedReason?: string;
+}
+
+function makeJob<T = unknown>(overrides: Partial<FakeJob<T>> = {}): FakeJob<T> {
+  return {
+    id: "job_1",
+    name: "default",
+    attemptsMade: 0,
+    data: {} as T,
+    ...overrides,
+  };
+}
+
+describe("withWorkerAlerts", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    recordAlertMock.mockResolvedValue(undefined);
+  });
+
+  it("happy path — processor returns a value → wrapper returns same value, no recordAlert call", async () => {
+    const processor = vi.fn(async () => "ok-result");
+    const wrapped = withWorkerAlerts(
+      { source: ALERT_SOURCES.PUBLISH_POST },
+      processor as unknown as (job: import("bullmq").Job<unknown>) => Promise<string>,
+    );
+
+    const job = makeJob();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = await wrapped(job as any);
+
+    expect(result).toBe("ok-result");
+    expect(processor).toHaveBeenCalledTimes(1);
+    expect(recordAlertMock).not.toHaveBeenCalled();
+  });
+
+  it("throw path — processor throws → recordAlert called once with the error, wrapper re-throws", async () => {
+    const boom = new Error("processor exploded");
+    const processor = vi.fn(async () => {
+      throw boom;
+    });
+    const wrapped = withWorkerAlerts(
+      { source: ALERT_SOURCES.PUBLISH_POST },
+      processor as unknown as (job: import("bullmq").Job<unknown>) => Promise<unknown>,
+    );
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(wrapped(makeJob() as any)).rejects.toBe(boom);
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    const args = recordAlertMock.mock.calls[0][0];
+    expect(args.error).toBe(boom);
+    expect(args.message).toBe("processor exploded");
+    expect(args.severity).toBe("ERROR");
+    expect(args.source).toBe(ALERT_SOURCES.PUBLISH_POST);
+    expect(args.code).toBe(ALERT_CODES.WORKER_UNHANDLED_ERROR);
+  });
+
+  it("buildContext is invoked with the job and merged into the alert context", async () => {
+    const buildContext = vi.fn((job: { id: string }) => ({ extra: `for-${job.id}` }));
+    const wrapped = withWorkerAlerts(
+      {
+        source: ALERT_SOURCES.PUBLISH_POST,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        buildContext: buildContext as any,
+      },
+      async () => {
+        throw new Error("fail");
+      },
+    );
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(wrapped(makeJob({ id: "job_42" }) as any)).rejects.toThrow();
+
+    expect(buildContext).toHaveBeenCalledTimes(1);
+    expect(buildContext.mock.calls[0][0].id).toBe("job_42");
+
+    const args = recordAlertMock.mock.calls[0][0];
+    expect(args.context.extra).toBe("for-job_42");
+    expect(args.context.jobId).toBe("job_42");
+    expect(args.context.jobName).toBe("default");
+  });
+
+  it("mapError overrides the default code + severity", async () => {
+    const wrapped = withWorkerAlerts(
+      {
+        source: ALERT_SOURCES.PUBLISH_POST,
+        code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        severity: "ERROR",
+        mapError: () => ({
+          code: ALERT_CODES.DEEPGRAM_FAILED,
+          severity: "CRITICAL",
+        }),
+      },
+      async () => {
+        throw new Error("deepgram exploded");
+      },
+    );
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(wrapped(makeJob() as any)).rejects.toThrow();
+
+    const args = recordAlertMock.mock.calls[0][0];
+    expect(args.code).toBe(ALERT_CODES.DEEPGRAM_FAILED);
+    expect(args.severity).toBe("CRITICAL");
+  });
+
+  it("mapError returning undefined falls back to options defaults", async () => {
+    const wrapped = withWorkerAlerts(
+      {
+        source: ALERT_SOURCES.PUBLISH_POST,
+        code: ALERT_CODES.PUBLISH_FAILED,
+        severity: "CRITICAL",
+        mapError: () => undefined,
+      },
+      async () => {
+        throw new Error("x");
+      },
+    );
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(wrapped(makeJob() as any)).rejects.toThrow();
+
+    const args = recordAlertMock.mock.calls[0][0];
+    expect(args.code).toBe(ALERT_CODES.PUBLISH_FAILED);
+    expect(args.severity).toBe("CRITICAL");
+  });
+
+  it("non-Error throws coerce to String(err) in message", async () => {
+    const wrapped = withWorkerAlerts({ source: ALERT_SOURCES.PUBLISH_POST }, async () => {
+      throw "string-error";
+    });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(wrapped(makeJob() as any)).rejects.toBe("string-error");
+    expect(recordAlertMock.mock.calls[0][0].message).toBe("string-error");
+  });
+});
+
+describe("attachWorkerEventAlerts", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    recordAlertMock.mockResolvedValue(undefined);
+  });
+
+  it("registers both `failed` and `stalled` listeners", () => {
+    const on = vi.fn();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const worker = { on } as any;
+
+    attachWorkerEventAlerts(worker, ALERT_SOURCES.PUBLISH_POST);
+
+    const events = on.mock.calls.map((c) => c[0]);
+    expect(events).toContain("failed");
+    expect(events).toContain("stalled");
+  });
+
+  it("`failed` listener fires recordAlert with the err + job context", () => {
+    const listeners: Record<string, (...args: unknown[]) => void> = {};
+    const on = vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+      listeners[event] = fn;
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const worker = { on } as any;
+
+    attachWorkerEventAlerts(worker, ALERT_SOURCES.PUBLISH_POST);
+
+    const err = new Error("processor died");
+    const job = makeJob({ failedReason: "timeout" });
+    listeners.failed(job, err);
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    const args = recordAlertMock.mock.calls[0][0];
+    expect(args.severity).toBe("ERROR");
+    expect(args.code).toBe(ALERT_CODES.WORKER_JOB_FAILED);
+    expect(args.error).toBe(err);
+    expect(args.message).toBe("processor died");
+    expect(args.context.jobId).toBe("job_1");
+    expect(args.context.failedReason).toBe("timeout");
+  });
+
+  it("`failed` listener with NO job is a no-op (defensive)", () => {
+    const listeners: Record<string, (...args: unknown[]) => void> = {};
+    const on = vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+      listeners[event] = fn;
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    attachWorkerEventAlerts({ on } as any, ALERT_SOURCES.PUBLISH_POST);
+
+    listeners.failed(undefined, new Error("x"));
+    expect(recordAlertMock).not.toHaveBeenCalled();
+  });
+
+  it("`stalled` listener fires a WARN with WORKER_STALLED code", () => {
+    const listeners: Record<string, (...args: unknown[]) => void> = {};
+    const on = vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+      listeners[event] = fn;
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    attachWorkerEventAlerts({ on } as any, ALERT_SOURCES.PUBLISH_POST);
+
+    listeners.stalled("job_999");
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    const args = recordAlertMock.mock.calls[0][0];
+    expect(args.severity).toBe("WARN");
+    expect(args.code).toBe(ALERT_CODES.WORKER_STALLED);
+    expect(args.message).toContain("job_999");
+    expect(args.message).toContain("stalled");
+    expect(args.context.jobId).toBe("job_999");
+  });
+});
+
+describe("withRouteAlerts", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    recordAlertMock.mockResolvedValue(undefined);
+  });
+
+  it("happy path — handler returns Response → wrapper returns same Response, no recordAlert call", async () => {
+    const original = new Response("ok", { status: 200 });
+    const handler = vi.fn(async () => original);
+    const wrapped = withRouteAlerts(
+      { source: ALERT_SOURCES.API_STRIPE_WEBHOOK },
+      handler,
+    );
+
+    const result = await wrapped();
+    expect(result).toBe(original);
+    expect(recordAlertMock).not.toHaveBeenCalled();
+  });
+
+  it("throw path (default) — handler throws → recordAlert called, wrapper returns NextResponse 500", async () => {
+    const wrapped = withRouteAlerts(
+      { source: ALERT_SOURCES.API_POSTS_CREATE },
+      async () => {
+        throw new Error("kaboom");
+      },
+    );
+
+    const resp = await wrapped();
+    expect(resp.status).toBe(500);
+    const body = (await resp.json()) as { error: string };
+    expect(body.error).toBe("Internal server error");
+
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+    const args = recordAlertMock.mock.calls[0][0];
+    expect(args.code).toBe(ALERT_CODES.ROUTE_UNHANDLED_ERROR);
+    expect(args.severity).toBe("ERROR");
+    expect(args.source).toBe(ALERT_SOURCES.API_POSTS_CREATE);
+    expect(args.message).toBe("kaboom");
+  });
+
+  it("throw path with preserveResponseOnError — handler throws → recordAlert called, wrapper RE-THROWS same error", async () => {
+    const boom = new Error("preserved");
+    const wrapped = withRouteAlerts(
+      {
+        source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+        preserveResponseOnError: true,
+      },
+      async () => {
+        throw boom;
+      },
+    );
+
+    await expect(wrapped()).rejects.toBe(boom);
+    expect(recordAlertMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("custom code + severity propagate to recordAlert", async () => {
+    const wrapped = withRouteAlerts(
+      {
+        source: ALERT_SOURCES.API_OAUTH_TIKTOK,
+        code: ALERT_CODES.OAUTH_CALLBACK_INVALID,
+        severity: "CRITICAL",
+      },
+      async () => {
+        throw new Error("bad code");
+      },
+    );
+
+    await wrapped();
+    const args = recordAlertMock.mock.calls[0][0];
+    expect(args.code).toBe(ALERT_CODES.OAUTH_CALLBACK_INVALID);
+    expect(args.severity).toBe("CRITICAL");
+  });
+
+  it("non-Error throws coerce to String(err) in message", async () => {
+    const wrapped = withRouteAlerts(
+      { source: ALERT_SOURCES.API_POSTS_CREATE },
+      async () => {
+        throw "raw-string";
+      },
+    );
+
+    await wrapped();
+    expect(recordAlertMock.mock.calls[0][0].message).toBe("raw-string");
+  });
+
+  it("forwards positional args to the inner handler", async () => {
+    const handler = vi.fn(async (a: string, b: number) => new Response(`${a}-${b}`));
+    const wrapped = withRouteAlerts(
+      { source: ALERT_SOURCES.API_POSTS_CREATE },
+      handler,
+    );
+
+    const resp = await wrapped("hello", 7);
+    expect(handler).toHaveBeenCalledWith("hello", 7);
+    expect(await resp.text()).toBe("hello-7");
+  });
+});
