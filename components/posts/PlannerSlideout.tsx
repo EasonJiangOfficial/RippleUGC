@@ -41,6 +41,12 @@ import {
   type TikTokSettings,
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
+import {
+  YouTubePostSettings,
+  DEFAULT_YOUTUBE_SETTINGS,
+  isYouTubeSettingsValid,
+  type YouTubeSettings,
+} from "@/components/posts/YouTubePostSettings";
 import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
 import { useSession } from "next-auth/react";
 import { format } from "date-fns";
@@ -306,6 +312,13 @@ export function PlannerSlideout({
   // the TikTokPostSettings component below.
   const [tiktokSettingsByAccount, setTiktokSettingsByAccount] = useState<
     Record<string, TikTokSettings>
+  >({});
+
+  // Per-YouTube-account settings keyed by connectedAccountId. Required by
+  // YouTube + COPPA — title + privacy + made-for-kids must be set per-post.
+  // Filled via the YouTubePostSettings component below.
+  const [youtubeSettingsByAccount, setYoutubeSettingsByAccount] = useState<
+    Record<string, YouTubeSettings>
   >({});
   const hasMessagingConnected = (campaignMessagingIntegrations?.length ?? 0) > 0;
 
@@ -857,6 +870,32 @@ export function PlannerSlideout({
       }
     }
 
+    // YouTube compliance — every YouTube account needs title, privacy,
+    // and an explicit made-for-kids choice (COPPA). Same pattern as
+    // TikTok above; the server-side validator in /api/posts mirrors
+    // these rules so a crafted request can't bypass them.
+    const youtubeAccountIds = Array.from(selectedAccounts).filter((id) => {
+      const acc = validAccounts.find((a) => a.id === id);
+      return acc?.platform === "YOUTUBE";
+    });
+    for (const id of youtubeAccountIds) {
+      const acc = validAccounts.find((a) => a.id === id);
+      const s = youtubeSettingsByAccount[id] ?? {
+        ...DEFAULT_YOUTUBE_SETTINGS,
+        title: description.slice(0, 95),
+      };
+      if (!isYouTubeSettingsValid(s)) {
+        if (s.madeForKids === null) {
+          return toast.error(
+            `YouTube @${acc?.username ?? id}: pick "Made for kids?" before scheduling — required by COPPA.`,
+          );
+        }
+        return toast.error(
+          `YouTube @${acc?.username ?? id}: please fill in title + visibility before scheduling.`,
+        );
+      }
+    }
+
     try {
       setIsUploading(true);
       setUploadProgress(10);
@@ -954,6 +993,20 @@ export function PlannerSlideout({
             // every TIKTOK accountId has a matching entry.
             ...(tiktokAccountIds.length > 0
               ? { tiktokSettings: tiktokSettingsByAccount }
+              : {}),
+            // Same pattern for YouTube. Sends only entries we actually
+            // populated (defaults stay client-side) so unknown account
+            // ids never leak into the body.
+            ...(youtubeAccountIds.length > 0
+              ? {
+                  youtubeSettings: Object.fromEntries(
+                    youtubeAccountIds
+                      .map((id) => [id, youtubeSettingsByAccount[id]] as const)
+                      .filter(
+                        ([, s]) => s && isYouTubeSettingsValid(s),
+                      ) as Array<readonly [string, YouTubeSettings]>,
+                  ),
+                }
               : {}),
           }),
         },
@@ -2032,6 +2085,35 @@ export function PlannerSlideout({
                 setTiktokTooLongByAccount((prev) =>
                   prev[acc.id] === tooLong ? prev : { ...prev, [acc.id]: tooLong },
                 )
+              }
+            />
+          ))}
+
+        {/* YouTube per-account settings (title + visibility + made-for-kids).
+            COPPA requires explicit madeForKids per video — no app defaults.
+            Renders one section per selected YouTube account, same pattern as
+            TikTok above. */}
+        {Array.from(selectedAccounts)
+          .map((id) => validAccounts.find((a) => a.id === id))
+          .filter(
+            (a): a is NonNullable<typeof a> => !!a && a.platform === "YOUTUBE",
+          )
+          .map((acc) => (
+            <YouTubePostSettings
+              key={acc.id}
+              accountId={acc.id}
+              username={acc.username}
+              settings={
+                youtubeSettingsByAccount[acc.id] ?? {
+                  ...DEFAULT_YOUTUBE_SETTINGS,
+                  title: description.slice(0, 95),
+                }
+              }
+              onChange={(next) =>
+                setYoutubeSettingsByAccount((prev) => ({
+                  ...prev,
+                  [acc.id]: next,
+                }))
               }
             />
           ))}

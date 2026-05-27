@@ -61,6 +61,10 @@ const patchSchema = z.object({
       z.object({
         title: z.string().trim().min(1).max(100),
         privacy: z.enum(["public", "unlisted", "private"]),
+        // categoryId is optional in PATCH because the planner UI started
+        // shipping it after this route — older clients without the field
+        // continue to work; the server doesn't persist it on PostTarget.
+        categoryId: z.string().min(1).optional(),
         madeForKids: z.boolean(),
       }),
     )
