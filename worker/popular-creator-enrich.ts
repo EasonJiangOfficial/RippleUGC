@@ -79,6 +79,10 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
         caption: true,
         mediaUrl: true,
         transcript: true,
+        platformVideoId: true,
+        // platform lives on the parent PublicCreator — needed for the
+        // cross-table transcript cache lookup inside enrichVideo.
+        creator: { select: { platform: true } },
       },
     });
 
@@ -132,6 +136,8 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
             caption: video.caption,
             mediaUrl: video.mediaUrl,
             transcript: video.transcript,
+            platform: video.creator?.platform ?? null,
+            platformVideoId: video.platformVideoId,
           },
           {
             persistScalars: async ({

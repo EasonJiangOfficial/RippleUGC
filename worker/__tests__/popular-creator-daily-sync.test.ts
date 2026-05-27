@@ -1,0 +1,541 @@
+/**
+ * Tests for worker/popular-creator-daily-sync.ts + lib/popular-creator-sync.ts.
+ *
+ * The worker module registers a BullMQ worker + repeatable scheduler at
+ * import time — too noisy for unit tests. We instead exercise:
+ *   - lib/popular-creator-sync.ts::syncCreator (pure)
+ *   - lib/popular-creator-sync.ts::computeSyncCursor (pure)
+ * and a small in-test driver that mirrors the worker's outer loop. This is
+ * the same pattern popular-creator-enrich.test.ts uses — keep them aligned
+ * if you touch one of them.
+ *
+ * Scenarios covered (matches the PR description):
+ *   - Happy path: 3 popular creators, 5 new videos each → 15 new ids
+ *   - Mixed new + existing: 5 scraped, 3 already in DB → 2 new
+ *   - Scrape error on one creator → others still process, scrapeError set,
+ *     no exception thrown
+ *   - Disconnected creator skipped (we model this via isPopular = false
+ *     because PublicCreator has no disconnectedAt — see PR notes)
+ *   - Non-popular creator skipped (isPopular = false)
+ *   - Scoped creatorId path: only that creator syncs
+ *   - ENABLED=false → tick no-ops
+ *   - Cursor computation: 90-day floor for never-scraped, overlap window
+ *     for previously-scraped
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+// ─── Scrape helpers — mocked at the module boundary ────────────────────────
+const igScrapeMock = vi.hoisted(() => vi.fn());
+const tiktokScrapeMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/scrape/instagram-inspiration", () => ({
+  scrapeInstagramViaRapidApi: (...args: unknown[]) => igScrapeMock(...args),
+}));
+
+vi.mock("@/lib/scrape/tiktok-inspiration", () => ({
+  scrapeTikTokInspiration: (...args: unknown[]) => tiktokScrapeMock(...args),
+}));
+
+// ─── Prisma mock — minimal surface used by syncCreator + the test driver ──
+const prismaMock = vi.hoisted(() => ({
+  publicCreator: {
+    findUnique: vi.fn(),
+    findMany: vi.fn(),
+    update: vi.fn(),
+  },
+  publicCreatorVideo: {
+    findMany: vi.fn(),
+    upsert: vi.fn(),
+  },
+}));
+
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+
+// ─── Imports AFTER mocks ─────────────────────────────────────────────────
+import { syncCreator, computeSyncCursor } from "@/lib/popular-creator-sync";
+
+// ─── Fixture helpers ─────────────────────────────────────────────────────
+
+interface VideoFixture {
+  platformVideoId: string;
+  caption: string | null;
+  thumbnailUrl: string | null;
+  mediaUrl?: string | null;
+  postUrl: string;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: Date;
+}
+
+const RECENT = () => new Date(Date.now() - 60 * 60 * 1000); // 1h ago
+
+function video(id: string, overrides: Partial<VideoFixture> = {}): VideoFixture {
+  return {
+    platformVideoId: id,
+    caption: `caption ${id}`,
+    thumbnailUrl: `https://cdn/${id}.jpg`,
+    mediaUrl: `https://cdn/${id}.mp4`,
+    postUrl: `https://example.com/${id}`,
+    viewCount: 1000,
+    likeCount: 50,
+    commentCount: 5,
+    postedAt: RECENT(),
+    ...overrides,
+  };
+}
+
+interface CreatorFixture {
+  id: string;
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  username: string;
+  isPopular: boolean;
+  lastScrapedAt: Date | null;
+}
+
+function creator(overrides: Partial<CreatorFixture> = {}): CreatorFixture {
+  return {
+    id: "c1",
+    platform: "INSTAGRAM",
+    username: "alice",
+    isPopular: true,
+    lastScrapedAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  // resetAllMocks (not clearAllMocks) — the latter leaves `mockResolvedValueOnce`
+  // queues intact across tests, which causes earlier syncCreator tests' empty
+  // `[]` queues to bleed into the driver tests and incorrectly clear the
+  // existing-rows lookup. resetAllMocks wipes queues AND implementations, so
+  // we re-install the persistent ones below.
+  vi.resetAllMocks();
+  // Default: upsert returns a new row id derived from the platformVideoId.
+  prismaMock.publicCreatorVideo.upsert.mockImplementation(
+    async ({
+      where,
+    }: {
+      where: {
+        creatorId_platformVideoId: { creatorId: string; platformVideoId: string };
+      };
+    }) => ({
+      id: `row-${where.creatorId_platformVideoId.platformVideoId}`,
+    }),
+  );
+  prismaMock.publicCreator.update.mockResolvedValue({ id: "c1" });
+});
+
+// ─── computeSyncCursor — pure ────────────────────────────────────────────
+
+describe("computeSyncCursor", () => {
+  it("returns the 90-day floor when the creator has never been scraped", () => {
+    const now = new Date("2026-05-25T00:00:00Z");
+    const cursor = computeSyncCursor(null, now, 7, 90);
+    const expected = new Date(
+      now.getTime() - 90 * 24 * 60 * 60 * 1000,
+    ).getTime();
+    expect(cursor.getTime()).toBe(expected);
+  });
+
+  it("returns (lastScrapedAt - overlapDays) when within the lookback window", () => {
+    const now = new Date("2026-05-25T00:00:00Z");
+    const lastScraped = new Date("2026-05-20T00:00:00Z");
+    const cursor = computeSyncCursor(lastScraped, now, 7, 90);
+    const expected = new Date(
+      lastScraped.getTime() - 7 * 24 * 60 * 60 * 1000,
+    ).getTime();
+    expect(cursor.getTime()).toBe(expected);
+  });
+
+  it("floors at now - maxLookbackDays even when lastScrapedAt is ancient", () => {
+    const now = new Date("2026-05-25T00:00:00Z");
+    // Last scraped a year ago — overlap of 7d would push the cursor even
+    // further back, but the 90-day floor should win.
+    const lastScraped = new Date("2025-05-25T00:00:00Z");
+    const cursor = computeSyncCursor(lastScraped, now, 7, 90);
+    const floor = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000).getTime();
+    expect(cursor.getTime()).toBe(floor);
+  });
+});
+
+// ─── syncCreator — happy path ────────────────────────────────────────────
+
+describe("syncCreator", () => {
+  it("returns all-new ids when no existing rows match", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", platform: "INSTAGRAM" }),
+    );
+    const videos = [video("v1"), video("v2"), video("v3"), video("v4"), video("v5")];
+    igScrapeMock.mockResolvedValueOnce(videos);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const result = await syncCreator("c1");
+    expect(result.newVideoCount).toBe(5);
+    expect(result.updatedVideoCount).toBe(0);
+    expect(result.newVideoIds).toHaveLength(5);
+    expect(result.error).toBeUndefined();
+
+    // lastScrapedAt bumped + scrapeError cleared
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "c1" },
+        data: expect.objectContaining({ scrapeError: null }),
+      }),
+    );
+  });
+
+  it("classifies scraped videos as new vs updated based on existing rows", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(creator({ id: "c1" }));
+    const videos = [video("v1"), video("v2"), video("v3"), video("v4"), video("v5")];
+    igScrapeMock.mockResolvedValueOnce(videos);
+    // 3 already exist; v4 + v5 are new.
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([
+      { platformVideoId: "v1" },
+      { platformVideoId: "v2" },
+      { platformVideoId: "v3" },
+    ]);
+
+    const result = await syncCreator("c1");
+    expect(result.newVideoCount).toBe(2);
+    expect(result.updatedVideoCount).toBe(3);
+    expect(result.newVideoIds).toEqual(["row-v4", "row-v5"]);
+  });
+
+  it("filters out videos older than the overlap cursor", async () => {
+    // 7-day overlap from a scrape that ran 1 day ago → cursor is 8 days
+    // ago. A 30-day-old video is past the cursor and should be dropped.
+    const lastScrapedAt = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ lastScrapedAt }),
+    );
+    igScrapeMock.mockResolvedValueOnce([
+      video("recent", { postedAt: new Date(Date.now() - 60 * 60 * 1000) }),
+      video("old", {
+        postedAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),
+      }),
+    ]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const result = await syncCreator("c1", { overlapDays: 7 });
+    expect(result.newVideoCount).toBe(1);
+    // Only the recent video should have been upserted.
+    expect(prismaMock.publicCreatorVideo.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("records scrapeError and returns error without throwing on scrape failure", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(creator({ id: "c1" }));
+    igScrapeMock.mockRejectedValueOnce(new Error("rapid-api 429"));
+
+    const result = await syncCreator("c1");
+    expect(result.error).toMatch(/rapid-api 429/);
+    expect(result.newVideoCount).toBe(0);
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ scrapeError: expect.stringMatching(/429/) }),
+      }),
+    );
+    // No upsert calls — the scrape failed before write.
+    expect(prismaMock.publicCreatorVideo.upsert).not.toHaveBeenCalled();
+  });
+
+  it("skips non-popular creators with skipReason=not-popular", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ isPopular: false }),
+    );
+    const result = await syncCreator("c1");
+    expect(result.skipped).toBe(true);
+    expect(result.skipReason).toBe("not-popular");
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(tiktokScrapeMock).not.toHaveBeenCalled();
+  });
+
+  it("skips YouTube creators with TODO marker", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ platform: "YOUTUBE" }),
+    );
+    const result = await syncCreator("c1");
+    expect(result.skipped).toBe(true);
+    expect(result.skipReason).toBe("youtube-not-implemented");
+  });
+
+  it("handles missing creator gracefully", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(null);
+    const result = await syncCreator("missing");
+    expect(result.skipped).toBe(true);
+    expect(result.skipReason).toBe("creator-not-found");
+  });
+
+  it("routes TikTok creators through the TikTok scraper", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ platform: "TIKTOK", username: "bob" }),
+    );
+    tiktokScrapeMock.mockResolvedValueOnce([video("t1")]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const result = await syncCreator("c1");
+    expect(tiktokScrapeMock).toHaveBeenCalledWith("bob", 20);
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(result.newVideoCount).toBe(1);
+  });
+
+  it("clears scrapeError on a healthy empty scrape", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(creator());
+    igScrapeMock.mockResolvedValueOnce([]); // no videos returned
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const result = await syncCreator("c1");
+    expect(result.error).toBeUndefined();
+    expect(result.newVideoCount).toBe(0);
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ scrapeError: null }),
+      }),
+    );
+  });
+});
+
+// ─── Worker tick driver — replicates worker/popular-creator-daily-sync's loop
+// ────────────────────────────────────────────────────────────────────────
+//
+// We don't import the worker module (it registers BullMQ side effects at
+// load). Instead this small driver mirrors its outer loop so we can verify
+// the tick semantics (skip disabled, scope to creatorId, enqueue new ids).
+
+interface FakeQueue {
+  add: (name: string, data: unknown) => Promise<unknown>;
+}
+
+async function runTickForTest(opts: {
+  enabled: boolean;
+  scopedCreatorId?: string;
+  queue: FakeQueue;
+}): Promise<{
+  creatorsSynced: number;
+  newVideos: number;
+  errors: number;
+  newVideoIds: string[];
+}> {
+  if (!opts.enabled) {
+    return { creatorsSynced: 0, newVideos: 0, errors: 0, newVideoIds: [] };
+  }
+
+  const creators = opts.scopedCreatorId
+    ? await prismaMock.publicCreator.findMany({
+        where: { id: opts.scopedCreatorId, isPopular: true },
+        select: { id: true, username: true, platform: true },
+      })
+    : await prismaMock.publicCreator.findMany({
+        where: { isPopular: true },
+        orderBy: { lastScrapedAt: "asc" },
+        select: { id: true, username: true, platform: true },
+      });
+
+  let creatorsSynced = 0;
+  let newVideos = 0;
+  let errors = 0;
+  const newVideoIds: string[] = [];
+
+  for (const c of creators as Array<{ id: string }>) {
+    const result = await syncCreator(c.id, {
+      overlapDays: 7,
+      videoLimit: 20,
+    });
+    if (result.skipped) continue;
+    if (result.error) {
+      errors++;
+    } else {
+      creatorsSynced++;
+      newVideos += result.newVideoCount;
+      newVideoIds.push(...result.newVideoIds);
+    }
+  }
+
+  if (newVideoIds.length > 0) {
+    await opts.queue.add("daily-sync-enrich", { videoIds: newVideoIds });
+  }
+
+  return { creatorsSynced, newVideos, errors, newVideoIds };
+}
+
+describe("daily sync tick (driver)", () => {
+  it("happy path — 3 creators × 5 new videos → 15 enrich-enqueue ids", async () => {
+    const creators = [
+      creator({ id: "c1", username: "alice" }),
+      creator({ id: "c2", username: "bob" }),
+      creator({ id: "c3", username: "carol" }),
+    ];
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce(creators);
+
+    // Per-creator: 5 scraped videos, none in the existing-ids set.
+    for (let i = 0; i < 3; i++) {
+      prismaMock.publicCreator.findUnique.mockResolvedValueOnce(creators[i]);
+      igScrapeMock.mockResolvedValueOnce([
+        video(`v${i}-a`),
+        video(`v${i}-b`),
+        video(`v${i}-c`),
+        video(`v${i}-d`),
+        video(`v${i}-e`),
+      ]);
+      prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+    }
+
+    const addMock = vi.fn().mockResolvedValue({ id: "j1" });
+    const queue: FakeQueue = { add: addMock };
+    const tick = await runTickForTest({ enabled: true, queue });
+
+    expect(tick.creatorsSynced).toBe(3);
+    expect(tick.newVideos).toBe(15);
+    expect(tick.errors).toBe(0);
+    expect(tick.newVideoIds).toHaveLength(15);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    expect(queue.add).toHaveBeenCalledWith(
+      "daily-sync-enrich",
+      expect.objectContaining({ videoIds: expect.arrayContaining(["row-v0-a"]) }),
+    );
+  });
+
+  it("mixed new + existing — 5 scraped, 3 known → 2 new enqueued", async () => {
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([
+      creator({ id: "c1" }),
+    ]);
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(creator({ id: "c1" }));
+    igScrapeMock.mockResolvedValueOnce([
+      video("v1"),
+      video("v2"),
+      video("v3"),
+      video("v4"),
+      video("v5"),
+    ]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([
+      { platformVideoId: "v1" },
+      { platformVideoId: "v2" },
+      { platformVideoId: "v3" },
+    ]);
+
+    const addMock = vi.fn().mockResolvedValue({ id: "j1" });
+    const queue: FakeQueue = { add: addMock };
+    const tick = await runTickForTest({ enabled: true, queue });
+
+    expect(tick.newVideos).toBe(2);
+    expect(tick.newVideoIds).toEqual(["row-v4", "row-v5"]);
+    expect(queue.add).toHaveBeenCalledTimes(1);
+  });
+
+  it("scrape error on one creator — others still process, no throw", async () => {
+    const c1 = creator({ id: "c1", username: "alice" });
+    const c2 = creator({ id: "c2", username: "bob" });
+    const c3 = creator({ id: "c3", username: "carol" });
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([c1, c2, c3]);
+
+    // c1 → success
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(c1);
+    igScrapeMock.mockResolvedValueOnce([video("v1")]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    // c2 → throws on scrape
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(c2);
+    igScrapeMock.mockRejectedValueOnce(new Error("rapid-api 429"));
+
+    // c3 → success
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(c3);
+    igScrapeMock.mockResolvedValueOnce([video("v3")]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const addMock = vi.fn().mockResolvedValue({ id: "j1" });
+    const queue: FakeQueue = { add: addMock };
+    const tick = await runTickForTest({ enabled: true, queue });
+
+    expect(tick.creatorsSynced).toBe(2);
+    expect(tick.errors).toBe(1);
+    expect(tick.newVideos).toBe(2);
+    // c2's scrapeError was persisted as part of syncCreator's catch path.
+    expect(prismaMock.publicCreator.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "c2" },
+        data: expect.objectContaining({
+          scrapeError: expect.stringMatching(/429/),
+        }),
+      }),
+    );
+  });
+
+  it("non-popular creator skipped (findMany filters them out)", async () => {
+    // Driver's findMany filter excludes non-popular creators. Simulate by
+    // returning only popular ones.
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([
+      creator({ id: "c1", isPopular: true }),
+    ]);
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", isPopular: true }),
+    );
+    igScrapeMock.mockResolvedValueOnce([video("v1")]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const addMock = vi.fn().mockResolvedValue({ id: "j1" });
+    const queue: FakeQueue = { add: addMock };
+    const tick = await runTickForTest({ enabled: true, queue });
+
+    expect(tick.creatorsSynced).toBe(1);
+    // Verify the findMany was called with isPopular: true.
+    expect(prismaMock.publicCreator.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ isPopular: true }),
+      }),
+    );
+  });
+
+  it("scoped creatorId — only that creator syncs", async () => {
+    const c = creator({ id: "scoped-id", username: "scoped" });
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([c]);
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(c);
+    igScrapeMock.mockResolvedValueOnce([video("v1")]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const addMock = vi.fn().mockResolvedValue({ id: "j1" });
+    const queue: FakeQueue = { add: addMock };
+    const tick = await runTickForTest({
+      enabled: true,
+      scopedCreatorId: "scoped-id",
+      queue,
+    });
+
+    expect(tick.creatorsSynced).toBe(1);
+    // Verify the scoped findMany filter targets the specific creator id.
+    expect(prismaMock.publicCreator.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "scoped-id", isPopular: true },
+      }),
+    );
+  });
+
+  it("ENABLED=false — tick no-ops entirely", async () => {
+    const queue: FakeQueue = { add: vi.fn() };
+    const tick = await runTickForTest({ enabled: false, queue });
+
+    expect(tick.creatorsSynced).toBe(0);
+    expect(tick.newVideos).toBe(0);
+    expect(prismaMock.publicCreator.findMany).not.toHaveBeenCalled();
+    expect(igScrapeMock).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it("does not enqueue enrich when there are zero new videos", async () => {
+    prismaMock.publicCreator.findMany.mockResolvedValueOnce([
+      creator({ id: "c1" }),
+    ]);
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(creator({ id: "c1" }));
+    igScrapeMock.mockResolvedValueOnce([video("v1"), video("v2")]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([
+      { platformVideoId: "v1" },
+      { platformVideoId: "v2" },
+    ]);
+
+    const addMock = vi.fn().mockResolvedValue({ id: "j1" });
+    const queue: FakeQueue = { add: addMock };
+    const tick = await runTickForTest({ enabled: true, queue });
+
+    expect(tick.newVideos).toBe(0);
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+});

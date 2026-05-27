@@ -56,6 +56,14 @@ import "./trend-enrich";
 // Research-agent overhaul Phase 2.3: enriches PublicCreatorVideo rows for
 // popular-curator creators using the same pipeline as trend-enrich.
 import "./popular-creator-enrich";
+// Daily incremental sync over every popular creator — scrapes the latest
+// 20 videos per creator and enqueues newly-inserted rows for same-day
+// enrichment. Runs alongside (NOT in place of) the existing scrapeQueue
+// hourly cron, which still handles the broader public-creator pool.
+import "./popular-creator-daily-sync";
+// Research-agent overhaul Phase 3: clusters enriched videos by embedding
+// cosine similarity and auto-publishes new TrendingFormat rows daily.
+import "./format-discover";
 import "./inspiration-ask";
 
 /** Helper to record a service heartbeat after a cron/job run. */

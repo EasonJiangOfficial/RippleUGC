@@ -22,6 +22,7 @@ import { Prisma } from "@prisma/client";
 import { embedText, hasOpenAIKey } from "./openai";
 import { transcribeFromUrl } from "./deepgram";
 import { classifyFormat } from "./classify";
+import { lookupCachedEnrichment } from "./transcript-cache";
 
 // ─── Hook extraction (pure) ─────────────────────────────────────────────────
 
@@ -108,6 +109,15 @@ export interface EnrichableVideo {
   mediaUrl: string | null;
   /** Existing transcript, if a prior run already produced one. */
   transcript?: string | null;
+  /**
+   * Platform + platformVideoId enable the cross-table cached-transcript
+   * lookup at the top of `enrichVideo` — when the same real-world video
+   * already has a transcript in another enrichment-bearing table (e.g.
+   * `PublicCreatorVideo`), we copy it instead of paying Deepgram again.
+   * Optional for backwards compat; cache-lookup is skipped when missing.
+   */
+  platform?: string | null;
+  platformVideoId?: string | null;
 }
 
 export interface EnrichResult {
@@ -158,6 +168,70 @@ export async function enrichVideo(
   persist: EnrichPersist,
   options: { skipTranscription?: boolean } = {},
 ): Promise<EnrichResult> {
+  // 0. Cross-table cached-transcript lookup — BEFORE any paid API call.
+  //    The same (platform, platformVideoId) can land in multiple tables
+  //    (TrendVideo + PublicCreatorVideo). If another table already has a
+  //    transcript for this exact video, copy it over and short-circuit.
+  //    Skipped silently when the caller doesn't supply platform identifiers
+  //    or when the row already has its own transcript (reuse local).
+  if (
+    !video.transcript &&
+    video.platform &&
+    video.platformVideoId
+  ) {
+    const cached = await lookupCachedEnrichment(
+      video.platform,
+      video.platformVideoId,
+    );
+    if (cached) {
+      // Reuse: write transcript/hook/format + embedding (if available) and
+      // mark the row as enriched. Skip Deepgram + OpenAI classify entirely.
+      await persist.persistScalars({
+        transcript: cached.transcript,
+        hook: cached.hook,
+        format: cached.format,
+        enrichedAt: new Date(),
+      });
+
+      // If the cached row predates the embedding column, regenerate cheaply
+      // (text-embedding-3-small is ~$0.00002 / video).
+      let embedding: number[] | null = cached.embedding;
+      if (!embedding && hasOpenAIKey()) {
+        const embeddingInput = buildEmbeddingInput({
+          hook: cached.hook,
+          caption: video.caption,
+          transcript: cached.transcript,
+        });
+        if (embeddingInput) {
+          try {
+            embedding = await embedText(embeddingInput);
+          } catch (err) {
+            console.warn(
+              `[enrich] cached-row embedding regen failed for ${video.id}:`,
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+        }
+      }
+      if (embedding) {
+        await persist.persistEmbedding(embedding);
+      }
+
+      console.log(
+        `[enrich] cached transcript hit for ${video.platform}:${video.platformVideoId} (source=${cached.source})`,
+      );
+
+      return {
+        enriched: true,
+        skippedReason: "cached",
+        hook: cached.hook,
+        format: cached.format,
+        hasTranscript: true,
+        hasEmbedding: Boolean(embedding),
+      };
+    }
+  }
+
   // Nothing to work with — mark enriched so we don't keep re-scanning it.
   if (!video.caption && !video.mediaUrl) {
     await persist.persistScalars({
@@ -245,6 +319,8 @@ export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResu
       caption: true,
       mediaUrl: true,
       transcript: true,
+      platform: true,
+      platformVideoId: true,
     },
   });
 
@@ -263,6 +339,8 @@ export async function enrichTrendVideo(trendVideoId: string): Promise<EnrichResu
       caption: video.caption,
       mediaUrl: video.mediaUrl,
       transcript: video.transcript,
+      platform: video.platform,
+      platformVideoId: video.platformVideoId,
     },
     {
       persistScalars: async ({ transcript, hook, format, enrichedAt }) => {

@@ -1,0 +1,244 @@
+/**
+ * Popular-creator daily sync worker — research-agent overhaul follow-up.
+ *
+ * A BullMQ repeatable job ticks every 24 hours, walks every PublicCreator
+ * flagged isPopular = true, and runs an incremental scrape via
+ * {@link syncCreator}. Newly-inserted PublicCreatorVideo ids are pushed
+ * into popularCreatorEnrichQueue so they get transcribed + embedded the
+ * same day instead of waiting for the enrich worker's 15-minute tick to
+ * discover them.
+ *
+ * Why this exists separately from scrapeQueue:
+ *   - scrapeQueue's refreshPublicCreator runs the full IG fallback chain
+ *     (web API → RapidAPI → Graph API), burning ~3 API calls per refresh
+ *     even on healthy accounts.
+ *   - This worker uses a single direct call per creator (the canonical
+ *     RapidAPI path for IG, yt-dlp for TikTok) and a 2-second pace, so
+ *     the daily run costs ~PER_CREATOR_VIDEO_LIMIT × creators API calls
+ *     total — well under any platform rate-limit.
+ *
+ * Idempotency: every video write goes through the
+ * (creatorId, platformVideoId) unique constraint via upsert(), so
+ * re-running mid-tick produces zero duplicate rows. The enrich worker's
+ * own `enrichedAt IS NULL` filter prevents double Deepgram calls even
+ * if we over-enqueue here. Runs alongside the existing scrapeQueue cron
+ * — they target different creators (scrapeQueue cron syncs ALL public
+ * creators by oldest-first; this worker only syncs popular ones, more
+ * frequently and with enrichment trigger).
+ *
+ * Registered via a side-effect import from worker/index.ts so Railway
+ * picks it up alongside the publish + enrich workers.
+ */
+import { Worker, Job } from "bullmq";
+import { prisma } from "@/lib/prisma";
+import {
+  popularCreatorDailySyncQueue,
+  popularCreatorEnrichQueue,
+  type PopularCreatorDailySyncJobData,
+} from "@/lib/queue";
+import { syncCreator } from "@/lib/popular-creator-sync";
+import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+
+/** How often the repeatable sync job ticks (default daily). */
+const SYNC_INTERVAL_MS =
+  Number(process.env.POPULAR_CREATOR_SYNC_INTERVAL_MS) || 24 * 60 * 60 * 1000;
+/** Cap on videos pulled per creator per tick — bounds API spend. */
+const PER_CREATOR_VIDEO_LIMIT = 20;
+/** Re-scrape this many days of recent videos to catch view-count drift. */
+const OVERLAP_DAYS = 7;
+/** Spacing between per-creator scrapes — avoids platform rate limits. */
+const PER_CREATOR_DELAY_MS = 2000;
+/** Hard kill switch — set to "false" to disable the daily run entirely. */
+const ENABLED = process.env.POPULAR_CREATOR_SYNC_ENABLED !== "false";
+
+/**
+ * Process one tick. Exported only for tests that drive the loop directly;
+ * production callers go through the BullMQ worker.
+ */
+async function runDailySync(
+  scopedCreatorId?: string,
+): Promise<{
+  creatorsSynced: number;
+  newVideos: number;
+  updatedVideos: number;
+  errors: number;
+}> {
+  if (!ENABLED) {
+    console.log(
+      "[popular-creator-daily-sync] Disabled via POPULAR_CREATOR_SYNC_ENABLED=false — skipping tick",
+    );
+    return { creatorsSynced: 0, newVideos: 0, updatedVideos: 0, errors: 0 };
+  }
+
+  const creators = scopedCreatorId
+    ? await prisma.publicCreator.findMany({
+        where: { id: scopedCreatorId, isPopular: true },
+        select: { id: true, username: true, platform: true },
+      })
+    : await prisma.publicCreator.findMany({
+        where: { isPopular: true },
+        orderBy: { lastScrapedAt: "asc" },
+        select: { id: true, username: true, platform: true },
+      });
+
+  if (creators.length === 0) {
+    console.log(
+      `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=0 new_videos=0 errors=0 (no popular creators${
+        scopedCreatorId ? ` matching id=${scopedCreatorId}` : ""
+      })`,
+    );
+    return { creatorsSynced: 0, newVideos: 0, updatedVideos: 0, errors: 0 };
+  }
+
+  let creatorsSynced = 0;
+  let newVideos = 0;
+  let updatedVideos = 0;
+  let errors = 0;
+  const newVideoIds: string[] = [];
+
+  for (let i = 0; i < creators.length; i++) {
+    const creator = creators[i];
+    try {
+      const result = await syncCreator(creator.id, {
+        overlapDays: OVERLAP_DAYS,
+        videoLimit: PER_CREATOR_VIDEO_LIMIT,
+      });
+
+      if (result.skipped) {
+        // YouTube / not-popular / not-found — counts as neither synced nor
+        // errored; just logged so the operator can spot dropped creators.
+        console.log(
+          `[popular-creator-daily-sync] @${creator.username} (${creator.platform}): skipped (${result.skipReason})`,
+        );
+      } else if (result.error) {
+        errors++;
+        // syncCreator already persisted scrapeError on the creator row.
+        console.warn(
+          `[popular-creator-daily-sync] @${creator.username} (${creator.platform}): scrape error — ${result.error}`,
+        );
+      } else {
+        creatorsSynced++;
+        newVideos += result.newVideoCount;
+        updatedVideos += result.updatedVideoCount;
+        newVideoIds.push(...result.newVideoIds);
+        console.log(
+          `[popular-creator-daily-sync] @${creator.username} (${creator.platform}): new=${result.newVideoCount} updated=${result.updatedVideoCount}`,
+        );
+      }
+    } catch (err) {
+      // syncCreator should never throw (its own catch wraps everything),
+      // but a defensive net here means one creator's surprise bug can't
+      // sink the whole tick.
+      errors++;
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[popular-creator-daily-sync] @${creator.username} (${creator.platform}): unexpected exception — ${msg}`,
+      );
+    }
+
+    if (i < creators.length - 1) {
+      await new Promise((r) => setTimeout(r, PER_CREATOR_DELAY_MS));
+    }
+  }
+
+  // Enqueue same-day enrichment for the freshly-inserted videos. The
+  // enrich worker also filters by enrichedAt IS NULL, so even if a video
+  // somehow got enqueued twice (a previous tick's straggler + this tick),
+  // no duplicate Deepgram call ever fires.
+  if (newVideoIds.length > 0) {
+    try {
+      await popularCreatorEnrichQueue.add(
+        "daily-sync-enrich",
+        { videoIds: newVideoIds },
+        { jobId: `daily-sync-enrich-${Date.now()}` },
+      );
+      console.log(
+        `[popular-creator-daily-sync] Enqueued ${newVideoIds.length} new video(s) for same-day enrichment`,
+      );
+    } catch (err) {
+      // Don't fail the whole tick on a queue hiccup — the 15-min enrich
+      // worker will still pick these up via its own poll.
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(
+        `[popular-creator-daily-sync] Failed to enqueue enrichment for ${newVideoIds.length} new videos: ${msg} — they'll be picked up by the next enrich poll`,
+      );
+    }
+  }
+
+  console.log(
+    `[popular-creator-daily-sync] tick=${new Date().toISOString()} creators_synced=${creatorsSynced} new_videos=${newVideos} updated_videos=${updatedVideos} errors=${errors}`,
+  );
+
+  return { creatorsSynced, newVideos, updatedVideos, errors };
+}
+
+const popularCreatorDailySyncWorker = new Worker<PopularCreatorDailySyncJobData>(
+  "popular-creator-daily-sync",
+  async (job: Job<PopularCreatorDailySyncJobData>) => {
+    return runDailySync(job.data.creatorId);
+  },
+  {
+    connection: getRedisConnection(),
+    // Serial — the per-creator 2-second pacing already gates how fast we
+    // hit the scrape APIs; running two of these in parallel would burn
+    // through rate limits.
+    concurrency: 1,
+    // 90s × 44 creators ≈ 90 min worst case. Stall window is comfortably
+    // larger so a long-running tick doesn't get re-claimed.
+    stalledInterval: 30 * 60 * 1000,
+    maxStalledCount: 1,
+  },
+);
+
+popularCreatorDailySyncWorker.on("completed", (job) => {
+  console.log(`[popular-creator-daily-sync] Job ${job.id} completed`);
+});
+
+popularCreatorDailySyncWorker.on("failed", (job, err) => {
+  console.error(
+    `[popular-creator-daily-sync] Job ${job?.id} failed:`,
+    err.message,
+  );
+});
+
+// Register the repeatable daily tick — clear stale schedulers first so a
+// changed interval (env var bump) takes effect on next deploy.
+(async () => {
+  if (!ENABLED) {
+    console.log(
+      "[popular-creator-daily-sync] Disabled — skipping repeatable job registration",
+    );
+    return;
+  }
+  try {
+    const repeatables =
+      await popularCreatorDailySyncQueue.getRepeatableJobs();
+    for (const r of repeatables) {
+      await popularCreatorDailySyncQueue.removeRepeatableByKey(r.key);
+    }
+    await popularCreatorDailySyncQueue.add(
+      "daily-tick",
+      {},
+      {
+        repeat: { every: SYNC_INTERVAL_MS },
+        jobId: "popular-creator-daily-sync-tick",
+      },
+    );
+    console.log(
+      `[popular-creator-daily-sync] Repeatable daily sync registered (every ${Math.round(
+        SYNC_INTERVAL_MS / 60_000,
+      )} min)`,
+    );
+  } catch (err) {
+    console.error(
+      "[popular-creator-daily-sync] Failed to register repeatable job:",
+      err,
+    );
+  }
+})();
+
+console.log(
+  "[popular-creator-daily-sync] Ready — listening for popular-creator-daily-sync jobs",
+);
+
+export { popularCreatorDailySyncWorker, runDailySync };
