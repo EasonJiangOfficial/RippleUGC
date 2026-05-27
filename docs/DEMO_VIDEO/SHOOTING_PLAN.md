@@ -1,7 +1,471 @@
-# RippleUGC Demo Video — Shooting Plan (v1)
+# RippleUGC Demo Video — Shooting Plan (v2 — Codex-revised)
 
-> Master shot list. Every word, font, layout, animation, color, and frame
-> timing is specified here. The Remotion implementation reads from this file.
+> **v2 — May 27, 2026 — Codex creative-director pass.** Reorders the narrative
+> to inspire → schedule → warmup → publish → earn → feedback → portfolio
+> proof. Tightens to 58 s. Replaces feature-checklist storytelling with a
+> single creator's story (`@kira.studio`) carried through every shot.
+> Replaces animation-only surprises with product-causal surprises.
+>
+> The v1 section below this header is **superseded** for canvas/timing but
+> preserved for the per-shot motion catalog — those animation choreographies
+> still apply to the renamed v2 shots noted in the reorder map.
+>
+> **Format**: 1920×1080 at 30 fps. Target duration: 58 s (1740 frames). Hard
+> cap: 75 s (2250 frames).
+
+---
+
+## v2 — Narrative arc (the through-line)
+
+One protagonist: **@kira.studio**, a beauty creator working with Ribbon Studio
+brands. Every shot is a beat in her single workflow this morning:
+
+1. **Open** — the question "what if your UGC posted itself?"
+2. **Inspiration** — she opens RippleUGC, the agent surfaces a hot format for
+   her niche.
+3. **Schedule + warmup** — she drops a video into a slot; the system reveals
+   it's been silently warming her account FOR THIS POST since 4:59 ago.
+   (The warmup is the *cause* of the next shot's reach, not a separate
+   feature — Codex fix #4.)
+4. **Publish** — one tap, the post fans out to IG/TT/YT. Status pills flip
+   live.
+5. **Earn** — the same post's views tick up, calculator chip snaps in,
+   payout drawer slides — money lands in her bank. Confetti tied to the
+   payout.
+6. **Feedback loop** — Discord embed of the SAME post; brand approves the
+   *next* episode, a portfolio link generates itself from her posted work.
+   (Portfolio becomes a 3 s payoff INSIDE shot 6, not a separate 10 s
+   feature — Codex fix #2.)
+7. **Outro** — wordmark + CTA. The shot 6 portfolio link becomes the URL
+   pill in the outro.
+
+This is the *closed-loop* product story: a single creator goes from idea →
+published → paid → repeat, in 58 seconds.
+
+---
+
+## v2 — Shot table (CANONICAL)
+
+| # | v2 Title | Frames | Duration | Canvas | v1 source shots |
+|---|---|---|---|---|---|
+| 1 | Cold open — "What if your UGC posted itself?" | 0–119 | 4.0 s | Dark `#09090b` | v1 shot 1 |
+| 2 | Inspiration — agent finds Kira's hook | 120–359 | 8.0 s | Light | v1 shot 2 (compressed from 12 s) |
+| 3 | Schedule + warmup — the silent prep | 360–599 | 8.0 s | Light | v1 shot 5 (reordered — was after publish) |
+| 4 | Publish — fan-out IG/TT/YT, reach spikes | 600–869 | 9.0 s | Light | v1 shot 4 + reach-spike from v1 shot 5C |
+| 5 | Earn — counter, payout, paid | 870–1199 | 11.0 s | Light | v1 shot 3 |
+| 6 | Feedback + portfolio payoff | 1200–1589 | 13.0 s | Light → Discord-dark inset | v1 shots 6 + 7 (merged & compressed) |
+| 7 | Outro CTA | 1590–1739 | 5.0 s | Dark `#09090b` | v1 shot 8 |
+| **Total** | | **1740** | **58.0 s** | | |
+
+Removed v1 shots: none — but v1 shot 7 (portfolio) is now a 5 s payoff
+inside v2 shot 6, and v1 shot 5 (warmup) is now causally upstream of
+publish.
+
+### Narrative cut map (the through-line)
+- **1 → 2**: dark question lifts to light dashboard — `@kira.studio` is
+  visible in the corner.
+- **2 → 3**: she ticks the format card to "use this", which becomes the
+  scheduled card in shot 3.
+- **3 → 4**: warmup countdown hits 00:00 → the SAME schedule card
+  transitions into a publish moment.
+- **4 → 5**: the live post's view counter is the SAME ticking number that
+  becomes earnings.
+- **5 → 6**: the paid notification's "next video?" CTA opens the Discord
+  embed of her next clip.
+- **6 → 7**: the auto-generated portfolio URL `kira.ripplesite.app` morphs
+  into the RippleUGC wordmark.
+
+Every transition is a **shared element** carrying meaning. No checklist
+cuts.
+
+### v2 product-causal surprises (Codex fix #4)
+| Shot | Surprise (causal, not decorative) |
+|---|---|
+| 1 | RGB-split on "?" (kept — frame 84) |
+| 2 | Cursor flies past a bystander card and lifts it — the agent is *finding* things, not just showing them |
+| 3 | At frame 540 the user realizes the timer has been counting since BEFORE she clicked schedule — the warmup pre-emptively started. A retroactive "wait, it already knew" reveal. |
+| 4 | Reach line spikes 4.2× *because of the warmup* — explicit tie-back to shot 3 |
+| 5 | Slot-machine digit roll (kept) + the payout amount IS the campaign view-bonus from the live post (cross-shot tie) |
+| 6 | The Discord thread auto-generates a portfolio link AT 00:00 of the conversation — the brand asks "got more?" and the link materializes in 12 frames |
+| 7 | Wordmark assembles from the portfolio's URL string letters (Notion-style logotype morph) |
+
+7/7 shots — every surprise rooted in a product behavior, not just animation.
+
+### v2 detail spec — sections below
+
+The detailed per-shot specs for v2 below this point supersede the v1 plan.
+
+---
+
+## Shot 1 — Cold Open (0–119) — UNCHANGED from v1
+
+(See v1 detail later in this file — frames + animation unchanged.)
+
+**Single change**: the corner `RIPPLEUGC` eyebrow at frame 6 is now joined
+at frame 18 by a second micro-label: `featuring @kira.studio · beauty
+creator` in 11 px Inter Medium `#a1a1aa`, fading in on its own typewriter.
+This **introduces the protagonist** before her name appears on the
+dashboard in shot 2.
+
+---
+
+## Shot 2 — Inspiration (120–359) — Compressed to 8 s
+
+### Intent
+Agent surfaces a hot format for Kira. SHOW the find, don't tour the page.
+
+### Sub-shots
+- **2A (120–179, 2 s)**: Greeting + headline.
+- **2B (180–269, 3 s)**: Agent runs — cards animate as they're "discovered".
+- **2C (270–359, 3 s)**: One format card lights up as THE answer, Kira
+  clicks "use this".
+
+### 2A — Greeting (120–179)
+- Eyebrow `INSPIRATION` blue `#2563eb` dot at top-left.
+- Above the headline, a 14 px Inter Medium personal greeting (referencing
+  the real dashboard pattern): `Good morning, *Kira*.`
+  - "Kira" Caslon Display italic 16 px shimmer (just like the live
+    `app/dashboard/page.tsx` greeting).
+- Headline at frame 140: `*Inspiration* on tap.` (compressed from v1 — no
+  sub-line. The greeting carries the personal touch.)
+
+### 2B — Agent runs (180–269)
+**This is where v1's grid-tour is replaced with a single agent action**:
+- Center of screen: the AskPanel input scales in. A visible cursor lands
+  in it and **types itself** (Notion-style):
+  `What's working for beauty creators this week?` at 22 px.
+  Char rate 1/frame.
+- As soon as typing completes (frame ~235), 6 candidate `PopularCreatorCard`
+  thumbnails fly in from the right edge in a fan, **then** 3
+  `TrendingFormatCard`s fly in from below. They cascade with stagger 4
+  frames. NO grid tour — they're being *summoned by the agent*.
+- During the fly-in, a `Loader2` icon spins next to the question chip.
+
+### 2C — The answer (270–359)
+- At frame 270, all but ONE format card grey out (opacity → 0.3, blur
+  4 px). The remaining card: `Get Ready With Me — Niche Edition` lights up
+  with conic-gradient border ring and rises `y: -8 px` on a spring.
+- A `CitationCard` materializes below it: `12.4M views on similar formats
+  this week · 8 references` with a 6×16 px sparkline of view counts.
+- Frame 340: the cursor moves to the card and clicks a `Use this format`
+  primary button (which appeared at frame 320 with a small spring pop).
+- Frame 355: the card lifts off the surface (y: 0 → -40, scale 1 → 1.08,
+  shadow expands) and **continues moving up-and-off** out of the top of the
+  frame — this becomes the entry of shot 3.
+
+### Surprise moment
+The grey-out at frame 270. The viewer expects more cards to be shown — but
+6 of them dim and one rises. The agent is *opinionated*, not exhaustive.
+
+### Why this isn't generic
+- No tour-the-page, just one decisive find
+- Cursor is a character driving the search
+- Cards arrive in service of the question, not as a grid for the eye
+
+---
+
+## Shot 3 — Schedule + Warmup (360–599) — REORDERED upstream of publish
+
+### Intent
+The card from shot 2 lands in a calendar slot. The warmup REVEALS that it's
+already been running for 4:59 — i.e., RippleUGC *anticipated* the schedule.
+This is the Codex-flagged "it already warmed this exact post" surprise.
+
+### Sub-shots
+- **3A (360–419, 2 s)**: Format card lands in calendar slot.
+- **3B (420–509, 3 s)**: A subtle timer overlay reveals the warmup has been
+  running.
+- **3C (510–569, 2 s)**: The browser silhouette scrolls (warming evidence).
+- **3D (570–599, 1 s)**: Countdown hits 00:00 — transition to shot 4.
+
+### 3A — Schedule slot (360–419)
+- The card from shot 2 enters from the top edge, decelerates (spring
+  220/16), and **drops into a calendar slot at "Wed 10:00 AM"** on a
+  `PostCalendar` grid covering the right 60% of the screen.
+- A magnetic snap (Cron-style) when it lands. Slot border lights green.
+- LEFT 40% of screen: eyebrow `SCHEDULE` violet `#6366f1` dot. Headline:
+  `Drop. *Done.*` ("Done." in Caslon italic shimmer 1.12×.)
+
+### 3B — Warmup overlay reveal (420–509)
+- At frame 420, a small chip materializes under the just-scheduled card:
+  `⏱ warmup in progress · 04:33 elapsed`. The countdown number is
+  tabular-nums.
+- The user (Kira's cursor) hovers the chip, and at frame 460 a small
+  tooltip floats up: `started 4:59 before your slot — predicted from your
+  posting cadence`. **This is the product-causal surprise**: the system
+  guessed correctly when she'd schedule.
+- The chip pulses gently (1px box-shadow spread loop) — alive.
+
+### 3C — Browser silhouette (510–569)
+- The right 60% of screen briefly turns translucent (opacity → 0.6) and a
+  small browser overlay materializes in the foreground showing the
+  Instagram explore feed scrolling.
+- Hearts fly out of posts into a counter in the top-right `+47 likes given,
+  +312 scrolls, +18 watches` — exactly like the v1 shot 5B but in 60
+  frames instead of 90.
+
+### 3D — Countdown completes (570–599)
+- The countdown ring (small, top-right corner) ticks `00:03 → 00:00`. At
+  00:00 the schedule card LIFTS off the calendar and pulses with a green
+  ring — the moment is the publish trigger.
+- The card continues motion into shot 4 (shared-element transition).
+
+### Surprise moment
+The tooltip at frame 460 ("started 4:59 before your slot — predicted from
+your posting cadence"). This reframes the entire feature from a *gimmick*
+to a *system that anticipates you*.
+
+---
+
+## Shot 4 — Publish — fan-out + reach spike (600–869) — 9 s
+
+### Intent
+Same card from shot 3 fans out to IG/TT/YT (v1 shot 4 motion), then
+**immediately** the reach chart spikes (v1 shot 5C, now in shot 4) — the
+warmup's payoff is now tied to publishing, not split across two shots.
+
+### Sub-shots
+- **4A (600–659, 2 s)**: Card splits into 3, lands on platform glyphs.
+- **4B (660–719, 2 s)**: Status pills cascade `scheduled → publishing →
+  live`.
+- **4C (720–809, 3 s)**: Reach line chart spikes 4.2× — tied EXPLICITLY to
+  the warmup with a callout: `4.2× initial reach · warmup paying off`.
+- **4D (810–869, 2 s)**: Pull back to calendar view, posts populating
+  across the week.
+
+### 4A — Fan-out (600–659)
+- Verbatim v1 shot 4B motion (card splits, taffy stretch, lands on
+  IG/TT/YT). Compressed from 4 s to 2 s by tightening stagger from 6 frames
+  to 3 frames.
+- Eyebrow `PUBLISHING` rotates color IG-pink → TT-black → YT-red as each
+  child lands.
+
+### 4B — Status pills (660–719)
+- Verbatim v1 4C — 3D-flip pills cascading. Tightened to 2 s.
+
+### 4C — Reach spike (720–809)
+- A `PerformanceGraph`-style line chart materializes below the 3 platform
+  versions. The line draws left to right over 30 frames.
+- Frame 750: **the line spikes** at the moment-of-publish marker, jumping
+  to 4.2× baseline. Emerald color `#059669`.
+- Frame 770: callout label: `4.2× initial reach · warmup paying off
+  ←` with a tiny arrow pointing BACK to the warmup chip (still visible at
+  the top-right corner from shot 3).
+- This is the **causal payoff**: viewers SEE warmup → publish → spike as
+  one chain.
+
+### 4D — Calendar pullback (810–869)
+- Verbatim v1 4D — zoom out to calendar. Tightened by 2 frames.
+
+### Surprise moment (v2)
+The arrow at frame 770 pointing back to the warmup chip — visually
+*proving* causality across shots. Not just "warmup is a feature", but
+"warmup CAUSED this spike."
+
+---
+
+## Shot 5 — Earn (870–1199) — 11 s
+
+### Intent
+Kira's post earned money. Same view counter ticks up — and BECOMES her
+payout. Counter is the protagonist (v1 shot 3 motion, retimed).
+
+### Sub-shots
+- **5A (870–929, 2 s)**: View counter from shot 4 morphs into earnings
+  counter.
+- **5B (930–1019, 3 s)**: View-bonus chip snaps in.
+- **5C (1020–1109, 3 s)**: Payout drawer slides.
+- **5D (1110–1199, 3 s)**: Confetti + "Paid out" notification.
+
+### 5A — Counter morph (870–929)
+- The view-counter from shot 4 (the "894,772 views" number) sits center-
+  screen at 64 px. At frame 880, **the unit changes**: `894,772 views`
+  recolor pulses, then digit by digit the value transforms into
+  `$1,341.50 earned` over 24 frames (1 digit per 3 frames). Color emerald.
+- Eyebrow `EARNINGS` emerald `#059669` dot.
+- Headline materializes at 96 px: `Track *every* dollar.`
+
+### 5B — View-bonus chip (930–1019)
+- Verbatim v1 3B — campaign card right side, magnetic-snap chip with
+  conic ring pulse. Tightened slightly.
+- The chip's text now reads: `+$0.50/1K @ 500K threshold reached
+  ✓ — Spring Cosmetics`, matching the campaign from shot 2 (the very
+  format she picked).
+
+### 5C — Payout drawer (1020–1109)
+- Verbatim v1 3C — slide-in payout table from right edge. Table values:
+  | Spring Cosmetics S/26 | 894K | $1.50/1K | $1,341 |
+  | Snackfit Q2 | 412K | $2.00/1K | $824 |
+  | Skinjoy | 1.2M | $1.00/1K | $1,200 |
+  | Tier 3 bonus | — | — | $500 |
+  | **Total May** | | | **$3,865** |
+
+### 5D — Paid out (1110–1199)
+- Verbatim v1 3D — confetti, `CheckCircle2`, `Paid out to bank ending 4831
+  ✓`. Then at frame 1180, a Toast slides from top-right: `Brand request:
+  Ribbon Studio wants 1 more clip · 💬 open in Discord` (we'll use the
+  lucide `MessageCircle` icon, not an emoji, in implementation).
+- The toast is the **causal bridge to shot 6**: the brand is asking for
+  more.
+
+### Surprise moment (v2)
+The view-counter morphing INTO the earnings counter (not just appearing as
+a new number). The same number that drove reach drives revenue — the
+viewer sees the economics directly.
+
+---
+
+## Shot 6 — Feedback + Portfolio payoff (1200–1589) — 13 s
+
+### Intent
+Discord shows the brand's next-clip request. The thread reveals a
+*portfolio link auto-generated from Kira's posted work* as a one-line
+flex — collapsing v1 shot 7 into a payoff inside this scene.
+
+### Sub-shots
+- **6A (1200–1259, 2 s)**: Discord embed materializes, brand types
+  request.
+- **6B (1260–1379, 4 s)**: Kira responds. Brand asks "got more like this?".
+- **6C (1380–1469, 3 s)**: Portfolio link auto-generates — a small chip
+  appears with conic-border. Clicking it opens a tiny browser frame
+  showing kira.ripplesite.app.
+- **6D (1470–1559, 3 s)**: Portfolio site populates (compressed v1 7C —
+  hero + brands grid + CTA) in a single column inside the chat embed —
+  60% scale.
+- **6E (1560–1589, 1 s)**: Brand approves with a checkmark, "you're paid
+  + booked".
+
+### 6A — Discord embed (1200–1259)
+- LEFT 40%: eyebrow `FEEDBACK` `#5865F2` dot. Headline:
+  `Feedback that *finds you*.`
+- RIGHT 60%: Discord window materializes (verbatim v1 6A motion). The
+  channel: `# ripple-reviews · 142 members`.
+- First message from `@brand_jess`: "Love this drop, Kira. Got more in
+  this format?" (frame 1230).
+
+### 6B — Conversation (1260–1379)
+- Frame 1280: Kira replies "Yep — here's everything else 👇" (we'll use a
+  lucide `ArrowDown` icon in implementation, not an emoji).
+- Frame 1320: a third message from her: "fresh portfolio live now →
+  kira.ripplesite.app"
+- Frame 1340: the URL chip in her message **starts to glow** with conic
+  border — it's a live preview that's still loading.
+
+### 6C — Portfolio link materializes (1380–1469)
+- Frame 1380: the chip expands into a portfolio preview card embedded in
+  the chat — like a Twitter/X URL preview but with motion.
+- Frame 1395: a tiny `LiveLogStream` overlays for 15 frames showing:
+  `[14:32:09] generating portfolio... ✓` (lucide `Check` icon for the
+  checkmark, not an emoji).
+- Frame 1410: the preview card fills with the portfolio content
+  (compressed paint-in over 60 frames).
+
+### 6D — Portfolio paint-in (1470–1559)
+- Hero header: `Kira Studio` Caslon italic 56 px center, with the actual
+  cosmetics-y placeholder gradient.
+- Sub-headline: `Beauty content for digital-first brands.`
+- Brands logo row: 5 greyscale logo placeholders (BRAND ONE, TWO, THREE,
+  FOUR, FIVE) materializing with stagger.
+- A footer `Get in touch →` chip with a soft `y: -2 px` hover bounce.
+
+### 6E — Approval (1560–1589)
+- Frame 1560: `@brand_jess` posts a final message: "Booked. Sending brief
+  ✉️" (lucide `Mail` icon in actual implementation).
+- Frame 1575: a small chip appears at the bottom of the embed: `+$500
+  briefing · Spring Cosmetics S/26 → contracted`.
+- Frame 1585: gentle conic-border pulse on the kira.ripplesite.app URL —
+  the URL is the bridge into shot 7.
+
+### Surprise moment (v2)
+At frame 1395 — the 15-frame `LiveLogStream` flash showing
+"`generating portfolio... ✓`". The viewer sees the *act* of generation
+embedded in the chat thread, not as a separate scene. The portfolio
+"makes itself" inside the conversation. This is the Codex-flagged
+"product-causal" surprise.
+
+### Why this isn't a generic Discord scene
+- Causal chain: brand requests → Kira shares URL → URL generates live →
+  embed renders → brand books
+- Portfolio isn't a feature tour — it's a flex inside a conversation
+- Approval ends with money + future work, not just an "approved" stamp
+
+---
+
+## Shot 7 — Outro CTA (1590–1739) — UNCHANGED motion from v1 shot 8
+
+### Intent
+Same as v1. Brand mark + CTA.
+
+### Single change for v2
+At frame 1590 (start of shot 7), the URL chip from shot 6
+(`kira.ripplesite.app`) does a Notion-style logotype-morph: the literal
+letters of the URL **rearrange and dissolve** into the letters of
+`RippleUGC` over 30 frames. This is the brand-as-conclusion-to-the-story.
+
+Frame 1620 onwards: identical to v1 shot 8 (wordmark assembles, sub-line,
+URL chip `ripple-ugc.com`, CTA button, micro recap thumbnails).
+
+### Surprise moment (v2)
+The URL → wordmark morph at frame 1590. The viewer has been looking at
+`kira.ripplesite.app` for 5 seconds; suddenly the letters rearrange to
+spell `RippleUGC`, revealing the brand IS the service that built the
+preceding 58 seconds.
+
+---
+
+## v2 — Updated checks
+
+### 3-second rule (v2)
+| Shot | Max static | Pass? |
+|---|---|---|
+| 1 | 8 frames | ✓ |
+| 2 | 12 frames (cards summoning) | ✓ |
+| 3 | 14 frames (between hearts) | ✓ |
+| 4 | 12 frames | ✓ |
+| 5 | 18 frames | ✓ |
+| 6 | 30 frames (Discord pauses) | ✓ |
+| 7 | 25 frames | ✓ |
+
+### Surprise quota (v2) — all product-causal
+| Shot | Surprise | Type |
+|---|---|---|
+| 1 | RGB-split on "?" | (animation — kept; cold open earns a stylistic surprise) |
+| 2 | Cards grey out, ONE rises | causal (agent is opinionated) |
+| 3 | Tooltip "warmup started 4:59 before your slot — predicted" | causal |
+| 4 | Reach spike with arrow pointing back to warmup | causal cross-shot |
+| 5 | View counter morphs into earnings counter | causal |
+| 6 | Portfolio generates live inside the chat embed | causal |
+| 7 | URL letters rearrange to spell RippleUGC | causal (brand IS the service) |
+
+### Average shot length (v2)
+58s / 7 shots = 8.3s. Within shots, sub-shots are 2–3 s. Cut count: ~22.
+Average cut interval: 2.6 s.
+
+### Frame budget (v2)
+1740 frames, 58 s. Under 75 s cap.
+
+---
+
+## v2 — Outstanding open question for build
+
+The portfolio paint-in inside shot 6 is dense (89 frames). If render-time
+shows it feels rushed, we can extend shot 6 to 14 s by stealing 1 s from
+shot 5 (compress payout drawer). Decision deferred until first render.
+
+---
+
+---
+
+# v1 — preserved for animation choreography reference
+# (do NOT use v1 canvas/timing — refer to v2 above; below is the motion catalog)
+
+---
+
+# RippleUGC Demo Video — Shooting Plan (v1, superseded)
+
+> v1 plan preserved below for reference. The animation choreographies,
+> spring configs, and per-element motion details are still valid — only the
+> shot ordering and pacing changed in v2.
 >
 > **Format**: 1920×1080 at 30 fps. Target duration: 67 s (2010 frames). Hard
 > cap: 75 s (2250 frames).
