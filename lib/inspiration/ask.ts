@@ -133,6 +133,31 @@ function fallbackToSearchResult(v: FallbackVideo): TrendVideoSearchResult {
  * Used ONLY when pgvector retrieval finds nothing — gives the agent something
  * concrete to ground its answer in.
  */
+/**
+ * English stop-words skipped during fallback tokenization so a question
+ * like "show me trending unboxing videos" matches on "unboxing" / "videos"
+ * rather than every caption containing "me" or "trending".
+ */
+const FALLBACK_STOP_WORDS: ReadonlySet<string> = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "by", "do", "for", "from",
+  "has", "have", "how", "i", "if", "in", "is", "it", "its", "me", "my",
+  "of", "on", "or", "show", "that", "the", "this", "to", "trending",
+  "video", "videos", "viral", "was", "what", "where", "which", "why",
+  "with", "you", "your",
+]);
+
+/** Tokenize a free-form question into keyword search terms. */
+function tokenizeQuestion(question: string): string[] {
+  const raw = question
+    .toLowerCase()
+    .replace(/[^a-z0-9\s'-]/g, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3 && !FALLBACK_STOP_WORDS.has(t));
+  // Dedupe + cap so a verbose user can't blow up the WHERE clause.
+  return Array.from(new Set(raw)).slice(0, 8);
+}
+
 async function fallbackTextSearch(
   question: string,
   filters: { nicheId?: string },
@@ -141,17 +166,34 @@ async function fallbackTextSearch(
   const q = question.trim();
   if (!q) return [];
 
+  // Tokenize → OR ILIKE per token across caption / username / format name.
+  // Falls back to "no keyword filter" when the question has no usable
+  // tokens (e.g. "hi" or all-stop-words), so the agent still gets the
+  // top trending content to reason from instead of an empty corpus.
+  const tokens = tokenizeQuestion(q);
+  const captionOr =
+    tokens.length > 0
+      ? tokens.map((t) => ({ caption: { contains: t, mode: "insensitive" as const } }))
+      : [];
+  const usernameOr =
+    tokens.length > 0
+      ? tokens.map((t) => ({
+          creator: { username: { contains: t, mode: "insensitive" as const } },
+        }))
+      : [];
+  const formatNameOr =
+    tokens.length > 0
+      ? tokens.map((t) => ({
+          format: { name: { contains: t, mode: "insensitive" as const } },
+        }))
+      : [];
+
   const [publicVideos, exampleVideos] = await Promise.all([
     prisma.publicCreatorVideo.findMany({
       where: {
-        OR: [
-          { caption: { contains: q, mode: "insensitive" } },
-          {
-            creator: {
-              username: { contains: q, mode: "insensitive" },
-            },
-          },
-        ],
+        ...(tokens.length > 0
+          ? { OR: [...captionOr, ...usernameOr] }
+          : {}),
         creator: {
           isPopular: true,
           ...(filters.nicheId ? { popularNicheId: filters.nicheId } : {}),
@@ -166,14 +208,9 @@ async function fallbackTextSearch(
     prisma.trendingFormatExampleVideo.findMany({
       where: {
         fetchStatus: "OK",
-        OR: [
-          { caption: { contains: q, mode: "insensitive" } },
-          {
-            format: {
-              name: { contains: q, mode: "insensitive" },
-            },
-          },
-        ],
+        ...(tokens.length > 0
+          ? { OR: [...captionOr, ...formatNameOr] }
+          : {}),
         format: {
           isPublished: true,
           ...(filters.nicheId

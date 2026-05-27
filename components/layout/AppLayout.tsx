@@ -210,7 +210,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
             type="button"
             onClick={expandSidebar}
             aria-label="Open sidebar"
-            className="hidden lg:inline-flex fixed top-4 right-4 z-30 items-center justify-center h-9 w-9 rounded-lg bg-[var(--surface)] border border-themed text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed shadow-sm transition-colors"
+            className="hidden lg:inline-flex fixed top-4 left-4 z-30 items-center justify-center h-9 w-9 rounded-lg bg-[var(--surface)] border border-themed text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed shadow-sm transition-colors"
           >
             <PanelLeft className="h-5 w-5" />
           </button>
