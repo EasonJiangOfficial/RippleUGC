@@ -295,7 +295,21 @@ async function fallbackTextSearch(
           ...(filters.nicheId ? { popularNicheId: filters.nicheId } : {}),
         },
       },
-      include: {
+      // PCV already has `hook` and `format` populated by the enrich worker.
+      // Select them explicitly so the mapper can lift them into the citation
+      // (instead of hard-coding null and throwing away enrichment).
+      select: {
+        id: true,
+        platformVideoId: true,
+        caption: true,
+        hook: true,
+        format: true,
+        thumbnailUrl: true,
+        postUrl: true,
+        viewCount: true,
+        likeCount: true,
+        commentCount: true,
+        postedAt: true,
         creator: { select: { platform: true, username: true } },
       },
       orderBy: [{ viewCount: "desc" }, { postedAt: "desc" }],
@@ -322,14 +336,62 @@ async function fallbackTextSearch(
     }),
   ]);
 
+  // ─── TFEV → PCV enrichment lift ───────────────────────────────────────────
+  // TrendingFormatExampleVideo doesn't store `hook` / `format` enrichment
+  // directly. But many TFEV rows happen to share `(platform, platformVideoId)`
+  // with a PublicCreatorVideo that DOES have enrichment populated. Pull a
+  // single batched lookup of any such PCV rows so the mapper can lift the
+  // hook/format into the citation.
+  //
+  // Platform scoping is critical: `platformVideoId` is NOT globally unique
+  // across platforms (see docs/maps/platform-video-id-scoping.md). We scope
+  // the lookup by `creator.platform` to match TFEV's `platform` on each side.
+  const exampleIdsByPlatform: Record<string, string[]> = {};
+  for (const ex of exampleVideos) {
+    if (!ex.platformVideoId) continue; // platformVideoId is nullable on TFEV
+    (exampleIdsByPlatform[ex.platform] ??= []).push(ex.platformVideoId);
+  }
+  type EnrichmentLift = {
+    hook: string | null;
+    format: string | null;
+    transcript: string | null;
+  };
+  const enrichmentByKey = new Map<string, EnrichmentLift>();
+  const platformEntries = Object.entries(exampleIdsByPlatform);
+  if (platformEntries.length > 0) {
+    const pcvRows = await prisma.publicCreatorVideo.findMany({
+      where: {
+        OR: platformEntries.map(([p, ids]) => ({
+          platformVideoId: { in: ids },
+          creator: { platform: p as "INSTAGRAM" | "TIKTOK" | "YOUTUBE" },
+        })),
+      },
+      select: {
+        platformVideoId: true,
+        hook: true,
+        format: true,
+        transcript: true,
+        creator: { select: { platform: true } },
+      },
+    });
+    for (const r of pcvRows) {
+      enrichmentByKey.set(`${r.creator.platform}:${r.platformVideoId}`, {
+        hook: r.hook,
+        format: r.format,
+        transcript: r.transcript,
+      });
+    }
+  }
+
   const mapped: FallbackVideo[] = [
     ...publicVideos.map<FallbackVideo>((r) => ({
       id: r.id,
       platform: r.creator.platform,
       creatorHandle: r.creator.username,
       caption: r.caption,
-      hook: null,
-      format: null,
+      // PCV stores hook + format directly — lift them into the citation.
+      hook: r.hook,
+      format: r.format,
       thumbnailUrl: r.thumbnailUrl,
       postUrl: r.postUrl,
       viewCount: r.viewCount,
@@ -338,24 +400,35 @@ async function fallbackTextSearch(
       postedAt: r.postedAt,
       source: "PUBLIC_CREATOR_VIDEO",
     })),
-    ...exampleVideos.map<FallbackVideo>((r) => ({
-      id: r.id,
-      platform: r.platform,
-      // Example videos are admin-curated and not tied to a creator handle.
-      creatorHandle: "trending-format",
-      caption: r.caption,
-      hook: null,
-      format: r.format.name,
-      thumbnailUrl: r.thumbnailUrl,
-      postUrl: r.postUrl,
-      viewCount: r.viewCount,
-      likeCount: r.likeCount,
-      commentCount: r.commentCount,
-      // `postedAt` is nullable on the example model — fall back to epoch so
-      // missing dates sink to the bottom of the recency tiebreak.
-      postedAt: r.postedAt ?? new Date(0),
-      source: "TRENDING_FORMAT_EXAMPLE",
-    })),
+    ...exampleVideos.map<FallbackVideo>((r) => {
+      // Lift any PCV-side enrichment for this (platform, platformVideoId)
+      // tuple. Falls back gracefully (null hook, format name) when no PCV
+      // mirror exists.
+      const match = r.platformVideoId
+        ? enrichmentByKey.get(`${r.platform}:${r.platformVideoId}`)
+        : undefined;
+      return {
+        id: r.id,
+        platform: r.platform,
+        // Example videos are admin-curated and not tied to a creator handle.
+        creatorHandle: "trending-format",
+        caption: r.caption,
+        hook: match?.hook ?? null,
+        // Prefer the PCV-side format label when available; otherwise use the
+        // admin-curated format name attached via the TFEV → TrendingFormat
+        // relation.
+        format: match?.format ?? r.format.name,
+        thumbnailUrl: r.thumbnailUrl,
+        postUrl: r.postUrl,
+        viewCount: r.viewCount,
+        likeCount: r.likeCount,
+        commentCount: r.commentCount,
+        // `postedAt` is nullable on the example model — fall back to epoch so
+        // missing dates sink to the bottom of the recency tiebreak.
+        postedAt: r.postedAt ?? new Date(0),
+        source: "TRENDING_FORMAT_EXAMPLE",
+      };
+    }),
   ];
 
   // Rank by viewCount desc, then recency. Trim to limit.
