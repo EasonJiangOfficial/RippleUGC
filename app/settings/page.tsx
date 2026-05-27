@@ -24,6 +24,7 @@ import {
   Camera,
   X,
   RotateCcw,
+  Bell,
 } from "lucide-react";
 import { format } from "date-fns";
 import { resetTutorial } from "@/lib/tutorial-state";
@@ -35,6 +36,8 @@ interface UserProfile {
   image: string | null;
   plan: string;
   createdAt: string;
+  emailOnPostSuccess: boolean;
+  emailOnPostFailure: boolean;
   _count: {
     connectedAccounts: number;
     scheduledPosts: number;
@@ -73,6 +76,13 @@ export default function SettingsPage() {
   // Delete account
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Per-channel email opt-outs. `savingPref` flips for the row currently
+  // being persisted so the user gets immediate visual feedback without
+  // disabling both toggles at once.
+  const [savingPref, setSavingPref] = useState<
+    "emailOnPostSuccess" | "emailOnPostFailure" | null
+  >(null);
 
   useEffect(() => {
     const fetchSettings = () => {
@@ -134,6 +144,37 @@ export default function SettingsPage() {
       toast.error("Failed to update name");
     } finally {
       setIsSavingName(false);
+    }
+  };
+
+  const handleToggleEmailPref = async (
+    key: "emailOnPostSuccess" | "emailOnPostFailure",
+    next: boolean,
+  ) => {
+    if (!profile) return;
+    // Optimistic update — the toggle flips immediately. On failure we roll
+    // back to the prior value and surface a toast so the user knows the
+    // server didn't take the change.
+    const prev = profile[key];
+    setProfile({ ...profile, [key]: next });
+    setSavingPref(key);
+    try {
+      const res = await fetch("/api/user/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [key]: next }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        toast.error(data.error ?? "Failed to update preference");
+        setProfile((p) => (p ? { ...p, [key]: prev } : p));
+      }
+    } catch (err) {
+      console.error("[Settings] Failed to update email preference:", err);
+      toast.error("Failed to update preference");
+      setProfile((p) => (p ? { ...p, [key]: prev } : p));
+    } finally {
+      setSavingPref(null);
     }
   };
 
@@ -410,6 +451,61 @@ export default function SettingsPage() {
               )}
             </div>
           </button>
+        </div>
+      </GlassCard>
+
+      {/* ── Email Notifications ─────────────────────────────── */}
+      <GlassCard data-tutorial="settings-email-notifications">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="p-2.5 rounded-xl bg-purple-500/10 border border-themed text-purple-500 dark:text-purple-400">
+            <Bell className="h-5 w-5" />
+          </div>
+          <h2 className="text-lg font-semibold text-themed">Email notifications</h2>
+        </div>
+
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-themed">
+                Email me when a post is successfully published
+              </p>
+              <p className="text-xs text-themed-muted mt-0.5">
+                Sent once every target in a scheduled post lands live.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={profile?.emailOnPostSuccess ?? true}
+              disabled={savingPref === "emailOnPostSuccess"}
+              onChange={(e) =>
+                handleToggleEmailPref("emailOnPostSuccess", e.target.checked)
+              }
+              aria-label="Email on post success"
+              className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-themed">
+                Email me when a post fails to publish
+              </p>
+              <p className="text-xs text-themed-muted mt-0.5">
+                Sent when at least one target fails or the post is only
+                partially published.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={profile?.emailOnPostFailure ?? true}
+              disabled={savingPref === "emailOnPostFailure"}
+              onChange={(e) =>
+                handleToggleEmailPref("emailOnPostFailure", e.target.checked)
+              }
+              aria-label="Email on post failure"
+              className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+            />
+          </div>
         </div>
       </GlassCard>
 

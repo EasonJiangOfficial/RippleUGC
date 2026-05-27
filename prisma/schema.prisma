@@ -71,6 +71,13 @@ model User {
   // Admin role — separate from the CREATOR/BRAND role field below
   adminRole      UserRole  @default(USER)
 
+  // Per-user opt-outs for the post-publish email pipeline (worker fires
+  // these after a ScheduledPost finalises). Defaults ON so existing users
+  // keep getting the failure email they had before, and so newly added
+  // success emails reach everyone unless they explicitly disable them.
+  emailOnPostSuccess Boolean @default(true)
+  emailOnPostFailure Boolean @default(true)
+
   // Brand fields (only used when role == BRAND)
   role           AccountRole @default(CREATOR)
   brandName      String?
