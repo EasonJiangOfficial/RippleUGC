@@ -7,9 +7,22 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 
-const updateSchema = z.object({
-  name: z.string().min(1).max(100),
-});
+// All fields are optional — the client may PATCH `{ name }`, just the email
+// prefs, or any combination. `.refine` rejects an empty body so a bug on the
+// client doesn't silently no-op without surfacing.
+const updateSchema = z
+  .object({
+    name: z.string().min(1).max(100).optional(),
+    emailOnPostSuccess: z.boolean().optional(),
+    emailOnPostFailure: z.boolean().optional(),
+  })
+  .refine(
+    (v) =>
+      v.name !== undefined ||
+      v.emailOnPostSuccess !== undefined ||
+      v.emailOnPostFailure !== undefined,
+    { message: "No fields to update" },
+  );
 
 export async function PATCH(req: NextRequest) {
   const { userId, error } = await requireSession();
@@ -30,10 +43,31 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
+  // Build a partial update — only the fields actually present in the body
+  // are touched, so a name-only PATCH doesn't reset email prefs and vice
+  // versa.
+  const data: {
+    name?: string;
+    emailOnPostSuccess?: boolean;
+    emailOnPostFailure?: boolean;
+  } = {};
+  if (parsed.data.name !== undefined) data.name = parsed.data.name;
+  if (parsed.data.emailOnPostSuccess !== undefined)
+    data.emailOnPostSuccess = parsed.data.emailOnPostSuccess;
+  if (parsed.data.emailOnPostFailure !== undefined)
+    data.emailOnPostFailure = parsed.data.emailOnPostFailure;
+
   const user = await prisma.user.update({
     where: { id: userId! },
-    data: { name: parsed.data.name },
-    select: { id: true, name: true, email: true, plan: true },
+    data,
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      plan: true,
+      emailOnPostSuccess: true,
+      emailOnPostFailure: true,
+    },
   });
 
   return NextResponse.json(user);
@@ -58,6 +92,8 @@ export async function GET() {
       role: true,
       onboardingCompleted: true,
       createdAt: true,
+      emailOnPostSuccess: true,
+      emailOnPostFailure: true,
       _count: {
         select: {
           connectedAccounts: true,

@@ -17,7 +17,13 @@ import { ensureInstagramCompatible } from "@/lib/posting/transcode-for-instagram
 import { type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
 import { decrypt, encrypt } from "@/lib/encrypt";
 import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
-import { sendFailureEmail, sendTokenExpiryEmail, sendTrialExpiryEmail } from "@/lib/notifications";
+import {
+  sendFailureEmail,
+  sendPostSuccessEmail,
+  sendTokenExpiryEmail,
+  sendTrialExpiryEmail,
+  type TargetSummary,
+} from "@/lib/notifications";
 import type { PublishJobData, EngagementJobData, MatchJobData } from "@/lib/queue";
 import { postQueue, driveWatchQueue } from "@/lib/queue";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
@@ -97,7 +103,19 @@ const worker = new Worker<PublishJobData>(
         // adminRole is needed to enforce provider eligibility at publish
         // time — a demoted reviewer must not keep publishing through a
         // direct (unapproved) Meta/TikTok/YouTube app (cross-feature P0-3).
-        user: { select: { email: true, adminRole: true } },
+        //
+        // name + emailOn* are needed by the post-publish email step below
+        // (success / failure email + "Hi {firstName}," greeting + per-user
+        // opt-outs that gate the send).
+        user: {
+          select: {
+            email: true,
+            adminRole: true,
+            name: true,
+            emailOnPostSuccess: true,
+            emailOnPostFailure: true,
+          },
+        },
       },
     });
 
@@ -283,8 +301,14 @@ const worker = new Worker<PublishJobData>(
         data: { status: "FAILED" },
       });
       publishPostEvent(scheduledPostId, { status: "FAILED" });
-      if (post.user.email) {
-        await sendFailureEmail(post.user.email, scheduledPostId).catch(() => {});
+      // No targets reached publish — opt-out gated. Targets list is empty
+      // here (the pre-publish branch hasn't touched per-target rows yet) so
+      // the email falls back to the no-breakdown copy.
+      if (post.user.email && post.user.emailOnPostFailure) {
+        const firstName = post.user.name?.split(" ")[0] ?? null;
+        await sendFailureEmail(post.user.email, scheduledPostId, [], {
+          firstName,
+        }).catch(() => {});
       }
       return;
     }
@@ -710,11 +734,60 @@ const worker = new Worker<PublishJobData>(
       }
     }
 
-    // 5. Send failure email if any target failed
-    if (anyFailed && post.user.email) {
-      await sendFailureEmail(post.user.email, scheduledPostId).catch((e) =>
-        console.error("[worker] Failed to send failure email:", e)
-      );
+    // 5. Send post-publish email (success or failure) gated on the user's
+    //    per-channel opt-outs. The breakdown is built from a FRESH PostTarget
+    //    read (with connectedAccount included for platform + username) so the
+    //    email reflects the final committed state — including targets that
+    //    finalised via the prior-run `continue` branch above.
+    if (post.user.email) {
+      try {
+        const finalTargets = await prisma.postTarget.findMany({
+          where: { scheduledPostId },
+          include: { connectedAccount: { select: { platform: true, username: true } } },
+        });
+        const targetSummaries: TargetSummary[] = finalTargets
+          // Defensive: only the three supported platforms get a deep-link —
+          // anything else (PFM provider-only rows, future platforms) is
+          // skipped so we don't ship an unknown @username/platform to Resend.
+          .filter((t) =>
+            ["INSTAGRAM", "TIKTOK", "YOUTUBE"].includes(t.connectedAccount.platform),
+          )
+          .map((t) => ({
+            platform: t.connectedAccount.platform as TargetSummary["platform"],
+            username: t.connectedAccount.username,
+            status: t.status as TargetSummary["status"],
+            platformPostId: t.platformPostId,
+          }));
+        const firstName = post.user.name?.split(" ")[0] ?? null;
+
+        // Failure path — PARTIALLY_PUBLISHED also counts as "had an issue".
+        if (
+          (finalStatus === "FAILED" || finalStatus === "PARTIALLY_PUBLISHED") &&
+          post.user.emailOnPostFailure
+        ) {
+          await sendFailureEmail(post.user.email, scheduledPostId, targetSummaries, {
+            firstName,
+          }).catch((e) =>
+            console.error("[worker] Failed to send failure email:", e),
+          );
+        }
+
+        // Success path — every target live, user opted in.
+        if (finalStatus === "PUBLISHED" && post.user.emailOnPostSuccess) {
+          await sendPostSuccessEmail(
+            post.user.email,
+            scheduledPostId,
+            targetSummaries,
+            { firstName },
+          ).catch((e) =>
+            console.error("[worker] Failed to send success email:", e),
+          );
+        }
+      } catch (e) {
+        // A bug in the breakdown query must not poison the publish job — log
+        // and move on. The post is already committed at this point.
+        console.error("[worker] Failed to build/send post-publish email:", e);
+      }
     }
 
     // 6. Post-post warmup: queue 5-min warmup after publishing
