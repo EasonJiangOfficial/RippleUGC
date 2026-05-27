@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import {
   Flame,
   Eye,
@@ -8,6 +8,8 @@ import {
   Instagram,
   TrendingUp,
   TrendingDown,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
@@ -18,6 +20,8 @@ import { EmptyState } from "./EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
 import { formatCompact } from "./format";
+
+const PAGE_SIZE = 10;
 
 interface TrendingItem {
   id: string;
@@ -53,6 +57,17 @@ export function TrendingNowSection({
   const [items, setItems] = useState<TrendingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Client-side pagination — the trending API returns the velocity-ranked
+  // feed in full (capped server-side) so paging here is cheap and avoids
+  // round-trips when flipping between pages. Reset to page 1 whenever the
+  // niche filter changes (different list → starting position no longer
+  // meaningful).
+  const [page, setPage] = useState(1);
+  const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const visibleItems = useMemo(
+    () => items.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [items, page],
+  );
 
   const fetchFeed = useCallback(async (nicheId: string | null) => {
     setLoading(true);
@@ -72,6 +87,7 @@ export function TrendingNowSection({
 
   useEffect(() => {
     fetchFeed(selectedNiche);
+    setPage(1);
   }, [fetchFeed, selectedNiche]);
 
   return (
@@ -111,11 +127,42 @@ export function TrendingNowSection({
           description="The trend index fills in as the ingestion pipeline crawls fresh videos. New velocity data lands here automatically."
         />
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {items.map((item, i) => (
-            <TrendingVideoCard key={item.id} item={item} rank={i + 1} />
-          ))}
-        </div>
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {visibleItems.map((item, i) => (
+              <TrendingVideoCard
+                key={item.id}
+                item={item}
+                rank={(page - 1) * PAGE_SIZE + i + 1}
+              />
+            ))}
+          </div>
+          {pageCount > 1 && (
+            <div className="mt-6 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page === 1}
+                aria-label="Previous page"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="text-xs font-medium text-themed-muted tabular-nums">
+                Page {page} of {pageCount}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+                disabled={page === pageCount}
+                aria-label="Next page"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );
