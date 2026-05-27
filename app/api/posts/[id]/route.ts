@@ -25,6 +25,11 @@ const patchSchema = z.object({
   scheduledAt: z.string().datetime().optional(),
   videoId: z.string().optional(),
   postToAccountIds: z.array(z.string()).min(1).optional(),
+  // Opt into the 10-second minimum schedule buffer for "post now"
+  // saves coming through the slideout. Mirrors POST /api/posts so the
+  // blank-draft PATCH path enqueues immediately like fresh creates do.
+  // Only honored when no warmup / approval requires real lead time.
+  postNow: z.boolean().optional(),
   // Manual status override from the Stages planner view. Only allows
   // moving between user-controllable states — never PUBLISHED /
   // PUBLISHING / FAILED (the worker owns those). SCHEDULED is the
@@ -569,7 +574,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow } = parsed.data;
 
   // Determine the OTHER fields the caller is also trying to change. The
   // editable-statuses guard is BYPASSED only when the request is
@@ -663,8 +668,21 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     ? "SCHEDULED"
     : ((nextStatus as PostStatus | undefined) ?? (post.status as PostStatus));
   const isPendingApproval = effectiveStatus === "PENDING_APPROVAL";
-  const minBufferMs = isPendingApproval ? 5 * 60 * 1000 : 30 * 1000;
-  const minBufferLabel = isPendingApproval ? "5 minutes" : "30 seconds";
+  // `postNow` mirrors POST /api/posts: drops the buffer from 30s → 10s
+  // so a blank-draft slideout save with the Post Now toggle on always
+  // clears the buffer (the slideout rounds to the next minute mark +15s
+  // ahead which is only sometimes ≥ 30s in the future). Ignored when an
+  // approval/warmup demands real lead time.
+  const minBufferMs = isPendingApproval
+    ? 5 * 60 * 1000
+    : postNow
+      ? 10 * 1000
+      : 30 * 1000;
+  const minBufferLabel = isPendingApproval
+    ? "5 minutes"
+    : postNow
+      ? "10 seconds"
+      : "30 seconds";
   if (newDate && newDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
       { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },

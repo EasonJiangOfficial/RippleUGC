@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
+import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import {
   UploadCloud,
@@ -1864,27 +1865,38 @@ export function PlannerSlideout({
                   - Brand-required approval is unavoidable (5 min lead),
                     so we hide Post Now entirely on those campaigns. */}
             {!brandRequireApproval && (
-              <button
-                type="button"
-                onClick={() => {
-                  // True "post now" — round up to the next minute mark
-                  // at least 15 s ahead (worst case ~75 s, best case ~15 s).
-                  // postNowMode=true tells the backend to allow the 10 s
-                  // minimum buffer instead of the default 30 s, so the
-                  // job picks up almost immediately.
-                  const target =
-                    Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
-                  setScheduledAt(toLocalDatetimeString(new Date(target)));
-                  if (runWarmup) setRunWarmup(false);
-                  if (feedbackEnabled) setFeedbackEnabled(false);
-                  setPostNowMode(true);
-                }}
-                className="text-xs font-medium text-blue-500 hover:text-blue-400 transition-colors inline-flex items-center gap-1"
-                data-testid="post-now-button"
+              <label
+                htmlFor="post-now-switch"
+                className="flex items-center gap-2 text-xs font-medium text-themed-muted cursor-pointer select-none"
+                data-testid="post-now-toggle"
               >
-                <Clock className="w-3 h-3" />
-                Post now
-              </button>
+                <Clock className="w-3 h-3 text-blue-500" />
+                <span>Post now</span>
+                <Toggle
+                  id="post-now-switch"
+                  checked={postNowMode}
+                  onChange={(on) => {
+                    if (on) {
+                      // Round up to the next minute mark at least 15 s
+                      // ahead. postNowMode=true tells the backend to allow
+                      // the 10 s minimum buffer instead of the default 30 s
+                      // so the BullMQ pickup is almost immediate.
+                      const target =
+                        Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
+                      setScheduledAt(
+                        toLocalDatetimeString(new Date(target)),
+                      );
+                      if (runWarmup) setRunWarmup(false);
+                      if (feedbackEnabled) setFeedbackEnabled(false);
+                    }
+                    setPostNowMode(on);
+                  }}
+                  ariaLabel="Post now"
+                  tone="blue"
+                  size="sm"
+                  testId="post-now-switch"
+                />
+              </label>
             )}
           </div>
           <DateTimePicker
