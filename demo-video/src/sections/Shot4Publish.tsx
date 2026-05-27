@@ -124,14 +124,46 @@ const PlatformPost: React.FC<PlatformPostProps> = ({ index, centerX, centerY }) 
 
   // Card dimensions (each platform has its own aspect — larger so the
   // platform badge can be a real trust signal, not a tiny chip)
-  const w = index === 0 ? 260 : 220;
-  const h = index === 0 ? 260 : 360;
+  const w = index === 0 ? 280 : 240;
+  const h = index === 0 ? 360 : 420;
 
   // Per platform: brand-blue gradient body + native platform color JUST on
   // the badge so viewers can still recognize IG/TT/YT. (Critique fix #3)
   const platformColors = [colors.instagram, colors.tiktok, colors.youtube];
   const platformLabels = ["Instagram", "TikTok", "YouTube"];
   const kinds = ["ig", "tt", "yt"] as const;
+
+  // Per-platform "post" data — codex v2 fix #2: blue placeholder rectangles
+  // become real-looking posts with duration pill, ticking view count,
+  // caption snippet, and engagement stats row.
+  const postData = [
+    {
+      duration: "0:08",
+      viewsBase: 2300,
+      caption: "trying the viral routine for 7 days ✨",
+      hearts: 412,
+      comments: 38,
+    },
+    {
+      duration: "0:15",
+      viewsBase: 4800,
+      caption: "watch til the end — this changed my GRWM 🤍",
+      hearts: 920,
+      comments: 71,
+    },
+    {
+      duration: "0:22",
+      viewsBase: 8100,
+      caption: "the only beauty stack that actually works",
+      hearts: 1640,
+      comments: 124,
+    },
+  ][index];
+
+  // View counter ticks up over ~60 frames after the card lands "live"
+  const viewsStart = pillStart + pillStagger + 36; // after status flips to LIVE
+  const viewsT = clamped(frame, [viewsStart, viewsStart + 60], [0, 1]);
+  const liveViews = Math.round(postData.viewsBase * (0.6 + viewsT * 0.4));
 
   // Subtle per-card hue offset within the blue family — keeps the trio
   // distinguishable but undeniably brand.
@@ -140,6 +172,10 @@ const PlatformPost: React.FC<PlatformPostProps> = ({ index, centerX, centerY }) 
     `linear-gradient(135deg, #1d4ed8, #60a5fa)`,
     `linear-gradient(135deg, #2563eb, #bfdbfe)`,
   ];
+
+  // Formatted view count (e.g., 2.3k, 4.8k)
+  const formatViews = (n: number): string =>
+    n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`;
 
   return (
     <div
@@ -160,10 +196,12 @@ const PlatformPost: React.FC<PlatformPostProps> = ({ index, centerX, centerY }) 
           width: "100%",
           height: "100%",
           borderRadius: 16,
-          background: blueGradients[index],
+          background: colors.surface,
           border: `1px solid ${colors.glassBorder}`,
           overflow: "hidden",
           boxShadow: "0 12px 32px rgba(37,99,235,0.18)",
+          display: "flex",
+          flexDirection: "column",
         }}
       >
         {/* Platform badge — large, native platform color so it reads as
@@ -171,67 +209,201 @@ const PlatformPost: React.FC<PlatformPostProps> = ({ index, centerX, centerY }) 
         <div
           style={{
             position: "absolute",
-            top: 12,
-            left: 12,
+            top: 10,
+            left: 10,
+            zIndex: 5,
             background: "#ffffff",
-            borderRadius: 12,
-            padding: "8px 14px",
+            borderRadius: 10,
+            padding: "6px 11px",
             display: "flex",
             alignItems: "center",
-            gap: 10,
+            gap: 8,
             fontFamily: fontFamilies.sans,
-            fontSize: 16,
+            fontSize: 13,
             fontWeight: 700,
             color: platformColors[index],
-            boxShadow: "0 4px 12px rgba(0,0,0,0.10)",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.12)",
           }}
         >
-          <PlatformGlyph kind={kinds[index]} size={32} color={platformColors[index]} />
+          <PlatformGlyph kind={kinds[index]} size={20} color={platformColors[index]} />
           {platformLabels[index]}
         </div>
 
-        {/* Inner glass tile — gives the card body content credibility */}
+        {/* Thumbnail rectangle — ~70% of card body, with a play triangle
+            and duration pill. This is the "real post" visual instead of
+            a flat blue rectangle. */}
         <div
           style={{
-            position: "absolute",
-            left: 14,
-            right: 14,
-            bottom: 14,
-            height: 60,
-            background: "rgba(255,255,255,0.92)",
-            borderRadius: 12,
-            padding: "10px 14px",
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            boxShadow: "0 4px 12px rgba(0,0,0,0.08)",
+            position: "relative",
+            width: "100%",
+            height: "68%",
+            background: blueGradients[index],
+            overflow: "hidden",
           }}
         >
+          {/* Dotted-grid texture overlay so the thumbnail reads as a real
+              video preview rather than a solid swatch */}
           <div
             style={{
-              width: 32,
-              height: 32,
-              borderRadius: "50%",
-              background: `linear-gradient(135deg, ${colors.primary}, ${colors.primaryPale})`,
+              position: "absolute",
+              inset: 0,
+              backgroundImage:
+                "radial-gradient(rgba(255,255,255,0.18) 1px, transparent 1px)",
+              backgroundSize: "12px 12px",
+              opacity: 0.7,
             }}
           />
-          <div style={{ flex: 1, minWidth: 0 }}>
+          {/* Soft vignette */}
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              background:
+                "linear-gradient(180deg, rgba(0,0,0,0) 40%, rgba(0,0,0,0.32) 100%)",
+            }}
+          />
+          {/* Center play triangle */}
+          <div
+            style={{
+              position: "absolute",
+              top: "50%",
+              left: "50%",
+              transform: "translate(-50%, -50%)",
+              width: 56,
+              height: 56,
+              borderRadius: "50%",
+              background: "rgba(255,255,255,0.95)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              boxShadow: "0 6px 18px rgba(0,0,0,0.22)",
+            }}
+          >
             <div
               style={{
-                fontFamily: fontFamilies.sans,
-                fontSize: 12,
+                width: 0,
+                height: 0,
+                marginLeft: 5,
+                borderLeft: `14px solid ${platformColors[index]}`,
+                borderTop: "9px solid transparent",
+                borderBottom: "9px solid transparent",
+              }}
+            />
+          </div>
+          {/* Duration pill — bottom-left */}
+          <div
+            style={{
+              position: "absolute",
+              bottom: 10,
+              left: 10,
+              background: "rgba(0,0,0,0.65)",
+              color: "#fff",
+              fontFamily: fontFamilies.mono,
+              fontSize: 11,
+              fontWeight: 600,
+              padding: "3px 8px",
+              borderRadius: 6,
+              letterSpacing: "0.02em",
+            }}
+          >
+            {postData.duration}
+          </div>
+          {/* View counter ticker — bottom-right */}
+          <div
+            style={{
+              position: "absolute",
+              bottom: 10,
+              right: 10,
+              background: "rgba(0,0,0,0.65)",
+              color: "#fff",
+              fontFamily: fontFamilies.sans,
+              fontSize: 11,
+              fontWeight: 600,
+              padding: "3px 8px",
+              borderRadius: 6,
+              display: "flex",
+              alignItems: "center",
+              gap: 4,
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"
+                stroke="#fff"
+                strokeWidth="2"
+              />
+              <circle cx="12" cy="12" r="3" fill="#fff" />
+            </svg>
+            {formatViews(liveViews)}
+          </div>
+        </div>
+
+        {/* Bottom info row — caption snippet + stats */}
+        <div
+          style={{
+            flex: 1,
+            padding: "10px 14px",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "space-between",
+          }}
+        >
+          {/* Caption */}
+          <div
+            style={{
+              fontFamily: fontFamilies.sans,
+              fontSize: 12,
+              fontWeight: 500,
+              color: colors.glassText,
+              lineHeight: 1.35,
+              display: "-webkit-box",
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: "vertical",
+              overflow: "hidden",
+            }}
+          >
+            <span
+              style={{
+                color: colors.primary,
                 fontWeight: 700,
-                color: colors.glassText,
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
+                marginRight: 4,
               }}
             >
-              kira.studio
-            </div>
-            <div style={{ fontSize: 10, color: colors.glassTextDim }}>
-              GRWM · Beauty
-            </div>
+              @kira.studio
+            </span>
+            {postData.caption}
+          </div>
+          {/* Stats row */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+              marginTop: 8,
+              fontFamily: fontFamilies.sans,
+              fontSize: 11,
+              fontWeight: 600,
+              color: colors.glassTextMuted,
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <span style={{ color: colors.instagram, fontSize: 12 }}>♥</span>
+              {formatViews(postData.hearts)}
+            </span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              {postData.comments}
+            </span>
           </div>
         </div>
       </div>

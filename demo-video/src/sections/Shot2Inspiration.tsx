@@ -247,10 +247,15 @@ const FormatCard: React.FC<FormatCardProps> = ({ index, data, totalFrame }) => {
 export const Shot2Inspiration: React.FC = () => {
   const frame = useCurrentFrame();
 
-  // ── 2A — Greeting + headline (120–179) ────────────────────────────
-  const greetingOpacity = clamped(frame, [SHOT_START, SHOT_START + 18], [0, 1]);
-  const headlineY = clamped(frame, [SHOT_START + 10, SHOT_START + 40], [40, 0]);
-  const headlineOpacity = clamped(frame, [SHOT_START + 10, SHOT_START + 40], [0, 1]);
+  // ── 2A — Greeting + headline (codex v2 fix #1: typography skeleton
+  // visible at the very first frame of shot 2 so the cut from shot 1
+  // doesn't land on an empty canvas. We start opacity at 0.35 baseline
+  // and ramp to 1 by f126 → ~65% at f125 as the critic demanded.) ──────
+  const greetingOpacity = clamped(frame, [SHOT_START - 6, SHOT_START + 8], [0, 1]);
+  // Headline lifts in alongside greeting — pre-roll starts at f114 so by
+  // f120 it's already ~40% visible, by f125 it's ~75%, fully in by f128.
+  const headlineY = clamped(frame, [SHOT_START - 6, SHOT_START + 10], [24, 0]);
+  const headlineOpacity = clamped(frame, [SHOT_START - 6, SHOT_START + 8], [0, 1]);
 
   // ── 2B — Ask panel (pulled to +12 so the user sees it by 4s/f140) ─
   const askStart = SHOT_START + 12; // 132

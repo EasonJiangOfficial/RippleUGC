@@ -40,8 +40,10 @@ const CUES: ReadonlyArray<{
   // ── Shot 2: Inspiration (120-359) ──
   // Whoosh on transition in
   { frame: SHOTS.shot2.start, file: "whoosh-02-medium.mp3", volume: 0.85, durationFrames: 30 },
-  // Typing loop while the research-agent is typing (~3 s)
-  { frame: SHOTS.shot2.start + 60, file: "typing-loop-01.mp3", volume: 0.55, durationFrames: 90 },
+  // Typing loop while the research-agent is typing — codex v2 fix #5:
+  // Shot 2 now starts content at f120 with typing kicking off ~+12, so the
+  // typing audio fires at +15 (was +60) to match the on-screen action.
+  { frame: SHOTS.shot2.start + 15, file: "typing-loop-01.mp3", volume: 0.55, durationFrames: 90 },
   // Click as each citation card lands
   { frame: SHOTS.shot2.start + 150, file: "click-01-soft.mp3", volume: 0.75 },
   { frame: SHOTS.shot2.start + 170, file: "click-01-soft.mp3", volume: 0.75 },
@@ -83,8 +85,10 @@ const CUES: ReadonlyArray<{
   { frame: SHOTS.shot6.start + 180, file: "notification-01-chime.mp3", volume: 0.8 },
   // Camera shutter for the portfolio screenshot moment
   { frame: SHOTS.shot6.start + 240, file: "camera-shutter-01.mp3", volume: 0.7 },
-  // Riser into the portfolio reveal
-  { frame: SHOTS.shot6.start + 300, file: "riser-02-build4s.mp3", volume: 0.7, durationFrames: 90 },
+  // Riser into the portfolio reveal — codex v2 fix #5: portfolio now
+  // reveals at shot6.start + 100 (was +220), so the riser fires at +5 to
+  // build INTO the portfolio appearance rather than after it.
+  { frame: SHOTS.shot6.start + 5, file: "riser-02-build4s.mp3", volume: 0.7, durationFrames: 120 },
 
   // ── Shot 7: Outro (1590-1739) ──
   { frame: SHOTS.shot7.start, file: "wub-stab-01.mp3", volume: 0.85 },

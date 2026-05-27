@@ -101,7 +101,9 @@ export const Shot6Feedback: React.FC = () => {
   const embedX = interpolate(embedT, [0, 1], [-60, 0]);
   const embedOpacity = clamped(frame, [embedStart, embedStart + 14], [0, 1]);
 
-  // ── 6C — Portfolio reveal (pulled to +90 per codex critique) ──────
+  // ── 6C — Portfolio reveal (codex v2 fix #3: paint-in fires at
+  // portfolioStart + 10 instead of +130 so the right pane doesn't sit
+  // empty for 40 frames) ───────────────────────────────────────────
   const portfolioStart = SHOT_START + 90;
   const portfolioOpacity = clamped(frame, [portfolioStart, portfolioStart + 14], [0, 1]);
   const portfolioT = springTo(frame, portfolioStart, fps, springs.overshoot);
@@ -112,8 +114,9 @@ export const Shot6Feedback: React.FC = () => {
   const logVisible = frame >= logStart && frame <= logStart + 18;
   const logOpacity = logVisible ? clamped(frame, [logStart, logStart + 4], [0, 1]) : 0;
 
-  // ── Portfolio paint-in (after portfolio frame is on screen) ──────
-  const paintStart = SHOT_START + 130;
+  // ── Portfolio paint-in (pulled from +130 to portfolioStart + 10 so
+  // content begins appearing almost immediately after the pane lands) ─
+  const paintStart = portfolioStart + 10; // = SHOT_START + 100
 
   // ── Approval (later in shot) ──────────────────────────────────────
   const approveStart = SHOT_START + 320;
@@ -153,7 +156,10 @@ export const Shot6Feedback: React.FC = () => {
         </div>
       </div>
 
-      {/* LEFT pane — Discord thread */}
+      {/* LEFT column — Discord (cropped to ~60%) + Thread Reply preview
+          (~40%). Codex v2 fix #3: the discord pane no longer leaves 60%
+          dead empty space; the bottom is filled with a second product-causal
+          motion panel (reaction summary + timestamp). */}
       <div
         style={{
           position: "absolute",
@@ -163,18 +169,25 @@ export const Shot6Feedback: React.FC = () => {
           height: PANE_HEIGHT,
           opacity: embedOpacity,
           transform: `translateX(${embedX}px)`,
+          display: "flex",
+          flexDirection: "column",
+          gap: 16,
         }}
       >
+        {/* Discord pane — cropped to ~60% (440px) so it fits header,
+            3 messages, and the compose bar with no dead space. */}
         <div
           style={{
             position: "relative",
             width: "100%",
-            height: "100%",
+            height: 440,
             background: colors.discordBg,
             borderRadius: 14,
             boxShadow: "0 20px 50px rgba(0,0,0,0.22)",
             overflow: "hidden",
             border: "1px solid rgba(255,255,255,0.08)",
+            display: "flex",
+            flexDirection: "column",
           }}
         >
           {/* Discord chrome with BRAND-BLUE accent (replaced #5865F2 purple
@@ -184,39 +197,58 @@ export const Shot6Feedback: React.FC = () => {
               display: "flex",
               alignItems: "center",
               gap: 10,
-              padding: "16px 24px",
+              padding: "14px 22px",
               background: "rgba(0,0,0,0.18)",
               borderBottom: "1px solid rgba(255,255,255,0.06)",
               color: colors.darkForeground,
               fontFamily: fontFamilies.sans,
+              flexShrink: 0,
             }}
           >
             <div
               style={{
-                width: 28,
-                height: 28,
+                width: 26,
+                height: 26,
                 borderRadius: 6,
                 background: colors.primary,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
                 fontWeight: 700,
-                fontSize: 14,
+                fontSize: 13,
                 color: "#fff",
               }}
             >
               #
             </div>
-            <div>
+            <div style={{ flex: 1 }}>
               <div style={{ fontSize: 14, fontWeight: 600 }}>ripple-reviews</div>
               <div style={{ fontSize: 11, color: colors.darkTextDim }}>
-                142 members · 8 online
+                8 online · ✓ verified brand channel
               </div>
+            </div>
+            <div
+              style={{
+                fontSize: 10,
+                fontFamily: fontFamilies.mono,
+                color: colors.darkTextDim,
+                letterSpacing: "0.04em",
+              }}
+            >
+              10:31 AM
             </div>
           </div>
 
-          {/* Conversation */}
-          <div style={{ padding: 24, height: "calc(100% - 70px)", overflow: "hidden", position: "relative" }}>
+          {/* Conversation — flex 1 so it fills the space between header
+              and compose bar with no empty bottom area */}
+          <div
+            style={{
+              padding: "18px 22px 8px",
+              flex: 1,
+              overflow: "hidden",
+              position: "relative",
+            }}
+          >
             <Message
               startFrame={SHOT_START + 20}
               avatar="J"
@@ -259,10 +291,10 @@ export const Shot6Feedback: React.FC = () => {
               <div
                 style={{
                   position: "absolute",
-                  bottom: 80,
-                  left: 24,
+                  bottom: 12,
+                  left: 22,
                   background: "rgba(0,0,0,0.55)",
-                  padding: "10px 14px",
+                  padding: "8px 12px",
                   borderRadius: 8,
                   fontFamily: fontFamilies.mono,
                   fontSize: 11,
@@ -275,42 +307,203 @@ export const Shot6Feedback: React.FC = () => {
                 generating portfolio... ✓
               </div>
             )}
+          </div>
 
-            {/* Approval message — slides in later */}
-            {frame >= approveStart && (
+          {/* Compose bar — pinned to the bottom; signals an actively-used
+              channel rather than a snapshot. */}
+          <div
+            style={{
+              padding: "12px 22px",
+              background: "rgba(0,0,0,0.25)",
+              borderTop: "1px solid rgba(255,255,255,0.06)",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              flexShrink: 0,
+            }}
+          >
+            <div
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: "50%",
+                background: `${colors.primary}33`,
+                color: colors.primaryPale,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: 16,
+                fontWeight: 700,
+                flexShrink: 0,
+              }}
+            >
+              +
+            </div>
+            <div
+              style={{
+                flex: 1,
+                fontFamily: fontFamilies.sans,
+                fontSize: 13,
+                color: colors.darkTextDim,
+              }}
+            >
+              Message #ripple-reviews
+            </div>
+            <div style={{ display: "flex", gap: 10, color: colors.darkTextDim }}>
+              <span style={{ fontSize: 14 }}>GIF</span>
+              <span style={{ fontSize: 14 }}>😊</span>
+              <span style={{ fontSize: 14 }}>↵</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Thread reply preview — fills bottom 40% with a product-causal
+            "your reply was sent" panel + reaction summary so the left half
+            isn't dead space. */}
+        <div
+          style={{
+            position: "relative",
+            width: "100%",
+            flex: 1,
+            background: colors.surface,
+            borderRadius: 14,
+            boxShadow: "0 12px 32px rgba(0,0,0,0.10)",
+            border: `1px solid ${colors.glassBorder}`,
+            padding: "16px 22px",
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+          }}
+        >
+          {/* Header row */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              fontFamily: fontFamilies.sans,
+              fontSize: 11,
+              fontWeight: 700,
+              letterSpacing: "0.14em",
+              textTransform: "uppercase",
+              color: colors.glassTextMuted,
+            }}
+          >
+            <span
+              style={{
+                width: 6,
+                height: 6,
+                borderRadius: "50%",
+                background: colors.primary,
+              }}
+            />
+            Thread reply · auto-sent
+          </div>
+
+          {/* Body — reply + reaction summary + timestamp */}
+          {frame >= approveStart ? (
+            <div
+              style={{
+                opacity: clamped(frame, [approveStart, approveStart + 14], [0, 1]),
+                transform: `translateY(${clamped(
+                  frame,
+                  [approveStart, approveStart + 14],
+                  [10, 0],
+                )}px)`,
+              }}
+            >
+              <Message
+                startFrame={approveStart}
+                avatar="J"
+                avatarColor={colors.primary}
+                handle="@brand_jess"
+                text={
+                  <span>
+                    Booked. Sending brief{" "}
+                    <span
+                      style={{
+                        marginLeft: 6,
+                        padding: "2px 8px",
+                        background: `${colors.primary}30`,
+                        color: colors.primary,
+                        borderRadius: 999,
+                        fontSize: 11,
+                        fontWeight: 600,
+                      }}
+                    >
+                      +$500 contracted
+                    </span>
+                  </span>
+                }
+              />
+              {/* Reaction summary row */}
               <div
                 style={{
-                  marginTop: 16,
-                  opacity: clamped(frame, [approveStart, approveStart + 14], [0, 1]),
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  marginTop: 4,
+                  paddingLeft: 52,
                 }}
               >
-                <Message
-                  startFrame={approveStart}
-                  avatar="J"
-                  avatarColor={colors.primary}
-                  handle="@brand_jess"
-                  text={
-                    <span>
-                      Booked. Sending brief{" "}
-                      <span
-                        style={{
-                          marginLeft: 6,
-                          padding: "2px 8px",
-                          background: `${colors.primary}30`,
-                          color: colors.primaryPale,
-                          borderRadius: 999,
-                          fontSize: 11,
-                          fontWeight: 600,
-                        }}
-                      >
-                        +$500 contracted
-                      </span>
-                    </span>
-                  }
-                />
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    padding: "3px 9px",
+                    borderRadius: 999,
+                    background: `${colors.primary}14`,
+                    border: `1px solid ${colors.primary}40`,
+                    fontFamily: fontFamilies.sans,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: colors.primary,
+                  }}
+                >
+                  <span style={{ fontSize: 13 }}>👍</span>3
+                </div>
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    padding: "3px 9px",
+                    borderRadius: 999,
+                    background: `${colors.primary}14`,
+                    border: `1px solid ${colors.primary}40`,
+                    fontFamily: fontFamilies.sans,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: colors.primary,
+                  }}
+                >
+                  <span style={{ fontSize: 13 }}>✨</span>1
+                </div>
+                <div
+                  style={{
+                    marginLeft: "auto",
+                    fontFamily: fontFamilies.mono,
+                    fontSize: 11,
+                    color: colors.glassTextDim,
+                  }}
+                >
+                  your reply sent · 10:32 AM
+                </div>
               </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div
+              style={{
+                fontFamily: fontFamilies.sans,
+                fontSize: 13,
+                color: colors.glassTextMuted,
+                fontStyle: "italic",
+              }}
+            >
+              listening for reactions…
+            </div>
+          )}
         </div>
       </div>
 
@@ -420,7 +613,9 @@ export const Shot6Feedback: React.FC = () => {
                 }}
               />
 
-              {/* Mini work-grid */}
+              {/* Mini work-grid — codex v2 fix #2: real case-study tiles
+                  with logo placeholder + brand label + niche + reach so
+                  they read as a portfolio, not flat gradient swatches. */}
               <div
                 style={{
                   marginTop: 16,
@@ -429,20 +624,92 @@ export const Shot6Feedback: React.FC = () => {
                   gap: 10,
                 }}
               >
-                {[0, 1, 2].map((i) => {
+                {[
+                  { name: "BRAND ONE", niche: "Cosmetics", reach: "1.2M reach", initials: "B1" },
+                  { name: "BRAND TWO", niche: "Skincare", reach: "840k reach", initials: "B2" },
+                  { name: "BRAND THREE", niche: "Wellness", reach: "2.1M reach", initials: "B3" },
+                ].map((tile, i) => {
                   const start = paintStart + 20 + i * 5;
                   const opacity = clamped(frame, [start, start + 12], [0, 1]);
+                  const ty = clamped(frame, [start, start + 12], [10, 0]);
                   return (
                     <div
-                      key={i}
+                      key={tile.name}
                       style={{
-                        height: 100,
-                        borderRadius: 8,
+                        height: 108,
+                        borderRadius: 10,
                         background: `linear-gradient(135deg, ${colors.primaryLight}, ${colors.primaryPale})`,
                         opacity,
+                        transform: `translateY(${ty}px)`,
                         border: `1px solid ${colors.glassBorder}`,
+                        position: "relative",
+                        overflow: "hidden",
+                        padding: 10,
+                        display: "flex",
+                        flexDirection: "column",
+                        justifyContent: "space-between",
                       }}
-                    />
+                    >
+                      {/* Dotted texture for "thumbnail" feel */}
+                      <div
+                        style={{
+                          position: "absolute",
+                          inset: 0,
+                          backgroundImage:
+                            "radial-gradient(rgba(255,255,255,0.20) 1px, transparent 1px)",
+                          backgroundSize: "10px 10px",
+                          opacity: 0.5,
+                        }}
+                      />
+                      {/* Logo placeholder square */}
+                      <div
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 6,
+                          background: "rgba(255,255,255,0.92)",
+                          color: colors.primary,
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontFamily: fontFamilies.sans,
+                          fontSize: 11,
+                          fontWeight: 800,
+                          letterSpacing: "0.02em",
+                          boxShadow: "0 2px 6px rgba(0,0,0,0.10)",
+                          position: "relative",
+                          zIndex: 1,
+                        }}
+                      >
+                        {tile.initials}
+                      </div>
+                      {/* Label rows */}
+                      <div style={{ position: "relative", zIndex: 1, color: "#ffffff" }}>
+                        <div
+                          style={{
+                            fontFamily: fontFamilies.sans,
+                            fontSize: 10,
+                            fontWeight: 800,
+                            letterSpacing: "0.12em",
+                            textShadow: "0 1px 4px rgba(0,0,0,0.30)",
+                          }}
+                        >
+                          {tile.name}
+                        </div>
+                        <div
+                          style={{
+                            fontFamily: fontFamilies.sans,
+                            fontSize: 9.5,
+                            fontWeight: 500,
+                            marginTop: 1,
+                            opacity: 0.92,
+                            textShadow: "0 1px 3px rgba(0,0,0,0.30)",
+                          }}
+                        >
+                          {tile.niche} · {tile.reach}
+                        </div>
+                      </div>
+                    </div>
                   );
                 })}
               </div>

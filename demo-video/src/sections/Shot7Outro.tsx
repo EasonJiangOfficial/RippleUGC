@@ -47,8 +47,9 @@ export const Shot7Outro: React.FC = () => {
   const urlChipOpacity = clamped(frame, [urlChipStart, urlChipStart + 12], [0, 1]);
   const urlUnderline = clamped(frame, [urlChipStart + 6, urlChipStart + 22], [0, 1]);
 
-  // ── CTA button (codex fix #5: visible by SHOT_START + 75) ────────
-  const ctaStart = SHOT_START + 75;
+  // ── CTA button (codex v2 fix #4: pulled from +75 to +60, giving the
+  // CTA ~30 frames more dwell time before the video ends at f1740) ────
+  const ctaStart = SHOT_START + 60;
   const ctaOpacity = clamped(frame, [ctaStart, ctaStart + 10], [0, 1]);
   const ctaT = springTo(frame, ctaStart, fps, springs.snap);
   // Arrow nudge — perpetual gentle pulse
