@@ -21,7 +21,8 @@ export type ServiceName =
   | "auto-refresh-views"
   | "token-refresh"
   | "alert-cleanup"
-  | "stripe-reconciliation";
+  | "stripe-reconciliation"
+  | "popular-creator-metric-refresh";
 
 export interface ServiceHeartbeat {
   service: ServiceName;
@@ -48,6 +49,10 @@ const STALE_THRESHOLDS: Record<ServiceName, number> = {
   "token-refresh":         25 * 60 * 60 * 1000,  // 25 hours (runs daily)
   "alert-cleanup":         25 * 60 * 60 * 1000,  // 25 hours (runs daily)
   "stripe-reconciliation": 25 * 60 * 60 * 1000,  // 25 hours (runs daily)
+  // Tiered metric refresh — runs daily at 06:00 UTC, picks videos whose
+  // lastMetricSyncAt is older than their tier interval, capped per run.
+  // Stale threshold mirrors the other daily crons.
+  "popular-creator-metric-refresh": 25 * 60 * 60 * 1000,
 };
 
 let redisClient: IORedis | null = null;

@@ -238,6 +238,11 @@ export async function syncCreator(
   // Pre-fetch which platformVideoIds we already have so a single batched
   // query tells us new vs update. Upsert is still used per-row for atomic
   // metric updates — the existing-set is only the new/old classifier.
+  //
+  // platformVideoId scoping (post-mortem #7) — scoping by `creatorId` is
+  // STRICTER than scoping by `platform`, because each PublicCreator has
+  // exactly one platform. So this query is already safe; the platform is
+  // implicit through the creator relation.
   const platformIds = candidates.map((v) => v.platformVideoId);
   const existingRows = await prisma.publicCreatorVideo.findMany({
     where: { creatorId: creator.id, platformVideoId: { in: platformIds } },

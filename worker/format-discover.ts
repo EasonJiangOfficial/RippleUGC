@@ -20,6 +20,7 @@ import {
   type FormatDiscoveryJobData,
 } from "@/lib/queue";
 import {
+  computeClusterHash,
   discoverFormatCandidates,
   isDuplicateOfExistingFormat,
   nameFormatViaLLM,
@@ -68,6 +69,7 @@ const formatDiscoveryWorker = new Worker<FormatDiscoveryJobData>(
     let skippedDup = 0;
     let skippedLlm = 0;
     let skippedNameDup = 0;
+    let skippedClusterHash = 0;
     let candidates = 0;
 
     try {
@@ -78,6 +80,33 @@ const formatDiscoveryWorker = new Worker<FormatDiscoveryJobData>(
 
       for (const candidate of list) {
         if (published >= cap) break;
+
+        // ── Layer 0 (NEW post-mortem #5 codex revision): stable cluster-hash.
+        // Computed from the SORTED list of member video IDs, so two runs
+        // that surface the same members (in any order) hash identically.
+        // If the hash already exists, we know this is literally the same
+        // cluster — bump the existing format's clusterMemberCount and skip
+        // the LLM-naming call (the expensive step) entirely.
+        const clusterHash = computeClusterHash(
+          candidate.videoRefs.map((r) => r.id),
+        );
+        const existingByHash = await prisma.trendingFormat.findFirst({
+          where: { clusterHash },
+          select: { id: true, clusterMemberCount: true, name: true },
+        });
+        if (existingByHash) {
+          skippedClusterHash++;
+          await prisma.trendingFormat.update({
+            where: { id: existingByHash.id },
+            data: {
+              clusterMemberCount: candidate.videoRefs.length,
+            },
+          });
+          console.log(
+            `[format-discover] skip cluster-hash dup: hash=${clusterHash.slice(0, 12)} matches existing format "${existingByHash.name}" (id=${existingByHash.id}); bumped clusterMemberCount`,
+          );
+          continue;
+        }
 
         // Layers (a) + (b): centroid cosine + member overlap.
         const preLlm = await isDuplicateOfExistingFormat(candidate);
@@ -129,8 +158,14 @@ const formatDiscoveryWorker = new Worker<FormatDiscoveryJobData>(
         const result = await publishFormatCandidate(candidate, llmOut);
         if (result) {
           published++;
+          // Persist the cluster hash so future ticks can short-circuit at
+          // layer 0 before any LLM call.
+          await prisma.trendingFormat.update({
+            where: { id: result.formatId },
+            data: { clusterHash },
+          });
           console.log(
-            `[format-discover] published format=${result.formatId} name="${llmOut.name}" members=${candidate.videoRefs.length}`,
+            `[format-discover] published format=${result.formatId} name="${llmOut.name}" members=${candidate.videoRefs.length} clusterHash=${clusterHash.slice(0, 12)}`,
           );
         }
       }
@@ -143,12 +178,13 @@ const formatDiscoveryWorker = new Worker<FormatDiscoveryJobData>(
     }
 
     console.log(
-      `[format-discover] tick=${tick} candidates=${candidates} published=${published} skipped_dup=${skippedDup} skipped_llm=${skippedLlm} skipped_name_dup=${skippedNameDup}`,
+      `[format-discover] tick=${tick} candidates=${candidates} published=${published} skipped_cluster_hash=${skippedClusterHash} skipped_dup=${skippedDup} skipped_llm=${skippedLlm} skipped_name_dup=${skippedNameDup}`,
     );
 
     return {
       candidates,
       published,
+      skippedClusterHash,
       skippedDup,
       skippedLlm,
       skippedNameDup,

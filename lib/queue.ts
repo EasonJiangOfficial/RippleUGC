@@ -225,6 +225,41 @@ export interface PopularCreatorDailySyncJobData {
   creatorId?: string;
 }
 
+// ─── Popular-creator metric refresh queue (post-mortem #4 codex revision) ───
+// Tiered, capped refresh worker that keeps per-video view/like/comment counts
+// current on the PublicCreatorVideo corpus WITHOUT the brute-force 90-day
+// full-scan path (which would burn ~80k API calls/day on our corpus).
+//
+// Tiers:
+//   tier 1 (daily)        — videos posted in the last 14 days
+//   tier 2 (every 3 days) — videos posted in the last 30 days
+//   tier 3 (every 7 days) — videos posted in the last 90 days
+//
+// Each tick picks rows where `lastMetricSyncAt < now() - tierInterval` ORDER
+// BY `lastMetricSyncAt ASC`, capped at METRIC_REFRESH_DAILY_CAP (default 1000)
+// per run. 500 ms pacing between videos keeps platform rate limits happy.
+//
+// Triggered by a 06:00 UTC cron in worker/index.ts.
+
+export const popularCreatorMetricRefreshQueue = new Queue(
+  "popular-creator-metric-refresh",
+  {
+    connection: getRedisConnection(),
+    defaultJobOptions: {
+      // Best-effort daily run — retries amplify cost without helping (the
+      // next tier tick re-picks any missed videos by lastMetricSyncAt ASC).
+      attempts: 1,
+      removeOnComplete: { count: 50 },
+      removeOnFail: { count: 100 },
+    },
+  },
+);
+
+export interface PopularCreatorMetricRefreshJobData {
+  /** Optional cap override — defaults to METRIC_REFRESH_DAILY_CAP env var. */
+  dailyCap?: number;
+}
+
 // ─── Format discovery queue (research-agent overhaul Phase 3) ───────────────
 // A daily repeatable job clusters enriched videos across TrendVideo +
 // PublicCreatorVideo by embedding cosine similarity. Clusters that pass
