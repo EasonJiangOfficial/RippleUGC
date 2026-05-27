@@ -562,12 +562,17 @@ export default function DashboardPage() {
       {/* ── Instagram (last 30 days) widget ── */}
       <InstagramInsightsWidget />
 
-      {/* ── Charts Row ── */}
+      {/* ── Charts Row ──
+          5-col grid. Left column (col-span-3) is itself a flex-column
+          stacking Views by Campaign on top of the GitHub-style Posting
+          consistency heatmap so it fills the dead space that used to sit
+          beneath the chart while the right column (Engagement + Platform
+          split) extends further down. The whole row lines up vertically. */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-        {/* Views by Campaign — wider */}
+        {/* Left stack — Views by Campaign + Posting consistency */}
+        <div className="lg:col-span-3 flex flex-col gap-4 min-w-0">
         <motion.div
           data-tutorial="views-by-campaign"
-          className="lg:col-span-3"
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.15 }}
@@ -679,6 +684,19 @@ export default function DashboardPage() {
             )}
           </GlassCard>
         </motion.div>
+
+        {/* Posting consistency (GitHub-style heatmap) — fills the dead
+            space under Views by Campaign so the row visually balances
+            with the taller Engagement + Platform stack on the right. */}
+        <motion.div
+          className="flex-1 min-w-0"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.22 }}
+        >
+          <ConsistencyHeatmap />
+        </motion.div>
+        </div>
 
         {/* Engagement + Platform split — narrower */}
         <motion.div
@@ -830,15 +848,6 @@ export default function DashboardPage() {
           </GlassCard>
         </motion.div>
       </div>
-
-      {/* ── Posting consistency (GitHub-style heatmap) ── */}
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.22 }}
-      >
-        <ConsistencyHeatmap />
-      </motion.div>
 
       {/* ── Recent Activity ── */}
       <motion.div
