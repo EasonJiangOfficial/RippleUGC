@@ -8,7 +8,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
 import { ToastProvider } from "@/lib/toast-context";
 import { ToastWrapper } from "@/components/ui/ToastWrapper";
-import { Menu, X } from "lucide-react";
+import { Menu, X, PanelLeft } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { HelpWidget } from "@/components/help/HelpWidget";
@@ -22,6 +22,33 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   // Mobile sidebar state — must be declared before early returns (React hooks rules)
   const [mobileOpen, setMobileOpen] = useState(false);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
+
+  // Desktop sidebar collapse state — persists to localStorage so the
+  // user's choice survives reloads. Defaults to expanded. Reads on mount
+  // (in useEffect) to avoid SSR/client hydration mismatches.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const stored = window.localStorage.getItem("ripple:sidebar-collapsed");
+      if (stored === "1") setSidebarCollapsed(true);
+    } catch {
+      // localStorage unavailable — fall back to default (expanded)
+    }
+  }, []);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        "ripple:sidebar-collapsed",
+        sidebarCollapsed ? "1" : "0",
+      );
+    } catch {
+      // ignore
+    }
+  }, [sidebarCollapsed]);
+  const collapseSidebar = useCallback(() => setSidebarCollapsed(true), []);
+  const expandSidebar = useCallback(() => setSidebarCollapsed(false), []);
 
   // Pathname classification lives in lib/route-classification.ts so the
   // rules are unit-testable without React/jsdom. The /portfolio/ relay
@@ -157,9 +184,17 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
         </AnimatePresence>
 
         <div className="flex flex-1 overflow-hidden">
-          {/* Desktop sidebar — hidden below lg */}
-          <div className="hidden lg:flex">
-            <Sidebar />
+          {/* Desktop sidebar — hidden below lg. Width animates between
+              w-60 (expanded) and w-0 (collapsed). overflow-hidden clips
+              the inner sidebar content while it animates away. */}
+          <div
+            className={
+              "hidden lg:flex overflow-hidden transition-[width] duration-200 ease-out " +
+              (sidebarCollapsed ? "w-0" : "w-60")
+            }
+            aria-hidden={sidebarCollapsed}
+          >
+            <Sidebar onCollapse={collapseSidebar} />
           </div>
           <main className="flex-1 overflow-y-auto relative z-10">
             <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-10 xl:px-14 2xl:px-20 py-6 lg:py-8 2xl:py-10">
@@ -167,6 +202,19 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
             </div>
           </main>
         </div>
+
+        {/* Floating expand button — only when desktop sidebar is
+            collapsed. Hidden below lg so mobile keeps its hamburger. */}
+        {sidebarCollapsed && (
+          <button
+            type="button"
+            onClick={expandSidebar}
+            aria-label="Open sidebar"
+            className="hidden lg:inline-flex fixed top-4 right-4 z-30 items-center justify-center h-9 w-9 rounded-lg bg-[var(--surface)] border border-themed text-themed-muted hover:bg-[var(--surface-hover)] hover:text-themed shadow-sm transition-colors"
+          >
+            <PanelLeft className="h-5 w-5" />
+          </button>
+        )}
         <HelpWidget />
       </div>
     </ToastProvider>

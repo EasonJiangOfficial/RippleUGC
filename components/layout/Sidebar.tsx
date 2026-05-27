@@ -24,6 +24,7 @@ import {
   Users,
   UserCog,
   Wrench,
+  PanelLeftClose,
 } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
@@ -65,9 +66,10 @@ interface PlanData {
 
 interface SidebarContentProps {
   onNavigate?: () => void;
+  onCollapse?: () => void;
 }
 
-export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
+export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) => {
   const pathname = usePathname();
   const { data: session } = useSession();
   const { theme, toggle } = useTheme();
@@ -194,8 +196,8 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
 
   return (
     <>
-      <div className="flex h-16 shrink-0 items-center px-5">
-        <Link href={isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0">
+      <div className="flex h-16 shrink-0 items-center gap-2 px-5">
+        <Link href={isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
           {isBrand && brandLogoUrl ? (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -227,6 +229,16 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
             </>
           )}
         </Link>
+        {onCollapse && (
+          <button
+            type="button"
+            onClick={onCollapse}
+            aria-label="Collapse sidebar"
+            className="hidden lg:inline-flex shrink-0 p-1.5 rounded-lg text-themed-dim hover:bg-[var(--surface-hover)] hover:text-themed transition-colors"
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       <nav data-tutorial="sidebar-nav" className="flex flex-1 flex-col px-4 pt-4 pb-8 space-y-2 relative">
@@ -466,10 +478,14 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
   );
 };
 
-export const Sidebar = () => {
+interface SidebarProps {
+  onCollapse?: () => void;
+}
+
+export const Sidebar = ({ onCollapse }: SidebarProps = {}) => {
   return (
     <aside className="flex h-full w-60 flex-col bg-[var(--surface)] border-r border-themed relative z-20">
-      <SidebarContent />
+      <SidebarContent onCollapse={onCollapse} />
     </aside>
   );
 };
