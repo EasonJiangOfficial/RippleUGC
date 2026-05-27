@@ -1,38 +1,44 @@
 /**
  * Ask agent — layer 5 of the LightReel-style pipeline.
  *
- * RAG over the TrendVideo corpus: embed the question, retrieve the top-K most
- * similar enriched videos, and have Claude answer grounded ONLY in those
- * videos, citing each by [n]. Citations map back to real video ids + postUrls.
+ * RAG over the trend corpus: embed the question, retrieve the top-K most
+ * relevant entities (videos, creators, formats), and have Claude answer
+ * grounded ONLY in those entities, citing each by [n]. Citations map back to
+ * real ids + post URLs so the UI can render rich cards.
  *
  * The Claude Code CLI (subscription auth) cannot run inside a Vercel
  * serverless function, so the LLM step is async — it happens in the Railway
  * worker (worker/inspiration-ask.ts). This module therefore exposes the pure,
  * serverless-safe pieces only:
- *   - `retrieveAskContext` — does the pgvector retrieval (runs in the API),
- *      with a plain-text fallback across PublicCreatorVideo +
- *      TrendingFormatExampleVideo when the corpus is empty.
+ *   - `retrieveAskContext` — does the pgvector retrieval + creator/format
+ *     keyword retrieval (runs in the API), with a plain-text fallback across
+ *     PublicCreatorVideo + TrendingFormatExampleVideo when the corpus is empty.
  *   - `buildAskSystemPrompt` / `buildAskUserPrompt` — build the RAG prompt the
  *     worker feeds to `claude -p`.
- *   - `formatVideoBlock` — renders one retrieved video as a numbered block.
+ *   - `formatVideoBlock` / `formatCreatorBlock` / `formatFormatBlock` —
+ *     render one retrieved entity as a numbered prompt block.
  */
 import { prisma } from "@/lib/prisma";
 import { searchTrendVideos, type TrendVideoSearchResult } from "./search";
 
-/** Top-K videos retrieved as grounding context. */
+/** Top-K entities retrieved as grounding context. */
 export const RETRIEVAL_K = 8;
+/** Cap on creator citations added to the context. */
+export const CREATOR_RETRIEVAL_K = 5;
+/** Cap on format citations added to the context. */
+export const FORMAT_RETRIEVAL_K = 5;
 
 /** Static system prompt for the RAG agent. */
 export const ASK_SYSTEM_PROMPT = `You are the RippleUGC Inspiration research assistant — a UGC (user-generated content) marketing analyst.
 
-You answer questions about short-form video trends using ONLY the retrieved videos provided in the user message. Each retrieved video is numbered [1], [2], etc. with its hook, caption, format, platform, and engagement stats.
+You answer questions using ONLY the retrieved items provided in the user message. Each retrieved item is numbered [1], [2], etc. and tagged as a Video, Creator, or Format with its key fields.
 
 Rules:
-- Ground every claim in the retrieved videos. Cite them inline like [1] or [2][3].
-- If the retrieved videos do not contain enough information to answer, say so plainly — do not invent trends, creators, or numbers.
-- Be concise and practical: focus on hooks, formats, and what makes the videos work.
-- Never fabricate a video, statistic, or URL. Only reference the numbered videos given.
-- When asked for examples, point to specific numbered videos.
+- Ground every claim in the retrieved items. Cite them inline like [1] or [2][3].
+- If the retrieved items do not contain enough information to answer, say so plainly — do not invent trends, creators, formats, or numbers.
+- Be concise and practical: focus on hooks, formats, creators, and what makes them work.
+- Never fabricate an item, statistic, or URL. Only reference the numbered items given.
+- When asked for examples, point to specific numbered items.
 - Reply with the answer text only — no preamble, no markdown headings.`;
 
 /** Source corpus a citation came from — lets consumers tag UI accordingly. */
@@ -41,7 +47,9 @@ export type AskCitationSource =
   | "PUBLIC_CREATOR_VIDEO"
   | "TRENDING_FORMAT_EXAMPLE";
 
-export interface AskCitation {
+/** Citation for a single retrieved video. */
+export interface AskVideoCitation {
+  kind: "video";
   index: number;
   /**
    * Source-specific row id (TrendVideo.id, PublicCreatorVideo.id, or
@@ -54,13 +62,46 @@ export interface AskCitation {
   creatorHandle: string;
   hook: string | null;
   format: string | null;
-  /**
-   * Discriminator for which corpus this citation came from. Optional for
-   * back-compat — older worker payloads without this field are treated as
-   * TREND_VIDEO at the call sites that care.
-   */
-  source?: AskCitationSource;
+  thumbnailUrl: string | null;
+  viewCount: number;
+  likeCount: number;
+  /** Which corpus this citation came from. */
+  source: AskCitationSource;
 }
+
+/** Citation for a single popular creator. */
+export interface AskCreatorCitation {
+  kind: "creator";
+  index: number;
+  creatorId: string;
+  platform: string;
+  username: string;
+  displayName: string | null;
+  profilePicUrl: string | null;
+  followerCount: number | null;
+  videoCount: number;
+  nicheName: string | null;
+}
+
+/** Citation for a single trending format. */
+export interface AskFormatCitation {
+  kind: "format";
+  index: number;
+  formatId: string;
+  name: string;
+  description: string;
+  nicheNames: string[];
+  exampleCount: number;
+}
+
+/**
+ * Discriminated union of every citation type the agent can surface. Use a
+ * `switch (citation.kind)` to narrow safely in TypeScript.
+ */
+export type AskCitation =
+  | AskVideoCitation
+  | AskCreatorCitation
+  | AskFormatCitation;
 
 /**
  * The retrieved grounding context for an Ask query — produced by the API
@@ -70,8 +111,15 @@ export interface AskCitation {
 export interface AskRetrievalContext {
   /** Numbered citations — what the answer references and the UI renders. */
   citations: AskCitation[];
-  /** Pre-rendered numbered video blocks for the RAG prompt. */
+  /**
+   * Pre-rendered numbered prompt blocks (one per citation) for the RAG prompt.
+   * Named `videoBlocks` for back-compat with the worker payload contract; the
+   * array now contains video, creator, AND format blocks. New code should
+   * prefer `contextBlocks` which points at the same array.
+   */
   videoBlocks: string[];
+  /** Alias for `videoBlocks` — preferred new name. Same underlying array. */
+  contextBlocks: string[];
 }
 
 /** Format one retrieved video as a numbered context block for the prompt. */
@@ -81,11 +129,38 @@ export function formatVideoBlock(
 ): string {
   const stats = `${v.viewCount.toLocaleString()} views, ${v.likeCount.toLocaleString()} likes`;
   return [
-    `[${index}] platform=${v.platform} creator=@${v.creatorHandle}`,
+    `[${index}] Video — platform=${v.platform} creator=@${v.creatorHandle}`,
     `    format: ${v.format ?? "unknown"}`,
     `    hook: ${v.hook ?? "(none)"}`,
     `    caption: ${(v.caption ?? "(none)").slice(0, 300)}`,
     `    stats: ${stats}`,
+  ].join("\n");
+}
+
+/** Format one retrieved creator as a numbered context block for the prompt. */
+export function formatCreatorBlock(c: AskCreatorCitation): string {
+  const handle = `@${c.username}`;
+  const followers =
+    c.followerCount != null
+      ? `${c.followerCount.toLocaleString()} followers`
+      : "follower count unknown";
+  const niche = c.nicheName ? ` in ${c.nicheName} niche` : "";
+  return [
+    `[${c.index}] Creator ${handle} (${c.platform})`,
+    `    name: ${c.displayName ?? handle}`,
+    `    stats: ${followers}, ${c.videoCount} videos${niche}`,
+  ].join("\n");
+}
+
+/** Format one retrieved trending format as a numbered context block. */
+export function formatFormatBlock(f: AskFormatCitation): string {
+  const niches = f.nicheNames.length > 0 ? f.nicheNames.join(", ") : "any niche";
+  const desc = (f.description ?? "").trim().slice(0, 300) || "(no description)";
+  return [
+    `[${f.index}] Format "${f.name}"`,
+    `    description: ${desc}`,
+    `    niches: ${niches}`,
+    `    examples: ${f.exampleCount}`,
   ].join("\n");
 }
 
@@ -98,6 +173,7 @@ interface FallbackVideo {
   caption: string | null;
   hook: string | null;
   format: string | null;
+  thumbnailUrl: string | null;
   postUrl: string;
   viewCount: number;
   likeCount: number;
@@ -116,7 +192,7 @@ function fallbackToSearchResult(v: FallbackVideo): TrendVideoSearchResult {
     caption: v.caption,
     hook: v.hook,
     format: v.format,
-    thumbnailUrl: null,
+    thumbnailUrl: v.thumbnailUrl,
     postUrl: v.postUrl,
     viewCount: v.viewCount,
     likeCount: v.likeCount,
@@ -127,12 +203,6 @@ function fallbackToSearchResult(v: FallbackVideo): TrendVideoSearchResult {
   };
 }
 
-/**
- * Plain-text ILIKE search across `PublicCreatorVideo` (joined to popular
- * creators) and `TrendingFormatExampleVideo` (joined to published formats).
- * Used ONLY when pgvector retrieval finds nothing — gives the agent something
- * concrete to ground its answer in.
- */
 /**
  * English stop-words skipped during fallback tokenization so a question
  * like "show me trending unboxing videos" matches on "unboxing" / "videos"
@@ -158,6 +228,35 @@ function tokenizeQuestion(question: string): string[] {
   return Array.from(new Set(raw)).slice(0, 8);
 }
 
+/** Tokens that signal the user is asking about FORMATS. */
+const FORMAT_INTENT_TOKENS: ReadonlySet<string> = new Set([
+  "format", "formats", "structure", "structures", "template", "templates",
+]);
+
+/** Tokens that signal the user is asking about CREATORS. */
+const CREATOR_INTENT_TOKENS: ReadonlySet<string> = new Set([
+  "creator", "creators", "who", "account", "accounts", "influencer", "influencers",
+]);
+
+/** Detect whether the question is biased toward a particular entity type. */
+function detectEntityBias(question: string): "video" | "creator" | "format" {
+  const tokens = new Set(
+    question
+      .toLowerCase()
+      .replace(/[^a-z0-9\s'?-]/g, " ")
+      .split(/\s+/)
+      .map((t) => t.replace(/[?]+$/g, ""))
+      .filter(Boolean),
+  );
+  for (const t of tokens) {
+    if (FORMAT_INTENT_TOKENS.has(t)) return "format";
+  }
+  for (const t of tokens) {
+    if (CREATOR_INTENT_TOKENS.has(t)) return "creator";
+  }
+  return "video";
+}
+
 async function fallbackTextSearch(
   question: string,
   filters: { nicheId?: string },
@@ -167,9 +266,6 @@ async function fallbackTextSearch(
   if (!q) return [];
 
   // Tokenize → OR ILIKE per token across caption / username / format name.
-  // Falls back to "no keyword filter" when the question has no usable
-  // tokens (e.g. "hi" or all-stop-words), so the agent still gets the
-  // top trending content to reason from instead of an empty corpus.
   const tokens = tokenizeQuestion(q);
   const captionOr =
     tokens.length > 0
@@ -234,6 +330,7 @@ async function fallbackTextSearch(
       caption: r.caption,
       hook: null,
       format: null,
+      thumbnailUrl: r.thumbnailUrl,
       postUrl: r.postUrl,
       viewCount: r.viewCount,
       likeCount: r.likeCount,
@@ -249,6 +346,7 @@ async function fallbackTextSearch(
       caption: r.caption,
       hook: null,
       format: r.format.name,
+      thumbnailUrl: r.thumbnailUrl,
       postUrl: r.postUrl,
       viewCount: r.viewCount,
       likeCount: r.likeCount,
@@ -270,14 +368,118 @@ async function fallbackTextSearch(
 }
 
 /**
- * Retrieve the top-K most similar TrendVideos as grounding context for a
- * question. Runs in the (serverless) API route — semantic search needs only
- * the OpenAI embedding key, which is available there.
+ * Plain-text ILIKE search across `PublicCreator` rows for popular creators
+ * whose username/displayName match any token from the question. Scoped by
+ * `popularNicheId` when a niche filter is provided.
+ */
+export async function searchCreators(
+  question: string,
+  filters: { nicheId?: string } = {},
+): Promise<AskCreatorCitation[]> {
+  const tokens = tokenizeQuestion(question);
+  // No usable tokens — don't surface every popular creator; return empty.
+  if (tokens.length === 0) return [];
+
+  const usernameOr = tokens.map((t) => ({
+    username: { contains: t, mode: "insensitive" as const },
+  }));
+  const displayOr = tokens.map((t) => ({
+    displayName: { contains: t, mode: "insensitive" as const },
+  }));
+
+  const rows = await prisma.publicCreator.findMany({
+    where: {
+      isPopular: true,
+      ...(filters.nicheId ? { popularNicheId: filters.nicheId } : {}),
+      OR: [...usernameOr, ...displayOr],
+    },
+    include: {
+      popularNiche: { select: { name: true } },
+      _count: { select: { videos: true } },
+    },
+    orderBy: [{ followerCount: "desc" }, { popularRank: "asc" }],
+    take: CREATOR_RETRIEVAL_K,
+  });
+
+  return rows.map((r, i) => ({
+    kind: "creator" as const,
+    index: i + 1,
+    creatorId: r.id,
+    platform: r.platform,
+    username: r.username,
+    displayName: r.displayName ?? null,
+    profilePicUrl: r.profilePicUrl ?? null,
+    followerCount: r.followerCount ?? null,
+    videoCount: r._count.videos,
+    nicheName: r.popularNiche?.name ?? null,
+  }));
+}
+
+/**
+ * Plain-text ILIKE search across `TrendingFormat` rows whose name/description
+ * match any token from the question. Scoped to formats tagged to the provided
+ * niche (CURRENT or EXPERIMENTAL) when a niche filter is given.
+ */
+export async function searchFormats(
+  question: string,
+  filters: { nicheId?: string } = {},
+): Promise<AskFormatCitation[]> {
+  const tokens = tokenizeQuestion(question);
+  if (tokens.length === 0) return [];
+
+  const nameOr = tokens.map((t) => ({
+    name: { contains: t, mode: "insensitive" as const },
+  }));
+  const descOr = tokens.map((t) => ({
+    description: { contains: t, mode: "insensitive" as const },
+  }));
+
+  const rows = await prisma.trendingFormat.findMany({
+    where: {
+      isPublished: true,
+      ...(filters.nicheId
+        ? { niches: { some: { nicheId: filters.nicheId } } }
+        : {}),
+      OR: [...nameOr, ...descOr],
+    },
+    include: {
+      niches: { include: { niche: { select: { name: true } } } },
+      _count: { select: { exampleVideos: true } },
+    },
+    orderBy: [{ sortOrder: "asc" }],
+    take: FORMAT_RETRIEVAL_K,
+  });
+
+  return rows.map((r, i) => ({
+    kind: "format" as const,
+    index: i + 1,
+    formatId: r.id,
+    name: r.name,
+    description: r.description,
+    nicheNames: r.niches
+      .map((n) => n.niche?.name)
+      .filter((name): name is string => Boolean(name)),
+    exampleCount: r._count.exampleVideos,
+  }));
+}
+
+/**
+ * Retrieve the top-K most relevant entities (videos, creators, formats) as
+ * grounding context for a question. Runs in the (serverless) API route.
  *
- * When `searchTrendVideos` returns nothing (e.g. the corpus is still empty),
- * this falls back to a plain ILIKE search across PublicCreatorVideo and
- * TrendingFormatExampleVideo. The agent then has SOMETHING concrete to ground
- * its answer in instead of `ASK_NO_RESULTS_ANSWER`.
+ * Ordering bias:
+ * - Question mentions a "format" / "template" intent token → formats first,
+ *   then creators, then videos.
+ * - Question mentions a "creator" / "who" intent token → creators first, then
+ *   formats, then videos.
+ * - Otherwise videos first (the historical default), then creators, then
+ *   formats.
+ *
+ * When the primary pgvector path returns nothing for videos, falls back to a
+ * plain ILIKE search across PublicCreatorVideo + TrendingFormatExampleVideo so
+ * the agent always has something concrete to ground its answer in. The
+ * "no results" branch only fires when ALL three retrieval paths (videos,
+ * creators, formats) come back empty.
  *
  * @throws MissingOpenAIKeyError when embeddings are unavailable.
  */
@@ -285,46 +487,111 @@ export async function retrieveAskContext(
   question: string,
   filters: { nicheId?: string } = {},
 ): Promise<AskRetrievalContext> {
-  const videos = await searchTrendVideos(question, {
-    nicheId: filters.nicheId,
-    limit: RETRIEVAL_K,
-  });
+  // Run the three retrieval paths in parallel — they share no state.
+  const [videoSearchResults, creators, formats] = await Promise.all([
+    searchTrendVideos(question, {
+      nicheId: filters.nicheId,
+      limit: RETRIEVAL_K,
+    }),
+    searchCreators(question, filters),
+    searchFormats(question, filters),
+  ]);
 
-  if (videos.length > 0) {
-    const citations: AskCitation[] = videos.map((v, i) => ({
-      index: i + 1,
-      trendVideoId: v.id,
-      postUrl: v.postUrl,
-      platform: v.platform,
-      creatorHandle: v.creatorHandle,
-      hook: v.hook,
-      format: v.format,
-      source: "TREND_VIDEO",
+  // Video citations: primary pgvector path, with PublicCreatorVideo +
+  // TrendingFormatExampleVideo fallback when the corpus is empty. Track the
+  // matching ranked source row so we can re-render the prompt block once the
+  // final 1-based index is decided.
+  type RankedVideo = {
+    citation: AskVideoCitation;
+    rendered: TrendVideoSearchResult;
+  };
+  let rankedVideos: RankedVideo[] = [];
+
+  if (videoSearchResults.length > 0) {
+    rankedVideos = videoSearchResults.map((v) => ({
+      citation: {
+        kind: "video",
+        index: 0, // re-numbered below
+        trendVideoId: v.id,
+        postUrl: v.postUrl,
+        platform: v.platform,
+        creatorHandle: v.creatorHandle,
+        hook: v.hook,
+        format: v.format,
+        thumbnailUrl: v.thumbnailUrl,
+        viewCount: v.viewCount,
+        likeCount: v.likeCount,
+        source: "TREND_VIDEO",
+      },
+      rendered: v,
     }));
-    const videoBlocks = videos.map((v, i) => formatVideoBlock(v, i + 1));
-    return { citations, videoBlocks };
+  } else {
+    const fallback = await fallbackTextSearch(question, filters, RETRIEVAL_K);
+    rankedVideos = fallback.map((v) => ({
+      citation: {
+        kind: "video",
+        index: 0,
+        trendVideoId: v.id,
+        postUrl: v.postUrl,
+        platform: v.platform,
+        creatorHandle: v.creatorHandle,
+        hook: v.hook,
+        format: v.format,
+        thumbnailUrl: v.thumbnailUrl,
+        viewCount: v.viewCount,
+        likeCount: v.likeCount,
+        source: v.source,
+      },
+      rendered: fallbackToSearchResult(v),
+    }));
   }
 
-  // Primary corpus empty — fall back to admin-curated rows. If both fallback
-  // sources are ALSO empty, return empty context; the route handler treats
-  // that as the "no data" case and serves ASK_NO_RESULTS_ANSWER.
-  const fallback = await fallbackTextSearch(question, filters, RETRIEVAL_K);
-  if (fallback.length === 0) return { citations: [], videoBlocks: [] };
+  // All three sources empty — caller treats this as the "no data" case.
+  if (rankedVideos.length === 0 && creators.length === 0 && formats.length === 0) {
+    return { citations: [], videoBlocks: [], contextBlocks: [] };
+  }
 
-  const citations: AskCitation[] = fallback.map((v, i) => ({
-    index: i + 1,
-    trendVideoId: v.id,
-    postUrl: v.postUrl,
-    platform: v.platform,
-    creatorHandle: v.creatorHandle,
-    hook: v.hook,
-    format: v.format,
-    source: v.source,
-  }));
-  const videoBlocks = fallback.map((v, i) =>
-    formatVideoBlock(fallbackToSearchResult(v), i + 1),
-  );
-  return { citations, videoBlocks };
+  // Bias by intent — push the most relevant entity type first.
+  const bias = detectEntityBias(question);
+  const order: Array<"video" | "creator" | "format"> =
+    bias === "format"
+      ? ["format", "creator", "video"]
+      : bias === "creator"
+        ? ["creator", "format", "video"]
+        : ["video", "creator", "format"];
+
+  // Stitch the citations + prompt blocks together with a single 1-based
+  // numbering that matches the order the agent sees them.
+  const citations: AskCitation[] = [];
+  const blocks: string[] = [];
+  let n = 1;
+
+  for (const kind of order) {
+    if (kind === "video") {
+      for (const rv of rankedVideos) {
+        const cite: AskVideoCitation = { ...rv.citation, index: n };
+        citations.push(cite);
+        blocks.push(formatVideoBlock(rv.rendered, n));
+        n++;
+      }
+    } else if (kind === "creator") {
+      for (const c of creators) {
+        const cite: AskCreatorCitation = { ...c, index: n };
+        citations.push(cite);
+        blocks.push(formatCreatorBlock(cite));
+        n++;
+      }
+    } else {
+      for (const f of formats) {
+        const cite: AskFormatCitation = { ...f, index: n };
+        citations.push(cite);
+        blocks.push(formatFormatBlock(cite));
+        n++;
+      }
+    }
+  }
+
+  return { citations, videoBlocks: blocks, contextBlocks: blocks };
 }
 
 /** The static system prompt for the RAG agent. */
@@ -344,11 +611,11 @@ export function buildAskUserPrompt(
   const context =
     videoBlocks.length > 0
       ? videoBlocks.join("\n\n")
-      : "(no videos were retrieved for this question)";
-  return `Retrieved videos:\n\n${context}\n\nQuestion: ${question}`;
+      : "(no items were retrieved for this question)";
+  return `Retrieved items:\n\n${context}\n\nQuestion: ${question}`;
 }
 
 /** The grounded "no corpus hits" answer — returned without invoking the CLI. */
 export const ASK_NO_RESULTS_ANSWER =
-  "I couldn't find any trending videos in the corpus that match your question yet. " +
+  "I couldn't find any trending videos, creators, or formats in the corpus that match your question yet. " +
   "The trend index may still be filling in for this niche — try again later or broaden your question.";

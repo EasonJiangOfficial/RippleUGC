@@ -8,11 +8,13 @@ vi.mock("@/lib/inspiration/search", () => ({
   searchTrendVideos: searchTrendVideosMock,
 }));
 
-// ─── Prisma mock — used for the fallback text-search paths ──────────────────
+// ─── Prisma mock — used for the fallback text-search + creator + format paths
 const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
     publicCreatorVideo: { findMany: vi.fn() },
     trendingFormatExampleVideo: { findMany: vi.fn() },
+    publicCreator: { findMany: vi.fn() },
+    trendingFormat: { findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -21,16 +23,25 @@ import {
   buildAskSystemPrompt,
   buildAskUserPrompt,
   formatVideoBlock,
+  formatCreatorBlock,
+  formatFormatBlock,
   retrieveAskContext,
+  searchCreators,
+  searchFormats,
   RETRIEVAL_K,
   ASK_NO_RESULTS_ANSWER,
+  type AskCreatorCitation,
+  type AskFormatCitation,
 } from "@/lib/inspiration/ask";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // Both fallback sources default to empty so existing tests behave like before.
+  // All four retrieval paths default to empty so each test opts in to the
+  // data shapes it cares about.
   prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
   prismaMock.trendingFormatExampleVideo.findMany.mockResolvedValue([]);
+  prismaMock.publicCreator.findMany.mockResolvedValue([]);
+  prismaMock.trendingFormat.findMany.mockResolvedValue([]);
 });
 
 const sampleVideo = {
@@ -70,16 +81,62 @@ describe("formatVideoBlock", () => {
   });
 });
 
+describe("formatCreatorBlock", () => {
+  it("renders a numbered block with handle, platform, and stats", () => {
+    const cite: AskCreatorCitation = {
+      kind: "creator",
+      index: 4,
+      creatorId: "c1",
+      platform: "TIKTOK",
+      username: "studywithhannaah",
+      displayName: "Hannah",
+      profilePicUrl: null,
+      followerCount: 1_200_000,
+      videoCount: 142,
+      nicheName: "Study",
+    };
+    const block = formatCreatorBlock(cite);
+    expect(block).toContain("[4] Creator @studywithhannaah");
+    expect(block).toContain("(TIKTOK)");
+    expect(block).toContain("1,200,000 followers");
+    expect(block).toContain("142 videos");
+    expect(block).toContain("Study niche");
+  });
+});
+
+describe("formatFormatBlock", () => {
+  it("renders a numbered block with name, description, and niches", () => {
+    const cite: AskFormatCitation = {
+      kind: "format",
+      index: 7,
+      formatId: "f1",
+      name: "Tier List",
+      description: "You basically rank 5 things from worst to best.",
+      nicheNames: ["Study", "Productivity"],
+      exampleCount: 6,
+    };
+    const block = formatFormatBlock(cite);
+    expect(block).toContain('[7] Format "Tier List"');
+    expect(block).toContain("rank 5 things");
+    expect(block).toContain("Study, Productivity");
+    expect(block).toContain("examples: 6");
+  });
+});
+
 describe("buildAskSystemPrompt", () => {
-  it("instructs the model to ground every claim and cite videos", () => {
+  it("instructs the model to ground every claim and cite items", () => {
     const prompt = buildAskSystemPrompt();
     expect(prompt).toMatch(/cite/i);
-    expect(prompt).toMatch(/retrieved videos/i);
+    // The system prompt now covers Videos, Creators, and Formats — match on
+    // the new umbrella wording.
+    expect(prompt).toMatch(/retrieved items/i);
+    expect(prompt).toMatch(/creator/i);
+    expect(prompt).toMatch(/format/i);
   });
 });
 
 describe("buildAskUserPrompt", () => {
-  it("includes the retrieved video blocks and the question", () => {
+  it("includes the retrieved blocks and the question", () => {
     const prompt = buildAskUserPrompt("What hooks work?", ["[1] foo", "[2] bar"]);
     expect(prompt).toContain("[1] foo");
     expect(prompt).toContain("[2] bar");
@@ -88,13 +145,101 @@ describe("buildAskUserPrompt", () => {
 
   it("handles an empty retrieval gracefully", () => {
     const prompt = buildAskUserPrompt("Anything?", []);
-    expect(prompt).toContain("no videos were retrieved");
+    expect(prompt).toContain("no items were retrieved");
     expect(prompt).toContain("Question: Anything?");
   });
 });
 
+describe("searchCreators", () => {
+  it("returns empty when the question has no usable tokens", async () => {
+    const out = await searchCreators("hi");
+    expect(out).toEqual([]);
+    expect(prismaMock.publicCreator.findMany).not.toHaveBeenCalled();
+  });
+
+  it("queries popular creators with token ILIKE and scopes by niche", async () => {
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      {
+        id: "c1",
+        platform: "TIKTOK",
+        username: "studywithhannaah",
+        displayName: "Hannah",
+        profilePicUrl: null,
+        followerCount: 1_200_000,
+        popularRank: 1,
+        popularNiche: { name: "Study" },
+        _count: { videos: 42 },
+      },
+    ]);
+
+    const out = await searchCreators("show me study creators", { nicheId: "n1" });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      kind: "creator",
+      index: 1,
+      creatorId: "c1",
+      platform: "TIKTOK",
+      username: "studywithhannaah",
+      followerCount: 1_200_000,
+      videoCount: 42,
+      nicheName: "Study",
+    });
+
+    const args = prismaMock.publicCreator.findMany.mock.calls[0][0];
+    expect(args.where).toMatchObject({
+      isPopular: true,
+      popularNicheId: "n1",
+    });
+    expect(Array.isArray(args.where.OR)).toBe(true);
+  });
+});
+
+describe("searchFormats", () => {
+  it("returns empty when the question has no usable tokens", async () => {
+    const out = await searchFormats("hi");
+    expect(out).toEqual([]);
+    expect(prismaMock.trendingFormat.findMany).not.toHaveBeenCalled();
+  });
+
+  it("queries published formats with token ILIKE and scopes by niche", async () => {
+    prismaMock.trendingFormat.findMany.mockResolvedValue([
+      {
+        id: "f1",
+        name: "Tier List",
+        description: "rank 5 things",
+        sortOrder: 0,
+        niches: [
+          { niche: { name: "Study" } },
+          { niche: { name: "Productivity" } },
+        ],
+        _count: { exampleVideos: 6 },
+      },
+    ]);
+
+    const out = await searchFormats("what tier list formats are working", {
+      nicheId: "n1",
+    });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      kind: "format",
+      index: 1,
+      formatId: "f1",
+      name: "Tier List",
+      exampleCount: 6,
+    });
+    expect(out[0].nicheNames).toEqual(["Study", "Productivity"]);
+
+    const args = prismaMock.trendingFormat.findMany.mock.calls[0][0];
+    expect(args.where).toMatchObject({
+      isPublished: true,
+      niches: { some: { nicheId: "n1" } },
+    });
+    expect(Array.isArray(args.where.OR)).toBe(true);
+  });
+});
+
 describe("retrieveAskContext", () => {
-  it("builds numbered citations and video blocks from search results", async () => {
+  it("builds numbered video citations from search results", async () => {
     searchTrendVideosMock.mockResolvedValue([
       sampleVideo,
       { ...sampleVideo, id: "v2", creatorHandle: "bob", postUrl: "https://t/2" },
@@ -102,9 +247,19 @@ describe("retrieveAskContext", () => {
 
     const ctx = await retrieveAskContext("hooks", { nicheId: "n1" });
     expect(ctx.citations).toHaveLength(2);
-    expect(ctx.citations[0]).toMatchObject({ index: 1, trendVideoId: "v1" });
-    expect(ctx.citations[1]).toMatchObject({ index: 2, trendVideoId: "v2" });
+    expect(ctx.citations[0]).toMatchObject({
+      kind: "video",
+      index: 1,
+      trendVideoId: "v1",
+      source: "TREND_VIDEO",
+    });
+    expect(ctx.citations[1]).toMatchObject({
+      kind: "video",
+      index: 2,
+      trendVideoId: "v2",
+    });
     expect(ctx.videoBlocks).toHaveLength(2);
+    expect(ctx.contextBlocks).toBe(ctx.videoBlocks);
     expect(ctx.videoBlocks[0]).toContain("[1]");
 
     // Retrieval is capped at the top-K constant.
@@ -114,12 +269,13 @@ describe("retrieveAskContext", () => {
     });
   });
 
-  it("returns empty context when search AND both fallback sources find nothing", async () => {
+  it("returns empty context when all three retrieval paths find nothing", async () => {
     searchTrendVideosMock.mockResolvedValue([]);
-    // Both fallback paths already default to [] in beforeEach.
+    // All four prisma mocks default to [] in beforeEach.
     const ctx = await retrieveAskContext("nothing here");
     expect(ctx.citations).toEqual([]);
     expect(ctx.videoBlocks).toEqual([]);
+    expect(ctx.contextBlocks).toEqual([]);
   });
 
   it("falls back to PublicCreatorVideo when TrendVideo retrieval is empty", async () => {
@@ -129,6 +285,7 @@ describe("retrieveAskContext", () => {
         id: "pcv1",
         caption: "POV: best app for X",
         postUrl: "https://t/pcv1",
+        thumbnailUrl: null,
         viewCount: 100_000,
         likeCount: 200,
         commentCount: 8,
@@ -140,6 +297,7 @@ describe("retrieveAskContext", () => {
     const ctx = await retrieveAskContext("POV best app", { nicheId: "n1" });
     expect(ctx.citations).toHaveLength(1);
     expect(ctx.citations[0]).toMatchObject({
+      kind: "video",
       index: 1,
       trendVideoId: "pcv1",
       source: "PUBLIC_CREATOR_VIDEO",
@@ -163,6 +321,7 @@ describe("retrieveAskContext", () => {
         id: "pcv-lo",
         caption: "low",
         postUrl: "https://t/pcv-lo",
+        thumbnailUrl: null,
         viewCount: 10_000,
         likeCount: 0,
         commentCount: 0,
@@ -176,6 +335,7 @@ describe("retrieveAskContext", () => {
         platform: "INSTAGRAM",
         caption: "high",
         postUrl: "https://t/tfe-hi",
+        thumbnailUrl: null,
         viewCount: 500_000,
         likeCount: 0,
         commentCount: 0,
@@ -188,25 +348,137 @@ describe("retrieveAskContext", () => {
     expect(ctx.citations).toHaveLength(2);
     // Ranked by viewCount desc — example video (500k) outranks public (10k).
     expect(ctx.citations[0]).toMatchObject({
+      kind: "video",
       trendVideoId: "tfe-hi",
       source: "TRENDING_FORMAT_EXAMPLE",
       format: "POV hook",
     });
     expect(ctx.citations[1]).toMatchObject({
+      kind: "video",
       trendVideoId: "pcv-lo",
       source: "PUBLIC_CREATOR_VIDEO",
     });
   });
 
-  it("does NOT invoke the fallback when TrendVideo retrieval succeeds", async () => {
+  it("does NOT invoke the video fallback when TrendVideo retrieval succeeds", async () => {
     searchTrendVideosMock.mockResolvedValue([sampleVideo]);
     const ctx = await retrieveAskContext("hooks");
     expect(ctx.citations[0]).toMatchObject({
+      kind: "video",
       trendVideoId: "v1",
       source: "TREND_VIDEO",
     });
     expect(prismaMock.publicCreatorVideo.findMany).not.toHaveBeenCalled();
     expect(prismaMock.trendingFormatExampleVideo.findMany).not.toHaveBeenCalled();
+  });
+
+  it("mixes video, creator, and format citations into one numbered list", async () => {
+    searchTrendVideosMock.mockResolvedValue([sampleVideo]);
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      {
+        id: "c1",
+        platform: "TIKTOK",
+        username: "alice",
+        displayName: null,
+        profilePicUrl: null,
+        followerCount: 100_000,
+        popularRank: 1,
+        popularNiche: null,
+        _count: { videos: 12 },
+      },
+    ]);
+    prismaMock.trendingFormat.findMany.mockResolvedValue([
+      {
+        id: "f1",
+        name: "Tier List",
+        description: "rank 5 things",
+        sortOrder: 0,
+        niches: [{ niche: { name: "Study" } }],
+        _count: { exampleVideos: 6 },
+      },
+    ]);
+
+    const ctx = await retrieveAskContext("show me alice's tier list videos");
+    expect(ctx.citations).toHaveLength(3);
+    // Default bias is video-first.
+    expect(ctx.citations.map((c) => c.kind)).toEqual([
+      "video",
+      "creator",
+      "format",
+    ]);
+    expect(ctx.citations.map((c) => c.index)).toEqual([1, 2, 3]);
+    expect(ctx.videoBlocks).toHaveLength(3);
+    expect(ctx.videoBlocks[0]).toContain("[1]");
+    expect(ctx.videoBlocks[1]).toContain("[2] Creator @alice");
+    expect(ctx.videoBlocks[2]).toContain('[3] Format "Tier List"');
+  });
+
+  it("pushes formats first when the question mentions 'formats'", async () => {
+    searchTrendVideosMock.mockResolvedValue([sampleVideo]);
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      {
+        id: "c1",
+        platform: "TIKTOK",
+        username: "alice",
+        displayName: null,
+        profilePicUrl: null,
+        followerCount: 1,
+        popularRank: 1,
+        popularNiche: null,
+        _count: { videos: 1 },
+      },
+    ]);
+    prismaMock.trendingFormat.findMany.mockResolvedValue([
+      {
+        id: "f1",
+        name: "Tier List",
+        description: "rank",
+        sortOrder: 0,
+        niches: [],
+        _count: { exampleVideos: 1 },
+      },
+    ]);
+
+    const ctx = await retrieveAskContext("what formats are trending?");
+    expect(ctx.citations.map((c) => c.kind)).toEqual([
+      "format",
+      "creator",
+      "video",
+    ]);
+  });
+
+  it("pushes creators first when the question mentions 'creators'", async () => {
+    searchTrendVideosMock.mockResolvedValue([sampleVideo]);
+    prismaMock.publicCreator.findMany.mockResolvedValue([
+      {
+        id: "c1",
+        platform: "TIKTOK",
+        username: "alice",
+        displayName: null,
+        profilePicUrl: null,
+        followerCount: 1,
+        popularRank: 1,
+        popularNiche: null,
+        _count: { videos: 1 },
+      },
+    ]);
+    prismaMock.trendingFormat.findMany.mockResolvedValue([
+      {
+        id: "f1",
+        name: "Tier List",
+        description: "rank",
+        sortOrder: 0,
+        niches: [],
+        _count: { exampleVideos: 1 },
+      },
+    ]);
+
+    const ctx = await retrieveAskContext("which creators are blowing up?");
+    expect(ctx.citations.map((c) => c.kind)).toEqual([
+      "creator",
+      "format",
+      "video",
+    ]);
   });
 
   it("propagates errors from the search layer", async () => {
