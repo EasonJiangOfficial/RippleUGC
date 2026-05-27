@@ -265,12 +265,30 @@ export function PlannerSlideout({
   const campaignAccounts = activeCampaign?.connectedAccounts ?? initialAccounts;
   const campaignMessagingIntegrations = activeCampaign?.messagingIntegrations ?? initialMessaging;
 
-  const needsCampaignPicker = !initialCampaignId && !existingPostId;
+  // Place the campaign-picker gate AFTER `existingPost` is declared so we
+  // can read its loaded campaign. See the JSX below for the picker.
 
   // ─── Existing post view state ───────────────────────────────────────────────
 
   const [existingPost, setExistingPost] = useState<ExistingPost | null>(null);
   const [loadingPost, setLoadingPost] = useState(false);
+
+  // Show the campaign picker when no campaign is bound to the draft. Blank
+  // drafts opened from "+ Add to status" come in with `existingPostId` set
+  // (so the slideout would normally skip the picker) but no campaign in
+  // the underlying ScheduledPost row — fall back to checking the loaded
+  // existingPost.campaign too, and let the user pick from the dropdown.
+  const draftCampaignId = existingPost?.campaign?.id ?? null;
+  useEffect(() => {
+    // Mirror the loaded draft's campaign into local state so the picker
+    // doesn't briefly render after the fetch lands.
+    if (draftCampaignId && !selectedCampaignId) {
+      setSelectedCampaignId(draftCampaignId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftCampaignId]);
+  const needsCampaignPicker =
+    !initialCampaignId && !draftCampaignId && !selectedCampaignId;
 
   // ─── Feedback state ─────────────────────────────────────────────────────────
 
