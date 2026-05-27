@@ -9,11 +9,14 @@
  * serverless function, so the LLM step is async — it happens in the Railway
  * worker (worker/inspiration-ask.ts). This module therefore exposes the pure,
  * serverless-safe pieces only:
- *   - `retrieveAskContext` — does the pgvector retrieval (runs in the API).
+ *   - `retrieveAskContext` — does the pgvector retrieval (runs in the API),
+ *      with a plain-text fallback across PublicCreatorVideo +
+ *      TrendingFormatExampleVideo when the corpus is empty.
  *   - `buildAskSystemPrompt` / `buildAskUserPrompt` — build the RAG prompt the
  *     worker feeds to `claude -p`.
  *   - `formatVideoBlock` — renders one retrieved video as a numbered block.
  */
+import { prisma } from "@/lib/prisma";
 import { searchTrendVideos, type TrendVideoSearchResult } from "./search";
 
 /** Top-K videos retrieved as grounding context. */
@@ -32,14 +35,31 @@ Rules:
 - When asked for examples, point to specific numbered videos.
 - Reply with the answer text only — no preamble, no markdown headings.`;
 
+/** Source corpus a citation came from — lets consumers tag UI accordingly. */
+export type AskCitationSource =
+  | "TREND_VIDEO"
+  | "PUBLIC_CREATOR_VIDEO"
+  | "TRENDING_FORMAT_EXAMPLE";
+
 export interface AskCitation {
   index: number;
+  /**
+   * Source-specific row id (TrendVideo.id, PublicCreatorVideo.id, or
+   * TrendingFormatExampleVideo.id). Kept under the original field name for
+   * back-compat with the AskPanel UI that already keys off it.
+   */
   trendVideoId: string;
   postUrl: string;
   platform: string;
   creatorHandle: string;
   hook: string | null;
   format: string | null;
+  /**
+   * Discriminator for which corpus this citation came from. Optional for
+   * back-compat — older worker payloads without this field are treated as
+   * TREND_VIDEO at the call sites that care.
+   */
+  source?: AskCitationSource;
 }
 
 /**
@@ -69,10 +89,158 @@ export function formatVideoBlock(
   ].join("\n");
 }
 
+/** Shape returned by the fallback text-search paths. Mirrors the bits of
+ * `TrendVideoSearchResult` that the prompt formatter needs. */
+interface FallbackVideo {
+  id: string;
+  platform: string;
+  creatorHandle: string;
+  caption: string | null;
+  hook: string | null;
+  format: string | null;
+  postUrl: string;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  postedAt: Date;
+  source: AskCitationSource;
+}
+
+/** Convert a `FallbackVideo` to the shape `formatVideoBlock` expects. */
+function fallbackToSearchResult(v: FallbackVideo): TrendVideoSearchResult {
+  return {
+    id: v.id,
+    nicheId: "",
+    platform: v.platform,
+    creatorHandle: v.creatorHandle,
+    caption: v.caption,
+    hook: v.hook,
+    format: v.format,
+    thumbnailUrl: null,
+    postUrl: v.postUrl,
+    viewCount: v.viewCount,
+    likeCount: v.likeCount,
+    commentCount: v.commentCount,
+    postedAt: v.postedAt,
+    // No similarity — fallback rows are text-ranked, not vector-ranked.
+    similarity: 0,
+  };
+}
+
+/**
+ * Plain-text ILIKE search across `PublicCreatorVideo` (joined to popular
+ * creators) and `TrendingFormatExampleVideo` (joined to published formats).
+ * Used ONLY when pgvector retrieval finds nothing — gives the agent something
+ * concrete to ground its answer in.
+ */
+async function fallbackTextSearch(
+  question: string,
+  filters: { nicheId?: string },
+  limit: number,
+): Promise<FallbackVideo[]> {
+  const q = question.trim();
+  if (!q) return [];
+
+  const [publicVideos, exampleVideos] = await Promise.all([
+    prisma.publicCreatorVideo.findMany({
+      where: {
+        OR: [
+          { caption: { contains: q, mode: "insensitive" } },
+          {
+            creator: {
+              username: { contains: q, mode: "insensitive" },
+            },
+          },
+        ],
+        creator: {
+          isPopular: true,
+          ...(filters.nicheId ? { popularNicheId: filters.nicheId } : {}),
+        },
+      },
+      include: {
+        creator: { select: { platform: true, username: true } },
+      },
+      orderBy: [{ viewCount: "desc" }, { postedAt: "desc" }],
+      take: limit,
+    }),
+    prisma.trendingFormatExampleVideo.findMany({
+      where: {
+        fetchStatus: "OK",
+        OR: [
+          { caption: { contains: q, mode: "insensitive" } },
+          {
+            format: {
+              name: { contains: q, mode: "insensitive" },
+            },
+          },
+        ],
+        format: {
+          isPublished: true,
+          ...(filters.nicheId
+            ? { niches: { some: { nicheId: filters.nicheId } } }
+            : {}),
+        },
+      },
+      include: {
+        format: { select: { name: true } },
+      },
+      orderBy: [{ viewCount: "desc" }, { sortOrder: "asc" }],
+      take: limit,
+    }),
+  ]);
+
+  const mapped: FallbackVideo[] = [
+    ...publicVideos.map<FallbackVideo>((r) => ({
+      id: r.id,
+      platform: r.creator.platform,
+      creatorHandle: r.creator.username,
+      caption: r.caption,
+      hook: null,
+      format: null,
+      postUrl: r.postUrl,
+      viewCount: r.viewCount,
+      likeCount: r.likeCount,
+      commentCount: r.commentCount,
+      postedAt: r.postedAt,
+      source: "PUBLIC_CREATOR_VIDEO",
+    })),
+    ...exampleVideos.map<FallbackVideo>((r) => ({
+      id: r.id,
+      platform: r.platform,
+      // Example videos are admin-curated and not tied to a creator handle.
+      creatorHandle: "trending-format",
+      caption: r.caption,
+      hook: null,
+      format: r.format.name,
+      postUrl: r.postUrl,
+      viewCount: r.viewCount,
+      likeCount: r.likeCount,
+      commentCount: r.commentCount,
+      // `postedAt` is nullable on the example model — fall back to epoch so
+      // missing dates sink to the bottom of the recency tiebreak.
+      postedAt: r.postedAt ?? new Date(0),
+      source: "TRENDING_FORMAT_EXAMPLE",
+    })),
+  ];
+
+  // Rank by viewCount desc, then recency. Trim to limit.
+  mapped.sort((a, b) => {
+    if (b.viewCount !== a.viewCount) return b.viewCount - a.viewCount;
+    return b.postedAt.getTime() - a.postedAt.getTime();
+  });
+
+  return mapped.slice(0, limit);
+}
+
 /**
  * Retrieve the top-K most similar TrendVideos as grounding context for a
  * question. Runs in the (serverless) API route — semantic search needs only
  * the OpenAI embedding key, which is available there.
+ *
+ * When `searchTrendVideos` returns nothing (e.g. the corpus is still empty),
+ * this falls back to a plain ILIKE search across PublicCreatorVideo and
+ * TrendingFormatExampleVideo. The agent then has SOMETHING concrete to ground
+ * its answer in instead of `ASK_NO_RESULTS_ANSWER`.
  *
  * @throws MissingOpenAIKeyError when embeddings are unavailable.
  */
@@ -85,7 +253,28 @@ export async function retrieveAskContext(
     limit: RETRIEVAL_K,
   });
 
-  const citations: AskCitation[] = videos.map((v, i) => ({
+  if (videos.length > 0) {
+    const citations: AskCitation[] = videos.map((v, i) => ({
+      index: i + 1,
+      trendVideoId: v.id,
+      postUrl: v.postUrl,
+      platform: v.platform,
+      creatorHandle: v.creatorHandle,
+      hook: v.hook,
+      format: v.format,
+      source: "TREND_VIDEO",
+    }));
+    const videoBlocks = videos.map((v, i) => formatVideoBlock(v, i + 1));
+    return { citations, videoBlocks };
+  }
+
+  // Primary corpus empty — fall back to admin-curated rows. If both fallback
+  // sources are ALSO empty, return empty context; the route handler treats
+  // that as the "no data" case and serves ASK_NO_RESULTS_ANSWER.
+  const fallback = await fallbackTextSearch(question, filters, RETRIEVAL_K);
+  if (fallback.length === 0) return { citations: [], videoBlocks: [] };
+
+  const citations: AskCitation[] = fallback.map((v, i) => ({
     index: i + 1,
     trendVideoId: v.id,
     postUrl: v.postUrl,
@@ -93,10 +282,11 @@ export async function retrieveAskContext(
     creatorHandle: v.creatorHandle,
     hook: v.hook,
     format: v.format,
+    source: v.source,
   }));
-
-  const videoBlocks = videos.map((v, i) => formatVideoBlock(v, i + 1));
-
+  const videoBlocks = fallback.map((v, i) =>
+    formatVideoBlock(fallbackToSearchResult(v), i + 1),
+  );
   return { citations, videoBlocks };
 }
 
