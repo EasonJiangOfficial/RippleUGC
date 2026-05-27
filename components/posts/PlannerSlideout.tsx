@@ -51,6 +51,11 @@ import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
 import { useSession } from "next-auth/react";
 import { format } from "date-fns";
 import { timeAgo } from "@/lib/relative-time";
+import {
+  usePlannerDraft,
+  buildContextKey,
+  readPlannerDraftSync,
+} from "@/lib/hooks/usePlannerDraft";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -219,6 +224,8 @@ export function PlannerSlideout({
   const sessionAdminRole = (sessionData?.user as { adminRole?: string } | undefined)
     ?.adminRole;
   const sessionEmail = sessionData?.user?.email ?? null;
+  const sessionUserId =
+    (sessionData?.user as { id?: string } | undefined)?.id ?? null;
   const postingEnabled = canPostForUser(sessionAdminRole, sessionEmail);
 
   // ─── Pro plan check ───────────────────────────────────────────────────────
@@ -349,52 +356,61 @@ export function PlannerSlideout({
   const [showRecordConfirm, setShowRecordConfirm] = useState(false);
 
   // ─── Draft persistence ──────────────────────────────────────────────────────
+  // Local-storage backed draft per (user × slideout-instance). See the hook
+  // for the full storage contract (TTL, version guard, debounced writes).
+  //
+  // contextKey shape:
+  //   - new post:  "new:<initialCampaignId>:<prefillDate>:<slotIndex>"
+  //   - edit:      "edit:<postId>"  (only used when an existing post id is set)
+  //
+  // We use initialCampaignId — not the derived `campaignId` that follows the
+  // user's picker selection — so the storage key stays stable even when the
+  // user switches campaigns inside the slideout. Same reasoning as the
+  // previous string-key implementation this replaces.
+  const contextKey = existingPostId
+    ? buildContextKey({ mode: "edit", postId: existingPostId })
+    : buildContextKey({
+        mode: "new",
+        campaignId: initialCampaignId,
+        prefillDate,
+        slotIndex,
+      });
 
-  // Use initialCampaignId (not derived campaignId) so the key stays stable
-  // even when the user picks a different campaign inside the slideout.
-  const draftKey = `planner-draft:${initialCampaignId}:${prefillDate}:${slotIndex}`;
+  // The hook handles the read-on-mount + debounced write. We do an extra
+  // synchronous read inside the open-effect (see `readPlannerDraftSync`
+  // above) to avoid a React-state-flush race when contextKey changes; the
+  // hook-managed `draft`/`staleness` from the destructure are intentionally
+  // not used directly in the slideout because of that race.
+  const { saveDraft: persistDraftFields, clearDraft, flushDraft } =
+    usePlannerDraft(sessionUserId, contextKey, {
+      // Edit-mode persistence isn't useful — the form for existing posts is
+      // mostly read-only and the few editable fields hit the server directly
+      // via PATCH. Disabling avoids accidental drafts that confuse the user.
+      enabled: !existingPostId,
+    });
+
+  // Banner control: when the loaded draft is `old` (>1h), show a dismissible
+  // "Restored from your last edit" toast inside the form. Initialised from
+  // the hook's staleness; user-controlled afterwards (Discard hides it).
+  const [showRestoredBanner, setShowRestoredBanner] = useState<boolean>(false);
+  const [restoredAt, setRestoredAt] = useState<string | null>(null);
+  // When true, the user previously picked a file but never finished
+  // uploading. On reload we can't restore the binary — surface a banner
+  // asking them to re-attach.
+  const [needsReattachVideo, setNeedsReattachVideo] = useState<boolean>(false);
+
   const submittedRef = useRef(false);
-
-  function getSavedDraft() {
-    try {
-      const raw = localStorage.getItem(draftKey);
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  function saveDraft() {
-    if (existingPostId || submittedRef.current) return;
-    const hasContent = description.trim() || script.trim() || hashtags.trim() || driveUrl.trim() || scheduledAt;
-    if (!hasContent) {
-      localStorage.removeItem(draftKey);
-      return;
-    }
-    const draft = {
-      uploadMode,
-      driveUrl,
-      description,
-      script,
-      hashtags,
-      scheduledAt,
-      selectedAccounts: Array.from(selectedAccounts),
-      feedbackEnabled,
-      recordWarmup,
-      selectedCampaignId,
-      inspirationVideoId,
-    };
-    localStorage.setItem(draftKey, JSON.stringify(draft));
-  }
-
-  function clearDraft() {
-    localStorage.removeItem(draftKey);
-  }
 
   // ─── Create form state ──────────────────────────────────────────────────────
 
   const [uploadMode, setUploadMode] = useState<"file" | "drive">("file");
   const [file, setFile] = useState<File | null>(null);
+  // Persisted video reference — populated either from a restored draft (so
+  // the user doesn't re-upload after refresh) or from a successful upload.
+  // When set, the schedule submit reuses this videoId instead of presigning
+  // a new one. Cleared when the user removes the attached file.
+  const [persistedVideoId, setPersistedVideoId] = useState<string | null>(null);
+  const [persistedVideoFilename, setPersistedVideoFilename] = useState<string | null>(null);
   const [driveUrl, setDriveUrl] = useState("");
   const [videoPreviewUrl, setVideoPreviewUrl] = useState<string | null>(null);
   // Uploaded-video duration in seconds, captured from the <video> element's
@@ -445,25 +461,89 @@ export function PlannerSlideout({
     setUploadProgress(0);
     setIsSubmitting(false);
     setExistingPost(null);
+    setPersistedVideoId(null);
+    setPersistedVideoFilename(null);
+    setShowRestoredBanner(false);
+    setRestoredAt(null);
+    setNeedsReattachVideo(false);
 
-    // Try restoring a saved draft for this slot
-    const draft = !existingPostId ? getSavedDraft() : null;
+    // Try restoring a saved draft for this slot. We use the synchronous
+    // read helper (not the React state from the hook) because contextKey
+    // may have just changed in this same render and the hook's state
+    // update for the new key hasn't flushed yet. Edit-mode skips entirely.
+    const syncRead = !existingPostId
+      ? readPlannerDraftSync(sessionUserId, contextKey)
+      : null;
+    const draft = syncRead?.draft ?? null;
+    const syncStaleness = syncRead?.staleness ?? null;
 
     if (draft) {
-      setUploadMode(draft.uploadMode ?? "file");
-      setDriveUrl(draft.driveUrl ?? "");
-      setDescription(draft.description ?? "");
-      setScript(draft.script ?? "");
+      setDriveUrl(""); // drive url is not persisted; user re-enters if needed
+      setUploadMode("file");
+      setDescription(draft.caption ?? "");
       setHashtags(draft.hashtags ?? campaignDefaultHashtags ?? "");
       setScheduledAt(draft.scheduledAt ?? "");
-      setFeedbackEnabled(draft.feedbackEnabled ?? true);
-      setRecordWarmup(draft.recordWarmup ?? false);
-      setSelectedCampaignId(draft.selectedCampaignId ?? initialCampaignId);
+      setSelectedCampaignId(draft.campaignId ?? initialCampaignId);
       setInspirationVideoId(draft.inspirationVideoId ?? null);
-      if (draft.selectedAccounts?.length) {
-        setSelectedAccounts(new Set(draft.selectedAccounts));
+      if (draft.selectedAccountIds.length > 0) {
+        setSelectedAccounts(new Set(draft.selectedAccountIds));
       } else {
         setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
+      }
+
+      // Restore uploaded-video reference when the upload completed before
+      // the refresh. We can't rehydrate the File object — the schedule
+      // submit handler skips presigning when persistedVideoId is set.
+      if (draft.videoUploadedPath) {
+        setPersistedVideoId(draft.videoUploadedPath);
+        setPersistedVideoFilename(draft.videoFilename ?? null);
+      } else if (
+        // Heuristic: form data present but no video reference means the
+        // user was composing and lost the attachment on refresh. Show a
+        // banner so they re-attach. Driveurl-only drafts skip the warning
+        // (drive uploads happen at submit time only).
+        draft.caption.trim().length > 0 ||
+        draft.hashtags.trim().length > 0 ||
+        draft.scheduledAt
+      ) {
+        setNeedsReattachVideo(true);
+      }
+
+      // Restore TikTok per-account settings if any were saved.
+      if (draft.tiktokSettingsByAccountJson) {
+        try {
+          const parsed = JSON.parse(draft.tiktokSettingsByAccountJson) as Record<
+            string,
+            TikTokSettings
+          >;
+          if (parsed && typeof parsed === "object") {
+            setTiktokSettingsByAccount(parsed);
+          }
+        } catch {
+          /* corrupt entry — ignore, defaults stay */
+        }
+      }
+      // Restore YouTube per-account settings if any were saved.
+      if (draft.youtubeSettingsByAccountJson) {
+        try {
+          const parsed = JSON.parse(draft.youtubeSettingsByAccountJson) as Record<
+            string,
+            YouTubeSettings
+          >;
+          if (parsed && typeof parsed === "object") {
+            setYoutubeSettingsByAccount(parsed);
+          }
+        } catch {
+          /* corrupt entry — ignore */
+        }
+      }
+
+      // Only show the "restored from earlier" banner for drafts > 1h old.
+      // Fresh drafts (the common case — user opened, edited, refreshed
+      // within minutes) should not surface UI noise.
+      if (syncStaleness === "old") {
+        setShowRestoredBanner(true);
+        setRestoredAt(draft.updatedAt);
       }
     } else {
       setUploadMode("file");
@@ -506,6 +586,59 @@ export function PlannerSlideout({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, existingPostId, prefillDate, initialCampaignId]);
+
+  // ─── Auto-save draft on every meaningful state change ─────────────────────
+  // The hook debounces writes by 500ms so a heavy-typing session doesn't
+  // hammer localStorage. We skip:
+  //   - when the panel is closed,
+  //   - when editing an existing post (no draft for that mode),
+  //   - after a successful submit (clearDraft removed the row),
+  //   - when the form is still in its initial empty state (caption blank,
+  //     no accounts selected explicitly, no schedule time, no uploaded
+  //     video) — otherwise we'd write a no-op row on every open.
+  useEffect(() => {
+    if (!open || existingPostId || submittedRef.current) return;
+    const hasMeaningfulContent =
+      description.trim().length > 0 ||
+      hashtags.trim().length > 0 ||
+      !!persistedVideoId ||
+      Object.keys(tiktokSettingsByAccount).length > 0 ||
+      Object.keys(youtubeSettingsByAccount).length > 0;
+    if (!hasMeaningfulContent) return;
+
+    persistDraftFields({
+      caption: description,
+      hashtags,
+      scheduledAt: scheduledAt || null,
+      selectedAccountIds: Array.from(selectedAccounts),
+      campaignId: selectedCampaignId || null,
+      inspirationVideoId: inspirationVideoId ?? null,
+      videoUploadedPath: persistedVideoId,
+      videoFilename: persistedVideoFilename,
+      tiktokSettingsByAccountJson:
+        Object.keys(tiktokSettingsByAccount).length > 0
+          ? JSON.stringify(tiktokSettingsByAccount)
+          : undefined,
+      youtubeSettingsByAccountJson:
+        Object.keys(youtubeSettingsByAccount).length > 0
+          ? JSON.stringify(youtubeSettingsByAccount)
+          : undefined,
+    });
+  }, [
+    open,
+    existingPostId,
+    description,
+    hashtags,
+    scheduledAt,
+    selectedAccounts,
+    selectedCampaignId,
+    inspirationVideoId,
+    persistedVideoId,
+    persistedVideoFilename,
+    tiktokSettingsByAccount,
+    youtubeSettingsByAccount,
+    persistDraftFields,
+  ]);
 
   // ─── Real-time updates via SSE ─────────────────────────────────────────────
 
@@ -815,6 +948,11 @@ export function PlannerSlideout({
     setIsDragging(false);
     const droppedFile = e.dataTransfer.files[0];
     if (droppedFile?.type.startsWith("video/")) {
+      // Re-attaching a file invalidates the previously-uploaded reference —
+      // the new file becomes the source of truth on submit.
+      setPersistedVideoId(null);
+      setPersistedVideoFilename(null);
+      setNeedsReattachVideo(false);
       setFile(droppedFile);
     } else {
       toast.error("Please drop a valid video file.");
@@ -824,13 +962,22 @@ export function PlannerSlideout({
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
     if (selectedFile?.type.startsWith("video/")) {
+      setPersistedVideoId(null);
+      setPersistedVideoFilename(null);
+      setNeedsReattachVideo(false);
       setFile(selectedFile);
     } else {
       toast.error("Please select a valid video file.");
     }
   };
 
-  const hasVideo = uploadMode === "file" ? !!file : !!driveUrl.trim();
+  // hasVideo accepts EITHER an actively-attached File object OR a
+  // previously-uploaded videoId that was rehydrated from a saved draft.
+  // The submit handler reuses the persisted id without re-uploading.
+  const hasVideo =
+    uploadMode === "file"
+      ? !!file || !!persistedVideoId
+      : !!driveUrl.trim();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -845,7 +992,7 @@ export function PlannerSlideout({
       return;
     }
 
-    if (uploadMode === "file" && !file) {
+    if (uploadMode === "file" && !file && !persistedVideoId) {
       return toast.error("Please select a video file.");
     }
     if (uploadMode === "drive" && !driveUrl.trim()) {
@@ -931,6 +1078,11 @@ export function PlannerSlideout({
         } finally {
           clearInterval(progressInterval);
         }
+      } else if (persistedVideoId && !file) {
+        // Reusing a previously-uploaded video that survived a refresh.
+        // No presign / no PUT — the bytes already live in Supabase.
+        videoId = persistedVideoId;
+        setUploadProgress(85);
       } else {
         const presignRes = await fetch("/api/videos/presign", {
           method: "POST",
@@ -957,6 +1109,12 @@ export function PlannerSlideout({
           body: file,
         });
         if (!uploadRes.ok) throw new Error("Failed to upload video");
+
+        // Persist the videoId NOW — before the schedule POST runs. This
+        // closes the "upload succeeded, schedule failed, refresh, re-upload
+        // wastes bandwidth" loop. Retry on submit will reuse this id.
+        setPersistedVideoId(videoId);
+        setPersistedVideoFilename(file!.name);
       }
 
       setUploadProgress(90);
@@ -1589,8 +1747,81 @@ export function PlannerSlideout({
   // ─── Create form ──────────────────────────────────────────────────────────
 
   function renderCreateForm() {
+    const restoredAgoLabel = restoredAt ? timeAgo(restoredAt) : null;
     return (
       <form onSubmit={handleSubmit} className="space-y-5">
+        {/* Restored-draft banner — only when the draft is > 1 hour old.
+            Fresh drafts (the common refresh-during-edit case) silently
+            rehydrate without UI noise. */}
+        {showRestoredBanner && (
+          <div
+            role="status"
+            className="flex items-start gap-3 rounded-xl border border-blue-500/40 bg-blue-500/10 p-3"
+          >
+            <RotateCcw className="w-4 h-4 mt-0.5 text-blue-400 shrink-0" />
+            <div className="flex-1 text-sm">
+              <p className="text-themed font-medium">
+                Restored from your last edit
+                {restoredAgoLabel ? ` (${restoredAgoLabel})` : ""}
+              </p>
+              <p className="text-xs text-themed-dim mt-0.5">
+                We saved your work locally so a refresh wouldn&apos;t wipe it out.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                clearDraft();
+                setShowRestoredBanner(false);
+                setDescription("");
+                setHashtags(campaignDefaultHashtags ?? "");
+                setScheduledAt("");
+                setSelectedAccounts(new Set(validAccounts.map((a) => a.id)));
+                setSelectedCampaignId(initialCampaignId);
+                setInspirationVideoId(null);
+                setPersistedVideoId(null);
+                setPersistedVideoFilename(null);
+                setTiktokSettingsByAccount({});
+                setYoutubeSettingsByAccount({});
+                setNeedsReattachVideo(false);
+              }}
+              className="text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors px-2 py-1"
+            >
+              Discard
+            </button>
+          </div>
+        )}
+
+        {/* Re-attach banner — fired when the draft has form data but no
+            videoUploadedPath. The most common cause is a refresh BEFORE
+            the upload finished. We can't restore the binary; the user
+            needs to re-pick the file. */}
+        {needsReattachVideo && !file && !persistedVideoId && (
+          <div
+            role="alert"
+            className="flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3"
+          >
+            <AlertTriangle className="w-4 h-4 mt-0.5 text-amber-400 shrink-0" />
+            <div className="flex-1 text-sm">
+              <p className="text-themed font-medium">
+                Your video upload didn&apos;t finish — please re-attach.
+              </p>
+              <p className="text-xs text-themed-dim mt-0.5">
+                We restored your caption and settings, but the file itself
+                can&apos;t be recovered from a refresh mid-upload.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNeedsReattachVideo(false)}
+              className="text-xs font-medium text-amber-400 hover:text-amber-300 transition-colors px-2 py-1"
+              aria-label="Dismiss"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Campaign selector or tag */}
         <div>
           {needsCampaignPicker && allCampaigns && allCampaigns.length > 0 ? (
@@ -1787,7 +2018,38 @@ export function PlannerSlideout({
 
           {uploadMode === "file" ? (
             <>
-              {!file ? (
+              {/* Rehydrated-upload card: when a previously-completed upload
+                  was restored from a saved draft, we show the filename + a
+                  "remove" affordance instead of the file-picker. No preview
+                  thumbnail (the binary isn't in localStorage) but the
+                  schedule submit reuses the persisted videoId. */}
+              {!file && persistedVideoId ? (
+                <div className="rounded-xl bg-black/5 dark:bg-black/40 border border-themed p-3 flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-green-700/30 to-green-500/30 flex justify-center items-center border border-themed shrink-0">
+                    <CheckCircle2 className="w-4 h-4 text-green-400" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm text-themed font-medium truncate">
+                      {persistedVideoFilename ?? "Uploaded video"}
+                    </p>
+                    <p className="text-xs text-themed-dim">
+                      Uploaded earlier — ready to schedule
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPersistedVideoId(null);
+                      setPersistedVideoFilename(null);
+                    }}
+                    disabled={isUploading}
+                    className="p-1.5 rounded-full bg-themed-hover text-themed-dim hover:text-themed transition-colors disabled:opacity-50"
+                    aria-label="Remove uploaded video"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : !file ? (
                 <div
                   className={`relative border-2 border-dashed rounded-2xl p-6 text-center transition-all cursor-pointer group ${
                     isDragging
@@ -2339,11 +2601,13 @@ export function PlannerSlideout({
     );
   }
 
-  // ─── Close handler (save draft if not submitted) ────────────────────────────
+  // ─── Close handler (flush any pending debounced write) ─────────────────────
 
   const handleClose = () => {
     if (!existingPostId) {
-      saveDraft();
+      // Force the debounce timer to flush so the very last keystroke is
+      // persisted before the slideout tears down.
+      flushDraft();
     }
     onClose();
   };

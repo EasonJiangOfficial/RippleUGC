@@ -240,39 +240,111 @@ interface DraftCard {
   description: string;
 }
 
-function scanDraftsForDays(daysList: string[], campaignMap: Map<string, Campaign>): Map<string, DraftCard[]> {
+/**
+ * Parse a single localStorage key into a draft card if it matches one of
+ * the supported shapes.
+ *
+ *   Legacy v0 (pre `usePlannerDraft`):
+ *     planner-draft:{campaignId}:{YYYY-MM-DD}:{slotIndex}
+ *     value = { description, selectedCampaignId, ... }
+ *
+ *   v1 (current — emitted by `lib/hooks/usePlannerDraft`):
+ *     ripple:planner-draft:v1:{userId}:new:{campaignId}:{YYYY-MM-DD}:{slotIndex}
+ *     value = { caption, campaignId, ... }   // see PlannerDraft type
+ *
+ * We accept both so a user mid-migration doesn't lose their draft cards.
+ */
+function parseDraftKey(
+  key: string,
+  raw: string,
+): { date: string; draft: DraftCard } | null {
+  let data: Record<string, unknown>;
+  try {
+    data = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  // v1 — `ripple:planner-draft:v1:<userId>:new:<campaignId>:<date>:<slotIndex>`
+  const V1_PREFIX = "ripple:planner-draft:v1:";
+  if (key.startsWith(V1_PREFIX)) {
+    const rest = key.slice(V1_PREFIX.length);
+    // userId is opaque up to the next ":new:" or ":edit:". Editing drafts
+    // are not surfaced on the planner — they target a known post id.
+    const newMarker = rest.indexOf(":new:");
+    if (newMarker < 0) return null;
+    const after = rest.slice(newMarker + ":new:".length);
+    const lastColon = after.lastIndexOf(":");
+    if (lastColon < 0) return null;
+    const slotIndex = parseInt(after.slice(lastColon + 1), 10);
+    if (Number.isNaN(slotIndex)) return null;
+    const middle = after.slice(0, lastColon);
+    const dateColon = middle.lastIndexOf(":");
+    if (dateColon < 0) return null;
+    const date = middle.slice(dateColon + 1);
+    const initialCampaignId = middle.slice(0, dateColon);
+    const draft: DraftCard = {
+      draftKey: key,
+      initialCampaignId,
+      selectedCampaignId:
+        typeof data.campaignId === "string" ? data.campaignId : initialCampaignId,
+      date,
+      slotIndex,
+      description: typeof data.caption === "string" ? data.caption : "",
+    };
+    return { date, draft };
+  }
+
+  // Legacy v0
+  if (key.startsWith("planner-draft:")) {
+    const withoutPrefix = key.slice("planner-draft:".length);
+    const lastColon = withoutPrefix.lastIndexOf(":");
+    const slotIndex = parseInt(withoutPrefix.slice(lastColon + 1), 10);
+    if (Number.isNaN(slotIndex)) return null;
+    const rest = withoutPrefix.slice(0, lastColon);
+    const dateColon = rest.lastIndexOf(":");
+    if (dateColon < 0) return null;
+    const date = rest.slice(dateColon + 1);
+    const initialCampaignId = rest.slice(0, dateColon);
+
+    const draft: DraftCard = {
+      draftKey: key,
+      initialCampaignId,
+      selectedCampaignId:
+        typeof data.selectedCampaignId === "string"
+          ? data.selectedCampaignId
+          : initialCampaignId,
+      date,
+      slotIndex,
+      description: typeof data.description === "string" ? data.description : "",
+    };
+    return { date, draft };
+  }
+
+  return null;
+}
+
+function scanDraftsForDays(daysList: string[], _campaignMap: Map<string, Campaign>): Map<string, DraftCard[]> {
   const result = new Map<string, DraftCard[]>();
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (!key?.startsWith("planner-draft:")) continue;
+      if (!key) continue;
+      // Cheap prefix filter before the more expensive parse.
+      if (
+        !key.startsWith("planner-draft:") &&
+        !key.startsWith("ripple:planner-draft:v1:")
+      ) {
+        continue;
+      }
       const raw = localStorage.getItem(key);
       if (!raw) continue;
-      const data = JSON.parse(raw);
+      const parsed = parseDraftKey(key, raw);
+      if (!parsed) continue;
+      if (!daysList.includes(parsed.date)) continue;
 
-      // Parse key: planner-draft:{campaignId}:{YYYY-MM-DD}:{slotIndex}
-      // campaignId may be empty, so split from the end
-      const withoutPrefix = key.slice("planner-draft:".length);
-      const lastColon = withoutPrefix.lastIndexOf(":");
-      const slotIndex = parseInt(withoutPrefix.slice(lastColon + 1), 10);
-      const rest = withoutPrefix.slice(0, lastColon);
-      const dateColon = rest.lastIndexOf(":");
-      const date = rest.slice(dateColon + 1);
-      const initialCampaignId = rest.slice(0, dateColon);
-
-      if (!daysList.includes(date)) continue;
-
-      const draft: DraftCard = {
-        draftKey: key,
-        initialCampaignId,
-        selectedCampaignId: data.selectedCampaignId ?? initialCampaignId,
-        date,
-        slotIndex,
-        description: data.description ?? "",
-      };
-
-      const arr = result.get(date) ?? [];
-      result.set(date, [...arr, draft]);
+      const arr = result.get(parsed.date) ?? [];
+      result.set(parsed.date, [...arr, parsed.draft]);
     }
   } catch {
     // localStorage access can fail in some environments
@@ -548,9 +620,29 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
     (campaignId: string, date: string, slotIdx: number, e: React.MouseEvent) => {
       e.stopPropagation();
       const key = `${campaignId}:${date}:${slotIdx}`;
-      // Also remove any draft for this slot
-      const draftKey = `planner-draft:${campaignId}:${date}:${slotIdx}`;
-      localStorage.removeItem(draftKey);
+      // Also remove any draft (legacy v0 OR v1) tied to this template slot.
+      // The legacy key is reconstructible; v1 keys we look up via the
+      // already-scanned drafts map so we don't need the userId here.
+      try {
+        localStorage.removeItem(`planner-draft:${campaignId}:${date}:${slotIdx}`);
+      } catch {
+        /* ignore */
+      }
+      const v1Matches = Array.from(draftsByDay.values())
+        .flat()
+        .filter(
+          (d) =>
+            d.initialCampaignId === campaignId &&
+            d.date === date &&
+            d.slotIndex === slotIdx,
+        );
+      for (const m of v1Matches) {
+        try {
+          localStorage.removeItem(m.draftKey);
+        } catch {
+          /* ignore */
+        }
+      }
       setDismissedSlots((prev) => {
         const next = new Set(prev);
         next.add(key);
@@ -559,7 +651,7 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
       });
       scanDrafts(days, campaignMap);
     },
-    [days, campaignMap, scanDrafts]
+    [days, campaignMap, scanDrafts, draftsByDay],
   );
 
   const isSlotDismissed = useCallback(
@@ -569,34 +661,38 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
     [dismissedSlots]
   );
 
-  /** Remove a draft from localStorage and dismiss its template slot if applicable */
+  /**
+   * Remove a draft from localStorage and dismiss its template slot if
+   * applicable. The draftKey is whatever was scanned out of storage — it
+   * can be either the legacy `planner-draft:*` shape or the v1
+   * `ripple:planner-draft:v1:*` shape, so we use the already-scanned
+   * DraftCard metadata (date / initialCampaignId / slotIndex) instead of
+   * re-parsing.
+   */
   const deleteDraft = useCallback(
     (draftKey: string, e: React.MouseEvent) => {
       e.stopPropagation();
       localStorage.removeItem(draftKey);
 
-      // Parse the draft key to check if it's a template slot (slotIndex < 1000)
-      const withoutPrefix = draftKey.slice("planner-draft:".length);
-      const lastColon = withoutPrefix.lastIndexOf(":");
-      const slotIndex = parseInt(withoutPrefix.slice(lastColon + 1), 10);
-      if (slotIndex < 1000) {
-        // This was a template slot draft — also dismiss the template so it doesn't reappear
-        const rest = withoutPrefix.slice(0, lastColon);
-        const dateColon = rest.lastIndexOf(":");
-        const date = rest.slice(dateColon + 1);
-        const campaignId = rest.slice(0, dateColon);
-        const dismissKey = `${campaignId}:${date}:${slotIndex}`;
+      const draftMeta = Array.from(draftsByDay.values())
+        .flat()
+        .find((d) => d.draftKey === draftKey);
+      if (draftMeta && draftMeta.slotIndex < 1000) {
+        const dismissKey = `${draftMeta.initialCampaignId}:${draftMeta.date}:${draftMeta.slotIndex}`;
         setDismissedSlots((prev) => {
           const next = new Set(prev);
           next.add(dismissKey);
-          localStorage.setItem("planner-dismissed-slots", JSON.stringify([...next]));
+          localStorage.setItem(
+            "planner-dismissed-slots",
+            JSON.stringify([...next]),
+          );
           return next;
         });
       }
 
       scanDrafts(days, campaignMap);
     },
-    [days, campaignMap, scanDrafts]
+    [days, campaignMap, scanDrafts, draftsByDay],
   );
 
   /** Get standalone draft cards (add-post drafts only, not template-slot drafts) */
