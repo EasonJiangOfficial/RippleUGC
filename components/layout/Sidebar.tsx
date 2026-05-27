@@ -136,7 +136,19 @@ export const SidebarContent = ({ onNavigate }: SidebarContentProps) => {
     window.addEventListener("brand-logo-updated", handler);
     return () => window.removeEventListener("brand-logo-updated", handler);
   }, [isBrand]);
-  const navigation = isBrand ? brandNavigation : creatorNavigation;
+  // Pro-only nav links. Free creators get them filtered out — the pages
+  // also enforce server-side so a direct URL hit redirects to /billing.
+  // Trial users count as Pro for this gate (matches lib/plan.ts).
+  const hasProAccess =
+    planData.plan === "PRO" ||
+    planData.plan === "ADMIN" ||
+    Boolean(planData.trial?.isTrialing);
+  const PRO_ONLY_HREFS = new Set(["/inspiration", "/tools"]);
+  const navigation = isBrand
+    ? brandNavigation
+    : hasProAccess
+      ? creatorNavigation
+      : creatorNavigation.filter((n) => !PRO_ONLY_HREFS.has(n.href));
 
   const brandName = (session?.user as { brandName?: string | null })?.brandName ?? null;
   const userName = (isBrand && brandName) || session?.user?.name || session?.user?.email || "User";

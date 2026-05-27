@@ -12,6 +12,8 @@
 import { prisma } from "@/lib/prisma";
 import { stripe } from "@/lib/stripe";
 import { NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
 import { requireSession } from "@/lib/session";
 import { needsTrialDecision } from "@/lib/trial-gate";
 
@@ -369,6 +371,48 @@ export async function requireProUser(): Promise<{
   }
 
   return { userId: userId!, error: null };
+}
+
+/**
+ * Server-component variant of `requireProUser`. Use at the top of a Next.js
+ * Page or Layout to hard-block free users:
+ *
+ *   import { redirectIfNotPro } from "@/lib/plan";
+ *   export default async function Page() {
+ *     await redirectIfNotPro();
+ *     return ...;
+ *   }
+ *
+ * - Unauthenticated → redirect to /login.
+ * - Free plan (no active trial) → redirect to /billing?from=<pathname>.
+ * - PRO / ADMIN / active-trial users → returns void; caller continues.
+ *
+ * Always call this BEFORE rendering Pro-only content — the sidebar nav
+ * filter is UX-only; this is the authoritative gate.
+ */
+export async function redirectIfNotPro(): Promise<void> {
+  const { redirect } = await import("next/navigation");
+  const session = await getServerSession(authOptions);
+  const userId = (session?.user as { id?: string } | undefined)?.id;
+  if (!session?.user || !userId) {
+    redirect("/login");
+    return; // unreachable — redirect() throws — but keeps TS narrowing happy
+  }
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { plan: true, trialEndsAt: true },
+  });
+  if (!user) {
+    redirect("/login");
+    return;
+  }
+  const hasProAccess =
+    user.plan === "PRO" ||
+    user.plan === "ADMIN" ||
+    isTrialActive(user.trialEndsAt);
+  if (!hasProAccess) {
+    redirect("/billing");
+  }
 }
 
 /** Returns the user's current plan status — used by the frontend. */
