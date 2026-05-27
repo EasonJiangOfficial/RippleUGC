@@ -131,6 +131,13 @@ interface DashboardAccountSummary {
 interface InstagramInsightsResponse {
   readonly accountInsights: DashboardAccountInsights | null;
   readonly account: DashboardAccountSummary | null;
+  /**
+   * Set when the only IG accounts the user has are POST_FOR_ME-provider —
+   * Meta Insights can't authenticate with PFM tokens, so the widget
+   * hides itself instead of rendering a useless "Connect Instagram"
+   * prompt for a user who clearly has IG connected for posting.
+   */
+  readonly providerLimitation?: "PFM_ONLY";
 }
 
 function sumSeries(series: readonly DashboardAccountInsightDataPoint[]): number {
@@ -193,6 +200,14 @@ function InstagramInsightsWidget() {
         </div>
       </GlassCard>
     );
+  }
+
+  // PFM-only users get no widget — Meta Insights can't authenticate
+  // with PFM tokens, so the "Connect Instagram" prompt would be a
+  // confusing dead end for users who CLEARLY have IG connected for
+  // posting. Render nothing.
+  if (data?.providerLimitation === "PFM_ONLY") {
+    return null;
   }
 
   // No IG account connected → connect prompt
