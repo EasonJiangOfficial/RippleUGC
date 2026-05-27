@@ -15,6 +15,8 @@ import {
   X,
   Check,
   AlertCircle,
+  Sparkles,
+  Database,
 } from "lucide-react";
 import { useToast } from "@/lib/toast-context";
 import { useExampleVideoPolling } from "@/lib/hooks/useExampleVideoPolling";
@@ -472,6 +474,9 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
 
   return (
     <div className="space-y-4">
+      {/* Corpus tools — bulk enrich + seed TrendVideo from popular creators */}
+      <CorpusToolsPanel niches={niches} />
+
       {/* Add creator form — paste any IG/TikTok/YouTube URL or @handle */}
       <div className="surface-card rounded-xl p-4 space-y-2">
         <p className="text-xs uppercase tracking-wider text-themed/40">
@@ -1172,6 +1177,177 @@ function TrendingFormatsView({ niches }: { niches: Niche[] }) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+// ─── Corpus tools panel ─────────────────────────────────────────────────────
+/**
+ * Two admin buttons that grow the Inspiration corpus:
+ *   1. Bulk-enrich popular-creator videos — nudges the worker to transcribe /
+ *      embed every un-enriched PublicCreatorVideo from popular creators.
+ *      Optional niche scope.
+ *   2. Seed Trend index from popular creators — upserts each popular-creator
+ *      video for a chosen niche into TrendVideo so it lands in the
+ *      vector-indexed primary retrieval path. Niche pick required.
+ */
+function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
+  const toast = useToast();
+  const [enrichNicheId, setEnrichNicheId] = useState<string>("");
+  const [seedNicheId, setSeedNicheId] = useState<string>("");
+  const [enriching, setEnriching] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [lastEnrichCount, setLastEnrichCount] = useState<number | null>(null);
+  const [lastSeed, setLastSeed] = useState<{ seeded: number; skipped: number } | null>(
+    null,
+  );
+
+  const runEnrich = async () => {
+    setEnriching(true);
+    try {
+      const qs = enrichNicheId
+        ? `?nicheId=${encodeURIComponent(enrichNicheId)}`
+        : "";
+      const res = await fetch(
+        `/api/admin/inspiration/bulk-enrich-creators${qs}`,
+        { method: "POST" },
+      );
+      const data = (await res.json()) as { queued?: number; error?: string };
+      if (!res.ok) {
+        toast.error(data.error || `Failed (HTTP ${res.status})`);
+        return;
+      }
+      setLastEnrichCount(data.queued ?? 0);
+      if ((data.queued ?? 0) === 0) {
+        toast.info("Nothing to enrich — all popular-creator videos are done.");
+      } else {
+        toast.success(`Queued ${data.queued} videos for enrichment.`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Network error");
+    } finally {
+      setEnriching(false);
+    }
+  };
+
+  const runSeed = async () => {
+    if (!seedNicheId) {
+      toast.error("Pick a niche first.");
+      return;
+    }
+    setSeeding(true);
+    try {
+      const res = await fetch(
+        `/api/admin/inspiration/seed-trend-from-creators?nicheId=${encodeURIComponent(seedNicheId)}`,
+        { method: "POST" },
+      );
+      const data = (await res.json()) as {
+        seeded?: number;
+        skipped?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        toast.error(data.error || `Failed (HTTP ${res.status})`);
+        return;
+      }
+      const seeded = data.seeded ?? 0;
+      const skipped = data.skipped ?? 0;
+      setLastSeed({ seeded, skipped });
+      toast.success(
+        `Seeded ${seeded} videos into the Trend index${skipped ? ` (${skipped} skipped)` : ""}.`,
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Network error");
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  return (
+    <div className="surface-card rounded-xl p-4 space-y-3">
+      <div className="flex items-center gap-2">
+        <Sparkles className="w-4 h-4 text-blue-400" />
+        <p className="text-xs uppercase tracking-wider text-themed/40">
+          Corpus tools
+        </p>
+      </div>
+
+      {/* Bulk enrich */}
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          value={enrichNicheId}
+          onChange={(e) => setEnrichNicheId(e.target.value)}
+          disabled={enriching}
+          className="surface-secondary border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+          title="Optional — leave blank to enrich every niche."
+        >
+          <option value="">All niches</option>
+          {niches.map((n) => (
+            <option key={n.id} value={n.id}>
+              {n.name}
+            </option>
+          ))}
+        </select>
+        <button
+          onClick={runEnrich}
+          disabled={enriching}
+          className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
+        >
+          {enriching ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Sparkles className="w-4 h-4" />
+          )}
+          Bulk enrich popular-creator videos
+        </button>
+        {lastEnrichCount !== null && !enriching && (
+          <span className="text-xs text-themed/60">
+            Last run queued {lastEnrichCount} videos.
+          </span>
+        )}
+      </div>
+
+      {/* Seed trend index */}
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          value={seedNicheId}
+          onChange={(e) => setSeedNicheId(e.target.value)}
+          disabled={seeding}
+          className="surface-secondary border border-themed rounded-lg px-2 py-2 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
+          title="Niche scope is required for seeding."
+        >
+          <option value="">— pick a niche —</option>
+          {niches.map((n) => (
+            <option key={n.id} value={n.id}>
+              {n.name}
+            </option>
+          ))}
+        </select>
+        <button
+          onClick={runSeed}
+          disabled={seeding || !seedNicheId}
+          className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
+        >
+          {seeding ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Database className="w-4 h-4" />
+          )}
+          Seed Trend index from popular creators
+        </button>
+        {lastSeed && !seeding && (
+          <span className="text-xs text-themed/60">
+            Last run seeded {lastSeed.seeded}
+            {lastSeed.skipped ? ` · ${lastSeed.skipped} skipped` : ""}.
+          </span>
+        )}
+      </div>
+
+      <p className="text-[11px] text-themed/40">
+        Both tools are rate-limited to one call per minute. Enrichment is
+        best-effort and runs in the background; seeding upserts by
+        platform+videoId so re-running is safe.
+      </p>
     </div>
   );
 }
