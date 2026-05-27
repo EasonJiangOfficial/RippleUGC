@@ -385,6 +385,22 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       patch.popularNicheId !== undefined
         ? patch.popularNicheId
         : creator.popularNicheId;
+
+    // Niche-only updates (toggling the dropdown without flipping isPopular)
+    // are stored locally — no API call needed since the row isn't surfaced
+    // to users yet. This lets the admin pick a niche FIRST, then check the
+    // box. Without this, the dropdown is gated behind isPopular and the
+    // checkbox is gated behind the niche being set → deadlock.
+    if (patch.isPopular === undefined && patch.popularNicheId !== undefined) {
+      setCreators((prev) =>
+        prev.map((c) =>
+          c.id === creator.id ? { ...c, popularNicheId } : c,
+        ),
+      );
+      return;
+    }
+
+    // Checking the box requires a niche — guidance, not a hard block.
     if (isPopular && !popularNicheId) {
       alert("Pick a niche before marking a creator as popular.");
       return;
@@ -397,14 +413,16 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
         body: JSON.stringify({
           creatorId: creator.id,
           isPopular,
-          popularNicheId: isPopular ? popularNicheId : null,
+          // Preserve the chosen niche even when un-checking, so re-checking
+          // doesn't force the admin to pick again.
+          popularNicheId,
         }),
       });
       if (res.ok) {
         setCreators((prev) =>
           prev.map((c) =>
             c.id === creator.id
-              ? { ...c, isPopular, popularNicheId: isPopular ? popularNicheId : null }
+              ? { ...c, isPopular, popularNicheId }
               : c,
           ),
         );
@@ -587,7 +605,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                   onChange={(e) =>
                     update(c, { popularNicheId: e.target.value || null })
                   }
-                  disabled={!c.isPopular || busyId === c.id}
+                  disabled={busyId === c.id}
                   className="surface-secondary border border-themed rounded-lg px-2 py-1.5 text-xs text-themed disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-blue-600/50"
                 >
                   <option value="">— niche —</option>
