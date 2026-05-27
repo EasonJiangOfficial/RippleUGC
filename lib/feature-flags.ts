@@ -39,14 +39,14 @@ export const YOUTUBE_ENABLED: boolean =
   process.env.NEXT_PUBLIC_YOUTUBE_ENABLED !== "false";
 
 /**
- * Disabled per hotfix — was creating orphan-draft rows users couldn't
- * delete cleanly. The planner no longer calls POST /api/posts/draft
- * (see hotfix #27). This flag stays off so a future regression that
- * re-wires the endpoint has to flip it explicitly.
+ * Re-enabled — "+ New page" / "+ Add to status" clicks now POST to
+ * /api/posts/draft so the row is persisted in the DB immediately and
+ * survives slideout-close-without-save. Editing in the slideout PATCHes
+ * the same row. Empty drafts are user-managed: they show in the planner
+ * until the user explicitly X's them.
  *
- * Default off. To re-enable for an experiment, set
- *   PLANNER_OPTIMISTIC_DRAFTS=true
- * in the relevant env file.
+ * Default on. Set `PLANNER_OPTIMISTIC_DRAFTS=false` in the env to disable
+ * the endpoint (returns 410).
  */
 export const PLANNER_OPTIMISTIC_DRAFTS: boolean =
-  process.env.PLANNER_OPTIMISTIC_DRAFTS === "true";
+  process.env.PLANNER_OPTIMISTIC_DRAFTS !== "false";
