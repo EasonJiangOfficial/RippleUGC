@@ -1,12 +1,14 @@
 /**
  * Tests for POST /api/stripe/webhook
  *
- * Focus (audit P2-6 / scenarios P2-8): a handler error on an already-verified
- * event must NOT return 500 — that makes Stripe retry the same event forever.
- * The route logs the failure and acknowledges 200 instead.
- *
- * Also covers: missing/invalid signature still rejects with 400 (those are not
- * "handled events" — the event was never authenticated).
+ * Focus (post-mortem #11 — replaces the old audit P2-6 policy):
+ *   - Signature failure → 400 + INVALID_SIGNATURE alert recorded.
+ *   - Verified event whose handler throws → response depends on the
+ *     per-event policy (see `lib/stripe/event-policy.ts`):
+ *       - retry-on-failure events (e.g. customer.subscription.deleted) → 500
+ *       - ack-on-failure events (e.g. charge.refunded) → 200
+ *   - Verified event handled successfully → 200 + ledger row marked
+ *     `succeeded: true`.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
@@ -29,6 +31,8 @@ vi.mock("@/lib/stripe", () => ({
 const mockUserFindFirst = vi.fn();
 const mockUserUpdate = vi.fn();
 const mockUserUpdateMany = vi.fn();
+const mockStripeEventUpsert = vi.fn();
+const mockStripeEventUpdate = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
@@ -38,6 +42,10 @@ vi.mock("@/lib/prisma", () => ({
     },
     portfolio: { findUnique: vi.fn() },
     portfolioJob: { create: vi.fn(), update: vi.fn() },
+    stripeEvent: {
+      upsert: (...args: unknown[]) => mockStripeEventUpsert(...args),
+      update: (...args: unknown[]) => mockStripeEventUpdate(...args),
+    },
   },
 }));
 
@@ -61,6 +69,9 @@ describe("POST /api/stripe/webhook", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
+    // Default ledger behaviour: brand-new event (not yet processed).
+    mockStripeEventUpsert.mockResolvedValue({ id: "ledger_1", succeeded: false });
+    mockStripeEventUpdate.mockResolvedValue({});
   });
 
   it("returns 400 when the stripe-signature header is missing", async () => {
@@ -76,7 +87,7 @@ describe("POST /api/stripe/webhook", () => {
     expect(res.status).toBe(400);
   });
 
-  it("returns 200 when a verified-event handler throws (no infinite Stripe retry)", async () => {
+  it("returns 500 when a retry-on-failure event handler throws (Stripe will retry)", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_1",
       type: "customer.subscription.deleted",
@@ -87,12 +98,13 @@ describe("POST /api/stripe/webhook", () => {
 
     const res = await POST(makeReq("{}", "sig"));
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(500);
     const json = await res.json();
     expect(json.handlerError).toBe(true);
+    expect(json.retry).toBe(true);
   });
 
-  it("returns 200 on a successful handled event", async () => {
+  it("returns 200 on a successful handled event and marks the ledger processed", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_2",
       type: "customer.subscription.deleted",
@@ -106,9 +118,16 @@ describe("POST /api/stripe/webhook", () => {
     const json = await res.json();
     expect(json.received).toBe(true);
     expect(json.handlerError).toBeUndefined();
+    // Ledger row should be marked succeeded
+    expect(mockStripeEventUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "ledger_1" },
+        data: expect.objectContaining({ succeeded: true }),
+      }),
+    );
   });
 
-  it("returns 200 for an unhandled event type", async () => {
+  it("returns 200 for an unhandled event type (no switch case)", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_3",
       type: "charge.refunded",

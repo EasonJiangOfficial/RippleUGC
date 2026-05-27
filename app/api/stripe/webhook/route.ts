@@ -8,6 +8,17 @@
  *  - invoice.paid                   → renew PRO
  *  - customer.subscription.deleted  → downgrade to FREE
  *  - customer.subscription.updated  → handle plan changes / cancellations
+ *
+ * Idempotency + retry policy (post-mortem #11):
+ *   - Every signature-verified event is logged in `StripeEvent` keyed by
+ *     `stripeEventId`. A duplicate delivery short-circuits with 200 and
+ *     does NOT re-run side effects (Stripe retries failed deliveries for
+ *     up to 3 days — without dedup, a flaky handler could double-apply
+ *     `invoice.paid`).
+ *   - On handler exception the per-event policy decides whether to ack
+ *     (200) or signal Stripe to retry (500). See `lib/stripe/event-policy.ts`.
+ *   - Signature failures stay at 400 + INVALID_SIGNATURE alert (not the
+ *     same code path — the event was never authenticated).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { stripe } from "@/lib/stripe";
@@ -17,6 +28,7 @@ import { markPaid } from "@/lib/portfolio/lifecycle";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { getStripeEventPolicy } from "@/lib/stripe/event-policy";
 
 /**
  * Handle a $50 one-time portfolio payment. Idempotent — `markPaid` no-ops if
@@ -138,6 +150,97 @@ async function deactivatePro(customerId: string) {
   });
 }
 
+/**
+ * Dispatch the event to its handler. Extracted so the webhook entry point
+ * can wrap the dispatch in idempotency + per-event-policy logic without
+ * duplicating the switch statement.
+ */
+async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
+  switch (event.type) {
+    case "checkout.session.completed": {
+      const session = event.data.object as Stripe.Checkout.Session;
+
+      // Portfolio Maker — $50 one-time payment (mode: "payment").
+      if (
+        session.mode === "payment" &&
+        session.metadata?.kind === "portfolio"
+      ) {
+        await handlePortfolioPayment(session);
+        break;
+      }
+
+      if (session.mode !== "subscription" || !session.customer) break;
+      const subscription = await stripe.subscriptions.retrieve(
+        session.subscription as string,
+      );
+      await activatePro(session.customer as string, subscription);
+      break;
+    }
+
+    case "invoice.paid": {
+      const invoice = event.data.object as Stripe.Invoice;
+      if (!invoice.customer) break;
+      // In Stripe API v2026+, subscription is nested under parent.subscription_details
+      const subscriptionId = (
+        invoice.parent as Stripe.Invoice.Parent & {
+          subscription_details?: { subscription?: string | Stripe.Subscription };
+        }
+      )?.subscription_details?.subscription;
+      if (!subscriptionId) break;
+      const subscription = await stripe.subscriptions.retrieve(
+        typeof subscriptionId === "string" ? subscriptionId : subscriptionId.id,
+      );
+      await activatePro(invoice.customer as string, subscription);
+      break;
+    }
+
+    case "customer.subscription.updated": {
+      const subscription = event.data.object as Stripe.Subscription;
+      // `past_due` is a DUNNING state — Stripe is still retrying the card.
+      // Downgrading here (architecture P1-12 / scenarios P1-9) instantly
+      // drops a paying customer to FREE on the FIRST failed retry, before
+      // Stripe's recovery window even runs. Keep Pro through `past_due`;
+      // downgrade only once dunning is exhausted (`unpaid`/`canceled`) or
+      // the subscription is deleted.
+      if (["canceled", "unpaid"].includes(subscription.status)) {
+        await deactivatePro(subscription.customer as string);
+      } else if (
+        subscription.status === "active" ||
+        subscription.status === "trialing"
+      ) {
+        // activatePro stores planExpiresAt from cancel_at when cancel_at_period_end is true
+        await activatePro(subscription.customer as string, subscription);
+      }
+      // `past_due` (and other transient states) intentionally fall through —
+      // no plan change while dunning is in progress.
+      break;
+    }
+
+    case "customer.subscription.deleted": {
+      const subscription = event.data.object as Stripe.Subscription;
+      await deactivatePro(subscription.customer as string);
+      break;
+    }
+
+    case "invoice.payment_failed": {
+      const invoice = event.data.object as Stripe.Invoice;
+      if (!invoice.customer) break;
+      const user = await prisma.user.findFirst({
+        where: { stripeCustomerId: invoice.customer as string },
+        select: { email: true },
+      });
+      if (user?.email) {
+        const { sendPaymentFailedEmail } = await import("@/lib/notifications");
+        await sendPaymentFailedEmail(user.email).catch((e) =>
+          console.error("[stripe/webhook] Failed to send payment failed email:", e),
+        );
+      }
+      console.log(`[stripe/webhook] Payment failed for customer ${invoice.customer}`);
+      break;
+    }
+  }
+}
+
 export async function POST(req: NextRequest) {
   const body = await req.text();
   const sig = req.headers.get("stripe-signature");
@@ -151,7 +254,7 @@ export async function POST(req: NextRequest) {
     event = stripe.webhooks.constructEvent(
       body,
       sig,
-      process.env.STRIPE_WEBHOOK_SECRET!
+      process.env.STRIPE_WEBHOOK_SECRET!,
     );
   } catch (err) {
     console.error("[stripe/webhook] Signature verification failed:", err);
@@ -165,106 +268,120 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
   }
 
+  // Idempotency log — record receipt + check for prior success.
+  // upsert is the right primitive here: a brand-new event INSERTs the row;
+  // a redelivered event UPDATEs the attempt counter so we can see retries
+  // in the admin UI. The `succeeded` short-circuit below is what makes
+  // dedup actually skip side effects.
+  let ledger: { id: string; succeeded: boolean } | null = null;
   try {
-    switch (event.type) {
-      case "checkout.session.completed": {
-        const session = event.data.object as Stripe.Checkout.Session;
-
-        // Portfolio Maker — $50 one-time payment (mode: "payment").
-        if (
-          session.mode === "payment" &&
-          session.metadata?.kind === "portfolio"
-        ) {
-          await handlePortfolioPayment(session);
-          break;
-        }
-
-        if (session.mode !== "subscription" || !session.customer) break;
-        const subscription = await stripe.subscriptions.retrieve(
-          session.subscription as string
-        );
-        await activatePro(session.customer as string, subscription);
-        break;
-      }
-
-      case "invoice.paid": {
-        const invoice = event.data.object as Stripe.Invoice;
-        if (!invoice.customer) break;
-        // In Stripe API v2026+, subscription is nested under parent.subscription_details
-        const subscriptionId =
-          (invoice.parent as Stripe.Invoice.Parent & {
-            subscription_details?: { subscription?: string | Stripe.Subscription };
-          })?.subscription_details?.subscription;
-        if (!subscriptionId) break;
-        const subscription = await stripe.subscriptions.retrieve(
-          typeof subscriptionId === "string" ? subscriptionId : subscriptionId.id
-        );
-        await activatePro(invoice.customer as string, subscription);
-        break;
-      }
-
-      case "customer.subscription.updated": {
-        const subscription = event.data.object as Stripe.Subscription;
-        // `past_due` is a DUNNING state — Stripe is still retrying the card.
-        // Downgrading here (architecture P1-12 / scenarios P1-9) instantly
-        // drops a paying customer to FREE on the FIRST failed retry, before
-        // Stripe's recovery window even runs. Keep Pro through `past_due`;
-        // downgrade only once dunning is exhausted (`unpaid`/`canceled`) or
-        // the subscription is deleted.
-        if (["canceled", "unpaid"].includes(subscription.status)) {
-          await deactivatePro(subscription.customer as string);
-        } else if (subscription.status === "active" || subscription.status === "trialing") {
-          // activatePro stores planExpiresAt from cancel_at when cancel_at_period_end is true
-          await activatePro(subscription.customer as string, subscription);
-        }
-        // `past_due` (and other transient states) intentionally fall through —
-        // no plan change while dunning is in progress.
-        break;
-      }
-
-      case "customer.subscription.deleted": {
-        const subscription = event.data.object as Stripe.Subscription;
-        await deactivatePro(subscription.customer as string);
-        break;
-      }
-
-      case "invoice.payment_failed": {
-        const invoice = event.data.object as Stripe.Invoice;
-        if (!invoice.customer) break;
-        const user = await prisma.user.findFirst({
-          where: { stripeCustomerId: invoice.customer as string },
-          select: { email: true },
-        });
-        if (user?.email) {
-          const { sendPaymentFailedEmail } = await import("@/lib/notifications");
-          await sendPaymentFailedEmail(user.email).catch((e) =>
-            console.error("[stripe/webhook] Failed to send payment failed email:", e)
-          );
-        }
-        console.log(`[stripe/webhook] Payment failed for customer ${invoice.customer}`);
-        break;
-      }
-    }
+    const upserted = await prisma.stripeEvent.upsert({
+      where: { stripeEventId: event.id },
+      create: {
+        stripeEventId: event.id,
+        type: event.type,
+        attemptCount: 1,
+      },
+      update: {
+        attemptCount: { increment: 1 },
+      },
+      select: { id: true, succeeded: true },
+    });
+    ledger = upserted;
   } catch (err) {
-    // The signature already verified, so the event is authentic and
-    // acknowledged. Returning 500 here makes Stripe retry the SAME event
-    // indefinitely (audit P2-6 / scenarios P2-8) — and since the handlers
-    // above are idempotent, a retry rarely helps and instead compounds risk
-    // for any non-idempotent branch. Log the failure and return 200 so the
-    // event is not redelivered; surface the failure through monitoring.
+    // If the ledger write itself fails, we can't safely dedup — but we
+    // also can't refuse the event (Stripe will keep retrying for 3 days).
+    // Log it and proceed to run the handler. The handler is the same one
+    // that ran in production for months without a ledger; running it once
+    // more is no worse than the pre-fix behaviour.
+    console.error("[stripe/webhook] StripeEvent ledger write failed:", err);
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      code: ALERT_CODES.STRIPE_WEBHOOK_HANDLER_FAILED,
+      message: `StripeEvent ledger write failed: ${err instanceof Error ? err.message : String(err)}`,
+      error: err,
+      context: { eventType: event.type, eventId: event.id, phase: "ledger" },
+    });
+  }
+
+  // Idempotent fast-path: this event already succeeded in a previous
+  // delivery. Ack immediately so Stripe stops retrying. Side effects must
+  // NOT re-run — the event is already applied.
+  if (ledger?.succeeded) {
+    return NextResponse.json({ ok: true, alreadyProcessed: true });
+  }
+
+  try {
+    await dispatchStripeEvent(event);
+  } catch (err) {
+    // The signature already verified, so the event is authentic. Whether
+    // we ack (200) or signal a retry (500) is decided by the per-event
+    // policy — see `lib/stripe/event-policy.ts` for the rationale.
     console.error(
-      `[stripe/webhook] Handler error for ${event.type} (event ${event.id}) — acknowledged 200 to stop retries:`,
+      `[stripe/webhook] Handler error for ${event.type} (event ${event.id}):`,
       err,
     );
+
+    // Mark the ledger row with the failure so an admin can triage why a
+    // specific event keeps re-arriving. We don't fail the request on a
+    // ledger update failure — the handler exception is the primary signal.
+    if (ledger) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      await prisma.stripeEvent
+        .update({
+          where: { id: ledger.id },
+          data: { lastError: errMsg.slice(0, 2_000) },
+        })
+        .catch((e) => {
+          console.error("[stripe/webhook] failed to write ledger lastError:", e);
+        });
+    }
+
     await recordAlert({
       severity: "ERROR",
       source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
       code: ALERT_CODES.STRIPE_WEBHOOK_HANDLER_FAILED,
       message: err instanceof Error ? err.message : String(err),
       error: err,
-      context: { eventType: event.type, eventId: event.id },
+      context: {
+        eventType: event.type,
+        eventId: event.id,
+        policy: getStripeEventPolicy(event.type),
+      },
     });
+
+    const policy = getStripeEventPolicy(event.type);
+    if (policy === "retry-on-failure") {
+      // 500 → Stripe schedules a retry. Combined with the idempotency
+      // ledger above, a successful retry will mark the event processed
+      // and the next delivery will fast-path to 200.
+      return NextResponse.json(
+        { received: true, handlerError: true, retry: true },
+        { status: 500 },
+      );
+    }
+    // ack-on-failure (informational events / unknown types) — return 200
+    // so Stripe doesn't retry a no-op forever.
     return NextResponse.json({ received: true, handlerError: true });
+  }
+
+  // Success: mark the ledger row as processed so a redelivery short-circuits.
+  if (ledger) {
+    await prisma.stripeEvent
+      .update({
+        where: { id: ledger.id },
+        data: {
+          processedAt: new Date(),
+          succeeded: true,
+          lastError: null,
+        },
+      })
+      .catch((e) => {
+        // Non-fatal: the side effects already ran. Worst case the
+        // redelivery re-runs the (idempotent) handlers.
+        console.error("[stripe/webhook] failed to mark ledger processed:", e);
+      });
   }
 
   return NextResponse.json({ received: true });

@@ -1789,3 +1789,24 @@ model SystemAlert {
   @@index([entityType, entityId])
   @@index([source, code])
 }
+
+/**
+ * Idempotency log for processed Stripe webhook events. Stripe retries
+ * failed deliveries for up to 3 days; we use this table to ack a
+ * second delivery of an already-processed event with a 200 fast-path
+ * without re-running side effects.
+ */
+model StripeEvent {
+  id            String   @id @default(cuid())
+  /** Stripe's event.id (e.g. `evt_xxxxx`) — the dedup key. */
+  stripeEventId String   @unique
+  type          String   // e.g. `invoice.paid`
+  receivedAt    DateTime @default(now())
+  processedAt   DateTime?
+  succeeded     Boolean  @default(false)
+  attemptCount  Int      @default(0)
+  lastError     String?  @db.Text
+
+  @@index([type, receivedAt(sort: Desc)])
+  @@index([processedAt])
+}
