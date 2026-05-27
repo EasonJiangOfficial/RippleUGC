@@ -591,14 +591,19 @@ export default function FinancesPage() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: i * 0.08 }}
           >
-            <GlassCard className="p-5">
-              <div className="flex items-center gap-3 mb-3">
-                <div className={`p-2 rounded-xl surface-secondary ${stat.color}`}>
+            <GlassCard className="p-5 min-w-0">
+              <div className="flex items-center gap-3 mb-3 min-w-0">
+                <div className={`p-2 rounded-xl surface-secondary shrink-0 ${stat.color}`}>
                   <stat.icon className="w-4 h-4" />
                 </div>
-                <span className="text-xs text-themed-dim">{stat.label}</span>
+                <span className="text-xs text-themed-dim truncate">{stat.label}</span>
               </div>
-              <p className="text-2xl font-bold text-themed">{stat.value}</p>
+              <p
+                className="text-xl sm:text-2xl font-bold text-themed truncate tabular-nums"
+                title={stat.value}
+              >
+                {stat.value}
+              </p>
             </GlassCard>
           </motion.div>
         ))}
@@ -650,7 +655,7 @@ export default function FinancesPage() {
             <ChevronDown className="w-3.5 h-3.5 text-themed-dim" />
           </button>
           {showCampaignDropdown && (
-            <div className="absolute top-full left-0 mt-1 w-56 rounded-xl glass-panel border border-themed shadow-xl z-20 overflow-hidden">
+            <div className="absolute top-full left-0 mt-1 w-56 rounded-xl bg-[var(--surface)] border border-themed shadow-xl z-20 overflow-hidden">
               <button
                 onClick={() => { setCampaignFilter(""); setShowCampaignDropdown(false); }}
                 className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${
@@ -685,7 +690,7 @@ export default function FinancesPage() {
             <ChevronDown className="w-3.5 h-3.5 text-themed-dim" />
           </button>
           {showTimeDropdown && (
-            <div className="absolute top-full left-0 mt-1 w-44 rounded-xl glass-panel border border-themed shadow-xl z-20 overflow-hidden">
+            <div className="absolute top-full left-0 mt-1 w-44 rounded-xl bg-[var(--surface)] border border-themed shadow-xl z-20 overflow-hidden">
               {TIME_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
@@ -739,7 +744,7 @@ export default function FinancesPage() {
             <ChevronDown className="w-3.5 h-3.5 text-themed-dim" />
           </button>
           {showSortDropdown && (
-            <div className="absolute top-full left-0 mt-1 w-48 rounded-xl glass-panel border border-themed shadow-xl z-20 overflow-hidden">
+            <div className="absolute top-full left-0 mt-1 w-48 rounded-xl bg-[var(--surface)] border border-themed shadow-xl z-20 overflow-hidden">
               {SORT_OPTIONS.map((opt) => (
                 <button
                   key={opt.value}
