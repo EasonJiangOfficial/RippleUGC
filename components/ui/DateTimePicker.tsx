@@ -14,21 +14,23 @@ import {
   format,
   addHours,
   addDays,
-  startOfMonth,
-  endOfMonth,
-  eachDayOfInterval,
   isSameDay,
   isBefore,
-  startOfWeek,
-  endOfWeek,
   addMonths,
   subMonths,
-  isToday,
   isSameMonth,
 } from "date-fns";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/lib/toast-context";
+import {
+  buildCalendarGrid,
+  isAfterDay,
+  isBeforeDay,
+  isPastDay,
+  isTodayCell,
+  parseDatetimeLocal,
+} from "@/lib/calendar-grid";
 
 // Default lead is 0 (any future time accepted). Callers pass `minLeadMinutes`
 // to enforce a buffer — e.g., the post planner sets this to 5 when warmup is
@@ -62,12 +64,6 @@ type View = "calendar" | "time";
 /* ─── Helpers ────────────────────────────────────────────────────────────────── */
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-
-function parseDatetimeLocal(value: string): Date | null {
-  if (!value) return null;
-  const d = new Date(value);
-  return isNaN(d.getTime()) ? null : d;
-}
 
 function toDatetimeLocal(date: Date): string {
   const pad = (n: number) => n.toString().padStart(2, "0");
@@ -401,13 +397,7 @@ export function DateTimePicker({
 
   /* ── Calendar grid ────────────────────────────────────────────────────────── */
 
-  const calendarDays = useMemo(() => {
-    const monthStart = startOfMonth(viewMonth);
-    const monthEnd = endOfMonth(viewMonth);
-    const gridStart = startOfWeek(monthStart);
-    const gridEnd = endOfWeek(monthEnd);
-    return eachDayOfInterval({ start: gridStart, end: gridEnd });
-  }, [viewMonth]);
+  const calendarDays = useMemo(() => buildCalendarGrid(viewMonth), [viewMonth]);
 
   /* ── Display value ────────────────────────────────────────────────────────── */
 
@@ -513,8 +503,12 @@ export function DateTimePicker({
                         </button>
                       </div>
 
-                      {/* Weekday headers */}
-                      <div className="grid grid-cols-7 mb-1">
+                      {/* Weekday headers — mirror the day-grid's `gap-0.5` so each
+                          label sits over the column it describes. Before this fix
+                          the header row had no gap, which subtly drifted the Sat
+                          column right of its "Sat" label and made the calendar
+                          feel like it started on the wrong weekday. */}
+                      <div className="grid grid-cols-7 gap-0.5 mb-1">
                         {WEEKDAYS.map((day) => (
                           <div
                             key={day}
@@ -525,19 +519,22 @@ export function DateTimePicker({
                         ))}
                       </div>
 
-                      {/* Days grid */}
+                      {/* Days grid — same column gap as the header row above so the
+                          weekday labels align with the day cells they describe. */}
                       <div className="grid grid-cols-7 gap-0.5">
                         {calendarDays.map((day) => {
+                          // Day-level checks use the calendar-grid helpers so the
+                          // "today" highlight, "past" dim, and min/max clamping all
+                          // compare LOCAL Y/M/D instead of mutating a `Date` via
+                          // `setHours(0,0,0,0)` (which previously made the predicate
+                          // fragile to UTC-parsed inputs).
+                          const now = new Date();
                           const inCurrentMonth = isSameMonth(day, viewMonth);
                           const isSelected = selectedDate ? isSameDay(day, selectedDate) : false;
-                          const isDayToday = isToday(day);
-                          // Compare day-level: a day is past if its entire day is before today's date (start of today)
-                          const todayStart = new Date();
-                          todayStart.setHours(0, 0, 0, 0);
-                          const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate());
-                          const isPast = allowPast ? false : isBefore(dayStart, todayStart);
-                          const isBeforeMin = minDate ? isBefore(dayStart, new Date(minDate.getFullYear(), minDate.getMonth(), minDate.getDate())) : false;
-                          const isFuture = maxDate ? isBefore(maxDate, dayStart) : false;
+                          const isDayToday = isTodayCell(day, now);
+                          const isPast = allowPast ? false : isPastDay(day, now);
+                          const isBeforeMin = minDate ? isBeforeDay(day, minDate) : false;
+                          const isFuture = maxDate ? isAfterDay(day, maxDate) : false;
                           const isDisabled = isPast || isBeforeMin || isFuture || !inCurrentMonth;
 
                           return (
