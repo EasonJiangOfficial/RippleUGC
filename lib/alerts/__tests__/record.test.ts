@@ -15,17 +15,25 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { prismaMock } = vi.hoisted(() => ({
+const { prismaMock, throttleMock } = vi.hoisted(() => ({
   prismaMock: {
     systemAlert: {
       findUnique: vi.fn(),
     },
     $executeRaw: vi.fn(),
   },
+  throttleMock: {
+    shouldRecordAlert: vi.fn(),
+  },
 }));
 
 vi.mock("@/lib/prisma", () => ({
   prisma: prismaMock,
+}));
+
+vi.mock("../throttle", () => ({
+  shouldRecordAlert: (...args: unknown[]) =>
+    throttleMock.shouldRecordAlert(...args),
 }));
 
 // Imports after vi.mock
@@ -38,6 +46,11 @@ beforeEach(() => {
   prismaMock.systemAlert.findUnique.mockResolvedValue(null);
   // Default: SQL upsert succeeds.
   prismaMock.$executeRaw.mockResolvedValue(1);
+  // Default: throttle proceeds, no pending occurrences.
+  throttleMock.shouldRecordAlert.mockResolvedValue({
+    proceed: true,
+    pendingIncrement: 0,
+  });
 });
 
 afterEach(() => {
@@ -370,9 +383,11 @@ describe("recordAlert — entity references", () => {
     });
 
     const values = prismaMock.$executeRaw.mock.calls[0].slice(1);
-    // Last two interpolated values are entityType / entityId — both null.
-    const last2 = values.slice(-2);
-    expect(last2).toEqual([null, null]);
+    // entityType + entityId should appear among the interpolated values as
+    // nulls (one for each). With pendingIncrement now also interpolated, we
+    // assert the count of nulls rather than positional last-2.
+    const nulls = values.filter((v: unknown) => v === null);
+    expect(nulls.length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -449,5 +464,127 @@ describe("recordAlert — message clipping", () => {
     ) as string;
     expect(messageArg.length).toBeLessThanOrEqual(2_500); // 2 KB + ellipsis marker
     expect(messageArg).toContain("chars clipped");
+  });
+});
+
+// ─── recordAlert — distributed throttle integration ────────────────────────
+
+describe("recordAlert — throttle integration (#17)", () => {
+  it("checks the throttle BEFORE issuing the SQL UPSERT", async () => {
+    const order: string[] = [];
+    throttleMock.shouldRecordAlert.mockImplementation(async () => {
+      order.push("throttle");
+      return { proceed: true, pendingIncrement: 0 };
+    });
+    prismaMock.systemAlert.findUnique.mockImplementation(async () => {
+      order.push("findUnique");
+      return null;
+    });
+    prismaMock.$executeRaw.mockImplementation(async () => {
+      order.push("executeRaw");
+      return 1;
+    });
+
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.PUBLISH_POST,
+      code: ALERT_CODES.PUBLISH_FAILED,
+      message: "boom",
+    });
+
+    expect(order[0]).toBe("throttle");
+    expect(order).toContain("executeRaw");
+  });
+
+  it("skips the SQL UPSERT when throttle returns proceed=false", async () => {
+    throttleMock.shouldRecordAlert.mockResolvedValueOnce({
+      proceed: false,
+      pendingIncrement: 0,
+    });
+
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.PUBLISH_POST,
+      code: ALERT_CODES.PUBLISH_FAILED,
+      message: "boom",
+    });
+
+    expect(prismaMock.$executeRaw).not.toHaveBeenCalled();
+    expect(prismaMock.systemAlert.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("folds pendingIncrement into the occurrenceCount increment expression", async () => {
+    throttleMock.shouldRecordAlert.mockResolvedValueOnce({
+      proceed: true,
+      pendingIncrement: 7,
+    });
+
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.PUBLISH_POST,
+      code: ALERT_CODES.PUBLISH_FAILED,
+      message: "boom",
+    });
+
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+    const call = prismaMock.$executeRaw.mock.calls[0];
+    const values = call.slice(1);
+    // pendingIncrement=7 is passed as a $executeRaw interpolated value
+    // (parameterized — Prisma converts it to a bound parameter).
+    expect(values).toContain(7);
+  });
+
+  it("emits the `+ 1 + ${pendingIncrement}` shape in the SQL string", async () => {
+    throttleMock.shouldRecordAlert.mockResolvedValueOnce({
+      proceed: true,
+      pendingIncrement: 3,
+    });
+
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.PUBLISH_POST,
+      code: ALERT_CODES.PUBLISH_FAILED,
+      message: "boom",
+    });
+
+    const strings = prismaMock.$executeRaw.mock.calls[0][0] as string[];
+    const joined = Array.isArray(strings) ? strings.join("") : String(strings);
+    // The SQL fragment splits on the interpolation, so we look for both
+    // halves bracketing the inserted parameter.
+    expect(joined).toContain('"occurrenceCount" + 1 +');
+  });
+
+  it("passes the fingerprint to shouldRecordAlert (not source/code raw)", async () => {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.PUBLISH_POST,
+      code: ALERT_CODES.PUBLISH_FAILED,
+      message: "boom",
+    });
+
+    const expectedFp = computeFingerprint(
+      ALERT_SOURCES.PUBLISH_POST,
+      ALERT_CODES.PUBLISH_FAILED,
+    );
+    expect(throttleMock.shouldRecordAlert).toHaveBeenCalledWith(expectedFp);
+  });
+
+  it("clamps a negative pendingIncrement to 0 (defensive)", async () => {
+    throttleMock.shouldRecordAlert.mockResolvedValueOnce({
+      proceed: true,
+      pendingIncrement: -5,
+    });
+
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.PUBLISH_POST,
+      code: ALERT_CODES.PUBLISH_FAILED,
+      message: "boom",
+    });
+
+    const values = prismaMock.$executeRaw.mock.calls[0].slice(1);
+    // The clamped value (0) is interpolated — never the negative input.
+    expect(values).toContain(0);
+    expect(values).not.toContain(-5);
   });
 });
