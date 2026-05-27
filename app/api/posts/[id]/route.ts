@@ -30,6 +30,41 @@ const patchSchema = z.object({
   // blank-draft PATCH path enqueues immediately like fresh creates do.
   // Only honored when no warmup / approval requires real lead time.
   postNow: z.boolean().optional(),
+  // Per-account TikTok + YouTube compliance settings keyed by
+  // connectedAccountId. Required for every TIKTOK / YOUTUBE accountId
+  // in `postToAccountIds` (no app defaults — TikTok CSG + COPPA).
+  // Same shape POST /api/posts accepts; mirrored here so blank-draft
+  // PATCH saves through the slideout don't strand targets with NULL
+  // compliance fields.
+  tiktokSettings: z
+    .record(
+      z.string(),
+      z.object({
+        privacyLevel: z.enum([
+          "PUBLIC_TO_EVERYONE",
+          "MUTUAL_FOLLOW_FRIENDS",
+          "FOLLOWER_OF_CREATOR",
+          "SELF_ONLY",
+        ]),
+        allowComment: z.boolean(),
+        allowDuet: z.boolean(),
+        allowStitch: z.boolean(),
+        disclosureEnabled: z.boolean(),
+        isBrandOrganic: z.boolean(),
+        isBrandedContent: z.boolean(),
+      }),
+    )
+    .optional(),
+  youtubeSettings: z
+    .record(
+      z.string(),
+      z.object({
+        title: z.string().trim().min(1).max(100),
+        privacy: z.enum(["public", "unlisted", "private"]),
+        madeForKids: z.boolean(),
+      }),
+    )
+    .optional(),
   // Manual status override from the Stages planner view. Only allows
   // moving between user-controllable states — never PUBLISHED /
   // PUBLISHING / FAILED (the worker owns those). SCHEDULED is the
@@ -574,7 +609,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings } = parsed.data;
 
   // Determine the OTHER fields the caller is also trying to change. The
   // editable-statuses guard is BYPASSED only when the request is
@@ -747,28 +782,105 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     },
   });
 
-  // Update post targets (accounts) if provided
+  // Update post targets (accounts) if provided.
+  //
+  // CRITICAL: when creating targets we MUST apply per-account compliance
+  // fields (TikTok privacy/interaction/disclosure, YouTube
+  // privacy/title/madeForKids). Without these, the worker's pre-publish
+  // guards fail every TIKTOK / YOUTUBE target with "missing required
+  // settings — please reschedule" and the retry endpoint refuses the
+  // same row. This mirrors the same target-create logic in POST
+  // /api/posts so a blank-draft PATCH save behaves identically to a
+  // fresh create.
   if (postToAccountIds) {
-    // Verify all accounts belong to the authenticated user
     const ownedAccounts = await prisma.connectedAccount.findMany({
       where: { id: { in: postToAccountIds }, userId: userId! },
-      select: { id: true },
+      select: { id: true, platform: true, username: true },
     });
     if (ownedAccounts.length !== postToAccountIds.length) {
       return NextResponse.json({ error: "One or more accounts not found" }, { status: 400 });
     }
 
-    // Remove old targets
+    // TikTok compliance — every TIKTOK accountId needs settings.
+    const tiktokSettingsMap = tiktokSettings ?? {};
+    for (const a of ownedAccounts.filter((x) => x.platform === "TIKTOK")) {
+      const s = tiktokSettingsMap[a.id];
+      if (!s) {
+        return NextResponse.json(
+          {
+            error: `TikTok account @${a.username} requires privacy + interaction settings — please review the TikTok section in the planner.`,
+          },
+          { status: 400 },
+        );
+      }
+      if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
+        return NextResponse.json(
+          {
+            error: `TikTok @${a.username}: branded content cannot use the private (Only Me) privacy level.`,
+          },
+          { status: 400 },
+        );
+      }
+      if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
+        return NextResponse.json(
+          {
+            error: `TikTok @${a.username}: indicate whether your content promotes yourself ("Your brand"), a third party ("Branded content"), or both before posting.`,
+          },
+          { status: 400 },
+        );
+      }
+    }
+
+    // YouTube — apply sensible defaults when the slideout didn't collect
+    // explicit settings (no YouTube settings UI ships in the current
+    // slideout; the planner relies on these defaults until that ships).
+    // Defaults: visibility=public, madeForKids=false, title derived from
+    // the post description (capped at 95 chars; YouTube caps title at
+    // 100). When `youtubeSettings[accountId]` IS supplied it's honored
+    // exactly, so the future UI just slots in without server changes.
+    const youtubeSettingsMap = youtubeSettings ?? {};
+    const fallbackYouTubeTitle =
+      (description ?? "").trim().slice(0, 95) || "Untitled post";
+    for (const a of ownedAccounts.filter((x) => x.platform === "YOUTUBE")) {
+      if (!youtubeSettingsMap[a.id]) {
+        youtubeSettingsMap[a.id] = {
+          title: fallbackYouTubeTitle,
+          privacy: "public",
+          madeForKids: false,
+        };
+      }
+    }
+
     await prisma.postTarget.deleteMany({
       where: { scheduledPostId: id },
     });
-    // Create new targets
-    for (const accountId of postToAccountIds) {
+    for (const account of ownedAccounts) {
+      const tiktok =
+        account.platform === "TIKTOK" ? tiktokSettingsMap[account.id] : null;
+      const youtube =
+        account.platform === "YOUTUBE" ? youtubeSettingsMap[account.id] : null;
       await prisma.postTarget.create({
         data: {
           scheduledPostId: id,
-          connectedAccountId: accountId,
+          connectedAccountId: account.id,
           status: updated.status,
+          ...(tiktok
+            ? {
+                tiktokPrivacyLevel: tiktok.privacyLevel,
+                tiktokAllowComment: tiktok.allowComment,
+                tiktokAllowDuet: tiktok.allowDuet,
+                tiktokAllowStitch: tiktok.allowStitch,
+                tiktokIsBrandOrganic: tiktok.isBrandOrganic,
+                tiktokIsBrandedContent: tiktok.isBrandedContent,
+              }
+            : {}),
+          ...(youtube
+            ? {
+                youtubeTitle: youtube.title,
+                youtubePrivacy: youtube.privacy,
+                youtubeMadeForKids: youtube.madeForKids,
+              }
+            : {}),
         },
       });
     }
