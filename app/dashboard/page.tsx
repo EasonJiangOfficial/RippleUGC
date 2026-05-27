@@ -65,7 +65,25 @@ interface DashboardData {
   campaigns: any[];
 }
 
-function AnimatedNumber({ value }: { value: number }) {
+// Compact format ("1.8M", "126K") keeps stat tiles readable when numbers
+// grow. Below 10k we stay precise; at scale the precision noise hurts more
+// than it helps for an at-a-glance card.
+function formatCompactNumber(n: number): string {
+  if (!Number.isFinite(n)) return "0";
+  if (Math.abs(n) < 10_000) return n.toLocaleString();
+  return new Intl.NumberFormat("en", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(n);
+}
+
+function AnimatedNumber({
+  value,
+  compact = false,
+}: {
+  value: number;
+  compact?: boolean;
+}) {
   const motionVal = useMotionValue(0);
   const spring = useSpring(motionVal, { stiffness: 100, damping: 20, mass: 0.5 });
   const [display, setDisplay] = useState(0);
@@ -79,7 +97,7 @@ function AnimatedNumber({ value }: { value: number }) {
     return unsub;
   }, [spring]);
 
-  return <>{display.toLocaleString()}</>;
+  return <>{compact ? formatCompactNumber(display) : display.toLocaleString()}</>;
 }
 
 function getGreeting(): string {
@@ -659,43 +677,55 @@ export default function DashboardPage() {
               Engagement
             </h2>
             <div className="grid grid-cols-2 gap-3">
-              <div className="surface-secondary p-3 rounded-lg">
+              <div className="surface-secondary p-3 rounded-lg min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <Eye className="h-3.5 w-3.5 text-themed-dim" />
+                  <Eye className="h-3.5 w-3.5 text-themed-dim shrink-0" />
                   <span className="text-xs text-themed-dim">Views</span>
                 </div>
-                <p className="text-xl 2xl:text-2xl font-semibold text-themed tabular-nums">
-                  <AnimatedNumber value={data.totalViews} />
+                <p
+                  className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
+                  title={data.totalViews.toLocaleString()}
+                >
+                  <AnimatedNumber value={data.totalViews} compact />
                 </p>
               </div>
-              <div className="surface-secondary p-3 rounded-lg">
+              <div className="surface-secondary p-3 rounded-lg min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <Heart className="h-3.5 w-3.5 text-themed-dim" />
+                  <Heart className="h-3.5 w-3.5 text-themed-dim shrink-0" />
                   <span className="text-xs text-themed-dim">Likes</span>
                 </div>
-                <p className="text-xl 2xl:text-2xl font-semibold text-themed tabular-nums">
-                  <AnimatedNumber value={data.totalLikes} />
+                <p
+                  className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
+                  title={data.totalLikes.toLocaleString()}
+                >
+                  <AnimatedNumber value={data.totalLikes} compact />
                 </p>
               </div>
-              <div className="surface-secondary p-3 rounded-lg">
+              <div className="surface-secondary p-3 rounded-lg min-w-0">
                 <div className="flex items-center gap-1.5 mb-1">
-                  <MessageCircle className="h-3.5 w-3.5 text-themed-dim" />
+                  <MessageCircle className="h-3.5 w-3.5 text-themed-dim shrink-0" />
                   <span className="text-xs text-themed-dim">Comments</span>
                 </div>
-                <p className="text-xl 2xl:text-2xl font-semibold text-themed tabular-nums">
-                  <AnimatedNumber value={data.totalComments} />
+                <p
+                  className="text-lg sm:text-xl 2xl:text-2xl font-semibold text-themed tabular-nums truncate"
+                  title={data.totalComments.toLocaleString()}
+                >
+                  <AnimatedNumber value={data.totalComments} compact />
                 </p>
               </div>
               {data.totalEarnings > 0 && (
-                <div className="surface-secondary p-3 rounded-lg border border-amber-500/20">
+                <div className="surface-secondary p-3 rounded-lg border border-amber-500/20 min-w-0">
                   <div className="flex items-center gap-1.5 mb-1">
-                    <DollarSign className="h-3.5 w-3.5 text-amber-500" />
+                    <DollarSign className="h-3.5 w-3.5 text-amber-500 shrink-0" />
                     <span className="text-xs text-amber-600 dark:text-amber-400">
                       Earnings
                     </span>
                   </div>
-                  <p className="text-xl font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
-                    ${data.totalEarnings.toLocaleString()}
+                  <p
+                    className="text-lg sm:text-xl font-semibold text-amber-600 dark:text-amber-400 tabular-nums truncate"
+                    title={`$${data.totalEarnings.toLocaleString()}`}
+                  >
+                    ${formatCompactNumber(data.totalEarnings)}
                   </p>
                 </div>
               )}
