@@ -540,23 +540,27 @@ export default function CampaignDetailPage() {
     if (pollingActiveRef.current) return;
     pollingActiveRef.current = true;
     setConnectingPlatform(P);
+    // `isPfmManaged` gates the long phase-2 (scrape) + phase-3 (matching)
+    // polling. It does NOT gate the sync-from-pfm reconcile in phase 1 —
+    // PFM routes YouTube too for USER/ADMIN (only REVIEWER takes the
+    // direct Google OAuth path), so a freshly-connected YouTube account
+    // for an ADMIN user requires the same reconcile call as IG/TikTok.
+    // sync-from-pfm is idempotent + a no-op for accounts PFM doesn't
+    // know about, so it's safe to call regardless of platform.
     const isPfm = isPfmManaged(P);
     try {
-      // Phase 1 — connect: look for the account row. For PFM platforms we
-      // also call sync-from-pfm to reconcile the freshly-connected account
-      // into our DB; that endpoint is a no-op for YouTube (PFM doesn't
-      // manage YouTube) so we skip it. Non-PFM platforms save direct via
-      // Prisma in the callback, so the row is there on the first fetch —
-      // 3 attempts ≈ 6s is enough headroom for the callback to finish.
-      const maxAttempts = isPfm ? 8 : 3;
+      // Phase 1 — connect: reconcile via PFM + look for the account row.
+      // Call sync-from-pfm on every attempt regardless of platform; for
+      // non-PFM (YOUTUBE_DIRECT reviewer flow) the endpoint just no-ops.
+      // 6 attempts × 3s = ~18s ceiling — enough for PFM to surface a
+      // YouTube channel via its hosted OAuth.
+      const maxAttempts = 6;
       let found = false;
       for (let i = 0; i < maxAttempts && !found; i++) {
-        if (isPfm) {
-          await fetch(
-            `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true`,
-            { method: "POST" },
-          ).catch(() => {});
-        }
+        await fetch(
+          `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true`,
+          { method: "POST" },
+        ).catch(() => {});
         const data = await fetchCampaign();
         found = !!data?.connectedAccounts?.some(
           (a) => a.platform.toUpperCase() === P,
@@ -566,9 +570,8 @@ export default function CampaignDetailPage() {
       setConnectingPlatform(null);
       if (!found) return;
 
-      // Non-PFM platforms (YouTube) don't run through the PFM scrape +
-      // cross-platform matching pipeline — once the account is present in
-      // the campaign we're done. Bail out so the spinner clears.
+      // Skip phase 2/3 for platforms that don't go through the PFM scrape
+      // + cross-platform matching pipeline. Account is present → done.
       if (!isPfm) return;
 
       // Phase 2 — sync: posts scrape in the background. Poll until the
