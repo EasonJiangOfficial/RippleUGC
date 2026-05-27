@@ -1,0 +1,306 @@
+/**
+ * Popular-creator daily sync — pure (no BullMQ) per-creator incremental
+ * scrape + upsert logic. Used by:
+ *
+ *   - worker/popular-creator-daily-sync.ts  — daily tick over every popular
+ *     creator. Enqueues newly-inserted PublicCreatorVideo ids into
+ *     popularCreatorEnrichQueue so they get transcribed/embedded same-day
+ *     instead of waiting for the 15-min enrich tick to notice them.
+ *
+ *   - app/api/admin/inspiration/sync-popular-creators/route.ts  — admin
+ *     one-shot trigger (all popular creators, or scoped to a single id).
+ *
+ * Design notes
+ * ────────────
+ * Scrape backends (instagram-looter2 for IG, yt-dlp/RapidAPI fallback for
+ * TikTok) return up to PER_CREATOR_VIDEO_LIMIT videos newest-first. We then
+ * filter by `postedAt >= cursor`, where:
+ *
+ *   cursor = max(creator.lastScrapedAt - overlapDays, now - 90 days)
+ *
+ * The 7-day overlap re-fetches the last week of videos every run — that's
+ * what catches view-count drift on recent posts without needing a separate
+ * metric scrape. The 90-day floor keeps a never-scraped creator's first
+ * sync from pulling years of history (still capped by the per-page video
+ * limit, but this is a defense-in-depth).
+ *
+ * Idempotency: every upsert uses the (creatorId, platformVideoId) unique
+ * constraint. Re-running the same sync produces 0 new rows on the second
+ * run — only update writes for stable metadata. The enrich worker's own
+ * `enrichedAt IS NULL` filter prevents any double Deepgram call even if we
+ * over-enqueue here.
+ *
+ * YouTube creators are skipped — the scrape path differs (the existing
+ * scrapeQueue worker already lacks a YouTube branch). Marked TODO inline.
+ */
+import { prisma } from "@/lib/prisma";
+import { scrapeInstagramViaRapidApi } from "@/lib/scrape/instagram-inspiration";
+import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
+import type { InspirationVideoData } from "@/lib/scrape/instagram-inspiration";
+
+export interface SyncCreatorOptions {
+  /** Days to overlap with the previous sync (default 7). */
+  overlapDays?: number;
+  /** Max videos to pull per creator (default 20). */
+  videoLimit?: number;
+  /** Floor on how far back the first-time sync looks (default 90 days). */
+  maxLookbackDays?: number;
+}
+
+export interface SyncCreatorResult {
+  creatorId: string;
+  platform: string;
+  username: string;
+  /** Number of brand-new PublicCreatorVideo rows inserted. */
+  newVideoCount: number;
+  /** Existing rows whose metadata was refreshed. */
+  updatedVideoCount: number;
+  /** IDs of the brand-new rows — the caller enqueues these for enrichment. */
+  newVideoIds: string[];
+  /** Scrape error message (set on creator.scrapeError). undefined on success. */
+  error?: string;
+  /** True when the creator was skipped (not popular, YouTube, etc.). */
+  skipped?: boolean;
+  /** Reason the creator was skipped — for log diagnostics. */
+  skipReason?: string;
+}
+
+const DEFAULT_OVERLAP_DAYS = 7;
+const DEFAULT_VIDEO_LIMIT = 20;
+const DEFAULT_MAX_LOOKBACK_DAYS = 90;
+
+/**
+ * Compute the cursor-date we filter scraped videos against.
+ *
+ *   cursor = max(lastScrapedAt - overlapDays, now - maxLookbackDays)
+ *
+ * Exported for direct unit testing without round-tripping through Prisma.
+ */
+export function computeSyncCursor(
+  lastScrapedAt: Date | null,
+  now: Date,
+  overlapDays: number,
+  maxLookbackDays: number,
+): Date {
+  const floor = new Date(now.getTime() - maxLookbackDays * 24 * 60 * 60 * 1000);
+  if (!lastScrapedAt) return floor;
+  const overlap = new Date(
+    lastScrapedAt.getTime() - overlapDays * 24 * 60 * 60 * 1000,
+  );
+  return overlap.getTime() > floor.getTime() ? overlap : floor;
+}
+
+/**
+ * Sync a single popular creator: scrape latest videos, upsert by
+ * (creatorId, platformVideoId), classify each as new vs updated.
+ *
+ * Pure data layer — does NOT enqueue BullMQ jobs. The caller (worker or
+ * admin route) decides whether to push newVideoIds into the enrich queue.
+ *
+ * Always resolves — scrape failures are caught and surfaced via `error`
+ * so the caller's outer loop never has to wrap this in try/catch.
+ */
+export async function syncCreator(
+  creatorId: string,
+  options: SyncCreatorOptions = {},
+): Promise<SyncCreatorResult> {
+  const overlapDays = options.overlapDays ?? DEFAULT_OVERLAP_DAYS;
+  const videoLimit = options.videoLimit ?? DEFAULT_VIDEO_LIMIT;
+  const maxLookbackDays = options.maxLookbackDays ?? DEFAULT_MAX_LOOKBACK_DAYS;
+
+  const creator = await prisma.publicCreator.findUnique({
+    where: { id: creatorId },
+    select: {
+      id: true,
+      platform: true,
+      username: true,
+      isPopular: true,
+      lastScrapedAt: true,
+    },
+  });
+
+  if (!creator) {
+    return {
+      creatorId,
+      platform: "UNKNOWN",
+      username: "unknown",
+      newVideoCount: 0,
+      updatedVideoCount: 0,
+      newVideoIds: [],
+      skipped: true,
+      skipReason: "creator-not-found",
+    };
+  }
+
+  if (!creator.isPopular) {
+    return {
+      creatorId: creator.id,
+      platform: creator.platform,
+      username: creator.username,
+      newVideoCount: 0,
+      updatedVideoCount: 0,
+      newVideoIds: [],
+      skipped: true,
+      skipReason: "not-popular",
+    };
+  }
+
+  // TODO: implement YouTube scrape path — for now, skip to avoid silently
+  // falling through to a different platform's scraper. Mirrors the guard in
+  // refresh-public-creator.ts.
+  if (creator.platform === "YOUTUBE") {
+    return {
+      creatorId: creator.id,
+      platform: creator.platform,
+      username: creator.username,
+      newVideoCount: 0,
+      updatedVideoCount: 0,
+      newVideoIds: [],
+      skipped: true,
+      skipReason: "youtube-not-implemented",
+    };
+  }
+
+  const cursor = computeSyncCursor(
+    creator.lastScrapedAt,
+    new Date(),
+    overlapDays,
+    maxLookbackDays,
+  );
+
+  let scraped: InspirationVideoData[] = [];
+  try {
+    if (creator.platform === "INSTAGRAM") {
+      scraped = await scrapeInstagramViaRapidApi(creator.username, videoLimit);
+    } else if (creator.platform === "TIKTOK") {
+      scraped = await scrapeTikTokInspiration(creator.username, videoLimit);
+    } else {
+      // Defensive fallback — should never hit thanks to the explicit checks above.
+      return {
+        creatorId: creator.id,
+        platform: creator.platform,
+        username: creator.username,
+        newVideoCount: 0,
+        updatedVideoCount: 0,
+        newVideoIds: [],
+        skipped: true,
+        skipReason: `unsupported-platform:${creator.platform}`,
+      };
+    }
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(
+      `[popular-creator-sync] Scrape failed for @${creator.username} (${creator.platform}): ${errMsg}`,
+    );
+    await prisma.publicCreator
+      .update({
+        where: { id: creator.id },
+        data: { scrapeError: errMsg },
+      })
+      .catch(() => {
+        // Surface only the original error — a secondary DB hiccup is logged
+        // and ignored so the caller still sees the real reason.
+      });
+    return {
+      creatorId: creator.id,
+      platform: creator.platform,
+      username: creator.username,
+      newVideoCount: 0,
+      updatedVideoCount: 0,
+      newVideoIds: [],
+      error: errMsg,
+    };
+  }
+
+  // Filter to the overlap window. We don't rely on the scraper returning
+  // strict newest-first ordering — filter every item explicitly so out-of-
+  // order results (rare but possible on the fallback chains) still respect
+  // the cursor.
+  const candidates = scraped.filter((v) => v.postedAt.getTime() >= cursor.getTime());
+
+  if (candidates.length === 0) {
+    // Healthy empty result — bump lastScrapedAt + clear any prior error so
+    // the creator doesn't get stuck in a re-tried error state.
+    await prisma.publicCreator.update({
+      where: { id: creator.id },
+      data: { lastScrapedAt: new Date(), scrapeError: null },
+    });
+    return {
+      creatorId: creator.id,
+      platform: creator.platform,
+      username: creator.username,
+      newVideoCount: 0,
+      updatedVideoCount: 0,
+      newVideoIds: [],
+    };
+  }
+
+  // Pre-fetch which platformVideoIds we already have so a single batched
+  // query tells us new vs update. Upsert is still used per-row for atomic
+  // metric updates — the existing-set is only the new/old classifier.
+  const platformIds = candidates.map((v) => v.platformVideoId);
+  const existingRows = await prisma.publicCreatorVideo.findMany({
+    where: { creatorId: creator.id, platformVideoId: { in: platformIds } },
+    select: { platformVideoId: true },
+  });
+  const existingIds = new Set(existingRows.map((r) => r.platformVideoId));
+
+  const newVideoIds: string[] = [];
+  let updatedVideoCount = 0;
+
+  for (const v of candidates) {
+    const wasExisting = existingIds.has(v.platformVideoId);
+    const row = await prisma.publicCreatorVideo.upsert({
+      where: {
+        creatorId_platformVideoId: {
+          creatorId: creator.id,
+          platformVideoId: v.platformVideoId,
+        },
+      },
+      create: {
+        creatorId: creator.id,
+        platformVideoId: v.platformVideoId,
+        caption: v.caption,
+        thumbnailUrl: v.thumbnailUrl,
+        mediaUrl: v.mediaUrl ?? null,
+        postUrl: v.postUrl,
+        viewCount: v.viewCount,
+        likeCount: v.likeCount,
+        commentCount: v.commentCount,
+        postedAt: v.postedAt,
+      },
+      update: {
+        caption: v.caption,
+        thumbnailUrl: v.thumbnailUrl,
+        // Don't overwrite a known mediaUrl with null — the IG scraper
+        // sometimes omits it on second pass, and a null wipe here would
+        // break enrichment retries.
+        mediaUrl: v.mediaUrl ?? undefined,
+        viewCount: v.viewCount,
+        likeCount: v.likeCount,
+        commentCount: v.commentCount,
+      },
+      select: { id: true },
+    });
+
+    if (wasExisting) {
+      updatedVideoCount++;
+    } else {
+      newVideoIds.push(row.id);
+    }
+  }
+
+  await prisma.publicCreator.update({
+    where: { id: creator.id },
+    data: { lastScrapedAt: new Date(), scrapeError: null },
+  });
+
+  return {
+    creatorId: creator.id,
+    platform: creator.platform,
+    username: creator.username,
+    newVideoCount: newVideoIds.length,
+    updatedVideoCount,
+    newVideoIds,
+  };
+}
