@@ -276,6 +276,34 @@ export interface InspirationAskJobData {
   context: AskRetrievalContext;
 }
 
+// ─── Media-URL backfill queue (post-mortem #2) ──────────────────────────────
+// Re-scrapes PublicCreatorVideo / TrendVideo rows with `mediaUrl IS NULL` and
+// either fixes the mediaUrl or marks the row `unEnrichable = true` with an
+// auditable reason. Triggered manually from the admin UI; not repeatable —
+// each invocation processes a bounded batch (default 50 rows) so an
+// accidental double-click doesn't slam the scrape APIs.
+
+export const mediaUrlBackfillQueue = new Queue("media-url-backfill", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    // Best-effort, idempotent — the next run picks up anything we missed.
+    attempts: 1,
+    removeOnComplete: { count: 50 },
+    removeOnFail: { count: 50 },
+  },
+});
+
+export interface MediaUrlBackfillJobData {
+  /** Cap on rows processed per run. Default 50. */
+  limit?: number;
+  /** Restrict to one platform. Omitted → process both. */
+  platform?: "INSTAGRAM" | "TIKTOK";
+  /** Which table to backfill. Defaults to "PublicCreatorVideo". */
+  table?: "PublicCreatorVideo" | "TrendVideo";
+  /** Dry-run mode — log decisions but don't write. */
+  dryRun?: boolean;
+}
+
 // ─── Drive watch queue ──────────────────────────────────────────────────────
 
 export const driveWatchQueue = new Queue("drive-watch", {

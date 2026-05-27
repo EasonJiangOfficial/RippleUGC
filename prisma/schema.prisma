@@ -710,6 +710,18 @@ model PublicCreatorVideo {
   /// pgvector(1536) — text-embedding-3-small. Untyped: access via raw SQL only.
   embedding       Unsupported("vector(1536)")?
   enrichedAt      DateTime?
+  /// True when the row cannot be enriched (no mediaUrl, post deleted, etc.).
+  /// Set by scripts/backfill-missing-mediaurls.ts after a re-scrape attempt
+  /// fails. Enrichment queues MUST filter this out alongside enrichedAt = null
+  /// — a row marked unEnrichable still has null enrichedAt by definition, so
+  /// filtering on enrichedAt alone would re-scan dead rows forever.
+  unEnrichable          Boolean   @default(false)
+  /// Why the row was marked unEnrichable — surfaced in admin UI for
+  /// auditability and to decide whether a future re-scrape is worth retrying.
+  unEnrichableReason    String?
+  /// When the last enrichability check ran. Lets the admin tell apart "we
+  /// haven't looked yet" from "we looked recently and still can't enrich".
+  unEnrichableCheckedAt DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -717,6 +729,9 @@ model PublicCreatorVideo {
 
   @@unique([creatorId, platformVideoId])
   @@index([enrichedAt])
+  /// Composite index for the enrich worker's WHERE filter
+  /// `(unEnrichable: false, enrichedAt: null)`.
+  @@index([unEnrichable, enrichedAt])
 }
 
 // ─── Competitor Video Inspiration (per-campaign links to PublicCreator) ──────
@@ -885,6 +900,14 @@ model TrendVideo {
   /// pgvector(1536) — text-embedding-3-small. Untyped: access via raw SQL only.
   embedding       Unsupported("vector(1536)")?
   enrichedAt      DateTime?
+  /// True when the row cannot be enriched (no mediaUrl, post deleted, etc.).
+  /// Mirrors PublicCreatorVideo.unEnrichable — see the docstring there.
+  /// Enrichment queues MUST filter this out alongside enrichedAt = null.
+  unEnrichable          Boolean   @default(false)
+  /// Why the row was marked unEnrichable — for admin audit and re-scrape decisions.
+  unEnrichableReason    String?
+  /// When the last enrichability check ran.
+  unEnrichableCheckedAt DateTime?
 
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -896,6 +919,9 @@ model TrendVideo {
   @@index([nicheId, postedAt])
   @@index([enrichedAt])
   @@index([nicheId, format])
+  /// Composite index for the enrich worker's WHERE filter
+  /// `(unEnrichable: false, enrichedAt: null)`.
+  @@index([unEnrichable, enrichedAt])
 }
 
 /// Engagement timeseries — one row appended per ingestion refresh of a

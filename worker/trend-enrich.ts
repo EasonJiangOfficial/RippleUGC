@@ -56,8 +56,15 @@ const trendEnrichWorker = new Worker<TrendEnrichJobData>(
       100,
     );
 
+    // unEnrichable filter (post-mortem #2)
+    // ────────────────────────────────────
+    // A row marked `unEnrichable = true` still has null enrichedAt by
+    // definition, so filtering only on enrichedAt would silently re-scan
+    // dead candidates (no mediaUrl / deleted post) forever. The backfill
+    // script sets unEnrichable=true on rows it can't recover, and this
+    // filter keeps the worker from claiming them.
     const pending = await prisma.trendVideo.findMany({
-      where: { enrichedAt: null },
+      where: { enrichedAt: null, unEnrichable: false },
       orderBy: { discoveredAt: "asc" },
       take: batchSize,
       select: { id: true },

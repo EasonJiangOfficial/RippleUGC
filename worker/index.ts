@@ -78,6 +78,10 @@ import "./popular-creator-daily-sync";
 // cosine similarity and auto-publishes new TrendingFormat rows daily.
 import "./format-discover";
 import "./inspiration-ask";
+// Post-mortem #2: re-scrapes rows whose `mediaUrl` was never captured and
+// either fixes the row or marks it `unEnrichable` so the enrich worker
+// stops re-scanning dead candidates every tick.
+import "./media-url-backfill";
 
 /** Helper to record a service heartbeat after a cron/job run. */
 async function heartbeat(

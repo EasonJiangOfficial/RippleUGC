@@ -1210,11 +1210,15 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
   const [enriching, setEnriching] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [backfilling, setBackfilling] = useState(false);
   const [lastEnrichCount, setLastEnrichCount] = useState<number | null>(null);
   const [lastSync, setLastSync] = useState<string | null>(null);
   const [lastSeed, setLastSeed] = useState<{ seeded: number; skipped: number } | null>(
     null,
   );
+  const [lastBackfill, setLastBackfill] = useState<
+    { candidatePool: number; queuedAt: string } | null
+  >(null);
 
   const runSyncPopular = async () => {
     setSyncing(true);
@@ -1268,6 +1272,43 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
       toast.error(err instanceof Error ? err.message : "Network error");
     } finally {
       setEnriching(false);
+    }
+  };
+
+  const runBackfillMediaUrls = async () => {
+    setBackfilling(true);
+    try {
+      const res = await fetch(
+        "/api/admin/inspiration/backfill-mediaurls",
+        { method: "POST" },
+      );
+      const data = (await res.json()) as {
+        queued?: boolean;
+        candidatePool?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        toast.error(data.error || `Failed (HTTP ${res.status})`);
+        return;
+      }
+      setLastBackfill({
+        candidatePool: data.candidatePool ?? 0,
+        queuedAt: new Date().toLocaleTimeString(),
+      });
+      const pool = data.candidatePool ?? 0;
+      if (pool === 0) {
+        toast.info(
+          "No rows need backfilling — every PublicCreatorVideo already has a mediaUrl or is marked unEnrichable.",
+        );
+      } else {
+        toast.success(
+          `Backfill queued — up to 50 of ${pool} pending rows will be re-scraped (~100 s).`,
+        );
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Network error");
+    } finally {
+      setBackfilling(false);
     }
   };
 
@@ -1366,6 +1407,33 @@ function CorpusToolsPanel({ niches }: { niches: Niche[] }) {
         {lastEnrichCount !== null && !enriching && (
           <span className="text-xs text-themed/60">
             Last run queued {lastEnrichCount} videos.
+          </span>
+        )}
+      </div>
+
+      {/* Backfill missing mediaUrls (post-mortem #2) */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          onClick={runBackfillMediaUrls}
+          disabled={backfilling}
+          className="flex items-center gap-1.5 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white px-3 py-2 rounded-lg text-sm font-medium"
+          title={
+            "Re-scrape PublicCreatorVideo rows with mediaUrl=null. " +
+            "Found rows get their mediaUrl restored; deleted/private posts get " +
+            "marked unEnrichable so the enrich worker stops re-scanning them."
+          }
+        >
+          {backfilling ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Wand2 className="w-4 h-4" />
+          )}
+          Backfill missing mediaUrls
+        </button>
+        {lastBackfill && !backfilling && (
+          <span className="text-xs text-themed/60">
+            Queued at {lastBackfill.queuedAt} ·{" "}
+            {lastBackfill.candidatePool} pending.
           </span>
         )}
       </div>
