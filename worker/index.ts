@@ -92,6 +92,11 @@ import "./inspiration-ask";
 // either fixes the row or marks it `unEnrichable` so the enrich worker
 // stops re-scanning dead candidates every tick.
 import "./media-url-backfill";
+// Email outbox drain (post-mortem #12). Producers write to EmailOutbox via
+// lib/email/outbox.ts; this worker ticks every 60 s and calls the provider
+// chain. Decouples sender code from provider latency and enforces the
+// codex-revised ambiguous-result safeguard against double-sends.
+import "./email-outbox";
 
 /** Helper to record a service heartbeat after a cron/job run. */
 async function heartbeat(
@@ -346,6 +351,11 @@ const worker = new Worker<PublishJobData>(
       // No targets reached publish — opt-out gated. Targets list is empty
       // here (the pre-publish branch hasn't touched per-target rows yet) so
       // the email falls back to the no-breakdown copy.
+      //
+      // Post-mortem #12: this promise resolves on outbox enqueue, NOT on
+      // actual provider delivery. The email-outbox worker drains every
+      // 60 s. The messageKey (`post-failure:<scheduledPostId>`) collapses
+      // a publish-worker retry into a single send.
       if (post.user.email && post.user.emailOnPostFailure) {
         const firstName = post.user.name?.split(" ")[0] ?? null;
         await sendFailureEmail(post.user.email, scheduledPostId, [], {
@@ -802,6 +812,13 @@ const worker = new Worker<PublishJobData>(
           }));
         const firstName = post.user.name?.split(" ")[0] ?? null;
 
+        // Post-mortem #12: both senders below resolve on outbox enqueue,
+        // NOT on actual provider delivery. The email-outbox worker drains
+        // PENDING rows every 60 s with the Resend → SES fallback chain
+        // (ambiguous results stay UNKNOWN — see lib/email/outbox.ts). The
+        // messageKey collapses publish-worker retries so re-running this
+        // post never double-sends.
+
         // Failure path — PARTIALLY_PUBLISHED also counts as "had an issue".
         if (
           (finalStatus === "FAILED" || finalStatus === "PARTIALLY_PUBLISHED") &&
@@ -810,7 +827,7 @@ const worker = new Worker<PublishJobData>(
           await sendFailureEmail(post.user.email, scheduledPostId, targetSummaries, {
             firstName,
           }).catch((e) =>
-            console.error("[worker] Failed to send failure email:", e),
+            console.error("[worker] Failed to enqueue failure email:", e),
           );
         }
 

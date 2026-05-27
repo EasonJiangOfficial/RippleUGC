@@ -32,6 +32,7 @@ export const ALERT_SOURCES = {
   MATCH_VIDEOS: "worker/match-videos",
   ALERT_WEBHOOK_DISPATCH: "worker/alert-webhook-dispatch",
   EXAMPLE_VIDEO: "worker/example-video",
+  EMAIL_OUTBOX: "worker/email-outbox",
   // Cron jobs (run inside the worker process)
   CRON_TOKEN_REFRESH: "cron/token-refresh",
   CRON_TOKEN_EXPIRY_ALERTS: "cron/token-expiry-alerts",
@@ -49,6 +50,7 @@ export const ALERT_SOURCES = {
   API_POSTS_UPDATE: "api/posts/[id] (PATCH)",
   API_ADMIN_INSPIRATION_DISCOVER_FORMATS: "api/admin/inspiration/discover-formats",
   API_ADMIN_INSPIRATION_SYNC_POPULAR_CREATORS: "api/admin/inspiration/sync-popular-creators",
+  API_RESEND_WEBHOOK: "api/resend/webhook",
   // External provider integrations called from inside library code
   PROVIDER_POST_FOR_ME: "provider/post-for-me",
   PROVIDER_DEEPGRAM: "provider/deepgram",
@@ -106,6 +108,9 @@ export const ALERT_CODES = {
   ALERT_WEBHOOK_DELIVERY_FAILED: "ALERT_WEBHOOK_DELIVERY_FAILED",
   ALERT_RECORD_DROPPED: "ALERT_RECORD_DROPPED",
   EMAIL_DELIVERY_FAILED: "EMAIL_DELIVERY_FAILED",
+  // Email outbox (post-mortem #12)
+  EMAIL_PROVIDER_DOWN: "EMAIL_PROVIDER_DOWN",
+  EMAIL_OUTBOX_DRAIN_FAILED: "EMAIL_OUTBOX_DRAIN_FAILED",
   // API routes
   ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
   ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",

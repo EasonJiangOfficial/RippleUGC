@@ -1,0 +1,259 @@
+/**
+ * Email provider abstraction for the outbox (post-mortem #12).
+ *
+ * The codex revision of #12 was clear: a naive "try Resend, then SES" loop
+ * silently double-sends whenever the first provider's call times out after
+ * the message was already accepted. The provider interface therefore
+ * surfaces THREE outcomes — `sent`, `definite-failure`, and `ambiguous`
+ * — and the outbox worker only falls back on `definite-failure`. An
+ * `ambiguous` result lands as `UNKNOWN` and needs manual reconciliation.
+ *
+ * Adding a new provider:
+ *   1. Implement `EmailProvider` with `name` and `send`.
+ *   2. The send method MUST classify every error path into one of the
+ *      three statuses. When in doubt, return `ambiguous` — over-classifying
+ *      as definite-failure WILL double-send.
+ *   3. Wire the new provider into `lib/email/outbox.ts::drainOutbox`.
+ */
+import { Resend } from "resend";
+import {
+  SESClient,
+  SendEmailCommand,
+  type SendEmailCommandOutput,
+} from "@aws-sdk/client-ses";
+
+export interface EmailProviderSendArgs {
+  to: string;
+  subject: string;
+  html: string;
+  /** Idempotency key — passed through to providers that support it. */
+  messageKey: string;
+}
+
+export interface EmailProviderSendResult {
+  /**
+   * - `sent` — provider returned 2xx with a message id; message is in
+   *   the provider's hands.
+   * - `definite-failure` — provider returned a 4xx (validation, blocked
+   *   recipient) or a pre-acceptance 5xx (provider explicitly rejected
+   *   the payload). Safe to fall back to another provider.
+   * - `ambiguous` — request timed out, network reset, or 5xx after the
+   *   provider may have accepted. NEVER fall back from this state.
+   */
+  status: "sent" | "definite-failure" | "ambiguous";
+  providerMessageId?: string;
+  error?: string;
+}
+
+export interface EmailProvider {
+  readonly name: "resend" | "ses";
+  send(args: EmailProviderSendArgs): Promise<EmailProviderSendResult>;
+}
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+const FROM_ADDRESS =
+  process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
+
+const SES_FROM_ADDRESS =
+  process.env.AWS_SES_FROM_EMAIL ?? FROM_ADDRESS;
+
+/**
+ * Classify a thrown error into ambiguous vs definite-failure. The
+ * default is `ambiguous` — a missed classification must never produce
+ * a double-send, so unknown errors are pushed to the safer side.
+ */
+function classifyThrownError(
+  err: unknown,
+): { status: "definite-failure" | "ambiguous"; message: string } {
+  const message = err instanceof Error ? err.message : String(err);
+
+  // Network resets / DNS / timeout signals — could have been accepted upstream.
+  if (
+    /ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|socket hang up|timeout|aborted/i.test(
+      message,
+    )
+  ) {
+    return { status: "ambiguous", message };
+  }
+
+  // HTTP status text — Resend / SES SDK errors expose status codes on
+  // either `statusCode` or in the error message.
+  const httpMatch = message.match(/\b(\d{3})\b/);
+  if (httpMatch) {
+    const code = Number(httpMatch[1]);
+    if (code >= 400 && code < 500) {
+      return { status: "definite-failure", message };
+    }
+    if (code >= 500) {
+      // Could have been accepted before the 5xx; safer to mark ambiguous.
+      return { status: "ambiguous", message };
+    }
+  }
+
+  return { status: "ambiguous", message };
+}
+
+// ─── Resend provider ─────────────────────────────────────────────────────────
+
+let _resend: Resend | null = null;
+function getResend(): Resend | null {
+  if (!process.env.RESEND_API_KEY) return null;
+  if (!_resend) {
+    _resend = new Resend(process.env.RESEND_API_KEY);
+  }
+  return _resend;
+}
+
+export class ResendProvider implements EmailProvider {
+  readonly name = "resend" as const;
+
+  async send(args: EmailProviderSendArgs): Promise<EmailProviderSendResult> {
+    const resend = getResend();
+    if (!resend) {
+      return {
+        status: "definite-failure",
+        error: "Resend not configured (RESEND_API_KEY missing)",
+      };
+    }
+
+    try {
+      const res = await resend.emails.send({
+        from: FROM_ADDRESS,
+        to: args.to,
+        subject: args.subject,
+        html: args.html,
+        // Resend supports an idempotency key header on its REST API;
+        // the SDK passes it through when set.
+        headers: { "Idempotency-Key": args.messageKey },
+      });
+
+      // The Resend SDK v6 returns a discriminated union — `error` set means
+      // the request was REJECTED before send (data: null). On success
+      // `error` is null and `data.id` is the provider message id.
+      const resendError: unknown = res.error;
+      if (resendError) {
+        const errMessage =
+          typeof resendError === "object"
+            ? JSON.stringify(resendError)
+            : String(resendError);
+        const cls = classifyThrownError(errMessage);
+        return { status: cls.status, error: cls.message };
+      }
+
+      if (!res.data?.id) {
+        // Provider returned no error but also no id — treat as ambiguous
+        // because we cannot prove acceptance.
+        return {
+          status: "ambiguous",
+          error: "Resend returned no error and no message id",
+        };
+      }
+
+      return {
+        status: "sent",
+        providerMessageId: res.data.id,
+      };
+    } catch (err) {
+      const cls = classifyThrownError(err);
+      return { status: cls.status, error: cls.message };
+    }
+  }
+}
+
+// ─── SES provider ────────────────────────────────────────────────────────────
+
+let _ses: SESClient | null = null;
+function getSES(): SESClient | null {
+  const region = process.env.AWS_SES_REGION;
+  const accessKey = process.env.AWS_ACCESS_KEY_ID;
+  const secretKey = process.env.AWS_SECRET_ACCESS_KEY;
+  // SES requires all three plus a verified from-address.
+  if (!region || !accessKey || !secretKey || !process.env.AWS_SES_FROM_EMAIL) {
+    return null;
+  }
+  if (!_ses) {
+    _ses = new SESClient({
+      region,
+      credentials: {
+        accessKeyId: accessKey,
+        secretAccessKey: secretKey,
+      },
+    });
+  }
+  return _ses;
+}
+
+export class SESProvider implements EmailProvider {
+  readonly name = "ses" as const;
+
+  async send(args: EmailProviderSendArgs): Promise<EmailProviderSendResult> {
+    const ses = getSES();
+    if (!ses) {
+      return {
+        status: "definite-failure",
+        error: "SES not configured",
+      };
+    }
+
+    try {
+      const cmd = new SendEmailCommand({
+        Source: SES_FROM_ADDRESS,
+        Destination: { ToAddresses: [args.to] },
+        Message: {
+          Subject: { Data: args.subject, Charset: "UTF-8" },
+          Body: {
+            Html: { Data: args.html, Charset: "UTF-8" },
+          },
+        },
+      });
+
+      const res: SendEmailCommandOutput = await ses.send(cmd);
+
+      if (!res.MessageId) {
+        return {
+          status: "ambiguous",
+          error: "SES returned no MessageId",
+        };
+      }
+
+      return { status: "sent", providerMessageId: res.MessageId };
+    } catch (err) {
+      // The SES SDK attaches `$metadata.httpStatusCode` to errors. Use that
+      // when present, otherwise fall through to text classification.
+      type SESError = Error & {
+        $metadata?: { httpStatusCode?: number };
+        name?: string;
+      };
+      const sesErr = err as SESError;
+      const status = sesErr?.$metadata?.httpStatusCode;
+      if (typeof status === "number") {
+        if (status >= 400 && status < 500) {
+          return {
+            status: "definite-failure",
+            error: sesErr.message ?? "SES 4xx",
+          };
+        }
+        if (status >= 500) {
+          return {
+            status: "ambiguous",
+            error: sesErr.message ?? "SES 5xx",
+          };
+        }
+      }
+      const cls = classifyThrownError(err);
+      return { status: cls.status, error: cls.message };
+    }
+  }
+}
+
+// ─── Default provider chain ─────────────────────────────────────────────────
+
+/**
+ * Provider order for `drainOutbox`. Resend is the primary. SES is the
+ * fallback. ALWAYS resolves to the same array — for tests that swap a
+ * provider out, pass the `providers` option to `drainOutbox`.
+ */
+export function getProviderChain(): readonly EmailProvider[] {
+  return [new ResendProvider(), new SESProvider()];
+}

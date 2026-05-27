@@ -339,6 +339,29 @@ export interface MediaUrlBackfillJobData {
   dryRun?: boolean;
 }
 
+// ─── Email outbox queue (post-mortem #12) ───────────────────────────────────
+// A repeatable scheduler job ticks every 60 s and drains the EmailOutbox
+// table. Producers (lib/notifications.ts senders) enqueue rows; the worker
+// (worker/email-outbox.ts) calls the provider chain. See lib/email/outbox.ts
+// for the full lifecycle + the codex revision around ambiguous results.
+
+export const emailOutboxQueue = new Queue("email-outbox", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    // Best-effort scheduler tick — the next tick will pick up anything we
+    // missed, so retries would amplify cost without helping. The drain
+    // itself is idempotent (PENDING rows only).
+    attempts: 1,
+    removeOnComplete: { count: 50 },
+    removeOnFail: { count: 100 },
+  },
+});
+
+export interface EmailOutboxJobData {
+  /** Override the default batch size in the worker (50). */
+  batchSize?: number;
+}
+
 // ─── Drive watch queue ──────────────────────────────────────────────────────
 
 export const driveWatchQueue = new Queue("drive-watch", {

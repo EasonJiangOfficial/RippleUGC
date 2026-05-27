@@ -1,4 +1,25 @@
+/**
+ * User-facing email senders.
+ *
+ * Post-mortem #12 (codex revision): the user-facing senders below
+ * (`sendFailureEmail`, `sendPostSuccessEmail`, `sendTokenExpiryEmail`,
+ * `sendTrialExpiryEmail`) write to the EmailOutbox table — they do
+ * NOT call Resend / SES directly. A separate worker (`worker/email-outbox.ts`)
+ * drains the outbox via the codex-revised provider chain. Each sender
+ * computes a deterministic `messageKey` so a retry from the caller
+ * (queue retry, manual re-trigger, etc.) is collapsed by the outbox's
+ * unique-key dedup — no double-send.
+ *
+ * The verification + password-reset + payment-failed senders still call
+ * Resend directly. Reason: they're called on the request hot path of
+ * sign-up / password reset, where a 60-second delay is unacceptable —
+ * the user is staring at the screen waiting for the code. Those flows
+ * accept double-send risk (the code itself idempotent — re-sending the
+ * same code does no harm) in exchange for the latency.
+ */
 import { Resend } from "resend";
+import { prisma } from "@/lib/prisma";
+import { enqueueEmail, normaliseEmail } from "@/lib/email/outbox";
 
 let _resend: Resend | null = null;
 function getResend(): Resend {
@@ -13,6 +34,45 @@ function getResend(): Resend {
 
 const fromAddress =
   process.env.RESEND_FROM ?? "RippleUGC <noreply@rippleugc.com>";
+
+// ─── Suppression helper ─────────────────────────────────────────────────────
+
+/**
+ * Skip-send if the recipient's email delivery status is non-"ok" (bounced
+ * or complained — set by the Resend webhook). Returns true when we should
+ * skip enqueueing. Always lowercases the address before the lookup (codex
+ * revision of #13).
+ */
+async function isSuppressed(to: string): Promise<boolean> {
+  try {
+    const normalised = normaliseEmail(to);
+    const user = await prisma.user.findUnique({
+      where: { email: normalised },
+      select: { emailDeliveryStatus: true },
+    });
+    if (!user) return false;
+    if (user.emailDeliveryStatus !== "ok") {
+      console.log(
+        `[notifications] Skipping email to ${normalised} — status=${user.emailDeliveryStatus}`,
+      );
+      return true;
+    }
+    return false;
+  } catch (err) {
+    // A suppression-lookup failure must not block legit email — fall
+    // open. The outbox worker will re-check the User row before sending.
+    console.error("[notifications] Suppression lookup failed:", err);
+    return false;
+  }
+}
+
+/** Bucket a Date into a YYYY-MM-DD string so daily idempotency keys collapse
+ *  multiple sends within the same day. */
+function dayBucket(d: Date = new Date()): string {
+  return d.toISOString().slice(0, 10);
+}
+
+// ─── Verification + password reset (synchronous — request hot path) ─────────
 
 export async function sendVerificationEmail(to: string, code: string): Promise<void> {
   await getResend().emails.send({
@@ -50,16 +110,15 @@ export async function sendPasswordResetEmail(to: string, code: string): Promise<
   });
 }
 
+// ─── Token expiry (outbox) ──────────────────────────────────────────────────
+
 interface ExpiringAccount {
   platform: string;
   username: string;
   daysUntilExpiry: number;
 }
 
-export async function sendTokenExpiryEmail(
-  to: string,
-  accounts: ExpiringAccount[]
-): Promise<void> {
+function renderTokenExpiryHtml(accounts: ExpiringAccount[]): string {
   const accountRows = accounts
     .map(
       (a) =>
@@ -67,17 +126,13 @@ export async function sendTokenExpiryEmail(
           <td style="padding:8px 12px;border-bottom:1px solid #27272a;">${a.platform}</td>
           <td style="padding:8px 12px;border-bottom:1px solid #27272a;">@${a.username}</td>
           <td style="padding:8px 12px;border-bottom:1px solid #27272a;color:${a.daysUntilExpiry <= 1 ? "#ef4444" : "#eab308"};">${a.daysUntilExpiry <= 0 ? "Expired" : `${a.daysUntilExpiry} day(s)`}</td>
-        </tr>`
+        </tr>`,
     )
     .join("");
 
   const url = `${process.env.NEXTAUTH_URL}/accounts`;
 
-  await getResend().emails.send({
-    from: fromAddress,
-    to,
-    subject: "⚠️ Your connected account(s) need attention",
-    html: `
+  return `
       <div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
         <h2 style="margin:0 0 8px;font-size:24px;">Account Token Expiring</h2>
         <p style="color:#a1a1aa;margin:0 0 24px;">The following connected account(s) have tokens that are expiring soon or have already expired. Reconnect them to keep posting.</p>
@@ -94,14 +149,36 @@ export async function sendTokenExpiryEmail(
         <a href="${url}" style="display:inline-block;margin-top:24px;padding:12px 24px;background:#7c3aed;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Reconnect Accounts</a>
         <p style="color:#52525b;font-size:13px;margin-top:24px;">You're receiving this because one or more of your linked social accounts need to be re-authenticated.</p>
       </div>
-    `,
+    `;
+}
+
+/**
+ * Enqueue the daily token-expiry alert. Resolves on outbox enqueue, NOT
+ * on actual delivery — the email-outbox worker drains every 60 s.
+ *
+ * Idempotency: `token-expiry:<lowercased-email>:<YYYY-MM-DD>` so the
+ * daily cron's at-most-once retry cannot double-send.
+ */
+export async function sendTokenExpiryEmail(
+  to: string,
+  accounts: ExpiringAccount[],
+): Promise<void> {
+  if (await isSuppressed(to)) return;
+  const messageKey = `token-expiry:${normaliseEmail(to)}:${dayBucket()}`;
+  await enqueueEmail({
+    messageKey,
+    to,
+    subject: "⚠️ Your connected account(s) need attention",
+    html: renderTokenExpiryHtml(accounts),
   });
 }
 
-export async function sendTrialExpiryEmail(
-  to: string,
-  daysLeft: number
-): Promise<void> {
+// ─── Trial expiry (outbox) ──────────────────────────────────────────────────
+
+function renderTrialExpiryHtml(daysLeft: number): {
+  subject: string;
+  html: string;
+} {
   const url = `${process.env.NEXTAUTH_URL}/pricing`;
 
   const isExpired = daysLeft <= 0;
@@ -117,9 +194,7 @@ export async function sendTrialExpiryEmail(
     ? "Your 7-day free trial has ended. Upgrade to Pro to keep scheduling and publishing posts."
     : "Your free trial is ending soon. Upgrade to Pro to keep full access to scheduling, campaigns, and publishing.";
 
-  await getResend().emails.send({
-    from: fromAddress,
-    to,
+  return {
     subject,
     html: `
       <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
@@ -129,7 +204,24 @@ export async function sendTrialExpiryEmail(
         <p style="color:#52525b;font-size:13px;margin-top:24px;">You're receiving this because your RippleUGC trial is ending soon.</p>
       </div>
     `,
-  });
+  };
+}
+
+/**
+ * Enqueue the trial-expiry email. Resolves on outbox enqueue, NOT on
+ * actual delivery — the email-outbox worker drains every 60 s.
+ *
+ * Idempotency: `trial-expiry:<lowercased-email>:<YYYY-MM-DD>` so a
+ * second cron tick within the same day collapses.
+ */
+export async function sendTrialExpiryEmail(
+  to: string,
+  daysLeft: number,
+): Promise<void> {
+  if (await isSuppressed(to)) return;
+  const { subject, html } = renderTrialExpiryHtml(daysLeft);
+  const messageKey = `trial-expiry:${normaliseEmail(to)}:${dayBucket()}`;
+  await enqueueEmail({ messageKey, to, subject, html });
 }
 
 // ─── Post publish emails ────────────────────────────────────────────────────
@@ -277,20 +369,16 @@ interface PostEmailOptions {
   firstName?: string | null;
 }
 
-export async function sendPostSuccessEmail(
-  to: string,
+function renderPostSuccessHtml(
   scheduledPostId: string,
   targets: TargetSummary[],
-  options: PostEmailOptions = {}
-): Promise<void> {
+  options: PostEmailOptions,
+): { subject: string; html: string } {
   const url = `${process.env.NEXTAUTH_URL ?? ""}/posts/${scheduledPostId}`;
   const publishedCount = targets.filter((t) => t.status === "PUBLISHED").length;
   const platformNoun = publishedCount === 1 ? "platform" : "platforms";
   const subject = `Your post is live on ${publishedCount} ${platformNoun}`;
-
-  await getResend().emails.send({
-    from: fromAddress,
-    to,
+  return {
     subject,
     html: `
       <div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
@@ -302,28 +390,35 @@ export async function sendPostSuccessEmail(
         ${emailFooter()}
       </div>
     `,
-  });
+  };
 }
 
 /**
- * Failure email for a scheduled post that finalised as FAILED or
- * PARTIALLY_PUBLISHED.
+ * Enqueue the post-publish success email. Resolves on outbox enqueue,
+ * NOT on actual delivery — the email-outbox worker drains every 60 s.
  *
- * Backwards-compat: the original 2-arg signature `sendFailureEmail(to, postId)`
- * still works — pass no `targets` and the breakdown table is omitted. New
- * callers should pass the full `TargetSummary[]` so the email shows which
- * target(s) went live and which didn't.
+ * Idempotency: `post-success:<scheduledPostId>` so a publish-worker
+ * retry of an already-PUBLISHED post never double-sends.
  */
-export async function sendFailureEmail(
+export async function sendPostSuccessEmail(
   to: string,
   scheduledPostId: string,
-  targets: TargetSummary[] = [],
-  options: PostEmailOptions = {}
+  targets: TargetSummary[],
+  options: PostEmailOptions = {},
 ): Promise<void> {
+  if (await isSuppressed(to)) return;
+  const { subject, html } = renderPostSuccessHtml(scheduledPostId, targets, options);
+  const messageKey = `post-success:${scheduledPostId}`;
+  await enqueueEmail({ messageKey, to, subject, html });
+}
+
+function renderFailureHtml(
+  scheduledPostId: string,
+  targets: TargetSummary[],
+  options: PostEmailOptions,
+): { subject: string; html: string } {
   const url = `${process.env.NEXTAUTH_URL ?? ""}/posts/${scheduledPostId}`;
   const notLive = targets.filter((t) => t.status !== "PUBLISHED").length;
-  // When no per-target breakdown is passed (legacy 2-arg call), fall back to
-  // the generic "had an issue" copy without a specific count.
   const subject =
     targets.length === 0
       ? "Heads up — your scheduled post had an issue"
@@ -334,9 +429,7 @@ export async function sendFailureEmail(
       ? "One or more targets in your scheduled post didn't publish successfully. Open the post in RippleUGC for the detailed logs."
       : `${notLive} of ${targets.length} target${targets.length === 1 ? "" : "s"} in your scheduled post didn't publish successfully. The breakdown is below.`;
 
-  await getResend().emails.send({
-    from: fromAddress,
-    to,
+  return {
     subject,
     html: `
       <div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
@@ -349,8 +442,36 @@ export async function sendFailureEmail(
         ${emailFooter()}
       </div>
     `,
-  });
+  };
 }
+
+/**
+ * Failure email for a scheduled post that finalised as FAILED or
+ * PARTIALLY_PUBLISHED.
+ *
+ * Backwards-compat: the original 2-arg signature `sendFailureEmail(to, postId)`
+ * still works — pass no `targets` and the breakdown table is omitted. New
+ * callers should pass the full `TargetSummary[]` so the email shows which
+ * target(s) went live and which didn't.
+ *
+ * Post-mortem #12: resolves on outbox enqueue, NOT on actual delivery.
+ * The email-outbox worker drains every 60 s. Idempotency key:
+ * `post-failure:<scheduledPostId>` so a publish-worker retry cannot
+ * double-send.
+ */
+export async function sendFailureEmail(
+  to: string,
+  scheduledPostId: string,
+  targets: TargetSummary[] = [],
+  options: PostEmailOptions = {},
+): Promise<void> {
+  if (await isSuppressed(to)) return;
+  const { subject, html } = renderFailureHtml(scheduledPostId, targets, options);
+  const messageKey = `post-failure:${scheduledPostId}`;
+  await enqueueEmail({ messageKey, to, subject, html });
+}
+
+// ─── Payment failed (synchronous — Stripe webhook hot path) ─────────────────
 
 export async function sendPaymentFailedEmail(to: string): Promise<void> {
   const settingsUrl = `${process.env.NEXTAUTH_URL}/settings`;

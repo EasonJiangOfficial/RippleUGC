@@ -1,0 +1,314 @@
+/**
+ * Email outbox — post-mortem #12 (codex revision).
+ *
+ * Producers call `enqueueEmail` which inserts a row with a deterministic
+ * `messageKey`. Re-enqueue with the same key is a no-op (returns `deduped:
+ * true`) so retries from `sendFailureEmail` (etc.) cannot double-send.
+ *
+ * A separate BullMQ worker (`worker/email-outbox.ts`) ticks every 60 s and
+ * calls `drainOutbox`. The provider call happens THERE — not in the
+ * producer's request thread — so a slow Resend call no longer blocks the
+ * publish worker.
+ *
+ * Fallback policy (THE post-mortem #12 codex revision):
+ *   - Resend returns `sent` → mark SENT, store providerMessageId
+ *   - Resend returns `definite-failure` (4xx / pre-acceptance 5xx) → try SES
+ *   - Resend returns `ambiguous` (timeout, mid-flight 5xx) → mark UNKNOWN
+ *     and STOP. SES retry is forbidden in this state because Resend may
+ *     have already accepted the message; an SES retry would double-send.
+ *     A human resolves UNKNOWN rows via the admin reconciliation path.
+ *
+ * Suppression: if the recipient's `User.emailDeliveryStatus` is
+ * "bounced" or "complained" (set by the Resend webhook in
+ * `app/api/resend/webhook/route.ts`), the row is marked FAILED with
+ * `lastError = "user-suppressed"` and NO provider is called. This stops
+ * a bouncing address from triggering further sends.
+ */
+import type { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import {
+  getProviderChain,
+  type EmailProvider,
+  type EmailProviderSendResult,
+} from "./providers";
+
+/** Normalise an email to lowercase. Postgres `=` is case-sensitive — a
+ * mixed-case address (`Foo@Bar.com`) on the suppression row would never
+ * match a lowercased lookup. Always normalise BEFORE we hit the DB
+ * (codex revision of post-mortem #13). */
+export function normaliseEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export interface EnqueueEmailInput {
+  /** Idempotency key per business event. Format suggestion:
+   *  `event-name:entity-id:date` (e.g. `post-success:cabc:userId`). */
+  messageKey: string;
+  /** Recipient. Stored as-given (the original capitalisation) but
+   *  matched against User.email after lowercasing. */
+  to: string;
+  subject: string;
+  html: string;
+}
+
+export interface EnqueueEmailResult {
+  outboxId: string;
+  /** True when an existing row with the same messageKey already existed. */
+  deduped: boolean;
+}
+
+/**
+ * Insert a PENDING outbox row. Idempotent on messageKey — re-calling with
+ * the same key returns the existing row with `deduped: true`. Does NOT
+ * call any provider; the worker picks the row up on its next tick.
+ */
+export async function enqueueEmail(
+  input: EnqueueEmailInput,
+): Promise<EnqueueEmailResult> {
+  // Try-insert first; on unique-key violation fall back to the existing row.
+  // This avoids the read-then-write race where two parallel callers both
+  // miss the existing row.
+  const existing = await prisma.emailOutbox.findUnique({
+    where: { messageKey: input.messageKey },
+    select: { id: true },
+  });
+  if (existing) {
+    return { outboxId: existing.id, deduped: true };
+  }
+
+  try {
+    const row = await prisma.emailOutbox.create({
+      data: {
+        messageKey: input.messageKey,
+        to: input.to,
+        subject: input.subject,
+        htmlBody: input.html,
+        status: "PENDING",
+        attempts: [] as unknown as Prisma.InputJsonValue,
+      },
+      select: { id: true },
+    });
+    return { outboxId: row.id, deduped: false };
+  } catch (err) {
+    // Race: a parallel writer inserted the row between findUnique and
+    // create. Look it up again and treat as deduped.
+    const dup = await prisma.emailOutbox.findUnique({
+      where: { messageKey: input.messageKey },
+      select: { id: true },
+    });
+    if (dup) {
+      return { outboxId: dup.id, deduped: true };
+    }
+    throw err;
+  }
+}
+
+// ─── Drain ─────────────────────────────────────────────────────────────────
+
+export interface DrainOutboxOptions {
+  batchSize?: number;
+  /** Override the provider chain for tests. */
+  providers?: readonly EmailProvider[];
+}
+
+export interface DrainOutboxResult {
+  sent: number;
+  failed: number;
+  unknown: number;
+}
+
+interface AttemptRecord {
+  provider: string;
+  attemptedAt: string;
+  status: EmailProviderSendResult["status"] | "user-suppressed";
+  providerMessageId?: string;
+  error?: string;
+}
+
+/** Cast an AttemptRecord[] to Prisma's InputJsonValue. The Prisma generated
+ * type is overly strict (requires explicit index signature); our attempt
+ * shape is a stable, JSON-safe object so the cast is sound. */
+function toJsonValue(value: unknown): Prisma.InputJsonValue {
+  return value as Prisma.InputJsonValue;
+}
+
+/**
+ * Drain PENDING outbox rows. Called by the email-outbox BullMQ worker.
+ * Best-effort — a per-row failure does not abort the whole batch.
+ */
+export async function drainOutbox(
+  opts: DrainOutboxOptions = {},
+): Promise<DrainOutboxResult> {
+  const batchSize = opts.batchSize ?? 50;
+  const providers = opts.providers ?? getProviderChain();
+
+  const rows = await prisma.emailOutbox.findMany({
+    where: { status: "PENDING" },
+    orderBy: { createdAt: "asc" },
+    take: batchSize,
+  });
+
+  let sent = 0;
+  let failed = 0;
+  let unknown = 0;
+
+  for (const row of rows) {
+    try {
+      const outcome = await processOutboxRow(row, providers);
+      if (outcome === "sent") sent++;
+      else if (outcome === "failed") failed++;
+      else unknown++;
+    } catch (err) {
+      // Should be impossible — processOutboxRow catches its own errors.
+      // Record a meta-alert and continue with the next row so one bad
+      // record can't poison a full batch.
+      await recordAlert({
+        severity: "ERROR",
+        source: ALERT_SOURCES.INTERNAL_NOTIFICATIONS,
+        code: ALERT_CODES.EMAIL_DELIVERY_FAILED,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+        context: { outboxId: row.id, messageKey: row.messageKey },
+      });
+      failed++;
+    }
+  }
+
+  return { sent, failed, unknown };
+}
+
+type OutboxOutcome = "sent" | "failed" | "unknown";
+
+interface OutboxRow {
+  id: string;
+  messageKey: string;
+  to: string;
+  subject: string;
+  htmlBody: string;
+  attempts: unknown;
+}
+
+async function processOutboxRow(
+  row: OutboxRow,
+  providers: readonly EmailProvider[],
+): Promise<OutboxOutcome> {
+  const attempts: AttemptRecord[] = Array.isArray(row.attempts)
+    ? (row.attempts as AttemptRecord[])
+    : [];
+
+  // 1. Suppression check — codex revision of #13: ALWAYS lowercase the
+  // address before hitting Postgres (which uses case-sensitive `=`).
+  const normalisedTo = normaliseEmail(row.to);
+  const user = await prisma.user.findUnique({
+    where: { email: normalisedTo },
+    select: { emailDeliveryStatus: true },
+  });
+  if (user && user.emailDeliveryStatus !== "ok") {
+    const attempt: AttemptRecord = {
+      provider: "(suppression)",
+      attemptedAt: new Date().toISOString(),
+      status: "user-suppressed",
+      error: `User has emailDeliveryStatus=${user.emailDeliveryStatus}`,
+    };
+    await prisma.emailOutbox.update({
+      where: { id: row.id },
+      data: {
+        status: "FAILED",
+        failedAt: new Date(),
+        lastError: "user-suppressed",
+        attempts: toJsonValue([...attempts, attempt]),
+      },
+    });
+    return "failed";
+  }
+
+  // 2. Walk the provider chain. NEVER fall through on `ambiguous`.
+  for (let i = 0; i < providers.length; i++) {
+    const provider = providers[i];
+    const attemptedAt = new Date().toISOString();
+    const result = await provider.send({
+      to: row.to,
+      subject: row.subject,
+      html: row.htmlBody,
+      messageKey: row.messageKey,
+    });
+
+    attempts.push({
+      provider: provider.name,
+      attemptedAt,
+      status: result.status,
+      providerMessageId: result.providerMessageId,
+      error: result.error,
+    });
+
+    if (result.status === "sent") {
+      await prisma.emailOutbox.update({
+        where: { id: row.id },
+        data: {
+          status: "SENT",
+          provider: provider.name,
+          providerMessageId: result.providerMessageId ?? null,
+          sentAt: new Date(),
+          attempts: toJsonValue(attempts),
+        },
+      });
+      return "sent";
+    }
+
+    if (result.status === "ambiguous") {
+      // CRITICAL — do NOT try the next provider. The current one may
+      // have accepted the message before timing out, so a retry would
+      // double-send. Operator manually reconciles UNKNOWN rows.
+      await prisma.emailOutbox.update({
+        where: { id: row.id },
+        data: {
+          status: "UNKNOWN",
+          provider: provider.name,
+          lastError: result.error ?? "ambiguous result",
+          attempts: toJsonValue(attempts),
+        },
+      });
+      // Surface to admin via SystemAlert so UNKNOWN rows aren't silent.
+      await recordAlert({
+        severity: "WARN",
+        source: ALERT_SOURCES.INTERNAL_NOTIFICATIONS,
+        code: ALERT_CODES.EMAIL_DELIVERY_FAILED,
+        message: `Outbox row left UNKNOWN after ambiguous ${provider.name} result — manual reconciliation required`,
+        context: {
+          outboxId: row.id,
+          messageKey: row.messageKey,
+          provider: provider.name,
+        },
+      });
+      return "unknown";
+    }
+
+    // definite-failure → try the next provider in the chain.
+  }
+
+  // All providers returned definite-failure. Mark FAILED.
+  const lastAttempt = attempts[attempts.length - 1];
+  await prisma.emailOutbox.update({
+    where: { id: row.id },
+    data: {
+      status: "FAILED",
+      failedAt: new Date(),
+      lastError: lastAttempt?.error ?? "all providers definite-failure",
+      attempts: toJsonValue(attempts),
+    },
+  });
+  await recordAlert({
+    severity: "ERROR",
+    source: ALERT_SOURCES.INTERNAL_NOTIFICATIONS,
+    code: ALERT_CODES.EMAIL_PROVIDER_DOWN,
+    message: `All email providers returned definite-failure for outbox ${row.id}`,
+    context: {
+      outboxId: row.id,
+      messageKey: row.messageKey,
+      attempts,
+    },
+  });
+  return "failed";
+}

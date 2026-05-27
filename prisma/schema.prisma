@@ -78,6 +78,14 @@ model User {
   emailOnPostSuccess Boolean @default(true)
   emailOnPostFailure Boolean @default(true)
 
+  /// Delivery status from Resend / SES bounce + complaint webhooks.
+  /// "ok"         — no delivery problems recorded
+  /// "bounced"    — hard bounce (mailbox full / does-not-exist / blocked)
+  /// "complained" — recipient hit the spam button
+  /// We stop sending non-transactional email to non-"ok" users (post-mortem #13).
+  emailDeliveryStatus    String   @default("ok")
+  emailDeliveryUpdatedAt DateTime?
+
   // Brand fields (only used when role == BRAND)
   role           AccountRole @default(CREATOR)
   brandName      String?
@@ -1892,4 +1900,48 @@ model StripeEvent {
 
   @@index([type, receivedAt(sort: Desc)])
   @@index([processedAt])
+}
+
+/**
+ * Outbox for outbound user email — post-mortem #12 (codex revision).
+ *
+ * Every send is recorded BEFORE the provider call, with a deterministic
+ * `messageKey` per business event so retries / fallbacks don't double-send.
+ *
+ * Lifecycle:
+ *   PENDING — created, not yet sent
+ *   SENT    — provider returned 2xx + provider message id
+ *   FAILED  — provider returned definite failure (4xx / pre-acceptance 5xx)
+ *             OR the recipient is suppressed (User.emailDeliveryStatus != "ok")
+ *   UNKNOWN — provider timed out or returned an ambiguous error after
+ *             possible acceptance. Requires manual reconciliation
+ *             BEFORE re-send. Critical to NOT auto-fall-back from this
+ *             state — the first provider may already have accepted the
+ *             message, so an SES retry would double-send.
+ */
+model EmailOutbox {
+  id          String   @id @default(cuid())
+  /// Business-event idempotency key. E.g. `post-success:scheduledPostId`
+  /// or `trial-expiry:userEmail:YYYY-MM-DD`. Prevents double-send across
+  /// retries.
+  messageKey  String   @unique
+  to          String
+  subject     String
+  htmlBody    String   @db.Text
+  /// PENDING | SENT | FAILED | UNKNOWN — see model docstring.
+  status      String   @default("PENDING")
+  /// Provider that succeeded (resend|ses) or null if PENDING/UNKNOWN/FAILED-before-send.
+  provider    String?
+  /// Provider's message id on success, for bounce-webhook correlation.
+  providerMessageId String?
+  /// Array of { provider, attemptedAt, status, error? } — one entry per attempt.
+  attempts    Json
+  createdAt   DateTime @default(now())
+  sentAt      DateTime?
+  failedAt    DateTime?
+  lastError   String?  @db.Text
+
+  @@index([status, createdAt])
+  @@index([to])
+  @@index([providerMessageId])
 }
