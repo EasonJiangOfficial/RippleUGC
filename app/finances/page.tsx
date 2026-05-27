@@ -59,7 +59,7 @@ import {
   startOfYear,
 } from "date-fns";
 
-type TimePeriod = "week" | "month" | "year" | "all" | "custom";
+type TimePeriod = "day" | "week" | "month" | "year" | "all" | "custom";
 type SortBy = "date" | "earnings" | "views";
 
 /**
@@ -138,6 +138,7 @@ function fmtViews(n: number): string {
 }
 
 const TIME_OPTIONS: { label: string; value: TimePeriod }[] = [
+  { label: "Today", value: "day" },
   { label: "This Week", value: "week" },
   { label: "This Month", value: "month" },
   { label: "This Year", value: "year" },
@@ -429,6 +430,7 @@ export default function FinancesPage() {
     } else if (timePeriod !== "all") {
       const now = new Date();
       const cutoff = (
+        timePeriod === "day" ? startOfDay(now) :
         timePeriod === "week" ? startOfWeek(now) :
         timePeriod === "month" ? startOfMonth(now) :
         startOfYear(now)

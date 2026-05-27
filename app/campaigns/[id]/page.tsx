@@ -70,7 +70,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { format, isBefore, isSameDay, startOfMonth, subDays } from "date-fns";
+import { format, isBefore, isSameDay, startOfDay, startOfMonth, subDays } from "date-fns";
 
 type SortOption = "recent" | "upcoming" | "oldest";
 type PlatformFilter = "ALL" | "instagram" | "tiktok";
@@ -1078,24 +1078,41 @@ export default function CampaignDetailPage() {
   }, [campaignVideos, payPerVideo, bonusTiers, bonusMode, campaign?.basePayMinViews]);
   const grandTotal = revenueByVideo.reduce((s, r) => s + r.total, 0);
 
-  // "All time" vs "This month" toggle for the Total Earnings card.
-  // Calendar-month (not rolling 30d) — matches the finance page's
-  // semantics so the same number reads the same here. A video counts
-  // for "this month" if any of its posts went live on/after the
-  // first of the current month.
-  const [earningsScope, setEarningsScope] = useState<"all" | "month">("all");
+  // Earnings scope toggle on the Total Earnings card. Defaults to
+  // "month" — matches the finance page's default and what most users
+  // want at-a-glance (current pay cycle). Day / month / lifetime.
+  // A video's full pay counts toward a scope when any of its posts
+  // went live on/after the scope's cutoff.
+  const [earningsScope, setEarningsScope] = useState<"day" | "month" | "all">(
+    "month",
+  );
+  const dayCutoff = useMemo(() => startOfDay(new Date()).getTime(), []);
   const monthCutoff = useMemo(() => startOfMonth(new Date()).getTime(), []);
-  const grandTotalThisMonth = useMemo(() => {
-    return revenueByVideo.reduce((sum, r) => {
-      const postedThisMonth = r.video.posts.some((p) => {
-        const t = new Date(p.postedAt).getTime();
-        return !isNaN(t) && t >= monthCutoff;
-      });
-      return postedThisMonth ? sum + r.total : sum;
-    }, 0);
-  }, [revenueByVideo, monthCutoff]);
+  const totalForCutoff = useCallback(
+    (cutoff: number): number =>
+      revenueByVideo.reduce((sum, r) => {
+        const inRange = r.video.posts.some((p) => {
+          const t = new Date(p.postedAt).getTime();
+          return !isNaN(t) && t >= cutoff;
+        });
+        return inRange ? sum + r.total : sum;
+      }, 0),
+    [revenueByVideo],
+  );
+  const grandTotalThisMonth = useMemo(
+    () => totalForCutoff(monthCutoff),
+    [totalForCutoff, monthCutoff],
+  );
+  const grandTotalToday = useMemo(
+    () => totalForCutoff(dayCutoff),
+    [totalForCutoff, dayCutoff],
+  );
   const displayedEarnings =
-    earningsScope === "month" ? grandTotalThisMonth : grandTotal;
+    earningsScope === "day"
+      ? grandTotalToday
+      : earningsScope === "month"
+        ? grandTotalThisMonth
+        : grandTotal;
 
   // Group videos by tier for the earnings breakdown summary
   const tierSummary = useMemo(() => {
@@ -1347,7 +1364,12 @@ export default function CampaignDetailPage() {
           { label: "Scheduled", value: scheduledCount, icon: CalendarClock, color: "text-blue-400", bg: "bg-blue-400/10" },
           { label: "Failed", value: failedCount, icon: AlertOctagon, color: "text-red-400", bg: "bg-red-400/10" },
           {
-            label: earningsScope === "month" ? "Earnings (This month)" : "Total Earnings",
+            label:
+              earningsScope === "day"
+                ? "Earnings (Today)"
+                : earningsScope === "month"
+                  ? "Earnings (This month)"
+                  : "Total Earnings",
             value: `$${fmt(displayedEarnings)}`,
             icon: DollarSign,
             color: "text-emerald-400",
@@ -1367,7 +1389,7 @@ export default function CampaignDetailPage() {
                     <p className="text-xs text-themed-dim truncate">{stat.label}</p>
                     {"scopeToggle" in stat && stat.scopeToggle && (
                       <div className="flex gap-0.5 p-0.5 surface-secondary border border-themed rounded-md shrink-0">
-                        {(["all", "month"] as const).map((s) => (
+                        {(["day", "month", "all"] as const).map((s) => (
                           <button
                             key={s}
                             type="button"
@@ -1378,7 +1400,7 @@ export default function CampaignDetailPage() {
                                 : "text-themed-dim hover:text-themed-muted"
                             }`}
                           >
-                            {s === "all" ? "All time" : "This month"}
+                            {s === "day" ? "Today" : s === "month" ? "This month" : "All time"}
                           </button>
                         ))}
                       </div>
