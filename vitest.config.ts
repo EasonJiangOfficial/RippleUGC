@@ -24,7 +24,18 @@ export default defineConfig({
       '**/__tests__/**/*.test.tsx',
       'lib/__tests__/**/*.test.ts',
     ],
-    exclude: ['node_modules', '.next', 'e2e/**', 'portfolio-scaffold/**'],
+    exclude: [
+      'node_modules',
+      '.next',
+      'e2e/**',
+      'portfolio-scaffold/**',
+      // Agent worktrees (`.claude/worktrees/agent-*`) are isolated copies
+      // of the repo each background agent operates in. They share the
+      // project tree, so vitest would discover their tests when run from
+      // the root; excluding them keeps the local suite clean and prevents
+      // duplicate / stale-branch tests from poisoning the result.
+      '.claude/worktrees/**',
+    ],
     setupFiles: ['./vitest.setup.ts'],
   },
   resolve: {

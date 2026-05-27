@@ -1,0 +1,240 @@
+/**
+ * `recordAlert` — the single entry point every catch block uses to file a
+ * SystemAlert row.
+ *
+ * Contract (codex-review-hardened):
+ *   - NEVER throws. The caller's catch block must be free to await this
+ *     and then `throw err` to let BullMQ retry. If recording the alert
+ *     fails, we swallow the failure and log to console as a last resort.
+ *   - Bounded by RECORD_TIMEOUT_MS (1.5 s). A slow database must not block
+ *     a publish path's failure handling.
+ *   - **Atomic** upsert via a single `INSERT ... ON CONFLICT (fingerprint)
+ *     DO UPDATE` raw SQL statement. The previous two-step
+ *     `findUnique → upsert` had a race window: two writers could both
+ *     read a stale state and the later one would overwrite severity
+ *     downward / double-increment reopenCount. The single-statement
+ *     ON CONFLICT pushes severity escalation + reopen logic into SQL
+ *     CASE expressions so both decisions are made against the CURRENT
+ *     row state, not a stale read (codex CRITICAL findings #5 + #6).
+ *   - Auto-reopen: if the row was previously resolved (resolvedAt set) and
+ *     fires again, clear resolvedAt and increment reopenCount — also in
+ *     the same atomic SQL.
+ *   - Context is redacted via `redactForAlert` BEFORE the upsert. The
+ *     contextTruncated flag is persisted so the UI can warn the user.
+ *
+ * Fingerprint = sha256(source + ":" + code). NOT the message — the message
+ * is the freshest occurrence's text, so it changes per invocation; the
+ * code is stable per failure mode.
+ *
+ * recentOccurrences buffer race: the buffer merge still reads the existing
+ * row's buffer before writing, so under a perfect-race two parallel calls
+ * may both prepend their entry to the SAME stale buffer; one of the writes
+ * "wins" the field. That's acceptable — the buffer is informational; the
+ * data-integrity fields (severity, occurrenceCount, reopenCount,
+ * resolvedAt) are all decided in the atomic SQL.
+ */
+import { createHash, randomUUID } from "crypto";
+import { prisma } from "@/lib/prisma";
+import {
+  type AlertCode,
+  type AlertSeverity,
+  type AlertSource,
+} from "./registry";
+import { redactForAlert } from "./redact";
+
+/** Hard cap on how long recordAlert is willing to wait on Prisma. */
+const RECORD_TIMEOUT_MS = 1_500;
+/** Ring-buffer size for recentOccurrences. */
+const RECENT_OCCURRENCES_LIMIT = 5;
+
+export interface RecordAlertInput {
+  severity: AlertSeverity;
+  source: AlertSource;
+  code: AlertCode;
+  message: string;
+  /** Optional Error — its message + stack will land in context after redaction. */
+  error?: unknown;
+  /** Free-form context (will be redacted + capped). */
+  context?: Record<string, unknown>;
+  /** Pointer for entity-scoped filtering (post id, campaign id, etc.). */
+  entityType?: string;
+  entityId?: string;
+}
+
+/**
+ * Compute the dedup fingerprint for a (source, code) tuple. Exported so
+ * tests can verify the same input produces the same fingerprint.
+ */
+export function computeFingerprint(source: string, code: string): string {
+  return createHash("sha256").update(`${source}:${code}`).digest("hex");
+}
+
+interface RingBufferEntry {
+  at: string;
+  excerpt: string;
+}
+
+/**
+ * Build the new `recentOccurrences` ring buffer from the existing buffer
+ * (if any) + the new entry. Caps at RECENT_OCCURRENCES_LIMIT.
+ *
+ * Exported so the test suite can drive it directly without a DB.
+ */
+export function nextRingBuffer(
+  existing: unknown,
+  newEntry: RingBufferEntry,
+): RingBufferEntry[] {
+  const list: RingBufferEntry[] = Array.isArray(existing)
+    ? (existing as RingBufferEntry[]).filter(
+        (e): e is RingBufferEntry =>
+          typeof e === "object" && e !== null && typeof e.at === "string" && typeof e.excerpt === "string",
+      )
+    : [];
+  return [newEntry, ...list].slice(0, RECENT_OCCURRENCES_LIMIT);
+}
+
+/**
+ * Run `op` with a timeout. If `op` exceeds `ms` ms, the Promise.race rejects
+ * with a Timeout error — the OUTER try/catch in recordAlert swallows it.
+ */
+function withTimeout<T>(op: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    op,
+    new Promise<T>((_, reject) =>
+      setTimeout(() => reject(new Error(`recordAlert timeout after ${ms}ms`)), ms),
+    ),
+  ]);
+}
+
+/**
+ * File a SystemAlert row. See module-level doc for the full contract.
+ *
+ * Returns void — recording is fire-and-forget from the caller's perspective.
+ * The caller is expected to immediately re-throw the original error so the
+ * BullMQ worker / Next.js route still surfaces the failure to the runtime.
+ */
+export async function recordAlert(input: RecordAlertInput): Promise<void> {
+  try {
+    const fingerprint = computeFingerprint(input.source, input.code);
+
+    // Build the redacted context. Always include the redacted error in there
+    // when one was supplied — the message + stack is the most useful trace.
+    const contextSeed: Record<string, unknown> = { ...(input.context ?? {}) };
+    if (input.error !== undefined) {
+      contextSeed.__error__ = input.error;
+    }
+    const redacted = redactForAlert(contextSeed);
+
+    // Clip the message itself the same way the redactor clips strings, so a
+    // 1 MB stringified error message can't blow up the row.
+    const message = clipMessage(input.message);
+
+    // Ring-buffer entry for this occurrence.
+    const newRingEntry: RingBufferEntry = {
+      at: new Date().toISOString(),
+      excerpt: message.slice(0, 200),
+    };
+
+    // Read existing buffer (best-effort) — only used for the recentOccurrences
+    // merge. Severity + reopen are decided atomically in the SQL UPSERT below,
+    // so a stale read of the buffer is the worst that can happen here.
+    const existingForBuffer = await withTimeout(
+      prisma.systemAlert.findUnique({
+        where: { fingerprint },
+        select: { recentOccurrences: true },
+      }),
+      RECORD_TIMEOUT_MS,
+    );
+    const mergedBuffer = nextRingBuffer(
+      existingForBuffer?.recentOccurrences ?? null,
+      newRingEntry,
+    );
+
+    // Atomic INSERT ... ON CONFLICT (fingerprint). Severity escalates to
+    // max() via a CASE expression on the severity-rank ordering. Reopen
+    // flips resolvedAt → null and increments reopenCount ONLY when the
+    // existing row was resolved. occurrenceCount is incremented in-place.
+    // All decisions evaluate against the CURRENT row state — no
+    // findUnique-then-upsert race window.
+    //
+    // EXCLUDED.* refers to the would-have-been-inserted row; the
+    // un-qualified column names refer to the existing row.
+    const id = randomUUID();
+    const contextJson = JSON.stringify(redacted.value);
+    const bufferJson = JSON.stringify(mergedBuffer);
+    const entityType = input.entityType ?? null;
+    const entityId = input.entityId ?? null;
+
+    await withTimeout(
+      prisma.$executeRaw`
+        INSERT INTO "SystemAlert" (
+          "id", "severity", "source", "code", "message",
+          "context", "contextTruncated", "fingerprint",
+          "occurrenceCount", "firstSeenAt", "lastSeenAt",
+          "recentOccurrences", "reopenCount",
+          "entityType", "entityId"
+        )
+        VALUES (
+          ${id}, ${input.severity}, ${input.source}, ${input.code}, ${message},
+          ${contextJson}::jsonb, ${redacted.truncated}, ${fingerprint},
+          1, NOW(), NOW(),
+          ${bufferJson}::jsonb, 0,
+          ${entityType}, ${entityId}
+        )
+        ON CONFLICT ("fingerprint") DO UPDATE SET
+          "severity" = CASE
+            WHEN (CASE "SystemAlert"."severity"
+                    WHEN 'CRITICAL' THEN 3
+                    WHEN 'ERROR' THEN 2
+                    WHEN 'WARN' THEN 1
+                    ELSE 0
+                  END)
+              >= (CASE EXCLUDED."severity"
+                    WHEN 'CRITICAL' THEN 3
+                    WHEN 'ERROR' THEN 2
+                    WHEN 'WARN' THEN 1
+                    ELSE 0
+                  END)
+            THEN "SystemAlert"."severity"
+            ELSE EXCLUDED."severity"
+          END,
+          "occurrenceCount" = "SystemAlert"."occurrenceCount" + 1,
+          "message" = EXCLUDED."message",
+          "context" = EXCLUDED."context",
+          "contextTruncated" = EXCLUDED."contextTruncated",
+          "lastSeenAt" = NOW(),
+          "recentOccurrences" = EXCLUDED."recentOccurrences",
+          "resolvedAt" = CASE
+            WHEN "SystemAlert"."resolvedAt" IS NOT NULL THEN NULL
+            ELSE "SystemAlert"."resolvedAt"
+          END,
+          "resolvedBy" = CASE
+            WHEN "SystemAlert"."resolvedAt" IS NOT NULL THEN NULL
+            ELSE "SystemAlert"."resolvedBy"
+          END,
+          "reopenCount" = CASE
+            WHEN "SystemAlert"."resolvedAt" IS NOT NULL
+              THEN "SystemAlert"."reopenCount" + 1
+            ELSE "SystemAlert"."reopenCount"
+          END,
+          "entityType" = COALESCE(EXCLUDED."entityType", "SystemAlert"."entityType"),
+          "entityId" = COALESCE(EXCLUDED."entityId", "SystemAlert"."entityId")
+      `,
+      RECORD_TIMEOUT_MS,
+    );
+  } catch (err) {
+    // Last-ditch console log so a recordAlert failure can still be triaged
+    // from worker stdout. NEVER re-throw — that would defeat the contract.
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(
+      `[alerts] recordAlert dropped (${input.source}:${input.code}): ${errMsg}`,
+    );
+  }
+}
+
+/** Match the redactor's MAX_STRING_LEN so messages don't bypass the cap. */
+function clipMessage(s: string): string {
+  const MAX = 2_048;
+  if (s.length <= MAX) return s;
+  return s.slice(0, MAX) + `…[${s.length - MAX} chars clipped]`;
+}

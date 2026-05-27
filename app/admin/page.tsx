@@ -15,6 +15,7 @@ import {
   Building2,
   Sparkles,
   LayoutTemplate,
+  AlertOctagon,
 } from "lucide-react";
 import type {
   AdminStats,
@@ -32,6 +33,7 @@ import AdminFeedbackTab from "./components/AdminFeedbackTab";
 import AdminBrandBillingTab from "./components/AdminBrandBillingTab";
 import AdminInspirationTab from "./components/AdminInspirationTab";
 import AdminPortfolioBuilderTab from "./components/AdminPortfolioBuilderTab";
+import AdminSystemHealthTab from "./components/AdminSystemHealthTab";
 import { AdminNav, type AdminNavItem } from "./components/AdminNav";
 import { useAdminTab } from "@/lib/hooks/useAdminTab";
 import {
@@ -90,6 +92,58 @@ export default function AdminPage() {
   const [debugFilter, setDebugFilter] = useState<string>("");
   const [debugPage, setDebugPage] = useState(1);
   const [updatingDebugId, setUpdatingDebugId] = useState<string | null>(null);
+
+  // System Health alert counts — fed into the AdminNav badge so the
+  // "System Health" tab surfaces the open-alert count. Polled every 30 s
+  // when the admin page is mounted.
+  const [systemAlertCounts, setSystemAlertCounts] = useState<{
+    info: number;
+    warn: number;
+    error: number;
+    critical: number;
+    total: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async (): Promise<void> => {
+      // Skip while the tab is hidden (codex MEDIUM #12) — admin doesn't
+      // need a count refresh on a backgrounded tab, and it cuts the
+      // admin-only endpoint's idle load. Refresh once on visibility return
+      // via the visibilitychange handler below.
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      try {
+        const res = await fetch("/api/admin/alerts/count");
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          info: number;
+          warn: number;
+          error: number;
+          critical: number;
+          total: number;
+        };
+        if (!cancelled) setSystemAlertCounts(json);
+      } catch {
+        // Best-effort polling — ignore transient errors.
+      }
+    };
+    void tick();
+    const iv = window.setInterval(tick, 30_000);
+    const onVisible = (): void => {
+      if (document.visibilityState === "visible") void tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(iv);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
 
   // ─── Load usage data ───────────────────────────────────────────────────────
 
@@ -665,6 +719,16 @@ export default function AdminPage() {
     { id: "brand-billing", label: "Brand Billing", icon: Building2 },
     { id: "inspiration-content", label: "Inspiration", icon: Sparkles },
     { id: "portfolio-builder", label: "Portfolio Builder", icon: LayoutTemplate },
+    {
+      id: "system-health",
+      label: "System Health",
+      icon: AlertOctagon,
+      badge: systemAlertCounts?.total ?? 0,
+      badgeTone:
+        (systemAlertCounts?.critical ?? 0) > 0 || (systemAlertCounts?.error ?? 0) > 0
+          ? "danger"
+          : "muted",
+    },
   ];
 
   const handleSelectTab: (next: typeof activeTab) => void = (next) => {
@@ -777,6 +841,8 @@ export default function AdminPage() {
             <AdminInspirationTab />
           ) : activeTab === "portfolio-builder" ? (
             <AdminPortfolioBuilderTab />
+          ) : activeTab === "system-health" ? (
+            <AdminSystemHealthTab />
           ) : null}
         </AnimatePresence>
       </div>
