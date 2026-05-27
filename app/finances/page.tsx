@@ -248,7 +248,10 @@ export default function FinancesPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [campaignFilter, setCampaignFilter] = useState("");
   const [showCampaignDropdown, setShowCampaignDropdown] = useState(false);
-  const [timePeriod, setTimePeriod] = useState<TimePeriod>("all");
+  // Default to current calendar month — matches what most users want at
+  // a glance (current pay cycle) and matches the campaign-page Total
+  // Earnings toggle's default in spirit. Switch via the filter dropdown.
+  const [timePeriod, setTimePeriod] = useState<TimePeriod>("month");
   const [sortBy, setSortBy] = useState<SortBy>("date");
   const [showTimeDropdown, setShowTimeDropdown] = useState(false);
   const [showSortDropdown, setShowSortDropdown] = useState(false);
