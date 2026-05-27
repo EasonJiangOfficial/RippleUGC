@@ -1,0 +1,124 @@
+/**
+ * Registry of valid alert sources + codes for SystemAlert.
+ *
+ * Why a registry instead of free-form strings: source-string drift was a
+ * codex-review finding. If every catch site invents its own source label,
+ * the admin filter dropdown fills with near-duplicates ("worker/popular-creator-enrich"
+ * vs "popular-creator-enrich-worker") and dedup-by-fingerprint stops
+ * collapsing the same error from the same code path.
+ *
+ * Adding a new source / code:
+ *   1. Add the key here (as a `const`-asserted literal).
+ *   2. Import that literal at the call site:
+ *        recordAlert({ source: ALERT_SOURCES.POPULAR_CREATOR_ENRICH, code: ALERT_CODES.DEEPGRAM_FAILED, ... })
+ *   3. TypeScript will narrow the type — typos surface at compile time.
+ */
+
+export const ALERT_SOURCES = {
+  // Workers — keyed by their worker/<name>.ts file
+  PUBLISH_POST: "worker/publish-post",
+  POPULAR_CREATOR_ENRICH: "worker/popular-creator-enrich",
+  POPULAR_CREATOR_DAILY_SYNC: "worker/popular-creator-daily-sync",
+  FORMAT_DISCOVER: "worker/format-discover",
+  TREND_INGEST: "worker/trend-ingest",
+  TREND_ENRICH: "worker/trend-enrich",
+  INSPIRATION_ASK: "worker/inspiration-ask",
+  SCRAPE_CREATOR: "worker/scrape-creator",
+  ENGAGEMENT: "worker/engagement",
+  WARMUP: "worker/warmup",
+  DRIVE_WATCH: "worker/drive-watch",
+  MATCH_VIDEOS: "worker/match-videos",
+  ALERT_WEBHOOK_DISPATCH: "worker/alert-webhook-dispatch",
+  EXAMPLE_VIDEO: "worker/example-video",
+  // Cron jobs (run inside the worker process)
+  CRON_TOKEN_REFRESH: "cron/token-refresh",
+  CRON_TOKEN_EXPIRY_ALERTS: "cron/token-expiry-alerts",
+  CRON_TRIAL_END_ALERTS: "cron/trial-end-alerts",
+  CRON_INSPIRATION_REFRESH: "cron/inspiration-refresh",
+  CRON_BRAND_INSPIRATION_RECONCILER: "cron/brand-inspiration-reconciler",
+  CRON_ALERT_CLEANUP: "cron/alert-cleanup",
+  // API routes — only the ones we actively wrap with withRouteAlerts
+  API_STRIPE_WEBHOOK: "api/stripe/webhook",
+  API_OAUTH_INSTAGRAM: "api/oauth/instagram/callback",
+  API_OAUTH_TIKTOK: "api/oauth/tiktok/callback",
+  API_OAUTH_YOUTUBE: "api/oauth/youtube/callback",
+  API_POSTS_CREATE: "api/posts (POST)",
+  API_POSTS_UPDATE: "api/posts/[id] (PATCH)",
+  API_ADMIN_INSPIRATION_DISCOVER_FORMATS: "api/admin/inspiration/discover-formats",
+  API_ADMIN_INSPIRATION_SYNC_POPULAR_CREATORS: "api/admin/inspiration/sync-popular-creators",
+  // External provider integrations called from inside library code
+  PROVIDER_POST_FOR_ME: "provider/post-for-me",
+  PROVIDER_DEEPGRAM: "provider/deepgram",
+  PROVIDER_OPENAI: "provider/openai",
+  // Internal subsystems
+  INTERNAL_NOTIFICATIONS: "internal/notifications",
+  INTERNAL_ALERTS: "internal/alerts",
+} as const;
+
+export type AlertSource = (typeof ALERT_SOURCES)[keyof typeof ALERT_SOURCES];
+
+/**
+ * Code identifies the specific failure mode within a source. Keep codes
+ * generic enough that the same code can group multiple specific errors
+ * (the human-readable `message` carries the runtime detail).
+ *
+ * If you find yourself writing two near-identical codes ("DEEPGRAM_TIMEOUT"
+ * + "DEEPGRAM_TIMEOUT_LONG"), pick one and let `context` carry the
+ * difference.
+ */
+export const ALERT_CODES = {
+  // Publish worker
+  PUBLISH_FAILED: "PUBLISH_FAILED",
+  PUBLISH_TOKEN_REFRESH_FAILED: "PUBLISH_TOKEN_REFRESH_FAILED",
+  PUBLISH_VIDEO_MISSING: "PUBLISH_VIDEO_MISSING",
+  PUBLISH_PROVIDER_INELIGIBLE: "PUBLISH_PROVIDER_INELIGIBLE",
+  // Generic worker
+  WORKER_UNHANDLED_ERROR: "WORKER_UNHANDLED_ERROR",
+  WORKER_STALLED: "WORKER_STALLED",
+  WORKER_JOB_FAILED: "WORKER_JOB_FAILED",
+  // Enrichment
+  DEEPGRAM_FAILED: "DEEPGRAM_FAILED",
+  OPENAI_FAILED: "OPENAI_FAILED",
+  EMBEDDING_FAILED: "EMBEDDING_FAILED",
+  ENRICHMENT_BATCH_FAILED: "ENRICHMENT_BATCH_FAILED",
+  // Scrape
+  SCRAPE_FAILED: "SCRAPE_FAILED",
+  SCRAPE_RATE_LIMITED: "SCRAPE_RATE_LIMITED",
+  // OAuth
+  OAUTH_TOKEN_EXCHANGE_FAILED: "OAUTH_TOKEN_EXCHANGE_FAILED",
+  OAUTH_CALLBACK_INVALID: "OAUTH_CALLBACK_INVALID",
+  // Stripe webhook
+  STRIPE_WEBHOOK_INVALID_SIGNATURE: "STRIPE_WEBHOOK_INVALID_SIGNATURE",
+  STRIPE_WEBHOOK_HANDLER_FAILED: "STRIPE_WEBHOOK_HANDLER_FAILED",
+  // PFM / external providers
+  PROVIDER_HTTP_ERROR: "PROVIDER_HTTP_ERROR",
+  PROVIDER_AUTH_ERROR: "PROVIDER_AUTH_ERROR",
+  PROVIDER_RATE_LIMITED: "PROVIDER_RATE_LIMITED",
+  // Format discovery
+  FORMAT_DISCOVERY_FAILED: "FORMAT_DISCOVERY_FAILED",
+  FORMAT_LLM_NAMING_FAILED: "FORMAT_LLM_NAMING_FAILED",
+  // Internal
+  ALERT_WEBHOOK_DELIVERY_FAILED: "ALERT_WEBHOOK_DELIVERY_FAILED",
+  ALERT_RECORD_DROPPED: "ALERT_RECORD_DROPPED",
+  EMAIL_DELIVERY_FAILED: "EMAIL_DELIVERY_FAILED",
+  // API routes
+  ROUTE_UNHANDLED_ERROR: "ROUTE_UNHANDLED_ERROR",
+  ROUTE_VALIDATION_FAILED: "ROUTE_VALIDATION_FAILED",
+} as const;
+
+export type AlertCode = (typeof ALERT_CODES)[keyof typeof ALERT_CODES];
+
+/** Severity for the alert. */
+export type AlertSeverity = "INFO" | "WARN" | "ERROR" | "CRITICAL";
+
+export const SEVERITY_ORDER: Record<AlertSeverity, number> = {
+  INFO: 0,
+  WARN: 1,
+  ERROR: 2,
+  CRITICAL: 3,
+};
+
+/** Compare two severities — returns the higher one. */
+export function maxSeverity(a: AlertSeverity, b: AlertSeverity): AlertSeverity {
+  return SEVERITY_ORDER[a] >= SEVERITY_ORDER[b] ? a : b;
+}

@@ -1707,3 +1707,65 @@ model PortfolioJobLog {
   @@index([timestamp])
   @@index([portfolioJobId, timestamp])
 }
+
+/**
+ * Unified failure / health feed for the admin "System Health" tab.
+ *
+ * Every worker catch + every critical API catch records into this table via
+ * `recordAlert` (lib/alerts/record.ts). Dedup is by `fingerprint` (a
+ * sha256 of source+code), so a recurring error increments `occurrenceCount`
+ * on the existing row instead of creating new rows.
+ *
+ * Schema design notes:
+ *   - `code` is a registry-controlled enum-as-string (lib/alerts/registry.ts).
+ *     `source` is also registry-controlled. Both are STRING (not Prisma enum)
+ *     because the registry is loadable code; adding a new code does NOT
+ *     require a schema migration.
+ *   - `context` is JSON capped at 16 KB after redaction; if the original
+ *     was larger, `contextTruncated` is set true so the admin UI can tell
+ *     the user the payload was clipped.
+ *   - `recentOccurrences` is a JSON ring buffer of the last 5 occurrences
+ *     (timestamp + a short summary). Lets the UI show a sparkline / recent
+ *     stack-trace excerpts without storing all of them.
+ *   - `reopenCount` increments when an already-resolved row fires again —
+ *     `resolvedAt` is cleared on auto-reopen.
+ *   - `entityType` / `entityId` are optional pointers to the related app
+ *     entity (e.g. "ScheduledPost" + a row id) so admin can filter alerts
+ *     for a single post / user / campaign.
+ */
+model SystemAlert {
+  id                 String    @id @default(cuid())
+  /** INFO | WARN | ERROR | CRITICAL */
+  severity           String
+  /** Registry-controlled source label (lib/alerts/registry.ts ALERT_SOURCES). */
+  source             String
+  /** Registry-controlled code (lib/alerts/registry.ts ALERT_CODES). */
+  code               String
+  /** Human-readable message — the latest occurrence's text. */
+  message            String    @db.Text
+  /** Redacted, capped JSON context (16 KB max). */
+  context            Json?
+  /** True iff redaction truncated `context` to fit the 16 KB cap. */
+  contextTruncated   Boolean   @default(false)
+  /** sha256(source + code) — unique key for dedup-on-write. */
+  fingerprint        String    @unique
+  occurrenceCount    Int       @default(1)
+  firstSeenAt        DateTime  @default(now())
+  lastSeenAt         DateTime  @default(now())
+  /** Ring buffer of the last 5 occurrences (timestamp + 200-char excerpt). */
+  recentOccurrences  Json?
+  /** Set when an admin resolves the row; cleared on auto-reopen. */
+  resolvedAt         DateTime?
+  /** User id of the admin who resolved this. */
+  resolvedBy         String?
+  /** Count of how many times this fingerprint was auto-reopened. */
+  reopenCount        Int       @default(0)
+  /** Optional pointer for entity-scoped filtering (ScheduledPost / Campaign / etc.). */
+  entityType         String?
+  entityId           String?
+
+  @@index([severity, lastSeenAt(sort: Desc)])
+  @@index([resolvedAt, severity])
+  @@index([entityType, entityId])
+  @@index([source, code])
+}

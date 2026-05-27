@@ -31,6 +31,7 @@ export const ADMIN_TABS = [
   "brand-billing",
   "inspiration-content",
   "portfolio-builder",
+  "system-health",
 ] as const;
 
 export type AdminTab = (typeof ADMIN_TABS)[number];

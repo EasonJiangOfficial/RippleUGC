@@ -1,0 +1,185 @@
+/**
+ * Wrapper helpers that turn `recordAlert` into a one-liner at the call site.
+ *
+ * The codex review flagged wiring overhead — pasting an `await recordAlert(...)`
+ * into every catch block bloats the codebase and invites a missed catch. These
+ * wrappers compose around the existing handlers so:
+ *
+ *   - BullMQ worker `processor` callbacks get `withWorkerAlerts` —
+ *     unhandled throws inside the processor record one alert then re-throw
+ *     so BullMQ retries normally.
+ *
+ *   - Next.js route handlers get `withRouteAlerts` — unhandled throws
+ *     inside the handler record one alert then return a 500 (or pass
+ *     through to the framework if no res was returned, depending on
+ *     wrapper variant).
+ *
+ *   - `attachWorkerEventAlerts(worker, source)` wires worker-level
+ *     `.on("failed")` and `.on("stalled")` events to recordAlert, so even
+ *     a job that threw outside our processor function (e.g. timeout from
+ *     BullMQ's runtime) still surfaces.
+ *
+ * CRITICAL invariant — preserve handler semantics. Specifically:
+ *   - The Stripe webhook handler intentionally returns 200 on failure so
+ *     Stripe stops retrying. `withRouteAlerts` MUST NOT change a 200
+ *     response into a 500. We record the alert and pass the original
+ *     response through unchanged.
+ */
+import type { Worker, Job } from "bullmq";
+import { NextResponse } from "next/server";
+import { recordAlert } from "./record";
+import {
+  ALERT_CODES,
+  type AlertCode,
+  type AlertSeverity,
+  type AlertSource,
+} from "./registry";
+
+// ─── BullMQ processor wrapper ───────────────────────────────────────────────
+
+export interface WithWorkerAlertsOptions<TData> {
+  source: AlertSource;
+  /** Default code for unhandled exceptions; overridable via `mapError`. */
+  code?: AlertCode;
+  severity?: AlertSeverity;
+  /**
+   * Build per-job context for the alert. Receives the job. Should NOT include
+   * sensitive data (the redactor will scrub anyway, but be principled).
+   */
+  buildContext?: (job: Job<TData>) => Record<string, unknown>;
+  /** Map an Error to a more specific code (e.g. detect Deepgram vs OpenAI). */
+  mapError?: (err: unknown, job: Job<TData>) => { code?: AlertCode; severity?: AlertSeverity } | void;
+}
+
+/**
+ * Wrap a BullMQ processor so unhandled throws record one alert then
+ * re-throw (so BullMQ's normal retry / failed-events flow still fires).
+ */
+export function withWorkerAlerts<TData, TReturn>(
+  options: WithWorkerAlertsOptions<TData>,
+  processor: (job: Job<TData>) => Promise<TReturn>,
+): (job: Job<TData>) => Promise<TReturn> {
+  return async (job: Job<TData>): Promise<TReturn> => {
+    try {
+      return await processor(job);
+    } catch (err) {
+      const mapped = options.mapError?.(err, job);
+      await recordAlert({
+        severity: mapped?.severity ?? options.severity ?? "ERROR",
+        source: options.source,
+        code: mapped?.code ?? options.code ?? ALERT_CODES.WORKER_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+        context: {
+          jobId: job.id,
+          jobName: job.name,
+          attemptsMade: job.attemptsMade,
+          ...(options.buildContext?.(job) ?? {}),
+        },
+      });
+      throw err;
+    }
+  };
+}
+
+// ─── Worker-level event wiring ──────────────────────────────────────────────
+
+/**
+ * Wire the worker's failed + stalled events to recordAlert. Call ONCE per
+ * worker instance, right after constructing it.
+ *
+ * The `failed` event fires after a processor throw _and_ after BullMQ's
+ * retry budget is exhausted — so this surfaces the final, terminal failure
+ * (the processor wrapper above already recorded the in-flight throw, with
+ * the same fingerprint, so the alert's occurrenceCount increments).
+ *
+ * The `stalled` event fires when the lock expires without the processor
+ * acking — typically a crashed worker. It's INFO-level on first stall and
+ * gets auto-escalated by the severity logic if it recurs.
+ */
+export function attachWorkerEventAlerts(
+  worker: Worker,
+  source: AlertSource,
+): void {
+  worker.on("failed", (job, err) => {
+    if (!job) return;
+    // Fire-and-forget — recordAlert is non-throwing and self-bounded.
+    void recordAlert({
+      severity: "ERROR",
+      source,
+      code: ALERT_CODES.WORKER_JOB_FAILED,
+      message: err.message,
+      error: err,
+      context: {
+        jobId: job.id,
+        jobName: job.name,
+        attemptsMade: job.attemptsMade,
+        failedReason: job.failedReason,
+      },
+    });
+  });
+
+  worker.on("stalled", (jobId) => {
+    void recordAlert({
+      severity: "WARN",
+      source,
+      code: ALERT_CODES.WORKER_STALLED,
+      message: `Job ${jobId} stalled`,
+      context: { jobId },
+    });
+  });
+}
+
+// ─── Next.js route wrapper ──────────────────────────────────────────────────
+
+type RouteHandler<Args extends unknown[]> = (...args: Args) => Promise<Response>;
+
+export interface WithRouteAlertsOptions {
+  source: AlertSource;
+  code?: AlertCode;
+  severity?: AlertSeverity;
+  /**
+   * If true, wrapper PRESERVES the original Response and only records on
+   * THROWN errors — used by the Stripe webhook handler which returns 200
+   * on its own handler failures to stop Stripe retries.
+   */
+  preserveResponseOnError?: boolean;
+}
+
+/**
+ * Wrap a Next.js App Router handler. On a throw the wrapper records one
+ * alert and either:
+ *   - returns a 500 Response (default)
+ *   - re-throws so the framework's default 500 page handles it
+ *     (set `preserveResponseOnError: true` to keep the existing 200-ack
+ *     semantics — see Stripe webhook).
+ */
+export function withRouteAlerts<Args extends unknown[]>(
+  options: WithRouteAlertsOptions,
+  handler: RouteHandler<Args>,
+): RouteHandler<Args> {
+  return async (...args: Args): Promise<Response> => {
+    try {
+      return await handler(...args);
+    } catch (err) {
+      await recordAlert({
+        severity: options.severity ?? "ERROR",
+        source: options.source,
+        code: options.code ?? ALERT_CODES.ROUTE_UNHANDLED_ERROR,
+        message: err instanceof Error ? err.message : String(err),
+        error: err,
+      });
+      if (options.preserveResponseOnError) {
+        // Re-throw so the original handler's outer-most catch (if any) can
+        // still return the original response shape. The Stripe webhook
+        // wraps recordAlert INSIDE its own catch — `withRouteAlerts` is
+        // only used on handlers that DON'T already have a custom 200-ack.
+        throw err;
+      }
+      return NextResponse.json(
+        { error: "Internal server error" },
+        { status: 500 },
+      );
+    }
+  };
+}

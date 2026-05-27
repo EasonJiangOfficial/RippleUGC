@@ -1,0 +1,80 @@
+/**
+ * GET /api/admin/alerts
+ *
+ * Lists SystemAlert rows for the "System Health" admin tab. Supports filter
+ * params:
+ *   - severity   one of INFO | WARN | ERROR | CRITICAL (comma-separable)
+ *   - source     substring match (case-sensitive on the registry-style label)
+ *   - code       exact match
+ *   - state      "open" (default) | "resolved" | "all"
+ *   - entityType / entityId  entity-scoped filter
+ *   - q          full-text-ish search on message (ILIKE)
+ *   - limit      1-200 (default 50)
+ *   - offset     0+ (default 0)
+ *
+ * Returns the rows newest-first by lastSeenAt + a total count for the
+ * filter set so the UI can paginate.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/admin-auth";
+import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
+
+const VALID_SEVERITIES = new Set(["INFO", "WARN", "ERROR", "CRITICAL"]);
+const VALID_STATES = new Set(["open", "resolved", "all"]);
+const MAX_LIMIT = 200;
+const DEFAULT_LIMIT = 50;
+
+export async function GET(req: NextRequest): Promise<NextResponse> {
+  const guard = await requireAdmin();
+  if (guard.error) return guard.error;
+
+  const { searchParams } = new URL(req.url);
+
+  const severityParam = searchParams.get("severity")?.trim() ?? "";
+  const severities = severityParam
+    ? severityParam.split(",").map((s) => s.trim()).filter((s) => VALID_SEVERITIES.has(s))
+    : [];
+
+  const sourceFilter = searchParams.get("source")?.trim() ?? "";
+  const codeFilter = searchParams.get("code")?.trim() ?? "";
+  const entityType = searchParams.get("entityType")?.trim() ?? "";
+  const entityId = searchParams.get("entityId")?.trim() ?? "";
+  const q = searchParams.get("q")?.trim() ?? "";
+
+  const stateRaw = (searchParams.get("state") ?? "open").trim();
+  const state = VALID_STATES.has(stateRaw) ? stateRaw : "open";
+
+  const limit = Math.min(
+    Math.max(parseInt(searchParams.get("limit") ?? `${DEFAULT_LIMIT}`, 10) || DEFAULT_LIMIT, 1),
+    MAX_LIMIT,
+  );
+  const offset = Math.max(parseInt(searchParams.get("offset") ?? "0", 10) || 0, 0);
+
+  const where: Prisma.SystemAlertWhereInput = {};
+  if (severities.length > 0) where.severity = { in: severities };
+  if (sourceFilter) where.source = { contains: sourceFilter };
+  if (codeFilter) where.code = codeFilter;
+  if (entityType) where.entityType = entityType;
+  if (entityId) where.entityId = entityId;
+  if (q) where.message = { contains: q, mode: "insensitive" };
+  if (state === "open") where.resolvedAt = null;
+  else if (state === "resolved") where.resolvedAt = { not: null };
+
+  const [rows, total] = await Promise.all([
+    prisma.systemAlert.findMany({
+      where,
+      orderBy: [{ severity: "desc" }, { lastSeenAt: "desc" }],
+      take: limit,
+      skip: offset,
+    }),
+    prisma.systemAlert.count({ where }),
+  ]);
+
+  return NextResponse.json({
+    rows,
+    total,
+    limit,
+    offset,
+  });
+}
