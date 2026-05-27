@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { Instagram, Users, Eye, Play, ArrowUpRight } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { formatCompact } from "./format";
 
 export interface PopularCreatorCardData {
@@ -37,18 +39,23 @@ export function PopularCreatorCard({
 }: {
   creator: PopularCreatorCardData;
 }) {
+  const [profileBroken, setProfileBroken] = useState(false);
+  // Route the Instagram-signed CDN URL through our proxy so it doesn't 404
+  // when the signature expires.
+  const proxiedProfilePic = proxiedThumbUrl(creator.profilePicUrl);
   return (
     <GlassCard className="flex flex-col gap-3.5 !p-4 transition-colors hover:bg-themed-hover">
       {/* Header */}
       <div className="flex items-center gap-3">
         <div className="h-11 w-11 shrink-0 overflow-hidden rounded-full surface-secondary ring-1 ring-[var(--glass-border)]">
-          {creator.profilePicUrl ? (
+          {proxiedProfilePic && !profileBroken ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={creator.profilePicUrl}
+              src={proxiedProfilePic}
               alt={`${creator.displayName || creator.username} profile photo`}
               loading="lazy"
               decoding="async"
+              onError={() => setProfileBroken(true)}
               className="h-full w-full object-cover"
             />
           ) : (
@@ -105,38 +112,55 @@ export function PopularCreatorCard({
       {creator.topVideos.length > 0 && (
         <div className="grid grid-cols-3 gap-1.5">
           {creator.topVideos.map((v) => (
-            <a
-              key={v.id}
-              href={v.postUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group relative block aspect-[9/16] overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-              aria-label={`Open video with ${formatCompact(v.viewCount)} views`}
-            >
-              {v.thumbnailUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={v.thumbnailUrl}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center text-themed-dim">
-                  <Play className="h-5 w-5" />
-                </div>
-              )}
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 py-1">
-                <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
-                  <Eye className="h-3 w-3" />
-                  {formatCompact(v.viewCount)}
-                </span>
-              </div>
-            </a>
+            <VideoThumb key={v.id} video={v} />
           ))}
         </div>
       )}
     </GlassCard>
+  );
+}
+
+/**
+ * One 9:16 video thumbnail tile. Routes the upstream CDN URL through
+ * `/api/proxy/thumbnail` so expired Instagram signed URLs still resolve, and
+ * swaps to a generic icon when the proxy returns 410 (Gone).
+ */
+function VideoThumb({
+  video,
+}: {
+  video: PopularCreatorCardData["topVideos"][number];
+}) {
+  const [broken, setBroken] = useState(false);
+  const proxied = proxiedThumbUrl(video.thumbnailUrl);
+  return (
+    <a
+      href={video.postUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="group relative block aspect-[9/16] overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+      aria-label={`Open video with ${formatCompact(video.viewCount)} views`}
+    >
+      {proxied && !broken ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={proxied}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          onError={() => setBroken(true)}
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center text-themed-dim">
+          <Play className="h-5 w-5" />
+        </div>
+      )}
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 py-1">
+        <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
+          <Eye className="h-3 w-3" />
+          {formatCompact(video.viewCount)}
+        </span>
+      </div>
+    </a>
   );
 }

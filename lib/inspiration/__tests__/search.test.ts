@@ -5,6 +5,7 @@ const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
     $queryRaw: vi.fn(),
     trendVideo: { findMany: vi.fn() },
+    publicCreatorVideo: { findMany: vi.fn() },
   },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
@@ -28,6 +29,9 @@ import {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default the fallback to empty so primary-only tests don't need to worry
+  // about it. Individual tests can override.
+  prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
 });
 
 const fullVector = () => new Array(1536).fill(0.01);
@@ -174,9 +178,147 @@ describe("getTrendingFeed", () => {
     expect(feed[0].velocity).toBeGreaterThan(0);
   });
 
-  it("returns an empty feed when there are no videos", async () => {
+  it("returns an empty feed when there are no videos AND no fallback", async () => {
     prismaMock.trendVideo.findMany.mockResolvedValue([]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
     expect(await getTrendingFeed()).toEqual([]);
+  });
+
+  it("falls back to popular creator videos when TrendVideo is empty", async () => {
+    // Primary corpus is empty — the worker hasn't indexed anything yet.
+    prismaMock.trendVideo.findMany.mockResolvedValue([]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
+      {
+        id: "pcv1",
+        caption: "Day in my life vlog",
+        thumbnailUrl: null,
+        postUrl: "https://t/pcv1",
+        viewCount: 250_000,
+        likeCount: 1_000,
+        commentCount: 20,
+        postedAt: hoursAgo(6),
+        creator: {
+          platform: "TIKTOK",
+          username: "alice",
+          popularNicheId: "n1",
+        },
+      },
+      {
+        id: "pcv2",
+        caption: "Unboxing time",
+        thumbnailUrl: null,
+        postUrl: "https://t/pcv2",
+        viewCount: 50_000,
+        likeCount: 100,
+        commentCount: 4,
+        postedAt: hoursAgo(48),
+        creator: {
+          platform: "INSTAGRAM",
+          username: "bob",
+          popularNicheId: "n1",
+        },
+      },
+    ]);
+
+    const feed = await getTrendingFeed({ nicheId: "n1", limit: 4 });
+    expect(feed).toHaveLength(2);
+    // Every row in the fallback path is tagged so the UI can label them.
+    expect(feed[0].source).toBe("PUBLIC_CREATOR");
+    expect(feed[0].id).toBe("pcv1");
+    expect(feed[0].creatorHandle).toBe("alice");
+
+    // Niche scoping is forwarded to the fallback query.
+    const fallbackArgs = prismaMock.publicCreatorVideo.findMany.mock.calls[0][0];
+    expect(fallbackArgs.where.creator).toMatchObject({
+      isPopular: true,
+      popularNicheId: "n1",
+    });
+  });
+
+  it("pads — not replaces — TrendVideos with fallback rows", async () => {
+    // One TrendVideo, but limit=3 — fallback should fill the remaining 2.
+    prismaMock.trendVideo.findMany.mockResolvedValue([
+      {
+        id: "tv1",
+        nicheId: "n1",
+        platform: "TIKTOK",
+        creatorHandle: "primary",
+        caption: null,
+        hook: null,
+        format: null,
+        thumbnailUrl: null,
+        postUrl: "https://t/tv1",
+        viewCount: 999_999,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: hoursAgo(2),
+        metrics: [],
+      },
+    ]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
+      {
+        id: "pcv1",
+        caption: null,
+        thumbnailUrl: null,
+        postUrl: "https://t/pcv1",
+        viewCount: 100_000,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: hoursAgo(10),
+        creator: {
+          platform: "TIKTOK",
+          username: "alice",
+          popularNicheId: "n1",
+        },
+      },
+      {
+        id: "pcv2",
+        caption: null,
+        thumbnailUrl: null,
+        postUrl: "https://t/pcv2",
+        viewCount: 80_000,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: hoursAgo(20),
+        creator: {
+          platform: "INSTAGRAM",
+          username: "bob",
+          popularNicheId: "n1",
+        },
+      },
+    ]);
+
+    const feed = await getTrendingFeed({ limit: 3 });
+    expect(feed).toHaveLength(3);
+    // Primary stays first because it has way more views/recency.
+    expect(feed[0].id).toBe("tv1");
+    expect(feed[0].source).toBe("TREND_VIDEO");
+    expect(feed[1].source).toBe("PUBLIC_CREATOR");
+    expect(feed[2].source).toBe("PUBLIC_CREATOR");
+  });
+
+  it("skips the fallback query entirely when TrendVideo already filled the limit", async () => {
+    const rows = Array.from({ length: 5 }, (_, i) => ({
+      id: `tv${i}`,
+      nicheId: "n1",
+      platform: "TIKTOK",
+      creatorHandle: `c${i}`,
+      caption: null,
+      hook: null,
+      format: null,
+      thumbnailUrl: null,
+      postUrl: `https://t/${i}`,
+      viewCount: 100_000 + i,
+      likeCount: 0,
+      commentCount: 0,
+      postedAt: hoursAgo(1 + i),
+      metrics: [],
+    }));
+    prismaMock.trendVideo.findMany.mockResolvedValue(rows);
+
+    const feed = await getTrendingFeed({ limit: 3 });
+    expect(feed).toHaveLength(3);
+    expect(prismaMock.publicCreatorVideo.findMany).not.toHaveBeenCalled();
   });
 
   it("annotates each item with a trend direction", async () => {

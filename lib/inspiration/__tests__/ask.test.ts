@@ -8,6 +8,15 @@ vi.mock("@/lib/inspiration/search", () => ({
   searchTrendVideos: searchTrendVideosMock,
 }));
 
+// ─── Prisma mock — used for the fallback text-search paths ──────────────────
+const { prismaMock } = vi.hoisted(() => ({
+  prismaMock: {
+    publicCreatorVideo: { findMany: vi.fn() },
+    trendingFormatExampleVideo: { findMany: vi.fn() },
+  },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+
 import {
   buildAskSystemPrompt,
   buildAskUserPrompt,
@@ -19,6 +28,9 @@ import {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Both fallback sources default to empty so existing tests behave like before.
+  prismaMock.publicCreatorVideo.findMany.mockResolvedValue([]);
+  prismaMock.trendingFormatExampleVideo.findMany.mockResolvedValue([]);
 });
 
 const sampleVideo = {
@@ -102,11 +114,99 @@ describe("retrieveAskContext", () => {
     });
   });
 
-  it("returns empty context when search finds nothing", async () => {
+  it("returns empty context when search AND both fallback sources find nothing", async () => {
     searchTrendVideosMock.mockResolvedValue([]);
+    // Both fallback paths already default to [] in beforeEach.
     const ctx = await retrieveAskContext("nothing here");
     expect(ctx.citations).toEqual([]);
     expect(ctx.videoBlocks).toEqual([]);
+  });
+
+  it("falls back to PublicCreatorVideo when TrendVideo retrieval is empty", async () => {
+    searchTrendVideosMock.mockResolvedValue([]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
+      {
+        id: "pcv1",
+        caption: "POV: best app for X",
+        postUrl: "https://t/pcv1",
+        viewCount: 100_000,
+        likeCount: 200,
+        commentCount: 8,
+        postedAt: new Date(),
+        creator: { platform: "TIKTOK", username: "alice" },
+      },
+    ]);
+
+    const ctx = await retrieveAskContext("POV best app", { nicheId: "n1" });
+    expect(ctx.citations).toHaveLength(1);
+    expect(ctx.citations[0]).toMatchObject({
+      index: 1,
+      trendVideoId: "pcv1",
+      source: "PUBLIC_CREATOR_VIDEO",
+      creatorHandle: "alice",
+    });
+    expect(ctx.videoBlocks[0]).toContain("[1]");
+    expect(ctx.videoBlocks[0]).toContain("@alice");
+
+    // Niche filter is forwarded to the fallback query.
+    const fbArgs = prismaMock.publicCreatorVideo.findMany.mock.calls[0][0];
+    expect(fbArgs.where.creator).toMatchObject({
+      isPopular: true,
+      popularNicheId: "n1",
+    });
+  });
+
+  it("merges PublicCreatorVideo + TrendingFormatExampleVideo when both have hits", async () => {
+    searchTrendVideosMock.mockResolvedValue([]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
+      {
+        id: "pcv-lo",
+        caption: "low",
+        postUrl: "https://t/pcv-lo",
+        viewCount: 10_000,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: new Date(),
+        creator: { platform: "TIKTOK", username: "alice" },
+      },
+    ]);
+    prismaMock.trendingFormatExampleVideo.findMany.mockResolvedValue([
+      {
+        id: "tfe-hi",
+        platform: "INSTAGRAM",
+        caption: "high",
+        postUrl: "https://t/tfe-hi",
+        viewCount: 500_000,
+        likeCount: 0,
+        commentCount: 0,
+        postedAt: new Date(),
+        format: { name: "POV hook" },
+      },
+    ]);
+
+    const ctx = await retrieveAskContext("hooks");
+    expect(ctx.citations).toHaveLength(2);
+    // Ranked by viewCount desc — example video (500k) outranks public (10k).
+    expect(ctx.citations[0]).toMatchObject({
+      trendVideoId: "tfe-hi",
+      source: "TRENDING_FORMAT_EXAMPLE",
+      format: "POV hook",
+    });
+    expect(ctx.citations[1]).toMatchObject({
+      trendVideoId: "pcv-lo",
+      source: "PUBLIC_CREATOR_VIDEO",
+    });
+  });
+
+  it("does NOT invoke the fallback when TrendVideo retrieval succeeds", async () => {
+    searchTrendVideosMock.mockResolvedValue([sampleVideo]);
+    const ctx = await retrieveAskContext("hooks");
+    expect(ctx.citations[0]).toMatchObject({
+      trendVideoId: "v1",
+      source: "TREND_VIDEO",
+    });
+    expect(prismaMock.publicCreatorVideo.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.trendingFormatExampleVideo.findMany).not.toHaveBeenCalled();
   });
 
   it("propagates errors from the search layer", async () => {

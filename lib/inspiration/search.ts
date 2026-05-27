@@ -149,6 +149,9 @@ export async function searchTrendVideos(
 
 // ─── Trending feed (velocity-ranked, no embedding) ──────────────────────────
 
+/** Origin of a trending feed item — primary corpus vs. admin-curated fallback. */
+export type TrendingFeedSource = "TREND_VIDEO" | "PUBLIC_CREATOR";
+
 export interface TrendingFeedItem {
   id: string;
   nicheId: string;
@@ -166,6 +169,11 @@ export interface TrendingFeedItem {
   velocity: number;
   trendScore: number;
   direction: TrendDirection;
+  /**
+   * Which corpus this row came from. Lets the UI optionally render a "from
+   * popular creators" sub-label when TrendVideo is empty.
+   */
+  source: TrendingFeedSource;
 }
 
 /**
@@ -214,8 +222,99 @@ export async function getTrendingFeed(
     velocity: engagementVelocity(v.viewCount, v.postedAt, now),
     trendScore: trendScore(v.viewCount, v.postedAt, now),
     direction: trendDirection(v.postedAt, v.metrics),
+    source: "TREND_VIDEO" as const,
   }));
 
   scored.sort((a, b) => b.trendScore - a.trendScore);
+
+  // ─── Fallback: pad with admin-curated PublicCreatorVideos ────────────────
+  // The TrendVideo corpus is populated by the niche-ingestion worker. When it
+  // is empty (or thin), we fall back to videos from admin-marked popular
+  // creators so the Trending Now section is never blank. PRIMARY source stays
+  // unchanged — fallback only fills the gap up to `limit`.
+  if (scored.length < limit) {
+    const fallback = await getPopularCreatorFallback({
+      nicheId: options.nicheId,
+      since,
+      now,
+      // Avoid showing the same row twice if a TrendVideo and a
+      // PublicCreatorVideo happen to share a postUrl.
+      excludePostUrls: new Set(scored.map((s) => s.postUrl)),
+      limit: limit - scored.length,
+    });
+    return [...scored, ...fallback].slice(0, limit);
+  }
+
   return scored.slice(0, limit);
+}
+
+/**
+ * Pull recent videos from `PublicCreatorVideo` joined to `PublicCreator`s
+ * marked `isPopular = true`. Scoped to `nicheId` (via `popularNicheId`) when
+ * provided, otherwise pulls across all popular creators. Returns items shaped
+ * identically to the primary feed so the UI can render them transparently.
+ *
+ * Ranked by `trendScore` (velocity × recency) just like the primary path —
+ * keeps the "Trending Now" framing honest.
+ */
+async function getPopularCreatorFallback(args: {
+  nicheId?: string;
+  since: Date;
+  now: Date;
+  excludePostUrls: Set<string>;
+  limit: number;
+}): Promise<TrendingFeedItem[]> {
+  if (args.limit <= 0) return [];
+
+  const rows = await prisma.publicCreatorVideo.findMany({
+    where: {
+      postedAt: { gte: args.since },
+      creator: {
+        isPopular: true,
+        ...(args.nicheId ? { popularNicheId: args.nicheId } : {}),
+      },
+    },
+    include: {
+      creator: {
+        select: {
+          platform: true,
+          username: true,
+          popularNicheId: true,
+        },
+      },
+    },
+    orderBy: [{ viewCount: "desc" }, { postedAt: "desc" }],
+    take: Math.min(args.limit * 5, 300),
+  });
+
+  const items: TrendingFeedItem[] = [];
+  for (const r of rows) {
+    if (args.excludePostUrls.has(r.postUrl)) continue;
+    items.push({
+      id: r.id,
+      // Niche may be null for some popular creators; empty string is fine for
+      // the UI which doesn't render it directly.
+      nicheId: r.creator.popularNicheId ?? "",
+      platform: r.creator.platform,
+      creatorHandle: r.creator.username,
+      caption: r.caption,
+      // PublicCreatorVideo has no enriched hook/format yet.
+      hook: null,
+      format: null,
+      thumbnailUrl: r.thumbnailUrl,
+      postUrl: r.postUrl,
+      viewCount: r.viewCount,
+      likeCount: r.likeCount,
+      commentCount: r.commentCount,
+      postedAt: r.postedAt,
+      velocity: engagementVelocity(r.viewCount, r.postedAt, args.now),
+      trendScore: trendScore(r.viewCount, r.postedAt, args.now),
+      // No per-row metric timeseries for PublicCreatorVideo — neutral.
+      direction: "steady",
+      source: "PUBLIC_CREATOR",
+    });
+  }
+
+  items.sort((a, b) => b.trendScore - a.trendScore);
+  return items.slice(0, args.limit);
 }

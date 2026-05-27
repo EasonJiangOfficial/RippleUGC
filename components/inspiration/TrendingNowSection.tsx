@@ -12,6 +12,7 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
+import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 import { SectionHeader } from "./SectionHeader";
 import { EmptyState } from "./EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
@@ -133,6 +134,9 @@ function TrendingVideoCard({
   item: TrendingItem;
   rank: number;
 }) {
+  const [broken, setBroken] = useState(false);
+  // Signed IG/TikTok CDN URLs expire — route through the proxy + handle 410.
+  const proxied = proxiedThumbUrl(item.thumbnailUrl);
   return (
     <GlassCard className="group flex flex-col overflow-hidden !p-0">
       <a
@@ -142,13 +146,14 @@ function TrendingVideoCard({
         className="relative block aspect-[9/16] surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
         aria-label={`Open ${item.hook ?? item.caption ?? "trending video"} by @${item.creatorHandle}`}
       >
-        {item.thumbnailUrl ? (
+        {proxied && !broken ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={item.thumbnailUrl}
+            src={proxied}
             alt={item.hook ?? item.caption ?? "Trending video"}
             loading="lazy"
             decoding="async"
+            onError={() => setBroken(true)}
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
           />
         ) : (
