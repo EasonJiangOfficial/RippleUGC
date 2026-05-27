@@ -3,33 +3,39 @@
  *
  * Before any error context lands in the database it has to be cleaned of:
  *   - banned KEYS (anything that smells like a credential)
- *   - banned VALUE PATTERNS (Stripe keys, JWTs, Meta long-lived tokens, etc.)
+ *   - banned VALUE PATTERNS (Stripe keys, JWTs, Meta long-lived tokens, GitHub
+ *     PATs, MongoDB connection strings, generic OAuth-shaped tokens, etc.)
  *   - oversized strings (truncated to 2 KB each)
- *   - oversized payloads (whole payload truncated to 16 KB once stringified)
+ *   - oversized arrays (truncated to MAX_ARRAY_LEN elements)
+ *   - oversized payloads (whole payload truncated to MAX_TOTAL_BYTES once
+ *     stringified, measured in BYTES not chars — codex HIGH #3)
  *
- * This is a hard requirement from the codex review — sensitive data MUST
- * NEVER land in the alert feed. Even one slip-up (an admin emails a
- * screenshot of the dashboard with a refresh_token visible) is a real
- * incident.
+ * Sensitive data MUST NEVER land in the alert feed. Even one slip-up (an
+ * admin emails a screenshot of the dashboard with a refresh_token visible)
+ * is a real incident.
  *
  * The redactor:
- *   - walks objects and arrays up to MAX_DEPTH (defense against
- *     pathological circular structures and runaway recursion)
- *   - caps total keys at MAX_KEYS per object (paginates the rest as a
- *     "[N more keys redacted for size]" marker)
- *   - replaces banned-key values with "[REDACTED]" wholesale, not just the
- *     leaf string — `headers.authorization = "Bearer ..."` becomes
- *     `headers.authorization = "[REDACTED]"`
+ *   - walks objects and arrays up to MAX_DEPTH
+ *   - caps keys per object at MAX_KEYS_PER_OBJECT
+ *   - caps array length at MAX_ARRAY_LEN (codex HIGH #3)
+ *   - replaces banned-key values with "[REDACTED]" wholesale
  *   - replaces strings matching banned-value patterns the same way, even
  *     when the key name is benign
+ *   - aborts traversal early when bytesSoFar > MAX_TOTAL_BYTES so a
+ *     crafted huge tree can't burn CPU
  *
- * Returns: `{ value, truncated }` — `truncated` true iff anything was clipped
- * (used to set `contextTruncated` on the row).
+ * Returns: `{ value, truncated }`. When the entire serialized payload
+ * exceeds the byte cap, `value` is a wrapper `{ __clipped__, preview,
+ * originalBytes }`. The per-object key-cap path NO LONGER mutates the
+ * user-shaped object with a magic `__truncated__` key (codex NIT #15) —
+ * the `truncated` flag is the only signal; downstream UI shows the
+ * `contextTruncated` badge.
  */
 
 export const MAX_DEPTH = 4;
 export const MAX_KEYS_PER_OBJECT = 50;
 export const MAX_STRING_LEN = 2_048;
+export const MAX_ARRAY_LEN = 100;
 export const MAX_TOTAL_BYTES = 16_384;
 
 /** Keys whose value is always redacted regardless of content. Case-insensitive. */
@@ -58,6 +64,12 @@ const BANNED_KEYS: ReadonlyArray<RegExp> = [
  * String values matching any of these patterns are replaced with [REDACTED]
  * even when the key looks benign. These are the patterns that show up in
  * stack traces / log lines verbatim and are individually identifiable.
+ *
+ * NOTE on the 40-char hex pattern: we intentionally redact 40-char hex
+ * strings. This will incidentally match git commit hashes that appear in
+ * stack traces — that's an acceptable false positive because Deepgram API
+ * keys (the credential we MUST catch) are also 40 chars of hex and
+ * indistinguishable from a commit hash without context.
  */
 const BANNED_VALUE_PATTERNS: ReadonlyArray<RegExp> = [
   // Stripe keys / webhook secrets
@@ -74,21 +86,31 @@ const BANNED_VALUE_PATTERNS: ReadonlyArray<RegExp> = [
   /\bsk-[A-Za-z0-9]{20,}\b/,
   // Anthropic keys
   /\bsk-ant-[A-Za-z0-9_-]{20,}\b/,
-  // Deepgram keys (32-char hex)
+  // Deepgram keys (40-char hex). See note above re: SHA-1 false positive.
   /\b[0-9a-f]{40}\b/,
-  // AWS access keys (already covered by git-secrets at commit time, but
-  // belt-and-braces if one slipped into a stack trace).
+  // AWS access keys
   /\bAKIA[0-9A-Z]{16}\b/,
+  // GitHub Personal Access Tokens — classic (ghp_), OAuth (gho_),
+  // user-to-server (ghu_), server-to-server (ghs_), refresh (ghr_), and
+  // fine-grained (github_pat_).
+  /\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{30,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{50,}\b/,
+  // MongoDB connection strings — username + password embedded in the URL.
+  /\bmongodb(\+srv)?:\/\/[^\s"']+/i,
+  // Postgres connection strings (rare in logs but contain passwords).
+  /\bpostgres(ql)?:\/\/[^\s"']+/i,
+  // Slack tokens (xoxb-, xoxa-, xoxp-, xoxc-, xoxr-, xoxs-, xoxe-).
+  /\bxox[abcprse]-[A-Za-z0-9-]{10,}\b/,
+  // Google OAuth refresh tokens.
+  /\b1\/\/[A-Za-z0-9_-]{40,}\b/,
 ];
 
 const REDACTED = "[REDACTED]";
 
 /**
- * Result of a redact call.
- *
- * `truncated` is true iff any of: a value was clipped by length, an object
- * was clipped by key count, the recursion bottomed out at MAX_DEPTH, or the
- * whole serialized payload was clipped to MAX_TOTAL_BYTES.
+ * Result of a redact call. Consumers must check `truncated` rather than
+ * inspect the value shape — when oversized, `value` may be either the
+ * partially-redacted shape OR a wrapper `{ __clipped__: true, ... }`.
  */
 export interface RedactResult {
   value: unknown;
@@ -97,6 +119,9 @@ export interface RedactResult {
 
 interface RedactState {
   truncated: boolean;
+  /** Running byte count. Used so traversal aborts early when crossing the
+   * byte ceiling instead of walking a giant tree to the end (codex HIGH #3). */
+  bytesSoFar: number;
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -129,34 +154,64 @@ function clipString(s: string, state: RedactState): string {
   return s.slice(0, MAX_STRING_LEN) + `…[${s.length - MAX_STRING_LEN} chars clipped]`;
 }
 
+/** UTF-8 byte length — true bytes, not JS chars. */
+function utf8Bytes(s: string): number {
+  return Buffer.byteLength(s, "utf8");
+}
+
 function redactNode(node: unknown, depth: number, state: RedactState): unknown {
   if (depth > MAX_DEPTH) {
     state.truncated = true;
     return "[REDACTED: max depth exceeded]";
   }
+  if (state.bytesSoFar > MAX_TOTAL_BYTES) {
+    state.truncated = true;
+    return "[REDACTED: total bytes exceeded]";
+  }
 
   if (node === null || node === undefined) return node;
-  if (typeof node === "boolean" || typeof node === "number") return node;
-  if (typeof node === "bigint") return node.toString();
+  if (typeof node === "boolean" || typeof node === "number") {
+    state.bytesSoFar += 8;
+    return node;
+  }
+  if (typeof node === "bigint") {
+    const s = node.toString();
+    state.bytesSoFar += utf8Bytes(s);
+    return s;
+  }
 
   if (typeof node === "string") {
-    if (stringMatchesBannedValue(node)) return REDACTED;
-    return clipString(node, state);
+    if (stringMatchesBannedValue(node)) {
+      state.bytesSoFar += REDACTED.length;
+      return REDACTED;
+    }
+    const clipped = clipString(node, state);
+    state.bytesSoFar += utf8Bytes(clipped);
+    return clipped;
   }
 
   // Error → flatten to a JSON-serializable shape with redacted message/stack.
   if (node instanceof Error) {
     return {
-      name: node.name,
+      name: redactNode(node.name, depth + 1, state),
       message: redactNode(node.message, depth + 1, state),
       stack: redactNode(node.stack, depth + 1, state),
     };
   }
 
   if (Array.isArray(node)) {
+    const cap = Math.min(node.length, MAX_ARRAY_LEN);
     const out: unknown[] = [];
-    for (let i = 0; i < node.length; i++) {
+    for (let i = 0; i < cap; i++) {
+      if (state.bytesSoFar > MAX_TOTAL_BYTES) {
+        state.truncated = true;
+        break;
+      }
       out.push(redactNode(node[i], depth + 1, state));
+    }
+    if (node.length > cap) {
+      state.truncated = true;
+      out.push(`[+${node.length - cap} more elements clipped]`);
     }
     return out;
   }
@@ -166,64 +221,73 @@ function redactNode(node: unknown, depth: number, state: RedactState): unknown {
     const out: Record<string, unknown> = {};
     const cap = Math.min(keys.length, MAX_KEYS_PER_OBJECT);
     for (let i = 0; i < cap; i++) {
+      if (state.bytesSoFar > MAX_TOTAL_BYTES) {
+        state.truncated = true;
+        break;
+      }
       const k = keys[i];
       if (keyIsBanned(k)) {
         out[k] = REDACTED;
+        state.bytesSoFar += k.length + REDACTED.length;
       } else {
         out[k] = redactNode(node[k], depth + 1, state);
       }
     }
     if (keys.length > cap) {
+      // Mark truncation in `state` only — don't clobber a real user key.
+      // The downstream `contextTruncated` flag conveys the loss in the UI
+      // (codex NIT #15: no more `__truncated__` magic key collision).
       state.truncated = true;
-      out["__truncated__"] = `[${keys.length - cap} more keys redacted for size]`;
     }
     return out;
   }
 
   // Anything else (Date, Symbol, function, Map, Set, custom class instance) —
-  // we don't want to leak the internals, so coerce to a safe summary.
-  if (node instanceof Date) return node.toISOString();
+  // coerce to a safe summary; never leak internals.
+  if (node instanceof Date) {
+    const iso = node.toISOString();
+    state.bytesSoFar += utf8Bytes(iso);
+    return iso;
+  }
   return `[REDACTED: unsupported type ${typeof node}]`;
 }
 
 /**
- * Redact a value for safe storage on SystemAlert.context.
- *
- * Returns the cleaned value AND a `truncated` flag the caller persists on
- * `contextTruncated` so the UI can warn the user the payload was clipped.
- *
- * Pass `unknown` — the function tolerates anything (Errors, circular-safe
- * objects, primitives). Throws never; on internal failure it returns a
- * minimal `{ value: null, truncated: true }` so the caller never has to
- * try/catch around redaction.
+ * Redact a value for safe storage on SystemAlert.context. See module-level
+ * doc for the full contract. Never throws; on internal failure returns a
+ * minimal safe placeholder.
  */
 export function redactForAlert(input: unknown): RedactResult {
   try {
-    const state: RedactState = { truncated: false };
+    // Short-circuit undefined — `JSON.stringify(undefined) === undefined`
+    // (the literal undefined, not the string "undefined"), so the
+    // serialized.length check below would crash. Return a safe null payload.
+    if (input === undefined) {
+      return { value: null, truncated: false };
+    }
+
+    const state: RedactState = { truncated: false, bytesSoFar: 0 };
     const safeNode = redactNode(input, 0, state);
 
-    // Whole-payload byte cap. JSON-stringify and clip if oversized.
     let serialized: string;
     try {
       serialized = JSON.stringify(safeNode);
     } catch {
-      // JSON.stringify can throw on circular refs even after our recursion;
-      // fall back to a string summary.
-      state.truncated = true;
+      // JSON.stringify can throw on circular refs even after our recursion.
       return { value: { __error__: "context-not-serializable" }, truncated: true };
     }
+    if (serialized === undefined) {
+      // Top-level value serialized to `undefined` (e.g. function, symbol).
+      return { value: null, truncated: true };
+    }
 
-    if (serialized.length > MAX_TOTAL_BYTES) {
-      state.truncated = true;
-      // Parse-clip-stringify-parse round-trip: the simplest correct
-      // approach is to clip the JSON string then re-parse a safe subset.
-      // We choose to return the clip marker as the whole payload rather
-      // than risk producing invalid JSON.
+    const bytes = utf8Bytes(serialized);
+    if (bytes > MAX_TOTAL_BYTES) {
       return {
         value: {
           __clipped__: true,
-          preview: serialized.slice(0, MAX_TOTAL_BYTES - 200) + "…",
-          originalBytes: serialized.length,
+          preview: serialized.slice(0, Math.max(0, MAX_TOTAL_BYTES - 200)) + "…",
+          originalBytes: bytes,
         },
         truncated: true,
       };
@@ -231,8 +295,7 @@ export function redactForAlert(input: unknown): RedactResult {
 
     return { value: safeNode, truncated: state.truncated };
   } catch (err) {
-    // Outer net — redaction itself should never throw, but if it does we
-    // surface a safe placeholder rather than crashing the caller.
+    // Outer net — redaction itself should never throw.
     return {
       value: {
         __error__: "redaction-failed",

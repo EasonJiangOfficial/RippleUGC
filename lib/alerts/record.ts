@@ -8,26 +8,37 @@
  *     fails, we swallow the failure and log to console as a last resort.
  *   - Bounded by RECORD_TIMEOUT_MS (1.5 s). A slow database must not block
  *     a publish path's failure handling.
- *   - Atomic upsert: same fingerprint → increment occurrenceCount and
- *     escalate severity to the max of (existing, incoming). Different
- *     fingerprint → new row.
+ *   - **Atomic** upsert via a single `INSERT ... ON CONFLICT (fingerprint)
+ *     DO UPDATE` raw SQL statement. The previous two-step
+ *     `findUnique → upsert` had a race window: two writers could both
+ *     read a stale state and the later one would overwrite severity
+ *     downward / double-increment reopenCount. The single-statement
+ *     ON CONFLICT pushes severity escalation + reopen logic into SQL
+ *     CASE expressions so both decisions are made against the CURRENT
+ *     row state, not a stale read (codex CRITICAL findings #5 + #6).
  *   - Auto-reopen: if the row was previously resolved (resolvedAt set) and
- *     fires again, clear resolvedAt and increment reopenCount.
+ *     fires again, clear resolvedAt and increment reopenCount — also in
+ *     the same atomic SQL.
  *   - Context is redacted via `redactForAlert` BEFORE the upsert. The
  *     contextTruncated flag is persisted so the UI can warn the user.
  *
  * Fingerprint = sha256(source + ":" + code). NOT the message — the message
  * is the freshest occurrence's text, so it changes per invocation; the
  * code is stable per failure mode.
+ *
+ * recentOccurrences buffer race: the buffer merge still reads the existing
+ * row's buffer before writing, so under a perfect-race two parallel calls
+ * may both prepend their entry to the SAME stale buffer; one of the writes
+ * "wins" the field. That's acceptable — the buffer is informational; the
+ * data-integrity fields (severity, occurrenceCount, reopenCount,
+ * resolvedAt) are all decided in the atomic SQL.
  */
-import { createHash } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
-import { Prisma } from "@prisma/client";
 import {
   type AlertCode,
   type AlertSeverity,
   type AlertSource,
-  SEVERITY_ORDER,
 } from "./registry";
 import { redactForAlert } from "./redact";
 
@@ -64,11 +75,12 @@ interface RingBufferEntry {
 }
 
 /**
- * Build the new `recentOccurrences` ring buffer.
- * - Take the existing buffer (if any), prepend the new entry, truncate to
- *   RECENT_OCCURRENCES_LIMIT.
+ * Build the new `recentOccurrences` ring buffer from the existing buffer
+ * (if any) + the new entry. Caps at RECENT_OCCURRENCES_LIMIT.
+ *
+ * Exported so the test suite can drive it directly without a DB.
  */
-function nextRingBuffer(
+export function nextRingBuffer(
   existing: unknown,
   newEntry: RingBufferEntry,
 ): RingBufferEntry[] {
@@ -123,79 +135,91 @@ export async function recordAlert(input: RecordAlertInput): Promise<void> {
       excerpt: message.slice(0, 200),
     };
 
-    // Look up existing first so we can decide:
-    //   - severity = max(existing.severity, incoming.severity)
-    //   - resolvedAt: clear if existing was resolved (auto-reopen)
-    //   - reopenCount: increment if existing was resolved
-    //   - recentOccurrences: prepend + slice
-    //
-    // Two callers hitting the same fingerprint at once will race. The
-    // unique index on `fingerprint` + Prisma's upsert serialize correctly
-    // — at worst, one of them increments occurrenceCount past where the
-    // other read; the count is best-effort.
-    const existing = await withTimeout(
+    // Read existing buffer (best-effort) — only used for the recentOccurrences
+    // merge. Severity + reopen are decided atomically in the SQL UPSERT below,
+    // so a stale read of the buffer is the worst that can happen here.
+    const existingForBuffer = await withTimeout(
       prisma.systemAlert.findUnique({
         where: { fingerprint },
-        select: {
-          severity: true,
-          resolvedAt: true,
-          recentOccurrences: true,
-        },
+        select: { recentOccurrences: true },
       }),
       RECORD_TIMEOUT_MS,
     );
+    const mergedBuffer = nextRingBuffer(
+      existingForBuffer?.recentOccurrences ?? null,
+      newRingEntry,
+    );
 
-    const incomingRank = SEVERITY_ORDER[input.severity];
-    const existingRank = existing
-      ? SEVERITY_ORDER[(existing.severity ?? "INFO") as AlertSeverity]
-      : -1;
-    const escalatedSeverity =
-      existingRank > incomingRank ? existing!.severity : input.severity;
-
-    const reopening = existing?.resolvedAt != null;
-
-    const ring = nextRingBuffer(existing?.recentOccurrences ?? null, newRingEntry);
+    // Atomic INSERT ... ON CONFLICT (fingerprint). Severity escalates to
+    // max() via a CASE expression on the severity-rank ordering. Reopen
+    // flips resolvedAt → null and increments reopenCount ONLY when the
+    // existing row was resolved. occurrenceCount is incremented in-place.
+    // All decisions evaluate against the CURRENT row state — no
+    // findUnique-then-upsert race window.
+    //
+    // EXCLUDED.* refers to the would-have-been-inserted row; the
+    // un-qualified column names refer to the existing row.
+    const id = randomUUID();
+    const contextJson = JSON.stringify(redacted.value);
+    const bufferJson = JSON.stringify(mergedBuffer);
+    const entityType = input.entityType ?? null;
+    const entityId = input.entityId ?? null;
 
     await withTimeout(
-      prisma.systemAlert.upsert({
-        where: { fingerprint },
-        create: {
-          severity: input.severity,
-          source: input.source,
-          code: input.code,
-          message,
-          context: redacted.value as Prisma.InputJsonValue,
-          contextTruncated: redacted.truncated,
-          fingerprint,
-          recentOccurrences: ring as unknown as Prisma.InputJsonValue,
-          entityType: input.entityType ?? null,
-          entityId: input.entityId ?? null,
-        },
-        update: {
-          // occurrenceCount += 1; same SQL — Prisma compiles `increment` to
-          // a single atomic UPDATE.
-          occurrenceCount: { increment: 1 },
-          severity: escalatedSeverity,
-          message,
-          context: redacted.value as Prisma.InputJsonValue,
-          contextTruncated: redacted.truncated,
-          lastSeenAt: new Date(),
-          recentOccurrences: ring as unknown as Prisma.InputJsonValue,
-          ...(reopening
-            ? {
-                resolvedAt: null,
-                resolvedBy: null,
-                reopenCount: { increment: 1 },
-              }
-            : {}),
-          // Update entity refs ONLY when the caller supplied one — never
-          // overwrite an existing pointer with null.
-          ...(input.entityType !== undefined
-            ? { entityType: input.entityType }
-            : {}),
-          ...(input.entityId !== undefined ? { entityId: input.entityId } : {}),
-        },
-      }),
+      prisma.$executeRaw`
+        INSERT INTO "SystemAlert" (
+          "id", "severity", "source", "code", "message",
+          "context", "contextTruncated", "fingerprint",
+          "occurrenceCount", "firstSeenAt", "lastSeenAt",
+          "recentOccurrences", "reopenCount",
+          "entityType", "entityId"
+        )
+        VALUES (
+          ${id}, ${input.severity}, ${input.source}, ${input.code}, ${message},
+          ${contextJson}::jsonb, ${redacted.truncated}, ${fingerprint},
+          1, NOW(), NOW(),
+          ${bufferJson}::jsonb, 0,
+          ${entityType}, ${entityId}
+        )
+        ON CONFLICT ("fingerprint") DO UPDATE SET
+          "severity" = CASE
+            WHEN (CASE "SystemAlert"."severity"
+                    WHEN 'CRITICAL' THEN 3
+                    WHEN 'ERROR' THEN 2
+                    WHEN 'WARN' THEN 1
+                    ELSE 0
+                  END)
+              >= (CASE EXCLUDED."severity"
+                    WHEN 'CRITICAL' THEN 3
+                    WHEN 'ERROR' THEN 2
+                    WHEN 'WARN' THEN 1
+                    ELSE 0
+                  END)
+            THEN "SystemAlert"."severity"
+            ELSE EXCLUDED."severity"
+          END,
+          "occurrenceCount" = "SystemAlert"."occurrenceCount" + 1,
+          "message" = EXCLUDED."message",
+          "context" = EXCLUDED."context",
+          "contextTruncated" = EXCLUDED."contextTruncated",
+          "lastSeenAt" = NOW(),
+          "recentOccurrences" = EXCLUDED."recentOccurrences",
+          "resolvedAt" = CASE
+            WHEN "SystemAlert"."resolvedAt" IS NOT NULL THEN NULL
+            ELSE "SystemAlert"."resolvedAt"
+          END,
+          "resolvedBy" = CASE
+            WHEN "SystemAlert"."resolvedAt" IS NOT NULL THEN NULL
+            ELSE "SystemAlert"."resolvedBy"
+          END,
+          "reopenCount" = CASE
+            WHEN "SystemAlert"."resolvedAt" IS NOT NULL
+              THEN "SystemAlert"."reopenCount" + 1
+            ELSE "SystemAlert"."reopenCount"
+          END,
+          "entityType" = COALESCE(EXCLUDED."entityType", "SystemAlert"."entityType"),
+          "entityId" = COALESCE(EXCLUDED."entityId", "SystemAlert"."entityId")
+      `,
       RECORD_TIMEOUT_MS,
     );
   } catch (err) {

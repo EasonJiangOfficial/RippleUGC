@@ -107,6 +107,16 @@ export default function AdminPage() {
   useEffect(() => {
     let cancelled = false;
     const tick = async (): Promise<void> => {
+      // Skip while the tab is hidden (codex MEDIUM #12) — admin doesn't
+      // need a count refresh on a backgrounded tab, and it cuts the
+      // admin-only endpoint's idle load. Refresh once on visibility return
+      // via the visibilitychange handler below.
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
       try {
         const res = await fetch("/api/admin/alerts/count");
         if (!res.ok) return;
@@ -124,9 +134,14 @@ export default function AdminPage() {
     };
     void tick();
     const iv = window.setInterval(tick, 30_000);
+    const onVisible = (): void => {
+      if (document.visibilityState === "visible") void tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       window.clearInterval(iv);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 

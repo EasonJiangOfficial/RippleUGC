@@ -155,10 +155,24 @@ export default function AdminSystemHealthTab() {
     void load();
   }, [load]);
 
-  // Polling.
+  // Polling — skips ticks while the tab is hidden (codex MEDIUM #12),
+  // refreshes once on visibility return.
   useEffect(() => {
-    const iv = window.setInterval(() => void load({ quiet: true }), POLL_MS);
-    return () => window.clearInterval(iv);
+    const tick = (): void => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      void load({ quiet: true });
+    };
+    const iv = window.setInterval(tick, POLL_MS);
+    const onVisible = (): void => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(iv);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [load]);
 
   const handleResolve = async (id: string): Promise<void> => {

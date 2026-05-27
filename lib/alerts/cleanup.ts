@@ -1,22 +1,24 @@
 /**
  * SystemAlert retention / TTL pruning.
  *
- * Without a cleanup job the table grows unbounded — every recurring
- * scrape-rate-limit hits one row, but a flood of distinct codes
- * (a new failure mode per niche, per creator, per video) would fan out.
+ * Codex HIGH #8: only RESOLVED rows are TTL-deleted. An UNRESOLVED row
+ * (open alert) is never pruned — admin must see it. The previous policy
+ * deleted open rows by lastSeenAt only, which could silently erase
+ * still-actively-firing INFO/WARN/ERROR alerts.
  *
- * Policy (codex-review-aligned):
- *   - INFO       — delete > 30 days old
- *   - WARN       — delete > 30 days old
- *   - ERROR      — delete > 90 days old
- *   - CRITICAL   — delete > 180 days old
- *
- * `runAlertCleanup` is called by a daily node-cron tick (see worker/index.ts
- * cron blocks). Returns counts so the heartbeat log captures what was pruned.
+ * Policy:
+ *   - INFO      — resolved > 30 days old → delete
+ *   - WARN      — resolved > 30 days old → delete
+ *   - ERROR     — resolved > 90 days old → delete
+ *   - CRITICAL  — resolved > 180 days old → delete
  *
  * Soft total-row cap: if cleanup leaves > MAX_TOTAL_ROWS, trim oldest
- * INFO/WARN by lastSeenAt asc until under the cap. CRITICAL rows are
- * never auto-pruned — admin must resolve them manually.
+ * RESOLVED rows by resolvedAt ascending, INFO/WARN only (never trim
+ * CRITICAL or ERROR even when resolved — those are evidence).
+ *
+ * `runAlertCleanup` is called by a daily node-cron tick (added in the
+ * follow-up alerts-wiring PR). Returns counts so the heartbeat log
+ * captures what was pruned.
  */
 import { prisma } from "@/lib/prisma";
 
@@ -38,39 +40,31 @@ export interface CleanupResult {
 export async function runAlertCleanup(now: Date = new Date()): Promise<CleanupResult> {
   let deletedByTtl = 0;
 
-  // Per-severity TTL prune.
+  // Per-severity TTL prune. ONLY resolved rows are deleted (codex HIGH #8).
   for (const [severity, days] of Object.entries(TTL_DAYS_BY_SEVERITY)) {
-    if (severity === "CRITICAL") {
-      // CRITICAL rows are pruned only when resolved AND older than the
-      // TTL window — never auto-delete an unresolved critical.
-      const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-      const r = await prisma.systemAlert.deleteMany({
-        where: {
-          severity,
-          resolvedAt: { not: null, lt: cutoff },
-        },
-      });
-      deletedByTtl += r.count;
-    } else {
-      const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-      const r = await prisma.systemAlert.deleteMany({
-        where: {
-          severity,
-          lastSeenAt: { lt: cutoff },
-        },
-      });
-      deletedByTtl += r.count;
-    }
+    const cutoff = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+    const r = await prisma.systemAlert.deleteMany({
+      where: {
+        severity,
+        resolvedAt: { not: null, lt: cutoff },
+      },
+    });
+    deletedByTtl += r.count;
   }
 
-  // Total-row cap. Trim oldest INFO/WARN until under MAX_TOTAL_ROWS.
+  // Soft cap. Trim oldest RESOLVED INFO/WARN by resolvedAt asc until under
+  // MAX_TOTAL_ROWS. CRITICAL and ERROR rows — even when resolved — are
+  // evidence and never auto-deleted by the cap.
   let deletedByCap = 0;
   let remaining = await prisma.systemAlert.count();
   if (remaining > MAX_TOTAL_ROWS) {
     const overage = remaining - MAX_TOTAL_ROWS;
     const victims = await prisma.systemAlert.findMany({
-      where: { severity: { in: ["INFO", "WARN"] } },
-      orderBy: { lastSeenAt: "asc" },
+      where: {
+        severity: { in: ["INFO", "WARN"] },
+        resolvedAt: { not: null },
+      },
+      orderBy: { resolvedAt: "asc" },
       take: overage,
       select: { id: true },
     });

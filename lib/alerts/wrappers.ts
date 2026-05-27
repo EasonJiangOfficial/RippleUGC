@@ -139,20 +139,32 @@ export interface WithRouteAlertsOptions {
   code?: AlertCode;
   severity?: AlertSeverity;
   /**
-   * If true, wrapper PRESERVES the original Response and only records on
-   * THROWN errors — used by the Stripe webhook handler which returns 200
-   * on its own handler failures to stop Stripe retries.
+   * Optional callback that produces the Response the wrapper returns
+   * after recording the alert. Use this when the handler has its own
+   * response contract that must be preserved (e.g. Stripe webhook
+   * returning 200 to stop retries — pass `() => NextResponse.json({
+   * received: true })`). When omitted, the wrapper returns a generic
+   * 500. The error is NEVER re-thrown (codex HIGH #7 — the old
+   * `preserveResponseOnError` flag re-threw, which gave the framework's
+   * default 500, the opposite of preserving the response).
+   *
+   * IMPORTANT for the Stripe webhook: prefer recording inside the
+   * existing catch block instead of wrapping with this helper. The
+   * webhook's catch must be in full control of the 200-ack contract.
    */
-  preserveResponseOnError?: boolean;
+  onErrorResponse?: (err: unknown) => Response;
 }
 
 /**
- * Wrap a Next.js App Router handler. On a throw the wrapper records one
- * alert and either:
- *   - returns a 500 Response (default)
- *   - re-throws so the framework's default 500 page handles it
- *     (set `preserveResponseOnError: true` to keep the existing 200-ack
- *     semantics — see Stripe webhook).
+ * Wrap a Next.js App Router handler. On a throw the wrapper records ONE
+ * alert and returns a Response — either the `onErrorResponse` callback's
+ * value or a generic 500. The error is NEVER re-thrown — that would
+ * defeat the wrapper's purpose by handing failures off to the framework
+ * (codex HIGH #7).
+ *
+ * Handlers with custom-contract responses (Stripe webhook 200-ack) should
+ * NOT use this wrapper at all — they should call `recordAlert(...)`
+ * directly inside their own catch.
  */
 export function withRouteAlerts<Args extends unknown[]>(
   options: WithRouteAlertsOptions,
@@ -169,12 +181,17 @@ export function withRouteAlerts<Args extends unknown[]>(
         message: err instanceof Error ? err.message : String(err),
         error: err,
       });
-      if (options.preserveResponseOnError) {
-        // Re-throw so the original handler's outer-most catch (if any) can
-        // still return the original response shape. The Stripe webhook
-        // wraps recordAlert INSIDE its own catch — `withRouteAlerts` is
-        // only used on handlers that DON'T already have a custom 200-ack.
-        throw err;
+      if (options.onErrorResponse) {
+        try {
+          return options.onErrorResponse(err);
+        } catch {
+          // Last-ditch fallback if the user's onErrorResponse callback
+          // itself throws — still return a Response.
+          return NextResponse.json(
+            { error: "Internal server error" },
+            { status: 500 },
+          );
+        }
       }
       return NextResponse.json(
         { error: "Internal server error" },
