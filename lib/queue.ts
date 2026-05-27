@@ -169,6 +169,30 @@ export interface TrendEnrichJobData {
   batchSize?: number;
 }
 
+// ─── Popular-creator enrichment queue (research-agent overhaul Phase 2.3) ───
+// Mirrors trendEnrichQueue but operates on PublicCreatorVideo rows whose
+// creator is flagged isPopular. A repeatable job claims batches of
+// un-enriched rows (enrichedAt IS NULL) and flows them through the same
+// transcribe → hook → classify → embed pipeline as TrendVideo. Cost-guarded:
+// videos > 180s skip transcription; a daily Deepgram-minutes budget caps
+// total ASR spend.
+
+export const popularCreatorEnrichQueue = new Queue("popular-creator-enrich", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 1, // enrichment is best-effort — no retry storms on missing media
+    removeOnComplete: { count: 200 },
+    removeOnFail: { count: 200 },
+  },
+});
+
+export interface PopularCreatorEnrichJobData {
+  /** Max videos to enrich in this batch. Defaults applied in the worker. */
+  batchSize?: number;
+  /** Optional specific PublicCreatorVideo IDs (used by the backfill script). */
+  videoIds?: string[];
+}
+
 // ─── Inspiration Ask queue (Inspiration Creators v2) ────────────────────────
 // The Claude Code CLI cannot run in a Vercel serverless function, so the Ask
 // RAG chat is async. POST /api/inspiration/ask does the pgvector retrieval,

@@ -53,6 +53,9 @@ import "./example-video";
 // the async Ask RAG worker (shells out to the Claude Code CLI).
 import "./trend-ingest";
 import "./trend-enrich";
+// Research-agent overhaul Phase 2.3: enriches PublicCreatorVideo rows for
+// popular-curator creators using the same pipeline as trend-enrich.
+import "./popular-creator-enrich";
 import "./inspiration-ask";
 
 /** Helper to record a service heartbeat after a cron/job run. */
