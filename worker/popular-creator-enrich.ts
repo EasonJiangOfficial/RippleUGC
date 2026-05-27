@@ -16,6 +16,7 @@
  * Runs on the Railway worker via a side-effect import from worker/index.ts.
  */
 import { Worker, Job } from "bullmq";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   formatDiscoveryQueue,
@@ -39,6 +40,7 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
+import { classifyEnrichError } from "@/lib/inspiration/enrich-error-classifier";
 
 /** How often the repeatable enrichment job ticks (default every 15 min). */
 const ENRICH_INTERVAL_MS =
@@ -101,32 +103,97 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
     // dead row would otherwise be re-scanned forever. Filtering on both
     // makes the worker skip rows the backfill script has already proven
     // can't be enriched (deleted posts, scrape-returned-no-media).
-    const where = job.data.videoIds?.length
-      ? {
-          id: { in: job.data.videoIds },
-          enrichedAt: null,
-          unEnrichable: false,
-        }
-      : {
-          enrichedAt: null,
-          unEnrichable: false,
-          creator: { isPopular: true },
-        };
+    //
+    // Atomic claim (codex finding #8)
+    // ───────────────────────────────
+    // The previous "findMany → process serially" pattern had a race window:
+    // two worker replicas (or a stalled-job retry on the same replica) could
+    // both pull the same row and both run Deepgram+OpenAI against it. That's
+    // wasted spend.
+    //
+    // SELECT ... FOR UPDATE SKIP LOCKED inside a transaction takes a
+    // row-level lock at SELECT time; any other worker hitting the same row
+    // skips it and moves on to the next available row. We immediately flip
+    // a "claimed" sentinel (we re-use `unEnrichableCheckedAt = now` for that
+    // — a benign side effect, since the column means "we looked at it" and
+    // we *are* looking at it) so even after the transaction commits no
+    // other worker will pick it up.
+    //
+    // The pending array we return is the set this worker has exclusively
+    // claimed.
+    const filterFragment = job.data.videoIds?.length
+      ? Prisma.sql`
+          WHERE pcv."id" = ANY(${job.data.videoIds}::text[])
+            AND pcv."enrichedAt" IS NULL
+            AND pcv."unEnrichable" = false
+        `
+      : Prisma.sql`
+          INNER JOIN "PublicCreator" pc ON pc."id" = pcv."creatorId"
+          WHERE pcv."enrichedAt" IS NULL
+            AND pcv."unEnrichable" = false
+            AND pc."isPopular" = true
+        `;
 
-    const pending = await prisma.publicCreatorVideo.findMany({
-      where,
-      orderBy: { createdAt: "asc" },
-      take: batchSize,
-      select: {
-        id: true,
-        caption: true,
-        mediaUrl: true,
-        transcript: true,
-        platformVideoId: true,
-        // platform lives on the parent PublicCreator — needed for the
-        // cross-table transcript cache lookup inside enrichVideo.
-        creator: { select: { platform: true } },
-      },
+    type ClaimedRow = {
+      id: string;
+      caption: string | null;
+      mediaUrl: string | null;
+      transcript: string | null;
+      platformVideoId: string;
+      platform: string | null;
+    };
+
+    const pending = await prisma.$transaction(async (tx) => {
+      // Stable ordering across replicas keeps the SKIP LOCKED conflict surface
+      // small — both workers start from the same head and the loser hops to
+      // the next row instead of fanning out randomly.
+      const rows = await tx.$queryRaw<Array<{
+        id: string;
+        caption: string | null;
+        mediaUrl: string | null;
+        transcript: string | null;
+        platformVideoId: string;
+      }>>(Prisma.sql`
+        SELECT pcv."id", pcv."caption", pcv."mediaUrl", pcv."transcript",
+               pcv."platformVideoId"
+        FROM "PublicCreatorVideo" pcv
+        ${filterFragment}
+        ORDER BY pcv."createdAt" ASC
+        LIMIT ${batchSize}
+        FOR UPDATE OF pcv SKIP LOCKED
+      `);
+
+      if (rows.length === 0) return [] as ClaimedRow[];
+
+      const ids = rows.map((r) => r.id);
+
+      // Resolve the platform (parent PublicCreator) for each claimed row. We
+      // do a separate query because the FOR UPDATE clause only applies to
+      // the locked table; pulling the join inline complicates the lock target.
+      const creators = await tx.publicCreatorVideo.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, creator: { select: { platform: true } } },
+      });
+      const platformById = new Map(
+        creators.map((c) => [c.id, c.creator?.platform ?? null]),
+      );
+
+      // Sentinel write keeps the claim visible to OTHER workers once this
+      // transaction commits — without it, a concurrent worker started AFTER
+      // our COMMIT but before we mark enrichedAt could re-claim the same row.
+      await tx.publicCreatorVideo.updateMany({
+        where: { id: { in: ids } },
+        data: { unEnrichableCheckedAt: new Date() },
+      });
+
+      return rows.map((r) => ({
+        id: r.id,
+        caption: r.caption,
+        mediaUrl: r.mediaUrl,
+        transcript: r.transcript,
+        platformVideoId: r.platformVideoId,
+        platform: platformById.get(r.id) ?? null,
+      }));
     });
 
     if (pending.length === 0) {
@@ -179,7 +246,7 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
             caption: video.caption,
             mediaUrl: video.mediaUrl,
             transcript: video.transcript,
-            platform: video.creator?.platform ?? null,
+            platform: video.platform,
             platformVideoId: video.platformVideoId,
           },
           {
@@ -225,16 +292,38 @@ const popularCreatorEnrichWorker = new Worker<PopularCreatorEnrichJobData>(
           `[popular-creator-enrich] Failed to enrich ${video.id}:`,
           msg,
         );
-        // ── Terminal-failure classification (post-mortem #8): some
-        // failures are NOT recoverable on retry — OpenAI quota exhausted,
-        // Deepgram permanently refusing the media, the video being
-        // un-enrichable. Mark those as terminal so the batch can complete
-        // without waiting forever on a hopeless job.
-        //
-        // Conservatively, ANY enrichVideo throw counts as terminal here —
-        // the worker has `attempts: 1`, so a thrown error already means no
-        // retry will run anyway. Mark terminal so the batch trigger doesn't
-        // stall on a transient infra hiccup that never resolves.
+
+        // Codex finding #9 — classify the error so we don't burn budget on
+        // a permanently broken row. Terminal verdicts (content policy,
+        // unsupported media, quota exhausted, persistent 4xx) flip
+        // `unEnrichable = true` so subsequent ticks skip the row entirely
+        // (the worker's `where` filter already excludes `unEnrichable: true`).
+        // Transient verdicts (5xx, timeout, rate-limit) leave `unEnrichable`
+        // alone so the next tick retries — the post-mortem #8 batch-tracking
+        // markVideoTerminal call still happens so today's batch can finalise.
+        const verdict = classifyEnrichError(err);
+        if (verdict.terminal) {
+          await prisma.publicCreatorVideo
+            .update({
+              where: { id: video.id },
+              data: {
+                unEnrichable: true,
+                unEnrichableReason: verdict.reason.slice(0, 200),
+                unEnrichableCheckedAt: new Date(),
+              },
+            })
+            .catch((markErr) => {
+              console.warn(
+                `[popular-creator-enrich] failed to mark ${video.id} unEnrichable:`,
+                markErr instanceof Error ? markErr.message : String(markErr),
+              );
+            });
+        }
+
+        // ── Terminal-failure classification (post-mortem #8): regardless of
+        // verdict above, the batch tracker treats this video as resolved-
+        // failure so today's batch can finalise (`attempts: 1` means there
+        // is no retry within this BullMQ job anyway).
         await markVideoTerminal(video.id).catch((terminalErr) => {
           console.warn(
             `[popular-creator-enrich] markVideoTerminal(${video.id}) failed:`,
