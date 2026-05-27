@@ -23,6 +23,11 @@ const patchSchema = z.object({
   hashtags: z.string().max(2200).nullable().optional(),
   script: z.string().max(5000).optional().nullable(),
   scheduledAt: z.string().datetime().optional(),
+  // Campaign the post belongs to. Blank-draft saves often hit this route
+  // with a freshly-picked campaign from the slideout's picker, so the
+  // route MUST persist it — without this field zod strips it and the
+  // post stays under "uncategorized". Pass null to detach.
+  campaignId: z.string().min(1).nullable().optional(),
   videoId: z.string().optional(),
   postToAccountIds: z.array(z.string()).min(1).optional(),
   // Opt into the 10-second minimum schedule buffer for "post now"
@@ -613,7 +618,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
-  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings } = parsed.data;
+  const { description, hashtags, script, scheduledAt, videoId, postToAccountIds, status: nextStatus, creativePhase, manualPostUrls, sortOrder, postNow, tiktokSettings, youtubeSettings, campaignId: nextCampaignId } = parsed.data;
 
   // Determine the OTHER fields the caller is also trying to change. The
   // editable-statuses guard is BYPASSED only when the request is
@@ -747,6 +752,18 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
+  // Validate campaign ownership if reassigning. nextCampaignId === null
+  // means "detach"; that needs no ownership check.
+  if (nextCampaignId) {
+    const campaign = await prisma.campaign.findFirst({
+      where: { id: nextCampaignId, userId: userId! },
+      select: { id: true },
+    });
+    if (!campaign) {
+      return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
+    }
+  }
+
   const updated = await prisma.scheduledPost.update({
     where: { id },
     data: {
@@ -755,6 +772,13 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       ...(script !== undefined ? { script: script ?? null } : {}),
       ...(newDate ? { scheduledAt: newDate } : {}),
       ...(videoId ? { videoId } : {}),
+      // Campaign reassignment — typically used by the blank-draft save
+      // when the user picks a campaign in the slideout. Validate
+      // ownership before writing (a crafted request must not bind one
+      // user's post to another user's campaign).
+      ...(nextCampaignId !== undefined
+        ? { campaignId: nextCampaignId }
+        : {}),
       // Manual status override from Stages planner — zod-restricted to
       // SCHEDULED / PENDING_APPROVAL / CANCELLED so users can't force
       // PUBLISHED etc. Reschedule path still sets SCHEDULED below; it
