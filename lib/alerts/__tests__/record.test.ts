@@ -82,6 +82,28 @@ describe("computeFingerprint", () => {
     const f = computeFingerprint("a", "b");
     expect(f).toMatch(/^[0-9a-f]{64}$/);
   });
+
+  // ── Codex finding #3 — entity-scoped fingerprints ───────────────────────
+  it("includes entityType+entityId when both are provided", () => {
+    const withEntity = computeFingerprint("s", "c", "ServiceHeartbeat", "trend-enrich");
+    const withoutEntity = computeFingerprint("s", "c");
+    expect(withEntity).not.toBe(withoutEntity);
+  });
+
+  it("falls back to the legacy shape when entityType/entityId are missing", () => {
+    const baseline = computeFingerprint("s", "c");
+    expect(computeFingerprint("s", "c", undefined, undefined)).toBe(baseline);
+    expect(computeFingerprint("s", "c", null, null)).toBe(baseline);
+    // Either-or also degrades to legacy — we only fold both when both are present.
+    expect(computeFingerprint("s", "c", "TypeOnly", null)).toBe(baseline);
+    expect(computeFingerprint("s", "c", null, "idOnly")).toBe(baseline);
+  });
+
+  it("differs across entityIds for the same source:code (heartbeat-staleness use case)", () => {
+    const a = computeFingerprint("cron/alert-cleanup", "WORKER_STALLED", "ServiceHeartbeat", "trend-enrich");
+    const b = computeFingerprint("cron/alert-cleanup", "WORKER_STALLED", "ServiceHeartbeat", "popular-creator-enrich");
+    expect(a).not.toBe(b);
+  });
 });
 
 // ─── nextRingBuffer (pure helper) ───────────────────────────────────────────
@@ -300,9 +322,9 @@ describe("recordAlert — failure modes", () => {
     consoleErr.mockRestore();
   });
 
-  it("never throws when findUnique rejects", async () => {
+  it("never throws when findUnique rejects (codex #4 — buffer read isolated)", async () => {
     prismaMock.systemAlert.findUnique.mockRejectedValueOnce(new Error("read failed"));
-    const consoleErr = vi.spyOn(console, "error").mockImplementation(() => {});
+    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     await expect(
       recordAlert({
@@ -313,8 +335,11 @@ describe("recordAlert — failure modes", () => {
       }),
     ).resolves.toBeUndefined();
 
-    expect(consoleErr).toHaveBeenCalled();
-    consoleErr.mockRestore();
+    // The buffer-read failure must NOT poison the atomic UPSERT — the alert
+    // still lands in the DB even when the optional buffer lookup times out.
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(consoleWarn).toHaveBeenCalled();
+    consoleWarn.mockRestore();
   });
 
   it("times out after ~1.5 s if $executeRaw hangs", async () => {
