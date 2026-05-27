@@ -1,0 +1,279 @@
+"use client";
+
+import { useState } from "react";
+import {
+  Instagram,
+  Play,
+  Eye,
+  ExternalLink,
+  Users,
+  Layers,
+} from "lucide-react";
+import { Badge } from "@/components/ui/Badge";
+import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { formatCompact } from "./format";
+import type {
+  AskCitation,
+  AskVideoCitation,
+  AskCreatorCitation,
+  AskFormatCitation,
+} from "@/lib/inspiration/ask";
+
+interface CitationCardProps {
+  citation: AskCitation;
+  /** Pulse signal — flashes the card when its inline [N] is clicked. */
+  flash?: boolean;
+}
+
+/**
+ * One card in the citation rail. Dispatches on `citation.kind` to render the
+ * right variant (video / creator / format) and exposes a `cite-${index}` id
+ * so the inline [N] markers in the answer can scroll to it.
+ */
+export function CitationCard({ citation, flash }: CitationCardProps) {
+  const baseClasses =
+    "group relative flex flex-col gap-2.5 rounded-xl border border-themed surface-secondary p-3 text-left transition-colors hover:bg-themed-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60";
+  const flashClass = flash
+    ? " ring-2 ring-blue-500/60 [transition:box-shadow_0.25s_ease-out]"
+    : "";
+  const cls = baseClasses + flashClass;
+
+  switch (citation.kind) {
+    case "video":
+      return <VideoCitationCard citation={citation} baseClasses={cls} />;
+    case "creator":
+      return <CreatorCitationCard citation={citation} baseClasses={cls} />;
+    case "format":
+      return <FormatCitationCard citation={citation} baseClasses={cls} />;
+  }
+}
+
+/** External profile URL for a creator citation, by platform. */
+function profileUrl(platform: string, username: string): string {
+  if (platform === "TIKTOK") return `https://www.tiktok.com/@${username}`;
+  if (platform === "YOUTUBE") return `https://www.youtube.com/@${username}`;
+  return `https://www.instagram.com/${username}`;
+}
+
+/** Render the platform glyph for a string platform code. */
+function PlatformGlyph({
+  platform,
+  className,
+}: {
+  platform: string;
+  className?: string;
+}) {
+  if (platform === "TIKTOK") return <TikTokIcon className={className} />;
+  if (platform === "YOUTUBE") return <YouTubeIcon className={className} />;
+  return <Instagram className={className} />;
+}
+
+interface VariantProps<T extends AskCitation> {
+  citation: T;
+  baseClasses: string;
+}
+
+/** Video citation card — thumbnail + platform glyph + creator + hook. */
+function VideoCitationCard({
+  citation,
+  baseClasses,
+}: VariantProps<AskVideoCitation>) {
+  const [broken, setBroken] = useState(false);
+  const proxied = proxiedThumbUrl(citation.thumbnailUrl);
+
+  return (
+    <a
+      id={`cite-${citation.index}`}
+      href={citation.postUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={baseClasses + " w-40 shrink-0"}
+      aria-label={`Open video by @${citation.creatorHandle} on ${citation.platform}`}
+    >
+      <div className="relative aspect-[9/16] overflow-hidden rounded-lg surface-card">
+        {proxied && !broken ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={proxied}
+            alt={citation.hook ?? ""}
+            loading="lazy"
+            decoding="async"
+            onError={() => setBroken(true)}
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center text-themed-dim">
+            <Play className="h-6 w-6" />
+          </div>
+        )}
+        {/* Platform glyph overlay */}
+        <div className="absolute right-1.5 top-1.5">
+          <PlatformGlyph
+            platform={citation.platform}
+            className="h-4 w-4 text-white drop-shadow"
+          />
+        </div>
+        {/* View count footer */}
+        {citation.viewCount > 0 && (
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2 py-1">
+            <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
+              <Eye className="h-3 w-3" />
+              {formatCompact(citation.viewCount)}
+            </span>
+          </div>
+        )}
+        {/* Index pill */}
+        <div className="absolute left-1.5 top-1.5">
+          <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] font-semibold text-white shadow">
+            {citation.index}
+          </span>
+        </div>
+      </div>
+      <div className="min-w-0">
+        <p className="truncate text-xs font-medium text-themed">
+          @{citation.creatorHandle}
+        </p>
+        {citation.hook && (
+          <p className="line-clamp-2 text-[11px] leading-snug text-themed-muted">
+            {citation.hook}
+          </p>
+        )}
+      </div>
+    </a>
+  );
+}
+
+/** Creator citation card — profile pic + handle + follower/video stats. */
+function CreatorCitationCard({
+  citation,
+  baseClasses,
+}: VariantProps<AskCreatorCitation>) {
+  const [broken, setBroken] = useState(false);
+  const proxied = proxiedThumbUrl(citation.profilePicUrl);
+
+  return (
+    <a
+      id={`cite-${citation.index}`}
+      href={profileUrl(citation.platform, citation.username)}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={baseClasses + " w-56 shrink-0"}
+      aria-label={`Open @${citation.username} on ${citation.platform}`}
+    >
+      <div className="flex items-center gap-3">
+        <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-full surface-card ring-1 ring-[var(--glass-border)]">
+          {proxied && !broken ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={proxied}
+              alt={`${citation.displayName ?? citation.username} profile photo`}
+              loading="lazy"
+              decoding="async"
+              onError={() => setBroken(true)}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-themed-dim">
+              <PlatformGlyph
+                platform={citation.platform}
+                className="h-5 w-5"
+              />
+            </div>
+          )}
+          <span className="absolute -bottom-0.5 -right-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] font-semibold text-white shadow ring-2 ring-[var(--background)]">
+            {citation.index}
+          </span>
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1">
+            <PlatformGlyph
+              platform={citation.platform}
+              className="h-3 w-3 shrink-0 text-themed-muted"
+            />
+            <p className="truncate text-xs font-semibold text-themed">
+              @{citation.username}
+            </p>
+            <ExternalLink className="h-3 w-3 shrink-0 text-themed-dim opacity-0 transition-opacity group-hover:opacity-60" />
+          </div>
+          {citation.displayName && (
+            <p className="truncate text-[11px] text-themed-muted">
+              {citation.displayName}
+            </p>
+          )}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-themed-muted">
+        {citation.followerCount != null && (
+          <span className="flex items-center gap-1">
+            <Users className="h-3 w-3 text-themed-dim" />
+            <span className="tabular-nums">
+              {formatCompact(citation.followerCount)}
+            </span>{" "}
+            followers
+          </span>
+        )}
+        <span className="flex items-center gap-1">
+          <Play className="h-3 w-3 text-themed-dim" />
+          <span className="tabular-nums">{citation.videoCount}</span> videos
+        </span>
+      </div>
+      {citation.nicheName && (
+        <div>
+          <Badge variant="glass" className="!px-2 !py-0 !text-[10px]">
+            {citation.nicheName}
+          </Badge>
+        </div>
+      )}
+    </a>
+  );
+}
+
+/** Format citation card — name + description + niches + example count. */
+function FormatCitationCard({
+  citation,
+  baseClasses,
+}: VariantProps<AskFormatCitation>) {
+  return (
+    <a
+      id={`cite-${citation.index}`}
+      href={`/inspiration?format=${citation.formatId}`}
+      className={baseClasses + " w-64 shrink-0"}
+      aria-label={`Open trending format ${citation.name}`}
+    >
+      <div className="flex items-start gap-2">
+        <span className="mt-0.5 flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-blue-500 px-1 text-[10px] font-semibold text-white shadow">
+          {citation.index}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1">
+            <Layers className="h-3 w-3 shrink-0 text-themed-dim" />
+            <p className="truncate text-xs font-semibold text-themed">
+              {citation.name}
+            </p>
+          </div>
+          <p className="line-clamp-2 text-[11px] leading-snug text-themed-muted">
+            {citation.description}
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        {citation.nicheNames.slice(0, 3).map((name) => (
+          <Badge
+            key={name}
+            variant="glass"
+            className="!px-2 !py-0 !text-[10px]"
+          >
+            {name}
+          </Badge>
+        ))}
+        {citation.exampleCount > 0 && (
+          <Badge variant="success" className="!px-2 !py-0 !text-[10px]">
+            {citation.exampleCount}{" "}
+            {citation.exampleCount === 1 ? "example" : "examples"}
+          </Badge>
+        )}
+      </div>
+    </a>
+  );
+}
