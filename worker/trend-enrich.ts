@@ -19,6 +19,11 @@ import { trendEnrichQueue, type TrendEnrichJobData } from "@/lib/queue";
 import { enrichTrendVideo } from "@/lib/inspiration/enrich";
 import { hasOpenAIKey } from "@/lib/inspiration/openai";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import {
+  withWorkerAlerts,
+  attachWorkerEventAlerts,
+} from "@/lib/alerts/wrappers";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 
 /** How often the repeatable enrichment job ticks (default every 15 min). */
@@ -29,7 +34,23 @@ const DEFAULT_BATCH_SIZE = 20;
 
 const trendEnrichWorker = new Worker<TrendEnrichJobData>(
   "trend-enrich",
-  async (job: Job<TrendEnrichJobData>) => {
+  withWorkerAlerts<TrendEnrichJobData, unknown>(
+    {
+      source: ALERT_SOURCES.TREND_ENRICH,
+      code: ALERT_CODES.ENRICHMENT_BATCH_FAILED,
+      buildContext: (job) => ({ batchSize: job.data.batchSize }),
+      mapError: (err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/deepgram/i.test(msg)) {
+          return { code: ALERT_CODES.DEEPGRAM_FAILED };
+        }
+        if (/openai|embedding/i.test(msg)) {
+          return { code: ALERT_CODES.OPENAI_FAILED };
+        }
+        return;
+      },
+    },
+    async (job: Job<TrendEnrichJobData>) => {
     const batchSize = Math.min(
       Math.max(job.data.batchSize ?? DEFAULT_BATCH_SIZE, 1),
       100,
@@ -77,6 +98,7 @@ const trendEnrichWorker = new Worker<TrendEnrichJobData>(
     );
     return { processed: enriched, withTranscript, withEmbedding };
   },
+  ),
   {
     connection: getRedisConnection(),
     concurrency: 1, // serial — keeps OpenAI rate-limit pressure low
@@ -84,6 +106,8 @@ const trendEnrichWorker = new Worker<TrendEnrichJobData>(
     maxStalledCount: 2,
   },
 );
+
+attachWorkerEventAlerts(trendEnrichWorker, ALERT_SOURCES.TREND_ENRICH);
 
 trendEnrichWorker.on("completed", (job) => {
   console.log(`[trend-enrich] Job ${job.id} completed`);

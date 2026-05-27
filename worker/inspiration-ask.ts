@@ -23,6 +23,11 @@ import { inspirationAskQueue, type InspirationAskJobData } from "@/lib/queue";
 import { buildAskSystemPrompt, buildAskUserPrompt } from "@/lib/inspiration/ask";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import { buildClaudeChildEnv } from "@/lib/claude/child-env";
+import {
+  withWorkerAlerts,
+  attachWorkerEventAlerts,
+} from "@/lib/alerts/wrappers";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 
 /** Hard timeout for one Claude CLI run — a grounded RAG answer is quick. */
@@ -97,7 +102,19 @@ function runClaude(systemPrompt: string, userPrompt: string): string {
 
 const inspirationAskWorker = new Worker<InspirationAskJobData>(
   "inspiration-ask",
-  async (job: Job<InspirationAskJobData>) => {
+  withWorkerAlerts<InspirationAskJobData, void>(
+    {
+      source: ALERT_SOURCES.INSPIRATION_ASK,
+      buildContext: (job) => ({ askQueryId: job.data.askQueryId }),
+      mapError: (err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/rate.?limit|usage limit|429|too many requests/i.test(msg)) {
+          return { code: ALERT_CODES.PROVIDER_RATE_LIMITED, severity: "WARN" };
+        }
+        return;
+      },
+    },
+    async (job: Job<InspirationAskJobData>) => {
     const { askQueryId, question, context } = job.data;
     console.log(`[inspiration-ask] answering query ${askQueryId}`);
 
@@ -126,12 +143,15 @@ const inspirationAskWorker = new Worker<InspirationAskJobData>(
     });
     console.log(`[inspiration-ask] query ${askQueryId} answered ✓`);
   },
+  ),
   {
     connection: getRedisConnection(),
     concurrency: 1, // serial — one CLI run at a time keeps quota pressure low
     lockDuration: 5 * 60 * 1000, // covers the CLI timeout with slack
   },
 );
+
+attachWorkerEventAlerts(inspirationAskWorker, ALERT_SOURCES.INSPIRATION_ASK);
 
 inspirationAskWorker.on("completed", (job) => {
   console.log(`[inspiration-ask] Job ${job.id} completed`);

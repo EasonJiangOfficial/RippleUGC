@@ -35,6 +35,11 @@ import { runWarmup } from "@/lib/engagement/warmup-bot";
 import { getFingerprint, buildFingerprintInitScript } from "@/lib/engagement/fingerprint";
 import type { WarmupJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import {
+  withWorkerAlerts,
+  attachWorkerEventAlerts,
+} from "@/lib/alerts/wrappers";
+import { ALERT_SOURCES } from "@/lib/alerts/registry";
 
 // ─── Browser driver selection ────────────────────────────────────────────────
 //
@@ -146,7 +151,17 @@ const concurrency = parseInt(process.env.WARMUP_CONCURRENCY ?? "20", 10);
 
 const warmupWorker = new Worker<WarmupJobData>(
   "warmup-session",
-  async (job: Job<WarmupJobData>) => {
+  withWorkerAlerts<WarmupJobData, void>(
+    {
+      source: ALERT_SOURCES.WARMUP,
+      buildContext: (job) => ({
+        connectedAccountId: job.data.connectedAccountId,
+        platform: job.data.platform,
+        username: job.data.username,
+        sessionType: job.data.sessionType,
+      }),
+    },
+    async (job: Job<WarmupJobData>) => {
     const { connectedAccountId, platform, username, scheduledPostId, sessionType, recordVideo: shouldRecord } = job.data;
     console.log(
       `[warmup-worker] Starting ${platform} warmup for @${username} (${sessionType}${shouldRecord ? ", recording" : ""})`
@@ -277,6 +292,7 @@ const warmupWorker = new Worker<WarmupJobData>(
       await context.close().catch(() => {});
     }
   },
+  ),
   {
     connection: getRedisConnection(),
     concurrency,
@@ -284,6 +300,8 @@ const warmupWorker = new Worker<WarmupJobData>(
     maxStalledCount: 2,
   }
 );
+
+attachWorkerEventAlerts(warmupWorker, ALERT_SOURCES.WARMUP);
 
 warmupWorker.on("completed", (job) => {
   console.log(`[warmup-worker] Job ${job.id} completed (@${job.data.username})`);

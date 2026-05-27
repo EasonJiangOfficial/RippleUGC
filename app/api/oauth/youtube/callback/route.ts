@@ -18,6 +18,8 @@ import { verifyOAuthNonce } from "@/lib/oauth-state";
 import { popupCloseOrRedirect } from "@/lib/oauth-callback";
 import { isReviewer } from "@/lib/feature-flags";
 import { syncBrandInspirationForCreator } from "@/lib/brand-inspiration";
+import { withRouteAlerts } from "@/lib/alerts/wrappers";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const YOUTUBE_CHANNELS_URL = "https://www.googleapis.com/youtube/v3/channels";
@@ -30,7 +32,15 @@ interface YouTubeChannel {
   };
 }
 
-export async function GET(req: NextRequest) {
+export const GET = withRouteAlerts(
+  {
+    source: ALERT_SOURCES.API_OAUTH_YOUTUBE,
+    code: ALERT_CODES.OAUTH_TOKEN_EXCHANGE_FAILED,
+  },
+  youtubeCallbackHandler,
+);
+
+async function youtubeCallbackHandler(req: NextRequest) {
   const { session, userId, error } = await requireSession();
   if (error) return error;
 

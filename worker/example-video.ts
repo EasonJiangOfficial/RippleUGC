@@ -15,6 +15,11 @@ import { fetchSingleVideo } from "@/lib/scrape/fetch-single-video";
 import { uploadBuffer, getPublicUrl } from "@/lib/storage";
 import type { ExampleVideoJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import {
+  withWorkerAlerts,
+  attachWorkerEventAlerts,
+} from "@/lib/alerts/wrappers";
+import { ALERT_SOURCES } from "@/lib/alerts/registry";
 
 /**
  * Ensure yt-dlp is on PATH for the fallback metadata path
@@ -93,7 +98,12 @@ async function mirrorThumbnail(
 
 const exampleVideoWorker = new Worker<ExampleVideoJobData>(
   "fetch-example-video",
-  async (job: Job<ExampleVideoJobData>) => {
+  withWorkerAlerts<ExampleVideoJobData, void>(
+    {
+      source: ALERT_SOURCES.EXAMPLE_VIDEO,
+      buildContext: (job) => ({ exampleVideoId: job.data.exampleVideoId }),
+    },
+    async (job: Job<ExampleVideoJobData>) => {
     const { exampleVideoId } = job.data;
     console.log(`[example-video] Processing ${exampleVideoId}`);
 
@@ -166,6 +176,7 @@ const exampleVideoWorker = new Worker<ExampleVideoJobData>(
       throw err;
     }
   },
+  ),
   {
     connection: getRedisConnection(),
     concurrency: 3,
@@ -173,6 +184,8 @@ const exampleVideoWorker = new Worker<ExampleVideoJobData>(
     maxStalledCount: 2,
   },
 );
+
+attachWorkerEventAlerts(exampleVideoWorker, ALERT_SOURCES.EXAMPLE_VIDEO);
 
 exampleVideoWorker.on("completed", (job) => {
   console.log(`[example-video] Job ${job.id} completed`);

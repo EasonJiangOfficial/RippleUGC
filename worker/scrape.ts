@@ -15,6 +15,11 @@ import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
 import type { ScrapeJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
+import {
+  withWorkerAlerts,
+  attachWorkerEventAlerts,
+} from "@/lib/alerts/wrappers";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 // Install yt-dlp binary if not already present (needed for TikTok scraping)
 try {
@@ -44,21 +49,37 @@ try {
 
 const scrapeWorker = new Worker<ScrapeJobData>(
   "scrape-creator",
-  async (job: Job<ScrapeJobData>) => {
-    const { creatorId } = job.data;
-    console.log(`[scrape] Processing creator ${creatorId}`);
+  withWorkerAlerts<ScrapeJobData, void>(
+    {
+      source: ALERT_SOURCES.SCRAPE_CREATOR,
+      code: ALERT_CODES.SCRAPE_FAILED,
+      buildContext: (job) => ({ creatorId: job.data.creatorId }),
+      mapError: (err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/rate.?limit|429|too many requests/i.test(msg)) {
+          return { code: ALERT_CODES.SCRAPE_RATE_LIMITED, severity: "WARN" };
+        }
+        return;
+      },
+    },
+    async (job: Job<ScrapeJobData>) => {
+      const { creatorId } = job.data;
+      console.log(`[scrape] Processing creator ${creatorId}`);
 
-    const result = await refreshPublicCreator(creatorId);
+      const result = await refreshPublicCreator(creatorId);
 
-    if (result.error) {
-      console.error(`[scrape] Failed for @${result.username}: ${result.error}`);
-      throw new Error(result.error);
-    } else {
-      console.log(`[scrape] ${result.platform} @${result.username}: ${result.videosFound} videos`);
-    }
-  },
+      if (result.error) {
+        console.error(`[scrape] Failed for @${result.username}: ${result.error}`);
+        throw new Error(result.error);
+      } else {
+        console.log(`[scrape] ${result.platform} @${result.username}: ${result.videosFound} videos`);
+      }
+    },
+  ),
   { connection: getRedisConnection(), concurrency: 3, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 );
+
+attachWorkerEventAlerts(scrapeWorker, ALERT_SOURCES.SCRAPE_CREATOR);
 
 scrapeWorker.on("failed", (job, err) => {
   console.error(`[scrape] Job ${job?.id} failed:`, err.message);
