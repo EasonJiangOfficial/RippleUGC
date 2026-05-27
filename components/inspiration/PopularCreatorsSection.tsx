@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { Star } from "lucide-react";
+import { useEffect, useState, useCallback, useMemo } from "react";
+import { Star, ChevronLeft, ChevronRight } from "lucide-react";
 import { SectionHeader } from "./SectionHeader";
 import { EmptyState } from "./EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
@@ -10,6 +10,8 @@ import {
   PopularCreatorCard,
   type PopularCreatorCardData,
 } from "./PopularCreatorCard";
+
+const PAGE_SIZE = 10;
 
 interface PopularCreatorsSectionProps {
   /** Currently-selected niche id, or null for "All" — owned by the page. */
@@ -29,6 +31,16 @@ export function PopularCreatorsSection({
   const [creators, setCreators] = useState<PopularCreatorCardData[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Client-side pagination — the API returns the full curated list (small,
+  // admin-managed) so paging here is cheap. Reset to page 1 whenever the
+  // niche filter changes (different list → starting position no longer
+  // meaningful).
+  const [page, setPage] = useState(1);
+  const pageCount = Math.max(1, Math.ceil(creators.length / PAGE_SIZE));
+  const visibleCreators = useMemo(
+    () => creators.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [creators, page],
+  );
 
   const fetchCreators = useCallback(async (nicheId: string | null) => {
     setLoading(true);
@@ -48,6 +60,7 @@ export function PopularCreatorsSection({
 
   useEffect(() => {
     fetchCreators(selectedNiche);
+    setPage(1);
   }, [fetchCreators, selectedNiche]);
 
   return (
@@ -93,11 +106,38 @@ export function PopularCreatorsSection({
           description="Our team curates standout creators niche by niche. This list grows as new picks are added — check back soon."
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {creators.map((creator) => (
-            <PopularCreatorCard key={creator.id} creator={creator} />
-          ))}
-        </div>
+        <>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {visibleCreators.map((creator) => (
+              <PopularCreatorCard key={creator.id} creator={creator} />
+            ))}
+          </div>
+          {pageCount > 1 && (
+            <div className="mt-6 flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page === 1}
+                aria-label="Previous page"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="text-xs font-medium text-themed-muted tabular-nums">
+                Page {page} of {pageCount}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+                disabled={page === pageCount}
+                aria-label="Next page"
+                className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );
