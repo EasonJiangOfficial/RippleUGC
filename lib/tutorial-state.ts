@@ -17,6 +17,7 @@ export type TutorialPhase =
   | "dashboard"
   | "campaigns"
   | "campaign-detail"
+  | "inspiration"
   | "create-post"
   | "calendar"
   | "finances"
@@ -28,6 +29,7 @@ export const PHASE_ORDER: TutorialPhase[] = [
   "dashboard",
   "campaigns",
   "campaign-detail",
+  "inspiration",
   "create-post",
   "finances",
   "engagement",
@@ -39,6 +41,7 @@ export const PHASE_ROUTES: Record<TutorialPhase, string> = {
   dashboard: "/dashboard",
   campaigns: "/campaigns",
   "campaign-detail": "/campaigns", // Will be resolved dynamically to /campaigns/[id]
+  inspiration: "/inspiration",
   "create-post": "/posts/create",
   calendar: "/calendar",
   finances: "/finances",
@@ -51,6 +54,7 @@ export const PHASE_LABELS: Record<TutorialPhase, string> = {
   dashboard: "Welcome & Dashboard",
   campaigns: "Your Campaigns",
   "campaign-detail": "Campaign Details",
+  inspiration: "Inspiration",
   "create-post": "Post Planner",
   calendar: "Calendar View",
   finances: "Finances",

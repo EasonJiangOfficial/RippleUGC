@@ -43,6 +43,7 @@ import {
   Link2,
   Play,
   Monitor,
+  Layers,
 } from "lucide-react";
 import {
   AreaChart,
@@ -65,15 +66,16 @@ import { Button } from "@/components/ui/Button";
 
 // ─── Types ────────────────────────────────────────────────────────────────
 
-type DemoPhase = "dashboard" | "campaigns" | "campaign-detail" | "create-post" | "finances" | "engagement";
+type DemoPhase = "dashboard" | "campaigns" | "campaign-detail" | "inspiration" | "create-post" | "finances" | "engagement";
 
-const DEMO_PHASES: DemoPhase[] = ["dashboard", "campaigns", "campaign-detail", "create-post", "finances", "engagement"];
+const DEMO_PHASES: DemoPhase[] = ["dashboard", "campaigns", "campaign-detail", "inspiration", "create-post", "finances", "engagement"];
 
 const PHASE_DISPLAY_NAMES: Record<DemoPhase, string> = {
   dashboard: "Dashboard",
   campaigns: "Campaigns",
   "campaign-detail": "Campaign Detail",
-  "create-post": "Create Post",
+  inspiration: "Inspiration",
+  "create-post": "Post Planner",
   finances: "Finances",
   engagement: "Engagement",
 };
@@ -329,57 +331,87 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
         },
       ];
 
-    case "create-post":
+    case "inspiration":
       return [
         {
           popover: {
-            title: "Create Your First Post!",
-            description: progressHtml("This is where the magic happens. Let's walk through scheduling a post. Don't worry, nothing will actually post!"),
+            title: "Find What's Working",
+            description: progressHtml("The Inspiration page surfaces proven content formats and the creators crushing your niche — so you never start from a blank page."),
             side: "over" as const,
             align: "center" as const,
           },
         },
         {
-          element: '[data-tutorial="post-video-upload"]',
+          element: '[data-tutorial="inspiration-niche"]',
           popover: {
-            title: "Upload Your Video",
-            description: progressHtml("Drag and drop or click to upload your video. Supports MP4 up to 500MB."),
+            title: "Filter by Niche",
+            description: progressHtml("Pick your niche to see formats and creators tuned to your audience. Add creators in the admin tools and we auto-enrich their videos."),
             side: "bottom" as const,
             align: "center" as const,
           },
         },
         {
-          element: '[data-tutorial="post-caption"]',
+          element: '[data-tutorial="inspiration-formats"]',
           popover: {
-            title: "Write Your Caption",
-            description: progressHtml("Write an engaging caption for your post. It'll be used across all platforms."),
-            side: "right" as const,
+            title: "Proven Formats",
+            description: progressHtml("Each card is a content format that's trending now — with example videos to model. 'Working now' shows the niches it's hot in."),
+            side: "top" as const,
+            align: "center" as const,
+          },
+        },
+        {
+          element: '[data-tutorial="inspiration-research"]',
+          popover: {
+            title: "Research Agent (Max)",
+            description: progressHtml("On the Max plan, ask the research agent anything — it digs through trending videos and tells you exactly what to make next."),
+            side: "top" as const,
+            align: "center" as const,
+          },
+        },
+      ];
+
+    case "create-post":
+      return [
+        {
+          popover: {
+            title: "Plan Your Content",
+            description: progressHtml("The Post Planner is your content command center — a Notion-style board where every video moves through stages from idea to posted. Nothing posts during this tour!"),
+            side: "over" as const,
+            align: "center" as const,
+          },
+        },
+        {
+          element: '[data-tutorial="planner-phases"]',
+          popover: {
+            title: "Stages, not a calendar",
+            description: progressHtml("Every video lives in a stage — Not started, Filming, Editing, Feedback, Posted. Drag a card to move it forward as you work."),
+            side: "bottom" as const,
+            align: "center" as const,
+          },
+        },
+        {
+          element: '[data-tutorial="planner-placeholder"]',
+          popover: {
+            title: "Daily slots, auto-filled",
+            description: progressHtml("Each morning the planner drops in empty slots matching your campaign's daily video target — so you always know how many to make. Click one to start a draft."),
+            side: "bottom" as const,
             align: "start" as const,
           },
         },
         {
-          element: '[data-tutorial="post-accounts"]',
+          element: '[data-tutorial="planner-status"]',
           popover: {
-            title: "Choose Accounts",
-            description: progressHtml("Select which connected accounts to post to. You can post to multiple accounts across Instagram and TikTok simultaneously!"),
+            title: "One post, every platform",
+            description: progressHtml("A row publishes to Instagram, TikTok & YouTube at once — that counts as ONE post toward your daily limit. The status chip tracks publish state."),
             side: "left" as const,
             align: "start" as const,
           },
         },
         {
-          element: '[data-tutorial="post-schedule"]',
+          element: '[data-tutorial="planner-add"]',
           popover: {
-            title: "Pick a Time",
-            description: progressHtml("Set when you want the post to go live. Pro tip: schedule during peak hours (12-2pm or 6-9pm) for maximum engagement."),
-            side: "left" as const,
-            align: "start" as const,
-          },
-        },
-        {
-          element: '[data-tutorial="post-submit"]',
-          popover: {
-            title: "Schedule It!",
-            description: progressHtml("Hit Schedule to queue up your post. In the real app, this sends it to the publishing queue!"),
+            title: "Add & schedule",
+            description: progressHtml("Add a video to any stage, pick a time, and it's queued. In the real app this sends it to the publishing queue — here it's just a tour."),
             side: "top" as const,
             align: "center" as const,
           },
@@ -465,6 +497,7 @@ function getDemoSteps(phase: DemoPhase, phaseIndex: number) {
 const SIDEBAR_ITEMS = [
   { name: "Dashboard", icon: LayoutDashboard, phase: "dashboard" as DemoPhase },
   { name: "Campaigns", icon: Folders, phase: "campaigns" as DemoPhase },
+  { name: "Inspiration", icon: Sparkles, phase: "inspiration" as DemoPhase },
   { name: "Post Planner", icon: ListVideo, phase: "create-post" as DemoPhase },
   { name: "Calendar", icon: CalendarDays, phase: null },
   { name: "Accounts", icon: Share2, phase: null },
@@ -1315,51 +1348,177 @@ function CampaignDetailView() {
   );
 }
 
+function InspirationView() {
+  const niches = ["All", "Study", "Fitness", "Dating", "Finance"];
+  const formats = [
+    {
+      name: "Would You Rather",
+      desc: "Pose two contrasting options on-screen and react — viewers comment their pick. High completion + comment rate.",
+      working: ["Study", "Dating"],
+      experimental: ["Finance"],
+      thumbs: [248, 244, 119],
+    },
+    {
+      name: "AI Detector Reactions",
+      desc: "Run your work through an 'AI detector' on camera and react to the score. Native, surprising, repeatable.",
+      working: ["Study"],
+      experimental: ["Fitness"],
+      thumbs: [312, 188, 96],
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div>
+        <div className="flex items-center gap-2">
+          <Sparkles className="w-5 h-5 text-violet-500" />
+          <h1 className="text-2xl font-bold text-themed">Inspiration</h1>
+        </div>
+        <p className="mt-2 text-themed-muted">
+          Proven content formats and the creators winning your niche — so you
+          always know what to make next.
+        </p>
+      </div>
+
+      {/* Niche bar */}
+      <div data-tutorial="inspiration-niche" className="flex items-center gap-2 flex-wrap">
+        {niches.map((n, i) => (
+          <span
+            key={n}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+              i === 0
+                ? "bg-violet-600 text-white border-violet-600"
+                : "surface-secondary text-themed-muted border-themed"
+            }`}
+          >
+            {i !== 0 && <Hash className="w-3 h-3" />}
+            {n}
+          </span>
+        ))}
+      </div>
+
+      {/* Trending formats */}
+      <div data-tutorial="inspiration-formats" className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {formats.map((f) => (
+          <GlassCard key={f.name} className="p-5 flex flex-col gap-4">
+            <div>
+              <h3 className="text-base font-semibold text-themed">{f.name}</h3>
+              <p className="mt-1 text-sm leading-relaxed text-themed-muted">{f.desc}</p>
+            </div>
+            <div className="flex flex-col gap-2 border-t border-themed pt-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-themed-dim">
+                  Working now
+                </span>
+                {f.working.map((w) => (
+                  <span
+                    key={w}
+                    className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                  >
+                    {w}
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-themed-dim">
+                  Experimental
+                </span>
+                {f.experimental.map((e) => (
+                  <span
+                    key={e}
+                    className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                  >
+                    {e}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {f.thumbs.map((views, i) => (
+                <div
+                  key={i}
+                  className="aspect-[9/16] rounded-lg surface-secondary border border-themed relative overflow-hidden flex items-end"
+                >
+                  <div className="absolute inset-0 bg-gradient-to-br from-violet-500/10 to-blue-500/10" />
+                  <div className="relative flex items-center gap-1 px-2 py-1.5 text-[10px] text-themed-muted">
+                    <Eye className="w-3 h-3" />
+                    {views}K
+                  </div>
+                </div>
+              ))}
+            </div>
+          </GlassCard>
+        ))}
+      </div>
+
+      {/* Research agent (Max) */}
+      <GlassCard
+        data-tutorial="inspiration-research"
+        className="p-5 border-violet-500/30 relative overflow-hidden"
+      >
+        <div className="absolute inset-0 bg-gradient-to-br from-violet-500/5 to-transparent pointer-events-none" />
+        <div className="relative">
+          <div className="flex items-center gap-2 mb-3">
+            <Sparkles className="w-4 h-4 text-violet-500" />
+            <h3 className="text-sm font-semibold text-themed">Research Agent</h3>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-600 text-white">
+              Max
+            </span>
+          </div>
+          <div className="rounded-xl surface-secondary border border-themed p-3 text-sm text-themed-muted mb-3">
+            &ldquo;What hook should I use for a study-routine video this week?&rdquo;
+          </div>
+          <div className="rounded-xl bg-violet-500/10 border border-violet-500/20 p-3 text-sm text-themed leading-relaxed">
+            Based on 142 trending study videos this week, open with a
+            pattern-interrupt: &ldquo;POV: it&apos;s 2am and you have a final in 6
+            hours.&rdquo; That hook is up 38% in completion vs generic intros.
+          </div>
+        </div>
+      </GlassCard>
+    </div>
+  );
+}
+
 function CreatePostView() {
   const demoCampaigns = DEMO_CAMPAIGNS;
   const demoAccounts = DEMO_CAMPAIGN_DETAIL.accounts;
 
-  // Static demo data for the Notion-style planner grid
-  const plannerCampaigns = [
-    { id: "c1", name: "Study Content", color: "#6366f1" },
-    { id: "c2", name: "Travel Vlogs", color: "#f59e0b" },
-  ];
+  // Creative-phase sections — mirrors the real PostPlannerTable model
+  // (Not started → Filming → Editing → Feedback → Posted).
+  const PHASES = [
+    { key: "NOT_STARTED", label: "Not started", pill: "bg-black/5 text-themed-muted dark:bg-white/10" },
+    { key: "FILMING", label: "Filming", pill: "bg-blue-500/15 text-blue-700 dark:text-blue-300" },
+    { key: "EDITING", label: "Editing", pill: "bg-purple-500/15 text-purple-700 dark:text-purple-300" },
+    { key: "FEEDBACK", label: "Feedback", pill: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
+    { key: "POSTED", label: "Posted", pill: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" },
+  ] as const;
 
-  const demoPlannerDays = [
-    {
-      date: "2026-04-05",
-      label: "Today, April 5",
-      slots: [
-        { campaignName: "Study Content", color: "#6366f1", post: { description: "5 study hacks that changed my GPA forever!", status: "PUBLISHED", time: "9:00 AM" } },
-        { campaignName: "Study Content", color: "#6366f1", post: { description: "How I stay focused for 4 hours straight 📚", status: "SCHEDULED", time: "2:00 PM" } },
-        { campaignName: "Study Content", color: "#6366f1", post: null },
-        { campaignName: "Travel Vlogs", color: "#f59e0b", post: { description: "Hidden spots in Tokyo you've never seen 🇯🇵", status: "PUBLISHED", time: "11:00 AM" } },
-        { campaignName: "Travel Vlogs", color: "#f59e0b", post: null },
-      ],
-    },
-    {
-      date: "2026-04-06",
-      label: "Tomorrow, April 6",
-      slots: [
-        { campaignName: "Study Content", color: "#6366f1", post: { description: "My exact morning routine before exams", status: "SCHEDULED", time: "8:00 AM" } },
-        { campaignName: "Study Content", color: "#6366f1", post: null },
-        { campaignName: "Study Content", color: "#6366f1", post: null },
-        { campaignName: "Travel Vlogs", color: "#f59e0b", post: { description: "Street food tour: Bangkok night market 🍜", status: "SCHEDULED", time: "6:00 PM" } },
-        { campaignName: "Travel Vlogs", color: "#f59e0b", post: null },
-      ],
-    },
-    {
-      date: "2026-04-07",
-      label: "Tuesday, April 7",
-      slots: [
-        { campaignName: "Study Content", color: "#6366f1", post: null },
-        { campaignName: "Study Content", color: "#6366f1", post: null },
-        { campaignName: "Study Content", color: "#6366f1", post: null },
-        { campaignName: "Travel Vlogs", color: "#f59e0b", post: null },
-        { campaignName: "Travel Vlogs", color: "#f59e0b", post: null },
-      ],
-    },
-  ];
+  type PhaseKey = (typeof PHASES)[number]["key"];
+  type PlannerRow = {
+    name: string;
+    platforms: ("ig" | "tt" | "yt")[];
+    status: "Draft" | "Scheduled" | "Published";
+    date: string;
+  };
+  // 2 placeholders/day in NOT_STARTED to show the "auto-filled daily slots".
+  const plannerRows: Record<PhaseKey, PlannerRow[]> = {
+    NOT_STARTED: [
+      { name: "5 study hacks that changed my GPA", platforms: ["ig", "tt", "yt"], status: "Draft", date: "Today" },
+    ],
+    FILMING: [
+      { name: "My exact morning routine before exams", platforms: ["ig", "tt"], status: "Draft", date: "Today" },
+    ],
+    EDITING: [
+      { name: "Note-taking methods, ranked", platforms: ["ig", "tt", "yt"], status: "Draft", date: "Tomorrow" },
+    ],
+    FEEDBACK: [
+      { name: "Dorm room glow-up on a budget", platforms: ["ig", "tt"], status: "Scheduled", date: "Wed 2:00 PM" },
+    ],
+    POSTED: [
+      { name: "How I stay focused for 4 hours straight", platforms: ["ig", "tt", "yt"], status: "Published", date: "Mon 9:00 AM" },
+    ],
+  };
 
   return (
     <div className="space-y-6">
@@ -1412,132 +1571,115 @@ function CreatePostView() {
         </div>
       </GlassCard>
 
-      {/* Notion-style planner grid */}
-      <div data-tutorial="post-planner-grid" className="space-y-4">
-        {/* Planner header: legend + view toggles */}
-        <div className="flex items-center justify-between flex-wrap gap-4">
-          <div className="flex items-center gap-4 flex-wrap">
-            <div className="flex items-center gap-2 text-xs text-themed-dim">
-              <CalendarDays className="w-4 h-4" />
-              <span>Planning — 7 days</span>
-            </div>
-            {demoCampaigns.map((c) => (
-              <div key={c.id} className="flex items-center gap-1.5 text-xs text-themed-muted">
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: c.color }}
-                />
-                <span>{c.name}</span>
-                <span className="text-themed-dim">(3/day)</span>
-              </div>
-            ))}
+      {/* Creative-phase planner board (matches the real PostPlannerTable) */}
+      <div data-tutorial="planner-phases" className="space-y-4">
+        {/* Planner header: phase legend + view toggle */}
+        <div className="flex items-center justify-between flex-wrap gap-3">
+          <div className="flex items-center gap-2 text-xs text-themed-dim">
+            <Layers className="w-4 h-4" />
+            <span>5 stages · drag a card to move it forward</span>
           </div>
-          <div className="flex items-center gap-3">
-            {/* Mode toggle */}
-            <div
-              data-tutorial="planner-mode"
-              className="flex rounded-lg border border-themed overflow-hidden text-xs font-medium"
-            >
-              <button className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white">
-                <Calendar className="w-3 h-3" />
-                Planning
-              </button>
-              <button className="flex items-center gap-1.5 px-3 py-1.5 surface-secondary text-themed-muted">
-                <CalendarClock className="w-3 h-3" />
-                Schedule
-              </button>
-            </div>
-            {/* Week toggle */}
-            <div className="flex rounded-lg border border-themed overflow-hidden text-xs font-medium">
-              <button className="px-4 py-1.5 bg-black/5 dark:bg-white/5 text-themed-muted">Day</button>
-              <button className="px-4 py-1.5 bg-blue-600 text-white">Week</button>
-            </div>
+          <div className="flex rounded-lg border border-themed overflow-hidden text-xs font-medium">
+            <button className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white">
+              <Layers className="w-3 h-3" />
+              Board
+            </button>
+            <button className="flex items-center gap-1.5 px-3 py-1.5 surface-secondary text-themed-muted">
+              <CalendarClock className="w-3 h-3" />
+              Calendar
+            </button>
           </div>
         </div>
 
-        {/* Day rows */}
-        {demoPlannerDays.map((day, dayIdx) => (
-          <motion.div
-            key={day.date}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: dayIdx * 0.04 }}
-          >
-            {/* Day header */}
-            <div className="flex items-center gap-3 mb-3">
-              <h3 className="text-sm font-semibold text-themed-muted whitespace-nowrap">
-                <span className="text-themed">{day.label.split(",")[0]},</span>
-                <span className="text-blue-500 ml-1">{day.label.split(",").slice(1).join(",").trim()}</span>
-              </h3>
-              <div className="flex-1 h-px bg-black/10 dark:bg-white/10" />
-            </div>
-
-            {/* Block grid */}
-            <div
-              data-tutorial={dayIdx === 0 ? "post-video-upload" : undefined}
-              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2"
+        {PHASES.map((phase, phaseIdx) => {
+          const rows = plannerRows[phase.key];
+          const placeholders = phase.key === "NOT_STARTED" ? 2 : 0;
+          return (
+            <motion.div
+              key={phase.key}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: phaseIdx * 0.04 }}
             >
-              {day.slots.map((slot, slotIdx) =>
-                slot.post ? (
-                  <div
-                    key={`${day.date}-slot-${slotIdx}`}
-                    className="w-full p-3 rounded-xl border-2 text-left shadow-sm bg-white dark:bg-white/5"
-                    style={{ borderColor: slot.color }}
-                  >
-                    <div className="flex items-center gap-1.5 mb-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: slot.color }} />
-                      <span className="text-[10px] truncate max-w-[60px] font-medium" style={{ color: slot.color }}>
-                        {slot.campaignName}
-                      </span>
-                      <span
-                        className={cn(
-                          "ml-auto text-[10px] px-1.5 py-0.5 rounded-full font-medium",
-                          slot.post.status === "PUBLISHED"
-                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                            : "bg-blue-500/15 text-blue-600 dark:text-blue-400"
-                        )}
-                      >
-                        {slot.post.status === "PUBLISHED" ? "Published" : "Scheduled"}
-                      </span>
-                    </div>
-                    <p className="text-xs text-themed font-medium line-clamp-2 leading-relaxed">
-                      {slot.post.description}
-                    </p>
-                    <p className="text-[10px] text-themed-muted mt-1">{slot.post.time}</p>
-                  </div>
-                ) : (
-                  <div
-                    key={`${day.date}-empty-${slotIdx}`}
-                    data-tutorial={dayIdx === 0 && slotIdx === 0 ? "post-caption" : undefined}
-                    className="w-full p-3 rounded-xl border cursor-pointer transition-all text-left"
-                    style={{
-                      backgroundColor: `${slot.color}10`,
-                      borderColor: `${slot.color}25`,
-                    }}
-                  >
-                    <div className="flex items-center gap-1.5 mb-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: slot.color, opacity: 0.6 }} />
-                      <span className="text-[10px] truncate" style={{ color: slot.color, opacity: 0.7 }}>
-                        {slot.campaignName}
-                      </span>
-                    </div>
-                    <p className="text-xs text-themed-muted">Video {slotIdx + 1}</p>
-                    <p className="text-[10px] text-themed-dim mt-1 opacity-50">Not scheduled</p>
-                  </div>
-                )
-              )}
-
-              {/* Add post button */}
-              <div
-                data-tutorial={dayIdx === 0 ? "post-schedule" : undefined}
-                className="w-full h-[82px] rounded-xl border-2 border-dashed border-black/15 dark:border-white/15 flex flex-col items-center justify-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-5 h-5 text-themed-dim" />
-                <span className="text-[10px] text-themed-dim">Add post</span>
+              {/* Phase header */}
+              <div className="flex items-center gap-2 mb-2">
+                <span className={cn("text-[11px] font-semibold px-2 py-0.5 rounded-full", phase.pill)}>
+                  {phase.label}
+                </span>
+                <span className="text-xs text-themed-dim">{rows.length + placeholders}</span>
+                <div className="flex-1 h-px bg-black/5 dark:bg-white/5" />
               </div>
-            </div>
-          </motion.div>
-        ))}
+
+              <div className="space-y-1.5">
+                {/* Real rows */}
+                {rows.map((row) => (
+                  <div
+                    key={row.name}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl surface-secondary border border-themed"
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-black/5 dark:bg-white/10 shrink-0 flex items-center justify-center">
+                      <VideoIcon className="w-4 h-4 text-themed-dim" />
+                    </div>
+                    <span className="text-sm text-themed font-medium truncate flex-1 min-w-0">
+                      {row.name}
+                    </span>
+                    {/* Platforms */}
+                    <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+                      {row.platforms.map((p) => (
+                        <span key={p} className="w-5 h-5 flex items-center justify-center">
+                          {p === "ig" && <Instagram className="w-4 h-4 text-[#E1306C]" />}
+                          {p === "tt" && <TikTokIcon className="w-4 h-4 text-themed" />}
+                          {p === "yt" && <Play className="w-4 h-4 text-red-500" />}
+                        </span>
+                      ))}
+                    </div>
+                    {/* Status chip */}
+                    <span
+                      data-tutorial={phase.key === "POSTED" ? "planner-status" : undefined}
+                      className={cn(
+                        "text-[10px] px-2 py-0.5 rounded-full font-medium shrink-0",
+                        row.status === "Published"
+                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                          : row.status === "Scheduled"
+                            ? "bg-blue-500/15 text-blue-600 dark:text-blue-400"
+                            : "bg-black/5 dark:bg-white/10 text-themed-muted"
+                      )}
+                    >
+                      {row.status}
+                    </span>
+                    <span className="text-[11px] text-themed-dim w-20 text-right shrink-0 hidden md:block">
+                      {row.date}
+                    </span>
+                  </div>
+                ))}
+
+                {/* Auto-filled daily placeholders (NOT_STARTED only) */}
+                {Array.from({ length: placeholders }).map((_, i) => (
+                  <div
+                    key={`ph-${i}`}
+                    data-tutorial={i === 0 ? "planner-placeholder" : undefined}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-xl border border-dashed border-themed cursor-pointer"
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-black/[0.03] dark:bg-white/[0.04] shrink-0 flex items-center justify-center">
+                      <Plus className="w-4 h-4 text-themed-dim" />
+                    </div>
+                    <span className="text-sm italic text-themed-dim flex-1">Click to fill slot</span>
+                    <span className="text-[10px] text-themed-dim">Today</span>
+                  </div>
+                ))}
+
+                {/* Add row */}
+                <button
+                  data-tutorial={phase.key === "NOT_STARTED" ? "planner-add" : undefined}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs text-themed-dim border border-dashed border-themed rounded-xl hover:text-blue-500 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  New page
+                </button>
+              </div>
+            </motion.div>
+          );
+        })}
       </div>
     </div>
   );
@@ -1903,6 +2045,8 @@ function PhaseContent({ phase }: { phase: DemoPhase }) {
       return <CampaignsView />;
     case "campaign-detail":
       return <CampaignDetailView />;
+    case "inspiration":
+      return <InspirationView />;
     case "create-post":
       return <CreatePostView />;
     case "finances":
