@@ -648,6 +648,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     nextStatus !== undefined ||
     postNow !== undefined ||
     nextCampaignId !== undefined ||
+    tiktokSettings !== undefined ||
+    youtubeSettings !== undefined ||
     (manualPostUrls !== undefined && creativePhase === undefined);
 
   // Statuses the creator can still edit / move out of via this PATCH route.
@@ -931,6 +933,66 @@ export async function PATCH(req: NextRequest, { params }: Params) {
             : {}),
         },
       });
+    }
+  }
+
+  // Settings-only update path. When the caller sends tiktokSettings /
+  // youtubeSettings WITHOUT changing accounts (postToAccountIds undefined),
+  // update the per-target compliance fields in place on the EXISTING
+  // PostTarget rows. This is what lets the planner edit a scheduled post's
+  // TikTok/YouTube settings (privacy, made-for-kids, title, etc.) after the
+  // initial schedule, as long as the post hasn't started publishing yet.
+  // The editable-statuses gate above already restricts this to
+  // SCHEDULED / FAILED / PENDING_APPROVAL / REJECTED, so a PUBLISHING or
+  // PUBLISHED post 409s before reaching here.
+  if (!postToAccountIds && (tiktokSettings || youtubeSettings)) {
+    const targets = await prisma.postTarget.findMany({
+      where: { scheduledPostId: id },
+      include: {
+        connectedAccount: { select: { id: true, platform: true, username: true } },
+      },
+    });
+    for (const t of targets) {
+      // Never rewrite already-PUBLISHED target settings — the live post on
+      // the platform was already published with the prior settings, and
+      // editing the row now would only mislead anyone reading the planner.
+      if (t.status === "PUBLISHED" || t.status === "PUBLISHING") continue;
+
+      const tt = tiktokSettings?.[t.connectedAccountId];
+      if (t.connectedAccount.platform === "TIKTOK" && tt) {
+        if (tt.isBrandedContent && tt.privacyLevel === "SELF_ONLY") {
+          return NextResponse.json(
+            {
+              error: `TikTok @${t.connectedAccount.username}: branded content cannot use the private (Only Me) privacy level.`,
+            },
+            { status: 400 },
+          );
+        }
+        await prisma.postTarget.update({
+          where: { id: t.id },
+          data: {
+            tiktokPrivacyLevel: tt.privacyLevel,
+            tiktokAllowComment: tt.allowComment,
+            tiktokAllowDuet: tt.allowDuet,
+            tiktokAllowStitch: tt.allowStitch,
+            tiktokIsBrandOrganic: tt.isBrandOrganic,
+            tiktokIsBrandedContent: tt.isBrandedContent,
+          },
+        });
+      }
+
+      const yt = youtubeSettings?.[t.connectedAccountId];
+      if (t.connectedAccount.platform === "YOUTUBE" && yt) {
+        await prisma.postTarget.update({
+          where: { id: t.id },
+          data: {
+            youtubeTitle: yt.title,
+            youtubePrivacy: yt.privacy,
+            youtubeMadeForKids: yt.madeForKids,
+            ...(yt.categoryId ? { youtubeCategoryId: yt.categoryId } : {}),
+          },
+        });
+      }
     }
   }
 
