@@ -92,6 +92,47 @@ export interface WarmupJobData {
   recordVideo?: boolean;
 }
 
+/**
+ * Cancel the queued warmup BullMQ jobs for a given post.
+ *
+ * Removes the delayed `warmup-pre-<postId>-<accountId>` and
+ * `warmup-post-<postId>-<accountId>` jobs from the warmup queue. If
+ * `accountIds` is not provided, the account IDs are derived from the
+ * post's PostTarget rows via Prisma.
+ *
+ * "Job not found" errors are swallowed — it is safe to call this even if
+ * no warmup was ever queued for the post.
+ */
+export async function cancelWarmupJobs(
+  postId: string,
+  accountIds?: string[],
+): Promise<void> {
+  let ids = accountIds;
+
+  if (!ids) {
+    // Lazy import to avoid circular dependency and keep the module
+    // usable in worker context where prisma may not be initialised yet.
+    const { prisma } = await import("@/lib/prisma");
+    const targets = await prisma.postTarget.findMany({
+      where: { scheduledPostId: postId },
+      select: { connectedAccountId: true },
+    });
+    ids = targets.map((t) => t.connectedAccountId);
+  }
+
+  for (const accountId of ids) {
+    for (const suffix of ["pre", "post"] as const) {
+      const jobId = `warmup-${suffix}-${postId}-${accountId}`;
+      try {
+        const job = await warmupQueue.getJob(jobId);
+        if (job) await job.remove();
+      } catch {
+        // Job not found or already completed — not an error condition.
+      }
+    }
+  }
+}
+
 // ─── Scrape queue (runs on Railway worker to avoid Vercel IP blocks) ────────
 
 export const scrapeQueue = new Queue("scrape-creator", {
