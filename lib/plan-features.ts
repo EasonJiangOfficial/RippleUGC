@@ -1,112 +1,104 @@
 /**
- * Free vs Pro feature comparison — the single source of truth.
+ * Shared plan comparison contract.
  *
- * Derived from lib/plan.ts (the enforced limits) and
- * docs/maps/plan-gating.md (the gated features). The pricing decision page
- * renders this list so the comparison stays accurate instead of hand-waved.
- *
- * When a limit or gated feature changes in lib/plan.ts or plan-gating.md,
- * update this list to match.
+ * The backend enforces these numeric limits in lib/plan.ts. This lower-case
+ * export is kept frontend-friendly for pricing and trial-decision surfaces.
  */
 
-/** A single comparison row across the two tiers. */
+export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
+
 export interface PlanFeature {
-  /** Human-readable feature name. */
+  feature: string;
+  /** Back-compat alias for existing pricing surfaces. */
   name: string;
-  /** What the Free tier gets — string for a value, false for "not included". */
-  free: string | false;
-  /** What the Pro tier gets — string for a value, true for "included". */
-  pro: string | true;
+  free: string | boolean;
+  pro: string | boolean;
+  max: string | boolean;
 }
 
-/**
- * Numeric limits enforced in lib/plan.ts. Kept here as named constants so the
- * comparison rows and any tests reference the same numbers.
- */
 export const PLAN_LIMITS = {
   free: {
-    dailyUploads: 3,
     campaigns: 1,
-    dailyRefreshes: 1,
+    postsPerDay: 3,
+    refreshesPerDay: 1,
+    warmupsPerDay: 0,
   },
   pro: {
-    dailyUploads: 30,
-    campaigns: 5,
-    // Pro daily view-refresh cap. Mirrors `SiteSettings.maxProRefreshes`
-    // (default 3 — see prisma/schema.prisma + the 20260523_pro_refresh_cap_3
-    // migration). Update both together if this number ever changes.
-    dailyRefreshes: 3,
+    campaigns: 3,
+    postsPerDay: 10,
+    refreshesPerDay: 3,
+    warmupsPerDay: 10,
+  },
+  max: {
+    campaigns: 7,
+    postsPerDay: 25,
+    refreshesPerDay: 5,
+    warmupsPerDay: 25,
   },
 } as const;
 
-/**
- * The full Free vs Pro feature matrix. Every feature RippleUGC offers is
- * listed so the user sees exactly what each tier does and does not include.
- */
 export const PLAN_FEATURES: readonly PlanFeature[] = [
   {
+    feature: "Schedule & auto-post to Instagram, TikTok & YouTube",
     name: "Schedule & auto-post to Instagram, TikTok & YouTube",
-    free: "Included",
-    pro: "Included",
+    free: true,
+    pro: true,
+    max: true,
   },
   {
-    name: "Connect social accounts",
-    free: "Included",
-    pro: "Included",
-  },
-  {
-    name: "Daily video uploads",
-    free: `${PLAN_LIMITS.free.dailyUploads} / day`,
-    pro: `${PLAN_LIMITS.pro.dailyUploads} / day`,
-  },
-  {
+    feature: "Campaigns",
     name: "Campaigns",
     free: `${PLAN_LIMITS.free.campaigns} campaign`,
     pro: `${PLAN_LIMITS.pro.campaigns} campaigns`,
+    max: `${PLAN_LIMITS.max.campaigns} campaigns`,
   },
   {
+    feature: "Posts per day",
+    name: "Posts per day",
+    free: `${PLAN_LIMITS.free.postsPerDay} / day`,
+    pro: `${PLAN_LIMITS.pro.postsPerDay} / day`,
+    max: `${PLAN_LIMITS.max.postsPerDay} / day`,
+  },
+  {
+    feature: "Daily view refreshes",
     name: "Daily view refreshes",
-    free: `${PLAN_LIMITS.free.dailyRefreshes} / day`,
-    pro: `${PLAN_LIMITS.pro.dailyRefreshes} / day`,
+    free: `${PLAN_LIMITS.free.refreshesPerDay} / day`,
+    pro: `${PLAN_LIMITS.pro.refreshesPerDay} / day`,
+    max: `${PLAN_LIMITS.max.refreshesPerDay} / day`,
   },
   {
-    name: "Performance dashboard & earnings tracking",
-    free: "Included",
-    pro: "Included",
+    feature: "Auto-warmups",
+    name: "Auto-warmups",
+    free: false,
+    pro: `${PLAN_LIMITS.pro.warmupsPerDay} / day`,
+    max: `${PLAN_LIMITS.max.warmupsPerDay} / day`,
   },
   {
+    feature: "Google Drive batch auto-import",
     name: "Google Drive batch auto-import",
     free: false,
     pro: true,
+    max: true,
   },
   {
-    name: "Post planner templates",
-    free: false,
-    pro: true,
-  },
-  {
+    feature: "Video inspiration scraper",
     name: "Video inspiration scraper",
     free: false,
     pro: true,
+    max: true,
   },
   {
-    name: "Inspiration Creators (trends, search & AI Ask)",
+    feature: "Research agent",
+    name: "Research agent",
     free: false,
-    pro: true,
+    pro: false,
+    max: true,
   },
   {
-    name: "Engagement scroll bot & account warmup",
-    free: false,
-    pro: true,
-  },
-  {
+    feature: "Auto-feedback via Discord & Slack",
     name: "Auto-feedback via Discord & Slack",
     free: false,
     pro: true,
-  },
-  {
-    name: "Priority support",
-    free: false,
-    pro: true,
+    max: true,
   },
 ] as const;

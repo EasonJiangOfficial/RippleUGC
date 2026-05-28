@@ -14,6 +14,7 @@ const patchSchema = z.object({
   postPostScrollMin: z.number().int().min(1).max(60).optional(),
   maxFreeRefreshes: z.number().int().min(0).max(100).optional(),
   maxProRefreshes: z.number().int().min(0).max(100).optional(),
+  maxMaxRefreshes: z.number().int().min(0).max(100).optional(),
   viewFreezeDays: z.number().int().min(1).max(365).optional(),
   maintenanceMode: z.boolean().optional(),
   // Inspiration settings

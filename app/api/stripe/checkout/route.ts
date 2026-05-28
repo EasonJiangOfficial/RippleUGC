@@ -1,15 +1,17 @@
 /**
  * POST /api/stripe/checkout
- * Body: { interval: "monthly" | "yearly" }
+ * Body: { tier: "PRO" | "MAX", interval: "monthly" | "yearly" }
  * Creates a Stripe Checkout session and returns the URL.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { stripe, PLANS } from "@/lib/stripe";
+import { stripe, PLANS, planForPriceId } from "@/lib/stripe";
+import { isRealStripeSubscriptionId } from "@/lib/plan";
 
 const schema = z.object({
+  tier: z.enum(["PRO", "MAX"]).default("PRO"),
   interval: z.enum(["monthly", "yearly"]),
 });
 
@@ -26,15 +28,18 @@ export async function POST(req: NextRequest) {
   const user = await prisma.user.findUnique({ where: { id: userId! } });
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
-  // Already on Pro
-  if (user.plan === "PRO" || user.plan === "ADMIN") {
+  // Already at or above the requested paid tier. PRO can still upgrade to MAX.
+  if (
+    user.plan === "ADMIN" ||
+    user.plan === parsed.data.tier
+  ) {
     return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
   }
 
   const priceId =
     parsed.data.interval === "yearly"
-      ? PLANS.PRO.yearlyPriceId
-      : PLANS.PRO.monthlyPriceId;
+      ? PLANS[parsed.data.tier].yearlyPriceId
+      : PLANS[parsed.data.tier].monthlyPriceId;
 
   // Get or create Stripe customer
   let customerId = user.stripeCustomerId ?? undefined;
@@ -48,6 +53,46 @@ export async function POST(req: NextRequest) {
     await prisma.user.update({
       where: { id: user.id },
       data: { stripeCustomerId: customerId },
+    });
+  }
+
+  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
+    const subscription = await stripe.subscriptions.retrieve(user.stripeSubscriptionId);
+    const existingItem = subscription.items.data[0];
+    if (!existingItem) {
+      return NextResponse.json(
+        { error: "Existing subscription has no billable item" },
+        { status: 409 },
+      );
+    }
+
+    const updatedSubscription = await stripe.subscriptions.update(
+      user.stripeSubscriptionId,
+      {
+        items: [{ id: existingItem.id, price: priceId }],
+        proration_behavior: "create_prorations",
+        metadata: { userId: user.id },
+      },
+    );
+    const updatedPriceId = updatedSubscription.items.data[0]?.price.id ?? priceId;
+    const updatedPlan = planForPriceId(updatedPriceId) ?? parsed.data.tier;
+    const planExpiresAt = updatedSubscription.cancel_at
+      ? new Date(updatedSubscription.cancel_at * 1000)
+      : null;
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        plan: updatedPlan,
+        stripeSubscriptionId: updatedSubscription.id,
+        stripePriceId: updatedPriceId,
+        planExpiresAt,
+        trialDecisionMade: true,
+      },
+    });
+
+    return NextResponse.json({
+      url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
     });
   }
 

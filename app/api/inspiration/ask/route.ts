@@ -9,14 +9,14 @@
  *      context.
  *   4. Returns the row id — the client polls GET /api/inspiration/ask/[id].
  *
- * Pro-gated. Degrades gracefully:
+ * Max-gated. Degrades gracefully:
  *  - 503 when OPENAI_API_KEY is missing (no embeddings → no retrieval).
  *  - When retrieval finds nothing, the row is created already `done` with a
  *    grounded "no data" answer (no job, no CLI call).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireProUser } from "@/lib/plan";
+import { requireMaxUser } from "@/lib/plan";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { inspirationAskQueue } from "@/lib/queue";
@@ -33,7 +33,7 @@ const askSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const { userId, error } = await requireProUser();
+  const { userId, error } = await requireMaxUser();
   if (error) return error;
 
   // Per-user rate limit (scenarios P0-6). Each Ask shells out to the Claude

@@ -12,6 +12,8 @@ import { startOfDay, subDays } from "date-fns";
 import { requireAdmin } from "@/lib/admin-auth";
 import { cancelStripeSubscription } from "@/lib/plan";
 import { z } from "zod";
+import { PRICING } from "@/lib/pricing-display";
+import { PLANS } from "@/lib/stripe";
 
 // ─── User row → response shape ─────────────────────────────────────────────
 // Shared by the Stats-tab leaderboard (topUsers) and the Manage-tab full
@@ -32,7 +34,7 @@ interface UserRowInput {
 
 function mapUserRow(u: UserRowInput) {
   const isTrialUser =
-    u.plan === "PRO" &&
+    (u.plan === "PRO" || u.plan === "MAX") &&
     !u.stripeSubscriptionId &&
     u.trialEndsAt &&
     u.trialEndsAt.getTime() > Date.now();
@@ -54,6 +56,26 @@ function mapUserRow(u: UserRowInput) {
     trialDaysLeft: isTrialUser ? trialDaysLeft : null,
     trialEndsAt: u.trialEndsAt?.toISOString() ?? null,
   };
+}
+
+export function monthlyRevenueForSubscription(user: {
+  plan: string;
+  stripePriceId: string | null;
+}): number {
+  switch (user.stripePriceId) {
+    case PLANS.PRO.monthlyPriceId:
+      return PRICING.pro.monthly;
+    case PLANS.PRO.yearlyPriceId:
+      return PRICING.pro.yearlyMonthly;
+    case PLANS.MAX.monthlyPriceId:
+      return PRICING.max.monthly;
+    case PLANS.MAX.yearlyPriceId:
+      return PRICING.max.yearlyMonthly;
+    default:
+      if (user.plan === "PRO") return PRICING.pro.monthly;
+      if (user.plan === "MAX") return PRICING.max.monthly;
+      return 0;
+  }
 }
 
 // ─── GET — return stats ──────────────────────────────────────────────────────
@@ -85,7 +107,7 @@ export async function GET(_req: NextRequest) {
     totalSessions,
     completedSessions,
     failedSessions,
-    activeSubscriptions,
+    activeSubscriptionUsers,
     // Signup trend (last 30 days, grouped by date)
     signupTrend,
     // Brand analytics
@@ -100,7 +122,7 @@ export async function GET(_req: NextRequest) {
     // User analytics
     prisma.user.count(),
     prisma.user.count({ where: { plan: "FREE" } }),
-    prisma.user.count({ where: { plan: "PRO" } }),
+    prisma.user.count({ where: { plan: { in: ["PRO", "MAX"] } } }),
     prisma.user.count({ where: { plan: "ADMIN" } }),
     prisma.user.count({
       where: {
@@ -170,11 +192,12 @@ export async function GET(_req: NextRequest) {
     prisma.engagementSession.count({ where: { status: "FAILED" } }),
 
     // Revenue
-    prisma.user.count({
+    prisma.user.findMany({
       where: {
-        plan: "PRO",
-        stripeSubscriptionId: { not: null },
+        plan: { in: ["PRO", "MAX"] },
+        stripeSubscriptionId: { startsWith: "sub_" },
       },
+      select: { plan: true, stripePriceId: true },
     }),
 
     // Signup trend — raw query to group by date
@@ -229,6 +252,11 @@ export async function GET(_req: NextRequest) {
   // Average posts per user
   const avgPostsPerUser =
     totalUsers > 0 ? Math.round((totalPosts / totalUsers) * 10) / 10 : 0;
+  const activeSubscriptions = activeSubscriptionUsers.length;
+  const mrr = activeSubscriptionUsers.reduce(
+    (sum, user) => sum + monthlyRevenueForSubscription(user),
+    0,
+  );
 
   return NextResponse.json({
     users: {
@@ -261,7 +289,7 @@ export async function GET(_req: NextRequest) {
     },
     revenue: {
       activeSubscriptions,
-      mrr: activeSubscriptions * 30, // $30/mo per PRO user
+      mrr,
     },
     brands: {
       total: totalBrands,
@@ -293,7 +321,7 @@ export async function GET(_req: NextRequest) {
 
 const updateUserSchema = z.object({
   userId: z.string().min(1),
-  plan: z.enum(["FREE", "PRO", "ADMIN"]).optional(),
+  plan: z.enum(["FREE", "PRO", "MAX", "ADMIN"]).optional(),
   // adminRole is a separate field from `plan`: it controls /admin access AND
   // the posting-gate bypass in canPostForUser(). Flipping plan does NOT
   // change adminRole. Self-demotion is allowed (we don't block the caller
@@ -373,7 +401,7 @@ export async function PATCH(req: NextRequest) {
       updateData.stripeSubscriptionId = null;
       updateData.stripePriceId = null;
       updateData.planExpiresAt = null;
-    } else if (plan === "PRO" || plan === "ADMIN") {
+    } else if (plan === "PRO" || plan === "MAX" || plan === "ADMIN") {
       // Mark as admin-override so syncPlanFromStripe doesn't downgrade
       updateData.stripeSubscriptionId = "admin-override";
     }
@@ -394,7 +422,7 @@ export async function PATCH(req: NextRequest) {
       updateData.stripeSubscriptionId = null;
     } else {
       updateData.trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000);
-      updateData.plan = "PRO";
+      updateData.plan = "MAX";
       // Clear subscription so syncPlanFromStripe treats this as a trial user
       updateData.stripeSubscriptionId = null;
     }

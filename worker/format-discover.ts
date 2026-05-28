@@ -144,15 +144,16 @@ const formatDiscoveryWorker = new Worker<FormatDiscoveryJobData>(
           continue;
         }
 
-        // Layer (c): name fuzzy dedup (post-LLM).
+        // Layer (c+) post-LLM: name fuzzy + structural description embedding
+        // + final LLM structural judge.
         const postLlm = await isDuplicateOfExistingFormat(
           candidate,
-          llmOut.name,
+          llmOut,
         );
         if (postLlm.duplicate) {
           skippedNameDup++;
           console.log(
-            `[format-discover] skip post-LLM name dup: ${postLlm.reason}`,
+            `[format-discover] skip post-LLM dup: ${postLlm.reason}`,
           );
           continue;
         }

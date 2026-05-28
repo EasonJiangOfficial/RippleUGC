@@ -26,7 +26,7 @@
  */
 import Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
-import { getStripe } from "@/lib/stripe";
+import { getStripe, planForPriceId } from "@/lib/stripe";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
@@ -47,11 +47,12 @@ export interface ReconciliationReport {
  */
 export function expectedPlanFromStatus(
   status: Stripe.Subscription.Status,
-): "PRO" | "FREE" | null {
+  priceId?: string | null,
+): "PRO" | "MAX" | "FREE" | null {
   switch (status) {
     case "active":
     case "trialing":
-      return "PRO";
+      return priceId ? planForPriceId(priceId) : "PRO";
     case "canceled":
     case "incomplete_expired":
       return "FREE";
@@ -150,7 +151,8 @@ export async function runStripeReconciliation(): Promise<ReconciliationReport> {
       continue;
     }
 
-    const expected = expectedPlanFromStatus(subscription.status);
+    const priceId = subscription.items?.data[0]?.price.id ?? null;
+    const expected = expectedPlanFromStatus(subscription.status, priceId);
     if (expected === null) {
       // Transient/dunning state — neither plan is "wrong". Skip.
       continue;

@@ -199,8 +199,8 @@ function renderTrialExpiryHtml(daysLeft: number): {
     : `Your free trial expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`;
 
   const body = isExpired
-    ? "Your 7-day free trial has ended. Upgrade to Pro to keep scheduling and publishing posts."
-    : "Your free trial is ending soon. Upgrade to Pro to keep full access to scheduling, campaigns, and publishing.";
+    ? "Your 7-day free trial has ended. Choose a plan to keep scheduling and publishing posts."
+    : "Your free trial is ending soon. Choose a plan to keep full access to scheduling, campaigns, and publishing.";
 
   return {
     subject,
@@ -208,7 +208,7 @@ function renderTrialExpiryHtml(daysLeft: number): {
       `${emailEyebrow()}
        ${emailHeading(headline)}
        <p style="color:${EMAIL_BRAND.body};margin:0 0 20px;line-height:1.55;font-size:15px;">${body}</p>
-       ${emailButton(url, "Upgrade to Pro")}
+       ${emailButton(url, "Choose a plan")}
        ${emailFootnote("You're receiving this because your RippleUGC trial is ending soon.")}`,
       480,
     ),

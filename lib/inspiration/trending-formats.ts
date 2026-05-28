@@ -7,6 +7,10 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { exampleVideoQueue } from "@/lib/queue";
 import { parseVideoUrl } from "@/lib/scrape/fetch-single-video";
+import {
+  embedFormatDescriptionIdentity,
+  toVectorLiteral,
+} from "./format-description-embedding";
 
 // ─── Zod schemas ────────────────────────────────────────────────────────────
 
@@ -204,6 +208,22 @@ async function enqueueExampleVideo(id: string, jobIdPrefix: string): Promise<voi
   }
 }
 
+async function buildDescriptionEmbeddingLiteral(parts: {
+  name: string;
+  description: string;
+}): Promise<string | null> {
+  try {
+    const embedding = await embedFormatDescriptionIdentity(parts);
+    return embedding ? toVectorLiteral(embedding) : null;
+  } catch (err) {
+    console.warn(
+      "[trending-formats] description embedding skipped:",
+      err instanceof Error ? err.message : String(err),
+    );
+    return null;
+  }
+}
+
 // ─── Read ───────────────────────────────────────────────────────────────────
 
 /**
@@ -286,6 +306,10 @@ export async function createTrendingFormat(
     raw: v.postUrl,
     parsed: parseVideoUrl(v.postUrl),
   }));
+  const descriptionEmbeddingLiteral = await buildDescriptionEmbeddingLiteral({
+    name: input.name,
+    description: input.description,
+  });
 
   const format = await prisma.$transaction(async (tx) => {
     const created = await tx.trendingFormat.create({
@@ -296,6 +320,14 @@ export async function createTrendingFormat(
         sortOrder: input.sortOrder ?? 0,
       },
     });
+
+    if (descriptionEmbeddingLiteral) {
+      await tx.$executeRaw`
+        UPDATE "TrendingFormat"
+        SET "descriptionEmbedding" = ${descriptionEmbeddingLiteral}::vector
+        WHERE "id" = ${created.id}
+      `;
+    }
 
     await replaceNicheTags(
       tx,
@@ -342,6 +374,8 @@ export async function updateTrendingFormat(
     where: { id: input.id },
     select: {
       id: true,
+      name: true,
+      description: true,
       niches: { select: { nicheId: true, kind: true } },
     },
   });
@@ -376,6 +410,14 @@ export async function updateTrendingFormat(
         }))
       : null;
 
+  const descriptionEmbeddingLiteral =
+    input.name !== undefined || input.description !== undefined
+      ? await buildDescriptionEmbeddingLiteral({
+          name: input.name ?? existing.name,
+          description: input.description ?? existing.description,
+        })
+      : null;
+
   const result = await prisma.$transaction(async (tx) => {
     const data: {
       name?: string;
@@ -389,6 +431,14 @@ export async function updateTrendingFormat(
     if (input.sortOrder !== undefined) data.sortOrder = input.sortOrder;
 
     await tx.trendingFormat.update({ where: { id: input.id }, data });
+
+    if (descriptionEmbeddingLiteral) {
+      await tx.$executeRaw`
+        UPDATE "TrendingFormat"
+        SET "descriptionEmbedding" = ${descriptionEmbeddingLiteral}::vector
+        WHERE "id" = ${input.id}
+      `;
+    }
 
     if (
       input.currentNicheIds !== undefined ||

@@ -4,7 +4,7 @@
  *
  * POST /api/dashboard
  * Triggers a view count refresh. Daily caps live in SiteSettings
- * (`maxFreeRefreshes` / `maxProRefreshes`) — defaults: FREE 1/day, PRO 3/day.
+ * (`maxFreeRefreshes` / `maxProRefreshes` / `maxMaxRefreshes`).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
@@ -219,7 +219,13 @@ export async function GET(_req: NextRequest) {
   // Admin gate is `adminRole === "ADMIN"`, NOT plan. See POST handler for
   // the full rationale (plan = billing, adminRole = platform permission).
   const isAdmin = user?.adminRole === "ADMIN";
-  const maxRefreshes = (plan === "PRO" || isAdmin) ? siteSettings.maxProRefreshes : siteSettings.maxFreeRefreshes;
+  const maxRefreshes = isAdmin
+    ? Number.POSITIVE_INFINITY
+    : plan === "MAX"
+      ? siteSettings.maxMaxRefreshes
+      : plan === "PRO"
+        ? siteSettings.maxProRefreshes
+        : siteSettings.maxFreeRefreshes;
   const isToday =
     user?.dashboardRefreshDate &&
     isSameUtcDay(user.dashboardRefreshDate, new Date());
@@ -405,7 +411,13 @@ export async function POST(_req: NextRequest) {
   const settings = await getSiteSettings();
   const plan = user.plan as string;
   const isAdmin = user.adminRole === "ADMIN";
-  const maxRefreshes = (plan === "PRO" || isAdmin) ? settings.maxProRefreshes : settings.maxFreeRefreshes;
+  const maxRefreshes = isAdmin
+    ? Number.POSITIVE_INFINITY
+    : plan === "MAX"
+      ? settings.maxMaxRefreshes
+      : plan === "PRO"
+        ? settings.maxProRefreshes
+        : settings.maxFreeRefreshes;
   // Capture `now` ONCE — the same instant drives both the UTC-day comparison
   // and the row stamp. Re-evaluating `new Date()` in two places can land on
   // opposite sides of 00:00 UTC, which would increment today's count but
@@ -421,7 +433,7 @@ export async function POST(_req: NextRequest) {
     return NextResponse.json(
       {
         error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
-          plan === "FREE" ? "Upgrade to Pro for more daily refreshes." : ""
+          plan === "FREE" ? "Upgrade for more daily refreshes." : ""
         }`,
         refreshCount: currentCount,
         maxRefreshes,
@@ -447,7 +459,7 @@ export async function POST(_req: NextRequest) {
     return NextResponse.json(
       {
         error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
-          plan === "FREE" ? "Upgrade to Pro for more daily refreshes." : ""
+          plan === "FREE" ? "Upgrade for more daily refreshes." : ""
         }`,
         refreshCount: maxRefreshes,
         maxRefreshes,

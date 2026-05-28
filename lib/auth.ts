@@ -145,14 +145,14 @@ export const authOptions: NextAuthOptions = {
           return true;
         }
 
-        // No existing user — create new one with PRO trial
+        // No existing user — create new one with MAX trial
         const newUser = await prisma.user.create({
           data: {
             email: profile.email,
             name: profile.name ?? null,
             image: (profile as { picture?: string }).picture ?? null,
             emailVerified: true,
-            plan: "PRO",
+            plan: "MAX",
             trialEndsAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
           },
         });

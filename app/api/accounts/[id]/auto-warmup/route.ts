@@ -5,6 +5,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
+import {
+  PLAN_LIMITS,
+  canCreateWarmupSession,
+  countWarmupSessionsCreatedToday,
+  type Plan,
+} from "@/lib/plan";
 
 const schema = z.object({
   autoWarmup: z.boolean(),
@@ -41,6 +47,40 @@ export async function PATCH(
         { error: "Link browser session cookies before enabling auto warmup" },
         { status: 400 }
       );
+    }
+
+    if (parsed.data.autoWarmup) {
+      const user = await prisma.user.findUnique({
+        where: { id: userId! },
+        select: { plan: true, trialEndsAt: true },
+      });
+      if (!user) {
+        return NextResponse.json({ error: "User not found" }, { status: 404 });
+      }
+
+      const trialActive =
+        user.trialEndsAt !== null && user.trialEndsAt.getTime() > Date.now();
+      const plan = trialActive ? "MAX" : (user.plan as Plan);
+      const limit = PLAN_LIMITS[plan].warmupsPerDay;
+      if (limit <= 0) {
+        return NextResponse.json(
+          { error: "Auto warmup is available on Pro and Max plans." },
+          { status: 403 },
+        );
+      }
+
+      const warmupsToday = await countWarmupSessionsCreatedToday(userId!);
+      if (warmupsToday >= limit) {
+        return NextResponse.json(
+          { error: `Daily auto warmup limit reached (${warmupsToday}/${limit}).` },
+          { status: 429 },
+        );
+      }
+
+      const sessionCheck = await canCreateWarmupSession(userId!);
+      if (!sessionCheck.allowed) {
+        return NextResponse.json({ error: sessionCheck.reason }, { status: 429 });
+      }
     }
 
     await prisma.connectedAccount.update({

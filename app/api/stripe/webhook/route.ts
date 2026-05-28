@@ -3,7 +3,7 @@
  * Receives Stripe events and keeps our DB in sync with subscription state.
  *
  * Events handled:
- *  - checkout.session.completed     → activate PRO (subscription) OR
+ *  - checkout.session.completed     → activate paid plan (subscription) OR
  *                                     mark a Portfolio PAID (one-time payment)
  *  - invoice.paid                   → renew PRO
  *  - customer.subscription.deleted  → downgrade to FREE
@@ -21,7 +21,7 @@
  *     same code path — the event was never authenticated).
  */
 import { NextRequest, NextResponse } from "next/server";
-import { stripe } from "@/lib/stripe";
+import { planForPriceId, stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/prisma";
 import type Stripe from "stripe";
 import { markPaid } from "@/lib/portfolio/lifecycle";
@@ -119,6 +119,11 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   if (!user) return;
 
   const priceId = subscription.items.data[0]?.price.id ?? null;
+  const plan = priceId ? planForPriceId(priceId) : null;
+  if (!plan) {
+    console.error("[stripe/webhook] unknown subscription price id:", priceId);
+    return;
+  }
   // cancel_at is the scheduled cancellation date (null if not cancelling)
   const planExpiresAt = subscription.cancel_at
     ? new Date(subscription.cancel_at * 1000)
@@ -127,7 +132,7 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   await prisma.user.update({
     where: { id: user.id },
     data: {
-      plan: "PRO",
+      plan,
       stripeSubscriptionId: subscription.id,
       stripePriceId: priceId,
       planExpiresAt,

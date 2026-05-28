@@ -37,7 +37,7 @@ import {
 // from this file's old local copy.
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import { publishPostEvent } from "@/lib/redis-pubsub";
-import { canUploadVideo } from "@/lib/plan";
+import { canUploadVideo, PLAN_LIMITS, type Plan } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import { generateHashes } from "@/lib/matching/hash";
@@ -58,6 +58,32 @@ import cron from "node-cron";
 import { withCronLock } from "@/lib/cron-lock";
 import { writeHeartbeat, writeWorkerStarted } from "@/lib/worker-heartbeat";
 import type { ServiceName } from "@/lib/worker-heartbeat";
+
+function effectivePlanForWarmups(user: {
+  plan: string;
+  trialEndsAt: Date | null;
+}): Plan {
+  if (user.plan === "ADMIN") return "ADMIN";
+  if (user.trialEndsAt && user.trialEndsAt.getTime() > Date.now()) return "MAX";
+  return user.plan as Plan;
+}
+
+async function canQueueWarmupForUser(userId: string, plan: Plan): Promise<boolean> {
+  const limit = PLAN_LIMITS[plan].warmupsPerDay;
+  if (limit === Infinity) return true;
+  if (limit <= 0) return false;
+  const now = new Date();
+  const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const tomorrowStart = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000);
+  const usedToday = await prisma.engagementSession.count({
+    where: {
+      createdAt: { gte: todayStart, lt: tomorrowStart },
+      sessionType: { in: ["pre-post", "post-post"] },
+      connectedAccount: { userId },
+    },
+  });
+  return usedToday < limit;
+}
 import {
   withWorkerAlerts,
   attachWorkerEventAlerts,
@@ -187,6 +213,8 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           select: {
             email: true,
             adminRole: true,
+            plan: true,
+            trialEndsAt: true,
             name: true,
             emailOnPostSuccess: true,
             emailOnPostFailure: true,
@@ -248,6 +276,7 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     };
 
     await log("INFO", `Publishing started — ${post.targets.length} target(s)`);
+    const warmupPlan = effectivePlanForWarmups(post.user);
 
     // Pre-post warmup: queue 5-min warmup for accounts with autoWarmup enabled.
     // YouTube uses an API-only flow with no browser bot, so it never warms up.
@@ -266,6 +295,11 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
       const warmupSessionIds: string[] = [];
 
       for (const account of warmupAccounts) {
+        const withinWarmupCap = await canQueueWarmupForUser(account.userId, warmupPlan);
+        if (!withinWarmupCap) {
+          await log("WARN", `Daily auto-warmup limit reached for ${warmupPlan}; skipping remaining pre-post warmups`);
+          break;
+        }
         const session = await prisma.engagementSession.create({
           data: {
             connectedAccountId: account.id,
@@ -895,6 +929,11 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
       await log("INFO", `Post-post warmup for ${warmupAccounts.length} account(s)...`);
       const { warmupQueue } = await import("@/lib/queue");
       for (const account of warmupAccounts) {
+        const withinWarmupCap = await canQueueWarmupForUser(account.userId, warmupPlan);
+        if (!withinWarmupCap) {
+          await log("WARN", `Daily auto-warmup limit reached for ${warmupPlan}; skipping remaining post-post warmups`);
+          break;
+        }
         const session = await prisma.engagementSession.create({
           data: {
             connectedAccountId: account.id,
@@ -1404,9 +1443,9 @@ cron.schedule("0 9 * * *", () => {
 // ─── Trial-end notification cron — runs daily at 09:30 ──────────────────────
 //
 // IMPORTANT: trial end does NOT auto-downgrade the plan and does NOT charge.
-// When a 7-day trial lapses the user keeps plan: "PRO" in the DB; the app
+// When a 7-day trial lapses the user keeps plan: "MAX" in the DB; the app
 // instead force-redirects them to the pricing decision page (/pricing/decide)
-// where they explicitly choose Free or Pro. That decision flips
+// where they explicitly choose Free or a paid plan. That decision flips
 // `trialDecisionMade` (see app/api/pricing/decision/*). This cron's ONLY job
 // is to send notification emails — it never mutates a plan.
 //
@@ -1429,10 +1468,10 @@ cron.schedule("30 9 * * *", () => {
 
       const users = await prisma.user.findMany({
         where: {
-          // Trial users are plan: "PRO" with no real Stripe subscription.
+          // Trial users are plan: "MAX" with no real Stripe subscription.
           // Once they make a decision (trialDecisionMade) or actually
           // subscribe, they no longer need a trial-end nudge.
-          plan: "PRO",
+          plan: "MAX",
           stripeSubscriptionId: null,
           trialDecisionMade: false,
           trialEndsAt: {

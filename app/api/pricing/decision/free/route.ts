@@ -14,6 +14,7 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { needsTrialDecision } from "@/lib/trial-gate";
+import { cancelStripeSubscription, isRealStripeSubscriptionId } from "@/lib/plan";
 
 export async function POST() {
   const { userId, error } = await requireSession();
@@ -42,9 +43,19 @@ export async function POST() {
     );
   }
 
+  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
+    await cancelStripeSubscription(userId!);
+  }
+
   await prisma.user.update({
     where: { id: userId! },
-    data: { plan: "FREE", trialDecisionMade: true },
+    data: {
+      plan: "FREE",
+      trialDecisionMade: true,
+      stripeSubscriptionId: null,
+      stripePriceId: null,
+      planExpiresAt: null,
+    },
   });
 
   // Auto warmup is a Pro-only feature — disable it on every connected
