@@ -76,7 +76,7 @@ export async function sendBrandInviteEmail(
 
   const primary = isValidHexColor(params.brandColors?.primary)
     ? params.brandColors!.primary!
-    : "#7c3aed";
+    : "#2563eb";
   const buttonText = contrastTextColor(primary);
   const logoUrl = params.brandLogo && /^https?:\/\//.test(params.brandLogo)
     ? params.brandLogo
