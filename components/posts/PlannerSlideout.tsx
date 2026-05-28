@@ -50,6 +50,7 @@ import {
 import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
 import { useSession } from "next-auth/react";
 import { format } from "date-fns";
+import { parseDatetimeLocal } from "@/lib/calendar-grid";
 import { timeAgo } from "@/lib/relative-time";
 import {
   usePlannerDraft,
@@ -560,11 +561,17 @@ export function PlannerSlideout({
       setSelectedCampaignId(initialCampaignId);
       setInspirationVideoId(null);
 
-      // Pre-fill schedule with the day at 9:00 AM
+      // Pre-fill schedule with the day at 9:00 AM.
+      // parseDatetimeLocal("yyyy-MM-dd") returns local midnight — using new
+      // Date("yyyy-MM-dd") parses as UTC midnight and shifts the day one day
+      // backward in any negative-offset locale (e.g. UTC-5 sees "2026-05-15"
+      // as May 14 19:00 local → setHours(9) → May 14 09:00 → wrong cell).
       if (prefillDate) {
-        const d = new Date(prefillDate);
-        d.setHours(9, 0, 0, 0);
-        setScheduledAt(toLocalDatetimeString(d));
+        const d = parseDatetimeLocal(prefillDate);
+        if (d) {
+          d.setHours(9, 0, 0, 0);
+          setScheduledAt(toLocalDatetimeString(d));
+        }
       }
 
       // Pre-select all valid accounts
