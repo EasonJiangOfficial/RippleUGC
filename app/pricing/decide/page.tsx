@@ -7,6 +7,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import { PRICING } from "@/lib/pricing-display";
+import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { Check, X, Crown, Rocket, Sparkles } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
@@ -117,21 +118,8 @@ export default function PricingDecidePage() {
     );
   }
 
+  // Order: Pro (left) · Free (middle) · Max (right).
   const cards = [
-    {
-      key: "max" as const,
-      label: "Ripple Max",
-      price: PRICING.max,
-      accent: "text-violet-500",
-      btn: "bg-violet-600 hover:bg-violet-500",
-      border: "border-violet-500/40",
-      glow: "primary" as const,
-      badge: "Your trial plan",
-      icon: Rocket,
-      cta: "Keep Max",
-      onClick: () => choosePaid("max"),
-      tierCol: "max" as const,
-    },
     {
       key: "pro" as const,
       label: "Creator Pro",
@@ -159,6 +147,20 @@ export default function PricingDecidePage() {
       cta: "Downgrade to Free",
       onClick: chooseFree,
       tierCol: "free" as const,
+    },
+    {
+      key: "max" as const,
+      label: "Ripple Max",
+      price: PRICING.max,
+      accent: "text-violet-500",
+      btn: "bg-violet-600 hover:bg-violet-500",
+      border: "border-violet-500/40",
+      glow: "primary" as const,
+      badge: "Your trial plan",
+      icon: Rocket,
+      cta: "Keep Max",
+      onClick: () => choosePaid("max"),
+      tierCol: "max" as const,
     },
   ];
 
@@ -242,6 +244,13 @@ export default function PricingDecidePage() {
                     <span className="text-themed-dim">Essentials only. No inspiration or research agent.</span>
                   )}
                 </p>
+                {c.key !== "free" && (
+                  <PlanEarningsBadge
+                    plan={c.key}
+                    variant="themed"
+                    className="mb-5"
+                  />
+                )}
                 <button
                   onClick={c.onClick}
                   disabled={action !== null}
