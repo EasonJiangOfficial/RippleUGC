@@ -6,6 +6,17 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { parseCreatorInput } from "@/lib/inspiration/parse-creator-url";
 
+/**
+ * Only surface creator videos POSTED within this window on the popular-creators
+ * preview, so the cards reflect what's working right now rather than an
+ * all-time viral hit from years ago. The daily sync worker keeps these fresh.
+ */
+const POPULAR_VIDEO_RECENCY_DAYS = 30;
+
+function recentVideoCutoff(): Date {
+  return new Date(Date.now() - POPULAR_VIDEO_RECENCY_DAYS * 24 * 60 * 60 * 1000);
+}
+
 // ─── Zod schemas ────────────────────────────────────────────────────────────
 
 export const setPopularSchema = z
@@ -98,6 +109,7 @@ export interface PopularCreator {
 export async function listPopularCreators(
   nicheId?: string,
 ): Promise<PopularCreator[]> {
+  const recentOnly = { postedAt: { gte: recentVideoCutoff() } };
   const creators = await prisma.publicCreator.findMany({
     where: {
       isPopular: true,
@@ -105,8 +117,11 @@ export async function listPopularCreators(
     },
     orderBy: [{ popularRank: "asc" }, { followerCount: "desc" }],
     include: {
-      _count: { select: { videos: true } },
+      // Count only videos within the recency window so the card's video count
+      // matches the previews shown below it.
+      _count: { select: { videos: { where: recentOnly } } },
       videos: {
+        where: recentOnly,
         orderBy: { viewCount: "desc" },
         take: 3,
         select: {
