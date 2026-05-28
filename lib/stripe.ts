@@ -24,30 +24,36 @@ export const stripe = new Proxy({} as Stripe, {
 /** Trial duration in milliseconds (7 days). */
 export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * Stripe price IDs come from env ONLY (no hardcoded IDs). Required in every
+ * runtime that runs checkout / the webhook / Stripe reconcile:
+ *   STRIPE_PRICE_MONTHLY, STRIPE_PRICE_YEARLY            (Pro)
+ *   STRIPE_PRICE_MAX_MONTHLY, STRIPE_PRICE_MAX_YEARLY    (Max)
+ * Empty-string fallback keeps types as string and avoids an import-time
+ * crash; checkout/webhook surface a clear error if a price id is missing.
+ */
 export const PLANS = {
   PRO: {
     name: "Pro",
     maxPosts: Infinity,
     maxCampaigns: Infinity,
-    monthlyPriceId:
-      process.env.STRIPE_PRICE_MONTHLY ?? "price_1TbxdfFDeEerKtlLamF2v0dA",
-    yearlyPriceId:
-      process.env.STRIPE_PRICE_YEARLY ?? "price_1TbxdfFDeEerKtlLwFofFweL",
+    monthlyPriceId: process.env.STRIPE_PRICE_MONTHLY ?? "",
+    yearlyPriceId: process.env.STRIPE_PRICE_YEARLY ?? "",
   },
   MAX: {
     name: "Max",
     maxPosts: Infinity,
     maxCampaigns: Infinity,
-    monthlyPriceId:
-      process.env.STRIPE_PRICE_MAX_MONTHLY ?? "price_1Tbxf1FDeEerKtlLQs4LA7Sg",
-    yearlyPriceId:
-      process.env.STRIPE_PRICE_MAX_YEARLY ?? "price_1TbxfTFDeEerKtlLef8Em4Lj",
+    monthlyPriceId: process.env.STRIPE_PRICE_MAX_MONTHLY ?? "",
+    yearlyPriceId: process.env.STRIPE_PRICE_MAX_YEARLY ?? "",
   },
 } as const;
 
 export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
 
 export function planForPriceId(priceId: string): "PRO" | "MAX" | null {
+  // Empty env → empty id; never match a real Stripe price against "".
+  if (!priceId) return null;
   if (
     priceId === PLANS.PRO.monthlyPriceId ||
     priceId === PLANS.PRO.yearlyPriceId
