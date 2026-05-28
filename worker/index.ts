@@ -124,27 +124,34 @@ async function heartbeat(
 
 // ─── Publish worker ──────────────────────────────────────────────────────────
 
-// Worker boot health check: log a clear WARN if the active non-admin
-// provider needs an env var that is missing. Do NOT throw — this worker
-// entry boots Inspiration / format-discover / engagement / outbox /
-// drive-watch alongside the publish handler; a missing publish key
-// should not kill all the others. The publish handler itself still
-// throws inside the provider (`getApiKey()` in lib/providers/post-for-me.ts),
-// which surfaces the same error per-job once a publish is attempted.
-function warnIfRequiredProviderEnvMissing() {
-  if (
-    resolveNonAdminProvider() === "POST_FOR_ME" &&
-    !process.env.POST_FOR_ME_API_KEY
-  ) {
-    console.error(
-      "[worker] POST_FOR_ME_API_KEY is MISSING — publish-post jobs picked up by this replica will fail with the same error every time. Set it on this Railway service (or stop this replica from listening on the publish-post queue).",
-    );
-  }
+// Publish-worker gate. The publish-post queue is load-balanced across every
+// replica that calls `new Worker("publish-post")`. Before this gate, the same
+// `worker/index.ts` ran on multiple Railway services (Scheduler-Poster,
+// Inspiration-Scraper, prepost-warmup) — only Scheduler-Poster had
+// POST_FOR_ME_API_KEY as a sealed Railway var, so whenever the queue routed a
+// publish job to one of the other replicas it failed with "POST_FOR_ME_API_KEY
+// is missing" and the user had to manually retry (which ran in Vercel where
+// the key WAS set, so retry succeeded). That retry-roulette is the root cause
+// of Bug 1.
+//
+// The fix: only register the publish-post Worker on replicas that actually
+// have the key. Keyless replicas skip Worker registration entirely, so the
+// queue routes around them. No Railway env var changes needed — each replica
+// reads its own runtime env. Inspiration / engagement / drive-watch / crons
+// keep running on all replicas as before.
+const PUBLISH_WORKER_DISABLED =
+  resolveNonAdminProvider() === "POST_FOR_ME" &&
+  !process.env.POST_FOR_ME_API_KEY;
+
+if (PUBLISH_WORKER_DISABLED) {
+  console.warn(
+    "[worker] POST_FOR_ME_API_KEY missing on this replica — NOT registering publish-post Worker. Other workers (inspiration, engagement, drive-watch, crons) continue normally; publish jobs will route to a replica that has the key.",
+  );
+} else {
+  console.log("[worker] publish-post Worker registered on this replica.");
 }
 
-warnIfRequiredProviderEnvMissing();
-
-const worker = new Worker<PublishJobData>(
+const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
   "publish-post",
   withWorkerAlerts<PublishJobData, void>(
     {
@@ -912,20 +919,22 @@ const worker = new Worker<PublishJobData>(
   { connection: getRedisConnection(), concurrency: 5, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
 );
 
-attachWorkerEventAlerts(worker, ALERT_SOURCES.PUBLISH_POST);
+if (worker) {
+  attachWorkerEventAlerts(worker, ALERT_SOURCES.PUBLISH_POST);
 
-worker.on("completed", (job) => {
-  console.log(`[worker] Job ${job.id} completed`);
-  heartbeat("posting-bot", "ok", `Published post ${job.id}`);
-});
+  worker.on("completed", (job) => {
+    console.log(`[worker] Job ${job.id} completed`);
+    heartbeat("posting-bot", "ok", `Published post ${job.id}`);
+  });
 
-worker.on("failed", (job, err) => {
-  console.error(
-    `[worker] Job ${job?.id} failed (attempt ${job?.attemptsMade}):`,
-    err.message
-  );
-  heartbeat("posting-bot", "error", `Job ${job?.id} failed: ${err.message}`);
-});
+  worker.on("failed", (job, err) => {
+    console.error(
+      `[worker] Job ${job?.id} failed (attempt ${job?.attemptsMade}):`,
+      err.message
+    );
+    heartbeat("posting-bot", "error", `Job ${job?.id} failed: ${err.message}`);
+  });
+}
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
 
