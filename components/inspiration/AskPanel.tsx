@@ -2,7 +2,17 @@
 
 import { useState, useRef, useEffect, Fragment, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Sparkles, Send, Loader2, ArrowUpRight, RotateCcw } from "lucide-react";
+import {
+  Sparkles,
+  Send,
+  Loader2,
+  ArrowUpRight,
+  RotateCcw,
+  History,
+  Trash2,
+  X,
+  ChevronDown,
+} from "lucide-react";
 import { CitationCard } from "./CitationCard";
 import type { AskCitation } from "@/lib/inspiration/ask";
 
@@ -10,6 +20,20 @@ interface ChatTurn {
   role: "user" | "assistant";
   text: string;
   citations?: AskCitation[];
+}
+
+/** A single past ask as returned by GET /api/inspiration/ask. */
+interface HistoryItem {
+  id: string;
+  question: string;
+  answer: string | null;
+  status: "pending" | "done" | "failed";
+  createdAt: string;
+}
+
+interface HistoryListResponse {
+  items: HistoryItem[];
+  nextCursor: string | null;
 }
 
 const SUGGESTIONS = [
@@ -37,6 +61,21 @@ interface AskPollResponse {
   answer: string | null;
 }
 
+/** Format a date as a compact relative string (e.g. "3 min ago", "2 days ago"). */
+function relativeTime(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const seconds = Math.floor(diff / 1000);
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days}d ago`;
+  const months = Math.floor(days / 30);
+  return `${months}mo ago`;
+}
+
 /**
  * Ask panel — the hero of the Inspiration page. A RAG research console: ask a
  * question, the agent answers grounded in real trending videos, creators, and
@@ -45,6 +84,11 @@ interface AskPollResponse {
  * The Ask agent runs the Claude Code CLI on the Railway worker (it can't run in
  * a Vercel function), so the flow is async: POST /api/inspiration/ask kicks off
  * a query, then the client polls GET /api/inspiration/ask/[id] until ready.
+ *
+ * History: a collapsible drawer lists the user's past questions fetched from
+ * GET /api/inspiration/ask. Clicking a past item loads it back into the panel.
+ * Each item has a trash affordance that calls DELETE /api/inspiration/ask/[id]
+ * with optimistic removal.
  */
 export function AskPanel() {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
@@ -54,12 +98,68 @@ export function AskPanel() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hasConversation = turns.length > 0 || loading;
 
+  // History drawer state.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
   useEffect(() => {
     scrollRef.current?.scrollTo({
       top: scrollRef.current.scrollHeight,
       behavior: "smooth",
     });
   }, [turns, loading]);
+
+  /** Fetch the first page of history when the drawer opens. */
+  async function openHistory() {
+    setHistoryOpen(true);
+    if (historyItems.length > 0) return; // already loaded
+    await loadHistoryPage();
+  }
+
+  async function loadHistoryPage(cursor?: string) {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const url = new URL("/api/inspiration/ask", window.location.origin);
+      if (cursor) url.searchParams.set("before", cursor);
+      const res = await fetch(url.toString());
+      const data = (await res.json()) as HistoryListResponse & { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? "Failed to load history.");
+      }
+      setHistoryItems((prev) => (cursor ? [...prev, ...data.items] : data.items));
+      setHistoryNextCursor(data.nextCursor);
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : "Failed to load history.");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  /** Optimistically remove an item, then call DELETE. */
+  async function deleteHistoryItem(id: string) {
+    setHistoryItems((prev) => prev.filter((i) => i.id !== id));
+    try {
+      await fetch(`/api/inspiration/ask/${id}`, { method: "DELETE" });
+    } catch {
+      // If the delete fails, reload to restore the actual state.
+      await loadHistoryPage();
+    }
+  }
+
+  /** Load a past Q&A back into the panel conversation. */
+  function loadHistoryEntry(item: HistoryItem) {
+    setHistoryOpen(false);
+    setError(null);
+    const assistantText = item.answer ?? "";
+    setTurns([
+      { role: "user", text: item.question },
+      { role: "assistant", text: assistantText, citations: [] },
+    ]);
+  }
 
   /** Poll the Ask query until it resolves to `done`/`failed` or times out. */
   async function pollForAnswer(id: string): Promise<AskPollResponse> {
@@ -117,6 +217,23 @@ export function AskPanel() {
           citations: start.citations ?? [],
         },
       ]);
+
+      // Prepend the new entry to the history list (if already loaded) so the
+      // drawer reflects it without a full refetch.
+      setHistoryItems((prev) =>
+        prev.length > 0
+          ? [
+              {
+                id: start.id,
+                question: trimmed,
+                answer: result.answer,
+                status: result.status,
+                createdAt: new Date().toISOString(),
+              },
+              ...prev,
+            ]
+          : prev,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -169,20 +286,149 @@ export function AskPanel() {
                 </p>
               </div>
             </div>
-            {turns.length > 0 && !loading && (
+
+            {/* Header action row: History + New question */}
+            <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setTurns([]);
-                  setError(null);
-                }}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                onClick={() => (historyOpen ? setHistoryOpen(false) : openHistory())}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                aria-expanded={historyOpen}
+                aria-label="Toggle ask history"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                New question
+                <History className="h-3.5 w-3.5" />
+                History
+                <ChevronDown
+                  className={`h-3 w-3 transition-transform ${historyOpen ? "rotate-180" : ""}`}
+                />
               </button>
-            )}
+
+              {turns.length > 0 && !loading && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTurns([]);
+                    setError(null);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-themed px-2.5 py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  New question
+                </button>
+              )}
+            </div>
           </div>
+
+          {/* History drawer */}
+          <AnimatePresence initial={false}>
+            {historyOpen && (
+              <motion.div
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ type: "spring", stiffness: 300, damping: 32 }}
+                className="mt-4 overflow-hidden"
+              >
+                <div className="rounded-xl border border-themed surface-secondary">
+                  {/* Drawer header */}
+                  <div className="flex items-center justify-between border-b border-themed px-4 py-2.5">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-themed-muted">
+                      Past questions
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setHistoryOpen(false)}
+                      className="flex h-5 w-5 items-center justify-center rounded text-themed-dim hover:text-themed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                      aria-label="Close history"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Drawer body */}
+                  <div className="max-h-64 overflow-y-auto">
+                    {historyLoading && historyItems.length === 0 && (
+                      <div className="flex items-center justify-center gap-2 py-6 text-sm text-themed-muted">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Loading history…
+                      </div>
+                    )}
+
+                    {!historyLoading && historyItems.length === 0 && !historyError && (
+                      <p className="py-6 text-center text-sm text-themed-dim">
+                        No past questions yet.
+                      </p>
+                    )}
+
+                    {historyError && (
+                      <p className="py-4 text-center text-xs text-[var(--color-danger)]">
+                        {historyError}
+                      </p>
+                    )}
+
+                    {historyItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="group flex items-start gap-2 border-b border-themed/50 px-4 py-2.5 last:border-b-0"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => loadHistoryEntry(item)}
+                          className="flex-1 text-left text-sm text-themed hover:text-blue-600 dark:hover:text-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 rounded"
+                        >
+                          <span className="line-clamp-2 leading-snug">
+                            {item.question}
+                          </span>
+                          <span className="mt-0.5 block text-[11px] text-themed-dim">
+                            {relativeTime(item.createdAt)}
+                            {item.status === "pending" && (
+                              <span className="ml-1.5 rounded-full bg-yellow-500/15 px-1.5 py-0.5 text-[10px] font-medium text-yellow-600 dark:text-yellow-400">
+                                pending
+                              </span>
+                            )}
+                            {item.status === "failed" && (
+                              <span className="ml-1.5 rounded-full bg-red-500/15 px-1.5 py-0.5 text-[10px] font-medium text-red-600 dark:text-red-400">
+                                failed
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteHistoryItem(item.id)}
+                          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-themed-dim opacity-0 transition-opacity hover:text-[var(--color-danger)] group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                          aria-label={`Delete question: ${item.question}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+
+                    {/* Load more */}
+                    {historyNextCursor && (
+                      <div className="border-t border-themed px-4 py-2">
+                        <button
+                          type="button"
+                          onClick={() => loadHistoryPage(historyNextCursor)}
+                          disabled={historyLoading}
+                          className="w-full rounded-lg py-1.5 text-xs font-medium text-themed-muted transition-colors hover:bg-themed-hover hover:text-themed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+                        >
+                          {historyLoading ? (
+                            <span className="flex items-center justify-center gap-1.5">
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                              Loading…
+                            </span>
+                          ) : (
+                            "Load more"
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Conversation — only takes vertical space once a chat starts. */}
           <AnimatePresence initial={false}>
