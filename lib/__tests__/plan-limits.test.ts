@@ -74,6 +74,7 @@ describe("canCreatePost", () => {
     expect(prismaMock.scheduledPost.count).toHaveBeenCalledWith({
       where: {
         userId: "u1",
+        videoId: { not: null },
         createdAt: { gte: expect.any(Date), lt: expect.any(Date) },
       },
     });

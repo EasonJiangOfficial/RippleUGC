@@ -34,7 +34,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { canCreatePost } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { PLANNER_OPTIMISTIC_DRAFTS } from "@/lib/feature-flags";
@@ -110,18 +109,11 @@ export async function POST(req: NextRequest) {
 
     const { campaignId, scheduledAt, creativePhase } = parsed.data;
 
-    // Plan gating — same gate as POST /api/posts so an expired-trial user
-    // doesn't bypass billing limits just by clicking "+ Add" repeatedly.
-    // The free-trial post counter is intentionally NOT incremented here
-    // (incrementPostUsage runs only when a real, queued post is created)
-    // because a draft is a placeholder until the user actually schedules it.
-    const planCheck = await canCreatePost(userId!);
-    if (!planCheck.allowed) {
-      return NextResponse.json(
-        { error: planCheck.reason, upgradeRequired: true },
-        { status: 403 },
-      );
-    }
+    // NOTE: Pure drafts (videoId = null) are intentionally excluded from the
+    // daily post quota — canCreatePost counts only rows with videoId NOT null.
+    // Gating draft creation here would block users from creating planning rows
+    // that don't consume any quota. The gate is enforced when the draft is
+    // converted to a real post (videoId attached) via PATCH /api/posts/[id].
 
     // Campaign ownership verification — mirrors POST /api/posts.
     if (campaignId) {
