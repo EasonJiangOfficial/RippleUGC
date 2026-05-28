@@ -5,25 +5,20 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toggle } from "@/components/ui/Toggle";
-import { PLAN_FEATURES } from "@/lib/plan-features";
-import { Check, X, Crown, Sparkles, ArrowRight } from "lucide-react";
-import { motion } from "framer-motion";
+import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
+import { PRICING } from "@/lib/pricing-display";
+import { Check, X, Crown, Rocket, Sparkles } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
-type Action = "free" | "pro" | null;
-
-const MONTHLY_PRICE = 30;
-const YEARLY_MONTHLY = 20;
-const YEARLY_TOTAL = 240;
+type Action = "free" | "pro" | "max" | null;
 
 /**
- * Forced pricing decision page.
+ * Forced pricing decision page (post-trial).
  *
- * Shown when a user's 7-day trial has ended and they have not yet chosen a
- * plan. The trial is never auto-downgraded and the card is never charged —
- * the user must explicitly pick Free or Pro here. The app gate
- * (TrialGate in AppLayout) routes expired-trial users here and blocks the
- * rest of the app until a choice is made.
+ * Trial users are on MAX during the trial. When it ends they must choose:
+ * Keep Max (checkout), Downgrade to Pro (checkout), or Downgrade to Free.
+ * The card is never charged until they pick a paid tier. TrialGate routes
+ * expired-trial users here and blocks the rest of the app until they decide.
  */
 export default function PricingDecidePage() {
   const router = useRouter();
@@ -32,19 +27,13 @@ export default function PricingDecidePage() {
   const [action, setAction] = useState<Action>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Returning from a successful Stripe checkout: poll /api/user/plan until
-  // the webhook has flipped the account to Pro, then send them into the app.
-  // The page stays in this "confirming" view until router.replace navigates
-  // away, so a plain const (not state) is sufficient.
   const confirming = searchParams.get("status") === "success";
 
   useEffect(() => {
     if (!confirming) return;
-
     let cancelled = false;
     let attempts = 0;
-    const maxAttempts = 15; // ~30s of polling
-
+    const maxAttempts = 15;
     const poll = async () => {
       attempts += 1;
       try {
@@ -57,18 +46,15 @@ export default function PricingDecidePage() {
           }
         }
       } catch {
-        // ignore — retry below
+        /* retry */
       }
       if (cancelled) return;
       if (attempts >= maxAttempts) {
-        // Webhook is slow — let them into the app anyway; the next
-        // /api/user/plan read will settle the gate.
         router.replace("/dashboard?upgraded=true");
         return;
       }
       window.setTimeout(poll, 2000);
     };
-
     poll();
     return () => {
       cancelled = true;
@@ -85,55 +71,100 @@ export default function PricingDecidePage() {
         router.replace("/dashboard");
         return;
       }
-      setError(data?.error || "Could not switch to the Free plan. Please try again.");
+      setError(data?.error || "Could not switch to Free. Please try again.");
     } catch {
-      setError("Could not switch to the Free plan. Please try again.");
+      setError("Could not switch to Free. Please try again.");
     } finally {
       setAction(null);
     }
   }, [router]);
 
-  const choosePro = useCallback(async () => {
-    setError(null);
-    setAction("pro");
-    try {
-      const res = await fetch("/api/pricing/decision/pro", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ interval }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (data?.url) {
-        window.location.href = data.url;
-        return;
+  const choosePaid = useCallback(
+    async (tier: "pro" | "max") => {
+      setError(null);
+      setAction(tier);
+      try {
+        const res = await fetch(`/api/pricing/decision/${tier}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ interval }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (data?.url) {
+          window.location.href = data.url;
+          return;
+        }
+        if (data?.error === "Already subscribed") {
+          router.replace("/dashboard");
+          return;
+        }
+        setError(data?.error || "Could not start checkout. Please try again.");
+        setAction(null);
+      } catch {
+        setError("Could not start checkout. Please try again.");
+        setAction(null);
       }
-      if (data?.error === "Already subscribed") {
-        router.replace("/dashboard");
-        return;
-      }
-      setError(data?.error || "Could not start checkout. Please try again.");
-      setAction(null);
-    } catch {
-      setError("Could not start checkout. Please try again.");
-      setAction(null);
-    }
-  }, [interval, router]);
+    },
+    [interval, router],
+  );
 
   if (confirming) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-4">
         <Spinner size="lg" />
-        <p className="text-themed-muted text-sm">
-          Confirming your subscription...
-        </p>
+        <p className="text-themed-muted text-sm">Confirming your subscription...</p>
       </div>
     );
   }
 
+  const cards = [
+    {
+      key: "max" as const,
+      label: "Ripple Max",
+      price: PRICING.max,
+      accent: "text-violet-500",
+      btn: "bg-violet-600 hover:bg-violet-500",
+      border: "border-violet-500/40",
+      glow: "primary" as const,
+      badge: "Your trial plan",
+      icon: Rocket,
+      cta: "Keep Max",
+      onClick: () => choosePaid("max"),
+      tierCol: "max" as const,
+    },
+    {
+      key: "pro" as const,
+      label: "Creator Pro",
+      price: PRICING.pro,
+      accent: "text-blue-500",
+      btn: "bg-blue-600 hover:bg-blue-500",
+      border: "border-blue-500/30",
+      glow: undefined,
+      badge: "",
+      icon: Crown,
+      cta: "Downgrade to Pro",
+      onClick: () => choosePaid("pro"),
+      tierCol: "pro" as const,
+    },
+    {
+      key: "free" as const,
+      label: "Free",
+      price: null,
+      accent: "text-themed-dim",
+      btn: "border border-themed hover:bg-[var(--surface-hover)] !text-themed !bg-transparent",
+      border: "border-themed",
+      glow: undefined,
+      badge: "",
+      icon: null,
+      cta: "Downgrade to Free",
+      onClick: chooseFree,
+      tierCol: "free" as const,
+    },
+  ];
+
   return (
     <div className="min-h-screen w-full flex flex-col items-center px-4 py-12">
-      <div className="w-full max-w-3xl">
-        {/* Header */}
+      <div className="w-full max-w-4xl">
         <div className="text-center mb-8">
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-semibold mb-4">
             <Sparkles className="w-3 h-3" />
@@ -143,8 +174,8 @@ export default function PricingDecidePage() {
             Choose how you want to continue
           </h1>
           <p className="mt-2 text-themed-muted">
-            Pick a plan to keep using RippleUGC. We will not charge you
-            unless you choose Pro.
+            You&apos;ve been on Max during your trial. Keep it, step down to Pro,
+            or continue on Free. No charge until you pick a paid plan.
           </p>
         </div>
 
@@ -154,26 +185,106 @@ export default function PricingDecidePage() {
           </div>
         )}
 
-        {/* Feature comparison */}
-        <GlassCard className="p-0 overflow-hidden mb-6">
-          <div className="grid grid-cols-[1fr_auto_auto] text-sm">
-            {/* Header row */}
-            <div className="px-4 sm:px-5 py-3.5 border-b border-themed">
-              <span className="text-xs font-semibold uppercase tracking-widest text-themed-dim">
-                Feature
-              </span>
-            </div>
-            <div className="px-3 sm:px-5 py-3.5 border-b border-themed text-center w-[88px] sm:w-[120px]">
-              <span className="text-xs font-bold text-themed">Free</span>
-            </div>
-            <div className="px-3 sm:px-5 py-3.5 border-b border-themed text-center w-[88px] sm:w-[120px] bg-blue-500/5">
-              <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400">
-                <Crown className="w-3 h-3" />
-                Pro
-              </span>
-            </div>
+        {/* Billing toggle (applies to Pro + Max) */}
+        <div className="flex items-center justify-center gap-3 mb-6">
+          <span className={`text-sm font-medium ${interval === "monthly" ? "text-themed" : "text-themed-dim"}`}>
+            Monthly
+          </span>
+          <Toggle
+            checked={interval === "yearly"}
+            onChange={(next) => setInterval(next ? "yearly" : "monthly")}
+            ariaLabel="Toggle yearly billing"
+            tone="blue"
+          />
+          <span className={`text-sm font-medium ${interval === "yearly" ? "text-themed" : "text-themed-dim"}`}>
+            Yearly
+            <span className="ml-1.5 text-xs text-emerald-500 font-semibold">Save 20%</span>
+          </span>
+        </div>
 
-            {/* Feature rows */}
+        {/* Three tier cards */}
+        <div className="grid gap-4 md:grid-cols-3 mb-10">
+          {cards.map((c) => {
+            const Icon = c.icon;
+            return (
+              <GlassCard
+                key={c.key}
+                glowColor={c.glow}
+                className={`p-6 flex flex-col relative ${c.border}`}
+              >
+                {c.badge && (
+                  <div className="absolute -top-3.5 left-1/2 -translate-x-1/2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full bg-violet-600 text-white whitespace-nowrap">
+                      <Sparkles className="w-3 h-3" />
+                      {c.badge}
+                    </span>
+                  </div>
+                )}
+                <p className={`text-xs font-semibold uppercase tracking-widest mb-1 ${c.accent}`}>
+                  {c.label}
+                </p>
+                <div className="flex items-end gap-1 mb-1">
+                  <span className="text-3xl font-extrabold text-themed">
+                    ${c.price ? (interval === "yearly" ? c.price.yearlyMonthly : c.price.monthly) : 0}
+                  </span>
+                  <span className="text-themed-muted mb-1 text-sm">/month</span>
+                </div>
+                <p className="text-xs mb-5 min-h-[16px]">
+                  {c.price ? (
+                    interval === "yearly" ? (
+                      <span className="text-emerald-500">
+                        ${c.price.yearlyTotal}/year. Cancel anytime.
+                      </span>
+                    ) : (
+                      <span className="text-themed-muted">Billed monthly. Cancel anytime.</span>
+                    )
+                  ) : (
+                    <span className="text-themed-dim">Essentials only. No inspiration or research agent.</span>
+                  )}
+                </p>
+                <button
+                  onClick={c.onClick}
+                  disabled={action !== null}
+                  className={`mt-auto w-full py-3 rounded-xl text-sm font-semibold text-white disabled:opacity-60 transition-colors flex items-center justify-center gap-2 ${c.btn}`}
+                >
+                  {action === c.key ? (
+                    <>
+                      <Spinner size="sm" />
+                      {c.key === "free" ? "Switching..." : "Redirecting..."}
+                    </>
+                  ) : (
+                    <>
+                      {Icon && <Icon className="w-4 h-4" />}
+                      {c.cta}
+                    </>
+                  )}
+                </button>
+              </GlassCard>
+            );
+          })}
+        </div>
+
+        {/* Comparison table — balanced columns: feature gets ~40%, each tier ~20% */}
+        <GlassCard className="p-0 overflow-hidden">
+          <div className="grid grid-cols-[1.7fr_1fr_1fr_1fr] text-sm">
+            <div className="px-4 py-3 border-b border-themed">
+              <span className="text-xs font-semibold uppercase tracking-widest text-themed-dim">
+                Compare plans
+              </span>
+            </div>
+            <div className="px-2 py-3 border-b border-themed text-center">
+              <span className="text-xs font-bold text-themed-muted">Free</span>
+            </div>
+            <div className="px-2 py-3 border-b border-themed text-center bg-blue-500/5">
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-blue-400">
+                <Crown className="w-3 h-3" /> Pro
+              </span>
+            </div>
+            <div className="px-2 py-3 border-b border-themed text-center bg-violet-500/5">
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-violet-600 dark:text-violet-400">
+                <Rocket className="w-3 h-3" /> Max
+              </span>
+            </div>
             {PLAN_FEATURES.map((feature, i) => (
               <FeatureRow
                 key={feature.name}
@@ -184,110 +295,6 @@ export default function PricingDecidePage() {
           </div>
         </GlassCard>
 
-        {/* Pro billing toggle */}
-        <div className="flex items-center justify-center gap-3 mb-6">
-          <span
-            className={`text-sm font-medium transition-colors ${
-              interval === "monthly" ? "text-themed" : "text-themed-dim"
-            }`}
-          >
-            Monthly
-          </span>
-          <Toggle
-            checked={interval === "yearly"}
-            onChange={(next) => setInterval(next ? "yearly" : "monthly")}
-            ariaLabel="Toggle yearly billing"
-            tone="blue"
-          />
-          <span
-            className={`text-sm font-medium transition-colors ${
-              interval === "yearly" ? "text-themed" : "text-themed-dim"
-            }`}
-          >
-            Yearly
-            <span className="ml-1.5 text-xs text-emerald-500 font-semibold">
-              Save 33%
-            </span>
-          </span>
-        </div>
-
-        {/* Two action cards */}
-        <div className="grid gap-4 sm:grid-cols-2">
-          {/* Free */}
-          <GlassCard className="p-6 flex flex-col">
-            <p className="text-xs font-semibold uppercase tracking-widest text-themed-dim mb-1">
-              Free
-            </p>
-            <div className="flex items-end gap-1 mb-1">
-              <span className="text-3xl font-extrabold text-themed">$0</span>
-              <span className="text-themed-muted mb-1 text-sm">/month</span>
-            </div>
-            <p className="text-xs text-themed-muted mb-5">
-              Keep the essentials. Limited uploads and campaigns, no Pro
-              tools.
-            </p>
-            <button
-              onClick={chooseFree}
-              disabled={action !== null}
-              className="mt-auto w-full py-3 rounded-xl text-sm font-semibold text-themed border border-themed hover:bg-[var(--surface-hover)] disabled:opacity-60 transition-colors flex items-center justify-center gap-2"
-            >
-              {action === "free" ? (
-                <>
-                  <Spinner size="sm" />
-                  Switching...
-                </>
-              ) : (
-                "Downgrade to Free"
-              )}
-            </button>
-          </GlassCard>
-
-          {/* Pro */}
-          <GlassCard
-            glowColor="primary"
-            className="p-6 flex flex-col border-blue-500/30 dark:border-blue-500/30"
-          >
-            <p className="text-xs font-semibold uppercase tracking-widest text-blue-500 mb-1">
-              Creator Pro
-            </p>
-            <div className="flex items-end gap-1 mb-1">
-              <span className="text-3xl font-extrabold text-themed">
-                ${interval === "yearly" ? YEARLY_MONTHLY : MONTHLY_PRICE}
-              </span>
-              <span className="text-themed-muted mb-1 text-sm">/month</span>
-            </div>
-            <p className="text-xs mb-5">
-              {interval === "yearly" ? (
-                <span className="text-emerald-500">
-                  ${YEARLY_TOTAL}/year — save $120. Cancel anytime.
-                </span>
-              ) : (
-                <span className="text-themed-muted">
-                  Billed monthly. Cancel anytime.
-                </span>
-              )}
-            </p>
-            <button
-              onClick={choosePro}
-              disabled={action !== null}
-              className="mt-auto w-full py-3 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-60 transition-colors flex items-center justify-center gap-2"
-            >
-              {action === "pro" ? (
-                <>
-                  <Spinner size="sm" />
-                  Redirecting...
-                </>
-              ) : (
-                <>
-                  <Crown className="w-4 h-4" />
-                  Continue with Pro
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
-            </button>
-          </GlassCard>
-        </div>
-
         <p className="text-center text-xs text-themed-dim mt-6">
           You can upgrade or downgrade later from Settings.
         </p>
@@ -296,41 +303,40 @@ export default function PricingDecidePage() {
   );
 }
 
-function FeatureRow({
-  feature,
+function Cell({
+  value,
+  tone,
   last,
 }: {
-  feature: (typeof PLAN_FEATURES)[number];
+  value: string | boolean;
+  tone: "" | "blue" | "violet";
   last: boolean;
 }) {
   const border = last ? "" : "border-b border-themed";
+  const bg = tone === "blue" ? "bg-blue-500/5" : tone === "violet" ? "bg-violet-500/5" : "";
+  const checkColor =
+    tone === "blue" ? "text-blue-500" : tone === "violet" ? "text-violet-500" : "text-themed-dim";
+  return (
+    <div className={`px-2 py-3 flex items-center justify-center text-center ${bg} ${border}`}>
+      {value === false ? (
+        <X className="w-4 h-4 text-red-400/60 shrink-0" />
+      ) : value === true ? (
+        <Check className={`w-4 h-4 shrink-0 ${checkColor}`} />
+      ) : (
+        <span className="text-xs text-themed font-medium">{value}</span>
+      )}
+    </div>
+  );
+}
+
+function FeatureRow({ feature, last }: { feature: PlanFeature; last: boolean }) {
+  const border = last ? "" : "border-b border-themed";
   return (
     <>
-      <div className={`px-4 sm:px-5 py-3 text-themed-muted ${border}`}>
-        {feature.name}
-      </div>
-      <div
-        className={`px-3 sm:px-5 py-3 flex items-center justify-center w-[88px] sm:w-[120px] ${border}`}
-      >
-        {feature.free === false ? (
-          <X className="w-4 h-4 text-red-400/70 shrink-0" />
-        ) : (
-          <span className="text-xs text-themed-muted text-center">
-            {feature.free}
-          </span>
-        )}
-      </div>
-      <div
-        className={`px-3 sm:px-5 py-3 flex items-center justify-center w-[88px] sm:w-[120px] bg-blue-500/5 ${border}`}
-      >
-        {feature.pro === true ? (
-          <Check className="w-4 h-4 text-blue-500 shrink-0" />
-        ) : (
-          <span className="text-xs text-themed text-center font-medium">
-            {feature.pro}
-          </span>
-        )}
-      </div>
+      <div className={`px-4 py-3 text-themed-muted ${border}`}>{feature.name}</div>
+      <Cell value={feature.free} tone="" last={last} />
+      <Cell value={feature.pro} tone="blue" last={last} />
+      <Cell value={feature.max} tone="violet" last={last} />
     </>
   );
 }

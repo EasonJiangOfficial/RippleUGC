@@ -36,6 +36,10 @@ const { prismaMock, txMock } = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
+vi.mock("../openai", () => ({
+  EMBEDDING_DIMENSIONS: 1536,
+  embedText: vi.fn().mockResolvedValue(null),
+}));
 
 // ─── Imports after vi.mock ──────────────────────────────────────────────────
 

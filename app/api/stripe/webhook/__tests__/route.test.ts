@@ -16,7 +16,9 @@ import { NextRequest } from "next/server";
 // ── Mock stripe ────────────────────────────────────────────────────────────
 const mockConstructEvent = vi.fn();
 const mockSubRetrieve = vi.fn();
+const mockPlanForPriceId = vi.fn();
 vi.mock("@/lib/stripe", () => ({
+  planForPriceId: (...args: unknown[]) => mockPlanForPriceId(...args),
   stripe: {
     webhooks: {
       constructEvent: (...args: unknown[]) => mockConstructEvent(...args),
@@ -72,6 +74,7 @@ describe("POST /api/stripe/webhook", () => {
     // Default ledger behaviour: brand-new event (not yet processed).
     mockStripeEventUpsert.mockResolvedValue({ id: "ledger_1", succeeded: false });
     mockStripeEventUpdate.mockResolvedValue({});
+    mockPlanForPriceId.mockReturnValue("PRO");
   });
 
   it("returns 400 when the stripe-signature header is missing", async () => {
@@ -135,5 +138,37 @@ describe("POST /api/stripe/webhook", () => {
     });
     const res = await POST(makeReq("{}", "sig"));
     expect(res.status).toBe(200);
+  });
+
+  it("maps subscription price IDs to the stored plan", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_4",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          mode: "subscription",
+          customer: "cus_1",
+          subscription: "sub_1",
+        },
+      },
+    });
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ price: { id: "price_max_monthly" } }] },
+    });
+    mockPlanForPriceId.mockReturnValue("MAX");
+    mockUserFindFirst.mockResolvedValue({ id: "u1" });
+    mockUserUpdate.mockResolvedValue({});
+
+    const res = await POST(makeReq("{}", "sig"));
+
+    expect(res.status).toBe(200);
+    expect(mockPlanForPriceId).toHaveBeenCalledWith("price_max_monthly");
+    expect(mockUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ plan: "MAX" }),
+      }),
+    );
   });
 });

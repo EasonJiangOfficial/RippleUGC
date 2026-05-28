@@ -31,6 +31,13 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+const mockCancelStripeSubscription = vi.fn();
+vi.mock("@/lib/plan", () => ({
+  cancelStripeSubscription: (...args: unknown[]) => mockCancelStripeSubscription(...args),
+  isRealStripeSubscriptionId: (id: string | null | undefined) =>
+    typeof id === "string" && id.startsWith("sub_"),
+}));
+
 import { POST } from "../free/route";
 
 const EXPIRED = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -41,6 +48,7 @@ describe("POST /api/pricing/decision/free", () => {
     mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
     mockUserUpdate.mockResolvedValue({});
     mockConnectedAccountUpdateMany.mockResolvedValue({ count: 0 });
+    mockCancelStripeSubscription.mockResolvedValue(undefined);
   });
 
   it("rejects an unauthenticated caller with 401", async () => {
@@ -66,7 +74,13 @@ describe("POST /api/pricing/decision/free", () => {
     expect(res.status).toBe(200);
     expect(mockUserUpdate).toHaveBeenCalledWith({
       where: { id: "u1" },
-      data: { plan: "FREE", trialDecisionMade: true },
+      data: {
+        plan: "FREE",
+        trialDecisionMade: true,
+        stripeSubscriptionId: null,
+        stripePriceId: null,
+        planExpiresAt: null,
+      },
     });
     // Auto warmup is Pro-only — disabled on downgrade.
     expect(mockConnectedAccountUpdateMany).toHaveBeenCalledWith({
@@ -87,6 +101,37 @@ describe("POST /api/pricing/decision/free", () => {
 
     expect(res.status).toBe(200);
     expect(mockUserUpdate).toHaveBeenCalled();
+  });
+
+  it("cancels a real Stripe subscription before clearing local billing fields", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeSubscriptionId: "sub_paid",
+      trialEndsAt: EXPIRED,
+      trialDecisionMade: true,
+    });
+
+    const res = await POST();
+
+    expect(res.status).toBe(200);
+    expect(mockCancelStripeSubscription).toHaveBeenCalledWith("u1");
+    expect(mockCancelStripeSubscription.mock.invocationCallOrder[0]).toBeLessThan(
+      mockUserUpdate.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("does not call Stripe for sentinel or missing subscription IDs", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE",
+      stripeSubscriptionId: "admin-override",
+      trialEndsAt: EXPIRED,
+      trialDecisionMade: true,
+    });
+
+    const res = await POST();
+
+    expect(res.status).toBe(200);
+    expect(mockCancelStripeSubscription).not.toHaveBeenCalled();
   });
 
   it("rejects a user with no pending decision (trial still active)", async () => {

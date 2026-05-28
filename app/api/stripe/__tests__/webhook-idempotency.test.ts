@@ -17,7 +17,9 @@ import { NextRequest } from "next/server";
 // ── Mock stripe ────────────────────────────────────────────────────────────
 const mockConstructEvent = vi.fn();
 const mockSubRetrieve = vi.fn();
+const mockPlanForPriceId = vi.fn();
 vi.mock("@/lib/stripe", () => ({
+  planForPriceId: (...args: unknown[]) => mockPlanForPriceId(...args),
   stripe: {
     webhooks: {
       constructEvent: (...args: unknown[]) => mockConstructEvent(...args),
@@ -119,6 +121,7 @@ describe("Stripe webhook idempotency + per-event policy", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     ledger.clear();
+    mockPlanForPriceId.mockReturnValue("PRO");
     process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
     // Default: real-policy behaviour
     mockGetPolicy.mockImplementation((type: string) => {

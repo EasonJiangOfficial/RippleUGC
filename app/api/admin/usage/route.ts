@@ -52,8 +52,8 @@ export async function GET(req: NextRequest) {
     // S3 — total video count
     prisma.video.count(),
 
-    // Stripe — PRO users
-    prisma.user.count({ where: { plan: "PRO" } }),
+    // Stripe — paid plan users
+    prisma.user.count({ where: { plan: { in: ["PRO", "MAX"] } } }),
 
     // Database row counts
     prisma.user.count(),

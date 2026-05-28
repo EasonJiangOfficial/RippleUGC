@@ -19,6 +19,7 @@ enum UserRole {
 enum Plan {
   FREE
   PRO
+  MAX
   ADMIN
 }
 
@@ -462,6 +463,8 @@ model PostTarget {
   status             PostStatus @default(SCHEDULED)
   publishedAt        DateTime?
   viewCount          Int?       // platform-specific view count (manually updated or fetched)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
 
   // ─── TikTok Content Posting API compliance fields ──────────────────────
   // Required by TikTok's UX guidelines: user must explicitly set these
@@ -582,6 +585,7 @@ model SiteSettings {
   postPostScrollMin   Int      @default(5)
   maxFreeRefreshes    Int      @default(1)
   maxProRefreshes     Int      @default(3)
+  maxMaxRefreshes     Int      @default(5)
   viewFreezeDays      Int      @default(30)
   maintenanceMode     Boolean  @default(false)
 
@@ -829,6 +833,9 @@ model TrendingFormat {
   /// Cluster centroid for fast centroid-cosine dedup on future candidates.
   /// pgvector(1536) — Unsupported: access via raw SQL only.
   clusterEmbedding   Unsupported("vector(1536)")?
+  /// Name+description structural identity embedding for dedup against both
+  /// manual and auto-discovered formats. pgvector(1536), raw SQL only.
+  descriptionEmbedding Unsupported("vector(1536)")?
   /// Cluster size at discovery time — provenance/audit metadata.
   clusterMemberCount Int?
   /// Stable cluster identity from sorted member video IDs (sha256 first 16 bytes).

@@ -4,7 +4,7 @@
  * The rule: a user whose 7-day trial has expired and who has not yet made a
  * pricing decision must be gated to /pricing/decide. The trial is never
  * auto-downgraded — gating keys off the trial dates + decision flag, not the
- * `plan` value (an expired trial keeps plan: "PRO").
+ * `plan` value (an expired trial keeps plan: "MAX").
  */
 import { describe, it, expect } from "vitest";
 import { needsTrialDecision, type TrialGateUser } from "@/lib/trial-gate";
@@ -15,7 +15,7 @@ const FUTURE = new Date("2026-05-28T12:00:00Z"); // 7 days out — trial active
 
 function user(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
   return {
-    plan: "PRO",
+    plan: "MAX",
     stripeSubscriptionId: null,
     trialEndsAt: PAST,
     trialDecisionMade: false,
@@ -24,7 +24,7 @@ function user(overrides: Partial<TrialGateUser> = {}): TrialGateUser {
 }
 
 describe("needsTrialDecision — gate fires", () => {
-  it("gates an expired-trial user who has not decided (plan still PRO)", () => {
+  it("gates an expired-trial user who has not decided (plan still MAX)", () => {
     expect(needsTrialDecision(user(), NOW)).toBe(true);
   });
 

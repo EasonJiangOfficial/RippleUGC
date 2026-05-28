@@ -1,69 +1,58 @@
-# Feature Plan Gating — Free vs Pro vs Admin
+# Feature Plan Gating — Free vs Pro vs Max vs Admin
 
-## Admin Features
-- Unlimited everything (campaigns, uploads, refreshes)
-- Set via admin panel only (no Stripe subscription needed)
-- Stripe sync is skipped for ADMIN users
+Source of truth for limits: `lib/plan-features.ts` (`PLAN_LIMITS`) enforced in
+`lib/plan.ts`. Display prices: `lib/pricing-display.ts` (`PRICING`) — display
+only; the real charge comes from the Stripe price IDs in `lib/stripe.ts`.
 
-## Pro-Only Features
-| Feature | Location | Gating Method |
-|---------|----------|---------------|
-| Auto Warmup | accounts page, campaigns page | Greyed out + "Pro" badge, toggle disabled |
-| Engagement dashboard | `/engagement` | Whole page greyed out with upgrade prompt |
-| Warmup recording | engagement page | Behind engagement page gate |
-| Inspiration scraper | campaign page, post creation slideout | `pointer-events-none grayscale opacity-50/60` |
-| Inspiration Creators page | `/inspiration` | Whole page greyed + upgrade CTA; all `/api/inspiration/*` routes use `requireProUser()` |
-| Inspiration Ask (RAG chat) | `/inspiration` AskPanel | Behind `/inspiration` gate; async — `POST /api/inspiration/ask` + `GET /api/inspiration/ask/[id]` both use `requireProUser()` (GET is also owner-only) |
-| Inspiration semantic search | `/inspiration` | Behind page gate; `/api/inspiration/search` uses `requireProUser()` |
-| Trending Now feed | `/inspiration` | Behind page gate; `/api/inspiration/trending` uses `requireProUser()` |
-| Discord/Slack feedback | campaign page, post creation slideout | `pointer-events-none grayscale opacity-50/60`, toggle shows "(Pro)" |
-| Google Drive auto-import | post create page | `pointer-events-none grayscale opacity-50` |
-| Unlimited campaigns | API: `canCreateCampaign()` | Free = 1, Pro = 5 |
-| Daily uploads | API: `canUploadVideo()` | Free = 3/day, Pro = 30/day |
+## Tier matrix
+| Capability | FREE | PRO ($29/mo) | MAX ($49/mo, $39/mo yearly) | ADMIN |
+|---|---|---|---|---|
+| Campaigns | 1 | 3 | 7 | unlimited |
+| Posts / day¹ | 3 | 10 | 25 | unlimited |
+| View refreshes / day | 1 | 3 | 5 | unlimited |
+| Auto-warmups / day | 0 | 10 | 25 | unlimited |
+| Inspiration page | ❌ | ✅ | ✅ | ✅ |
+| Research agent (Inspiration "AI Ask") | ❌ | ❌ | ✅ (MAX-only) | ✅ |
+| Inspiration scraper / search / trending | ❌ | ✅ | ✅ | ✅ |
+| Google Drive batch import | ❌ | ✅ | ✅ | ✅ |
+| Discord/Slack auto-feedback | ❌ | ✅ | ✅ | ✅ |
+| Engagement dashboard / warmup recording | ❌ | ✅ | ✅ | ✅ |
+
+¹ A "post" = **1 across all platforms**. Cross-posting one video to
+IG + TikTok + YouTube is ONE post toward the daily limit (counts
+`ScheduledPost` rows created today, not `PostTarget` rows).
+
+## Gating method by feature
+| Feature | Route(s) | Gate |
+|---|---|---|
+| Inspiration page + scraper/search/trending/niches | `/api/inspiration/*` (except ask) | `requireProUser()` → PRO\|MAX\|ADMIN\|trial |
+| **Research agent (AI Ask)** | `/api/inspiration/ask` (+ `[id]`) | **`requireMaxUser()` → MAX\|ADMIN\|trial only** |
+| Campaign create | `canCreateCampaign()` | per-plan campaign cap (1/3/7) |
+| Post create | `canCreatePost()` | per-plan posts/day cap (3/10/25), counted per video |
+| View refreshes | `lib/refresh-cap.ts` | per-plan refresh cap (1/3/5) |
+| Auto-warmup | warmup routes/worker | per-plan warmup cap (0/10/25) |
+| Inspiration page (server) | `app/inspiration/page.tsx` | `redirectIfNotPro()` |
 
 ## Trial (7 days) — forced pricing decision, NO auto-downgrade
-- New users are created with `plan: "PRO"` + `trialEndsAt: now + 7 days`
-- Full Pro access during trial — no credit card required
-- **Trial end does NOT auto-downgrade the plan and does NOT charge.** The
-  user keeps `plan: "PRO"` in the DB after the trial lapses.
-- `User.trialDecisionMade` (boolean, default false) tracks whether the user
-  has resolved an expired trial.
-- When an expired-trial user (`needsTrialDecision()` in `lib/trial-gate.ts`
-  is true) accesses the app, the `TrialGate` layout guard in `AppLayout`
-  force-redirects them to **`/pricing/decide`** — they cannot use the rest
-  of the app until they choose:
+- New users are created with **`plan: "MAX"`** + `trialEndsAt: now + 7 days`
+  (full Max access, no card required).
+- Trial end does NOT auto-downgrade or charge. `User.trialDecisionMade`
+  tracks resolution.
+- Expired-trial users (`needsTrialDecision()` in `lib/trial-gate.ts`) are
+  force-redirected by `TrialGate` to **`/pricing/decide`**, which offers:
+  - **Keep Max** → `POST /api/pricing/decision/max` → Stripe checkout (Max).
+  - **Downgrade to Pro** → `POST /api/pricing/decision/pro` → Stripe checkout (Pro).
   - **Downgrade to Free** → `POST /api/pricing/decision/free` → `plan=FREE`,
-    `trialDecisionMade=true`, auto warmup disabled on all accounts.
-  - **Continue with Pro** → `POST /api/pricing/decision/pro` → Stripe
-    checkout → the `checkout.session.completed` webhook sets `plan=PRO` +
-    `trialDecisionMade=true`.
-- The worker's `trial-end-alerts` cron (09:30 daily) only sends notification
-  emails — it never mutates a plan. `syncPlanFromStripe()` likewise no longer
-  downgrades expired trials.
-
-## Free Features (after trial or no trial)
-- Post scheduling
-- Video upload (3/day limit)
-- Account connections (Instagram/TikTok OAuth)
-- Basic dashboard
-- 1 campaign
+    `trialDecisionMade=true`, auto-warmup disabled.
+- The webhook + `syncPlanFromStripe()` set `plan` to PRO **or** MAX based on the
+  subscription's price id via `planForPriceId()` (lib/stripe.ts).
 
 ## How to Gate
-- Pages: wrap content in `{isPro ? <Content /> : <UpgradePrompt />}` or apply `opacity-50 pointer-events-none grayscale` with an upgrade button
-- API routes: check `user.plan === "PRO" || user.plan === "ADMIN"` or use `canCreatePost()` / `canCreateCampaign()` helpers from `lib/plan.ts`
-- Always show the feature exists (greyed out) so free users know what they're missing
-- On downgrade (PRO → FREE): `autoWarmup` is disabled on all connected accounts via `syncPlanFromStripe()`
-
-## Plan Check Pattern
-```tsx
-const [isPro, setIsPro] = useState(false);
-useEffect(() => {
-  fetch("/api/user/plan")
-    .then((r) => (r.ok ? r.json() : null))
-    .then((d) => setIsPro(d?.isPro || d?.trial?.isTrialing || false))
-    .catch(() => {});
-}, []);
-```
+- **PRO+MAX (paid):** API `requireProUser()`, page `redirectIfNotPro()`.
+- **MAX-only:** API `requireMaxUser()`, page `redirectIfNotMax()`.
+- **Limit-based:** read `PLAN_LIMITS[plan]` and use `lib/plan.ts` helpers.
+- Frontend: fetch `/api/user/plan` (returns plan + limits); show features
+  greyed with an upgrade CTA rather than hiding them.
 
 ## Inspiration Creators v2 — External Service Keys
 The Inspiration feature (Pro-gated above) depends on these env vars. None are

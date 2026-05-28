@@ -42,8 +42,13 @@ async function getRefreshStatus(
   const settings = await getSiteSettings();
   const plan = (user.plan ?? "FREE") as string;
   const isAdmin = user.adminRole === "ADMIN";
-  const maxRefreshes =
-    (plan === "PRO" || isAdmin) ? settings.maxProRefreshes : settings.maxFreeRefreshes;
+  const maxRefreshes = isAdmin
+    ? Number.POSITIVE_INFINITY
+    : plan === "MAX"
+      ? settings.maxMaxRefreshes
+      : plan === "PRO"
+        ? settings.maxProRefreshes
+        : settings.maxFreeRefreshes;
   // UTC-anchored day boundary — matches /api/dashboard so a date rollover at
   // 00:00 UTC resets the counter consistently across both refresh entry
   // points. The previous `isSameDay` (date-fns) used the server's local TZ,
@@ -97,7 +102,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
     return NextResponse.json(
       {
         error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
-          user.plan === "FREE" ? "Upgrade to Pro for more daily refreshes." : ""
+          user.plan === "FREE" ? "Upgrade for more daily refreshes." : ""
         }`,
         refreshesUsed: usedToday,
         refreshesRemaining: 0,
@@ -125,7 +130,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
     return NextResponse.json(
       {
         error: `Daily refresh limit reached (${maxRefreshes}/${maxRefreshes}). ${
-          user.plan === "FREE" ? "Upgrade to Pro for more daily refreshes." : ""
+          user.plan === "FREE" ? "Upgrade for more daily refreshes." : ""
         }`,
         refreshesUsed: maxRefreshes,
         refreshesRemaining: 0,

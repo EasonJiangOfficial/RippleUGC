@@ -1,0 +1,132 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const mockRequireSession = vi.fn();
+vi.mock("@/lib/session", () => ({
+  requireSession: () => mockRequireSession(),
+}));
+
+const mockUserFindUnique = vi.fn();
+const mockUserUpdate = vi.fn();
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: {
+      findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
+      update: (...args: unknown[]) => mockUserUpdate(...args),
+    },
+  },
+}));
+
+const mockCustomerCreate = vi.fn();
+const mockCheckoutCreate = vi.fn();
+const mockSubscriptionRetrieve = vi.fn();
+const mockSubscriptionUpdate = vi.fn();
+vi.mock("@/lib/stripe", () => ({
+  PLANS: {
+    PRO: { monthlyPriceId: "price_pro_month", yearlyPriceId: "price_pro_year" },
+    MAX: { monthlyPriceId: "price_max_month", yearlyPriceId: "price_max_year" },
+  },
+  planForPriceId: (priceId: string) =>
+    priceId.startsWith("price_max") ? "MAX" : "PRO",
+  stripe: {
+    customers: { create: (...args: unknown[]) => mockCustomerCreate(...args) },
+    checkout: {
+      sessions: { create: (...args: unknown[]) => mockCheckoutCreate(...args) },
+    },
+    subscriptions: {
+      retrieve: (...args: unknown[]) => mockSubscriptionRetrieve(...args),
+      update: (...args: unknown[]) => mockSubscriptionUpdate(...args),
+    },
+  },
+}));
+
+vi.mock("@/lib/plan", () => ({
+  isRealStripeSubscriptionId: (id: string | null | undefined) =>
+    typeof id === "string" && id.startsWith("sub_"),
+}));
+
+import { POST } from "../checkout/route";
+
+function req(body: unknown): NextRequest {
+  return new NextRequest("http://localhost/api/stripe/checkout", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+describe("POST /api/stripe/checkout", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.NEXTAUTH_URL = "http://localhost:3000";
+    mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
+    mockUserUpdate.mockResolvedValue({});
+  });
+
+  it("updates an existing real subscription instead of creating a second checkout subscription", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "pro@example.com",
+      name: "Pro User",
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_1",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_1",
+      items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
+    });
+    mockSubscriptionUpdate.mockResolvedValue({
+      id: "sub_1",
+      cancel_at: null,
+      items: { data: [{ id: "si_1", price: { id: "price_max_month" } }] },
+    });
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).toHaveBeenCalledWith("sub_1", {
+      items: [{ id: "si_1", price: "price_max_month" }],
+      proration_behavior: "create_prorations",
+      metadata: { userId: "u1" },
+    });
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockUserUpdate).toHaveBeenCalledWith({
+      where: { id: "u1" },
+      data: expect.objectContaining({
+        plan: "MAX",
+        stripeSubscriptionId: "sub_1",
+        stripePriceId: "price_max_month",
+      }),
+    });
+    expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+  });
+
+  it("keeps normal Checkout Session flow when there is no existing real subscription", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "free@example.com",
+      name: null,
+      plan: "FREE",
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
+    mockCustomerCreate.mockResolvedValue({ id: "cus_new" });
+    mockCheckoutCreate.mockResolvedValue({ url: "https://checkout.stripe.test/s" });
+
+    const res = await POST(req({ tier: "PRO", interval: "yearly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockCustomerCreate).toHaveBeenCalled();
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customer: "cus_new",
+        mode: "subscription",
+        line_items: [{ price: "price_pro_year", quantity: 1 }],
+      }),
+    );
+    expect(body.url).toBe("https://checkout.stripe.test/s");
+  });
+});

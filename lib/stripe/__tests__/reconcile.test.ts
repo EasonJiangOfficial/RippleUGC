@@ -23,6 +23,8 @@ vi.mock("@/lib/prisma", () => ({
 // ── Mock stripe ────────────────────────────────────────────────────────────
 const mockSubRetrieve = vi.fn();
 vi.mock("@/lib/stripe", () => ({
+  planForPriceId: (priceId: string) =>
+    priceId.startsWith("price_max") ? "MAX" : "PRO",
   getStripe: () => ({
     subscriptions: {
       retrieve: (...args: unknown[]) => mockSubRetrieve(...args),

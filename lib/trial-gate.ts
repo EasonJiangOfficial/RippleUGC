@@ -5,7 +5,7 @@
  * user is NOT charged. Instead the app blocks them until they make an
  * explicit choice on the pricing decision page (/pricing/decide):
  *   - Downgrade to Free  → plan = FREE,  trialDecisionMade = true
- *   - Continue with Pro  → Stripe checkout → plan = PRO, trialDecisionMade = true
+ *   - Continue with paid → Stripe checkout → plan = PRO/MAX, trialDecisionMade = true
  *
  * This module holds the single source of truth for "must this user decide?".
  * It is pure where possible so the rule can be unit-tested without a DB.
@@ -29,12 +29,12 @@ export interface TrialGateUser {
  *   - the user has no real paid subscription.
  *
  * A user on a real Stripe subscription (`stripeSubscriptionId` starting with
- * "sub_") has already committed to Pro — they are never gated. The
+ * "sub_") has already committed to a paid plan — they are never gated. The
  * "admin-override" sentinel is likewise treated as a real subscription so
  * manually-granted Pro/Admin accounts are never gated.
  *
  * `plan` is intentionally not part of the condition: an expired trial keeps
- * `plan: "PRO"` (no auto-downgrade), so gating must key off the trial dates
+ * `plan: "MAX"` (no auto-downgrade), so gating must key off the trial dates
  * and the decision flag, not the plan value.
  */
 export function needsTrialDecision(

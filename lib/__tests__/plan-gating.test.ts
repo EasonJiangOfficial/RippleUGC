@@ -13,10 +13,10 @@ interface UserPlanData {
 }
 
 function computePlanStatus(user: UserPlanData, now: Date = new Date()) {
-  const isPro = user.plan === "PRO";
+  const isPro = user.plan === "PRO" || user.plan === "MAX";
   const isTrialing = user.trialEndsAt !== null && user.trialEndsAt.getTime() > now.getTime();
   const trialExpired = user.trialEndsAt !== null && user.trialEndsAt.getTime() <= now.getTime();
-  const trialUser = isPro && !user.stripeSubscriptionId && isTrialing;
+  const trialUser = user.plan === "MAX" && !user.stripeSubscriptionId && isTrialing;
   const daysLeft = isTrialing
     ? Math.max(0, Math.ceil((user.trialEndsAt!.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)))
     : 0;
@@ -26,7 +26,7 @@ function computePlanStatus(user: UserPlanData, now: Date = new Date()) {
 
 function shouldSyncDowngrade(user: UserPlanData): boolean {
   // Trial users should NOT be downgraded by sync
-  if (user.plan === "PRO" && !user.stripeSubscriptionId) return false;
+  if ((user.plan === "PRO" || user.plan === "MAX") && !user.stripeSubscriptionId) return false;
   // Users with active subscription should sync
   if (user.stripeSubscriptionId) return true;
   return false;
@@ -35,9 +35,9 @@ function shouldSyncDowngrade(user: UserPlanData): boolean {
 describe("Plan gating — trial status computation", () => {
   const now = new Date("2026-04-07T12:00:00Z");
 
-  it("identifies active trial user (PRO, no subscription, trial not expired)", () => {
+  it("identifies active trial user (MAX, no subscription, trial not expired)", () => {
     const user: UserPlanData = {
-      plan: "PRO",
+      plan: "MAX",
       stripeSubscriptionId: null,
       stripeCustomerId: null,
       trialEndsAt: new Date("2026-04-14T12:00:00Z"), // 7 days from now
@@ -51,7 +51,7 @@ describe("Plan gating — trial status computation", () => {
 
   it("identifies expired trial user", () => {
     const user: UserPlanData = {
-      plan: "PRO",
+      plan: "MAX",
       stripeSubscriptionId: null,
       stripeCustomerId: null,
       trialEndsAt: new Date("2026-04-06T12:00:00Z"), // yesterday
@@ -64,7 +64,7 @@ describe("Plan gating — trial status computation", () => {
 
   it("identifies paid Pro user (has subscription)", () => {
     const user: UserPlanData = {
-      plan: "PRO",
+      plan: "MAX",
       stripeSubscriptionId: "sub_123",
       stripeCustomerId: "cus_123",
       trialEndsAt: null,
@@ -90,7 +90,7 @@ describe("Plan gating — trial status computation", () => {
 
   it("trial with 1 day left shows daysLeft = 1", () => {
     const user: UserPlanData = {
-      plan: "PRO",
+      plan: "MAX",
       stripeSubscriptionId: null,
       stripeCustomerId: null,
       trialEndsAt: new Date("2026-04-08T11:00:00Z"), // ~23 hours from now, ceil = 1
@@ -102,7 +102,7 @@ describe("Plan gating — trial status computation", () => {
 
   it("trial expiring in 1 hour shows daysLeft = 1 (ceil)", () => {
     const user: UserPlanData = {
-      plan: "PRO",
+      plan: "MAX",
       stripeSubscriptionId: null,
       stripeCustomerId: null,
       trialEndsAt: new Date("2026-04-07T13:00:00Z"), // 1 hour from now
@@ -113,7 +113,7 @@ describe("Plan gating — trial status computation", () => {
 
   it("user with stripeCustomerId but no subscription is still a trial user", () => {
     const user: UserPlanData = {
-      plan: "PRO",
+      plan: "MAX",
       stripeSubscriptionId: null,
       stripeCustomerId: "cus_old", // leftover from previous checkout
       trialEndsAt: new Date("2026-04-14T12:00:00Z"),
@@ -124,9 +124,9 @@ describe("Plan gating — trial status computation", () => {
 });
 
 describe("Plan gating — sync protection", () => {
-  it("does NOT downgrade trial users (PRO, no subscription)", () => {
+  it("does NOT downgrade trial users (MAX, no subscription)", () => {
     const user: UserPlanData = {
-      plan: "PRO",
+      plan: "MAX",
       stripeSubscriptionId: null,
       stripeCustomerId: null,
       trialEndsAt: new Date("2026-04-14T12:00:00Z"),
@@ -136,7 +136,7 @@ describe("Plan gating — sync protection", () => {
 
   it("does NOT downgrade trial users with leftover stripeCustomerId", () => {
     const user: UserPlanData = {
-      plan: "PRO",
+      plan: "MAX",
       stripeSubscriptionId: null,
       stripeCustomerId: "cus_old",
       trialEndsAt: new Date("2026-04-14T12:00:00Z"),

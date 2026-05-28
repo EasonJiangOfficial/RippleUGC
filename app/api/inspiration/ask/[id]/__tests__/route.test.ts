@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
-const { requireProUserMock, findUniqueMock } = vi.hoisted(() => ({
-  requireProUserMock: vi.fn(),
+const { requireMaxUserMock, findUniqueMock } = vi.hoisted(() => ({
+  requireMaxUserMock: vi.fn(),
   findUniqueMock: vi.fn(),
 }));
 
-vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/plan", () => ({ requireMaxUser: requireMaxUserMock }));
 vi.mock("@/lib/prisma", () => ({
   prisma: { trendAskQuery: { findUnique: findUniqueMock } },
 }));
@@ -24,7 +24,7 @@ beforeEach(() => {
 
 describe("GET /api/inspiration/ask/[id]", () => {
   it("returns the row's status + answer for the owner (done)", async () => {
-    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
       userId: "u1",
@@ -42,7 +42,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
   });
 
   it("returns a pending status while the worker is still answering", async () => {
-    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
       userId: "u1",
@@ -60,7 +60,7 @@ describe("GET /api/inspiration/ask/[id]", () => {
   });
 
   it("returns 404 when the row belongs to a different user (owner-only)", async () => {
-    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue({
       id: "q1",
       userId: "someone-else",
@@ -75,14 +75,14 @@ describe("GET /api/inspiration/ask/[id]", () => {
   });
 
   it("returns 404 when the row does not exist", async () => {
-    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
     findUniqueMock.mockResolvedValue(null);
     const res = await GET(makeReq(), params("missing"));
     expect(res.status).toBe(404);
   });
 
   it("returns the plan error for a non-Pro user", async () => {
-    requireProUserMock.mockResolvedValue({
+    requireMaxUserMock.mockResolvedValue({
       userId: null,
       error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
     });

@@ -40,6 +40,7 @@ import {
   attachWorkerEventAlerts,
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES } from "@/lib/alerts/registry";
+import { canCreateWarmupSession } from "@/lib/plan";
 
 // ─── Browser driver selection ────────────────────────────────────────────────
 //
@@ -171,6 +172,7 @@ const warmupWorker = new Worker<WarmupJobData>(
     const account = await prisma.connectedAccount.findUnique({
       where: { id: connectedAccountId },
       select: {
+        userId: true,
         browserCookies: true,
         cookieExpiresAt: true,
         autoWarmup: true,
@@ -192,6 +194,12 @@ const warmupWorker = new Worker<WarmupJobData>(
     const isExpired = account.cookieExpiresAt && new Date() > account.cookieExpiresAt;
     if (isExpired) {
       console.warn(`[warmup-worker] @${username} cookies expired — skipping`);
+      return;
+    }
+
+    const sessionCheck = await canCreateWarmupSession(account.userId);
+    if (!sessionCheck.allowed) {
+      console.warn(`[warmup-worker] @${username} ${sessionCheck.reason}`);
       return;
     }
 

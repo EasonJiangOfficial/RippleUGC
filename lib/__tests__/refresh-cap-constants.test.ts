@@ -20,11 +20,15 @@ import { isSameUtcDay } from "@/lib/date-utc";
 
 describe("PLAN_LIMITS pro daily refresh cap", () => {
   it("is 3 (the published Pro cap, mirrors SiteSettings.maxProRefreshes)", () => {
-    expect(PLAN_LIMITS.pro.dailyRefreshes).toBe(3);
+    expect(PLAN_LIMITS.pro.refreshesPerDay).toBe(3);
   });
 
   it("free cap stays at 1 (unchanged by this branch)", () => {
-    expect(PLAN_LIMITS.free.dailyRefreshes).toBe(1);
+    expect(PLAN_LIMITS.free.refreshesPerDay).toBe(1);
+  });
+
+  it("max cap is 5 (mirrors SiteSettings.maxMaxRefreshes)", () => {
+    expect(PLAN_LIMITS.max.refreshesPerDay).toBe(5);
   });
 });
 
