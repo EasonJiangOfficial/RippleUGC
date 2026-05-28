@@ -119,22 +119,8 @@ export default function PricingDecidePage() {
     );
   }
 
-  // Order: Pro (left) · Free (middle) · Max (right).
+  // Order: Free (left) · Pro (middle) · Max (right).
   const cards = [
-    {
-      key: "pro" as const,
-      label: "Creator Pro",
-      price: PRICING.pro,
-      accent: "text-blue-500",
-      accentBorder: "border-blue-500/30",
-      btn: "bg-blue-600 hover:bg-blue-500",
-      badge: "",
-      icon: Crown,
-      cta: "Downgrade to Pro",
-      onClick: () => choosePaid("pro"),
-      tierCol: "pro" as const,
-      highlighted: false,
-    },
     {
       key: "free" as const,
       label: "Free",
@@ -147,6 +133,20 @@ export default function PricingDecidePage() {
       cta: "Downgrade to Free",
       onClick: chooseFree,
       tierCol: "free" as const,
+      highlighted: false,
+    },
+    {
+      key: "pro" as const,
+      label: "Creator Pro",
+      price: PRICING.pro,
+      accent: "text-blue-500",
+      accentBorder: "border-blue-500/30",
+      btn: "bg-blue-600 hover:bg-blue-500",
+      badge: "",
+      icon: Crown,
+      cta: "Downgrade to Pro",
+      onClick: () => choosePaid("pro"),
+      tierCol: "pro" as const,
       highlighted: false,
     },
     {
