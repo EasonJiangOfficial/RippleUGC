@@ -462,12 +462,28 @@ const engagementPhase: TutorialStep[] = [
   },
 ];
 
+// ─── Phase: Inspiration ────────────────────────────────────────────────────
+
+const inspirationPhase: TutorialStep[] = [
+  {
+    phase: "inspiration",
+    popover: {
+      title: "Find Your Next Viral Idea 💡",
+      description:
+        "The Inspiration page surfaces top-performing UGC videos in your niche so you never run out of ideas. Browse hooks, formats, and trending concepts — then turn the best ones into posts in one click.",
+      side: "over",
+      align: "center",
+    },
+  },
+];
+
 // ─── Grouped by phase ──────────────────────────────────────────────────────
 
 export const tutorialStepsByPhase: Record<TutorialPhase, TutorialStep[]> = {
   dashboard: dashboardPhase,
   campaigns: campaignsPhase,
   "campaign-detail": campaignDetailPhase,
+  inspiration: inspirationPhase,
   "create-post": createPostPhase,
   calendar: calendarPhase,
   finances: financesPhase,
@@ -481,6 +497,7 @@ export const allTutorialSteps: TutorialStep[] = [
   ...dashboardPhase,
   ...campaignsPhase,
   ...campaignDetailPhase,
+  ...inspirationPhase,
   ...createPostPhase,
   ...financesPhase,
   ...engagementPhase,

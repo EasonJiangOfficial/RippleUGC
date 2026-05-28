@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { InspirationCreatorsPage } from "@/components/inspiration/InspirationCreatorsPage";
-import { redirectIfNotPro } from "@/lib/plan";
 
 export const metadata: Metadata = {
   title: "Inspiration Creators",
@@ -9,12 +8,12 @@ export const metadata: Metadata = {
 };
 
 /**
- * Inspiration Creators — Pro-only content research page. Free users get
- * server-side redirected to /billing before this renders. PRO / ADMIN /
- * active-trial users pass through. Every /api/inspiration/* route is
- * already guarded by requireProUser() for defense in depth.
+ * Inspiration Creators — visible to all logged-in users. Free users land here
+ * and see a greyed preview with an "Upgrade to Pro" CTA; Pro users see the
+ * full research workspace (with the research agent greyed for non-Max).
+ * Every /api/inspiration/* route stays guarded by requireProUser() /
+ * requireMaxUser() for defense in depth.
  */
-export default async function Page() {
-  await redirectIfNotPro();
+export default function Page() {
   return <InspirationCreatorsPage />;
 }
