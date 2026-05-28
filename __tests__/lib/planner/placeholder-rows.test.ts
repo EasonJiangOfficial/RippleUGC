@@ -73,7 +73,7 @@ describe("buildPlaceholderRows — TODAY-ONLY (FIX 1)", () => {
       // beyond today.
       lookaheadDays: 30,
       campaigns: [{ id: "cmp-1", dailyVideos: 2 }],
-      existingNotStarted: [],
+      existingPostsForDay: [],
     });
     expect(out).toHaveLength(2);
     expect(out.every((p) => isPlaceholderRow(p.id))).toBe(true);
@@ -92,7 +92,7 @@ describe("buildPlaceholderRows — TODAY-ONLY (FIX 1)", () => {
         { id: "cmp-neg", dailyVideos: -1 },
         { id: "cmp-real", dailyVideos: 1 },
       ],
-      existingNotStarted: [],
+      existingPostsForDay: [],
     });
     expect(out).toHaveLength(1); // only cmp-real
     expect(out.every((p) => p.campaignId === "cmp-real")).toBe(true);
@@ -122,7 +122,7 @@ describe("buildPlaceholderRows — TODAY-ONLY (FIX 1)", () => {
     const out = buildPlaceholderRows({
       today,
       campaigns: [{ id: "cmp-1", dailyVideos: 3 }],
-      existingNotStarted: realToday,
+      existingPostsForDay: realToday,
     });
     expect(out).toHaveLength(1);
     expect(out[0].id.startsWith("placeholder:cmp-1:2026-05-23")).toBe(true);
@@ -137,7 +137,7 @@ describe("buildPlaceholderRows — TODAY-ONLY (FIX 1)", () => {
     const out = buildPlaceholderRows({
       today,
       campaigns: [{ id: "cmp-1", dailyVideos: 2 }],
-      existingNotStarted: [
+      existingPostsForDay: [
         {
           id: "tomorrow-row",
           status: "SCHEDULED",
@@ -155,7 +155,7 @@ describe("buildPlaceholderRows — TODAY-ONLY (FIX 1)", () => {
     const out = buildPlaceholderRows({
       today: "2026-05-23",
       campaigns: [{ id: "cmp-1", dailyVideos: 1 }],
-      existingNotStarted: [
+      existingPostsForDay: [
         {
           id: "p1",
           status: "SCHEDULED",
@@ -169,12 +169,45 @@ describe("buildPlaceholderRows — TODAY-ONLY (FIX 1)", () => {
     expect(out).toHaveLength(0);
   });
 
+  it("counts POSTED (and other non-NOT_STARTED) posts toward today's quota — so a placeholder never reappears after you publish", () => {
+    // Regression: previously only NOT_STARTED rows counted, so publishing a
+    // video (which moves it to POSTED) made the deficit grow and the
+    // "Click to fill slot" placeholder come back. A posted video still
+    // occupies its slot for the day.
+    const today = "2026-05-23";
+    const out = buildPlaceholderRows({
+      today,
+      campaigns: [{ id: "cmp-1", dailyVideos: 2 }],
+      existingPostsForDay: [
+        {
+          id: "posted-1",
+          status: "PUBLISHED",
+          creativePhase: "POSTED",
+          description: "went live this morning",
+          scheduledAt: new Date(2026, 4, 23, 9, 0).toISOString(),
+          campaignId: "cmp-1",
+        },
+        {
+          id: "editing-1",
+          status: "SCHEDULED",
+          creativePhase: "EDITING",
+          description: "in the cut",
+          scheduledAt: new Date(2026, 4, 23, 13, 0).toISOString(),
+          campaignId: "cmp-1",
+        },
+      ],
+    });
+    // 2 daily videos, 2 already exist today (one POSTED, one EDITING) →
+    // zero placeholders.
+    expect(out).toHaveLength(0);
+  });
+
   it("returns empty when no campaigns supplied", () => {
     expect(
       buildPlaceholderRows({
         today: "2026-05-23",
         campaigns: [],
-        existingNotStarted: [],
+        existingPostsForDay: [],
       }),
     ).toEqual([]);
   });
@@ -183,7 +216,7 @@ describe("buildPlaceholderRows — TODAY-ONLY (FIX 1)", () => {
     const out = buildPlaceholderRows({
       today: "2026-05-23",
       campaigns: [{ id: "cmp-1", dailyVideos: 2 }],
-      existingNotStarted: [
+      existingPostsForDay: [
         {
           id: "orphan",
           status: "SCHEDULED",
@@ -204,7 +237,7 @@ describe("buildPlaceholderRows — TODAY-ONLY (FIX 1)", () => {
         { id: "cmp-a", dailyVideos: 2 },
         { id: "cmp-b", dailyVideos: 3 },
       ],
-      existingNotStarted: [],
+      existingPostsForDay: [],
     });
     expect(out).toHaveLength(5);
     expect(out.filter((p) => p.campaignId === "cmp-a")).toHaveLength(2);
@@ -219,7 +252,7 @@ describe("buildPlaceholderRows — TODAY-ONLY (FIX 1)", () => {
     const out = buildPlaceholderRows({
       today,
       campaigns: [{ id: "cmp-1", dailyVideos: 2 }],
-      existingNotStarted: [
+      existingPostsForDay: [
         {
           id: "yesterday-row",
           status: "SCHEDULED",

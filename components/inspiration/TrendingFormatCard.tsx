@@ -29,6 +29,9 @@ export interface TrendingFormatCardData {
     caption: string | null;
     thumbnailUrl: string | null;
     viewCount: number;
+    /** ISO post date of the example video, or null if unknown. Used by the
+     *  section's Week/Month recency filter. */
+    postedAt?: string | null;
   }>;
 }
 
