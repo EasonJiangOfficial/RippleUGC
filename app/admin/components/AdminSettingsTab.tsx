@@ -135,7 +135,7 @@ export default function AdminSettingsTab({
               title="Dashboard refreshes"
               hint="Daily caps per plan tier"
             >
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-3 gap-4">
                 <SettingField
                   label="Free plan max/day"
                   value={settingsForm.maxFreeRefreshes}
@@ -148,6 +148,13 @@ export default function AdminSettingsTab({
                   value={settingsForm.maxProRefreshes}
                   onChange={(v) =>
                     onSetSettingsForm({ ...settingsForm, maxProRefreshes: v })
+                  }
+                />
+                <SettingField
+                  label="Max plan max/day"
+                  value={settingsForm.maxMaxRefreshes}
+                  onChange={(v) =>
+                    onSetSettingsForm({ ...settingsForm, maxMaxRefreshes: v })
                   }
                 />
               </div>
