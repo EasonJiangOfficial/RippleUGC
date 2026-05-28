@@ -124,18 +124,25 @@ async function heartbeat(
 
 // ─── Publish worker ──────────────────────────────────────────────────────────
 
-function assertRequiredProviderEnv() {
+// Worker boot health check: log a clear WARN if the active non-admin
+// provider needs an env var that is missing. Do NOT throw — this worker
+// entry boots Inspiration / format-discover / engagement / outbox /
+// drive-watch alongside the publish handler; a missing publish key
+// should not kill all the others. The publish handler itself still
+// throws inside the provider (`getApiKey()` in lib/providers/post-for-me.ts),
+// which surfaces the same error per-job once a publish is attempted.
+function warnIfRequiredProviderEnvMissing() {
   if (
     resolveNonAdminProvider() === "POST_FOR_ME" &&
     !process.env.POST_FOR_ME_API_KEY
   ) {
-    throw new Error(
-      "POST_FOR_ME_API_KEY is missing in the worker environment. Set it on the worker service before starting publish-post processing.",
+    console.error(
+      "[worker] POST_FOR_ME_API_KEY is MISSING — publish-post jobs picked up by this replica will fail with the same error every time. Set it on this Railway service (or stop this replica from listening on the publish-post queue).",
     );
   }
 }
 
-assertRequiredProviderEnv();
+warnIfRequiredProviderEnvMissing();
 
 const worker = new Worker<PublishJobData>(
   "publish-post",
