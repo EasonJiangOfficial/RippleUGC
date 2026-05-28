@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 /**
  * Price IDs come from env (no hardcoded IDs). Stub the env to the real
- * Stripe price IDs + re-import so PLANS resolves, then assert MRR. Pro is a
- * flat $29/mo (monthly === yearly effective); Max is $49/mo or $39/mo yearly.
+ * Stripe price IDs + re-import so PLANS resolves, then assert MRR. Pro is
+ * $29/mo or $19/mo billed yearly; Max is $49/mo or $39/mo yearly.
  */
 describe("admin revenue MRR calculation", () => {
   let monthlyRevenueForSubscription: (u: {
@@ -32,7 +32,7 @@ describe("admin revenue MRR calculation", () => {
 
   it("uses Stripe price IDs for monthly-equivalent subscription revenue", () => {
     expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: PRO_M })).toBe(29);
-    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: PRO_Y })).toBe(29);
+    expect(monthlyRevenueForSubscription({ plan: "PRO", stripePriceId: PRO_Y })).toBe(19);
     expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: MAX_M })).toBe(49);
     expect(monthlyRevenueForSubscription({ plan: "MAX", stripePriceId: MAX_Y })).toBe(39);
   });

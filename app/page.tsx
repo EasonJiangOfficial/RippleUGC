@@ -2575,7 +2575,7 @@ export default function LandingPage() {
           />
           <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-500"}`}>
             Yearly
-            <span className="ml-1.5 text-xs text-green-600 font-semibold">Save 20%</span>
+            <span className="ml-1.5 text-xs text-green-600 font-semibold">Save up to 34%</span>
           </span>
         </div>
 
@@ -2602,7 +2602,7 @@ export default function LandingPage() {
               </p>
               <div className="flex items-end gap-1">
                 <span className="text-5xl font-extrabold text-gray-900">
-                  ${PRICING.pro.monthly}
+                  ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}
                 </span>
                 <span className="text-gray-500 mb-1.5 text-sm">/month</span>
               </div>

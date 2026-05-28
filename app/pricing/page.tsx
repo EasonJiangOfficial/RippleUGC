@@ -129,7 +129,7 @@ export default function PricingPage() {
           >
             Yearly
             <span className="ml-1.5 text-xs text-emerald-500 font-semibold">
-              Save 20%
+              Save up to 34%
             </span>
           </span>
         </div>

@@ -7,7 +7,8 @@
  * sync with the Stripe dashboard prices.
  *
  * Confirmed by product:
- *   - Pro   $29/mo (flat — same effective price monthly or yearly)
+ *   - Pro   monthly  $29
+ *   - Pro   yearly   $19/mo  ($228/yr)
  *   - Max   monthly  $49
  *   - Max   yearly   $39/mo  ($468/yr)
  */
@@ -22,7 +23,7 @@ export interface TierDisplayPrice {
 }
 
 export const PRICING: Record<"pro" | "max", TierDisplayPrice> = {
-  pro: { monthly: 29, yearlyMonthly: 29, yearlyTotal: 348 },
+  pro: { monthly: 29, yearlyMonthly: 19, yearlyTotal: 228 },
   max: { monthly: 49, yearlyMonthly: 39, yearlyTotal: 468 },
 };
 
