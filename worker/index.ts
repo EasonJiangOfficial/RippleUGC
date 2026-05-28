@@ -14,6 +14,7 @@ import { prisma } from "@/lib/prisma";
 import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/storage";
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
+import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
 import { ensureInstagramCompatible } from "@/lib/posting/transcode-for-instagram";
 import { type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
 import { decrypt, encrypt } from "@/lib/encrypt";
@@ -916,7 +917,15 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     }
   },
   ),
-  { connection: getRedisConnection(), concurrency: 5, stalledInterval: 5 * 60 * 1000, maxStalledCount: 2 }
+  // stalledInterval bumped from 5min → 10min (effective stalled threshold is
+  // stalledInterval × maxStalledCount = 20min). PFM polling runs up to 5min
+  // per target and targets publish serially, so a 3-target post can
+  // legitimately occupy a worker for ~15min. The previous 10min effective
+  // window was tripping BullMQ's stalled detector mid-publish and re-queueing
+  // the job — the user saw "1/2 published" / "skipping to avoid duplicate" on
+  // every slow post even though the post WAS live on the platform. The
+  // recovery cron below also settles any target that still ends up stuck.
+  { connection: getRedisConnection(), concurrency: 5, stalledInterval: 10 * 60 * 1000, maxStalledCount: 2 }
 );
 
 if (worker) {
@@ -934,6 +943,198 @@ if (worker) {
     );
     heartbeat("posting-bot", "error", `Job ${job?.id} failed: ${err.message}`);
   });
+}
+
+// ─── Stuck-PUBLISHING recovery cron ──────────────────────────────────────────
+//
+// When BullMQ re-queues a publish job mid-flight (the original PFM POST
+// succeeded but polling for the platform-post-id was still running when
+// BullMQ thought the worker stalled), the original polling result is lost
+// and the target sits PUBLISHING forever in our DB — even though the post
+// is live on the platform. The user sees "1/2 published" instead of a
+// clean PUBLISHED state.
+//
+// Since PR #81 saves the PFM `social_post_id` (providerPostId) BEFORE the
+// blocking poll, we can resolve any stuck target by asking PFM directly.
+// This cron runs every 60s on the publish replica only (PUBLISH_WORKER
+// gate above), polls every PUBLISHING target older than 3min that has a
+// providerPostId, and settles it to PUBLISHED / FAILED based on PFM's
+// answer. PFM "still pending" → leave alone, try again next tick.
+async function recoverStuckPublishingTarget(t: {
+  id: string;
+  providerPostId: string;
+  scheduledPostId: string;
+  platform: string;
+  username: string;
+}): Promise<"published" | "failed" | "pending" | "error"> {
+  try {
+    const result = await getPostForMePublishStatus(t.providerPostId);
+    if (result.status === "pending") return "pending";
+
+    if (result.status === "published") {
+      // Atomic claim — only flip from PUBLISHING so concurrent recovery
+      // ticks can't both write the same row.
+      const claim = await prisma.postTarget.updateMany({
+        where: { id: t.id, status: "PUBLISHING" },
+        data: {
+          status: "PUBLISHED",
+          platformPostId: result.platformPostId,
+          publishedAt: new Date(),
+        },
+      });
+      if (claim.count === 0) return "error";
+      console.log(
+        `[publish-recovery] ${t.platform} @${t.username} → PUBLISHED via PFM recovery (${result.platformPostId})`,
+      );
+      await prisma.postLog.create({
+        data: {
+          scheduledPostId: t.scheduledPostId,
+          level: "INFO",
+          message: `Recovered stuck ${t.platform} @${t.username} — post is live on platform (${result.platformPostId})`,
+        },
+      });
+      return "published";
+    }
+
+    // status === "failed"
+    const claim = await prisma.postTarget.updateMany({
+      where: { id: t.id, status: "PUBLISHING" },
+      data: { status: "FAILED" },
+    });
+    if (claim.count === 0) return "error";
+    console.log(
+      `[publish-recovery] ${t.platform} @${t.username} → FAILED via PFM recovery (${result.error})`,
+    );
+    await prisma.postLog.create({
+      data: {
+        scheduledPostId: t.scheduledPostId,
+        level: "ERROR",
+        message: `Recovered stuck ${t.platform} @${t.username} — PFM reports failure: ${result.error}`,
+      },
+    });
+    return "failed";
+  } catch (err) {
+    console.error(
+      `[publish-recovery] PFM lookup failed for ${t.platform} target ${t.id}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return "error";
+  }
+}
+
+async function recomputeScheduledPostStatusAfterRecovery(
+  scheduledPostId: string,
+): Promise<void> {
+  // Mirrors the worker's end-of-publish status logic so a stuck-target
+  // recovery moves the parent post out of PARTIALLY_PUBLISHED / FAILED
+  // once every target has settled.
+  const counts = await prisma.postTarget.groupBy({
+    by: ["status"],
+    where: { scheduledPostId },
+    _count: { _all: true },
+  });
+  const countOf = (s: string): number =>
+    counts.find((g) => g.status === s)?._count._all ?? 0;
+  const total = counts.reduce((a, g) => a + g._count._all, 0);
+  const published = countOf("PUBLISHED");
+  const failed = countOf("FAILED");
+  const cancelled = countOf("CANCELLED");
+  const unresolved = countOf("PUBLISHING") + countOf("SCHEDULED");
+  if (unresolved > 0) return; // still in flight elsewhere — leave it
+
+  const notLive = total - published;
+  const finalStatus: "PUBLISHED" | "PARTIALLY_PUBLISHED" | "FAILED" | "CANCELLED" =
+    published > 0
+      ? notLive > 0
+        ? "PARTIALLY_PUBLISHED"
+        : "PUBLISHED"
+      : failed > 0
+        ? "FAILED"
+        : cancelled > 0
+          ? "CANCELLED"
+          : "FAILED";
+
+  await prisma.scheduledPost.update({
+    where: { id: scheduledPostId },
+    data: {
+      status: finalStatus,
+      ...(finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED"
+        ? { creativePhase: "POSTED" }
+        : {}),
+    },
+  });
+  publishPostEvent(scheduledPostId, {
+    status: finalStatus,
+    ...(finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED"
+      ? { creativePhase: "POSTED" }
+      : {}),
+  });
+}
+
+async function recoverStuckPublishingTargets(): Promise<void> {
+  // Only resolve rows that have been PUBLISHING for >3min — anything
+  // fresher is likely an actively-polling worker. The post's updatedAt
+  // moves every time we transition target status, so it's the best
+  // proxy for "this row has been quiet a while" without adding a new
+  // column.
+  const cutoff = new Date(Date.now() - 3 * 60 * 1000);
+  const stuck = await prisma.postTarget.findMany({
+    where: {
+      status: "PUBLISHING",
+      providerPostId: { not: null },
+      scheduledPost: {
+        updatedAt: { lt: cutoff, gt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+      },
+    },
+    select: {
+      id: true,
+      providerPostId: true,
+      scheduledPostId: true,
+      connectedAccount: { select: { platform: true, username: true } },
+    },
+    take: 50,
+  });
+
+  if (stuck.length === 0) return;
+  console.log(`[publish-recovery] scanning ${stuck.length} stuck PUBLISHING target(s)`);
+
+  const touchedPosts = new Set<string>();
+  for (const t of stuck) {
+    if (!t.providerPostId) continue;
+    const outcome = await recoverStuckPublishingTarget({
+      id: t.id,
+      providerPostId: t.providerPostId,
+      scheduledPostId: t.scheduledPostId,
+      platform: t.connectedAccount.platform,
+      username: t.connectedAccount.username ?? "(unknown)",
+    });
+    if (outcome === "published" || outcome === "failed") {
+      touchedPosts.add(t.scheduledPostId);
+    }
+  }
+
+  for (const postId of touchedPosts) {
+    await recomputeScheduledPostStatusAfterRecovery(postId).catch((e) =>
+      console.error(
+        `[publish-recovery] Failed to recompute status for post ${postId}:`,
+        e instanceof Error ? e.message : e,
+      ),
+    );
+  }
+}
+
+if (!PUBLISH_WORKER_DISABLED) {
+  // Run once at boot to settle any rows already stuck from before this deploy.
+  void recoverStuckPublishingTargets().catch((e) =>
+    console.error("[publish-recovery] boot sweep failed:", e instanceof Error ? e.message : e),
+  );
+  // Then every 60s on a single replica.
+  cron.schedule("* * * * *", () => {
+    void withCronLock("publish-stuck-recovery", 5 * 60 * 1000, async () => {
+      await recoverStuckPublishingTargets();
+    });
+  });
+  console.log("[publish-recovery] stuck-PUBLISHING recovery cron registered (every 60s)");
 }
 
 // ─── Engagement worker ───────────────────────────────────────────────────────
