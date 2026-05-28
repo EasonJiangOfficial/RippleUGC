@@ -2554,10 +2554,10 @@ export default function LandingPage() {
             <Sparkles className="w-3 h-3" />
             7-day free trial included
           </motion.div>
-          <motion.h2 variants={fadeUp} className="text-fluid-heading font-bold text-gray-900 mb-3">
-            Simple, transparent pricing
+          <motion.h2 variants={fadeUp} className="font-display text-4xl md:text-6xl text-gray-900 tracking-tight mb-4">
+            Pricing, <span className="italic text-shimmer">made simple</span>
           </motion.h2>
-          <motion.p variants={fadeUp} className="text-sm md:text-base text-gray-500 mb-6">
+          <motion.p variants={fadeUp} className="text-base md:text-lg text-gray-500 mb-6">
             Start with a 7-day free trial. Cancel anytime.
           </motion.p>
         </motion.div>
@@ -2579,44 +2579,90 @@ export default function LandingPage() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto">
-          {/* Creator Pro plan (left) */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto items-stretch">
+          {/* Free Plan card (left) */}
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative border border-blue-200 rounded-2xl p-8 flex flex-col gap-5"
+            className="relative rounded-3xl border border-gray-200 bg-white p-8 flex flex-col shadow-sm md:mt-6"
+          >
+            <h3 className="font-display text-3xl text-gray-900 leading-none">Free</h3>
+            <p className="text-sm text-gray-400 mt-2 mb-6">After your 7-day trial ends</p>
+            <div className="flex items-baseline">
+              <span className="font-display text-6xl text-gray-900 leading-none tracking-tight">$0</span>
+              <span className="text-gray-400 text-sm ml-2">/forever</span>
+            </div>
+
+            <ul className="flex flex-col gap-3 text-sm text-gray-600 mt-8">
+              {[
+                "3 video uploads per day",
+                "1 campaign",
+                "1 view refresh per day",
+                "Manual upload only",
+              ].map((item) => (
+                <li key={item} className="flex items-center gap-2.5">
+                  <Check className="w-4 h-4 text-gray-400 shrink-0" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-auto pt-6">
+              <div className="border-t border-gray-100 pt-4">
+                <p className="text-xs font-medium uppercase tracking-wider text-gray-400 mb-2.5">Not included</p>
+                <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
+                  {[
+                    "Google Drive batch import",
+                    "Auto-warmups",
+                    "Video inspiration scraper",
+                    "Research agent",
+                    "Auto-feedback (Discord/Slack)",
+                  ].map((item) => (
+                    <li key={item} className="flex items-center gap-2">
+                      <X className="w-3 h-3 text-gray-300 shrink-0" />
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-xs text-gray-400 mt-4 italic">Your plan when the trial ends — no action needed.</p>
+              </div>
+            </div>
+          </motion.div>
+
+          {/* Creator Pro plan (center — hero) */}
+          <motion.div
+            initial={mounted && !isMobile ? "hidden" : false}
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.2 }}
+            variants={fadeUp}
+            className="relative z-10 rounded-3xl border-2 border-blue-300 p-8 flex flex-col shadow-2xl shadow-blue-500/10 ring-1 ring-blue-100"
             style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
           >
             <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-xs font-bold px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5"
+              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-blue-500/30"
               style={{ backgroundColor: "#2563eb" }}
             >
               <Sparkles className="w-3 h-3" />
               MOST POPULAR
             </div>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-blue-600 mb-2">
-                Creator Pro
-              </p>
-              <div className="flex items-end gap-1">
-                <span className="text-5xl font-extrabold text-gray-900">
-                  ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}
-                </span>
-                <span className="text-gray-500 mb-1.5 text-sm">/month</span>
-              </div>
-              {yearly ? (
-                <p className="text-sm text-green-600 mt-1">
-                  ${PRICING.pro.yearlyTotal}/year billed annually
-                </p>
-              ) : (
-                <p className="text-sm text-gray-500 mt-1">Billed monthly</p>
-              )}
-              <PlanEarningsBadge plan="pro" variant="light" className="mt-3" />
+            <h3 className="font-display text-3xl text-blue-700 leading-none">Creator Pro</h3>
+            <p className="text-sm text-gray-400 mt-2 mb-6">For creators scaling real output</p>
+            <div className="flex items-baseline">
+              <span className="font-display text-7xl text-gray-900 leading-none tracking-tight">
+                ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}
+              </span>
+              <span className="text-gray-500 text-sm ml-2">/mo</span>
             </div>
+            {yearly ? (
+              <p className="text-sm text-green-600 mt-2">${PRICING.pro.yearlyTotal}/year billed annually</p>
+            ) : (
+              <p className="text-sm text-gray-400 mt-2">Billed monthly</p>
+            )}
+            <PlanEarningsBadge plan="pro" variant="light" className="mt-3" />
 
-            <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
+            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
               {[
                 "10 posts per day",
                 "3 campaigns",
@@ -2633,62 +2679,9 @@ export default function LandingPage() {
               ))}
             </ul>
 
-            <div className="mt-auto border-t border-blue-100 pt-4 flex items-center gap-2 text-xs font-medium text-blue-600">
+            <div className="mt-auto pt-6 flex items-center gap-2 text-xs font-medium text-blue-600">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
               Everything here is included in your free trial
-            </div>
-          </motion.div>
-
-          {/* Free Plan card (middle, after trial expires) */}
-          <motion.div
-            initial={mounted && !isMobile ? "hidden" : false}
-            whileInView="visible"
-            viewport={{ once: true, amount: 0.2 }}
-            variants={fadeUp}
-            className="relative border border-gray-200 rounded-2xl p-8 flex flex-col gap-5 bg-white"
-          >
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-gray-500 mb-2">
-                Free Plan
-              </p>
-              <div className="flex items-end gap-1">
-                <span className="text-5xl font-extrabold text-gray-900">$0</span>
-                <span className="text-gray-500 mb-1.5 text-sm">/forever</span>
-              </div>
-              <p className="text-sm text-gray-500 mt-1">After your 7-day trial ends</p>
-            </div>
-
-            <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
-              {[
-                "3 video uploads per day",
-                "1 campaign",
-                "1 view refresh per day",
-                "Manual upload only",
-              ].map((item) => (
-                <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-gray-500 shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-
-            <div className="mt-auto border-t border-gray-100 pt-3">
-              <p className="text-xs font-medium text-gray-500 mb-2">Not included:</p>
-              <ul className="flex flex-col gap-1.5 text-xs text-gray-500">
-                {[
-                  "Google Drive batch import",
-                  "Auto-warmups",
-                  "Video inspiration scraper",
-                  "Research agent",
-                  "Auto-feedback (Discord/Slack)",
-                ].map((item) => (
-                  <li key={item} className="flex items-center gap-2">
-                    <X className="w-3 h-3 text-gray-400 shrink-0" />
-                    {item}
-                  </li>
-                ))}
-              </ul>
-              <p className="text-xs text-gray-400 mt-3">Your plan when the trial ends — no action needed.</p>
             </div>
           </motion.div>
 
@@ -2698,37 +2691,32 @@ export default function LandingPage() {
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative border border-violet-200 rounded-2xl p-8 flex flex-col gap-5"
+            className="relative rounded-3xl border border-violet-200 p-8 flex flex-col shadow-sm md:mt-6"
             style={{ background: "linear-gradient(to bottom, #f5f3ff, #ffffff)" }}
           >
             <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-xs font-bold px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5"
+              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5 shadow-lg shadow-violet-500/30"
               style={{ backgroundColor: "#7c3aed" }}
             >
               <Rocket className="w-3 h-3" />
               POWER CREATOR
             </div>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-violet-600 mb-2">
-                Ripple Max
-              </p>
-              <div className="flex items-end gap-1">
-                <span className="text-5xl font-extrabold text-gray-900">
-                  ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}
-                </span>
-                <span className="text-gray-500 mb-1.5 text-sm">/month</span>
-              </div>
-              {yearly ? (
-                <p className="text-sm text-green-600 mt-1">
-                  ${PRICING.max.yearlyTotal}/year billed annually
-                </p>
-              ) : (
-                <p className="text-sm text-gray-500 mt-1">Billed monthly</p>
-              )}
-              <PlanEarningsBadge plan="max" variant="light" className="mt-3" />
+            <h3 className="font-display text-3xl text-violet-700 leading-none">Ripple Max</h3>
+            <p className="text-sm text-gray-400 mt-2 mb-6">Maximum reach &amp; the AI research agent</p>
+            <div className="flex items-baseline">
+              <span className="font-display text-7xl text-gray-900 leading-none tracking-tight">
+                ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}
+              </span>
+              <span className="text-gray-500 text-sm ml-2">/mo</span>
             </div>
+            {yearly ? (
+              <p className="text-sm text-green-600 mt-2">${PRICING.max.yearlyTotal}/year billed annually</p>
+            ) : (
+              <p className="text-sm text-gray-400 mt-2">Billed monthly</p>
+            )}
+            <PlanEarningsBadge plan="max" variant="light" className="mt-3" />
 
-            <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
+            <ul className="flex flex-col gap-3 text-sm text-gray-700 mt-8">
               {[
                 "25 posts per day",
                 "7 campaigns",
@@ -2745,14 +2733,16 @@ export default function LandingPage() {
               ))}
             </ul>
 
-            <Link
-              href="/register"
-              className="text-center py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
-              style={{ backgroundColor: "#7c3aed" }}
-            >
-              Start free trial
-            </Link>
-            <p className="text-center text-xs text-gray-500">7-day trial starts on Max. Cancel anytime.</p>
+            <div className="mt-auto pt-6">
+              <Link
+                href="/register"
+                className="block text-center py-3.5 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity shadow-lg shadow-violet-500/30"
+                style={{ backgroundColor: "#7c3aed" }}
+              >
+                Start free trial
+              </Link>
+              <p className="text-center text-xs text-gray-400 mt-3">7-day trial starts on Max. Cancel anytime.</p>
+            </div>
           </motion.div>
         </div>
 
@@ -2774,7 +2764,7 @@ export default function LandingPage() {
                 <Building2 className="w-3 h-3" />
                 FOR BRANDS
               </div>
-              <h3 className="text-2xl font-extrabold text-gray-900">Brand — Custom Pricing</h3>
+              <h3 className="font-display text-3xl text-gray-900">Brand — Custom Pricing</h3>
               <p className="text-sm text-gray-500 mt-1 max-w-2xl">
                 Per-seat pricing for your team: campaign management, creator payments, content
                 approval, analytics dashboard, pay cycles, team management, leaderboards &amp;
