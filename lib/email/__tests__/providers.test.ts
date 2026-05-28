@@ -1,0 +1,93 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const { sendMock, sesCtorMock } = vi.hoisted(() => ({
+  sendMock: vi.fn(),
+  sesCtorMock: vi.fn(),
+}));
+
+vi.mock("@aws-sdk/client-ses", () => ({
+  SESClient: vi.fn().mockImplementation(function SESClient(config) {
+    sesCtorMock(config);
+    return { send: sendMock };
+  }),
+  SendEmailCommand: vi.fn().mockImplementation(function SendEmailCommand(input) {
+    return { input };
+  }),
+}));
+
+const ORIGINAL_ENV = { ...process.env };
+
+function resetEmailEnv() {
+  process.env = { ...ORIGINAL_ENV };
+  delete process.env.AWS_SES_REGION;
+  delete process.env.AWS_REGION;
+  delete process.env.AWS_ACCESS_KEY_ID;
+  delete process.env.AWS_SECRET_ACCESS_KEY;
+  delete process.env.AWS_SES_FROM_EMAIL;
+  delete process.env.RESEND_FROM;
+}
+
+describe("SESProvider", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    resetEmailEnv();
+    sendMock.mockResolvedValue({ MessageId: "ses-msg-1" });
+  });
+
+  afterEach(() => {
+    process.env = { ...ORIGINAL_ENV };
+  });
+
+  it("uses AWS_REGION and RESEND_FROM when SES-specific env vars are absent", async () => {
+    process.env.AWS_REGION = "us-east-1";
+    process.env.AWS_ACCESS_KEY_ID = "AKIATEST";
+    process.env.AWS_SECRET_ACCESS_KEY = "secret";
+    process.env.RESEND_FROM = "RippleUGC <noreply@rippleugc.com>";
+
+    const { SESProvider } = await import("../providers");
+    const aws = await import("@aws-sdk/client-ses");
+    const provider = new SESProvider();
+
+    const result = await provider.send({
+      to: "creator@example.com",
+      subject: "Post failed",
+      html: "<p>failed</p>",
+      messageKey: "post-failure:post-1",
+    });
+
+    expect(result).toEqual({
+      status: "sent",
+      providerMessageId: "ses-msg-1",
+    });
+    expect(sesCtorMock).toHaveBeenCalledWith(
+      expect.objectContaining({ region: "us-east-1" }),
+    );
+    expect(vi.mocked(aws.SendEmailCommand).mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({
+        Source: "RippleUGC <noreply@rippleugc.com>",
+        Destination: { ToAddresses: ["creator@example.com"] },
+      }),
+    );
+  });
+
+  it("returns definite-failure when AWS credentials or region are missing", async () => {
+    process.env.RESEND_FROM = "RippleUGC <noreply@rippleugc.com>";
+
+    const { SESProvider } = await import("../providers");
+    const provider = new SESProvider();
+
+    const result = await provider.send({
+      to: "creator@example.com",
+      subject: "Post failed",
+      html: "<p>failed</p>",
+      messageKey: "post-failure:post-1",
+    });
+
+    expect(result).toEqual({
+      status: "definite-failure",
+      error: "SES not configured",
+    });
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+});

@@ -165,11 +165,13 @@ export class ResendProvider implements EmailProvider {
 
 let _ses: SESClient | null = null;
 function getSES(): SESClient | null {
-  const region = process.env.AWS_SES_REGION;
+  const region = process.env.AWS_SES_REGION ?? process.env.AWS_REGION;
   const accessKey = process.env.AWS_ACCESS_KEY_ID;
   const secretKey = process.env.AWS_SECRET_ACCESS_KEY;
-  // SES requires all three plus a verified from-address.
-  if (!region || !accessKey || !secretKey || !process.env.AWS_SES_FROM_EMAIL) {
+  // SES requires AWS credentials and a region. The Source address is resolved
+  // by SES_FROM_ADDRESS above, preferring AWS_SES_FROM_EMAIL but falling back
+  // to the already-required app email sender.
+  if (!region || !accessKey || !secretKey) {
     return null;
   }
   if (!_ses) {
