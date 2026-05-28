@@ -1,21 +1,20 @@
 "use client";
 
 /**
- * Monthly posting-consistency heatmap.
+ * GitHub-style posting-consistency heatmap.
  *
- * Calendar-grid view of the current month — each cell is one day, with
- * intensity scaled by how many posts went live that day. Users can step
- * back to previous months via the prev/next chevrons. Stats row shows
- * current streak, longest streak (year-over-year), and total posts in
- * the selected month.
+ * 7 rows (Sun-Sat) × ~52 week-columns showing how many posts went live
+ * on each day over the past year. Intensity scales 0 / 1 / 2-3 / 4-5 /
+ * 6+. Each cell is a hover-tooltipped 11×11px square — no day-of-month
+ * labels (matches GitHub). Month labels render above the first column
+ * of each month.
  *
- * Pure client component — fetches the full /api/dashboard/posting-consistency
- * window once on mount (it already returns the trailing 365 days, so we
- * can slice the requested month out of it without an extra request) and
- * re-polls every 5 minutes so freshly-published posts tint their cell.
+ * Pure client component — fetches /api/dashboard/posting-consistency
+ * (365-day window) once on mount, polls every 5 min so freshly-
+ * published posts tint their cell without a manual refresh.
  */
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Flame, CalendarDays, Trophy } from "lucide-react";
+import { Flame, CalendarDays, Trophy } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 
@@ -45,60 +44,49 @@ function intensityClass(count: number): string {
   return "bg-emerald-500";
 }
 
-function intensityTextClass(count: number): string {
-  // Light cells need dark text; saturated cells need light.
-  return count >= 4
-    ? "text-white"
-    : "text-themed-muted";
-}
-
-function formatYYYYMMDD(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${dd}`;
-}
-
-function monthLabel(d: Date): string {
-  return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+function formatDateLabel(iso: string): string {
+  const [y, m, d] = iso.split("-").map((n) => parseInt(n, 10));
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 }
 
 /**
- * Build the 7-column calendar grid for the given year/month. Returns an
- * array of `daysInMonth + leadingBlanks + trailingBlanks` slots, padded
- * with nulls so the grid fills full Sun-Sat rows. Each non-null slot
- * carries the YYYY-MM-DD date string + the count from `daysIndex`.
+ * Group days into a 7×N grid where each column is a week (Sun → Sat).
+ * The first column may have leading nulls if `days[0]` isn't a Sunday;
+ * the last may have trailing nulls. Nulls render as empty placeholders.
  */
-function buildMonthGrid(
-  year: number,
-  month: number,
-  daysIndex: ReadonlyMap<string, number>,
-): (DayBucket | null)[] {
-  const firstOfMonth = new Date(year, month, 1);
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const leading = firstOfMonth.getDay(); // 0 = Sunday
-  const cells: (DayBucket | null)[] = [];
-  for (let i = 0; i < leading; i++) cells.push(null);
-  for (let day = 1; day <= daysInMonth; day++) {
-    const iso = formatYYYYMMDD(new Date(year, month, day));
-    cells.push({ date: iso, count: daysIndex.get(iso) ?? 0 });
+function groupIntoWeeks(days: DayBucket[]): (DayBucket | null)[][] {
+  if (days.length === 0) return [];
+  const weeks: (DayBucket | null)[][] = [];
+  let week: (DayBucket | null)[] = [];
+
+  const firstDate = new Date(days[0].date + "T00:00:00");
+  const leadingNulls = firstDate.getDay(); // 0 = Sunday
+  for (let i = 0; i < leadingNulls; i++) week.push(null);
+
+  for (const d of days) {
+    week.push(d);
+    if (week.length === 7) {
+      weeks.push(week);
+      week = [];
+    }
   }
-  // Trailing blanks to round out the final week
-  while (cells.length % 7 !== 0) cells.push(null);
-  return cells;
+  if (week.length > 0) {
+    while (week.length < 7) week.push(null);
+    weeks.push(week);
+  }
+  return weeks;
 }
 
 export function ConsistencyHeatmap() {
   const [data, setData] = useState<ConsistencyResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  // The month being viewed. Defaults to "this month".
-  const today = useMemo(() => new Date(), []);
-  const [cursor, setCursor] = useState<{ year: number; month: number }>(() => ({
-    year: today.getFullYear(),
-    month: today.getMonth(),
-  }));
 
   useEffect(() => {
     let cancelled = false;
@@ -127,62 +115,42 @@ export function ConsistencyHeatmap() {
     };
   }, []);
 
-  const daysIndex = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const d of data?.days ?? []) m.set(d.date, d.count);
-    return m;
-  }, [data]);
-
-  const monthCells = useMemo(
-    () => buildMonthGrid(cursor.year, cursor.month, daysIndex),
-    [cursor, daysIndex],
+  const weeks = useMemo(
+    () => (data ? groupIntoWeeks(data.days) : []),
+    [data],
   );
 
-  const monthTotalPosts = useMemo(() => {
-    return monthCells.reduce(
-      (acc, cell) => acc + (cell ? cell.count : 0),
-      0,
-    );
-  }, [monthCells]);
-
-  const todayIso = formatYYYYMMDD(today);
-  const cursorDate = useMemo(
-    () => new Date(cursor.year, cursor.month, 1),
-    [cursor],
-  );
-
-  // Disable "next" when viewing the current month — no future data to show.
-  const isCurrentMonth =
-    cursor.year === today.getFullYear() && cursor.month === today.getMonth();
-  // Disable "prev" when stepping back would go before the data window
-  // (~365 days). Compute the earliest covered month.
-  const earliestCovered = useMemo(() => {
-    if (!data || data.days.length === 0) return null;
-    const earliest = data.days[0]?.date;
-    if (!earliest) return null;
-    const [y, m] = earliest.split("-").map((n) => parseInt(n, 10));
-    return { year: y, month: m - 1 };
-  }, [data]);
-  const canGoPrev = earliestCovered
-    ? cursor.year > earliestCovered.year ||
-      (cursor.year === earliestCovered.year && cursor.month > earliestCovered.month)
-    : true;
-
-  const stepMonth = (delta: -1 | 1): void => {
-    setCursor((c) => {
-      const d = new Date(c.year, c.month + delta, 1);
-      return { year: d.getFullYear(), month: d.getMonth() };
+  // Month labels above the grid — one label at the first week-column
+  // whose first non-null day lands in a new month.
+  const monthLabels = useMemo(() => {
+    if (weeks.length === 0) return [] as { index: number; label: string }[];
+    const out: { index: number; label: string }[] = [];
+    let lastMonth = -1;
+    weeks.forEach((week, i) => {
+      const firstReal = week.find((d) => d !== null);
+      if (!firstReal) return;
+      const dt = new Date(firstReal.date + "T00:00:00");
+      const m = dt.getMonth();
+      if (m !== lastMonth) {
+        out.push({
+          index: i,
+          label: dt.toLocaleDateString(undefined, { month: "short" }),
+        });
+        lastMonth = m;
+      }
     });
-  };
+    return out;
+  }, [weeks]);
 
   return (
-    <GlassCard className="p-6">
-      <div className="flex items-center justify-between mb-5 gap-3 flex-wrap">
+    <GlassCard className="p-5">
+      <div className="flex items-center justify-between mb-4 gap-3 flex-wrap">
         <div className="flex items-center gap-2 min-w-0">
           <CalendarDays className="h-4 w-4 text-emerald-500 shrink-0" />
           <h2 className="text-sm font-semibold text-themed truncate">
             Posting consistency
           </h2>
+          <span className="text-xs text-themed-dim ml-1">last 365 days</span>
         </div>
         {data && (
           <div className="flex items-center gap-4 text-xs text-themed-muted">
@@ -202,38 +170,12 @@ export function ConsistencyHeatmap() {
             </span>
             <span className="inline-flex items-center gap-1.5 text-themed-dim">
               <span className="tabular-nums font-medium text-themed">
-                {monthTotalPosts}
+                {data.totalPosts}
               </span>{" "}
-              this month
+              posts
             </span>
           </div>
         )}
-      </div>
-
-      {/* Month nav — width-matched to the 220px grid below so nav + grid +
-          legend stay visually aligned on the left side of the card. */}
-      <div className="flex items-center justify-between mb-2" style={{ width: "220px" }}>
-        <button
-          type="button"
-          onClick={() => stepMonth(-1)}
-          disabled={!canGoPrev}
-          aria-label="Previous month"
-          className="inline-flex items-center justify-center h-6 w-6 rounded-md text-themed-muted hover:text-themed hover:bg-[var(--surface-secondary)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        >
-          <ChevronLeft className="h-3.5 w-3.5" />
-        </button>
-        <span className="text-xs font-medium text-themed tabular-nums">
-          {monthLabel(cursorDate)}
-        </span>
-        <button
-          type="button"
-          onClick={() => stepMonth(1)}
-          disabled={isCurrentMonth}
-          aria-label="Next month"
-          className="inline-flex items-center justify-center h-6 w-6 rounded-md text-themed-muted hover:text-themed hover:bg-[var(--surface-secondary)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-        >
-          <ChevronRight className="h-3.5 w-3.5" />
-        </button>
       </div>
 
       {loading ? (
@@ -241,64 +183,94 @@ export function ConsistencyHeatmap() {
           <Spinner size="md" />
         </div>
       ) : error ? (
-        <div className="text-center py-8 text-xs text-themed-dim">
-          {error}
-        </div>
+        <div className="text-center py-8 text-xs text-themed-dim">{error}</div>
       ) : data ? (
-        // Constrained-width wrapper. Each cell is a fixed 28×28px square so
-        // the calendar stays compact (the previous version stretched cells
-        // to fill the entire card column, blowing up to ~150px squares).
-        // Total grid width = 7 × 28px + 6 × 4px gaps = 220px.
-        <div className="inline-block">
-          {/* Day-of-week header (Sun-Sat) */}
-          <div className="grid grid-cols-7 gap-1 mb-1" style={{ width: "fit-content" }}>
-            {DAY_LABELS.map((d) => (
+        <div className="overflow-x-auto pb-1">
+          <div className="inline-block min-w-full">
+            {/* Month-label row, aligned to the day-label gutter on the left. */}
+            <div className="flex">
+              <div className="w-7 shrink-0" />
               <div
-                key={d}
-                className="text-[10px] text-themed-dim font-medium text-center w-7"
+                className="grid gap-[3px] mb-1.5"
+                style={{
+                  gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))`,
+                }}
               >
-                {d}
+                {Array.from({ length: weeks.length }).map((_, i) => {
+                  const label = monthLabels.find((m) => m.index === i)?.label;
+                  return (
+                    <div
+                      key={`m-${i}`}
+                      className="text-[10px] text-themed-dim font-medium"
+                    >
+                      {label ?? ""}
+                    </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+            </div>
 
-          {/* Day cells — 7 columns, ~5-6 rows depending on the month. */}
-          <div className="grid grid-cols-7 gap-1" style={{ width: "fit-content" }}>
-            {monthCells.map((cell, i) => {
-              if (!cell) {
-                return <div key={`blank-${i}`} className="w-7 h-7" />;
-              }
-              const dayNum = parseInt(cell.date.slice(-2), 10);
-              const isToday = cell.date === todayIso;
-              const title = `${new Date(cell.date + "T00:00:00").toLocaleDateString(
-                undefined,
-                { weekday: "short", month: "short", day: "numeric" },
-              )} — ${cell.count} post${cell.count === 1 ? "" : "s"}`;
-              return (
-                <div
-                  key={cell.date}
-                  title={title}
-                  className={`w-7 h-7 rounded-[5px] flex items-center justify-center text-[10px] font-medium tabular-nums transition-transform hover:scale-110 cursor-default ${intensityClass(cell.count)} ${intensityTextClass(cell.count)} ${
-                    isToday
-                      ? "ring-1.5 ring-emerald-500/70 ring-offset-1 ring-offset-[var(--surface-primary)]"
-                      : ""
-                  }`}
-                >
-                  {dayNum}
-                </div>
-              );
-            })}
-          </div>
+            {/* Day-label column + week columns. Cells use min-h/min-w with
+                aspect-square so the grid stretches to fill the card while
+                each cell stays a uniform square. */}
+            <div className="flex gap-1">
+              {/* Day-label column */}
+              <div className="flex flex-col gap-[3px] pr-1.5 w-7 shrink-0">
+                {DAY_LABELS.map((d, i) => (
+                  <div
+                    key={d}
+                    className="text-[10px] text-themed-dim flex-1 flex items-center"
+                    style={{ visibility: i % 2 === 1 ? "visible" : "hidden" }}
+                  >
+                    {d}
+                  </div>
+                ))}
+              </div>
+              {/* Week columns — grid that stretches to fill the container.
+                  aspect-square on each cell keeps them uniform; min-w-0 on
+                  the parent column lets the grid shrink rather than overflow. */}
+              <div
+                className="grid gap-[3px] flex-1 min-w-0"
+                style={{
+                  gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))`,
+                  gridAutoFlow: "column",
+                  gridTemplateRows: "repeat(7, minmax(0, 1fr))",
+                }}
+              >
+                {weeks.map((week, wi) =>
+                  week.map((day, di) => {
+                    const cellKey = `${wi}-${di}`;
+                    if (!day) {
+                      return (
+                        <div
+                          key={cellKey}
+                          className="aspect-square rounded-[3px]"
+                        />
+                      );
+                    }
+                    const title = `${formatDateLabel(day.date)} — ${day.count} post${day.count === 1 ? "" : "s"}`;
+                    return (
+                      <div
+                        key={cellKey}
+                        title={title}
+                        className={`aspect-square rounded-[3px] transition-transform hover:scale-125 cursor-default ${intensityClass(day.count)}`}
+                      />
+                    );
+                  }),
+                )}
+              </div>
+            </div>
 
-          {/* Legend */}
-          <div className="flex items-center gap-1.5 mt-3 text-[10px] text-themed-dim">
-            <span>Less</span>
-            <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(0)}`} />
-            <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(1)}`} />
-            <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(3)}`} />
-            <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(5)}`} />
-            <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(6)}`} />
-            <span>More</span>
+            {/* Legend */}
+            <div className="flex items-center justify-end gap-1.5 mt-3 text-[10px] text-themed-dim">
+              <span>Less</span>
+              <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(0)}`} />
+              <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(1)}`} />
+              <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(3)}`} />
+              <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(5)}`} />
+              <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(6)}`} />
+              <span>More</span>
+            </div>
           </div>
         </div>
       ) : null}
