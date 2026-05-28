@@ -210,18 +210,19 @@ export function ConsistencyHeatmap() {
         )}
       </div>
 
-      {/* Month nav */}
-      <div className="flex items-center justify-between mb-3">
+      {/* Month nav — width-matched to the 220px grid below so nav + grid +
+          legend stay visually aligned on the left side of the card. */}
+      <div className="flex items-center justify-between mb-2" style={{ width: "220px" }}>
         <button
           type="button"
           onClick={() => stepMonth(-1)}
           disabled={!canGoPrev}
           aria-label="Previous month"
-          className="inline-flex items-center justify-center h-7 w-7 rounded-md text-themed-muted hover:text-themed hover:bg-[var(--surface-secondary)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          className="inline-flex items-center justify-center h-6 w-6 rounded-md text-themed-muted hover:text-themed hover:bg-[var(--surface-secondary)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft className="h-3.5 w-3.5" />
         </button>
-        <span className="text-sm font-medium text-themed tabular-nums">
+        <span className="text-xs font-medium text-themed tabular-nums">
           {monthLabel(cursorDate)}
         </span>
         <button
@@ -229,9 +230,9 @@ export function ConsistencyHeatmap() {
           onClick={() => stepMonth(1)}
           disabled={isCurrentMonth}
           aria-label="Next month"
-          className="inline-flex items-center justify-center h-7 w-7 rounded-md text-themed-muted hover:text-themed hover:bg-[var(--surface-secondary)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+          className="inline-flex items-center justify-center h-6 w-6 rounded-md text-themed-muted hover:text-themed hover:bg-[var(--surface-secondary)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
         >
-          <ChevronRight className="h-4 w-4" />
+          <ChevronRight className="h-3.5 w-3.5" />
         </button>
       </div>
 
@@ -244,13 +245,17 @@ export function ConsistencyHeatmap() {
           {error}
         </div>
       ) : data ? (
-        <div>
+        // Constrained-width wrapper. Each cell is a fixed 28×28px square so
+        // the calendar stays compact (the previous version stretched cells
+        // to fill the entire card column, blowing up to ~150px squares).
+        // Total grid width = 7 × 28px + 6 × 4px gaps = 220px.
+        <div className="inline-block">
           {/* Day-of-week header (Sun-Sat) */}
-          <div className="grid grid-cols-7 gap-1.5 mb-1.5">
+          <div className="grid grid-cols-7 gap-1 mb-1" style={{ width: "fit-content" }}>
             {DAY_LABELS.map((d) => (
               <div
                 key={d}
-                className="text-[10px] text-themed-dim font-medium text-center"
+                className="text-[10px] text-themed-dim font-medium text-center w-7"
               >
                 {d}
               </div>
@@ -258,10 +263,10 @@ export function ConsistencyHeatmap() {
           </div>
 
           {/* Day cells — 7 columns, ~5-6 rows depending on the month. */}
-          <div className="grid grid-cols-7 gap-1.5">
+          <div className="grid grid-cols-7 gap-1" style={{ width: "fit-content" }}>
             {monthCells.map((cell, i) => {
               if (!cell) {
-                return <div key={`blank-${i}`} className="aspect-square" />;
+                return <div key={`blank-${i}`} className="w-7 h-7" />;
               }
               const dayNum = parseInt(cell.date.slice(-2), 10);
               const isToday = cell.date === todayIso;
@@ -273,9 +278,9 @@ export function ConsistencyHeatmap() {
                 <div
                   key={cell.date}
                   title={title}
-                  className={`aspect-square rounded-md flex items-center justify-center text-[11px] font-medium tabular-nums transition-transform hover:scale-110 cursor-default relative ${intensityClass(cell.count)} ${intensityTextClass(cell.count)} ${
+                  className={`w-7 h-7 rounded-[5px] flex items-center justify-center text-[10px] font-medium tabular-nums transition-transform hover:scale-110 cursor-default ${intensityClass(cell.count)} ${intensityTextClass(cell.count)} ${
                     isToday
-                      ? "ring-2 ring-emerald-500/60 ring-offset-1 ring-offset-[var(--surface-primary)]"
+                      ? "ring-1.5 ring-emerald-500/70 ring-offset-1 ring-offset-[var(--surface-primary)]"
                       : ""
                   }`}
                 >
@@ -286,13 +291,13 @@ export function ConsistencyHeatmap() {
           </div>
 
           {/* Legend */}
-          <div className="flex items-center gap-1.5 mt-4 text-[10px] text-themed-dim">
+          <div className="flex items-center gap-1.5 mt-3 text-[10px] text-themed-dim">
             <span>Less</span>
-            <div className={`w-3 h-3 rounded ${intensityClass(0)}`} />
-            <div className={`w-3 h-3 rounded ${intensityClass(1)}`} />
-            <div className={`w-3 h-3 rounded ${intensityClass(3)}`} />
-            <div className={`w-3 h-3 rounded ${intensityClass(5)}`} />
-            <div className={`w-3 h-3 rounded ${intensityClass(6)}`} />
+            <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(0)}`} />
+            <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(1)}`} />
+            <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(3)}`} />
+            <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(5)}`} />
+            <div className={`w-2.5 h-2.5 rounded-sm ${intensityClass(6)}`} />
             <span>More</span>
           </div>
         </div>
