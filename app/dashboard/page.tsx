@@ -12,16 +12,25 @@ import { ConsistencyHeatmap } from "@/components/dashboard/ConsistencyHeatmap";
 import { ExpiredTokenBanner } from "@/components/dashboard/ExpiredTokenBanner";
 import { TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { useToast } from "@/lib/toast-context";
+import dynamic from "next/dynamic";
 import { motion, useMotionValue, useSpring } from "framer-motion";
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
+
+// Lazy-load the recharts chart so the dashboard shell and stat cards
+// paint immediately without blocking on the heavy recharts bundle.
+const CampaignViewsChart = dynamic(
+  () =>
+    import("@/components/dashboard/CampaignViewsChart").then(
+      (m) => m.CampaignViewsChart,
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-[220px] flex items-center justify-center">
+        <Spinner size="md" />
+      </div>
+    ),
+  },
+);
 import {
   CalendarClock,
   CheckCircle2,
@@ -601,74 +610,10 @@ export default function DashboardPage() {
             {campaignViewData &&
             campaignViewData.campaigns.length > 0 &&
             campaignViewData.data.length > 0 ? (
-              <>
-                <ResponsiveContainer width="100%" height={220}>
-                  <LineChart
-                    data={campaignViewData.data}
-                    margin={{ top: 4, right: 4, left: -20, bottom: 0 }}
-                  >
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke="var(--glass-border)"
-                    />
-                    <XAxis
-                      dataKey="date"
-                      tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: "var(--glass-text-dim)", fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        background: "var(--surface)",
-                        border: "1px solid var(--glass-border)",
-                        borderRadius: "0.5rem",
-                        color: "var(--glass-text)",
-                        fontSize: 12,
-                      }}
-                      formatter={(value, name) => {
-                        const campaign = campaignViewData.campaigns.find(
-                          (c) => c.id === name
-                        );
-                        return [
-                          String(value ?? 0),
-                          campaign?.name ?? String(name),
-                        ];
-                      }}
-                    />
-                    {campaignViewData.campaigns.map((campaign) => (
-                      <Line
-                        key={campaign.id}
-                        type="monotone"
-                        dataKey={campaign.id}
-                        stroke={campaign.color}
-                        strokeWidth={2}
-                        dot={false}
-                      />
-                    ))}
-                  </LineChart>
-                </ResponsiveContainer>
-                <div className="flex flex-wrap items-center gap-3 mt-3 pt-3 border-t border-themed">
-                  {campaignViewData.campaigns.map((campaign) => (
-                    <div
-                      key={campaign.id}
-                      className="flex items-center gap-1.5"
-                    >
-                      <span
-                        className="inline-block h-2 w-2 rounded-full"
-                        style={{ backgroundColor: campaign.color }}
-                      />
-                      <span className="text-xs text-themed-muted">
-                        {campaign.name}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </>
+              <CampaignViewsChart
+                campaigns={campaignViewData.campaigns}
+                data={campaignViewData.data}
+              />
             ) : (
               <div className="h-[220px] flex flex-col items-center justify-center gap-3">
                 <Folders className="h-8 w-8 text-themed-dim" />

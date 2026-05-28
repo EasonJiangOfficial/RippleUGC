@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
+import { calcDashboardEarnings } from "@/lib/dashboard-earnings";
 import { syncPostsForAccount } from "@/lib/providers";
 import { getSiteSettings } from "@/lib/site-settings";
 import { matchQueue } from "@/lib/queue";
@@ -83,6 +84,7 @@ export async function GET(_req: NextRequest) {
     uniqueVideoCounts,
     viewsByPlatform,
     revenueData,
+    siteSettings,
   ] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId! },
@@ -211,10 +213,12 @@ export async function GET(_req: NextRequest) {
         connectedAccounts: { select: { id: true } },
       },
     }),
+
+    // Site settings run concurrently — they don't depend on any other query.
+    getSiteSettings(),
   ]);
 
-  // Calculate refresh limits
-  const siteSettings = await getSiteSettings();
+  // Calculate refresh limits (siteSettings already resolved above in Promise.all)
   const plan = (user?.plan ?? "FREE") as string;
   // Admin gate is `adminRole === "ADMIN"`, NOT plan. See POST handler for
   // the full rationale (plan = billing, adminRole = platform permission).
@@ -272,60 +276,9 @@ export async function GET(_req: NextRequest) {
       },
     });
 
-    // Group by unified video (deduplicate cross-platform), or standalone
-    const groupedByUnified = new Map<string, number[]>();
-    const standalone: { viewCount: number; accountId: string }[] = [];
-
-    for (const post of platformPosts) {
-      const uvId = post.unifiedVideoLink?.unifiedVideoId;
-      if (uvId) {
-        const views = groupedByUnified.get(uvId) ?? [];
-        views.push(post.viewCount);
-        groupedByUnified.set(uvId, views);
-      } else {
-        standalone.push({ viewCount: post.viewCount, accountId: post.connectedAccountId });
-      }
-    }
-
-    // Calculate earnings for grouped videos (use first account's campaign)
-    for (const [, views] of groupedByUnified) {
-      // Use the first matching account's campaign config
-      const firstPost = platformPosts.find((p) => p.unifiedVideoLink?.unifiedVideoId);
-      if (!firstPost) continue;
-      const config = accountToCampaign.get(firstPost.connectedAccountId);
-      if (!config) continue;
-
-      const bestViews = Math.max(0, ...views);
-      const basePay = config.basePayMinViews > 0 && bestViews < config.basePayMinViews ? 0 : config.paymentPerVideo;
-      let bonus = 0;
-      if (bestViews > 0 && config.viewBonuses.length > 0) {
-        const sorted = [...config.viewBonuses].sort((a, b) => a.views - b.views);
-        for (const tier of sorted) {
-          if (bestViews >= tier.views) bonus = tier.bonus;
-        }
-      }
-      totalEarnings += bonus > 0
-        ? (config.viewBonusMode === "ADD" ? basePay + bonus : Math.max(basePay, bonus))
-        : basePay;
-    }
-
-    // Calculate earnings for standalone videos
-    for (const post of standalone) {
-      const config = accountToCampaign.get(post.accountId);
-      if (!config) continue;
-
-      const basePay = config.basePayMinViews > 0 && post.viewCount < config.basePayMinViews ? 0 : config.paymentPerVideo;
-      let bonus = 0;
-      if (post.viewCount > 0 && config.viewBonuses.length > 0) {
-        const sorted = [...config.viewBonuses].sort((a, b) => a.views - b.views);
-        for (const tier of sorted) {
-          if (post.viewCount >= tier.views) bonus = tier.bonus;
-        }
-      }
-      totalEarnings += bonus > 0
-        ? (config.viewBonusMode === "ADD" ? basePay + bonus : Math.max(basePay, bonus))
-        : basePay;
-    }
+    // Grouping + earnings: O(n) — see lib/dashboard-earnings.ts for the
+    // fixed algorithm (replaces the old O(groups × posts) quadratic loop).
+    totalEarnings = calcDashboardEarnings(platformPosts, accountToCampaign);
   }
 
   // Views by platform
