@@ -1,20 +1,26 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
-const { requireMaxUserMock, findUniqueMock } = vi.hoisted(() => ({
+const { requireMaxUserMock, findUniqueMock, deleteMock } = vi.hoisted(() => ({
   requireMaxUserMock: vi.fn(),
   findUniqueMock: vi.fn(),
+  deleteMock: vi.fn(),
 }));
 
 vi.mock("@/lib/plan", () => ({ requireMaxUser: requireMaxUserMock }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { trendAskQuery: { findUnique: findUniqueMock } },
+  prisma: {
+    trendAskQuery: {
+      findUnique: findUniqueMock,
+      delete: deleteMock,
+    },
+  },
 }));
 
-import { GET } from "@/app/api/inspiration/ask/[id]/route";
+import { GET, DELETE } from "@/app/api/inspiration/ask/[id]/route";
 
-function makeReq(): NextRequest {
-  return new NextRequest("http://localhost/api/inspiration/ask/q1");
+function makeReq(method: "GET" | "DELETE" = "GET"): NextRequest {
+  return new NextRequest("http://localhost/api/inspiration/ask/q1", { method });
 }
 const params = (id: string) => ({ params: Promise.resolve({ id }) });
 
@@ -89,5 +95,51 @@ describe("GET /api/inspiration/ask/[id]", () => {
     const res = await GET(makeReq(), params("q1"));
     expect(res.status).toBe(403);
     expect(findUniqueMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("DELETE /api/inspiration/ask/[id]", () => {
+  it("deletes the row and returns { ok: true } for the owner", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    findUniqueMock.mockResolvedValue({ userId: "u1" });
+    deleteMock.mockResolvedValue({});
+
+    const res = await DELETE(makeReq("DELETE"), params("q1"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(deleteMock).toHaveBeenCalledWith({ where: { id: "q1" } });
+  });
+
+  it("returns 404 when the row belongs to a different user (ownership check)", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    // Row belongs to someone-else — ownership mismatch.
+    findUniqueMock.mockResolvedValue({ userId: "someone-else" });
+
+    const res = await DELETE(makeReq("DELETE"), params("q1"));
+    expect(res.status).toBe(404);
+    // Must NOT delete if ownership fails.
+    expect(deleteMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when the row does not exist", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    findUniqueMock.mockResolvedValue(null);
+
+    const res = await DELETE(makeReq("DELETE"), params("missing"));
+    expect(res.status).toBe(404);
+    expect(deleteMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for a non-Max user", async () => {
+    requireMaxUserMock.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Max only" }, { status: 403 }),
+    });
+
+    const res = await DELETE(makeReq("DELETE"), params("q1"));
+    expect(res.status).toBe(403);
+    expect(findUniqueMock).not.toHaveBeenCalled();
+    expect(deleteMock).not.toHaveBeenCalled();
   });
 });

@@ -6,6 +6,7 @@ const {
   retrieveAskContextMock,
   askQueueAddMock,
   trendAskQueryCreateMock,
+  trendAskQueryFindManyMock,
   MissingOpenAIKeyError,
 } = vi.hoisted(() => {
   class MissingOpenAIKeyError extends Error {
@@ -19,13 +20,19 @@ const {
     retrieveAskContextMock: vi.fn(),
     askQueueAddMock: vi.fn(),
     trendAskQueryCreateMock: vi.fn(),
+    trendAskQueryFindManyMock: vi.fn(),
     MissingOpenAIKeyError,
   };
 });
 
 vi.mock("@/lib/plan", () => ({ requireMaxUser: requireMaxUserMock }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { trendAskQuery: { create: trendAskQueryCreateMock } },
+  prisma: {
+    trendAskQuery: {
+      create: trendAskQueryCreateMock,
+      findMany: trendAskQueryFindManyMock,
+    },
+  },
 }));
 vi.mock("@/lib/queue", () => ({
   inspirationAskQueue: { add: askQueueAddMock },
@@ -41,7 +48,15 @@ vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: async () => ({ allowed: true, remaining: 9, retryAfterSec: 0 }),
 }));
 
-import { POST } from "@/app/api/inspiration/ask/route";
+import { GET, POST } from "@/app/api/inspiration/ask/route";
+
+function makeGetReq(params?: Record<string, string>): NextRequest {
+  const url = new URL("http://localhost/api/inspiration/ask");
+  if (params) {
+    for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  }
+  return new NextRequest(url.toString(), { method: "GET" });
+}
 
 function makeReq(body: unknown): NextRequest {
   return new NextRequest("http://localhost/api/inspiration/ask", {
@@ -63,6 +78,89 @@ const citation = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+describe("GET /api/inspiration/ask", () => {
+  it("returns the caller's rows ordered newest-first", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    const now = new Date("2026-01-02T00:00:00Z");
+    const older = new Date("2026-01-01T00:00:00Z");
+    trendAskQueryFindManyMock.mockResolvedValue([
+      { id: "q2", question: "Q2", answer: "A2", status: "done", createdAt: now },
+      { id: "q1", question: "Q1", answer: "A1", status: "done", createdAt: older },
+    ]);
+
+    const res = await GET(makeGetReq());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.items).toHaveLength(2);
+    expect(body.items[0].id).toBe("q2");
+    expect(body.items[1].id).toBe("q1");
+    // nextCursor is null when fewer than PAGE_SIZE items are returned.
+    expect(body.nextCursor).toBeNull();
+
+    // Ensure the query filters by the caller's userId.
+    expect(trendAskQueryFindManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ userId: "u1" }),
+        orderBy: { createdAt: "desc" },
+      }),
+    );
+  });
+
+  it("does not return rows belonging to other users", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    // The mock only returns rows matching the prisma query — here we simulate
+    // that Prisma returns nothing because no rows belong to u1.
+    trendAskQueryFindManyMock.mockResolvedValue([]);
+
+    const res = await GET(makeGetReq());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.items).toHaveLength(0);
+    // Prisma was called with the correct userId filter.
+    const call = trendAskQueryFindManyMock.mock.calls[0][0];
+    expect(call.where.userId).toBe("u1");
+  });
+
+  it("returns nextCursor when exactly PAGE_SIZE rows are returned", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    const rows = Array.from({ length: 50 }, (_, i) => ({
+      id: `q${i}`,
+      question: `Q${i}`,
+      answer: null,
+      status: "pending",
+      createdAt: new Date(`2026-01-${String(50 - i).padStart(2, "0")}T00:00:00Z`),
+    }));
+    trendAskQueryFindManyMock.mockResolvedValue(rows);
+
+    const res = await GET(makeGetReq());
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.items).toHaveLength(50);
+    expect(body.nextCursor).toBe(rows[49]!.createdAt.toISOString());
+  });
+
+  it("passes the before cursor as a createdAt lt filter", async () => {
+    requireMaxUserMock.mockResolvedValue({ userId: "u1", error: null });
+    trendAskQueryFindManyMock.mockResolvedValue([]);
+    const cursor = "2026-01-10T00:00:00.000Z";
+
+    await GET(makeGetReq({ before: cursor }));
+
+    const call = trendAskQueryFindManyMock.mock.calls[0][0];
+    expect(call.where.createdAt).toEqual({ lt: new Date(cursor) });
+  });
+
+  it("returns 403 for a non-Max user", async () => {
+    requireMaxUserMock.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Max only" }, { status: 403 }),
+    });
+    const res = await GET(makeGetReq());
+    expect(res.status).toBe(403);
+    expect(trendAskQueryFindManyMock).not.toHaveBeenCalled();
+  });
 });
 
 describe("POST /api/inspiration/ask", () => {

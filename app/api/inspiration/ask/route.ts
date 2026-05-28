@@ -1,15 +1,21 @@
 /**
+ * GET  /api/inspiration/ask — paginated list of the caller's past Ask queries.
  * POST /api/inspiration/ask — LightReel-style RAG chat (async).
  *
- * The Claude Code CLI cannot run inside a Vercel serverless function, so the
- * LLM step is async via the Railway worker. This route:
+ * GET: Returns the current user's TrendAskQuery rows newest-first, up to 50
+ * per page. Supports cursor-based pagination via the `before` query param
+ * (pass the `createdAt` ISO string of the last item you received). The
+ * existing @@index([userId, createdAt]) makes this efficient.
+ *
+ * POST: The Claude Code CLI cannot run inside a Vercel serverless function, so
+ * the LLM step is async via the Railway worker. This route:
  *   1. Embeds the question + retrieves the top-K most similar TrendVideos.
  *   2. Creates a pending TrendAskQuery row.
  *   3. Enqueues an inspiration-ask job carrying the question + retrieved
  *      context.
  *   4. Returns the row id — the client polls GET /api/inspiration/ask/[id].
  *
- * Max-gated. Degrades gracefully:
+ * Both routes are Max-gated. POST degrades gracefully:
  *  - 503 when OPENAI_API_KEY is missing (no embeddings → no retrieval).
  *  - When retrieval finds nothing, the row is created already `done` with a
  *    grounded "no data" answer (no job, no CLI call).
@@ -31,6 +37,46 @@ const askSchema = z.object({
   question: z.string().trim().min(3, "Question is too short").max(1000),
   nicheId: z.string().trim().min(1).optional(),
 });
+
+const PAGE_SIZE = 50;
+
+/**
+ * GET /api/inspiration/ask
+ *
+ * Returns the current user's Ask history, newest-first, 50 per page.
+ * Cursor-based pagination: pass `?before=<ISO createdAt>` to get the next
+ * page. Only returns the caller's own rows (Max-gated).
+ */
+export async function GET(req: NextRequest) {
+  const { userId, error } = await requireMaxUser();
+  if (error) return error;
+
+  const { searchParams } = new URL(req.url);
+  const before = searchParams.get("before");
+
+  const rows = await prisma.trendAskQuery.findMany({
+    where: {
+      userId: userId!,
+      ...(before ? { createdAt: { lt: new Date(before) } } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+    select: {
+      id: true,
+      question: true,
+      answer: true,
+      status: true,
+      createdAt: true,
+    },
+    take: PAGE_SIZE,
+  });
+
+  const nextCursor =
+    rows.length === PAGE_SIZE
+      ? rows[rows.length - 1]!.createdAt.toISOString()
+      : null;
+
+  return NextResponse.json({ items: rows, nextCursor });
+}
 
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireMaxUser();

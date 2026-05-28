@@ -1,12 +1,15 @@
 /**
- * GET /api/inspiration/ask/[id] — poll the status of an async Ask query.
+ * GET    /api/inspiration/ask/[id] — poll the status of an async Ask query.
+ * DELETE /api/inspiration/ask/[id] — delete a past Ask query (owner-only).
  *
  * The Ask RAG chat is answered asynchronously by the Railway worker (the
  * Claude Code CLI can't run in a Vercel function). The client POSTs a
  * question, gets a row id, then polls this route until `status` is
  * `done` or `failed`.
  *
- * Owner-only: a query can only be read by the user who created it.
+ * Owner-only: a query can only be read or deleted by the user who created it.
+ * Both operations return 404 (not 403) for rows that don't exist or belong
+ * to another user, so a row's existence is never leaked.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireMaxUser } from "@/lib/plan";
@@ -44,4 +47,25 @@ export async function GET(_req: NextRequest, { params }: Params) {
     answer: row.answer,
     createdAt: row.createdAt,
   });
+}
+
+export async function DELETE(_req: NextRequest, { params }: Params) {
+  const { userId, error } = await requireMaxUser();
+  if (error) return error;
+
+  const { id } = await params;
+
+  // Load first so we can enforce ownership before deleting.
+  const row = await prisma.trendAskQuery.findUnique({
+    where: { id },
+    select: { userId: true },
+  });
+
+  // Owner-only — 404 so a row's existence isn't leaked.
+  if (!row || row.userId !== userId) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  await prisma.trendAskQuery.delete({ where: { id } });
+  return NextResponse.json({ ok: true });
 }
