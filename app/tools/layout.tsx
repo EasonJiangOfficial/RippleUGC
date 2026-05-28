@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { redirectIfNotPro } from "@/lib/plan";
 
 export const metadata: Metadata = {
   title: "Tools",
@@ -8,13 +7,13 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function ToolsLayout({
+export default function ToolsLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  // Pro-only — free users get redirected to /billing. PRO / ADMIN /
-  // active-trial users pass through.
-  await redirectIfNotPro();
+  // All logged-in users can see the Tools hub. Individual tools handle their
+  // own access gates; pro-gated tools show a locked state with an upgrade CTA
+  // rather than redirecting away.
   return <>{children}</>;
 }
