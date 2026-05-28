@@ -815,7 +815,7 @@ const TIMELINE_STEPS = [
   { step: "Editing", icon: LayoutGrid, automated: false },
   { step: "Getting Feedback", icon: MessageSquare, automated: true },
   { step: "Warming Up Account", icon: Zap, automated: true },
-  { step: "Posting", icon: CloudUpload, automated: true },
+  { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
   { step: "Tracking Payment", icon: DollarSign, automated: true },
 ];
 
@@ -930,6 +930,9 @@ function ScrollTimeline() {
                     style={{ transform: "scale(0)", opacity: 0, transition: "transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.3s ease" }}
                   >You</span>
                 )}
+                {"note" in item && item.note ? (
+                  <p className="mt-1.5 text-[10px] text-gray-500">{item.note}</p>
+                ) : null}
               </div>
             </div>
           );
@@ -1641,7 +1644,7 @@ export default function LandingPage() {
                   { step: "Editing", icon: LayoutGrid, automated: false },
                   { step: "Getting Feedback", icon: MessageSquare, automated: true },
                   { step: "Warming Up Account", icon: Zap, automated: true },
-                  { step: "Posting", icon: CloudUpload, automated: true },
+                  { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
                   { step: "Tracking Payment", icon: DollarSign, automated: true },
                 ].map((item) => {
                   const Icon = item.icon;
@@ -1656,7 +1659,12 @@ export default function LandingPage() {
                       }`}>
                         <Icon className="w-4 h-4" />
                       </div>
-                      <p className={`text-sm font-medium ${item.automated ? "text-gray-900" : "text-gray-400"}`}>{item.step}</p>
+                      <div className="flex flex-col min-w-0">
+                        <p className={`text-sm font-medium ${item.automated ? "text-gray-900" : "text-gray-400"}`}>{item.step}</p>
+                        {"note" in item && item.note ? (
+                          <p className="text-[10px] text-gray-500 mt-0.5">{item.note}</p>
+                        ) : null}
+                      </div>
                       {item.automated && <Check className="w-3.5 h-3.5 text-emerald-500 ml-auto shrink-0" />}
                     </div>
                   );
