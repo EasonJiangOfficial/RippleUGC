@@ -1,26 +1,21 @@
 "use client";
 
 /**
- * GitHub-style posting-consistency heatmap.
+ * Monthly posting-consistency heatmap.
  *
- * 53-week × 7-day grid showing how many posts went live on each day over
- * the past year. Color intensity scales with post count: 0 / 1 / 2-3 /
- * 4-5 / 6+. Tooltip on hover shows the exact date + count. Three small
- * stat tiles below the grid: total posts, current streak, longest
- * streak.
+ * Calendar-grid view of the current month — each cell is one day, with
+ * intensity scaled by how many posts went live that day. Users can step
+ * back to previous months via the prev/next chevrons. Stats row shows
+ * current streak, longest streak (year-over-year), and total posts in
+ * the selected month.
  *
- * Pure client component — fetches from /api/dashboard/posting-consistency
- * on mount and re-renders on a 5-min poll so freshly-published posts
- * tint their cell without a manual refresh.
- *
- * Layout note: the heatmap now lives inside the lg:col-span-3 column of
- * the dashboard charts grid (roughly 600-700px wide on desktop). 53
- * weeks at 10px + 2px gap = ~636px which fits cleanly without forcing
- * horizontal scroll. We keep `overflow-x-auto` as a safety net for
- * very narrow viewports / sidebar-collapsed states.
+ * Pure client component — fetches the full /api/dashboard/posting-consistency
+ * window once on mount (it already returns the trailing 365 days, so we
+ * can slice the requested month out of it without an extra request) and
+ * re-polls every 5 minutes so freshly-published posts tint their cell.
  */
 import { useEffect, useMemo, useState } from "react";
-import { Flame, CalendarDays, Trophy } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flame, CalendarDays, Trophy } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Spinner } from "@/components/ui/Spinner";
 
@@ -38,16 +33,11 @@ interface ConsistencyResponse {
 }
 
 const POLL_MS = 5 * 60 * 1000;
+const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-/**
- * Pick a tint level by count. Buckets match GitHub's contribution graph
- * scaling — 0 = empty, 1 = light, 2-3 = medium, 4-5 = darker, 6+ = darkest.
- * Tailwind classes are emerald-tinted to match the dashboard's existing
- * Earnings accent.
- */
 function intensityClass(count: number): string {
   if (count === 0) {
-    return "bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.02] dark:border-white/[0.02]";
+    return "bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.04] dark:border-white/[0.04]";
   }
   if (count === 1) return "bg-emerald-500/25";
   if (count <= 3) return "bg-emerald-500/45";
@@ -55,53 +45,60 @@ function intensityClass(count: number): string {
   return "bg-emerald-500";
 }
 
-function formatDateLabel(iso: string): string {
-  // iso = "YYYY-MM-DD"
-  const [y, m, d] = iso.split("-").map((n) => parseInt(n, 10));
-  const dt = new Date(y, m - 1, d);
-  return dt.toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+function intensityTextClass(count: number): string {
+  // Light cells need dark text; saturated cells need light.
+  return count >= 4
+    ? "text-white"
+    : "text-themed-muted";
+}
+
+function formatYYYYMMDD(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${dd}`;
+}
+
+function monthLabel(d: Date): string {
+  return d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
 }
 
 /**
- * Group days into a 7×N grid where each column is a week (Sun → Sat).
- * The first column may have leading null cells if `days[0]` isn't a
- * Sunday — those render as empty placeholders so the rows align.
+ * Build the 7-column calendar grid for the given year/month. Returns an
+ * array of `daysInMonth + leadingBlanks + trailingBlanks` slots, padded
+ * with nulls so the grid fills full Sun-Sat rows. Each non-null slot
+ * carries the YYYY-MM-DD date string + the count from `daysIndex`.
  */
-function groupIntoWeeks(days: DayBucket[]): (DayBucket | null)[][] {
-  if (days.length === 0) return [];
-  const weeks: (DayBucket | null)[][] = [];
-  let week: (DayBucket | null)[] = [];
-
-  // Leading nulls so day-of-week rows line up
-  const firstDate = new Date(days[0].date + "T00:00:00");
-  const leadingNulls = firstDate.getDay(); // 0 = Sunday
-  for (let i = 0; i < leadingNulls; i++) week.push(null);
-
-  for (const d of days) {
-    week.push(d);
-    if (week.length === 7) {
-      weeks.push(week);
-      week = [];
-    }
+function buildMonthGrid(
+  year: number,
+  month: number,
+  daysIndex: ReadonlyMap<string, number>,
+): (DayBucket | null)[] {
+  const firstOfMonth = new Date(year, month, 1);
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const leading = firstOfMonth.getDay(); // 0 = Sunday
+  const cells: (DayBucket | null)[] = [];
+  for (let i = 0; i < leading; i++) cells.push(null);
+  for (let day = 1; day <= daysInMonth; day++) {
+    const iso = formatYYYYMMDD(new Date(year, month, day));
+    cells.push({ date: iso, count: daysIndex.get(iso) ?? 0 });
   }
-  if (week.length > 0) {
-    while (week.length < 7) week.push(null);
-    weeks.push(week);
-  }
-  return weeks;
+  // Trailing blanks to round out the final week
+  while (cells.length % 7 !== 0) cells.push(null);
+  return cells;
 }
-
-const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function ConsistencyHeatmap() {
   const [data, setData] = useState<ConsistencyResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // The month being viewed. Defaults to "this month".
+  const today = useMemo(() => new Date(), []);
+  const [cursor, setCursor] = useState<{ year: number; month: number }>(() => ({
+    year: today.getFullYear(),
+    month: today.getMonth(),
+  }));
 
   useEffect(() => {
     let cancelled = false;
@@ -130,42 +127,62 @@ export function ConsistencyHeatmap() {
     };
   }, []);
 
-  const weeks = useMemo(
-    () => (data ? groupIntoWeeks(data.days) : []),
-    [data],
+  const daysIndex = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const d of data?.days ?? []) m.set(d.date, d.count);
+    return m;
+  }, [data]);
+
+  const monthCells = useMemo(
+    () => buildMonthGrid(cursor.year, cursor.month, daysIndex),
+    [cursor, daysIndex],
   );
 
-  // Month labels above the grid — render a label at the first column of
-  // each month so the user can scan "May", "Jun", etc.
-  const monthLabels = useMemo(() => {
-    if (weeks.length === 0) return [] as { index: number; label: string }[];
-    const out: { index: number; label: string }[] = [];
-    let lastMonth = -1;
-    weeks.forEach((week, i) => {
-      const firstReal = week.find((d) => d !== null);
-      if (!firstReal) return;
-      const dt = new Date(firstReal.date + "T00:00:00");
-      const m = dt.getMonth();
-      if (m !== lastMonth) {
-        out.push({
-          index: i,
-          label: dt.toLocaleDateString(undefined, { month: "short" }),
-        });
-        lastMonth = m;
-      }
+  const monthTotalPosts = useMemo(() => {
+    return monthCells.reduce(
+      (acc, cell) => acc + (cell ? cell.count : 0),
+      0,
+    );
+  }, [monthCells]);
+
+  const todayIso = formatYYYYMMDD(today);
+  const cursorDate = useMemo(
+    () => new Date(cursor.year, cursor.month, 1),
+    [cursor],
+  );
+
+  // Disable "next" when viewing the current month — no future data to show.
+  const isCurrentMonth =
+    cursor.year === today.getFullYear() && cursor.month === today.getMonth();
+  // Disable "prev" when stepping back would go before the data window
+  // (~365 days). Compute the earliest covered month.
+  const earliestCovered = useMemo(() => {
+    if (!data || data.days.length === 0) return null;
+    const earliest = data.days[0]?.date;
+    if (!earliest) return null;
+    const [y, m] = earliest.split("-").map((n) => parseInt(n, 10));
+    return { year: y, month: m - 1 };
+  }, [data]);
+  const canGoPrev = earliestCovered
+    ? cursor.year > earliestCovered.year ||
+      (cursor.year === earliestCovered.year && cursor.month > earliestCovered.month)
+    : true;
+
+  const stepMonth = (delta: -1 | 1): void => {
+    setCursor((c) => {
+      const d = new Date(c.year, c.month + delta, 1);
+      return { year: d.getFullYear(), month: d.getMonth() };
     });
-    return out;
-  }, [weeks]);
+  };
 
   return (
     <GlassCard className="p-6">
-      <div className="flex items-center justify-between mb-5">
-        <div className="flex items-center gap-2">
-          <CalendarDays className="h-4 w-4 text-emerald-500" />
-          <h2 className="text-sm font-semibold text-themed">
+      <div className="flex items-center justify-between mb-5 gap-3 flex-wrap">
+        <div className="flex items-center gap-2 min-w-0">
+          <CalendarDays className="h-4 w-4 text-emerald-500 shrink-0" />
+          <h2 className="text-sm font-semibold text-themed truncate">
             Posting consistency
           </h2>
-          <span className="text-xs text-themed-dim ml-1">last 365 days</span>
         </div>
         {data && (
           <div className="flex items-center gap-4 text-xs text-themed-muted">
@@ -185,12 +202,37 @@ export function ConsistencyHeatmap() {
             </span>
             <span className="inline-flex items-center gap-1.5 text-themed-dim">
               <span className="tabular-nums font-medium text-themed">
-                {data.totalPosts}
+                {monthTotalPosts}
               </span>{" "}
-              posts
+              this month
             </span>
           </div>
         )}
+      </div>
+
+      {/* Month nav */}
+      <div className="flex items-center justify-between mb-3">
+        <button
+          type="button"
+          onClick={() => stepMonth(-1)}
+          disabled={!canGoPrev}
+          aria-label="Previous month"
+          className="inline-flex items-center justify-center h-7 w-7 rounded-md text-themed-muted hover:text-themed hover:bg-[var(--surface-secondary)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <span className="text-sm font-medium text-themed tabular-nums">
+          {monthLabel(cursorDate)}
+        </span>
+        <button
+          type="button"
+          onClick={() => stepMonth(1)}
+          disabled={isCurrentMonth}
+          aria-label="Next month"
+          className="inline-flex items-center justify-center h-7 w-7 rounded-md text-themed-muted hover:text-themed hover:bg-[var(--surface-secondary)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
       </div>
 
       {loading ? (
@@ -202,90 +244,56 @@ export function ConsistencyHeatmap() {
           {error}
         </div>
       ) : data ? (
-        // Cells are 10px (was 12px) so a 53-week year fits inside a
-        // ~640px container without horizontal scroll. Trade-off: cells
-        // are slightly less hover-friendly than GitHub's 11px; still
-        // easily clickable at 10px and the layout-fit win matters more
-        // for the dashboard. overflow-x-auto remains as a fallback for
-        // ultra-narrow viewports.
-        <div className="overflow-x-auto pb-1">
-          <div className="inline-block min-w-full">
-            {/* Month-label row */}
-            <div
-              className="grid gap-[2px] mb-1.5 pl-[26px]"
-              style={{
-                gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))`,
-              }}
-            >
-              {Array.from({ length: weeks.length }).map((_, i) => {
-                const label = monthLabels.find((m) => m.index === i)?.label;
-                return (
-                  <div
-                    key={`m-${i}`}
-                    className="text-[10px] text-themed-dim font-medium"
-                  >
-                    {label ?? ""}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Grid: 7 rows (days of week) × N columns (weeks) */}
-            <div className="flex gap-1">
-              {/* Day-label column */}
-              <div className="flex flex-col gap-[2px] pr-1.5">
-                {DAY_LABELS.map((d, i) => (
-                  <div
-                    key={d}
-                    className="text-[10px] text-themed-dim h-[10px] flex items-center"
-                    style={{ visibility: i % 2 === 1 ? "visible" : "hidden" }}
-                  >
-                    {d}
-                  </div>
-                ))}
-              </div>
-              {/* Week columns */}
+        <div>
+          {/* Day-of-week header (Sun-Sat) */}
+          <div className="grid grid-cols-7 gap-1.5 mb-1.5">
+            {DAY_LABELS.map((d) => (
               <div
-                className="grid gap-[2px]"
-                style={{
-                  gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))`,
-                  gridAutoFlow: "column",
-                }}
+                key={d}
+                className="text-[10px] text-themed-dim font-medium text-center"
               >
-                {weeks.map((week, wi) =>
-                  week.map((day, di) => {
-                    const cellKey = `${wi}-${di}`;
-                    if (!day) {
-                      return (
-                        <div
-                          key={cellKey}
-                          className="w-[10px] h-[10px] rounded-[2px]"
-                        />
-                      );
-                    }
-                    const title = `${formatDateLabel(day.date)} — ${day.count} post${day.count === 1 ? "" : "s"}`;
-                    return (
-                      <div
-                        key={cellKey}
-                        title={title}
-                        className={`w-[10px] h-[10px] rounded-[2px] transition-transform hover:scale-125 cursor-default ${intensityClass(day.count)}`}
-                      />
-                    );
-                  }),
-                )}
+                {d}
               </div>
-            </div>
+            ))}
+          </div>
 
-            {/* Legend */}
-            <div className="flex items-center gap-1.5 mt-3 text-[10px] text-themed-dim">
-              <span>Less</span>
-              <div className={`w-[10px] h-[10px] rounded-[2px] ${intensityClass(0)}`} />
-              <div className={`w-[10px] h-[10px] rounded-[2px] ${intensityClass(1)}`} />
-              <div className={`w-[10px] h-[10px] rounded-[2px] ${intensityClass(3)}`} />
-              <div className={`w-[10px] h-[10px] rounded-[2px] ${intensityClass(5)}`} />
-              <div className={`w-[10px] h-[10px] rounded-[2px] ${intensityClass(6)}`} />
-              <span>More</span>
-            </div>
+          {/* Day cells — 7 columns, ~5-6 rows depending on the month. */}
+          <div className="grid grid-cols-7 gap-1.5">
+            {monthCells.map((cell, i) => {
+              if (!cell) {
+                return <div key={`blank-${i}`} className="aspect-square" />;
+              }
+              const dayNum = parseInt(cell.date.slice(-2), 10);
+              const isToday = cell.date === todayIso;
+              const title = `${new Date(cell.date + "T00:00:00").toLocaleDateString(
+                undefined,
+                { weekday: "short", month: "short", day: "numeric" },
+              )} — ${cell.count} post${cell.count === 1 ? "" : "s"}`;
+              return (
+                <div
+                  key={cell.date}
+                  title={title}
+                  className={`aspect-square rounded-md flex items-center justify-center text-[11px] font-medium tabular-nums transition-transform hover:scale-110 cursor-default relative ${intensityClass(cell.count)} ${intensityTextClass(cell.count)} ${
+                    isToday
+                      ? "ring-2 ring-emerald-500/60 ring-offset-1 ring-offset-[var(--surface-primary)]"
+                      : ""
+                  }`}
+                >
+                  {dayNum}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Legend */}
+          <div className="flex items-center gap-1.5 mt-4 text-[10px] text-themed-dim">
+            <span>Less</span>
+            <div className={`w-3 h-3 rounded ${intensityClass(0)}`} />
+            <div className={`w-3 h-3 rounded ${intensityClass(1)}`} />
+            <div className={`w-3 h-3 rounded ${intensityClass(3)}`} />
+            <div className={`w-3 h-3 rounded ${intensityClass(5)}`} />
+            <div className={`w-3 h-3 rounded ${intensityClass(6)}`} />
+            <span>More</span>
           </div>
         </div>
       ) : null}

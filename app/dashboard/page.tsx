@@ -698,9 +698,13 @@ export default function DashboardPage() {
         </motion.div>
         </div>
 
-        {/* Engagement + Platform split — narrower */}
+        {/* Engagement + Platform split — narrower.
+            `flex flex-col h-full` makes the column stretch to match the
+            taller left stack; the Platform card claims `flex-1` so the
+            empty space below it gets absorbed instead of showing as a
+            visible gap on tall viewports. */}
         <motion.div
-          className="lg:col-span-2 space-y-4"
+          className="lg:col-span-2 flex flex-col gap-4 h-full"
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
@@ -766,8 +770,9 @@ export default function DashboardPage() {
             </div>
           </GlassCard>
 
-          {/* Platform split */}
-          <GlassCard data-tutorial="views-chart" className="p-5">
+          {/* Platform split — grows to fill remaining height so the right
+              column matches the left stack and the gap below is absorbed. */}
+          <GlassCard data-tutorial="views-chart" className="p-5 flex-1">
             <h2 className="text-sm font-semibold text-themed mb-4">
               Views by Platform
             </h2>
