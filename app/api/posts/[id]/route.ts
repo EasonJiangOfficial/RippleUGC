@@ -8,7 +8,7 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { postQueue, engagementQueue } from "@/lib/queue";
+import { postQueue, engagementQueue, cancelWarmupJobs } from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNumOrNull } from "@/lib/money";
@@ -1072,6 +1072,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
+  // When the post is being cancelled, remove any outstanding warmup jobs so
+  // the warmup worker never fires for a post that will not publish.
+  if (updated.status === "CANCELLED") {
+    try {
+      await cancelWarmupJobs(id);
+    } catch (err) {
+      console.warn(`[posts] Failed to cancel warmup jobs on status=CANCELLED for ${id}:`, err);
+    }
+  }
+
   // Notify SSE subscribers of the update. Include creativePhase so the
   // planner can react to phase changes in realtime (per codex pre-design
   // point 6 — without this, rows lag the new phase grouping until the
@@ -1121,6 +1131,13 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     } catch (err) {
       console.warn(`[posts] Failed to remove engagement job for ${session.id}:`, err);
     }
+  }
+
+  // Remove queued warmup jobs (non-fatal)
+  try {
+    await cancelWarmupJobs(id);
+  } catch (err) {
+    console.warn(`[posts] Failed to cancel warmup jobs for ${id}:`, err);
   }
 
   // Delete the post — cascades to targets, logs, approval records

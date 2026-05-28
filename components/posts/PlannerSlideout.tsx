@@ -241,6 +241,10 @@ export function PlannerSlideout({
   const [isDeleting, setIsDeleting] = useState(false);
   const [retryingTargetId, setRetryingTargetId] = useState<string | null>(null);
 
+  // ─── Cancel warmup state ──────────────────────────────────────────────────
+  const [isCancellingWarmup, setIsCancellingWarmup] = useState(false);
+  const [warmupCancelled, setWarmupCancelled] = useState(false);
+
   // ─── Reschedule state ─────────────────────────────────────────────────────
   const [showReschedule, setShowReschedule] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState("");
@@ -1714,6 +1718,41 @@ export function PlannerSlideout({
 
         {/* Actions */}
         <div className="flex items-center gap-2 pt-2 border-t border-themed">
+          {/* Cancel warmup — shown when editing a future-scheduled post and
+              warmup hasn't already been cancelled in this session. */}
+          {(existingPost.status === "SCHEDULED" || existingPost.status === "PENDING_APPROVAL") &&
+            new Date(existingPost.scheduledAt) > new Date() &&
+            !warmupCancelled && (
+              <button
+                disabled={isCancellingWarmup}
+                onClick={async () => {
+                  setIsCancellingWarmup(true);
+                  try {
+                    const res = await fetch(`/api/posts/${existingPost.id}/cancel-warmup`, {
+                      method: "POST",
+                    });
+                    if (res.ok) {
+                      toast.success("Warmup cancelled — post will publish without pre-warming.");
+                      setWarmupCancelled(true);
+                    } else {
+                      const data = await res.json().catch(() => ({}));
+                      toast.error(data.error || "Failed to cancel warmup");
+                    }
+                  } catch {
+                    toast.error("Failed to cancel warmup");
+                  } finally {
+                    setIsCancellingWarmup(false);
+                  }
+                }}
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-amber-500 hover:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-all"
+                data-testid="cancel-warmup-button"
+              >
+                {isCancellingWarmup ? "Cancelling..." : "Cancel warmup"}
+              </button>
+            )}
+          {warmupCancelled && (
+            <span className="text-xs text-themed-dim">Warmup cancelled</span>
+          )}
           <button
             disabled={isDeleting}
             onClick={async () => {
