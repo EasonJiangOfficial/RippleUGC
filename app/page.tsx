@@ -21,7 +21,6 @@ import {
   Play,
   Star,
   MessageSquare,
-  ChevronDown,
   X,
   HardDrive,
   Bot,
@@ -33,6 +32,13 @@ import {
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
+import {
+  computePlanEarnings,
+  formatUSD,
+  EARNINGS_ASSUMPTIONS,
+  PRICING,
+} from "@/lib/pricing-display";
+import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 /* ─── Animation helpers ─────────────────────────────────────────── */
 const fadeUp = {
@@ -1353,8 +1359,9 @@ export default function LandingPage() {
     setIsMobile(window.innerWidth < 768);
   }, []);
   const [yearly, setYearly] = useState(true);
-  const [breakdownOpen, setBreakdownOpen] = useState(false);
   const [showContact, setShowContact] = useState(false);
+  // Earning-potential headline uses the Max plan (highest capacity).
+  const maxEarnings = computePlanEarnings("max");
   const [contactForm, setContactForm] = useState({ name: "", email: "", company: "", message: "" });
   const [contactStatus, setContactStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
 
@@ -1620,16 +1627,16 @@ export default function LandingPage() {
                 <p className="text-[9px] text-gray-500">automated</p>
               </div>
               <div className="bg-white rounded-xl border border-gray-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={30} suffix=" hrs" /></p>
+                <p className="text-lg font-bold text-gray-900"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} suffix=" hrs" /></p>
                 <p className="text-[9px] text-gray-500">saved / mo</p>
               </div>
               <div className="bg-white rounded-xl border border-emerald-200 px-2 py-3 text-center shadow-sm">
-                <p className="text-lg font-bold text-emerald-600"><AnimatedCounter value={2000} prefix="$" suffix="+" /></p>
+                <p className="text-lg font-bold text-emerald-600"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
                 <p className="text-[9px] text-gray-500">extra / mo</p>
               </div>
             </div>
             <p className="text-[9px] text-gray-400 text-center mt-1.5 mb-6">
-              Based on 3 videos/day. Not including view bonuses.
+              Max plan: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay}/day. Not including view bonuses.
             </p>
 
             {/* Compact vertical timeline */}
@@ -1684,16 +1691,16 @@ export default function LandingPage() {
                 <p className="text-sm text-gray-500 mt-1">steps automated</p>
               </div>
               <div className="bg-white rounded-2xl border border-gray-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
-                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={30} suffix=" hrs" /></p>
+                <p className="text-4xl font-bold text-gray-900"><AnimatedCounter value={maxEarnings.hoursSavedPerMonth} suffix=" hrs" /></p>
                 <p className="text-sm text-gray-500 mt-1">saved per month</p>
               </div>
               <div className="bg-white rounded-2xl border border-emerald-200 px-6 py-5 text-center shadow-sm hover:shadow-lg hover:-translate-y-2 transition-all duration-300 conic-border">
-                <p className="text-4xl font-bold text-emerald-600"><AnimatedCounter value={2000} prefix="$" suffix="+" /></p>
+                <p className="text-4xl font-bold text-emerald-600"><AnimatedCounter value={maxEarnings.monthlyEarnings} prefix="$" suffix="+" /></p>
                 <p className="text-sm text-gray-500 mt-1">extra earning potential/mo</p>
               </div>
             </div>
-            <p className="text-center text-xs text-gray-400 mt-4 max-w-md mx-auto">
-              Based on 3 videos/day, 20 min manual posting time. Not including view bonuses.
+            <p className="text-center text-xs text-gray-400 mt-4 max-w-lg mx-auto">
+              Max earnings: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay} videos/day = {maxEarnings.videosPerDay}/day. Automating upload, warm-up &amp; posting saves ~{EARNINGS_ASSUMPTIONS.minutesSavedPerVideo} min/video — reinvested into filming, that&apos;s ~{maxEarnings.extraVideosPerMonth.toLocaleString()} more videos/mo at ${EARNINGS_ASSUMPTIONS.payPerVideo} each. Not including view bonuses.
             </p>
           </motion.div>
         </motion.div>
@@ -2568,12 +2575,75 @@ export default function LandingPage() {
           />
           <span className={`text-sm font-medium ${yearly ? "text-gray-900" : "text-gray-500"}`}>
             Yearly
-            <span className="ml-1.5 text-xs text-green-600 font-semibold">Save 33%</span>
+            <span className="ml-1.5 text-xs text-green-600 font-semibold">Save up to 34%</span>
           </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto">
-          {/* Free Plan card (after trial expires) */}
+          {/* Creator Pro plan (left) */}
+          <motion.div
+            initial={mounted && !isMobile ? "hidden" : false}
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.2 }}
+            variants={fadeUp}
+            className="relative border border-blue-200 rounded-2xl p-8 flex flex-col gap-5"
+            style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
+          >
+            <div
+              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-xs font-bold px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5"
+              style={{ backgroundColor: "#2563eb" }}
+            >
+              <Sparkles className="w-3 h-3" />
+              MOST POPULAR
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-blue-600 mb-2">
+                Creator Pro
+              </p>
+              <div className="flex items-end gap-1">
+                <span className="text-5xl font-extrabold text-gray-900">
+                  ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}
+                </span>
+                <span className="text-gray-500 mb-1.5 text-sm">/month</span>
+              </div>
+              {yearly ? (
+                <p className="text-sm text-green-600 mt-1">
+                  ${PRICING.pro.yearlyTotal}/year billed annually
+                </p>
+              ) : (
+                <p className="text-sm text-gray-500 mt-1">Billed monthly</p>
+              )}
+              <PlanEarningsBadge plan="pro" variant="light" className="mt-3" />
+            </div>
+
+            <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
+              {[
+                "10 posts per day",
+                "3 campaigns",
+                "3 view refreshes per day",
+                "10 auto-warmups per day",
+                "Google Drive batch import",
+                "Video inspiration scraper",
+                "Auto-feedback (Discord/Slack)",
+              ].map((item) => (
+                <li key={item} className="flex items-center gap-2.5">
+                  <Check className="w-4 h-4 text-blue-500 shrink-0" />
+                  {item}
+                </li>
+              ))}
+            </ul>
+
+            <Link
+              href="/register"
+              className="text-center py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
+              style={{ backgroundColor: "#2563eb" }}
+            >
+              Start free trial
+            </Link>
+            <p className="text-center text-xs text-gray-500">No credit card required. Cancel anytime.</p>
+          </motion.div>
+
+          {/* Free Plan card (middle, after trial expires) */}
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
             whileInView="visible"
@@ -2610,10 +2680,10 @@ export default function LandingPage() {
               <p className="text-xs font-medium text-gray-500 mb-2">Not included:</p>
               <ul className="flex flex-col gap-1.5 text-xs text-gray-500">
                 {[
-                  "Google Drive batch upload",
-                  "Post planner templates",
+                  "Google Drive batch import",
+                  "Auto-warmups",
                   "Video inspiration scraper",
-                  "Engagement scroll bot",
+                  "Research agent",
                   "Auto-feedback (Discord/Slack)",
                 ].map((item) => (
                   <li key={item} className="flex items-center gap-2">
@@ -2624,109 +2694,62 @@ export default function LandingPage() {
               </ul>
             </div>
 
+            <Link
+              href="/register"
+              className="text-center py-3 rounded-xl text-sm font-semibold text-gray-700 border border-gray-300 hover:bg-gray-50 transition-colors"
+            >
+              Start free trial
+            </Link>
           </motion.div>
 
-          {/* Creator Pro plan */}
+          {/* Ripple Max plan (right) */}
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative border border-blue-200 rounded-2xl p-8 flex flex-col gap-5"
-            style={{ background: "linear-gradient(to bottom, #eff6ff, #ffffff)" }}
+            className="relative border border-violet-200 rounded-2xl p-8 flex flex-col gap-5"
+            style={{ background: "linear-gradient(to bottom, #f5f3ff, #ffffff)" }}
           >
             <div
               className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-xs font-bold px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5"
-              style={{ backgroundColor: "#2563eb" }}
+              style={{ backgroundColor: "#7c3aed" }}
             >
-              <Sparkles className="w-3 h-3" />
-              MOST POPULAR
+              <Rocket className="w-3 h-3" />
+              POWER CREATOR
             </div>
             <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-blue-600 mb-2">
-                Creator Pro
+              <p className="text-xs font-semibold uppercase tracking-widest text-violet-600 mb-2">
+                Ripple Max
               </p>
               <div className="flex items-end gap-1">
                 <span className="text-5xl font-extrabold text-gray-900">
-                  {yearly ? "$20" : "$30"}
+                  ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}
                 </span>
                 <span className="text-gray-500 mb-1.5 text-sm">/month</span>
               </div>
-              {yearly && (
-                <p className="text-sm text-green-600 mt-1">$240/year — save $120</p>
+              {yearly ? (
+                <p className="text-sm text-green-600 mt-1">
+                  ${PRICING.max.yearlyTotal}/year billed annually
+                </p>
+              ) : (
+                <p className="text-sm text-gray-500 mt-1">Billed monthly</p>
               )}
-              {!yearly && <p className="text-sm text-gray-500 mt-1">Billed monthly</p>}
+              <PlanEarningsBadge plan="max" variant="light" className="mt-3" />
             </div>
-
-            {/* Collapsible value breakdown */}
-            <button
-              type="button"
-              onClick={() => setBreakdownOpen((o) => !o)}
-              className="w-full flex items-center justify-between rounded-xl bg-blue-50 border border-blue-100 px-4 py-3 text-sm font-semibold text-gray-800 hover:bg-blue-100/60 transition-colors"
-            >
-              <span>See how 1 UGC video pays for itself</span>
-              <motion.span
-                animate={{ rotate: breakdownOpen ? 180 : 0 }}
-                transition={{ duration: 0.2 }}
-              >
-                <ChevronDown className="w-4 h-4 text-gray-500" />
-              </motion.span>
-            </button>
-            <AnimatePresence initial={false}>
-              {breakdownOpen && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: "auto", opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.25, ease: "easeInOut" }}
-                  className="overflow-hidden -mt-3"
-                >
-                  <div className="rounded-xl bg-blue-50 border border-blue-100 p-4 text-sm">
-                    <p className="font-semibold text-gray-800 mb-2">
-                      1 UGC video covers the cost:
-                    </p>
-                    <div className="flex flex-col gap-1.5 text-gray-600 text-xs leading-relaxed">
-                      <p>
-                        At $25 base pay per video,{" "}
-                        <span className="font-semibold text-gray-800">
-                          just 1 video pays for your entire month
-                        </span>
-                        .
-                      </p>
-                      <p>
-                        Manual posting takes ~20 min per video. At 3 videos/day, that&apos;s{" "}
-                        <span className="font-semibold text-gray-800">30 hours/month</span> just
-                        uploading.
-                      </p>
-                      <p>
-                        RippleUGC cuts that to minutes. Use those{" "}
-                        <span className="font-semibold text-gray-800">25+ extra hours to create 75 more videos</span> — worth{" "}
-                        <span className="font-semibold text-emerald-600">$1,875/month</span> at $25
-                        each.
-                      </p>
-                    </div>
-                    <p className="text-[11px] text-blue-400 mt-2">
-                      Based on 3 videos/day, 20 min manual posting time, $25/video base pay.
-                    </p>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
 
             <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
               {[
-                "30 video uploads per day",
-                "5 campaigns",
-                "3 view refreshes per day",
-                "Google Drive batch upload",
-                "Post planner templates",
+                "25 posts per day",
+                "7 campaigns",
+                "5 view refreshes per day",
+                "25 auto-warmups per day",
                 "Video inspiration scraper",
-                "Engagement scroll bot",
-                "Auto-feedback (Discord/Slack)",
+                "AI research agent",
                 "Priority support",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-blue-500 shrink-0" />
+                  <Check className="w-4 h-4 text-violet-500 shrink-0" />
                   {item}
                 </li>
               ))}
@@ -2735,67 +2758,48 @@ export default function LandingPage() {
             <Link
               href="/register"
               className="text-center py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
-              style={{ backgroundColor: "#2563eb" }}
+              style={{ backgroundColor: "#7c3aed" }}
             >
               Start free trial
             </Link>
-            <p className="text-center text-xs text-gray-500">No credit card required. Cancel anytime.</p>
+            <p className="text-center text-xs text-gray-500">7-day trial starts on Max. Cancel anytime.</p>
           </motion.div>
+        </div>
 
-          {/* Brand pricing card */}
+        {/* Brand / enterprise band */}
+        <div className="max-w-5xl mx-auto mt-6">
           <motion.div
             initial={mounted && !isMobile ? "hidden" : false}
             whileInView="visible"
             viewport={{ once: true, amount: 0.2 }}
             variants={fadeUp}
-            className="relative border border-indigo-200 rounded-2xl p-8 flex flex-col gap-5"
-            style={{ background: "linear-gradient(to bottom, #eef2ff, #ffffff)" }}
+            className="relative border border-indigo-200 rounded-2xl p-6 md:p-8 flex flex-col md:flex-row md:items-center gap-5 md:gap-8"
+            style={{ background: "linear-gradient(to right, #eef2ff, #ffffff)" }}
           >
-            <div
-              className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-white text-xs font-bold px-4 py-1.5 rounded-full whitespace-nowrap inline-flex items-center gap-1.5"
-              style={{ backgroundColor: "#4f46e5" }}
-            >
-              <Building2 className="w-3 h-3" />
-              FOR BRANDS
-            </div>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-indigo-600 mb-2">
-                Brand
-              </p>
-              <div className="flex items-end gap-1">
-                <span className="text-3xl font-extrabold text-gray-900">Custom Pricing</span>
+            <div className="flex-1">
+              <div
+                className="inline-flex items-center gap-1.5 text-white text-xs font-bold px-3 py-1 rounded-full mb-3"
+                style={{ backgroundColor: "#4f46e5" }}
+              >
+                <Building2 className="w-3 h-3" />
+                FOR BRANDS
               </div>
-              <p className="text-sm text-gray-500 mt-1">Per-seat pricing for your team</p>
+              <h3 className="text-2xl font-extrabold text-gray-900">Brand — Custom Pricing</h3>
+              <p className="text-sm text-gray-500 mt-1 max-w-2xl">
+                Per-seat pricing for your team: campaign management, creator payments, content
+                approval, analytics dashboard, pay cycles, team management, leaderboards &amp;
+                content briefs.
+              </p>
             </div>
-
-            <ul className="flex flex-col gap-2.5 text-sm text-gray-500 flex-1">
-              {[
-                "Campaign Management",
-                "Creator Payments",
-                "Content Approval",
-                "Analytics Dashboard",
-                "Pay Cycles",
-                "Team Management",
-                "Leaderboards",
-                "Content Briefs",
-              ].map((item) => (
-                <li key={item} className="flex items-center gap-2.5">
-                  <Check className="w-4 h-4 text-indigo-500 shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-
             <a
               href={process.env.NEXT_PUBLIC_CALENDLY_URL ?? "#pricing"}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-center py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
+              className="shrink-0 text-center py-3 px-6 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
               style={{ backgroundColor: "#4f46e5" }}
             >
               Contact Sales
             </a>
-            <p className="text-center text-xs text-gray-500">Book a call with our team</p>
           </motion.div>
         </div>
       </section>

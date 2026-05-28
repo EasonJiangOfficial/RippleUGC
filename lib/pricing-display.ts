@@ -7,10 +7,13 @@
  * sync with the Stripe dashboard prices.
  *
  * Confirmed by product:
- *   - Pro   $29/mo (flat — same effective price monthly or yearly)
+ *   - Pro   monthly  $29
+ *   - Pro   yearly   $19/mo  ($228/yr)
  *   - Max   monthly  $49
  *   - Max   yearly   $39/mo  ($468/yr)
  */
+import { PLAN_LIMITS } from "./plan-features";
+
 export interface TierDisplayPrice {
   monthly: number;
   /** Effective per-month price when billed yearly. */
@@ -20,6 +23,67 @@ export interface TierDisplayPrice {
 }
 
 export const PRICING: Record<"pro" | "max", TierDisplayPrice> = {
-  pro: { monthly: 29, yearlyMonthly: 29, yearlyTotal: 348 },
+  pro: { monthly: 29, yearlyMonthly: 19, yearlyTotal: 228 },
   max: { monthly: 49, yearlyMonthly: 39, yearlyTotal: 468 },
 };
+
+/**
+ * Earning-potential estimate shown on the pricing cards + landing page.
+ *
+ * Model (confirmed by product — "reinvest saved time"):
+ *   RippleUGC automates upload + account warm-up + cross-platform posting,
+ *   saving ~15 min per video. Filming a video takes ~10 min. The time you
+ *   save is reinvested into filming MORE videos, each paying ~$25.
+ *
+ * Base volume = (campaigns/brands on the plan) × 3 videos/brand/day, capped
+ * at the plan's daily post limit. All figures are rough, "up to" estimates.
+ */
+export const EARNINGS_ASSUMPTIONS = {
+  videosPerBrandPerDay: 3,
+  filmMinutesPerVideo: 10,
+  /** Upload + warm-up + cross-posting time RippleUGC removes per video. */
+  minutesSavedPerVideo: 15,
+  payPerVideo: 25,
+  daysPerMonth: 30,
+} as const;
+
+export interface PlanEarnings {
+  /** Brands (campaigns) the plan allows. */
+  brands: number;
+  /** Videos/day after capping campaigns×3 at the daily post limit. */
+  videosPerDay: number;
+  hoursSavedPerMonth: number;
+  /** Extra videos you can film with the reclaimed time, per month. */
+  extraVideosPerMonth: number;
+  /** Additional monthly earning potential, in whole dollars. */
+  monthlyEarnings: number;
+}
+
+export function computePlanEarnings(plan: "free" | "pro" | "max"): PlanEarnings {
+  const limits = PLAN_LIMITS[plan];
+  const a = EARNINGS_ASSUMPTIONS;
+  const brands = limits.campaigns;
+  const videosPerDay = Math.min(
+    brands * a.videosPerBrandPerDay,
+    limits.postsPerDay,
+  );
+  const minutesSavedPerMonth =
+    videosPerDay * a.minutesSavedPerVideo * a.daysPerMonth;
+  const hoursSavedPerMonth = Math.round(minutesSavedPerMonth / 60);
+  const extraVideosPerMonth = Math.round(
+    minutesSavedPerMonth / a.filmMinutesPerVideo,
+  );
+  const monthlyEarnings = extraVideosPerMonth * a.payPerVideo;
+  return {
+    brands,
+    videosPerDay,
+    hoursSavedPerMonth,
+    extraVideosPerMonth,
+    monthlyEarnings,
+  };
+}
+
+/** "$23,625" — whole-dollar USD with thousands separators, no cents. */
+export function formatUSD(amount: number): string {
+  return `$${Math.round(amount).toLocaleString("en-US")}`;
+}

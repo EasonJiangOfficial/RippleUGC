@@ -17,6 +17,7 @@ import {
   explainBlockedTransition,
   type PostStatus,
 } from "@/lib/posts/status-transitions";
+import { canCreatePost } from "@/lib/plan";
 
 const patchSchema = z.object({
   description: z.string().min(1).max(2200).optional(),
@@ -760,6 +761,21 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     });
     if (!video) {
       return NextResponse.json({ error: "Video not found" }, { status: 404 });
+    }
+  }
+
+  // Gate: draft → real post transition (null videoId → non-null videoId).
+  // A pure draft has no videoId and is excluded from the daily quota; once
+  // a videoId is attached the post counts against the limit. Check here so
+  // an over-quota user cannot bypass the gate by creating a draft and then
+  // PATCHing a videoId onto it.
+  if (videoId && !post.videoId) {
+    const planCheck = await canCreatePost(userId!);
+    if (!planCheck.allowed) {
+      return NextResponse.json(
+        { error: planCheck.reason, upgradeRequired: true },
+        { status: 403 },
+      );
     }
   }
 

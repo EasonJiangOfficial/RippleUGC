@@ -1559,6 +1559,21 @@ cron.schedule("30 3 * * *", () => {
 cron.schedule("0 5 * * *", () => {
   // 15 min TTL — full sweep over every paying user; well under the daily cadence.
   void withCronLock("stripe-reconciliation", 15 * 60 * 1000, async () => {
+    // Reconcile needs a Stripe client. Worker services that don't carry
+    // STRIPE_SECRET_KEY (the primary plan sync runs via webhooks on the web
+    // app) should skip quietly instead of firing a daily ERROR alert.
+    if (!process.env.STRIPE_SECRET_KEY) {
+      console.warn(
+        "[cron] Stripe reconciliation skipped — STRIPE_SECRET_KEY not set in this worker env.",
+      );
+      await heartbeat(
+        "stripe-reconciliation",
+        "ok",
+        "Skipped — STRIPE_SECRET_KEY not set in this worker",
+        0,
+      );
+      return;
+    }
     console.log("[cron] Running Stripe reconciliation...");
     const start = Date.now();
     try {

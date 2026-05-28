@@ -10,6 +10,7 @@ import { CompetitorComparisonTable } from "@/components/CompetitorComparisonTabl
 import Link from "next/link";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import { PRICING } from "@/lib/pricing-display";
+import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 
 type Interval = "monthly" | "yearly";
 type Tier = "PRO" | "MAX";
@@ -128,7 +129,7 @@ export default function PricingPage() {
           >
             Yearly
             <span className="ml-1.5 text-xs text-emerald-500 font-semibold">
-              Save 20%
+              Save up to 34%
             </span>
           </span>
         </div>
@@ -174,6 +175,7 @@ export default function PricingPage() {
                   ) : (
                     <p className="text-sm text-themed-dim mt-1">Billed monthly</p>
                   )}
+                  <PlanEarningsBadge plan={c.key} variant="themed" className="mt-3" />
                 </div>
 
                 <ul className="flex flex-col gap-2.5 text-sm text-themed-muted mb-7 flex-1">
