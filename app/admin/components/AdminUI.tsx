@@ -88,6 +88,7 @@ export interface SiteSettingsData {
   postPostScrollMin: number;
   maxFreeRefreshes: number;
   maxProRefreshes: number;
+  maxMaxRefreshes: number;
   viewFreezeDays: number;
   maintenanceMode: boolean;
   inspirationAutoRefresh: boolean;

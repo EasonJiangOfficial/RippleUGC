@@ -2633,14 +2633,10 @@ export default function LandingPage() {
               ))}
             </ul>
 
-            <Link
-              href="/register"
-              className="text-center py-3 rounded-xl text-sm font-semibold text-white hover:opacity-90 transition-opacity"
-              style={{ backgroundColor: "#2563eb" }}
-            >
-              Start free trial
-            </Link>
-            <p className="text-center text-xs text-gray-500">No credit card required. Cancel anytime.</p>
+            <div className="mt-auto border-t border-blue-100 pt-4 flex items-center gap-2 text-xs font-medium text-blue-600">
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              Everything here is included in your free trial
+            </div>
           </motion.div>
 
           {/* Free Plan card (middle, after trial expires) */}
@@ -2676,7 +2672,7 @@ export default function LandingPage() {
               ))}
             </ul>
 
-            <div className="border-t border-gray-100 pt-3">
+            <div className="mt-auto border-t border-gray-100 pt-3">
               <p className="text-xs font-medium text-gray-500 mb-2">Not included:</p>
               <ul className="flex flex-col gap-1.5 text-xs text-gray-500">
                 {[
@@ -2692,14 +2688,8 @@ export default function LandingPage() {
                   </li>
                 ))}
               </ul>
+              <p className="text-xs text-gray-400 mt-3">Your plan when the trial ends — no action needed.</p>
             </div>
-
-            <Link
-              href="/register"
-              className="text-center py-3 rounded-xl text-sm font-semibold text-gray-700 border border-gray-300 hover:bg-gray-50 transition-colors"
-            >
-              Start free trial
-            </Link>
           </motion.div>
 
           {/* Ripple Max plan (right) */}
