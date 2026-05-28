@@ -467,15 +467,17 @@ export function PostPlannerTable({
    */
   const postsWithPlaceholders: PlannerPost[] = useMemo(() => {
     if (query.trim()) return visiblePosts;
-    const notStarted = visiblePosts.filter(
-      (p) => coerceCreativePhase(p.creativePhase) === "NOT_STARTED",
-    );
+    // Count real posts toward each campaign's daily quota across EVERY
+    // phase — not just NOT_STARTED. Once a slot is filled it stays filled
+    // even after the post is published (moves to POSTED), so a placeholder
+    // never reappears after you post. The helper scopes to TODAY + campaign
+    // internally; we just hand it every real row.
     const placeholders = buildPlaceholderRows({
       today,
       campaigns: campaigns
         .filter((c) => typeof c.dailyVideos === "number" && c.dailyVideos > 0)
         .map((c) => ({ id: c.id, dailyVideos: c.dailyVideos as number })),
-      existingNotStarted: notStarted,
+      existingPostsForDay: visiblePosts,
     });
     // FIX 2 — drop any placeholders the user dismissed via the hover-X.
     const kept = placeholders.filter((p) => !dismissedPlaceholders.has(p.id));

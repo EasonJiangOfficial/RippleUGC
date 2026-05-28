@@ -58,12 +58,19 @@ export interface PlaceholderArgs {
   /** Campaigns to scan. Only those with dailyVideos > 0 produce placeholders. */
   readonly campaigns: ReadonlyArray<PlaceholderCampaignTarget>;
   /**
-   * All real (non-placeholder) NOT_STARTED posts. The function counts how
-   * many already exist per (campaign, day) for TODAY and only fills the
-   * deficit so a day with the full quota of real rows doesn't pick up
-   * extra placeholders.
+   * All real (non-placeholder) posts for the user, across EVERY creative
+   * phase. The function counts how many already exist per (campaign, day)
+   * for TODAY — regardless of phase — and only fills the deficit.
+   *
+   * Counting across all phases (not just NOT_STARTED) is deliberate: once
+   * a creator fills a slot for today, that slot stays filled even after the
+   * post moves to FILMING / EDITING / … / POSTED. Previously only
+   * NOT_STARTED rows counted, so publishing a video (which leaves
+   * NOT_STARTED) made the deficit grow and the placeholder reappear — the
+   * "template blocks come back after you post" bug. A day's quota is about
+   * how many videos were committed TODAY; a posted video still counts.
    */
-  readonly existingNotStarted: ReadonlyArray<PlannerPost>;
+  readonly existingPostsForDay: ReadonlyArray<PlannerPost>;
 }
 
 /** True if `id` came from `buildPlaceholderRows`. */
@@ -134,7 +141,7 @@ export function buildPlaceholderRows(args: PlaceholderArgs): PlannerPost[] {
   // crowd out today's placeholder generation.
   const today = args.today;
   const realCount = new Map<string, number>(); // key = campaignId
-  for (const p of args.existingNotStarted) {
+  for (const p of args.existingPostsForDay) {
     if (!p.campaignId) continue;
     let day: string;
     try {
