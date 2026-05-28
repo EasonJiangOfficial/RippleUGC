@@ -23,7 +23,9 @@ const fromAddress =
 
 const ADMIN_EMAIL = process.env.CONTACT_EMAIL ?? "noreply@rippleugc.com";
 
-const PURPLE = "#7c3aed";
+// Brand accent — matches app --color-primary (#2563eb). Const name kept
+// generic; was previously a purple that matched nothing in the product.
+const ACCENT = "#2563eb";
 
 function escapeHtml(value: string): string {
   return value
@@ -57,7 +59,7 @@ function safeHref(url: string): string {
 function button(href: string, label: string): string {
   return `
     <div style="text-align:center;margin:32px 0;">
-      <a href="${safeHref(href)}" style="display:inline-block;background:${PURPLE};color:#ffffff;padding:14px 28px;border-radius:10px;text-decoration:none;font-weight:600;font-size:16px;">${escapeHtml(label)}</a>
+      <a href="${safeHref(href)}" style="display:inline-block;background:${ACCENT};color:#ffffff;padding:14px 28px;border-radius:10px;text-decoration:none;font-weight:600;font-size:16px;">${escapeHtml(label)}</a>
     </div>`;
 }
 
@@ -115,7 +117,7 @@ export async function sendPortfolioLiveEmail(params: {
       Hi ${escapeHtml(params.displayName)}, your portfolio is now online:
     </p>
     <p style="text-align:center;margin:0 0 8px;">
-      <a href="${safeHref(params.liveUrl)}" style="color:${PURPLE};font-weight:600;">${escapeHtml(params.liveUrl)}</a>
+      <a href="${safeHref(params.liveUrl)}" style="color:${ACCENT};font-weight:600;">${escapeHtml(params.liveUrl)}</a>
     </p>
     <p style="color:#52525b;margin:0 0 8px;line-height:1.6;text-align:center;">
       It's free to preview for 3 days. To keep it online permanently, claim it

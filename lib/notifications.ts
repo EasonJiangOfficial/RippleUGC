@@ -20,6 +20,14 @@
 import { Resend } from "resend";
 import { prisma } from "@/lib/prisma";
 import { enqueueEmail, normaliseEmail } from "@/lib/email/outbox";
+import {
+  EMAIL_BRAND,
+  emailShell,
+  emailEyebrow,
+  emailHeading,
+  emailButton,
+  emailFootnote,
+} from "@/lib/email/brand";
 
 let _resend: Resend | null = null;
 function getResend(): Resend {
@@ -79,16 +87,16 @@ export async function sendVerificationEmail(to: string, code: string): Promise<v
     from: fromAddress,
     to,
     subject: "Your RippleUGC verification code",
-    html: `
-      <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
-        <h2 style="margin:0 0 8px;font-size:24px;">Verify your email</h2>
-        <p style="color:#a1a1aa;margin:0 0 24px;">Enter this code to complete your sign up. It expires in 15 minutes.</p>
-        <div style="background:#18181b;border:1px solid #3f3f46;border-radius:12px;padding:24px;text-align:center;font-size:36px;font-weight:700;letter-spacing:12px;color:#fff;">
-          ${code}
-        </div>
-        <p style="color:#52525b;font-size:13px;margin-top:24px;">If you didn't create an account, you can ignore this email.</p>
-      </div>
-    `,
+    html: emailShell(
+      `${emailEyebrow()}
+       ${emailHeading("Verify your email")}
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 24px;line-height:1.55;font-size:15px;">Enter this code to complete your sign up. It expires in 15 minutes.</p>
+       <div style="background:${EMAIL_BRAND.surface};border:1px solid ${EMAIL_BRAND.border};border-radius:12px;padding:24px;text-align:center;font-size:36px;font-weight:700;letter-spacing:12px;color:${EMAIL_BRAND.ink};">
+         ${code}
+       </div>
+       ${emailFootnote("If you didn't create an account, you can ignore this email.")}`,
+      480,
+    ),
   });
 }
 
@@ -97,16 +105,16 @@ export async function sendPasswordResetEmail(to: string, code: string): Promise<
     from: fromAddress,
     to,
     subject: "Reset your RippleUGC password",
-    html: `
-      <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
-        <h2 style="margin:0 0 8px;font-size:24px;">Reset your password</h2>
-        <p style="color:#a1a1aa;margin:0 0 24px;">Enter this code to set a new password. It expires in 15 minutes.</p>
-        <div style="background:#18181b;border:1px solid #3f3f46;border-radius:12px;padding:24px;text-align:center;font-size:36px;font-weight:700;letter-spacing:12px;color:#fff;">
-          ${code}
-        </div>
-        <p style="color:#52525b;font-size:13px;margin-top:24px;">If you didn't request a password reset, you can ignore this email.</p>
-      </div>
-    `,
+    html: emailShell(
+      `${emailEyebrow()}
+       ${emailHeading("Reset your password")}
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 24px;line-height:1.55;font-size:15px;">Enter this code to set a new password. It expires in 15 minutes.</p>
+       <div style="background:${EMAIL_BRAND.surface};border:1px solid ${EMAIL_BRAND.border};border-radius:12px;padding:24px;text-align:center;font-size:36px;font-weight:700;letter-spacing:12px;color:${EMAIL_BRAND.ink};">
+         ${code}
+       </div>
+       ${emailFootnote("If you didn't request a password reset, you can ignore this email.")}`,
+      480,
+    ),
   });
 }
 
@@ -123,33 +131,33 @@ function renderTokenExpiryHtml(accounts: ExpiringAccount[]): string {
     .map(
       (a) =>
         `<tr>
-          <td style="padding:8px 12px;border-bottom:1px solid #27272a;">${a.platform}</td>
-          <td style="padding:8px 12px;border-bottom:1px solid #27272a;">@${a.username}</td>
-          <td style="padding:8px 12px;border-bottom:1px solid #27272a;color:${a.daysUntilExpiry <= 1 ? "#ef4444" : "#eab308"};">${a.daysUntilExpiry <= 0 ? "Expired" : `${a.daysUntilExpiry} day(s)`}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${EMAIL_BRAND.ink};">${a.platform}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${EMAIL_BRAND.body};">@${a.username}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${a.daysUntilExpiry <= 1 ? EMAIL_BRAND.danger : EMAIL_BRAND.warning};font-weight:600;">${a.daysUntilExpiry <= 0 ? "Expired" : `${a.daysUntilExpiry} day(s)`}</td>
         </tr>`,
     )
     .join("");
 
   const url = `${process.env.NEXTAUTH_URL}/accounts`;
 
-  return `
-      <div style="font-family:sans-serif;max-width:520px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
-        <h2 style="margin:0 0 8px;font-size:24px;">Account Token Expiring</h2>
-        <p style="color:#a1a1aa;margin:0 0 24px;">The following connected account(s) have tokens that are expiring soon or have already expired. Reconnect them to keep posting.</p>
-        <table style="width:100%;border-collapse:collapse;background:#18181b;border-radius:8px;overflow:hidden;font-size:14px;">
-          <thead>
-            <tr style="background:#27272a;">
-              <th style="padding:8px 12px;text-align:left;">Platform</th>
-              <th style="padding:8px 12px;text-align:left;">Account</th>
-              <th style="padding:8px 12px;text-align:left;">Expires In</th>
-            </tr>
-          </thead>
-          <tbody>${accountRows}</tbody>
-        </table>
-        <a href="${url}" style="display:inline-block;margin-top:24px;padding:12px 24px;background:#7c3aed;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Reconnect Accounts</a>
-        <p style="color:#52525b;font-size:13px;margin-top:24px;">You're receiving this because one or more of your linked social accounts need to be re-authenticated.</p>
-      </div>
-    `;
+  return emailShell(
+    `${emailEyebrow()}
+     ${emailHeading("Account token expiring")}
+     <p style="color:${EMAIL_BRAND.body};margin:0 0 20px;line-height:1.55;font-size:15px;">The following connected account(s) have tokens that are expiring soon or have already expired. Reconnect them to keep posting.</p>
+     <table style="width:100%;border-collapse:collapse;background:${EMAIL_BRAND.surface};border:1px solid ${EMAIL_BRAND.border};border-radius:8px;overflow:hidden;font-size:14px;">
+       <thead>
+         <tr style="background:${EMAIL_BRAND.headerBg};color:${EMAIL_BRAND.body};">
+           <th style="padding:8px 12px;text-align:left;font-weight:600;">Platform</th>
+           <th style="padding:8px 12px;text-align:left;font-weight:600;">Account</th>
+           <th style="padding:8px 12px;text-align:left;font-weight:600;">Expires In</th>
+         </tr>
+       </thead>
+       <tbody>${accountRows}</tbody>
+     </table>
+     ${emailButton(url, "Reconnect accounts")}
+     ${emailFootnote("You're receiving this because one or more of your linked social accounts need to be re-authenticated.")}`,
+    520,
+  );
 }
 
 /**
@@ -196,14 +204,14 @@ function renderTrialExpiryHtml(daysLeft: number): {
 
   return {
     subject,
-    html: `
-      <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
-        <h2 style="margin:0 0 8px;font-size:24px;">${headline}</h2>
-        <p style="color:#a1a1aa;margin:0 0 24px;">${body}</p>
-        <a href="${url}" style="display:inline-block;padding:12px 24px;background:#7c3aed;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">Upgrade to Pro</a>
-        <p style="color:#52525b;font-size:13px;margin-top:24px;">You're receiving this because your RippleUGC trial is ending soon.</p>
-      </div>
-    `,
+    html: emailShell(
+      `${emailEyebrow()}
+       ${emailHeading(headline)}
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 20px;line-height:1.55;font-size:15px;">${body}</p>
+       ${emailButton(url, "Upgrade to Pro")}
+       ${emailFootnote("You're receiving this because your RippleUGC trial is ending soon.")}`,
+      480,
+    ),
   };
 }
 
@@ -293,13 +301,13 @@ interface StatusVisual {
 function statusVisual(status: TargetSummary["status"]): StatusVisual {
   switch (status) {
     case "PUBLISHED":
-      return { glyph: "✅", label: "live", color: "#22c55e" };
+      return { glyph: "✅", label: "live", color: EMAIL_BRAND.success };
     case "FAILED":
-      return { glyph: "❌", label: "failed", color: "#ef4444" };
+      return { glyph: "❌", label: "failed", color: EMAIL_BRAND.danger };
     case "CANCELLED":
-      return { glyph: "⚠", label: "cancelled", color: "#eab308" };
+      return { glyph: "⚠", label: "cancelled", color: EMAIL_BRAND.warning };
     case "PUBLISHING":
-      return { glyph: "⏳", label: "still publishing", color: "#a1a1aa" };
+      return { glyph: "⏳", label: "still publishing", color: EMAIL_BRAND.faint };
   }
 }
 
@@ -320,15 +328,15 @@ function renderTargetRow(t: TargetSummary): string {
   const link = buildPostDeepLink(t);
   const status = statusVisual(t.status);
   const usernameCell = link
-    ? `<a href="${esc(link)}" style="color:#7c3aed;text-decoration:none;">@${esc(t.username)}</a>`
-    : `<span>@${esc(t.username)}</span>`;
+    ? `<a href="${esc(link)}" style="color:${EMAIL_BRAND.accent};text-decoration:none;font-weight:500;">@${esc(t.username)}</a>`
+    : `<span style="color:${EMAIL_BRAND.body};">@${esc(t.username)}</span>`;
   return `
     <tr>
-      <td style="padding:10px 12px;border-bottom:1px solid #27272a;color:#fff;">
-        <span style="display:inline-flex;align-items:center;gap:6px;color:#a1a1aa;">${platformGlyph(t.platform)}<span style="color:#fff;font-weight:500;">${platformLabel(t.platform)}</span></span>
+      <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${EMAIL_BRAND.ink};">
+        <span style="display:inline-flex;align-items:center;gap:6px;color:${EMAIL_BRAND.faint};">${platformGlyph(t.platform)}<span style="color:${EMAIL_BRAND.ink};font-weight:500;">${platformLabel(t.platform)}</span></span>
       </td>
-      <td style="padding:10px 12px;border-bottom:1px solid #27272a;color:#fff;">${usernameCell}</td>
-      <td style="padding:10px 12px;border-bottom:1px solid #27272a;color:${status.color};white-space:nowrap;">
+      <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};">${usernameCell}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid ${EMAIL_BRAND.border};color:${status.color};white-space:nowrap;">
         <span style="font-weight:600;">${status.glyph} ${status.label}</span>
       </td>
     </tr>
@@ -338,12 +346,12 @@ function renderTargetRow(t: TargetSummary): string {
 function renderTargetsTable(targets: TargetSummary[]): string {
   if (targets.length === 0) return "";
   return `
-    <table style="width:100%;border-collapse:collapse;background:#18181b;border:1px solid #27272a;border-radius:8px;overflow:hidden;font-size:14px;margin-top:8px;">
+    <table style="width:100%;border-collapse:collapse;background:${EMAIL_BRAND.surface};border:1px solid ${EMAIL_BRAND.border};border-radius:8px;overflow:hidden;font-size:14px;margin-top:8px;">
       <thead>
-        <tr style="background:#27272a;color:#a1a1aa;">
-          <th style="padding:8px 12px;text-align:left;font-weight:500;">Platform</th>
-          <th style="padding:8px 12px;text-align:left;font-weight:500;">Account</th>
-          <th style="padding:8px 12px;text-align:left;font-weight:500;">Status</th>
+        <tr style="background:${EMAIL_BRAND.headerBg};color:${EMAIL_BRAND.body};">
+          <th style="padding:8px 12px;text-align:left;font-weight:600;">Platform</th>
+          <th style="padding:8px 12px;text-align:left;font-weight:600;">Account</th>
+          <th style="padding:8px 12px;text-align:left;font-weight:600;">Status</th>
         </tr>
       </thead>
       <tbody>${targets.map(renderTargetRow).join("")}</tbody>
@@ -358,9 +366,9 @@ function greeting(firstName: string | null): string {
 function emailFooter(): string {
   const settingsUrl = `${process.env.NEXTAUTH_URL ?? ""}/settings`;
   return `
-    <p style="color:#52525b;font-size:12px;margin-top:24px;line-height:1.5;">
+    <p style="color:${EMAIL_BRAND.faint};font-size:12px;margin-top:24px;line-height:1.5;">
       You're receiving this because you have post-publish emails enabled.
-      <a href="${esc(settingsUrl)}" style="color:#a1a1aa;text-decoration:underline;">Manage email preferences</a>.
+      <a href="${esc(settingsUrl)}" style="color:${EMAIL_BRAND.body};text-decoration:underline;">Manage email preferences</a>.
     </p>
   `;
 }
@@ -380,16 +388,15 @@ function renderPostSuccessHtml(
   const subject = `Your post is live on ${publishedCount} ${platformNoun}`;
   return {
     subject,
-    html: `
-      <div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
-        <p style="margin:0 0 4px;color:#7c3aed;font-size:13px;font-weight:600;letter-spacing:1px;text-transform:uppercase;">RippleUGC</p>
-        <h2 style="margin:0 0 8px;font-size:22px;">Your post is live</h2>
-        <p style="color:#a1a1aa;margin:0 0 16px;line-height:1.5;">${greeting(options.firstName ?? null)} your scheduled post just went live on ${publishedCount} ${platformNoun}. Tap an account to open the live post.</p>
-        ${renderTargetsTable(targets)}
-        <a href="${esc(url)}" style="display:inline-block;margin-top:24px;padding:12px 24px;background:#7c3aed;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">View post in RippleUGC</a>
-        ${emailFooter()}
-      </div>
-    `,
+    html: emailShell(
+      `${emailEyebrow()}
+       ${emailHeading("Your post is live")}
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${greeting(options.firstName ?? null)} your scheduled post just went live on ${publishedCount} ${platformNoun}. Tap an account to open the live post.</p>
+       ${renderTargetsTable(targets)}
+       ${emailButton(esc(url), "View post in RippleUGC")}
+       ${emailFooter()}`,
+      560,
+    ),
   };
 }
 
@@ -431,17 +438,16 @@ function renderFailureHtml(
 
   return {
     subject,
-    html: `
-      <div style="font-family:sans-serif;max-width:560px;margin:0 auto;padding:32px;background:#09090b;color:#fff;border-radius:16px;">
-        <p style="margin:0 0 4px;color:#ef4444;font-size:13px;font-weight:600;letter-spacing:1px;text-transform:uppercase;">RippleUGC</p>
-        <h2 style="margin:0 0 8px;font-size:22px;">Your post had an issue</h2>
-        <p style="color:#a1a1aa;margin:0 0 16px;line-height:1.5;">${greeting(options.firstName ?? null)} ${intro}</p>
-        ${renderTargetsTable(targets)}
-        <a href="${esc(url)}" style="display:inline-block;margin-top:24px;padding:12px 24px;background:#7c3aed;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">View post details and logs</a>
-        <p style="color:#52525b;font-size:13px;margin-top:24px;">Post ID: <code style="color:#a1a1aa;">${esc(scheduledPostId)}</code></p>
-        ${emailFooter()}
-      </div>
-    `,
+    html: emailShell(
+      `${emailEyebrow("RippleUGC", EMAIL_BRAND.danger)}
+       ${emailHeading("Your post had an issue")}
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${greeting(options.firstName ?? null)} ${intro}</p>
+       ${renderTargetsTable(targets)}
+       ${emailButton(esc(url), "View post details and logs")}
+       <p style="color:${EMAIL_BRAND.faint};font-size:13px;margin-top:24px;">Post ID: <code style="color:${EMAIL_BRAND.body};font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${esc(scheduledPostId)}</code></p>
+       ${emailFooter()}`,
+      560,
+    ),
   };
 }
 
