@@ -21,6 +21,12 @@ import { isAllowlistedThumbnailHost } from "@/lib/inspiration/thumbnail-proxy";
 const MAX_REDIRECTS = 2;
 // Upstream timeout. CDNs serve in <500ms; anything over 5s is broken.
 const UPSTREAM_TIMEOUT_MS = 5000;
+// Max thumbnail size we'll forward. Thumbnails from IG/TikTok/YouTube are
+// almost always under 500KB; 5MB leaves headroom for a poorly compressed
+// outlier without letting a compromised or malicious CDN exhaust worker
+// memory. Both checked pre-fetch (via Content-Length) and post-fetch
+// (defence-in-depth, since Content-Length can be missing or lie).
+const MAX_BYTES = 5 * 1024 * 1024;
 
 function badRequest(message: string): NextResponse {
   return NextResponse.json({ error: message }, { status: 400 });
@@ -119,7 +125,21 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       return badRequest("Upstream returned a non-image content-type");
     }
 
+    // Pre-fetch size cap: if upstream advertised a content-length, refuse
+    // before reading the body so a malicious or compromised CDN can't
+    // exhaust worker memory by streaming a giant payload.
+    const contentLength = res.headers.get("content-length");
+    if (contentLength && Number(contentLength) > MAX_BYTES) {
+      return badRequest("Upstream image exceeds maximum allowed size");
+    }
+
     const body = await res.arrayBuffer();
+    // Post-fetch cap: Content-Length can be missing or lie. Bytes are already
+    // in memory, but rejecting here still prevents us from caching / re-serving
+    // an over-sized payload further down the response pipeline.
+    if (body.byteLength > MAX_BYTES) {
+      return badRequest("Upstream image exceeds maximum allowed size");
+    }
     return new NextResponse(body, {
       status: 200,
       headers: {

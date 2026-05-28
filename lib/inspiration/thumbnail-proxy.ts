@@ -48,13 +48,22 @@ export function isAllowlistedThumbnailHost(urlHost: string): boolean {
 
 /**
  * Wrap a raw thumbnail URL with the proxy. Returns `null` for null/empty
- * inputs (callers should render a placeholder). Non-allowlisted hosts are
- * returned UNCHANGED — the proxy will reject them at request time, but
- * pre-filtering here would silently hide e.g. test fixtures.
+ * inputs (callers should render a placeholder).
  *
- * The proxy URL is intentionally simple (`?url=<encoded>`) — no signed token,
- * because the only thing being protected is "is this host allowlisted", and
- * that check lives in the route itself.
+ * Behavior, in order:
+ *  - null/empty                                  → null
+ *  - already a /api/proxy/thumbnail URL          → return as-is (no double-wrap)
+ *  - relative path / data: / blob: / non-http(s) → return unchanged (no wrap)
+ *  - absolute http(s) URL on the allowlist       → wrap with /api/proxy/thumbnail?url=…
+ *  - absolute http(s) URL OFF the allowlist      → return unchanged (callers
+ *    can still render it as-is from a trusted local source; the proxy would
+ *    have rejected it with 400, breaking the image silently)
+ *
+ * The previous version wrapped everything blindly, so any image whose host
+ * wasn't on the allowlist (including relative paths and test fixtures) hit
+ * the proxy and got a 400 — rendering a broken image. The proxy route's
+ * allowlist check is still the source of truth; this helper just avoids
+ * sending it requests it will reject.
  */
 export function proxiedThumbUrl(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -62,5 +71,21 @@ export function proxiedThumbUrl(url: string | null | undefined): string | null {
   if (!trimmed) return null;
   // Already proxied — don't double-wrap.
   if (trimmed.startsWith("/api/proxy/thumbnail?")) return trimmed;
+  // Only wrap absolute http(s) URLs that are actually on the allowlist.
+  // Anything else (relative, data:, blob:, off-allowlist host) is returned
+  // unchanged so the browser can render it directly.
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    // Relative or otherwise non-absolute — leave it alone.
+    return trimmed;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return trimmed;
+  }
+  if (!isAllowlistedThumbnailHost(parsed.hostname)) {
+    return trimmed;
+  }
   return `/api/proxy/thumbnail?url=${encodeURIComponent(trimmed)}`;
 }
