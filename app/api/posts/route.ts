@@ -6,10 +6,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { postQueue, warmupQueue } from "@/lib/queue";
-import type { PublishJobData, WarmupJobData } from "@/lib/queue";
+import { postQueue } from "@/lib/queue";
+import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
-import { getSiteSettings } from "@/lib/site-settings";
 import { notifyNewPost, resolveMessagingSourceCampaignId } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
@@ -17,6 +16,7 @@ import { createNotification } from "@/lib/notification-service";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { toNumOrNull } from "@/lib/money";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
+import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 
 const createSchema = z.object({
   videoId: z.string().min(1),
@@ -188,14 +188,7 @@ export async function POST(req: NextRequest) {
   //     warmup-eligible platform AND runWarmup=true for this post)
   //   - Reviewer approval (feedback flag OR brand-required approval)
   // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
-  const willRunWarmup =
-    runWarmup &&
-    accounts.some(
-      (a) =>
-        a.autoWarmup &&
-        !!a.browserCookies &&
-        (a.platform === "INSTAGRAM" || a.platform === "TIKTOK"),
-    );
+  const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
   const needsApproval = feedback || brandRequiresApproval;
   const needsLeadTime = willRunWarmup || needsApproval;
   // postNow opts into the absolute minimum buffer (10 sec) — barely
@@ -384,50 +377,26 @@ export async function POST(req: NextRequest) {
         { delay: delayMs, jobId }
       );
 
-      // Schedule warmup sessions for accounts with autoWarmup enabled and
-      // cookies linked, unless the per-post runWarmup override turns it off.
-      // YouTube uses an API-only flow with no browser bot, so it never warms up.
-      const warmupAccounts = runWarmup
-        ? accounts.filter(
-            (a) =>
-              a.autoWarmup &&
-              !!a.browserCookies &&
-              (a.platform === "INSTAGRAM" || a.platform === "TIKTOK"),
-          )
-        : [];
+      // Warmup is enqueued by the publish worker (the SINGLE authoritative
+      // enqueue site — worker/index.ts), which runs the pre-post warmup right
+      // before publishing (blocking until it finishes) and the post-post warmup
+      // right after. The worker gates that on `post.warmupScheduled`, so this
+      // route's only warmup responsibility is to RECORD the per-post decision:
+      // set the flag true iff warmup is wanted (per-post runWarmup override on)
+      // AND at least one selected account is warmup-eligible (autoWarmup +
+      // cookies on a browser-bot platform). YouTube is API-only, never warms up.
+      //
+      // This single flag is the end-to-end gate: runWarmup=false leaves it
+      // false (no warmup anywhere), and the "Cancel warmup" button / cancel
+      // paths clear it (so the worker skips warmup too). It also drives the
+      // "Cancel warmup" button visibility in the planner slideout.
+      const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
 
-      if (warmupAccounts.length > 0) {
-        const siteSettings = await getSiteSettings();
-        const PRE_POST_OFFSET_MS = siteSettings.prePostScrollMin * 60 * 1000;
-        const prePostDelayMs = Math.max(0, delayMs - PRE_POST_OFFSET_MS);
-
-        for (const account of warmupAccounts) {
-          await warmupQueue.add(
-            "warmup-session",
-            {
-              connectedAccountId: account.id,
-              platform: account.platform as "INSTAGRAM" | "TIKTOK",
-              username: account.username,
-              scheduledPostId: post.id,
-              sessionType: "pre-post",
-              recordVideo: recordWarmup,
-            } satisfies WarmupJobData,
-            { delay: prePostDelayMs, jobId: `warmup-pre-${post.id}-${account.id}` }
-          );
-
-          await warmupQueue.add(
-            "warmup-session",
-            {
-              connectedAccountId: account.id,
-              platform: account.platform as "INSTAGRAM" | "TIKTOK",
-              username: account.username,
-              scheduledPostId: post.id,
-              sessionType: "post-post",
-              recordVideo: recordWarmup,
-            } satisfies WarmupJobData,
-            { delay: delayMs, jobId: `warmup-post-${post.id}-${account.id}` }
-          );
-        }
+      if (willScheduleWarmup) {
+        await prisma.scheduledPost.update({
+          where: { id: post.id },
+          data: { warmupScheduled: true },
+        });
       }
     }
   } catch (queueErr) {

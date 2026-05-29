@@ -40,5 +40,11 @@ export async function POST(
 
   await cancelWarmupJobs(id);
 
+  // Clear the flag so the "Cancel warmup" button hides after successful cancel.
+  await prisma.scheduledPost.update({
+    where: { id },
+    data: { warmupScheduled: false },
+  });
+
   return NextResponse.json({ ok: true });
 }

@@ -384,7 +384,8 @@ model ScheduledPost {
   hashtags     String?    @db.Text
   firstComment String?    @db.Text
   scheduledAt  DateTime
-  recordWarmup Boolean    @default(false) // record warmup sessions for this post
+  recordWarmup      Boolean    @default(false) // record warmup sessions for this post
+  warmupScheduled   Boolean    @default(false) // true only when warmup jobs were actually enqueued for this post
   publishJobId    String?   // current BullMQ job ID — used to detect stale jobs after reschedule
   rejectionReason String?   @db.Text // brand's reason for rejection
   status          PostStatus @default(SCHEDULED)

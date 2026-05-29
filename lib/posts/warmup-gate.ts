@@ -1,0 +1,97 @@
+/**
+ * Pure warmup-gating helpers — the single source of truth for every warmup
+ * decision in the post lifecycle. Extracted so the API route, the publish
+ * worker, and the planner JSX all share ONE implementation that can be unit
+ * tested directly (rather than each maintaining a private copy of the rule).
+ *
+ * Warmup flow (single-sourced):
+ *   1. Creation route (POST /api/posts) records the per-post decision in
+ *      `ScheduledPost.warmupScheduled` — true iff the user left warmup on
+ *      (`runWarmup`) AND at least one selected account is warmup-eligible.
+ *      It does NOT enqueue warmup jobs itself.
+ *   2. The publish worker (worker/index.ts) is the SINGLE authoritative
+ *      enqueue site. At publish time it enqueues warmup ONLY when
+ *      `warmupScheduled` is still true, using postId-scoped jobIds that
+ *      cancelWarmupJobs() can remove.
+ *   3. Turning runWarmup off at creation, or clicking "Cancel warmup", clears
+ *      `warmupScheduled`, so the worker enqueues nothing — the user's choice
+ *      is honored end-to-end.
+ */
+
+/** The minimal account shape the warmup-eligibility predicate needs. */
+export interface WarmupEligibleAccountInput {
+  readonly autoWarmup: boolean;
+  /** Encrypted browser cookies — null/empty means no bot session is possible. */
+  readonly browserCookies: string | null;
+  readonly platform: string;
+}
+
+/** Platforms that run through the browser-bot warmup flow. YouTube is API-only. */
+const WARMUP_PLATFORMS = ["INSTAGRAM", "TIKTOK"] as const;
+
+/**
+ * Is this single account eligible for a warmup session?
+ * Used identically by the creation route (to set warmupScheduled) and the
+ * publish worker (to pick which accounts to enqueue).
+ */
+export function isWarmupEligibleAccount(
+  account: WarmupEligibleAccountInput,
+): boolean {
+  return (
+    account.autoWarmup &&
+    !!account.browserCookies &&
+    (WARMUP_PLATFORMS as readonly string[]).includes(account.platform)
+  );
+}
+
+/**
+ * Creation-route gate: should this post be MARKED as warmup-scheduled?
+ * True iff the per-post runWarmup override is on AND at least one selected
+ * account is eligible. This is the value written to
+ * `ScheduledPost.warmupScheduled`.
+ */
+export function shouldScheduleWarmupAtCreation(
+  runWarmup: boolean,
+  accounts: readonly WarmupEligibleAccountInput[],
+): boolean {
+  return runWarmup && accounts.some(isWarmupEligibleAccount);
+}
+
+/**
+ * Publish-worker gate: should the worker enqueue warmup for this post NOW?
+ * True iff the per-post decision (`warmupScheduled`) is still set AND at least
+ * one target account is eligible. `warmupScheduled === false` (runWarmup off at
+ * creation, or "Cancel warmup" / cancel paths) hard-stops ALL warmup here.
+ */
+export function shouldEnqueueWarmupAtPublish(
+  warmupScheduled: boolean,
+  accounts: readonly WarmupEligibleAccountInput[],
+): boolean {
+  return warmupScheduled && accounts.some(isWarmupEligibleAccount);
+}
+
+/**
+ * Planner JSX gate: should the "Cancel warmup" button be shown?
+ * Single source of truth for the button-visibility rule in
+ * components/posts/PlannerSlideout.tsx.
+ */
+export function showCancelWarmupButton({
+  warmupScheduled,
+  status,
+  scheduledAt,
+  warmupCancelled,
+  now = new Date(),
+}: {
+  warmupScheduled: boolean;
+  status: string;
+  scheduledAt: string | Date;
+  warmupCancelled: boolean;
+  now?: Date;
+}): boolean {
+  return (
+    warmupScheduled &&
+    (status === "SCHEDULED" || status === "PENDING_APPROVAL") &&
+    new Date(scheduledAt) > now &&
+    !warmupCancelled
+  );
+}

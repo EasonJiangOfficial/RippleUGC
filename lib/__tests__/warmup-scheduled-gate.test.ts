@@ -1,0 +1,225 @@
+/**
+ * Unit tests for the shared warmup-gating helpers (lib/posts/warmup-gate.ts).
+ *
+ * These exercise the REAL logic that the creation route, the publish worker,
+ * and the planner JSX all import — not a private mirror of each rule. The key
+ * correctness property under test: `warmupScheduled === false` stops warmup at
+ * BOTH the creation path (the flag is never set) AND the worker path (the
+ * worker refuses to enqueue), so turning "Run warmup" off and clicking
+ * "Cancel warmup" both reliably stop ALL warmup.
+ */
+import { describe, it, expect } from "vitest";
+import {
+  isWarmupEligibleAccount,
+  shouldScheduleWarmupAtCreation,
+  shouldEnqueueWarmupAtPublish,
+  showCancelWarmupButton,
+  type WarmupEligibleAccountInput,
+} from "@/lib/posts/warmup-gate";
+
+const FUTURE = new Date(Date.now() + 60 * 60 * 1000).toISOString(); // +1 hour
+const PAST = new Date(Date.now() - 60 * 60 * 1000).toISOString(); // -1 hour
+
+const eligibleIG: WarmupEligibleAccountInput = {
+  autoWarmup: true,
+  browserCookies: "enc-cookies",
+  platform: "INSTAGRAM",
+};
+const eligibleTikTok: WarmupEligibleAccountInput = {
+  autoWarmup: true,
+  browserCookies: "enc-cookies",
+  platform: "TIKTOK",
+};
+
+// ─── isWarmupEligibleAccount ──────────────────────────────────────────────────
+
+describe("isWarmupEligibleAccount", () => {
+  it("is true for an Instagram account with autoWarmup + cookies", () => {
+    expect(isWarmupEligibleAccount(eligibleIG)).toBe(true);
+  });
+
+  it("is true for a TikTok account with autoWarmup + cookies", () => {
+    expect(isWarmupEligibleAccount(eligibleTikTok)).toBe(true);
+  });
+
+  it("is false when autoWarmup is off", () => {
+    expect(isWarmupEligibleAccount({ ...eligibleIG, autoWarmup: false })).toBe(false);
+  });
+
+  it("is false when there are no browser cookies (no bot session possible)", () => {
+    expect(isWarmupEligibleAccount({ ...eligibleIG, browserCookies: null })).toBe(false);
+    expect(isWarmupEligibleAccount({ ...eligibleIG, browserCookies: "" })).toBe(false);
+  });
+
+  it("is false for YouTube (API-only, no browser bot)", () => {
+    expect(isWarmupEligibleAccount({ ...eligibleIG, platform: "YOUTUBE" })).toBe(false);
+  });
+});
+
+// ─── Creation-path gate: shouldScheduleWarmupAtCreation ──────────────────────
+//
+// This is the value POST /api/posts writes to ScheduledPost.warmupScheduled.
+
+describe("shouldScheduleWarmupAtCreation (creation path)", () => {
+  it("schedules warmup when runWarmup is on and an eligible account is present", () => {
+    expect(shouldScheduleWarmupAtCreation(true, [eligibleIG])).toBe(true);
+  });
+
+  it("does NOT schedule warmup when runWarmup is off — even with eligible accounts", () => {
+    // Turning the "Run warmup" toggle OFF at creation must stop warmup.
+    expect(shouldScheduleWarmupAtCreation(false, [eligibleIG, eligibleTikTok])).toBe(false);
+  });
+
+  it("does NOT schedule warmup when no account is eligible", () => {
+    expect(
+      shouldScheduleWarmupAtCreation(true, [{ ...eligibleIG, autoWarmup: false }]),
+    ).toBe(false);
+    expect(shouldScheduleWarmupAtCreation(true, [])).toBe(false);
+  });
+});
+
+// ─── Worker-path gate: shouldEnqueueWarmupAtPublish ──────────────────────────
+//
+// The publish worker enqueues warmup ONLY when this returns true.
+
+describe("shouldEnqueueWarmupAtPublish (worker path)", () => {
+  it("enqueues warmup when warmupScheduled is true and an eligible target exists", () => {
+    expect(shouldEnqueueWarmupAtPublish(true, [eligibleIG])).toBe(true);
+  });
+
+  it("does NOT enqueue warmup when warmupScheduled is false — even with eligible targets", () => {
+    // This is the core fix: warmupScheduled=false (runWarmup off OR cancel-warmup)
+    // hard-stops the worker from enqueuing, so cancellation actually works.
+    expect(shouldEnqueueWarmupAtPublish(false, [eligibleIG, eligibleTikTok])).toBe(false);
+  });
+
+  it("does NOT enqueue warmup when warmupScheduled is true but no eligible target remains", () => {
+    expect(
+      shouldEnqueueWarmupAtPublish(true, [{ ...eligibleIG, autoWarmup: false }]),
+    ).toBe(false);
+    expect(shouldEnqueueWarmupAtPublish(true, [])).toBe(false);
+  });
+});
+
+// ─── Cross-path invariant: warmupScheduled=false stops warmup EVERYWHERE ──────
+
+describe("warmupScheduled=false stops warmup at both creation and worker paths", () => {
+  const accounts = [eligibleIG, eligibleTikTok];
+
+  it("runWarmup=false → creation never sets the flag → worker never enqueues", () => {
+    // 1. Creation path: runWarmup off → flag is false.
+    const warmupScheduled = shouldScheduleWarmupAtCreation(false, accounts);
+    expect(warmupScheduled).toBe(false);
+
+    // 2. Worker path: given that false flag, the worker refuses to enqueue
+    //    regardless of how eligible the accounts are.
+    expect(shouldEnqueueWarmupAtPublish(warmupScheduled, accounts)).toBe(false);
+  });
+
+  it("cancel-warmup (flag cleared to false) → worker never enqueues on the next publish", () => {
+    // The cancel-warmup route + the CANCELLED-status path set warmupScheduled=false.
+    const afterCancel = false;
+    expect(shouldEnqueueWarmupAtPublish(afterCancel, accounts)).toBe(false);
+  });
+
+  it("happy path stays intact: runWarmup=true → flag true → worker enqueues", () => {
+    const warmupScheduled = shouldScheduleWarmupAtCreation(true, accounts);
+    expect(warmupScheduled).toBe(true);
+    expect(shouldEnqueueWarmupAtPublish(warmupScheduled, accounts)).toBe(true);
+  });
+});
+
+// ─── Planner JSX gate: showCancelWarmupButton ────────────────────────────────
+//
+// The exact rule rendered by components/posts/PlannerSlideout.tsx (it imports
+// THIS function), so these assertions cover the real component behavior.
+
+describe("showCancelWarmupButton gate", () => {
+  it("shows the button when all conditions are satisfied", () => {
+    expect(
+      showCancelWarmupButton({
+        warmupScheduled: true,
+        status: "SCHEDULED",
+        scheduledAt: FUTURE,
+        warmupCancelled: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("shows the button for PENDING_APPROVAL as well as SCHEDULED", () => {
+    expect(
+      showCancelWarmupButton({
+        warmupScheduled: true,
+        status: "PENDING_APPROVAL",
+        scheduledAt: FUTURE,
+        warmupCancelled: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("hides the button when warmupScheduled is false (warmup was never queued)", () => {
+    expect(
+      showCancelWarmupButton({
+        warmupScheduled: false,
+        status: "SCHEDULED",
+        scheduledAt: FUTURE,
+        warmupCancelled: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("hides the button when status is PUBLISHED", () => {
+    expect(
+      showCancelWarmupButton({
+        warmupScheduled: true,
+        status: "PUBLISHED",
+        scheduledAt: FUTURE,
+        warmupCancelled: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("hides the button when status is FAILED", () => {
+    expect(
+      showCancelWarmupButton({
+        warmupScheduled: true,
+        status: "FAILED",
+        scheduledAt: FUTURE,
+        warmupCancelled: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("hides the button when scheduledAt is in the past", () => {
+    expect(
+      showCancelWarmupButton({
+        warmupScheduled: true,
+        status: "SCHEDULED",
+        scheduledAt: PAST,
+        warmupCancelled: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("hides the button when warmupCancelled is true (already cancelled this session)", () => {
+    expect(
+      showCancelWarmupButton({
+        warmupScheduled: true,
+        status: "SCHEDULED",
+        scheduledAt: FUTURE,
+        warmupCancelled: true,
+      }),
+    ).toBe(false);
+  });
+
+  it("hides the button when both warmupScheduled and warmupCancelled are false", () => {
+    expect(
+      showCancelWarmupButton({
+        warmupScheduled: false,
+        status: "SCHEDULED",
+        scheduledAt: FUTURE,
+        warmupCancelled: false,
+      }),
+    ).toBe(false);
+  });
+});

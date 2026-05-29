@@ -40,6 +40,10 @@ import { publishPostEvent } from "@/lib/redis-pubsub";
 import { canUploadVideo, PLAN_LIMITS, type Plan } from "@/lib/plan";
 import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
+import {
+  isWarmupEligibleAccount,
+  shouldEnqueueWarmupAtPublish,
+} from "@/lib/posts/warmup-gate";
 import { generateHashes } from "@/lib/matching/hash";
 import { matchByHash } from "@/lib/matching/match";
 import { matchByCaption } from "@/lib/matching/caption-match";
@@ -280,14 +284,30 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
 
     // Pre-post warmup: queue 5-min warmup for accounts with autoWarmup enabled.
     // YouTube uses an API-only flow with no browser bot, so it never warms up.
-    const warmupAccounts = post.targets
-      .map((t) => t.connectedAccount)
-      .filter(
-        (a) =>
-          a.autoWarmup &&
-          a.browserCookies &&
-          (a.platform === "INSTAGRAM" || a.platform === "TIKTOK"),
-      );
+    //
+    // The worker is the SINGLE authoritative warmup-enqueue site (the
+    // creation route only records the per-post decision via `warmupScheduled`).
+    // Running warmup here — at publish time, with the loop below blocking the
+    // publish until the sessions finish — is the intended "warm up → post →
+    // warm up" sequence, which the fire-and-forget delayed-job approach in the
+    // creation route could not guarantee.
+    //
+    // Gated on `post.warmupScheduled` — the per-post authoritative decision set
+    // at creation time (app/api/posts/route.ts) and cleared by the
+    // "Cancel warmup" button (/api/posts/[id]/cancel-warmup) + the
+    // CANCELLED-status path. When warmup is turned off for this post
+    // (runWarmup=false at create, or cancelled later), the flag is false so this
+    // block enqueues NOTHING — the user's choice is respected end-to-end.
+    //
+    // jobIds are postId-scoped (`warmup-pre-<postId>-<accountId>`) so
+    // cancelWarmupJobs(postId) removes exactly these jobs.
+    const warmupCandidates = post.targets.map((t) => t.connectedAccount);
+    const warmupAccounts = shouldEnqueueWarmupAtPublish(
+      post.warmupScheduled,
+      warmupCandidates,
+    )
+      ? warmupCandidates.filter(isWarmupEligibleAccount)
+      : [];
 
     if (warmupAccounts.length > 0) {
       await log("INFO", `Pre-post warmup for ${warmupAccounts.length} account(s)...`);
@@ -310,14 +330,19 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           },
         });
         warmupSessionIds.push(session.id);
-        await warmupQueue.add(`pre-${account.id}`, {
-          connectedAccountId: account.id,
-          platform: account.platform as "INSTAGRAM" | "TIKTOK",
-          username: account.username,
-          scheduledPostId,
-          sessionType: "pre-post" as const,
-          recordVideo: false,
-        });
+        await warmupQueue.add(
+          "warmup-session",
+          {
+            connectedAccountId: account.id,
+            platform: account.platform as "INSTAGRAM" | "TIKTOK",
+            username: account.username,
+            scheduledPostId,
+            sessionType: "pre-post" as const,
+            // Honor the per-post recordWarmup toggle (set at creation time).
+            recordVideo: post.recordWarmup,
+          },
+          { jobId: `warmup-pre-${scheduledPostId}-${account.id}` },
+        );
       }
 
       // Wait for warmup sessions to complete (max 6 min timeout)
@@ -924,7 +949,11 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
       }
     }
 
-    // 6. Post-post warmup: queue 5-min warmup after publishing
+    // 6. Post-post warmup: queue 5-min warmup after publishing.
+    // `warmupAccounts` is already gated on post.warmupScheduled (see the
+    // pre-post block above), so a post with warmup turned off / cancelled
+    // never reaches here. jobIds are postId-scoped so cancelWarmupJobs can
+    // remove a not-yet-run post-post job.
     if (warmupAccounts.length > 0) {
       await log("INFO", `Post-post warmup for ${warmupAccounts.length} account(s)...`);
       const { warmupQueue } = await import("@/lib/queue");
@@ -934,7 +963,7 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           await log("WARN", `Daily auto-warmup limit reached for ${warmupPlan}; skipping remaining post-post warmups`);
           break;
         }
-        const session = await prisma.engagementSession.create({
+        await prisma.engagementSession.create({
           data: {
             connectedAccountId: account.id,
             scheduledPostId,
@@ -943,14 +972,19 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
             status: "PENDING",
           },
         });
-        await warmupQueue.add(`post-${account.id}`, {
-          connectedAccountId: account.id,
-          platform: account.platform as "INSTAGRAM" | "TIKTOK",
-          username: account.username,
-          scheduledPostId,
-          sessionType: "post-post" as const,
-          recordVideo: false,
-        });
+        await warmupQueue.add(
+          "warmup-session",
+          {
+            connectedAccountId: account.id,
+            platform: account.platform as "INSTAGRAM" | "TIKTOK",
+            username: account.username,
+            scheduledPostId,
+            sessionType: "post-post" as const,
+            // Honor the per-post recordWarmup toggle (set at creation time).
+            recordVideo: post.recordWarmup,
+          },
+          { jobId: `warmup-post-${scheduledPostId}-${account.id}` },
+        );
       }
       // Fire-and-forget — don't wait for post-post warmup
     }
