@@ -32,6 +32,16 @@ function sanitizeWatchFolder(wf: {
   autoApprove: boolean;
   postToAccountIds: string[];
   driveTokenExpiry: Date | null;
+  // Per-platform defaults
+  youtubePrivacy: string | null;
+  youtubeCategoryId: string | null;
+  youtubeMadeForKids: boolean | null;
+  tiktokPrivacyLevel: string | null;
+  tiktokAllowComment: boolean;
+  tiktokAllowDuet: boolean;
+  tiktokAllowStitch: boolean;
+  tiktokIsBrandOrganic: boolean;
+  tiktokIsBrandedContent: boolean;
   createdAt: Date;
   updatedAt: Date;
 }) {
@@ -48,6 +58,16 @@ function sanitizeWatchFolder(wf: {
     autoApprove: wf.autoApprove,
     postToAccountIds: wf.postToAccountIds,
     driveConnected: !!wf.driveTokenExpiry,
+    // Per-platform defaults (returned to the UI so it can pre-fill settings)
+    youtubePrivacy: wf.youtubePrivacy,
+    youtubeCategoryId: wf.youtubeCategoryId,
+    youtubeMadeForKids: wf.youtubeMadeForKids,
+    tiktokPrivacyLevel: wf.tiktokPrivacyLevel,
+    tiktokAllowComment: wf.tiktokAllowComment,
+    tiktokAllowDuet: wf.tiktokAllowDuet,
+    tiktokAllowStitch: wf.tiktokAllowStitch,
+    tiktokIsBrandOrganic: wf.tiktokIsBrandOrganic,
+    tiktokIsBrandedContent: wf.tiktokIsBrandedContent,
     createdAt: wf.createdAt,
     updatedAt: wf.updatedAt,
   };
@@ -82,6 +102,29 @@ export async function GET(
 
 // ─── POST ─────────────────────────────────────────────────────────────────────
 
+// Per-platform settings sub-schemas (shared between create and patch)
+const youtubeDefaultsSchema = z.object({
+  youtubePrivacy: z.enum(["public", "unlisted", "private"]).optional(),
+  youtubeCategoryId: z.string().min(1).optional(),
+  youtubeMadeForKids: z.boolean().optional(),
+});
+
+const tiktokDefaultsSchema = z.object({
+  tiktokPrivacyLevel: z
+    .enum([
+      "PUBLIC_TO_EVERYONE",
+      "MUTUAL_FOLLOW_FRIENDS",
+      "FOLLOWER_OF_CREATOR",
+      "SELF_ONLY",
+    ])
+    .optional(),
+  tiktokAllowComment: z.boolean().optional(),
+  tiktokAllowDuet: z.boolean().optional(),
+  tiktokAllowStitch: z.boolean().optional(),
+  tiktokIsBrandOrganic: z.boolean().optional(),
+  tiktokIsBrandedContent: z.boolean().optional(),
+});
+
 const createSchema = z.object({
   folderId: z.string().min(1),
   folderName: z.string().min(1),
@@ -90,7 +133,7 @@ const createSchema = z.object({
   customTimes: z.array(z.string()).optional(),
   postToAccountIds: z.array(z.string()).min(1),
   autoApprove: z.boolean().optional(),
-});
+}).merge(youtubeDefaultsSchema).merge(tiktokDefaultsSchema);
 
 export async function POST(
   req: NextRequest,
@@ -115,8 +158,26 @@ export async function POST(
     );
   }
 
-  const { folderId, folderName, scheduleInterval, scheduleStartTime, customTimes, postToAccountIds, autoApprove } =
-    parsed.data;
+  const {
+    folderId, folderName, scheduleInterval, scheduleStartTime, customTimes,
+    postToAccountIds, autoApprove,
+    youtubePrivacy, youtubeCategoryId, youtubeMadeForKids,
+    tiktokPrivacyLevel, tiktokAllowComment, tiktokAllowDuet, tiktokAllowStitch,
+    tiktokIsBrandOrganic, tiktokIsBrandedContent,
+  } = parsed.data;
+
+  // Build the per-platform defaults object (only include if provided)
+  const platformDefaults = {
+    ...(youtubePrivacy !== undefined ? { youtubePrivacy } : {}),
+    ...(youtubeCategoryId !== undefined ? { youtubeCategoryId } : {}),
+    ...(youtubeMadeForKids !== undefined ? { youtubeMadeForKids } : {}),
+    ...(tiktokPrivacyLevel !== undefined ? { tiktokPrivacyLevel } : {}),
+    ...(tiktokAllowComment !== undefined ? { tiktokAllowComment } : {}),
+    ...(tiktokAllowDuet !== undefined ? { tiktokAllowDuet } : {}),
+    ...(tiktokAllowStitch !== undefined ? { tiktokAllowStitch } : {}),
+    ...(tiktokIsBrandOrganic !== undefined ? { tiktokIsBrandOrganic } : {}),
+    ...(tiktokIsBrandedContent !== undefined ? { tiktokIsBrandedContent } : {}),
+  };
 
   // Check if a watch folder already exists for this campaign (may have been
   // created during OAuth with empty folder info)
@@ -136,6 +197,7 @@ export async function POST(
           postToAccountIds,
           autoApprove: autoApprove ?? true,
           isActive: true,
+          ...platformDefaults,
         },
       })
     : await prisma.driveWatchFolder.create({
@@ -151,6 +213,7 @@ export async function POST(
           autoApprove: autoApprove ?? true,
           isActive: true,
           lastCheckedAt: new Date(),
+          ...platformDefaults,
         },
       });
 
@@ -168,6 +231,24 @@ const patchSchema = z.object({
   postToAccountIds: z.array(z.string()).min(1).optional(),
   autoApprove: z.boolean().optional(),
   isActive: z.boolean().optional(),
+  // Per-platform defaults (nullable means "clear the value")
+  youtubePrivacy: z.enum(["public", "unlisted", "private"]).nullable().optional(),
+  youtubeCategoryId: z.string().min(1).nullable().optional(),
+  youtubeMadeForKids: z.boolean().nullable().optional(),
+  tiktokPrivacyLevel: z
+    .enum([
+      "PUBLIC_TO_EVERYONE",
+      "MUTUAL_FOLLOW_FRIENDS",
+      "FOLLOWER_OF_CREATOR",
+      "SELF_ONLY",
+    ])
+    .nullable()
+    .optional(),
+  tiktokAllowComment: z.boolean().optional(),
+  tiktokAllowDuet: z.boolean().optional(),
+  tiktokAllowStitch: z.boolean().optional(),
+  tiktokIsBrandOrganic: z.boolean().optional(),
+  tiktokIsBrandedContent: z.boolean().optional(),
 });
 
 export async function PATCH(

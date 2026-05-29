@@ -14,6 +14,7 @@ import { postQueue } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -25,6 +26,45 @@ const fileSchema = z.object({
   scheduledAt: z.string().datetime(),
   campaignId: z.string().min(1),
   accountIds: z.array(z.string()).min(1, "Select at least one account"),
+  // Per-account YouTube settings keyed by connectedAccountId. Required when
+  // any accountId belongs to a YOUTUBE platform account.
+  youtubeSettings: z
+    .record(
+      z.string(),
+      z.object({
+        title: z.string().trim().min(1).max(100),
+        privacy: z.enum(["public", "unlisted", "private"]),
+        // Reject unknown videoCategory ids up front — same validator as
+        // POST /api/posts — so a crafted request can't schedule a post that
+        // only fails later inside the worker / YouTube Data API call.
+        categoryId: z
+          .string()
+          .min(1)
+          .refine(isValidYouTubeCategoryId, "Unknown YouTube category"),
+        madeForKids: z.boolean(),
+      }),
+    )
+    .optional(),
+  // Per-account TikTok settings keyed by connectedAccountId. Required when
+  // any accountId belongs to a TIKTOK platform account.
+  tiktokSettings: z
+    .record(
+      z.string(),
+      z.object({
+        privacyLevel: z.enum([
+          "PUBLIC_TO_EVERYONE",
+          "MUTUAL_FOLLOW_FRIENDS",
+          "FOLLOWER_OF_CREATOR",
+          "SELF_ONLY",
+        ]),
+        allowComment: z.boolean(),
+        allowDuet: z.boolean(),
+        allowStitch: z.boolean(),
+        isBrandOrganic: z.boolean(),
+        isBrandedContent: z.boolean(),
+      }),
+    )
+    .optional(),
 });
 
 const schema = z.object({
@@ -108,29 +148,51 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      // Verify all account IDs belong to the user
+      // Verify all account IDs belong to the user. Exclude disconnected
+      // accounts (disconnectedAt != null) so a stale/revoked account can't
+      // receive a PostTarget — mirrors the guard in app/api/posts/route.ts.
       const accounts = await prisma.connectedAccount.findMany({
-        where: { id: { in: file.accountIds }, userId: userId! },
+        where: { id: { in: file.accountIds }, userId: userId!, disconnectedAt: null },
       });
 
 
-      // TikTok requires per-post privacy + interaction + disclosure settings
-      // (Content Sharing Guidelines Points 2-4). The Drive-batch flow has no
-      // UI for those, so trying to publish would fail at the worker with
-      // "TikTok target missing required privacy_level". Block early with a
-      // clear message until per-file TikTok settings are added.
-      const tikTokAccounts = accounts.filter((a) => a.platform === "TIKTOK");
-      if (tikTokAccounts.length > 0) {
-        results.push({
-          filename: file.filename,
-          videoId: "",
-          postId: "",
-          status: "error",
-          error:
-            "TikTok requires per-post settings (privacy, interactions, disclosure) that aren't supported in batch Drive uploads. Schedule TikTok posts individually from the planner.",
-        });
-        continue;
+      // TikTok compliance: every TIKTOK account must have per-post settings
+      // (privacy + interaction flags) supplied in tiktokSettings.
+      const tiktokAccounts = accounts.filter((a) => a.platform === "TIKTOK");
+      const tiktokSettingsMap = file.tiktokSettings ?? {};
+      for (const a of tiktokAccounts) {
+        if (!tiktokSettingsMap[a.id]) {
+          results.push({
+            filename: file.filename,
+            videoId: "",
+            postId: "",
+            status: "error",
+            error: `TikTok account @${a.username} requires privacy + interaction settings. Provide them in the tiktokSettings field.`,
+          });
+          break;
+        }
       }
+      // If any TikTok account is missing settings, the inner loop above pushed
+      // an error — skip to the next file.
+      if (tiktokAccounts.some((a) => !tiktokSettingsMap[a.id])) continue;
+
+      // YouTube compliance: every YOUTUBE account must have per-post settings
+      // (title + privacy + category + made-for-kids) supplied in youtubeSettings.
+      const youtubeAccounts = accounts.filter((a) => a.platform === "YOUTUBE");
+      const youtubeSettingsMap = file.youtubeSettings ?? {};
+      for (const a of youtubeAccounts) {
+        if (!youtubeSettingsMap[a.id]) {
+          results.push({
+            filename: file.filename,
+            videoId: "",
+            postId: "",
+            status: "error",
+            error: `YouTube account ${a.username} requires a title, visibility, category, and a made-for-kids choice. Provide them in the youtubeSettings field.`,
+          });
+          break;
+        }
+      }
+      if (youtubeAccounts.some((a) => !youtubeSettingsMap[a.id])) continue;
 
       if (accounts.length !== file.accountIds.length) {
         results.push({
@@ -201,10 +263,34 @@ export async function POST(req: NextRequest) {
           ...(file.hashtags ? { hashtags: file.hashtags } : {}),
           campaignId: file.campaignId,
           targets: {
-            create: accounts.map((a) => ({
-              connectedAccountId: a.id,
-              status: initialStatus,
-            })),
+            create: accounts.map((a) => {
+              const tiktok =
+                a.platform === "TIKTOK" ? tiktokSettingsMap[a.id] : null;
+              const youtube =
+                a.platform === "YOUTUBE" ? youtubeSettingsMap[a.id] : null;
+              return {
+                connectedAccountId: a.id,
+                status: initialStatus,
+                ...(tiktok
+                  ? {
+                      tiktokPrivacyLevel: tiktok.privacyLevel,
+                      tiktokAllowComment: tiktok.allowComment,
+                      tiktokAllowDuet: tiktok.allowDuet,
+                      tiktokAllowStitch: tiktok.allowStitch,
+                      tiktokIsBrandOrganic: tiktok.isBrandOrganic,
+                      tiktokIsBrandedContent: tiktok.isBrandedContent,
+                    }
+                  : {}),
+                ...(youtube
+                  ? {
+                      youtubeTitle: youtube.title,
+                      youtubePrivacy: youtube.privacy,
+                      youtubeCategoryId: youtube.categoryId,
+                      youtubeMadeForKids: youtube.madeForKids,
+                    }
+                  : {}),
+              };
+            }),
           },
         },
       });
