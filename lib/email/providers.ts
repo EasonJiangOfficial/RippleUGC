@@ -259,3 +259,25 @@ export class SESProvider implements EmailProvider {
 export function getProviderChain(): readonly EmailProvider[] {
   return [new ResendProvider(), new SESProvider()];
 }
+
+/**
+ * Whether THIS process may drain the email outbox.
+ *
+ * Gated on the PRIMARY provider (Resend) being configured — not "any
+ * provider" — because SES is fallback-only and, in practice, a replica that
+ * has AWS creds but lacks RESEND_API_KEY will authenticate to SES yet fail
+ * `ses:SendEmail` (IAM), marking the row FAILED (terminal) and silently
+ * dropping the email.
+ *
+ * Real incident: the Railway `Portfolio-builder` replica ran worker/index.ts
+ * (which drains the outbox) without RESEND_API_KEY; whichever post-success
+ * email it happened to claim died on the SES fallback. A replica without the
+ * primary provider must leave PENDING rows for a properly-configured replica's
+ * next tick rather than claim + terminally fail them.
+ */
+export function canDrainEmailOutbox(): boolean {
+  // Trim so a whitespace-only value doesn't pass the gate and then fail
+  // Resend auth terminally (Codex review HIGH). A syntactically-wrong key
+  // is out of scope here — it fails the same way on every replica.
+  return (process.env.RESEND_API_KEY ?? "").trim().length > 0;
+}
