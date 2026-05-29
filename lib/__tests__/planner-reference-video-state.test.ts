@@ -9,6 +9,7 @@ import {
   applyReferenceVideoChange,
   mergeReferenceVideoWithPending,
 } from "@/lib/planner/reference-video-state";
+import { initialReferenceFromPost } from "@/lib/planner/reference-video";
 
 interface FakePost {
   readonly id: string;
@@ -36,6 +37,7 @@ describe("applyReferenceVideoChange — attach", () => {
         title: "hi",
         thumbnailUrl: null,
         videoUrl: null,
+        postUrl: null,
         platform: "tiktok",
         createdAt: "2026-05-01T00:00:00.000Z",
       },
@@ -50,6 +52,7 @@ describe("applyReferenceVideoChange — attach", () => {
         title: "hi",
         thumbnailUrl: null,
         videoUrl: null,
+        postUrl: null,
         platform: "tiktok",
         createdAt: "2026-05-01T00:00:00.000Z",
       },
@@ -210,6 +213,75 @@ describe("mergeReferenceVideoWithPending", () => {
       new Set(["a"]),
     );
     expect(out[0].referenceVideoType).toBe("TREND_VIDEO");
+  });
+});
+
+// ─── initialReferenceFromPost (codex HIGH-2: slideout init-from-snapshot) ──
+//
+// The planner slideout hydrates its attached-reference chip from a post
+// loaded via GET /api/posts/[id] so a reference attached in a PRIOR session
+// renders immediately on reopen — not only when one is attached in-session.
+
+describe("initialReferenceFromPost", () => {
+  const validSnapshot = {
+    title: "Pasted clip",
+    thumbnailUrl: "https://t/x.jpg",
+    videoUrl: null,
+    postUrl: "https://www.tiktok.com/@chefjohn/video/7300000000000000001",
+    platform: "TIKTOK",
+    createdAt: "2026-05-12T09:00:00.000Z",
+  };
+
+  it("hydrates the attached reference from a pre-existing link", () => {
+    const out = initialReferenceFromPost({
+      referenceVideoType: "PUBLIC_CREATOR_VIDEO",
+      referenceVideoId: "pcv-1",
+      referenceVideoSnapshot: validSnapshot,
+    });
+    expect(out).toEqual({
+      type: "PUBLIC_CREATOR_VIDEO",
+      referenceVideoId: "pcv-1",
+      snapshot: validSnapshot,
+    });
+    // postUrl survives the decode so the viewer's open-original fallback works
+    // even though videoUrl is null (MEDIUM-3).
+    expect(out?.snapshot.postUrl).toBe(
+      "https://www.tiktok.com/@chefjohn/video/7300000000000000001",
+    );
+  });
+
+  it("returns null when the post has no reference", () => {
+    expect(
+      initialReferenceFromPost({
+        referenceVideoType: null,
+        referenceVideoId: null,
+        referenceVideoSnapshot: null,
+      }),
+    ).toBeNull();
+    // Missing fields entirely (legacy GET response) → null, no crash.
+    expect(initialReferenceFromPost({})).toBeNull();
+  });
+
+  it("returns null when a type/id is present but the snapshot doesn't decode", () => {
+    // Defensive — a row with a link but a malformed/legacy JSON snapshot
+    // degrades to "no reference" rather than rendering a broken chip.
+    expect(
+      initialReferenceFromPost({
+        referenceVideoType: "TREND_VIDEO",
+        referenceVideoId: "t-1",
+        referenceVideoSnapshot: { not: "a snapshot" }, // no createdAt string
+      }),
+    ).toBeNull();
+  });
+
+  it("returns null when the link is half-populated (id without type)", () => {
+    expect(
+      initialReferenceFromPost({
+        referenceVideoType: null,
+        referenceVideoId: "pcv-1",
+        referenceVideoSnapshot: validSnapshot,
+      }),
+    ).toBeNull();
   });
 });
 

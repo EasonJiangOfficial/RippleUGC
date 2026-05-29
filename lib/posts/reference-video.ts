@@ -44,6 +44,14 @@ export interface ReferenceVideoSnapshot {
   readonly title: string | null;
   readonly thumbnailUrl: string | null;
   readonly videoUrl: string | null;
+  /**
+   * Permalink to the original post (the source row's `postUrl`). Persisted so
+   * the viewer's "open original" / embed has a fallback when `videoUrl`
+   * (a direct CDN media URL) is null — which is always the case for refs
+   * scraped from a pasted URL, where we never have a direct media URL
+   * (codex MEDIUM-3).
+   */
+  readonly postUrl: string | null;
   readonly platform: string | null;
   readonly createdAt: string; // ISO 8601 — when the source row was created
 }
@@ -56,6 +64,7 @@ function snapshotFromTrendVideo(v: {
   caption: string | null;
   thumbnailUrl: string | null;
   mediaUrl: string | null;
+  postUrl: string | null;
   platform: string;
   createdAt: Date;
 }): ReferenceVideoSnapshot {
@@ -63,6 +72,7 @@ function snapshotFromTrendVideo(v: {
     title: v.caption,
     thumbnailUrl: v.thumbnailUrl,
     videoUrl: v.mediaUrl,
+    postUrl: v.postUrl,
     platform: v.platform,
     createdAt: v.createdAt.toISOString(),
   };
@@ -76,6 +86,7 @@ function snapshotFromPublicCreatorVideo(v: {
   caption: string | null;
   thumbnailUrl: string | null;
   mediaUrl: string | null;
+  postUrl: string | null;
   platform: string;
   createdAt: Date;
 }): ReferenceVideoSnapshot {
@@ -83,6 +94,7 @@ function snapshotFromPublicCreatorVideo(v: {
     title: v.caption,
     thumbnailUrl: v.thumbnailUrl,
     videoUrl: v.mediaUrl,
+    postUrl: v.postUrl,
     platform: v.platform,
     createdAt: v.createdAt.toISOString(),
   };
@@ -123,6 +135,7 @@ export async function linkReferenceVideo(
         caption: true,
         thumbnailUrl: true,
         mediaUrl: true,
+        postUrl: true,
         platform: true,
         createdAt: true,
       },
@@ -142,6 +155,7 @@ export async function linkReferenceVideo(
         caption: true,
         thumbnailUrl: true,
         mediaUrl: true,
+        postUrl: true,
         createdAt: true,
         creator: { select: { platform: true } },
       },
@@ -154,6 +168,7 @@ export async function linkReferenceVideo(
       caption: pcv.caption,
       thumbnailUrl: pcv.thumbnailUrl,
       mediaUrl: pcv.mediaUrl,
+      postUrl: pcv.postUrl,
       platform: pcv.creator.platform,
       createdAt: pcv.createdAt,
     });

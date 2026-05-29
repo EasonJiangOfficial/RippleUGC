@@ -52,6 +52,13 @@ export interface ReferenceVideoSnapshot {
   readonly title: string | null;
   readonly thumbnailUrl: string | null;
   readonly videoUrl: string | null;
+  /**
+   * Permalink to the original post. The viewer falls back to this for the
+   * embed / "open original" link when `videoUrl` (a direct CDN media URL)
+   * is null — always the case for refs scraped from a pasted URL
+   * (codex MEDIUM-3). Mirrors the backend snapshot's `postUrl`.
+   */
+  readonly postUrl: string | null;
   readonly platform: string | null;
   readonly createdAt: string;
 }
@@ -174,6 +181,10 @@ export function snapshotFromCard(
     title: card.title,
     thumbnailUrl: card.thumbnailUrl,
     videoUrl: card.videoUrl,
+    // Picker cards don't carry the post permalink — the server fills `postUrl`
+    // into the persisted snapshot from the DB row, so this optimistic value is
+    // null. Picker rows almost always have a real `videoUrl` (mediaUrl) anyway.
+    postUrl: null,
     platform: card.platform,
     createdAt: card.createdAt,
   };
@@ -199,9 +210,45 @@ export function decodeSnapshot(raw: unknown): ReferenceVideoSnapshot | null {
     title: stringOrNull(r.title),
     thumbnailUrl: stringOrNull(r.thumbnailUrl),
     videoUrl: stringOrNull(r.videoUrl),
+    // Legacy snapshots (persisted before MEDIUM-3) won't have `postUrl` — it
+    // decodes to null, which the viewer treats as "no permalink fallback".
+    postUrl: stringOrNull(r.postUrl),
     platform: stringOrNull(r.platform),
     createdAt: r.createdAt,
   };
+}
+
+// ─── Initial reference from a loaded post (slideout hydration) ──────────────
+
+/** The attached-reference shape the planner slideout keeps in local state. */
+export interface AttachedReference {
+  readonly type: ReferenceVideoType;
+  readonly referenceVideoId: string;
+  readonly snapshot: ReferenceVideoSnapshot;
+}
+
+/**
+ * Build the slideout's initial attached-reference state from a post loaded
+ * via GET /api/posts/[id] (codex HIGH-2). Returns null when the post has no
+ * reference, is missing a type/id, or carries a snapshot that doesn't decode
+ * — so a pre-existing reference renders the moment the slideout reopens
+ * instead of only when one is attached in the current session.
+ *
+ * Pure / synchronous so the slideout's hydration is unit-testable without a
+ * DOM. The snapshot is decoded with the same `decodeSnapshot` the viewer uses
+ * so legacy / malformed JSON degrades to "no reference" rather than crashing.
+ */
+export function initialReferenceFromPost(post: {
+  referenceVideoType?: ReferenceVideoType | null;
+  referenceVideoId?: string | null;
+  referenceVideoSnapshot?: unknown;
+}): AttachedReference | null {
+  const type = post.referenceVideoType ?? null;
+  const referenceVideoId = post.referenceVideoId ?? null;
+  if (!type || !referenceVideoId) return null;
+  const snapshot = decodeSnapshot(post.referenceVideoSnapshot);
+  if (!snapshot) return null;
+  return { type, referenceVideoId, snapshot };
 }
 
 // ─── Embed-URL derivation (viewer) ──────────────────────────────────────────

@@ -17,6 +17,7 @@ interface TrendVideoRow {
   caption: string | null;
   thumbnailUrl: string | null;
   mediaUrl: string | null;
+  postUrl: string | null;
   platform: string;
   createdAt: Date;
 }
@@ -25,6 +26,7 @@ interface PublicCreatorVideoRow {
   caption: string | null;
   thumbnailUrl: string | null;
   mediaUrl: string | null;
+  postUrl: string | null;
   createdAt: Date;
   creator: { platform: string };
 }
@@ -111,6 +113,7 @@ describe("linkReferenceVideo", () => {
       caption: "Top 10 hooks",
       thumbnailUrl: "https://cdn/t1.jpg",
       mediaUrl: "https://cdn/t1.mp4",
+      postUrl: "https://www.tiktok.com/@a/video/1",
       platform: "TIKTOK",
       createdAt,
     });
@@ -128,6 +131,8 @@ describe("linkReferenceVideo", () => {
     expect(snap.title).toBe("Top 10 hooks");
     expect(snap.thumbnailUrl).toBe("https://cdn/t1.jpg");
     expect(snap.videoUrl).toBe("https://cdn/t1.mp4");
+    // codex MEDIUM-3: postUrl is persisted in the snapshot.
+    expect(snap.postUrl).toBe("https://www.tiktok.com/@a/video/1");
     expect(snap.platform).toBe("TIKTOK");
     expect(snap.createdAt).toBe(createdAt.toISOString());
   });
@@ -146,6 +151,7 @@ describe("linkReferenceVideo", () => {
       caption: "POV moment",
       thumbnailUrl: "https://cdn/pcv1.jpg",
       mediaUrl: "https://cdn/pcv1.mp4",
+      postUrl: "https://www.instagram.com/reel/abc/",
       createdAt,
       creator: { platform: "INSTAGRAM" },
     });
@@ -161,6 +167,44 @@ describe("linkReferenceVideo", () => {
     const snap = updated.referenceVideoSnapshot as Record<string, unknown>;
     expect(snap.platform).toBe("INSTAGRAM");
     expect(snap.title).toBe("POV moment");
+    expect(snap.postUrl).toBe("https://www.instagram.com/reel/abc/");
+  });
+
+  it("snapshots postUrl when a from-url ref has no direct mediaUrl (MEDIUM-3)", async () => {
+    store.posts.set("p3", {
+      id: "p3",
+      userId: "u1",
+      referenceVideoType: null,
+      referenceVideoId: null,
+      referenceVideoSnapshot: null,
+    });
+    const createdAt = new Date("2026-05-12T09:00:00.000Z");
+    // Mirrors a PublicCreatorVideo created by resolvePublicCreatorVideoFromUrl:
+    // no direct CDN media URL, but a postUrl permalink is always set.
+    store.pcVideos.set("pcv-from-url", {
+      id: "pcv-from-url",
+      caption: "pasted clip",
+      thumbnailUrl: null,
+      mediaUrl: null,
+      postUrl: "https://www.tiktok.com/@chefjohn/video/7300000000000000001",
+      createdAt,
+      creator: { platform: "TIKTOK" },
+    });
+
+    const updated = await linkReferenceVideo(
+      "p3",
+      ReferenceVideoType.PUBLIC_CREATOR_VIDEO,
+      "pcv-from-url",
+      "u1",
+    );
+
+    const snap = updated.referenceVideoSnapshot as Record<string, unknown>;
+    // videoUrl is null (no CDN media) but postUrl carries the permalink the
+    // viewer falls back to for embed / open-original.
+    expect(snap.videoUrl).toBeNull();
+    expect(snap.postUrl).toBe(
+      "https://www.tiktok.com/@chefjohn/video/7300000000000000001",
+    );
   });
 
   it("rejects a post owned by a different user (cross-user)", async () => {
@@ -176,6 +220,7 @@ describe("linkReferenceVideo", () => {
       caption: null,
       thumbnailUrl: null,
       mediaUrl: null,
+      postUrl: null,
       platform: "TIKTOK",
       createdAt: new Date(),
     });

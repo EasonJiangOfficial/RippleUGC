@@ -94,7 +94,7 @@ describe("resolvePublicCreatorVideoFromUrl — library hit (reuse)", () => {
 });
 
 describe("resolvePublicCreatorVideoFromUrl — scrape and create", () => {
-  it("scrapes, find-or-creates a creator, and upserts a PublicCreatorVideo", async () => {
+  it("scrapes, find-or-creates a SYNTHETIC creator, and upserts a PublicCreatorVideo", async () => {
     prismaMock.publicCreatorVideo.findFirst.mockResolvedValue(null);
     prismaMock.trendVideo.findUnique.mockResolvedValue(null);
     const postedAt = new Date("2024-01-02T03:04:05.000Z");
@@ -119,17 +119,22 @@ describe("resolvePublicCreatorVideoFromUrl — scrape and create", () => {
       created: true,
     });
 
-    // Creator find-or-create keyed on (platform, username) — handle derived
-    // from the TikTok URL — and crucially NOT marked popular.
+    // codex HIGH-1: even though the TikTok permalink carries the real
+    // "chefjohn" handle, the CREATE path isolates the video under a synthetic
+    // creator keyed on the platform video id — NEVER the real handle — so a
+    // pasted clip from a (possibly popular) real creator can't insert a
+    // PublicCreatorVideo under that creator's row. And it's never marked
+    // popular / given a niche.
     const creatorArg = prismaMock.publicCreator.upsert.mock.calls[0][0];
     expect(creatorArg.where.platform_username).toEqual({
       platform: "TIKTOK",
-      username: "chefjohn",
+      username: "ref:tiktok:7300000000000000001",
     });
     expect(creatorArg.create).toEqual({
       platform: "TIKTOK",
-      username: "chefjohn",
+      username: "ref:tiktok:7300000000000000001",
     });
+    expect(creatorArg.create.username).not.toBe("chefjohn");
     expect(creatorArg.create).not.toHaveProperty("isPopular");
     expect(creatorArg.create).not.toHaveProperty("popularNicheId");
 
@@ -191,9 +196,16 @@ describe("resolvePublicCreatorVideoFromUrl — scrape and create", () => {
 });
 
 describe("deriveCreatorUsername", () => {
-  it("extracts the @handle from a TikTok permalink", () => {
+  // codex HIGH-1: the CREATE path always isolates a pasted ref under a
+  // synthetic creator — including TikTok, whose permalink carries the real
+  // handle — so manual refs never insert under a real (possibly popular)
+  // creator row. The username is keyed on the platform video id so it's
+  // stable across re-pastes (idempotent find-or-create).
+  it("uses a synthetic handle for TikTok (NOT the @handle in the URL)", () => {
     const parsed = parseVideoUrl(TIKTOK_URL)!;
-    expect(deriveCreatorUsername(parsed, "7300000000000000001")).toBe("chefjohn");
+    expect(deriveCreatorUsername(parsed, "7300000000000000001")).toBe(
+      "ref:tiktok:7300000000000000001",
+    );
   });
 
   it("uses a synthetic handle for Instagram (no handle in URL)", () => {
@@ -206,5 +218,52 @@ describe("deriveCreatorUsername", () => {
     expect(deriveCreatorUsername(parsed, "dQw4w9WgXcQ")).toBe(
       "ref:youtube:dQw4w9WgXcQ",
     );
+  });
+
+  it("is identical for a short-link and a canonical paste of the same video (LOW-5)", () => {
+    // Both inputs resolve (via scrape) to the same platformVideoId, so the
+    // synthetic username collapses onto one creator row — the (platform,
+    // username) + (creatorId, platformVideoId) upserts then dedupe the race
+    // between a short-link and a canonical paste of the same TikTok video.
+    const canonical = parseVideoUrl(TIKTOK_URL)!;
+    const shortLink = parseVideoUrl("https://vm.tiktok.com/ZMabc123/")!;
+    const id = "7300000000000000001";
+    expect(deriveCreatorUsername(canonical, id)).toBe(
+      deriveCreatorUsername(shortLink, id),
+    );
+  });
+});
+
+describe("resolvePublicCreatorVideoFromUrl — popular-creator isolation (HIGH-1)", () => {
+  it("never sets isPopular/popular* on the created creator for a TikTok paste from a real handle", async () => {
+    prismaMock.publicCreatorVideo.findFirst.mockResolvedValue(null);
+    prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "TIKTOK",
+      platformVideoId: "7300000000000000099",
+      caption: "viral clip",
+      thumbnailUrl: null,
+      viewCount: 9_000_000,
+      likeCount: 1_000_000,
+      commentCount: 50_000,
+      postedAt: new Date("2024-03-03T00:00:00.000Z"),
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-syn" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-syn" });
+
+    await resolvePublicCreatorVideoFromUrl(
+      "https://www.tiktok.com/@famouscreator/video/7300000000000000099",
+    );
+
+    const creatorArg = prismaMock.publicCreator.upsert.mock.calls[0][0];
+    // Synthetic creator — not the famous real handle, never popular, no niche.
+    expect(creatorArg.create.username).toBe("ref:tiktok:7300000000000000099");
+    expect(creatorArg.create.username).not.toContain("famouscreator");
+    expect(creatorArg.create).not.toHaveProperty("isPopular");
+    expect(creatorArg.create).not.toHaveProperty("popularNicheId");
+    expect(creatorArg.create).not.toHaveProperty("popularRank");
+    // The `update` clause must also never flip popularity on an existing row.
+    expect(creatorArg.update).not.toHaveProperty("isPopular");
+    expect(creatorArg.update).not.toHaveProperty("popularNicheId");
   });
 });

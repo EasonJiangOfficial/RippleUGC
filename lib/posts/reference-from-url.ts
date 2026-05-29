@@ -76,28 +76,40 @@ function toPrismaPlatform(platform: VideoPlatform): Platform {
 // ─── Creator handle derivation ───────────────────────────────────────────────
 
 /**
- * Derive a stable PublicCreator username for the pasted video.
+ * Derive a stable PublicCreator username for a *newly created* (library-miss)
+ * pasted video.
  *
- * Only TikTok permalinks carry the author handle in the URL
- * (`/@username/video/<id>`); Instagram reels and YouTube watch/shorts URLs
- * do not. When we can't recover a real handle we fall back to a synthetic,
- * deterministic username keyed on the platform video id. The synthetic
- * value is stable across re-pastes so the (platform, username) unique
- * constraint keeps the find-or-create idempotent rather than spawning a new
- * creator row each time.
+ * Pollution guard (codex HIGH-1)
+ * ──────────────────────────────
+ * On the CREATE path we ALWAYS isolate the video under a synthetic creator —
+ * even for TikTok, whose permalink carries the real author handle. If we
+ * find-or-created under the real handle, a paste of some popular creator's
+ * clip would attach a PublicCreatorVideo to that creator's row, where it
+ * could later be picked up by the popular-creator enrich / metric-refresh /
+ * format-discovery surfaces (or surface in listPopularCreators if an admin
+ * ever flags that creator). Those surfaces are gated on `isPopular` /
+ * `popularNicheId`, which a synthetic creator never has — so keying every
+ * pasted ref to a synthetic creator keeps manual refs fully out of the
+ * trending/popular pipeline regardless of who the original author was.
  *
  * The synthetic handle is intentionally namespaced (`ref:<platform>:<id>`)
  * so it can never collide with a real scraped handle and is obvious in the
- * DB as an inline-reference placeholder.
+ * DB as an inline-reference placeholder. It's keyed on the platform video id
+ * so it's stable across re-pastes: the (platform, username) unique constraint
+ * keeps the find-or-create idempotent rather than spawning a new creator row
+ * each time, and — because the username is identical for a short-link and a
+ * canonical paste of the same video — collapses the short-link/canonical race
+ * (codex LOW-5) onto a single creator + video row.
+ *
+ * NOTE: the library-HIT reuse path never calls this — a paste that matches an
+ * existing PublicCreatorVideo / TrendVideo is resolved by findExistingReference
+ * and returns before we ever create a creator. Referencing a real creator's
+ * already-ingested video is fine; we only avoid *inserting* under one.
  */
 export function deriveCreatorUsername(
   parsed: ParsedVideoUrl,
   platformVideoId: string,
 ): string {
-  if (parsed.platform === "TIKTOK") {
-    const handle = extractTikTokHandle(parsed.normalizedUrl);
-    if (handle) return handle;
-  }
   const idPart = platformVideoId.trim() || "unknown";
   return `ref:${parsed.platform.toLowerCase()}:${idPart}`;
 }

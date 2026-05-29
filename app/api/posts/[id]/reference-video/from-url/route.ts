@@ -22,11 +22,14 @@
  *   * 403 — not a Pro user (reference videos are Pro-gated, same as PATCH).
  *   * 404 — post not found (or not owned).
  *   * 422 — the URL was valid but scraping it failed.
+ *   * 429 — per-user rate limit exceeded (this route runs an inline
+ *           RapidAPI/yt-dlp scrape that can take up to ~60s).
  *   * 500 — unexpected error.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireProUser } from "@/lib/plan";
+import { checkRateLimit } from "@/lib/rate-limit";
 import {
   linkReferenceVideo,
   PostNotFoundError,
@@ -51,6 +54,26 @@ export async function POST(req: NextRequest, { params }: Params) {
   // an inspiration snapshot that Free users can't otherwise discover.
   const { userId, error } = await requireProUser();
   if (error) return error;
+
+  // Per-user rate limit (codex MEDIUM-4). Unlike the PATCH route (which links
+  // an already-known library row), this endpoint runs an inline RapidAPI /
+  // yt-dlp scrape that can take up to ~60s — a tight loop would pin a worker
+  // slot and burn scrape-API quota. 10/min/user is generous for genuine use.
+  // Same mechanism as /api/inspiration/ask. Trials are unlimited to create so
+  // the gate is keyed on the user, not the plan.
+  const rl = await checkRateLimit(`reference-from-url:${userId}`, {
+    maxRequests: 10,
+    windowSec: 60,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      {
+        error:
+          "You're attaching reference videos too quickly. Please try again in a minute.",
+      },
+      { status: 429 },
+    );
+  }
 
   const { id } = await params;
 

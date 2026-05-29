@@ -8,6 +8,7 @@ import { ReferenceVideoViewer } from "@/components/posts/ReferenceVideoViewer";
 import {
   type ReferenceVideoSnapshot,
   type ReferenceVideoType,
+  initialReferenceFromPost,
 } from "@/lib/planner/reference-video";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -154,6 +155,12 @@ interface ExistingPost {
   totalViews: number;
   revenue: { base: number; bonus: number; total: number } | null;
   logs: Array<{ id: string; level: string; message: string; createdAt: string }>;
+  // Reference-video link fields — returned by GET /api/posts/[id] so a
+  // pre-existing reference renders the moment the slideout reopens, not just
+  // when one is attached in the current session (codex HIGH-2).
+  referenceVideoType?: ReferenceVideoType | null;
+  referenceVideoId?: string | null;
+  referenceVideoSnapshot?: unknown;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -308,15 +315,39 @@ export function PlannerSlideout({
   // ─── Reference video (paste-a-link) ────────────────────────────────────────
   // Attaching a reference from a pasted URL is only available on a saved
   // post (it needs a post id), so this lives in the existing-post view. We
-  // track the just-attached reference locally so it renders immediately —
-  // GET /api/posts/[id] doesn't return the reference fields, and the slideout
-  // doesn't otherwise need them. Reset whenever the panel re-opens.
+  // track the attached reference locally so it renders immediately on attach.
+  // GET /api/posts/[id] returns the reference fields, so we ALSO hydrate this
+  // from the loaded post on mount (codex HIGH-2) — a reference attached in a
+  // prior session must render the moment the slideout reopens. Reset whenever
+  // the panel re-opens.
   const [attachedReference, setAttachedReference] = useState<{
     type: ReferenceVideoType;
     referenceVideoId: string;
     snapshot: ReferenceVideoSnapshot;
   } | null>(null);
   const [referenceViewerOpen, setReferenceViewerOpen] = useState(false);
+
+  // Hydrate the attached-reference chip from a pre-existing link on the loaded
+  // post (codex HIGH-2). Only runs when we have a server-side reference and no
+  // in-session reference already set — so it never clobbers a just-attached
+  // ref (the attach handler sets state directly) and never resurrects one the
+  // user just unlinked (the unlink clears the server fields, so the next
+  // refetch carries no reference and this stays a no-op). We decode the
+  // snapshot the same way the viewer does (decodeSnapshot) so a malformed /
+  // legacy JSON value degrades to "no reference" instead of crashing.
+  const existingRefType = existingPost?.referenceVideoType ?? null;
+  const existingRefId = existingPost?.referenceVideoId ?? null;
+  const existingRefSnapshotRaw = existingPost?.referenceVideoSnapshot;
+  useEffect(() => {
+    if (attachedReference) return;
+    const initial = initialReferenceFromPost({
+      referenceVideoType: existingRefType,
+      referenceVideoId: existingRefId,
+      referenceVideoSnapshot: existingRefSnapshotRaw,
+    });
+    if (initial) setAttachedReference(initial);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [existingRefType, existingRefId, existingRefSnapshotRaw]);
 
   // Show the campaign picker when no campaign is bound to the draft. Blank
   // drafts opened from "+ Add to status" come in with `existingPostId` set
@@ -1615,6 +1646,7 @@ export function PlannerSlideout({
                   title: null,
                   thumbnailUrl: null,
                   videoUrl: null,
+                  postUrl: null,
                   platform: null,
                   createdAt: new Date().toISOString(),
                 };

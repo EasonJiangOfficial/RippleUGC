@@ -350,6 +350,7 @@ export function InspirationPickerPanel({
         title: null,
         thumbnailUrl: null,
         videoUrl: null,
+        postUrl: null,
         platform: null,
         createdAt: new Date().toISOString(),
       };

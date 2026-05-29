@@ -10,6 +10,7 @@ const {
   requireProUserMock,
   linkReferenceVideoMock,
   resolveMock,
+  checkRateLimitMock,
   PostNotFoundError,
   ReferenceVideoNotFoundError,
   InvalidReferenceUrlError,
@@ -43,6 +44,7 @@ const {
     requireProUserMock: vi.fn(),
     linkReferenceVideoMock: vi.fn(),
     resolveMock: vi.fn(),
+    checkRateLimitMock: vi.fn(),
     PostNotFoundError,
     ReferenceVideoNotFoundError,
     InvalidReferenceUrlError,
@@ -51,6 +53,7 @@ const {
 });
 
 vi.mock("@/lib/plan", () => ({ requireProUser: requireProUserMock }));
+vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: checkRateLimitMock }));
 vi.mock("@/lib/posts/reference-video", () => ({
   linkReferenceVideo: linkReferenceVideoMock,
   PostNotFoundError,
@@ -79,6 +82,12 @@ const params = Promise.resolve({ id: "p1" });
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: rate limit allows. Individual tests override to assert the 429.
+  checkRateLimitMock.mockResolvedValue({
+    allowed: true,
+    remaining: 9,
+    retryAfterSec: 0,
+  });
 });
 
 describe("POST /api/posts/[id]/reference-video/from-url", () => {
@@ -100,6 +109,30 @@ describe("POST /api/posts/[id]/reference-video/from-url", () => {
     const res = await POST(makeReq({ url: "https://youtu.be/abc" }), { params });
     expect(res.status).toBe(403);
     expect(resolveMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 429 when the per-user rate limit is exceeded (MEDIUM-4)", async () => {
+    requireProUserMock.mockResolvedValue({ userId: "u1", error: null });
+    checkRateLimitMock.mockResolvedValue({
+      allowed: false,
+      remaining: 0,
+      retryAfterSec: 42,
+    });
+    const res = await POST(
+      makeReq({ url: "https://www.tiktok.com/@a/video/1" }),
+      { params },
+    );
+    expect(res.status).toBe(429);
+    const body = await res.json();
+    expect(body.error).toMatch(/too quickly|try again/i);
+    // The expensive resolve/scrape never runs when throttled.
+    expect(resolveMock).not.toHaveBeenCalled();
+    expect(linkReferenceVideoMock).not.toHaveBeenCalled();
+    // Keyed per user.
+    expect(checkRateLimitMock).toHaveBeenCalledWith(
+      "reference-from-url:u1",
+      expect.objectContaining({ maxRequests: 10, windowSec: 60 }),
+    );
   });
 
   it("returns 400 for an empty / missing url", async () => {
