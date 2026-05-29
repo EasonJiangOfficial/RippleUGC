@@ -76,6 +76,14 @@ interface Props {
   username: string;
   settings: YouTubeSettings;
   onChange: (next: YouTubeSettings) => void;
+  /**
+   * Whether to show the YouTube category selector. categoryId is only honored
+   * on the direct YouTube Data API path (reviewers / YOUTUBE_DIRECT accounts).
+   * Post for Me — the path normal users publish through — has no category
+   * field, so the selector is hidden for them. Defaults to false (PFM).
+   * Title / privacy / made-for-kids are always shown (all required by PFM).
+   */
+  showCategory?: boolean;
 }
 
 export function YouTubePostSettings({
@@ -83,6 +91,7 @@ export function YouTubePostSettings({
   username,
   settings,
   onChange,
+  showCategory = false,
 }: Props) {
   const update = (patch: Partial<YouTubeSettings>): void =>
     onChange({ ...settings, ...patch });
@@ -168,24 +177,30 @@ export function YouTubePostSettings({
         </select>
       </div>
 
-      {/* Category */}
-      <div>
-        <label className="block text-sm font-medium text-themed mb-1">
-          Category
-        </label>
-        <select
-          value={settings.categoryId}
-          onChange={(e) => update({ categoryId: e.target.value })}
-          className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-          data-testid={`youtube-category-${accountId}`}
-        >
-          {YOUTUBE_CATEGORIES.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      {/* Category — only shown for the direct YouTube Data API path
+          (reviewers). Post for Me has no category field and ignores it, so we
+          hide the selector for normal users to avoid implying it does
+          anything. The settings object still carries the default categoryId,
+          which the server simply drops on the PFM path. */}
+      {showCategory && (
+        <div>
+          <label className="block text-sm font-medium text-themed mb-1">
+            Category
+          </label>
+          <select
+            value={settings.categoryId}
+            onChange={(e) => update({ categoryId: e.target.value })}
+            className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+            data-testid={`youtube-category-${accountId}`}
+          >
+            {YOUTUBE_CATEGORIES.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Made for kids (COPPA) — required choice, no default */}
       <div>

@@ -41,6 +41,9 @@ interface CampaignAccount {
   platform: string;
   username: string;
   tokenExpiresAt: string | null;
+  /** Posting provider for this account. "YOUTUBE_DIRECT" is the only one
+   *  that honors the YouTube category field; PFM accounts ignore it. */
+  provider?: string | null;
 }
 
 interface MessagingIntegrationInfo {
@@ -649,6 +652,7 @@ export default function CreatePostPage() {
               platform: a.platform,
               username: a.username,
               tokenExpiresAt: a.tokenExpiresAt,
+              provider: a.provider ?? null,
             }))}
             campaignMessagingIntegrations={(campaign?.messagingIntegrations ?? []).map((m) => ({
               id: m.id,
@@ -665,6 +669,7 @@ export default function CreatePostPage() {
                 platform: a.platform,
                 username: a.username,
                 tokenExpiresAt: a.tokenExpiresAt,
+                provider: a.provider ?? null,
               })),
               messagingIntegrations: (c.messagingIntegrations ?? []).map((m) => ({
                 id: m.id,
