@@ -18,6 +18,7 @@ import { DocumentList } from "@/components/brand/DocumentList";
 import { PayoutInfoCard } from "@/components/creator/PayoutInfoCard";
 import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard";
 
+import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 import {
@@ -1887,16 +1888,13 @@ export default function CampaignDetailPage() {
                       </div>
                       <div className="flex items-center gap-2">
                         {a.cookieLinked && !a.cookieExpired && (
-                          <button
-                            onClick={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
-                            className={`relative w-8 h-4 rounded-full transition-colors ${
-                              a.autoWarmup ? "bg-green-500" : "bg-gray-300 dark:bg-gray-600"
-                            }`}
-                          >
-                            <span className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
-                              a.autoWarmup ? "translate-x-4" : ""
-                            }`} />
-                          </button>
+                          <Toggle
+                            checked={a.autoWarmup}
+                            onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
+                            ariaLabel="Auto Warmup"
+                            tone="emerald"
+                            size="sm"
+                          />
                         )}
                       </div>
                     </div>
@@ -1976,16 +1974,13 @@ export default function CampaignDetailPage() {
                       </div>
                       <div className="flex items-center gap-2">
                         {a.cookieLinked && !a.cookieExpired && (
-                          <button
-                            onClick={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
-                            className={`relative w-8 h-4 rounded-full transition-colors ${
-                              a.autoWarmup ? "bg-green-500" : "bg-gray-300 dark:bg-gray-600"
-                            }`}
-                          >
-                            <span className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
-                              a.autoWarmup ? "translate-x-4" : ""
-                            }`} />
-                          </button>
+                          <Toggle
+                            checked={a.autoWarmup}
+                            onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
+                            ariaLabel="Auto Warmup"
+                            tone="emerald"
+                            size="sm"
+                          />
                         )}
                       </div>
                     </div>

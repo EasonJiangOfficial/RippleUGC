@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import { Check, RotateCcw, EyeOff, DollarSign } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Toggle } from "@/components/ui/Toggle";
 
 /**
  * Per-post payment control modal.
@@ -283,16 +284,12 @@ export function PaymentControlModal({
               for stamping a custom price; the ignore action has its own
               bulk button on the selection bar. */}
           {!isBulkMode && (
-          <button
-            type="button"
-            onClick={() => setIgnore((v) => !v)}
-            disabled={isSaving}
-            aria-pressed={ignore}
+          <div
             className={`w-full flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 mb-4 transition-colors ${
               ignore
                 ? "border-amber-500/40 bg-amber-500/10"
-                : "border-themed surface-secondary hover:border-amber-500/30"
-            } disabled:opacity-60`}
+                : "border-themed surface-secondary"
+            } ${isSaving ? "opacity-60 pointer-events-none" : ""}`}
           >
             <span className="flex items-center gap-2 min-w-0">
               <EyeOff
@@ -309,27 +306,15 @@ export function PaymentControlModal({
                 </span>
               </span>
             </span>
-            {/*
-             * Visual switch only — the outer <button aria-pressed> is the
-             * actual interactive control (the whole row is the hit target),
-             * so we render the switch as a decorative inline-flex pill that
-             * matches the canonical Toggle geometry (20x36 track, 16x16
-             * thumb, symmetric 2px gutters). This stays in sync with
-             * components/ui/Toggle.tsx's `sm` size.
-             */}
-            <span
-              aria-hidden
-              className={`relative inline-flex items-center w-9 h-5 rounded-full shrink-0 transition-colors ${
-                ignore ? "bg-amber-500" : "bg-themed-dim/40"
-              }`}
-            >
-              <span
-                className={`inline-block w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
-                  ignore ? "translate-x-[18px]" : "translate-x-[2px]"
-                }`}
-              />
-            </span>
-          </button>
+            <Toggle
+              checked={ignore}
+              onChange={(next) => setIgnore(next)}
+              ariaLabel="Ignore payment"
+              tone="amber"
+              size="sm"
+              disabled={isSaving}
+            />
+          </div>
           )}
 
           {errorMsg && (

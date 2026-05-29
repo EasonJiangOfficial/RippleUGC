@@ -13,6 +13,7 @@ import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesM
 // import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal"; // re-enable when proxies ship
 import { format } from "date-fns";
 import { useToast } from "@/lib/toast-context";
+import { Toggle } from "@/components/ui/Toggle";
 
 import { openOAuthPopup } from "@/lib/oauth-popup";
 
@@ -777,16 +778,13 @@ export default function AccountsPage() {
                     </div>
                     <div className="flex items-center gap-2">
                       {isPro && account.cookieLinked && !account.cookieExpired && (
-                        <button
-                          onClick={() => handleToggleAutoWarmup(account.id, account.autoWarmup)}
-                          className={`relative w-8 h-4 rounded-full transition-colors ${
-                            account.autoWarmup ? "bg-green-500" : "bg-gray-300 dark:bg-gray-600"
-                          }`}
-                        >
-                          <span className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white transition-transform ${
-                            account.autoWarmup ? "translate-x-4" : ""
-                          }`} />
-                        </button>
+                        <Toggle
+                          checked={account.autoWarmup}
+                          onChange={() => handleToggleAutoWarmup(account.id, account.autoWarmup)}
+                          ariaLabel="Auto Warmup"
+                          tone="emerald"
+                          size="sm"
+                        />
                       )}
                     </div>
                   </div>
