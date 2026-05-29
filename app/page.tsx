@@ -2554,8 +2554,8 @@ export default function LandingPage() {
             <Sparkles className="w-3 h-3" />
             7-day free trial included
           </motion.div>
-          <motion.h2 variants={fadeUp} className="font-display text-4xl md:text-6xl text-gray-900 tracking-tight mb-4">
-            Pricing, <span className="italic text-shimmer">made simple</span>
+          <motion.h2 variants={fadeUp} className="text-4xl md:text-6xl font-bold text-gray-900 tracking-tight mb-4">
+            Pricing, <span className="font-display italic font-normal text-shimmer">made simple</span>
           </motion.h2>
           <motion.p variants={fadeUp} className="text-base md:text-lg text-gray-500 mb-6">
             Start with a 7-day free trial. Cancel anytime.
@@ -2591,7 +2591,7 @@ export default function LandingPage() {
             <h3 className="font-display text-3xl text-gray-900 leading-none">Free</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">After your 7-day trial ends</p>
             <div className="flex items-baseline">
-              <span className="font-display text-6xl text-gray-900 leading-none tracking-tight">$0</span>
+              <span className="text-6xl font-extrabold text-gray-900 leading-none tracking-tight">$0</span>
               <span className="text-gray-400 text-sm ml-2">/forever</span>
             </div>
 
@@ -2650,7 +2650,7 @@ export default function LandingPage() {
             <h3 className="font-display text-3xl text-blue-700 leading-none">Creator Pro</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">For creators scaling real output</p>
             <div className="flex items-baseline">
-              <span className="font-display text-7xl text-gray-900 leading-none tracking-tight">
+              <span className="text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
                 ${yearly ? PRICING.pro.yearlyMonthly : PRICING.pro.monthly}
               </span>
               <span className="text-gray-500 text-sm ml-2">/mo</span>
@@ -2704,7 +2704,7 @@ export default function LandingPage() {
             <h3 className="font-display text-3xl text-violet-700 leading-none">Ripple Max</h3>
             <p className="text-sm text-gray-400 mt-2 mb-6">Maximum reach &amp; the AI research agent</p>
             <div className="flex items-baseline">
-              <span className="font-display text-7xl text-gray-900 leading-none tracking-tight">
+              <span className="text-7xl font-extrabold text-gray-900 leading-none tracking-tight">
                 ${yearly ? PRICING.max.yearlyMonthly : PRICING.max.monthly}
               </span>
               <span className="text-gray-500 text-sm ml-2">/mo</span>
