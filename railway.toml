@@ -5,9 +5,13 @@
 # keeps running against the old DB — preventing split-brain where the
 # code expects new columns the DB doesn't have yet.
 #
-# `start` boots the worker. Per docs/DEPLOYMENT.md we intentionally do
-# NOT use the `npm run worker` script (which loads .env.local via
-# dotenv); Railway injects env vars natively.
+# `start` boots the worker via worker/start.ts, which dispatches by the
+# WORKER_ROLE env var: unset/"main" → worker/index.ts (default, all services
+# that don't set it are unchanged); "portfolio" → worker/portfolio.ts. This
+# lets Portfolio-builder run ONLY the portfolio worker (WORKER_ROLE=portfolio)
+# instead of also draining the shared publish/cron/email queues. Per
+# docs/DEPLOYMENT.md we intentionally do NOT use the `npm run worker` script
+# (which loads .env.local via dotenv); Railway injects env vars natively.
 #
 # `prisma migrate deploy` is idempotent — re-running it on a no-op
 # deploy is safe. Verbose by default (no --silent) so the Railway
@@ -15,6 +19,6 @@
 
 [deploy]
 releaseCommand = "npx prisma migrate deploy"
-startCommand = "npx tsx worker/index.ts"
+startCommand = "npx tsx worker/start.ts"
 restartPolicyType = "ON_FAILURE"
 restartPolicyMaxRetries = 10
