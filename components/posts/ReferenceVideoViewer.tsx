@@ -85,9 +85,15 @@ export function ReferenceVideoViewer({
   const [transcribing, setTranscribing] = useState(false);
   const [transcriptError, setTranscriptError] = useState<string | null>(null);
 
+  // Refs scraped from a pasted URL have no direct CDN media URL — `videoUrl`
+  // is null but `postUrl` holds the original permalink. Fall back to it for
+  // both the embed and the "open original" link so those refs aren't silently
+  // un-viewable (codex MEDIUM-3).
+  const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
+
   const embed: EmbedKind = useMemo(
-    () => deriveEmbed({ platform: snapshot.platform, videoUrl: snapshot.videoUrl }),
-    [snapshot.platform, snapshot.videoUrl],
+    () => deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl }),
+    [snapshot.platform, effectiveUrl],
   );
 
   // Reset transient state when the underlying video changes.
@@ -166,7 +172,7 @@ export function ReferenceVideoViewer({
       <div className="space-y-4">
         {/* Embed */}
         <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[60vh]">
-          <EmbedFrame embed={embed} snapshot={snapshot} />
+          <EmbedFrame embed={embed} snapshot={snapshot} externalUrl={effectiveUrl} />
         </div>
 
         {/* Title + platform + view-original link */}
@@ -180,7 +186,7 @@ export function ReferenceVideoViewer({
              *  snapshot containing `javascript:alert(1)` would otherwise
              *  execute on click (codex-review-pass-2). */}
             {(() => {
-              const href = safeExternalHref(snapshot.videoUrl);
+              const href = safeExternalHref(effectiveUrl);
               return href ? (
                 <a
                   href={href}
@@ -290,9 +296,12 @@ export function ReferenceVideoViewer({
 function EmbedFrame({
   embed,
   snapshot,
+  externalUrl,
 }: {
   embed: EmbedKind;
   snapshot: ReferenceVideoSnapshot;
+  /** Effective open-original URL — videoUrl ?? postUrl (codex MEDIUM-3). */
+  externalUrl: string | null;
 }) {
   if (embed.kind === "youtube") {
     return (
@@ -353,7 +362,7 @@ function EmbedFrame({
       {(() => {
         // Same gate as the title-row link — render anchor only for
         // parseable http(s) URLs (codex-review-pass-2).
-        const href = safeExternalHref(snapshot.videoUrl);
+        const href = safeExternalHref(externalUrl);
         return href ? (
           <a
             href={href}

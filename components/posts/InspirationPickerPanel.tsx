@@ -44,6 +44,7 @@ import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
+import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput";
 import {
   filterInspirationByQuery,
   keyForCard,
@@ -331,6 +332,37 @@ export function InspirationPickerPanel({
     [postId, toast, onPicked, onPendingChange],
   );
 
+  // ─── Paste-a-link attach (POST .../reference-video/from-url) ─────────────
+  //
+  // The from-url endpoint already attaches the reference and returns the
+  // canonical snapshot. We forward it through `onPicked` so the linked-state
+  // render path is identical to picking an existing library card. The
+  // endpoint always points at a PublicCreatorVideo, but we trust the
+  // returned `type`. When the snapshot fails to decode (shouldn't happen)
+  // we synthesize an empty-but-valid one so the optimistic UI still renders.
+  const handleAttachedFromUrl = useCallback(
+    (update: {
+      type: ReferenceVideoType;
+      referenceVideoId: string;
+      snapshot: ReferenceVideoSnapshot | null;
+    }) => {
+      const snapshot: ReferenceVideoSnapshot = update.snapshot ?? {
+        title: null,
+        thumbnailUrl: null,
+        videoUrl: null,
+        postUrl: null,
+        platform: null,
+        createdAt: new Date().toISOString(),
+      };
+      onPicked({
+        type: update.type,
+        referenceVideoId: update.referenceVideoId,
+        snapshot,
+      });
+    },
+    [onPicked],
+  );
+
   // ─── Keyboard navigation ────────────────────────────────────────────────
 
   const handleGridKeyDown = useCallback(
@@ -419,6 +451,21 @@ export function InspirationPickerPanel({
             aria-label="Search reference videos"
             className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/5 dark:bg-white/5 border border-themed text-sm text-themed placeholder:text-themed-dim focus:outline-none focus:ring-2 focus:ring-blue-600/40"
           />
+        </div>
+
+        {/* Paste-a-link — scrape + attach a video that isn't in the library
+         * yet. On success the panel closes via the same onPicked path as
+         * picking an existing card. */}
+        <div>
+          <ReferenceFromUrlInput
+            postId={postId}
+            onAttached={handleAttachedFromUrl}
+            onPendingChange={onPendingChange}
+            compact
+          />
+          <p className="text-[10px] text-themed-dim mt-1">
+            Or paste a link to a video that isn&apos;t listed below.
+          </p>
         </div>
 
         {/* Grid — semantically a list of selectable items, visually a 2-col

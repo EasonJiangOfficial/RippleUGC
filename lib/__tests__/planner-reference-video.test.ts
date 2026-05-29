@@ -219,18 +219,34 @@ describe("decodeSnapshot", () => {
       title: "T",
       thumbnailUrl: "https://cdn.example.com/t.jpg",
       videoUrl: "https://example.com/t.mp4",
+      postUrl: "https://www.tiktok.com/@a/video/1",
       platform: "tiktok",
       createdAt: "2026-05-01T00:00:00.000Z",
     };
     expect(decodeSnapshot(raw)).toEqual(raw);
   });
 
-  it("normalises missing string fields to null", () => {
+  it("decodes postUrl when present and videoUrl is null (MEDIUM-3)", () => {
+    const raw = {
+      title: "Pasted",
+      thumbnailUrl: null,
+      videoUrl: null,
+      postUrl: "https://www.tiktok.com/@a/video/1",
+      platform: "tiktok",
+      createdAt: "2026-05-01T00:00:00.000Z",
+    };
+    expect(decodeSnapshot(raw)?.postUrl).toBe(
+      "https://www.tiktok.com/@a/video/1",
+    );
+  });
+
+  it("normalises missing string fields to null (incl. legacy snapshots without postUrl)", () => {
     const raw = { createdAt: "2026-05-01T00:00:00.000Z" };
     expect(decodeSnapshot(raw)).toEqual({
       title: null,
       thumbnailUrl: null,
       videoUrl: null,
+      postUrl: null,
       platform: null,
       createdAt: "2026-05-01T00:00:00.000Z",
     });
@@ -241,6 +257,7 @@ describe("decodeSnapshot", () => {
       title: 42,
       thumbnailUrl: { not: "a string" },
       videoUrl: false,
+      postUrl: 99,
       platform: ["array"],
       createdAt: "2026-05-01T00:00:00.000Z",
     };
@@ -248,6 +265,7 @@ describe("decodeSnapshot", () => {
       title: null,
       thumbnailUrl: null,
       videoUrl: null,
+      postUrl: null,
       platform: null,
       createdAt: "2026-05-01T00:00:00.000Z",
     });
@@ -263,6 +281,9 @@ describe("snapshotFromCard", () => {
       title: "hello",
       thumbnailUrl: card.thumbnailUrl,
       videoUrl: card.videoUrl,
+      // Picker cards carry no permalink — postUrl is null in the optimistic
+      // snapshot; the server fills it from the DB row (MEDIUM-3).
+      postUrl: null,
       platform: "tiktok",
       createdAt: card.createdAt,
     });
