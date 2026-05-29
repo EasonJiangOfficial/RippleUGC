@@ -127,6 +127,8 @@ interface ExistingPost {
   rejectionReason: string | null;
   scheduledAt: string;
   createdAt: string;
+  /** True only when warmup jobs were actually enqueued for this post. */
+  warmupScheduled: boolean;
   video: { id: string; filename: string; sizeBytes: string; mimeType: string } | null;
   videoUrl: string | null;
   campaign: { id: string; name: string; color: string } | null;
@@ -1725,9 +1727,11 @@ export function PlannerSlideout({
 
         {/* Actions */}
         <div className="flex items-center gap-2 pt-2 border-t border-themed">
-          {/* Cancel warmup — shown when editing a future-scheduled post and
-              warmup hasn't already been cancelled in this session. */}
-          {(existingPost.status === "SCHEDULED" || existingPost.status === "PENDING_APPROVAL") &&
+          {/* Cancel warmup — shown only when warmup was actually scheduled for
+              this post AND it's still a future-scheduled post AND warmup
+              hasn't already been cancelled in this session. */}
+          {existingPost.warmupScheduled &&
+            (existingPost.status === "SCHEDULED" || existingPost.status === "PENDING_APPROVAL") &&
             new Date(existingPost.scheduledAt) > new Date() &&
             !warmupCancelled && (
               <button
@@ -2290,25 +2294,21 @@ export function PlannerSlideout({
         {/* Warmup toggle (per-post override) */}
         <div className="flex items-center justify-between">
           <div>
-            <label className="text-sm font-medium text-themed">
+            <p className="text-sm font-medium text-themed">
               Run warmup before posting
-            </label>
+            </p>
             <p className="text-xs text-themed-dim mt-0.5">
               Pre-warms the session for ~5 min before publishing so the post lands reliably. Turn off for immediate publishing.
             </p>
           </div>
-          <label
-            className="relative inline-flex items-center cursor-pointer flex-shrink-0 ml-3"
-            data-testid="warmup-toggle"
-          >
-            <input
-              type="checkbox"
-              checked={runWarmup}
-              onChange={() => setRunWarmup(!runWarmup)}
-              className="sr-only peer"
-            />
-            <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
-          </label>
+          <Toggle
+            checked={runWarmup}
+            onChange={setRunWarmup}
+            ariaLabel="Run warmup before posting"
+            tone="blue"
+            testId="warmup-toggle"
+            className="flex-shrink-0 ml-3"
+          />
         </div>
 
         {/* Account checkboxes */}
@@ -2464,23 +2464,16 @@ export function PlannerSlideout({
                 </p>
               </div>
             </div>
-            <label
-              className={`relative inline-flex items-center ${
-                !isPro || feedbackLocked ? "cursor-not-allowed" : "cursor-pointer"
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={effectiveFeedbackEnabled && isPro}
-                onChange={() => {
-                  if (!isPro || feedbackLocked) return;
-                  setFeedbackEnabled(!feedbackEnabled);
-                }}
-                disabled={!isPro || feedbackLocked}
-                className="sr-only peer"
-              />
-              <div className="w-11 h-6 bg-black/10 dark:bg-white/10 rounded-full peer peer-checked:bg-blue-600 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:shadow-sm after:transition-all peer-checked:after:translate-x-5" />
-            </label>
+            <Toggle
+              checked={effectiveFeedbackEnabled && isPro}
+              onChange={() => {
+                if (!isPro || feedbackLocked) return;
+                setFeedbackEnabled(!feedbackEnabled);
+              }}
+              ariaLabel="Enable feedback"
+              tone="blue"
+              disabled={!isPro || feedbackLocked}
+            />
           </div>
           {effectiveFeedbackEnabled && !hasMessagingConnected && !isBrandCampaign && (
             <p className="mt-3 text-xs text-amber-400">
@@ -2508,25 +2501,20 @@ export function PlannerSlideout({
               Only recommended for testing. Do not use regularly.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
+          <Toggle
+            checked={recordWarmup && isPro}
+            onChange={(next) => {
               if (!isPro) return;
-              if (!recordWarmup) {
+              if (next) {
                 setShowRecordConfirm(true);
               } else {
                 setRecordWarmup(false);
               }
             }}
-            className={`relative w-10 h-5 rounded-full transition-colors ${
-              !isPro ? "cursor-not-allowed" :
-              recordWarmup ? "bg-green-500" : "bg-gray-300 dark:bg-gray-600"
-            }`}
-          >
-            <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white transition-transform ${
-              recordWarmup && isPro ? "translate-x-5" : ""
-            }`} />
-          </button>
+            ariaLabel="Record warmup session"
+            tone="emerald"
+            disabled={!isPro}
+          />
         </div>
 
         {showRecordConfirm && (

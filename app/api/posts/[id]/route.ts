@@ -1077,6 +1077,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (updated.status === "CANCELLED") {
     try {
       await cancelWarmupJobs(id);
+      // Clear the warmupScheduled flag so the "Cancel warmup" button
+      // never shows for a cancelled post.
+      await prisma.scheduledPost.update({
+        where: { id },
+        data: { warmupScheduled: false },
+      });
     } catch (err) {
       console.warn(`[posts] Failed to cancel warmup jobs on status=CANCELLED for ${id}:`, err);
     }

@@ -428,6 +428,13 @@ export async function POST(req: NextRequest) {
             { delay: delayMs, jobId: `warmup-post-${post.id}-${account.id}` }
           );
         }
+
+        // Mark that warmup was actually scheduled for this post so the
+        // "Cancel warmup" button shows in the planner slideout.
+        await prisma.scheduledPost.update({
+          where: { id: post.id },
+          data: { warmupScheduled: true },
+        });
       }
     }
   } catch (queueErr) {
