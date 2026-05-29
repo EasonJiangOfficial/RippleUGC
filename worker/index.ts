@@ -2123,13 +2123,92 @@ async function processDriveWatchFolder(
         },
       });
 
-      // Create PostTarget entries
+      // Resolve full account records so we can inspect platform and apply
+      // per-platform defaults from the folder config to each PostTarget.
+      const postToAccounts = await prisma.connectedAccount.findMany({
+        where: { id: { in: folder.postToAccountIds }, disconnectedAt: null },
+        select: { id: true, platform: true, username: true },
+      });
+
+      // Build PostTarget rows with the per-platform settings stored on the
+      // folder. The publish worker guards (lines ~640-657 in this file) throw
+      // for YouTube targets with null youtubePrivacy/youtubeMadeForKids, and
+      // for TikTok targets with null tiktokPrivacyLevel. Skip accounts whose
+      // platform requires settings that haven't been configured yet — better
+      // to log a clear warning than silently create a post that fails to
+      // publish.
+      const postTargetData: Array<{
+        scheduledPostId: string;
+        connectedAccountId: string;
+        status: typeof status;
+        tiktokPrivacyLevel?: string;
+        tiktokAllowComment?: boolean;
+        tiktokAllowDuet?: boolean;
+        tiktokAllowStitch?: boolean;
+        tiktokIsBrandOrganic?: boolean;
+        tiktokIsBrandedContent?: boolean;
+        youtubePrivacy?: string;
+        youtubeCategoryId?: string;
+        youtubeMadeForKids?: boolean;
+      }> = [];
+
+      for (const account of postToAccounts) {
+        if (account.platform === "YOUTUBE") {
+          if (!folder.youtubePrivacy || folder.youtubeMadeForKids === null || folder.youtubeMadeForKids === undefined) {
+            console.warn(
+              `${label} Skipping YouTube @${account.username}: folder has no YouTube defaults configured (privacy + made-for-kids required). Configure them in the Drive watch folder settings.`,
+            );
+            continue;
+          }
+          postTargetData.push({
+            scheduledPostId: post.id,
+            connectedAccountId: account.id,
+            status,
+            youtubePrivacy: folder.youtubePrivacy,
+            youtubeCategoryId: folder.youtubeCategoryId ?? "24",
+            youtubeMadeForKids: folder.youtubeMadeForKids,
+          });
+        } else if (account.platform === "TIKTOK") {
+          if (!folder.tiktokPrivacyLevel) {
+            console.warn(
+              `${label} Skipping TikTok @${account.username}: folder has no TikTok privacy level configured. Configure it in the Drive watch folder settings.`,
+            );
+            continue;
+          }
+          postTargetData.push({
+            scheduledPostId: post.id,
+            connectedAccountId: account.id,
+            status,
+            tiktokPrivacyLevel: folder.tiktokPrivacyLevel,
+            tiktokAllowComment: folder.tiktokAllowComment,
+            tiktokAllowDuet: folder.tiktokAllowDuet,
+            tiktokAllowStitch: folder.tiktokAllowStitch,
+            tiktokIsBrandOrganic: folder.tiktokIsBrandOrganic,
+            tiktokIsBrandedContent: folder.tiktokIsBrandedContent,
+          });
+        } else {
+          // Instagram and other platforms need no extra fields
+          postTargetData.push({
+            scheduledPostId: post.id,
+            connectedAccountId: account.id,
+            status,
+          });
+        }
+      }
+
+      if (postTargetData.length === 0) {
+        // All accounts were skipped (missing platform settings) — delete the
+        // orphaned ScheduledPost so it doesn't clutter the user's planner.
+        await prisma.scheduledPost.delete({ where: { id: post.id } });
+        console.warn(
+          `${label} No publishable targets for "${file.name}" — all accounts were skipped due to missing platform settings. Configure YouTube/TikTok defaults in the Drive watch folder.`,
+        );
+        continue;
+      }
+
+      // Create PostTarget entries with per-platform settings
       await prisma.postTarget.createMany({
-        data: folder.postToAccountIds.map((accountId) => ({
-          scheduledPostId: post.id,
-          connectedAccountId: accountId,
-          status,
-        })),
+        data: postTargetData,
       });
 
       console.log(

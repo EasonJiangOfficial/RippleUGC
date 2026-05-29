@@ -1204,6 +1204,23 @@ model DriveWatchFolder {
   autoApprove      Boolean   @default(true)
   postToAccountIds String[]  // connected account IDs to post to
 
+  // ─── Per-platform posting defaults ──────────────────────────────────────
+  // YouTube: required by the publish worker's COPPA guard. Stored once per
+  // watch folder so every auto-imported video gets valid PostTarget settings
+  // without manual intervention.
+  youtubePrivacy      String?   // "public" | "unlisted" | "private" (default: "public")
+  youtubeCategoryId   String?   // YouTube category ID (default: "24" = Entertainment)
+  youtubeMadeForKids  Boolean?  // COPPA — must be explicit; null blocks publishing
+  // TikTok: privacy + interaction/disclosure flags required by TikTok's
+  // Content Posting API. Stored as folder-level defaults applied to every
+  // auto-imported video in this folder.
+  tiktokPrivacyLevel     String?   // PUBLIC_TO_EVERYONE | MUTUAL_FOLLOW_FRIENDS | FOLLOWER_OF_CREATOR | SELF_ONLY
+  tiktokAllowComment     Boolean   @default(true)
+  tiktokAllowDuet        Boolean   @default(false)
+  tiktokAllowStitch      Boolean   @default(false)
+  tiktokIsBrandOrganic   Boolean   @default(false)
+  tiktokIsBrandedContent Boolean   @default(false)
+
   // Google Drive OAuth
   driveAccessToken  String?  @db.Text  // encrypted
   driveRefreshToken String?  @db.Text  // encrypted

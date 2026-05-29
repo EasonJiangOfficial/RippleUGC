@@ -18,6 +18,8 @@ import {
   Pencil,
   MessageSquare,
   Loader2,
+  Youtube,
+  Video,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -62,6 +64,30 @@ interface UploadResult {
 interface ScheduleEntry {
   readonly fileId: string;
   readonly scheduledAt: string;
+}
+
+type TikTokPrivacyLevel =
+  | "PUBLIC_TO_EVERYONE"
+  | "MUTUAL_FOLLOW_FRIENDS"
+  | "FOLLOWER_OF_CREATOR"
+  | "SELF_ONLY";
+
+interface TikTokSettings {
+  privacyLevel: TikTokPrivacyLevel;
+  allowComment: boolean;
+  allowDuet: boolean;
+  allowStitch: boolean;
+  isBrandOrganic: boolean;
+  isBrandedContent: boolean;
+}
+
+type YouTubePrivacy = "public" | "unlisted" | "private";
+
+interface YouTubeSettings {
+  title: string;
+  privacy: YouTubePrivacy;
+  categoryId: string;
+  madeForKids: boolean | null; // null = not yet selected (required)
 }
 
 interface VideoMeta {
@@ -183,6 +209,13 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
   // Feedback toggle
   const [sendFeedback, setSendFeedback] = useState(false);
 
+  // Per-account YouTube settings (keyed by connectedAccountId)
+  // One set of settings applies to all posts in this batch for each account.
+  const [youtubeSettingsMap, setYoutubeSettingsMap] = useState<Record<string, YouTubeSettings>>({});
+
+  // Per-account TikTok settings (keyed by connectedAccountId)
+  const [tiktokSettingsMap, setTiktokSettingsMap] = useState<Record<string, TikTokSettings>>({});
+
   // Step 3: upload progress — per-file status tracking
   const [uploading, setUploading] = useState(false);
   const [fileStatuses, setFileStatuses] = useState<Record<string, FileStatus>>({});
@@ -253,6 +286,16 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
   const selectedCampaign = campaigns.find((c) => c.id === campaignId);
   const availableAccounts = selectedCampaign?.connectedAccounts ?? [];
   const hasMessaging = selectedCampaign?.hasMessaging ?? false;
+
+  // Accounts that are selected AND belong to a platform requiring extra settings
+  const selectedYouTubeAccounts = availableAccounts.filter(
+    (a) => selectedAccountIds.has(a.id) && a.platform === "YOUTUBE",
+  );
+  const selectedTikTokAccounts = availableAccounts.filter(
+    (a) => selectedAccountIds.has(a.id) && a.platform === "TIKTOK",
+  );
+  const hasYouTube = selectedYouTubeAccounts.length > 0;
+  const hasTikTok = selectedTikTokAccounts.length > 0;
 
   /* ── Per-video meta helpers ─────────────────────────────────────────────────── */
 
@@ -438,6 +481,22 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
       return;
     }
 
+    // Validate per-platform settings before uploading
+    for (const a of selectedYouTubeAccounts) {
+      const s = youtubeSettingsMap[a.id];
+      if (!s || !s.title.trim() || s.madeForKids === null) {
+        showError(`YouTube @${a.username} requires a title, visibility, and made-for-kids choice. Fill in the YouTube settings below.`);
+        return;
+      }
+    }
+    for (const a of selectedTikTokAccounts) {
+      const s = tiktokSettingsMap[a.id];
+      if (!s || !s.privacyLevel) {
+        showError(`TikTok @${a.username} requires a privacy level. Fill in the TikTok settings below.`);
+        return;
+      }
+    }
+
     setUploading(true);
     setResults([]);
     setUploadedCount(0);
@@ -465,6 +524,24 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
       }));
 
       try {
+        // Build per-platform settings for the accounts selected for this file.
+        // All files in a batch share the same account selection, so the
+        // settings map is the same for every file.
+        const youtubePayload = selectedYouTubeAccounts.length > 0
+          ? Object.fromEntries(
+              selectedYouTubeAccounts
+                .filter((a) => youtubeSettingsMap[a.id])
+                .map((a) => [a.id, youtubeSettingsMap[a.id]!]),
+            )
+          : undefined;
+        const tiktokPayload = selectedTikTokAccounts.length > 0
+          ? Object.fromEntries(
+              selectedTikTokAccounts
+                .filter((a) => tiktokSettingsMap[a.id])
+                .map((a) => [a.id, tiktokSettingsMap[a.id]!]),
+            )
+          : undefined;
+
         const res = await fetch("/api/videos/from-drive-batch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -477,6 +554,8 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
               scheduledAt: schedule.scheduledAt,
               campaignId,
               accountIds: Array.from(selectedAccountIds),
+              ...(youtubePayload ? { youtubeSettings: youtubePayload } : {}),
+              ...(tiktokPayload ? { tiktokSettings: tiktokPayload } : {}),
             }],
           }),
         });
@@ -562,7 +641,7 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
     }
 
     setUploading(false);
-  }, [files, selectedFileIds, campaignId, selectedAccountIds, schedules, videoMetas, getVideoMeta, sendFeedback, hasMessaging, folderUrl, showError, success, onBatchComplete]);
+  }, [files, selectedFileIds, campaignId, selectedAccountIds, schedules, videoMetas, getVideoMeta, sendFeedback, hasMessaging, folderUrl, showError, success, onBatchComplete, selectedYouTubeAccounts, selectedTikTokAccounts, youtubeSettingsMap, tiktokSettingsMap]);
 
   /* ── Render ─────────────────────────────────────────────────────────────────── */
 
@@ -831,6 +910,166 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                             </p>
                           </div>
                         </div>
+                      )}
+
+                      {/* ─── YouTube settings (shown when a YouTube account is selected) ── */}
+                      {hasYouTube && !uploading && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 5 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="space-y-3 p-4 rounded-xl border border-red-500/20 bg-red-500/5"
+                        >
+                          <div className="flex items-center gap-2 text-sm font-medium text-themed">
+                            <Youtube size={16} className="text-red-400" />
+                            YouTube Settings
+                            <span className="text-xs text-themed-muted font-normal">(required for each YouTube account)</span>
+                          </div>
+                          {selectedYouTubeAccounts.map((account) => {
+                            const s = youtubeSettingsMap[account.id] ?? { title: "", privacy: "public" as YouTubePrivacy, categoryId: "24", madeForKids: null };
+                            const update = (patch: Partial<YouTubeSettings>) =>
+                              setYoutubeSettingsMap((prev) => ({ ...prev, [account.id]: { ...s, ...patch } }));
+                            return (
+                              <div key={account.id} className="space-y-3 pt-3 border-t border-black/10 dark:border-white/10 first:border-t-0 first:pt-0">
+                                <p className="text-xs text-themed-muted font-medium">@{account.username}</p>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                  <div className="space-y-1">
+                                    <label className="text-xs text-themed-muted">Title <span className="text-red-400">*</span></label>
+                                    <input
+                                      type="text"
+                                      value={s.title}
+                                      onChange={(e) => update({ title: e.target.value })}
+                                      placeholder="Video title (required)"
+                                      maxLength={100}
+                                      className="glass-input w-full h-10 px-3 text-sm"
+                                    />
+                                  </div>
+                                  <div className="space-y-1">
+                                    <label className="text-xs text-themed-muted">Visibility</label>
+                                    <div className="relative">
+                                      <select
+                                        value={s.privacy}
+                                        onChange={(e) => update({ privacy: e.target.value as YouTubePrivacy })}
+                                        className="glass-input w-full h-10 px-3 pr-8 text-sm appearance-none cursor-pointer"
+                                      >
+                                        <option value="public">Public</option>
+                                        <option value="unlisted">Unlisted</option>
+                                        <option value="private">Private</option>
+                                      </select>
+                                      <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-muted pointer-events-none" />
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="space-y-1">
+                                  <label className="text-xs text-themed-muted">Made for Kids <span className="text-red-400">*</span></label>
+                                  <div className="flex gap-3">
+                                    <button
+                                      onClick={() => update({ madeForKids: false })}
+                                      className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-sm transition-all ${
+                                        s.madeForKids === false
+                                          ? "border-emerald-500/50 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                                          : "border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 text-themed-muted"
+                                      }`}
+                                    >
+                                      {s.madeForKids === false ? <CheckSquare size={14} /> : <Square size={14} />}
+                                      Not for kids
+                                    </button>
+                                    <button
+                                      onClick={() => update({ madeForKids: true })}
+                                      className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-sm transition-all ${
+                                        s.madeForKids === true
+                                          ? "border-blue-500/50 bg-blue-500/20 text-blue-700 dark:text-blue-300"
+                                          : "border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 text-themed-muted"
+                                      }`}
+                                    >
+                                      {s.madeForKids === true ? <CheckSquare size={14} /> : <Square size={14} />}
+                                      Made for kids
+                                    </button>
+                                  </div>
+                                  {s.madeForKids === null && (
+                                    <p className="text-xs text-red-400">Required by COPPA — select one.</p>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </motion.div>
+                      )}
+
+                      {/* ─── TikTok settings (shown when a TikTok account is selected) ─── */}
+                      {hasTikTok && !uploading && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 5 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="space-y-3 p-4 rounded-xl border border-cyan-500/20 bg-cyan-500/5"
+                        >
+                          <div className="flex items-center gap-2 text-sm font-medium text-themed">
+                            <Video size={16} className="text-cyan-400" />
+                            TikTok Settings
+                            <span className="text-xs text-themed-muted font-normal">(required for each TikTok account)</span>
+                          </div>
+                          {selectedTikTokAccounts.map((account) => {
+                            const s = tiktokSettingsMap[account.id] ?? {
+                              privacyLevel: "" as TikTokPrivacyLevel,
+                              allowComment: true,
+                              allowDuet: false,
+                              allowStitch: false,
+                              isBrandOrganic: false,
+                              isBrandedContent: false,
+                            };
+                            const update = (patch: Partial<TikTokSettings>) =>
+                              setTiktokSettingsMap((prev) => ({ ...prev, [account.id]: { ...s, ...patch } }));
+                            return (
+                              <div key={account.id} className="space-y-3 pt-3 border-t border-black/10 dark:border-white/10 first:border-t-0 first:pt-0">
+                                <p className="text-xs text-themed-muted font-medium">@{account.username}</p>
+                                <div className="space-y-1">
+                                  <label className="text-xs text-themed-muted">Who can view <span className="text-red-400">*</span></label>
+                                  <div className="relative">
+                                    <select
+                                      value={s.privacyLevel}
+                                      onChange={(e) => update({ privacyLevel: e.target.value as TikTokPrivacyLevel })}
+                                      className="glass-input w-full h-10 px-3 pr-8 text-sm appearance-none cursor-pointer"
+                                    >
+                                      <option value="">Select privacy...</option>
+                                      <option value="PUBLIC_TO_EVERYONE">Everyone</option>
+                                      <option value="MUTUAL_FOLLOW_FRIENDS">Friends</option>
+                                      <option value="FOLLOWER_OF_CREATOR">Followers</option>
+                                      <option value="SELF_ONLY">Only me</option>
+                                    </select>
+                                    <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-muted pointer-events-none" />
+                                  </div>
+                                  {!s.privacyLevel && (
+                                    <p className="text-xs text-red-400">Required by TikTok — select one.</p>
+                                  )}
+                                </div>
+                                <div className="space-y-1">
+                                  <label className="text-xs text-themed-muted">Allow interactions</label>
+                                  <div className="flex flex-wrap gap-2">
+                                    {(
+                                      [
+                                        { key: "allowComment", label: "Comments" },
+                                        { key: "allowDuet", label: "Duet" },
+                                        { key: "allowStitch", label: "Stitch" },
+                                      ] as const
+                                    ).map(({ key, label }) => (
+                                      <button
+                                        key={key}
+                                        onClick={() => update({ [key]: !s[key] })}
+                                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs transition-all ${
+                                          s[key]
+                                            ? "border-cyan-500/50 bg-cyan-500/20 text-cyan-700 dark:text-cyan-300"
+                                            : "border-black/10 dark:border-white/10 bg-black/5 dark:bg-white/5 text-themed-muted"
+                                        }`}
+                                      >
+                                        {s[key] ? <CheckSquare size={12} /> : <Square size={12} />}
+                                        {label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </motion.div>
                       )}
 
                       {/* Overall progress bar (during upload) */}
