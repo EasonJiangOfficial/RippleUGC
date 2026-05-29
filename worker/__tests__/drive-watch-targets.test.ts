@@ -40,6 +40,7 @@ type PostTargetData = {
   tiktokAllowStitch?: boolean;
   tiktokIsBrandOrganic?: boolean;
   tiktokIsBrandedContent?: boolean;
+  youtubeTitle?: string;
   youtubePrivacy?: string;
   youtubeCategoryId?: string;
   youtubeMadeForKids?: boolean;
@@ -53,14 +54,22 @@ type BuildResult =
  * Pure logic extracted from processDriveWatchFolder() in worker/index.ts.
  * Returns either a list of PostTarget data objects or a skip signal with a
  * reason (when all accounts were filtered out due to missing settings).
+ *
+ * The skip signal mirrors the worker's all-skipped branch, which deletes the
+ * Video row to clear the `driveFileId` dedup marker (so the file is retried on
+ * a later poll once folder defaults are configured). `videoTitle` is derived
+ * from the video filename and capped at 100 chars to match the normal
+ * POST /api/posts YouTube title.
  */
 function buildDrivePostTargets(
   accounts: Account[],
   folder: FolderPlatformDefaults,
   scheduledPostId: string,
   status: string,
+  videoTitle = "video",
 ): BuildResult {
   const targets: PostTargetData[] = [];
+  const youtubeTitle = videoTitle.slice(0, 100);
 
   for (const account of accounts) {
     if (account.platform === "YOUTUBE") {
@@ -74,6 +83,7 @@ function buildDrivePostTargets(
       }
       targets.push({
         connectedAccountId: account.id,
+        youtubeTitle,
         youtubePrivacy: folder.youtubePrivacy,
         youtubeCategoryId: folder.youtubeCategoryId ?? "24",
         youtubeMadeForKids: folder.youtubeMadeForKids,
@@ -230,6 +240,35 @@ describe("buildDrivePostTargets — YouTube", () => {
     if (result.kind !== "ok") return;
     expect(result.targets[0].youtubeMadeForKids).toBe(true);
   });
+
+  it("sets youtubeTitle from the video filename (matches normal POST /api/posts path)", () => {
+    const accounts = [makeAccount({ platform: "YOUTUBE", id: "yt-1" })];
+    const result = buildDrivePostTargets(
+      accounts,
+      folderWithAll(),
+      "post-1",
+      "SCHEDULED",
+      "My Cool Clip",
+    );
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+    expect(result.targets[0].youtubeTitle).toBe("My Cool Clip");
+  });
+
+  it("truncates youtubeTitle to 100 chars (YouTube Data API limit)", () => {
+    const accounts = [makeAccount({ platform: "YOUTUBE", id: "yt-1" })];
+    const longTitle = "x".repeat(150);
+    const result = buildDrivePostTargets(
+      accounts,
+      folderWithAll(),
+      "post-1",
+      "SCHEDULED",
+      longTitle,
+    );
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+    expect(result.targets[0].youtubeTitle).toHaveLength(100);
+  });
 });
 
 // ─── TikTok ───────────────────────────────────────────────────────────────────
@@ -336,5 +375,100 @@ describe("buildDrivePostTargets — mixed platforms", () => {
   it("returns skip when no accounts are provided", () => {
     const result = buildDrivePostTargets([], folderWithAll(), "post-1", "SCHEDULED");
     expect(result.kind).toBe("skip");
+  });
+});
+
+// ─── All-skipped dedup-clear contract ─────────────────────────────────────────
+//
+// When buildDrivePostTargets returns `skip`, the worker MUST delete the Video
+// row it just created. The Video row carries the `driveFileId` dedup marker the
+// poll reads at the top of processDriveWatchFolder() — leaving it behind would
+// permanently mark the Drive file as "already imported", so it could never be
+// re-scheduled even after the user configures the folder's YouTube/TikTok
+// defaults. Deleting the Video also removes the orphaned ScheduledPost via the
+// ScheduledPost.video → onDelete: Cascade relation.
+//
+// This simulates a poll cycle: an empty folder skips the file (clearing the
+// marker), then a configured folder re-picks the same file and schedules it.
+
+interface FakeVideo {
+  id: string;
+  driveFileId: string;
+}
+
+/**
+ * Mirrors the worker's dedup + skip-cleanup contract against an in-memory
+ * Video store. Returns the resulting build result and whether the dedup marker
+ * survived (true) or was cleared (false) after processing.
+ */
+function simulatePoll(
+  store: FakeVideo[],
+  driveFileId: string,
+  accounts: Account[],
+  folder: FolderPlatformDefaults,
+): { result: BuildResult; markerRemains: boolean } {
+  // Dedup check: skip files whose driveFileId already has a Video row.
+  if (store.some((v) => v.driveFileId === driveFileId)) {
+    return { result: { kind: "skip", reason: "already imported" }, markerRemains: true };
+  }
+  // Create the Video row (dedup marker) up front, like the worker does.
+  const video: FakeVideo = { id: `vid-${store.length + 1}`, driveFileId };
+  store.push(video);
+
+  const result = buildDrivePostTargets(accounts, folder, "post-1", "SCHEDULED");
+  if (result.kind === "skip") {
+    // All targets skipped → worker deletes the Video, clearing the marker.
+    const idx = store.findIndex((v) => v.id === video.id);
+    if (idx !== -1) store.splice(idx, 1);
+  }
+  const markerRemains = store.some((v) => v.driveFileId === driveFileId);
+  return { result, markerRemains };
+}
+
+describe("buildDrivePostTargets — all-skipped clears the dedup marker", () => {
+  it("clears the driveFileId marker when all accounts are skipped", () => {
+    const store: FakeVideo[] = [];
+    const accounts = [makeAccount({ platform: "YOUTUBE", id: "yt-1" })];
+    const { result, markerRemains } = simulatePoll(store, "drive-abc", accounts, folderEmpty());
+    expect(result.kind).toBe("skip");
+    // Marker must be gone so the file is eligible for a future retry.
+    expect(markerRemains).toBe(false);
+    expect(store).toHaveLength(0);
+  });
+
+  it("re-picks the file on a later poll once folder defaults are configured", () => {
+    const store: FakeVideo[] = [];
+    const accounts = [makeAccount({ platform: "YOUTUBE", id: "yt-1" })];
+
+    // Poll 1: folder has no YouTube defaults → skip + clear marker.
+    const first = simulatePoll(store, "drive-abc", accounts, folderEmpty());
+    expect(first.result.kind).toBe("skip");
+    expect(first.markerRemains).toBe(false);
+
+    // Poll 2: folder now configured → the SAME file is re-picked and scheduled.
+    const second = simulatePoll(store, "drive-abc", accounts, folderWithAll());
+    expect(second.result.kind).toBe("ok");
+    if (second.result.kind === "ok") {
+      expect(second.result.targets).toHaveLength(1);
+    }
+    expect(second.markerRemains).toBe(true); // marker now persists (success path)
+  });
+
+  it("keeps the dedup marker on the normal success path (does NOT re-import)", () => {
+    const store: FakeVideo[] = [];
+    const accounts = [makeAccount({ platform: "INSTAGRAM", id: "ig-1" })];
+
+    // Poll 1: success → marker persists.
+    const first = simulatePoll(store, "drive-xyz", accounts, folderWithAll());
+    expect(first.result.kind).toBe("ok");
+    expect(first.markerRemains).toBe(true);
+
+    // Poll 2: same file is now deduped (skipped, not re-scheduled).
+    const second = simulatePoll(store, "drive-xyz", accounts, folderWithAll());
+    expect(second.result.kind).toBe("skip");
+    if (second.result.kind === "skip") {
+      expect(second.result.reason).toBe("already imported");
+    }
+    expect(store).toHaveLength(1);
   });
 });

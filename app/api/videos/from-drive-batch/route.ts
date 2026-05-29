@@ -14,6 +14,7 @@ import { postQueue } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -33,7 +34,13 @@ const fileSchema = z.object({
       z.object({
         title: z.string().trim().min(1).max(100),
         privacy: z.enum(["public", "unlisted", "private"]),
-        categoryId: z.string().min(1),
+        // Reject unknown videoCategory ids up front — same validator as
+        // POST /api/posts — so a crafted request can't schedule a post that
+        // only fails later inside the worker / YouTube Data API call.
+        categoryId: z
+          .string()
+          .min(1)
+          .refine(isValidYouTubeCategoryId, "Unknown YouTube category"),
         madeForKids: z.boolean(),
       }),
     )
@@ -141,9 +148,11 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      // Verify all account IDs belong to the user
+      // Verify all account IDs belong to the user. Exclude disconnected
+      // accounts (disconnectedAt != null) so a stale/revoked account can't
+      // receive a PostTarget — mirrors the guard in app/api/posts/route.ts.
       const accounts = await prisma.connectedAccount.findMany({
-        where: { id: { in: file.accountIds }, userId: userId! },
+        where: { id: { in: file.accountIds }, userId: userId!, disconnectedAt: null },
       });
 
 

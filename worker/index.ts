@@ -2147,10 +2147,17 @@ async function processDriveWatchFolder(
         tiktokAllowStitch?: boolean;
         tiktokIsBrandOrganic?: boolean;
         tiktokIsBrandedContent?: boolean;
+        youtubeTitle?: string;
         youtubePrivacy?: string;
         youtubeCategoryId?: string;
         youtubeMadeForKids?: boolean;
       }> = [];
+
+      // YouTube titles are capped at 100 chars by the Data API (and by the
+      // normal POST /api/posts schema). The watch folder has no per-folder
+      // title default, so mirror the normal path by deriving the title from
+      // the video's filename (without extension), truncated to 100 chars.
+      const youtubeTitle = filenameWithoutExt.slice(0, 100);
 
       for (const account of postToAccounts) {
         if (account.platform === "YOUTUBE") {
@@ -2164,6 +2171,7 @@ async function processDriveWatchFolder(
             scheduledPostId: post.id,
             connectedAccountId: account.id,
             status,
+            youtubeTitle,
             youtubePrivacy: folder.youtubePrivacy,
             youtubeCategoryId: folder.youtubeCategoryId ?? "24",
             youtubeMadeForKids: folder.youtubeMadeForKids,
@@ -2197,11 +2205,17 @@ async function processDriveWatchFolder(
       }
 
       if (postTargetData.length === 0) {
-        // All accounts were skipped (missing platform settings) — delete the
-        // orphaned ScheduledPost so it doesn't clutter the user's planner.
-        await prisma.scheduledPost.delete({ where: { id: post.id } });
+        // All accounts were skipped (missing platform settings). Deleting the
+        // Video row both (a) removes the orphaned ScheduledPost via the
+        // ScheduledPost.video → onDelete: Cascade relation, and (b) clears the
+        // `driveFileId` dedup marker the poll reads at the top of this function
+        // (`prisma.video.findMany({ where: { driveFileId: { in: ... } } })`).
+        // Without this, the file would be permanently treated as "already
+        // imported" — once the user configures the folder's YouTube/TikTok
+        // defaults, a later poll WILL re-pick the file and schedule it.
+        await prisma.video.delete({ where: { id: video.id } });
         console.warn(
-          `${label} No publishable targets for "${file.name}" — all accounts were skipped due to missing platform settings. Configure YouTube/TikTok defaults in the Drive watch folder.`,
+          `${label} No publishable targets for "${file.name}" — all accounts were skipped due to missing platform settings. Cleared the import marker so it will be retried once YouTube/TikTok defaults are configured in the Drive watch folder.`,
         );
         continue;
       }
