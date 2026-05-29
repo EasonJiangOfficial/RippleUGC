@@ -3,6 +3,12 @@
 import { useState, useEffect, useRef } from "react";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
+import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput";
+import { ReferenceVideoViewer } from "@/components/posts/ReferenceVideoViewer";
+import {
+  type ReferenceVideoSnapshot,
+  type ReferenceVideoType,
+} from "@/lib/planner/reference-video";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -299,6 +305,19 @@ export function PlannerSlideout({
   const [existingPost, setExistingPost] = useState<ExistingPost | null>(null);
   const [loadingPost, setLoadingPost] = useState(false);
 
+  // ─── Reference video (paste-a-link) ────────────────────────────────────────
+  // Attaching a reference from a pasted URL is only available on a saved
+  // post (it needs a post id), so this lives in the existing-post view. We
+  // track the just-attached reference locally so it renders immediately —
+  // GET /api/posts/[id] doesn't return the reference fields, and the slideout
+  // doesn't otherwise need them. Reset whenever the panel re-opens.
+  const [attachedReference, setAttachedReference] = useState<{
+    type: ReferenceVideoType;
+    referenceVideoId: string;
+    snapshot: ReferenceVideoSnapshot;
+  } | null>(null);
+  const [referenceViewerOpen, setReferenceViewerOpen] = useState(false);
+
   // Show the campaign picker when no campaign is bound to the draft. Blank
   // drafts opened from "+ Add to status" come in with `existingPostId` set
   // (so the slideout would normally skip the picker) but no campaign in
@@ -478,6 +497,8 @@ export function PlannerSlideout({
     setShowRestoredBanner(false);
     setRestoredAt(null);
     setNeedsReattachVideo(false);
+    setAttachedReference(null);
+    setReferenceViewerOpen(false);
 
     // Try restoring a saved draft for this slot. We use the synchronous
     // read helper (not the React state from the hook) because contextKey
@@ -1548,6 +1569,66 @@ export function PlannerSlideout({
           </div>
         )}
 
+        {/* Reference video — paste a TikTok/IG/YouTube link to scrape + attach
+            it as this post's reference. Pro-gated (same as the picker); the
+            backend enforces the gate, the UI greys out for non-Pro. Needs a
+            saved post id, which the existing-post view always has. */}
+        <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
+          <label className="block text-xs font-medium text-themed-dim mb-1.5">
+            Reference video
+          </label>
+          {attachedReference ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setReferenceViewerOpen(true)}
+                className="flex items-center gap-2 flex-1 min-w-0 rounded-xl surface-secondary border border-themed p-2.5 text-left hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+              >
+                <span className="w-9 h-9 rounded-lg overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                  {attachedReference.snapshot.thumbnailUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={attachedReference.snapshot.thumbnailUrl}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <VideoIcon className="w-4 h-4 text-themed-dim" />
+                  )}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-medium text-themed truncate">
+                    {attachedReference.snapshot.title?.trim() || "Reference video"}
+                  </span>
+                  <span className="block text-[10px] text-themed-dim uppercase tracking-wider">
+                    {attachedReference.snapshot.platform ?? "linked"}
+                  </span>
+                </span>
+              </button>
+            </div>
+          ) : (
+            <ReferenceFromUrlInput
+              postId={existingPost.id}
+              onAttached={(update) => {
+                const snapshot: ReferenceVideoSnapshot = update.snapshot ?? {
+                  title: null,
+                  thumbnailUrl: null,
+                  videoUrl: null,
+                  platform: null,
+                  createdAt: new Date().toISOString(),
+                };
+                setAttachedReference({
+                  type: update.type,
+                  referenceVideoId: update.referenceVideoId,
+                  snapshot,
+                });
+                toast.success("Reference video attached.");
+              }}
+            />
+          )}
+        </div>
+
         {/* Schedule info */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2 text-sm text-themed-muted">
@@ -1798,6 +1879,48 @@ export function PlannerSlideout({
             {isDeleting ? "Deleting..." : "Delete"}
           </button>
         </div>
+
+        {/* Reference video viewer — opened from the attached-reference chip
+            above. Unlink PATCHes the reference-video route back to null. */}
+        {referenceViewerOpen && attachedReference && (
+          <ReferenceVideoViewer
+            open={referenceViewerOpen}
+            onClose={() => setReferenceViewerOpen(false)}
+            snapshot={attachedReference.snapshot}
+            referenceType={attachedReference.type}
+            referenceVideoId={attachedReference.referenceVideoId}
+            onUnlink={async () => {
+              try {
+                const res = await fetch(
+                  `/api/posts/${existingPost.id}/reference-video`,
+                  {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      type: null,
+                      referenceVideoId: null,
+                    }),
+                  },
+                );
+                if (!res.ok) {
+                  const body = await res.json().catch(() => ({}));
+                  toast.error(body.error || "Failed to remove reference video.");
+                  return false;
+                }
+                setAttachedReference(null);
+                setReferenceViewerOpen(false);
+                return true;
+              } catch (err) {
+                toast.error(
+                  err instanceof Error
+                    ? err.message
+                    : "Network error removing reference.",
+                );
+                return false;
+              }
+            }}
+          />
+        )}
       </div>
     );
   }
