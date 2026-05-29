@@ -48,6 +48,7 @@ import {
   type YouTubeSettings,
 } from "@/components/posts/YouTubePostSettings";
 import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
+import { showCancelWarmupButton } from "@/lib/posts/warmup-gate";
 import { useSession } from "next-auth/react";
 import { format } from "date-fns";
 import { parseDatetimeLocal } from "@/lib/calendar-grid";
@@ -1729,11 +1730,14 @@ export function PlannerSlideout({
         <div className="flex items-center gap-2 pt-2 border-t border-themed">
           {/* Cancel warmup — shown only when warmup was actually scheduled for
               this post AND it's still a future-scheduled post AND warmup
-              hasn't already been cancelled in this session. */}
-          {existingPost.warmupScheduled &&
-            (existingPost.status === "SCHEDULED" || existingPost.status === "PENDING_APPROVAL") &&
-            new Date(existingPost.scheduledAt) > new Date() &&
-            !warmupCancelled && (
+              hasn't already been cancelled in this session. The rule lives in
+              lib/posts/warmup-gate.ts so it can be unit tested directly. */}
+          {showCancelWarmupButton({
+            warmupScheduled: existingPost.warmupScheduled,
+            status: existingPost.status,
+            scheduledAt: existingPost.scheduledAt,
+            warmupCancelled,
+          }) && (
               <button
                 disabled={isCancellingWarmup}
                 onClick={async () => {

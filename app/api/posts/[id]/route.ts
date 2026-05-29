@@ -1070,6 +1070,53 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         data: { status: "CANCELLED" },
       });
     }
+
+    // Re-time warmup for the NEW publish time.
+    //
+    // Warmup is enqueued by the publish worker AT publish time, gated on
+    // `warmupScheduled` (worker/index.ts is the single warmup-enqueue site).
+    // So re-timing warmup is just: (1) remove any warmup jobs already queued
+    // for this post (e.g. a FAILED-post retry that already enqueued warmup at
+    // its old publish time — those `warmup-pre/post-<id>-<acct>` jobs must not
+    // fire against the stale time) and (2) keep `warmupScheduled` accurate so
+    // the next publish run re-enqueues warmup against the new time. Without
+    // step (1), a stale warmup job from the prior attempt would still be
+    // sitting in the queue tied to the old schedule.
+    try {
+      await cancelWarmupJobs(id);
+    } catch (err) {
+      console.warn(`[posts] Failed to cancel stale warmup jobs on reschedule for ${id}:`, err);
+    }
+
+    // Recompute whether this post still wants warmup, using the SAME
+    // eligibility the worker uses (autoWarmup + cookies on a browser-bot
+    // platform). A previously-warmup-scheduled post whose only eligible
+    // accounts were removed should stop being treated as warmup-scheduled;
+    // conversely, a reschedule that now includes eligible accounts on a post
+    // that already had the flag stays scheduled. We never silently TURN ON
+    // warmup the user opted out of — only posts that already had
+    // `warmupScheduled` true (the per-post runWarmup decision) are kept, and
+    // we clear it when no eligible target remains.
+    if (updated.warmupScheduled) {
+      const eligibleTargets = await prisma.postTarget.count({
+        where: {
+          scheduledPostId: id,
+          connectedAccount: {
+            autoWarmup: true,
+            browserCookies: { not: null },
+            platform: { in: ["INSTAGRAM", "TIKTOK"] },
+          },
+        },
+      });
+      if (eligibleTargets === 0) {
+        await prisma.scheduledPost.update({
+          where: { id },
+          data: { warmupScheduled: false },
+        });
+      }
+      // else: leave warmupScheduled=true — the worker re-enqueues warmup at
+      // the new publish time on the next publish-post run.
+    }
   }
 
   // When the post is being cancelled, remove any outstanding warmup jobs so
