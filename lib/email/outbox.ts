@@ -30,6 +30,7 @@ import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import {
   getProviderChain,
+  canDrainEmailOutbox,
   type EmailProvider,
   type EmailProviderSendResult,
 } from "./providers";
@@ -144,6 +145,22 @@ export async function drainOutbox(
   const batchSize = opts.batchSize ?? 50;
   const providers = opts.providers ?? getProviderChain();
 
+  // A replica without the primary email provider must NOT claim rows — it
+  // would terminally fail them on the (fallback) SES path and drop the email.
+  // Leave them PENDING for a properly-configured replica's next tick. Tests
+  // that inject `opts.providers` bypass this real-env gate.
+  if (!opts.providers && !canDrainEmailOutbox()) {
+    console.warn(
+      "[email-outbox] skipping drain — RESEND_API_KEY not set in this replica; leaving rows PENDING for a configured replica.",
+    );
+    // Ops visibility (Codex review MEDIUM): if rows are genuinely backing up
+    // while this replica can't send, a fleet-wide misconfig (no replica has
+    // the primary provider) would starve silently. Surface a throttled alert
+    // only when there's a real aged backlog — benign skipping stays quiet.
+    await maybeAlertOutboxStarvation();
+    return { sent: 0, failed: 0, unknown: 0 };
+  }
+
   const rows = await prisma.emailOutbox.findMany({
     where: { status: "PENDING" },
     orderBy: { createdAt: "asc" },
@@ -177,6 +194,40 @@ export async function drainOutbox(
   }
 
   return { sent, failed, unknown };
+}
+
+// Throttle so a keyless replica ticking every 60s can't flood alerts.
+let lastStarvationAlertAt = 0;
+const STARVATION_ALERT_THROTTLE_MS = 10 * 60 * 1000;
+
+/**
+ * When this replica can't drain (no primary provider) AND there is a real,
+ * aged PENDING backlog, surface a throttled alert — a fleet-wide misconfig
+ * (no replica has the primary provider) would otherwise starve silently.
+ * Benign skipping (no backlog, or a configured replica is keeping up) stays
+ * quiet. Best-effort; never throws.
+ */
+async function maybeAlertOutboxStarvation(): Promise<void> {
+  const now = Date.now();
+  if (now - lastStarvationAlertAt < STARVATION_ALERT_THROTTLE_MS) return;
+  try {
+    const pending = await prisma.emailOutbox.count({
+      where: {
+        status: "PENDING",
+        createdAt: { lt: new Date(now - 2 * 60 * 1000) },
+      },
+    });
+    if (pending === 0) return;
+    lastStarvationAlertAt = now;
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.EMAIL_OUTBOX,
+      code: ALERT_CODES.EMAIL_OUTBOX_DRAIN_FAILED,
+      message: `Email outbox not draining: ${pending} PENDING row(s) >2min old and this replica lacks RESEND_API_KEY. Ensure at least one worker replica has the primary email provider configured.`,
+    });
+  } catch {
+    /* alerting is best-effort — never block/throw the drain path */
+  }
 }
 
 type OutboxOutcome = "sent" | "failed" | "unknown";

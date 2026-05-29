@@ -9,7 +9,7 @@ import { Toggle } from "@/components/ui/Toggle";
 import { PlanEarningsBadge } from "@/components/pricing/PlanEarningsBadge";
 import { PLAN_FEATURES, type PlanFeature } from "@/lib/plan-features";
 import { PRICING } from "@/lib/pricing-display";
-import { Check, X, Crown, Rocket, Sparkles, Timer } from "lucide-react";
+import { Check, X, Crown, Rocket, Timer } from "lucide-react";
 
 type Interval = "monthly" | "yearly";
 type Action = "free" | "pro" | "max" | null;
@@ -165,6 +165,17 @@ export default function PricingDecidePage() {
     },
   ];
 
+  const CARD_TAGLINE: Record<"free" | "pro" | "max", string> = {
+    free: "Essentials only — no inspiration or research agent.",
+    pro: "For creators scaling real output.",
+    max: "Maximum reach & the AI research agent.",
+  };
+  const CARD_HIGHLIGHTS: Record<"free" | "pro" | "max", string[]> = {
+    free: ["1 campaign", "3 posts / day", "Manual upload only"],
+    pro: ["3 campaigns", "10 posts / day", "Video inspiration scraper"],
+    max: ["7 campaigns", "25 posts / day", "AI research agent"],
+  };
+
   return (
     <div className="min-h-screen w-full flex flex-col items-center px-4 py-14">
       <div className="w-full max-w-5xl">
@@ -181,8 +192,8 @@ export default function PricingDecidePage() {
             Your 7-day free trial has ended
           </div>
 
-          <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-themed tracking-tight leading-tight">
-            Choose your plan
+          <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-themed tracking-tight leading-tight">
+            Choose your <span className="font-display italic font-normal text-shimmer">plan</span>
           </h1>
           <p className="mt-3 text-base text-themed-muted max-w-md mx-auto leading-relaxed">
             You&apos;ve been on Max during your trial. Keep it, step down to Pro,
@@ -235,91 +246,96 @@ export default function PricingDecidePage() {
               >
                 {/* Recommended badge — floats above card */}
                 {c.badge && (
-                  <div className="absolute -top-4 inset-x-0 flex justify-center z-10">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3.5 py-1.5 rounded-full bg-violet-600 text-white whitespace-nowrap shadow-lg shadow-violet-500/30">
-                      <Sparkles className="w-3 h-3" />
+                  <div className="absolute -top-3.5 inset-x-0 flex justify-center z-10">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wide px-4 py-1.5 rounded-full bg-violet-600 text-white whitespace-nowrap shadow-lg shadow-violet-500/30">
+                      <Rocket className="w-3 h-3" />
                       {c.badge}
                     </span>
                   </div>
                 )}
 
-                {/* Card */}
+                {/* Card — mirrors the landing pricing card */}
                 <div
                   className={[
-                    "surface-card flex flex-col h-full",
+                    "surface-card rounded-3xl flex flex-col h-full p-8",
                     c.highlighted
-                      ? "border-2 border-violet-500/60 shadow-[0_0_40px_rgba(139,92,246,0.18)] pt-8 pb-6 px-6"
-                      : `border ${c.accentBorder} p-6`,
-                    c.badge ? "pt-8" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
+                      ? "border-2 border-violet-500/60 shadow-[0_0_40px_rgba(139,92,246,0.18)]"
+                      : `border ${c.accentBorder}`,
+                  ].join(" ")}
                 >
-                  {/* Plan label + icon row */}
-                  <div className="flex items-center gap-2 mb-4">
-                    {Icon && (
-                      <div
-                        className={[
-                          "w-7 h-7 rounded-lg flex items-center justify-center shrink-0",
-                          c.key === "max"
-                            ? "bg-violet-500/15"
-                            : "bg-blue-500/15",
-                        ].join(" ")}
-                      >
-                        <Icon
-                          className={`w-4 h-4 ${c.accent}`}
-                        />
-                      </div>
-                    )}
-                    <span
-                      className={`text-xs font-bold uppercase tracking-widest ${c.accent}`}
-                    >
-                      {c.label}
-                    </span>
-                  </div>
+                  {/* Plan name — serif */}
+                  <h3
+                    className={`font-display text-3xl leading-none ${
+                      c.key === "free" ? "text-themed" : c.accent
+                    }`}
+                  >
+                    {c.label}
+                  </h3>
+                  <p className="text-sm text-themed-dim mt-2 mb-6">
+                    {CARD_TAGLINE[c.tierCol]}
+                  </p>
 
-                  {/* Price */}
-                  <div className="flex items-end gap-1.5 mb-1">
-                    <span className="text-4xl font-black text-themed leading-none">
-                      ${c.price
+                  {/* Price — sans */}
+                  <div className="flex items-baseline">
+                    <span className="text-6xl font-extrabold text-themed leading-none tracking-tight">
+                      $
+                      {c.price
                         ? interval === "yearly"
                           ? c.price.yearlyMonthly
                           : c.price.monthly
                         : 0}
                     </span>
-                    <span className="text-themed-muted text-sm mb-1">/month</span>
+                    <span className="text-themed-muted text-sm ml-2">
+                      {c.price ? "/mo" : "/forever"}
+                    </span>
                   </div>
-
-                  {/* Billing note */}
-                  <p className="text-xs mb-4 min-h-[18px]">
-                    {c.price ? (
-                      interval === "yearly" ? (
-                        <span className="text-emerald-500 font-medium">
-                          ${c.price.yearlyTotal}/year &middot; Cancel anytime.
-                        </span>
-                      ) : (
-                        <span className="text-themed-muted">Billed monthly. Cancel anytime.</span>
-                      )
+                  {c.price ? (
+                    interval === "yearly" ? (
+                      <p className="text-sm text-emerald-500 mt-2">
+                        ${c.price.yearlyTotal}/year billed annually
+                      </p>
                     ) : (
-                      <span className="text-themed-dim">Essentials only. No inspiration or research agent.</span>
-                    )}
-                  </p>
+                      <p className="text-sm text-themed-dim mt-2">
+                        Billed monthly. Cancel anytime.
+                      </p>
+                    )
+                  ) : (
+                    <p className="text-sm text-themed-dim mt-2">
+                      Free forever after your trial.
+                    </p>
+                  )}
 
-                  {/* Earnings badge */}
-                  {c.key !== "free" && (
+                  {/* Earnings — same potential-income badge as landing */}
+                  {c.key !== "free" ? (
                     <PlanEarningsBadge
                       plan={c.key}
                       variant="themed"
-                      className="mb-5"
+                      className="mt-3"
                     />
+                  ) : (
+                    <div className="mt-3 h-5" />
                   )}
+
+                  {/* Highlight features (full comparison in the table below) */}
+                  <ul className="flex flex-col gap-3 text-sm text-themed-muted mt-8 mb-8">
+                    {CARD_HIGHLIGHTS[c.tierCol].map((item) => (
+                      <li key={item} className="flex items-center gap-2.5">
+                        <Check
+                          className={`w-4 h-4 shrink-0 ${
+                            c.key === "free" ? "text-themed-dim" : c.accent
+                          }`}
+                        />
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
 
                   {/* CTA button */}
                   <button
                     onClick={c.onClick}
                     disabled={action !== null}
                     className={[
-                      "mt-auto w-full py-3 rounded-xl text-sm font-bold text-white",
+                      "mt-auto w-full py-3.5 rounded-xl text-sm font-bold text-white",
                       "disabled:opacity-60 transition-all duration-200",
                       "flex items-center justify-center gap-2",
                       c.btn,
