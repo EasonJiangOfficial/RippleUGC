@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
+import { Toggle } from "@/components/ui/Toggle";
 import {
   MessageSquare,
   Hash,
@@ -763,26 +764,17 @@ export function MessagingIntegrations({
                             Posts must be approved before publishing
                           </p>
                         </div>
-                        <button
-                          onClick={() =>
+                        <Toggle
+                          checked={integration.approvalRequired}
+                          onChange={(next) =>
                             updateIntegration(integration.id, {
-                              approvalRequired: !integration.approvalRequired,
+                              approvalRequired: next,
                             })
                           }
-                          className={`relative w-10 h-5 rounded-full transition-colors ${
-                            integration.approvalRequired
-                              ? "bg-black dark:bg-white"
-                              : "bg-black/10 dark:bg-white/10"
-                          }`}
-                        >
-                          <span
-                            className={`absolute top-0.5 w-4 h-4 rounded-full transition-transform ${
-                              integration.approvalRequired
-                                ? "bg-white dark:bg-black translate-x-5"
-                                : "bg-black/30 dark:bg-white/30 translate-x-0.5"
-                            }`}
-                          />
-                        </button>
+                          ariaLabel="Require Approval"
+                          tone="blue"
+                          size="sm"
+                        />
                       </div>
 
                       {/* Timeout action */}
