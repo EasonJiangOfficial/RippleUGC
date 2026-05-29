@@ -37,6 +37,9 @@ export async function GET(_req: NextRequest) {
           platform: true,
           username: true,
           tokenExpiresAt: true,
+          // Needed client-side to decide PFM-vs-direct: only the direct
+          // YouTube path (provider === "YOUTUBE_DIRECT") honors categoryId.
+          provider: true,
         },
         orderBy: { createdAt: "asc" },
       },

@@ -77,6 +77,11 @@ interface TikTokSettings {
   allowComment: boolean;
   allowDuet: boolean;
   allowStitch: boolean;
+  /** Master "Disclose commercial content" toggle. UI-only — when on, at
+   *  least one of isBrandOrganic / isBrandedContent must be selected
+   *  (mirrors TikTokPostSettings / isTikTokSettingsValid). Not sent on the
+   *  wire — from-drive-batch only persists the two boolean disclosure flags. */
+  disclosureEnabled: boolean;
   isBrandOrganic: boolean;
   isBrandedContent: boolean;
 }
@@ -159,6 +164,22 @@ function formatBytes(bytes: number): string {
 function toDatetimeLocal(date: Date): string {
   const pad = (n: number) => n.toString().padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * Mirrors components/posts/TikTokPostSettings.tsx `isTikTokSettingsValid`.
+ * A TikTok account's settings are submittable when:
+ *   - a privacy level is selected, AND
+ *   - branded content is not combined with SELF_ONLY (TikTok CSG Point 3), AND
+ *   - if the disclosure toggle is on, at least one sub-option is checked.
+ */
+function isTikTokSettingsValid(s: TikTokSettings): boolean {
+  if (!s.privacyLevel) return false;
+  if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") return false;
+  if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
+    return false;
+  }
+  return true;
 }
 
 /* ─── Status badge colors ────────────────────────────────────────────────────── */
@@ -495,6 +516,14 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
         showError(`TikTok @${a.username} requires a privacy level. Fill in the TikTok settings below.`);
         return;
       }
+      if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
+        showError(`TikTok @${a.username}: branded content can't be set to "Only me". Choose a public visibility or turn off branded content.`);
+        return;
+      }
+      if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
+        showError(`TikTok @${a.username}: indicate whether your content promotes your own brand, a third party, or both.`);
+        return;
+      }
     }
 
     setUploading(true);
@@ -538,7 +567,13 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
           ? Object.fromEntries(
               selectedTikTokAccounts
                 .filter((a) => tiktokSettingsMap[a.id])
-                .map((a) => [a.id, tiktokSettingsMap[a.id]!]),
+                .map((a) => {
+                  // The from-drive-batch schema persists only the two boolean
+                  // disclosure flags — `disclosureEnabled` is a UI-only master
+                  // toggle, so strip it from the wire payload.
+                  const { disclosureEnabled: _drop, ...wire } = tiktokSettingsMap[a.id]!;
+                  return [a.id, wire];
+                }),
             )
           : undefined;
 
@@ -1013,11 +1048,16 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                               allowComment: true,
                               allowDuet: false,
                               allowStitch: false,
+                              disclosureEnabled: false,
                               isBrandOrganic: false,
                               isBrandedContent: false,
                             };
                             const update = (patch: Partial<TikTokSettings>) =>
                               setTiktokSettingsMap((prev) => ({ ...prev, [account.id]: { ...s, ...patch } }));
+                            // CSG Point 3: branded content cannot be SELF_ONLY.
+                            const brandedBlocksPrivate = s.isBrandedContent;
+                            const disclosureNeedsSelection =
+                              s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent;
                             return (
                               <div key={account.id} className="space-y-3 pt-3 border-t border-black/10 dark:border-white/10 first:border-t-0 first:pt-0">
                                 <p className="text-xs text-themed-muted font-medium">@{account.username}</p>
@@ -1033,12 +1073,17 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                       <option value="PUBLIC_TO_EVERYONE">Everyone</option>
                                       <option value="MUTUAL_FOLLOW_FRIENDS">Friends</option>
                                       <option value="FOLLOWER_OF_CREATOR">Followers</option>
-                                      <option value="SELF_ONLY">Only me</option>
+                                      <option value="SELF_ONLY" disabled={brandedBlocksPrivate}>
+                                        Only me{brandedBlocksPrivate ? " — branded content can't be private" : ""}
+                                      </option>
                                     </select>
                                     <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-themed-muted pointer-events-none" />
                                   </div>
                                   {!s.privacyLevel && (
                                     <p className="text-xs text-red-400">Required by TikTok — select one.</p>
+                                  )}
+                                  {brandedBlocksPrivate && (
+                                    <p className="text-xs text-themed-muted">Branded content visibility can&apos;t be set to private.</p>
                                   )}
                                 </div>
                                 <div className="space-y-1">
@@ -1065,6 +1110,94 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                                       </button>
                                     ))}
                                   </div>
+                                </div>
+
+                                {/* Commercial content disclosure (CSG Point 3) —
+                                    default OFF. Mirrors TikTokPostSettings. */}
+                                <div className="space-y-1">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      update(
+                                        s.disclosureEnabled
+                                          // Turning disclosure off clears both sub-options.
+                                          ? { disclosureEnabled: false, isBrandOrganic: false, isBrandedContent: false }
+                                          : { disclosureEnabled: true },
+                                      )
+                                    }
+                                    className="flex items-start gap-2 text-left"
+                                  >
+                                    <span className="shrink-0 mt-0.5 text-themed-muted">
+                                      {s.disclosureEnabled ? (
+                                        <CheckSquare size={16} className="text-cyan-400" />
+                                      ) : (
+                                        <Square size={16} />
+                                      )}
+                                    </span>
+                                    <span className="flex-1">
+                                      <span className="block text-xs font-medium text-themed">Disclose commercial content</span>
+                                      <span className="block text-xs text-themed-muted">
+                                        Turn on if this video promotes goods or services in exchange for something of value, or promotes your own business.
+                                      </span>
+                                    </span>
+                                  </button>
+
+                                  {s.disclosureEnabled && (
+                                    <div className="mt-1 ml-6 space-y-2 border-l-2 border-black/10 dark:border-white/10 pl-3">
+                                      <button
+                                        type="button"
+                                        onClick={() => update({ isBrandOrganic: !s.isBrandOrganic })}
+                                        className="flex items-start gap-2 text-left"
+                                      >
+                                        <span className="shrink-0 mt-0.5 text-themed-muted">
+                                          {s.isBrandOrganic ? (
+                                            <CheckSquare size={14} className="text-cyan-400" />
+                                          ) : (
+                                            <Square size={14} />
+                                          )}
+                                        </span>
+                                        <span className="flex-1">
+                                          <span className="block text-xs text-themed">Your brand</span>
+                                          <span className="block text-xs text-themed-muted">
+                                            Promoting yourself or your own business. Labeled as &quot;Promotional content&quot;.
+                                          </span>
+                                        </span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const next = !s.isBrandedContent;
+                                          // Branded content can't be SELF_ONLY — clear an
+                                          // already-private privacy choice when enabling it.
+                                          if (next && s.privacyLevel === "SELF_ONLY") {
+                                            update({ isBrandedContent: true, privacyLevel: "" as TikTokPrivacyLevel });
+                                          } else {
+                                            update({ isBrandedContent: next });
+                                          }
+                                        }}
+                                        className="flex items-start gap-2 text-left"
+                                      >
+                                        <span className="shrink-0 mt-0.5 text-themed-muted">
+                                          {s.isBrandedContent ? (
+                                            <CheckSquare size={14} className="text-cyan-400" />
+                                          ) : (
+                                            <Square size={14} />
+                                          )}
+                                        </span>
+                                        <span className="flex-1">
+                                          <span className="block text-xs text-themed">Branded content</span>
+                                          <span className="block text-xs text-themed-muted">
+                                            Promoting another brand or third party in exchange for something of value. Labeled as &quot;Paid partnership&quot;.
+                                          </span>
+                                        </span>
+                                      </button>
+                                      {disclosureNeedsSelection && (
+                                        <p className="text-xs text-amber-500 dark:text-amber-400">
+                                          Indicate whether your content promotes yourself, a third party, or both.
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             );

@@ -66,6 +66,10 @@ interface CampaignAccountInfo {
   platform: string;
   username: string;
   tokenExpiresAt: string | null;
+  /** Posting provider for this account. Only "YOUTUBE_DIRECT" (reviewer /
+   *  direct path) honors the YouTube category field; PFM users ignore it,
+   *  so the category selector is hidden for them. */
+  provider?: string | null;
 }
 
 interface MessagingIntegrationInfo {
@@ -2425,6 +2429,9 @@ export function PlannerSlideout({
               key={acc.id}
               accountId={acc.id}
               username={acc.username}
+              // categoryId is only used by the direct YouTube Data API path
+              // (reviewers). PFM ignores it, so hide the selector for them.
+              showCategory={acc.provider === "YOUTUBE_DIRECT"}
               settings={
                 youtubeSettingsByAccount[acc.id] ?? {
                   ...DEFAULT_YOUTUBE_SETTINGS,

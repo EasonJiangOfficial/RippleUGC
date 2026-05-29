@@ -160,8 +160,10 @@ export async function POST(req: NextRequest) {
       // (privacy + interaction flags) supplied in tiktokSettings.
       const tiktokAccounts = accounts.filter((a) => a.platform === "TIKTOK");
       const tiktokSettingsMap = file.tiktokSettings ?? {};
+      let tiktokInvalid = false;
       for (const a of tiktokAccounts) {
-        if (!tiktokSettingsMap[a.id]) {
+        const s = tiktokSettingsMap[a.id];
+        if (!s) {
           results.push({
             filename: file.filename,
             videoId: "",
@@ -169,12 +171,27 @@ export async function POST(req: NextRequest) {
             status: "error",
             error: `TikTok account @${a.username} requires privacy + interaction settings. Provide them in the tiktokSettings field.`,
           });
+          tiktokInvalid = true;
+          break;
+        }
+        // CSG Point 3: branded content cannot use the private (Only Me)
+        // privacy level. Mirror the guard in app/api/posts/route.ts so a
+        // crafted batch request can't bypass it.
+        if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") {
+          results.push({
+            filename: file.filename,
+            videoId: "",
+            postId: "",
+            status: "error",
+            error: `TikTok @${a.username}: branded content cannot use the private (Only Me) privacy level.`,
+          });
+          tiktokInvalid = true;
           break;
         }
       }
-      // If any TikTok account is missing settings, the inner loop above pushed
-      // an error — skip to the next file.
-      if (tiktokAccounts.some((a) => !tiktokSettingsMap[a.id])) continue;
+      // If any TikTok account is missing/invalid settings, the loop above
+      // pushed an error — skip to the next file.
+      if (tiktokInvalid) continue;
 
       // YouTube compliance: every YOUTUBE account must have per-post settings
       // (title + privacy + category + made-for-kids) supplied in youtubeSettings.

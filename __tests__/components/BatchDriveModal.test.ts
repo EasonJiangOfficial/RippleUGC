@@ -29,6 +29,22 @@ interface ScheduleEntry {
   readonly scheduledAt: string; // ISO 8601
 }
 
+type TikTokPrivacyLevel =
+  | "PUBLIC_TO_EVERYONE"
+  | "MUTUAL_FOLLOW_FRIENDS"
+  | "FOLLOWER_OF_CREATOR"
+  | "SELF_ONLY";
+
+interface TikTokSettings {
+  privacyLevel: TikTokPrivacyLevel | "";
+  allowComment: boolean;
+  allowDuet: boolean;
+  allowStitch: boolean;
+  disclosureEnabled: boolean;
+  isBrandOrganic: boolean;
+  isBrandedContent: boolean;
+}
+
 interface SubmitValidationInput {
   selectedFileIds: Set<string>;
   campaignId: string;
@@ -123,6 +139,32 @@ function buildBatchPayload(
       };
     }),
   };
+}
+
+/**
+ * Mirrors `isTikTokSettingsValid` in components/posts/BatchDriveModal.tsx,
+ * which itself mirrors TikTokPostSettings.tsx. Compliance-critical rules:
+ * privacy required, branded content not allowed with SELF_ONLY, and at least
+ * one disclosure sub-option when disclosure is enabled.
+ */
+function isTikTokSettingsValid(s: TikTokSettings): boolean {
+  if (!s.privacyLevel) return false;
+  if (s.isBrandedContent && s.privacyLevel === "SELF_ONLY") return false;
+  if (s.disclosureEnabled && !s.isBrandOrganic && !s.isBrandedContent) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Mirrors the per-account TikTok wire-payload mapping in the component's
+ * handleSubmit: the UI-only `disclosureEnabled` master toggle is stripped, but
+ * the two persisted disclosure booleans are kept (from-drive-batch only
+ * accepts isBrandOrganic / isBrandedContent).
+ */
+function toTikTokWire(s: TikTokSettings): Record<string, unknown> {
+  const { disclosureEnabled: _drop, ...wire } = s;
+  return wire;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -451,5 +493,105 @@ describe("buildBatchPayload()", () => {
     for (const entry of payload.files) {
       expect((entry as Record<string, unknown>).campaignId).toBe("my-campaign");
     }
+  });
+});
+
+// ─── isTikTokSettingsValid (commercial-content disclosure) ───────────────────
+
+describe("isTikTokSettingsValid()", () => {
+  function base(overrides: Partial<TikTokSettings> = {}): TikTokSettings {
+    return {
+      privacyLevel: "PUBLIC_TO_EVERYONE",
+      allowComment: true,
+      allowDuet: false,
+      allowStitch: false,
+      disclosureEnabled: false,
+      isBrandOrganic: false,
+      isBrandedContent: false,
+      ...overrides,
+    };
+  }
+
+  it("requires a privacy level", () => {
+    expect(isTikTokSettingsValid(base({ privacyLevel: "" }))).toBe(false);
+  });
+
+  it("accepts a plain public post with disclosure off", () => {
+    expect(isTikTokSettingsValid(base())).toBe(true);
+  });
+
+  it("blocks branded content combined with SELF_ONLY", () => {
+    expect(
+      isTikTokSettingsValid(
+        base({ privacyLevel: "SELF_ONLY", disclosureEnabled: true, isBrandedContent: true }),
+      ),
+    ).toBe(false);
+  });
+
+  it("allows branded content with a public privacy level", () => {
+    expect(
+      isTikTokSettingsValid(
+        base({ privacyLevel: "PUBLIC_TO_EVERYONE", disclosureEnabled: true, isBrandedContent: true }),
+      ),
+    ).toBe(true);
+  });
+
+  it("allows SELF_ONLY when only 'Your brand' (organic) disclosure is set", () => {
+    expect(
+      isTikTokSettingsValid(
+        base({ privacyLevel: "SELF_ONLY", disclosureEnabled: true, isBrandOrganic: true }),
+      ),
+    ).toBe(true);
+  });
+
+  it("requires at least one sub-option when disclosure is enabled", () => {
+    expect(isTikTokSettingsValid(base({ disclosureEnabled: true }))).toBe(false);
+  });
+
+  it("accepts disclosure on with 'Your brand' selected", () => {
+    expect(
+      isTikTokSettingsValid(base({ disclosureEnabled: true, isBrandOrganic: true })),
+    ).toBe(true);
+  });
+
+  it("accepts disclosure on with both sub-options selected", () => {
+    expect(
+      isTikTokSettingsValid(
+        base({ disclosureEnabled: true, isBrandOrganic: true, isBrandedContent: true }),
+      ),
+    ).toBe(true);
+  });
+});
+
+// ─── toTikTokWire (payload threading) ────────────────────────────────────────
+
+describe("toTikTokWire()", () => {
+  const settings: TikTokSettings = {
+    privacyLevel: "PUBLIC_TO_EVERYONE",
+    allowComment: true,
+    allowDuet: false,
+    allowStitch: false,
+    disclosureEnabled: true,
+    isBrandOrganic: false,
+    isBrandedContent: true,
+  };
+
+  it("strips the UI-only disclosureEnabled master toggle", () => {
+    const wire = toTikTokWire(settings);
+    expect("disclosureEnabled" in wire).toBe(false);
+  });
+
+  it("threads the two persisted disclosure booleans through to the wire", () => {
+    const wire = toTikTokWire(settings);
+    expect(wire.isBrandOrganic).toBe(false);
+    expect(wire.isBrandedContent).toBe(true);
+  });
+
+  it("keeps privacy + interaction flags", () => {
+    const wire = toTikTokWire(settings);
+    expect(wire.privacyLevel).toBe("PUBLIC_TO_EVERYONE");
+    expect(wire.allowComment).toBe(true);
+    expect(wire.allowDuet).toBe(false);
+    expect(wire.allowStitch).toBe(false);
   });
 });
