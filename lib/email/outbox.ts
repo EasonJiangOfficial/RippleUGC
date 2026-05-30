@@ -118,7 +118,16 @@ export interface DrainOutboxResult {
   sent: number;
   failed: number;
   unknown: number;
+  /** Rows left PENDING after a transient (rate-limit) failure — retried next tick. */
+  retried: number;
 }
+
+/**
+ * Give up after this many transient (rate-limit/retryable) attempts so a
+ * permanently-throttled or otherwise-stuck row doesn't retry forever. At the
+ * 60s drain cadence this is ~6 minutes of retrying before the row is FAILED.
+ */
+const MAX_RETRYABLE_ATTEMPTS = 6;
 
 interface AttemptRecord {
   provider: string;
@@ -158,7 +167,7 @@ export async function drainOutbox(
     // the primary provider) would starve silently. Surface a throttled alert
     // only when there's a real aged backlog — benign skipping stays quiet.
     await maybeAlertOutboxStarvation();
-    return { sent: 0, failed: 0, unknown: 0 };
+    return { sent: 0, failed: 0, unknown: 0, retried: 0 };
   }
 
   const rows = await prisma.emailOutbox.findMany({
@@ -170,12 +179,14 @@ export async function drainOutbox(
   let sent = 0;
   let failed = 0;
   let unknown = 0;
+  let retried = 0;
 
   for (const row of rows) {
     try {
       const outcome = await processOutboxRow(row, providers);
       if (outcome === "sent") sent++;
       else if (outcome === "failed") failed++;
+      else if (outcome === "retry") retried++;
       else unknown++;
     } catch (err) {
       // Should be impossible — processOutboxRow catches its own errors.
@@ -193,7 +204,7 @@ export async function drainOutbox(
     }
   }
 
-  return { sent, failed, unknown };
+  return { sent, failed, unknown, retried };
 }
 
 // Throttle so a keyless replica ticking every 60s can't flood alerts.
@@ -230,7 +241,7 @@ async function maybeAlertOutboxStarvation(): Promise<void> {
   }
 }
 
-type OutboxOutcome = "sent" | "failed" | "unknown";
+type OutboxOutcome = "sent" | "failed" | "unknown" | "retry";
 
 interface OutboxRow {
   id: string;
@@ -276,6 +287,7 @@ async function processOutboxRow(
   }
 
   // 2. Walk the provider chain. NEVER fall through on `ambiguous`.
+  let sawRetryable = false;
   for (let i = 0; i < providers.length; i++) {
     const provider = providers[i];
     const attemptedAt = new Date().toISOString();
@@ -336,11 +348,64 @@ async function processOutboxRow(
       return "unknown";
     }
 
+    if (result.status === "retryable") {
+      // Transient (rate-limit / throttle) — the request was rejected before
+      // send, so it's definitely NOT delivered and safe to retry. Try any
+      // remaining providers this pass; if none deliver, the row is left
+      // PENDING below for the next 60s drain to retry.
+      sawRetryable = true;
+      continue;
+    }
+
     // definite-failure → try the next provider in the chain.
   }
 
-  // All providers returned definite-failure. Mark FAILED.
   const lastAttempt = attempts[attempts.length - 1];
+
+  // Reached the end of the chain with no `sent` and no `ambiguous`. If any
+  // provider was transient/retryable, keep the row PENDING so the next drain
+  // tick retries — UNLESS we've exhausted the retry budget. The Resend
+  // Idempotency-Key (set in ResendProvider.send) makes a retry double-send
+  // safe even if a prior attempt secretly landed. This is the scale fix: a
+  // Resend rate-limit burst no longer terminally drops email onto the
+  // (currently unavailable) SES fallback.
+  if (sawRetryable) {
+    const retryableCount = attempts.filter(
+      (a) => a.status === "retryable",
+    ).length;
+    if (retryableCount < MAX_RETRYABLE_ATTEMPTS) {
+      await prisma.emailOutbox.update({
+        where: { id: row.id },
+        // status stays PENDING (no failedAt) → re-picked by the next drain.
+        data: {
+          lastError: lastAttempt?.error ?? "retryable provider failure",
+          attempts: toJsonValue(attempts),
+        },
+      });
+      return "retry";
+    }
+    // Retry budget exhausted — give up so a permanently-throttled or stuck
+    // row doesn't loop forever.
+    await prisma.emailOutbox.update({
+      where: { id: row.id },
+      data: {
+        status: "FAILED",
+        failedAt: new Date(),
+        lastError: `gave up after ${retryableCount} retryable attempts: ${lastAttempt?.error ?? ""}`.trim(),
+        attempts: toJsonValue(attempts),
+      },
+    });
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.INTERNAL_NOTIFICATIONS,
+      code: ALERT_CODES.EMAIL_PROVIDER_DOWN,
+      message: `Outbox ${row.id} gave up after ${retryableCount} retryable (rate-limit) attempts — email not delivered`,
+      context: { outboxId: row.id, messageKey: row.messageKey, attempts },
+    });
+    return "failed";
+  }
+
+  // All providers returned definite-failure. Mark FAILED.
   await prisma.emailOutbox.update({
     where: { id: row.id },
     data: {

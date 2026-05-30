@@ -123,7 +123,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     const result = await drainOutbox({ providers: [resend, ses] });
 
-    expect(result).toEqual({ sent: 1, failed: 0, unknown: 0 });
+    expect(result).toEqual({ sent: 1, failed: 0, unknown: 0, retried: 0 });
     expect(resend.send).toHaveBeenCalledOnce();
     expect(ses.send).not.toHaveBeenCalled();
     expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(
@@ -154,7 +154,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     const result = await drainOutbox({ providers: [resend, ses] });
 
-    expect(result).toEqual({ sent: 1, failed: 0, unknown: 0 });
+    expect(result).toEqual({ sent: 1, failed: 0, unknown: 0, retried: 0 });
     expect(resend.send).toHaveBeenCalledOnce();
     expect(ses.send).toHaveBeenCalledOnce();
     expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(
@@ -188,7 +188,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     const result = await drainOutbox({ providers: [resend, ses] });
 
-    expect(result).toEqual({ sent: 0, failed: 0, unknown: 1 });
+    expect(result).toEqual({ sent: 0, failed: 0, unknown: 1, retried: 0 });
     expect(resend.send).toHaveBeenCalledOnce();
     // The non-negotiable assertion — SES must NOT be tried on ambiguous.
     expect(ses.send).not.toHaveBeenCalled();
@@ -220,7 +220,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     const result = await drainOutbox({ providers: [resend, ses] });
 
-    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0 });
+    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0, retried: 0 });
     // Neither provider should have been invoked — the user is suppressed.
     expect(resend.send).not.toHaveBeenCalled();
     expect(ses.send).not.toHaveBeenCalled();
@@ -270,11 +270,62 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     const result = await drainOutbox({ providers: [resend, ses] });
 
-    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0 });
+    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0, retried: 0 });
     expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ status: "FAILED" }),
       }),
     );
+  });
+
+  it("keeps the row PENDING (retryable) when Resend is rate-limited and SES is unavailable — no terminal drop", async () => {
+    const row = makeOutboxRow();
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    prismaMock.user.findUnique.mockResolvedValueOnce(null);
+
+    const resend = makeStubProvider("resend", {
+      status: "retryable",
+      error: "429 Too many requests",
+    });
+    const ses = makeStubProvider("ses", {
+      status: "definite-failure",
+      error: "not authorized to ses:SendEmail",
+    });
+
+    const result = await drainOutbox({ providers: [resend, ses] });
+
+    // Rate-limited Resend + dead SES → the row is RETRIED, never dropped.
+    expect(result).toEqual({ sent: 0, failed: 0, unknown: 0, retried: 1 });
+    const updateData = prismaMock.emailOutbox.update.mock.calls[0]?.[0]?.data as
+      | Record<string, unknown>
+      | undefined;
+    expect(updateData?.status).toBeUndefined(); // status stays PENDING
+    expect(updateData?.failedAt).toBeUndefined();
+  });
+
+  it("gives up (FAILED) after the retryable budget is exhausted", async () => {
+    const priorAttempts = Array.from({ length: 6 }, () => ({
+      provider: "resend",
+      attemptedAt: new Date().toISOString(),
+      status: "retryable",
+      error: "429",
+    }));
+    const row = makeOutboxRow({ attempts: priorAttempts });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    prismaMock.user.findUnique.mockResolvedValueOnce(null);
+
+    const resend = makeStubProvider("resend", { status: "retryable", error: "429" });
+    const ses = makeStubProvider("ses", {
+      status: "definite-failure",
+      error: "dead",
+    });
+
+    const result = await drainOutbox({ providers: [resend, ses] });
+
+    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0, retried: 0 });
+    const updateData = prismaMock.emailOutbox.update.mock.calls[0]?.[0]?.data as
+      | Record<string, unknown>
+      | undefined;
+    expect(updateData?.status).toBe("FAILED");
   });
 });
