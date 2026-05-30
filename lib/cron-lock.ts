@@ -18,10 +18,16 @@
  *   - The lock auto-expires after `ttlMs`, so a crashed replica can never hold
  *     it forever — the next tick re-acquires it.
  *
- * The lock layer never throws: a Redis hiccup must not crash the worker. On a
- * Redis error during *acquire* we fail OPEN (run `fn` anyway) — skipping a cron
- * permanently is worse than a rare double-run during a Redis outage, and a
- * single-replica deployment must keep working even if Redis blips.
+ * **Fail-CLOSED on Redis error**: if Redis throws during acquisition (not just
+ * "lock already held"), this tick is skipped with a WARN log. Missing one tick
+ * is far cheaper than running an expensive cron on every replica simultaneously.
+ *
+ * **Lock renewal (heartbeat)**: while `fn` runs, a background interval extends
+ * the lock TTL every `renewIntervalMs` (default: ttlMs / 3). The renewal checks
+ * the stored token before extending — if we no longer own the lock (expired +
+ * re-acquired by another replica), the renewal is a no-op and the heartbeat
+ * stops. This prevents mid-run TTL expiry from causing duplicate long-running
+ * jobs (e.g. the all-user auto-refresh-views cron).
  *
  * BullMQ queue processing is unaffected — queues are already replica-safe
  * (one job = one delivery). This helper is only for the `node-cron` schedulers.
@@ -52,6 +58,18 @@ function newLockToken(): string {
 const RELEASE_SCRIPT = `
 if redis.call("GET", KEYS[1]) == ARGV[1] then
   return redis.call("DEL", KEYS[1])
+else
+  return 0
+end
+`.trim();
+
+/**
+ * Lua: extend TTL only if the key's value still equals the caller's token.
+ * Returns 1 if renewed, 0 if the token no longer matches (lock expired/stolen).
+ */
+const RENEW_SCRIPT = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("PEXPIRE", KEYS[1], ARGV[2])
 else
   return 0
 end
@@ -107,20 +125,63 @@ function getLockClient(): IORedis {
 const KEY_PREFIX = "lock:cron:";
 
 /**
+ * Start a background heartbeat that periodically renews the lock TTL while
+ * `fn` is still running. The renewal is token-checked (Lua RENEW_SCRIPT), so
+ * if the lock expired and was re-acquired by another replica the heartbeat
+ * becomes a silent no-op and stops.
+ *
+ * @returns A `stop()` function — call it (in `finally`) to cancel the interval.
+ */
+function startRenewalHeartbeat(
+  redis: IORedis,
+  key: string,
+  token: string,
+  ttlMs: number,
+  renewIntervalMs: number,
+  name: string,
+): () => void {
+  const interval = setInterval(() => {
+    redis
+      .eval(RENEW_SCRIPT, 1, key, token, String(ttlMs))
+      .then((renewed) => {
+        if (renewed === 0) {
+          // Lock is no longer ours — stop renewing silently.
+          clearInterval(interval);
+        }
+      })
+      .catch((err: unknown) => {
+        // Renewal errors are non-fatal: worst case the lock expires and TTL
+        // auto-protects. Log and keep trying until fn() completes.
+        const msg = err instanceof Error ? err.message : "unknown";
+        console.warn(`[cron-lock] renewal failed for "${name}": ${msg}`);
+      });
+  }, renewIntervalMs);
+
+  return () => clearInterval(interval);
+}
+
+/**
  * Run `fn` under a Redis distributed lock named `name`. Exactly one caller
  * across all worker replicas runs `fn` per lock window; others skip silently.
  *
+ * **Fail-CLOSED**: if Redis throws during acquisition, this tick is skipped
+ * (logged as WARN) rather than running `fn` unlocked. Missing one tick is far
+ * cheaper than running an expensive cron fleet-wide simultaneously.
+ *
+ * **Lock renewal**: a heartbeat extends the lock TTL every `ttlMs / 3` ms
+ * while `fn` runs, preventing mid-run expiry for long-running crons. Renewal
+ * is token-checked so it never extends a lock held by another replica.
+ *
  * @param name   Logical lock name, e.g. `"token-refresh"`. Namespaced to
  *               `lock:cron:<name>` in Redis.
- * @param ttlMs  Lock time-to-live. MUST exceed the cron's worst-case runtime —
- *               if `fn` outruns the TTL the lock expires and a second replica
- *               could start. Auto-expiry also frees the lock if this replica
- *               crashes mid-run.
+ * @param ttlMs  Lock time-to-live. Used as the initial TTL and as the renewal
+ *               target on each heartbeat. Must be a positive finite number.
  * @param fn     The cron body. Its result is returned when this caller wins
  *               the lock; `undefined` is returned when the lock is held
  *               elsewhere (skipped).
  * @returns      `{ ran: true, result }` if `fn` executed, `{ ran: false }` if
- *               another replica held the lock and this tick was skipped.
+ *               another replica held the lock or Redis was unavailable this
+ *               tick.
  */
 export async function withCronLock<T>(
   name: string,
@@ -129,8 +190,8 @@ export async function withCronLock<T>(
 ): Promise<{ ran: boolean; result?: T }> {
   // Validate the TTL up front. An invalid value (NaN / zero / negative /
   // non-finite) makes Redis reject `SET ... PX`, which would silently drop
-  // every tick into the fail-open path and run the cron unlocked on every
-  // replica forever — exactly the multi-run this helper exists to prevent.
+  // every tick into the fail-closed path and skip the cron on every replica
+  // forever — exactly the multi-run this helper exists to prevent.
   // A bad TTL is a programmer config error, so fail loud rather than silent.
   if (!Number.isFinite(ttlMs) || ttlMs <= 0) {
     throw new Error(
@@ -151,20 +212,15 @@ export async function withCronLock<T>(
     const res = await redis.set(key, token, "PX", ttlMs, "NX");
     acquired = res === "OK";
   } catch (err) {
-    // Redis unreachable on acquire. Fail OPEN: run `fn` anyway. A permanent
-    // skip (cron never runs) is worse than a possible double-run during an
-    // outage, and single-replica deployments must survive a Redis blip.
+    // Redis threw during acquisition (connection failure, timeout, etc.).
+    // Fail CLOSED: skip this tick rather than running `fn` unlocked on every
+    // replica. One missed tick is far cheaper than N replicas executing an
+    // expensive all-user cron simultaneously (doubled API spend, rate-limits).
     const msg = err instanceof Error ? err.message : "unknown";
-    console.error(
-      `[cron-lock] acquire failed for "${name}" — running unlocked: ${msg}`,
+    console.warn(
+      `[cron-lock] acquire error for "${name}" — skipping this tick (fail-closed): ${msg}`,
     );
-    try {
-      const result = await fn();
-      return { ran: true, result };
-    } catch (fnErr) {
-      // `fn` itself threw — surface it; the cron caller wraps its own body.
-      throw fnErr;
-    }
+    return { ran: false };
   }
 
   if (!acquired) {
@@ -173,15 +229,30 @@ export async function withCronLock<T>(
     return { ran: false };
   }
 
+  // Renew every ttlMs/3 so we extend well before expiry. Minimum 1 s to avoid
+  // spamming Redis on very short TTLs (unit tests use tiny values).
+  const renewIntervalMs = Math.max(1000, Math.floor(ttlMs / 3));
+  const stopRenewal = startRenewalHeartbeat(
+    redis,
+    key,
+    token,
+    ttlMs,
+    renewIntervalMs,
+    name,
+  );
+
   try {
     const result = await fn();
     return { ran: true, result };
   } finally {
-    // Release only if we still own the lock. If `fn` outran the TTL, the lock
-    // may already belong to a different acquirer (another replica, or even a
-    // later invocation from this same process) — the Lua compare-and-delete
-    // checks our per-call token, so it is a no-op in that case and we never
-    // delete a lock we no longer hold.
+    // Stop the heartbeat before releasing — no point renewing a lock we're
+    // about to delete.
+    stopRenewal();
+
+    // Release only if we still own the lock. If `fn` outran the TTL (and
+    // renewal also failed), the lock may already belong to a different acquirer
+    // — the Lua compare-and-delete checks our per-call token, so it is a no-op
+    // in that case and we never delete a lock we no longer hold.
     try {
       await redis.eval(RELEASE_SCRIPT, 1, key, token);
     } catch (err) {
