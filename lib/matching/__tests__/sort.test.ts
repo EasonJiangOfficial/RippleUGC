@@ -11,6 +11,12 @@ import {
   sortVideosByMostRecentMatch,
   sortVideosByOldestMatch,
   videoSortScore,
+  matchGroupMaxViews,
+  matchGroupOldestPostedAt,
+  sortMatchGroupsByMostViews,
+  sortMatchGroupsByLeastViews,
+  sortMatchGroupsByMostRecent,
+  sortMatchGroupsByOldest,
 } from "@/lib/matching/sort";
 
 function card(
@@ -177,5 +183,205 @@ describe("sortVideosByOldestMatch", () => {
     expect(newest).toEqual(["c", "b", "a"]);
     expect(oldest).toEqual(["a", "b", "c"]);
     expect([...oldest].reverse()).toEqual(newest);
+  });
+});
+
+// ─── Match-panel sort helpers ────────────────────────────────────────────────
+
+/** Build a minimal MatchedGroup-shaped object for testing. */
+function group(
+  id: string,
+  posts: { viewCount: number; postedAt: Date | string | null }[],
+) {
+  return { id, platformPosts: posts };
+}
+
+describe("matchGroupMaxViews", () => {
+  it("returns the highest viewCount across all platform posts", () => {
+    const g = group("a", [
+      { viewCount: 100, postedAt: null },
+      { viewCount: 5000, postedAt: null },
+      { viewCount: 300, postedAt: null },
+    ]);
+    expect(matchGroupMaxViews(g)).toBe(5000);
+  });
+
+  it("returns 0 for a group with no posts", () => {
+    expect(matchGroupMaxViews(group("a", []))).toBe(0);
+  });
+
+  it("returns 0 when all posts have viewCount 0", () => {
+    expect(
+      matchGroupMaxViews(group("a", [{ viewCount: 0, postedAt: null }])),
+    ).toBe(0);
+  });
+
+  it("handles a single-platform group", () => {
+    expect(
+      matchGroupMaxViews(group("a", [{ viewCount: 42, postedAt: null }])),
+    ).toBe(42);
+  });
+});
+
+describe("matchGroupOldestPostedAt", () => {
+  it("returns the MINIMUM postedAt (earliest publish date) across all posts", () => {
+    const g = group("a", [
+      { viewCount: 0, postedAt: "2026-05-10T00:00:00Z" },
+      { viewCount: 0, postedAt: "2026-05-01T00:00:00Z" }, // earliest
+      { viewCount: 0, postedAt: "2026-05-05T00:00:00Z" },
+    ]);
+    expect(matchGroupOldestPostedAt(g)).toBe(
+      new Date("2026-05-01T00:00:00Z").getTime(),
+    );
+  });
+
+  it("returns Infinity when all postedAt values are null (no date available)", () => {
+    const g = group("a", [
+      { viewCount: 0, postedAt: null },
+      { viewCount: 0, postedAt: null },
+    ]);
+    expect(matchGroupOldestPostedAt(g)).toBe(Infinity);
+  });
+
+  it("ignores null entries when at least one post has a date", () => {
+    const g = group("a", [
+      { viewCount: 0, postedAt: null },
+      { viewCount: 0, postedAt: "2026-05-03T00:00:00Z" },
+    ]);
+    expect(matchGroupOldestPostedAt(g)).toBe(
+      new Date("2026-05-03T00:00:00Z").getTime(),
+    );
+  });
+
+  it("accepts ISO string dates (JSON-serialised API responses)", () => {
+    const g = group("a", [
+      { viewCount: 0, postedAt: "2026-04-15T12:00:00.000Z" },
+    ]);
+    expect(matchGroupOldestPostedAt(g)).toBe(
+      new Date("2026-04-15T12:00:00.000Z").getTime(),
+    );
+  });
+});
+
+describe("sortMatchGroupsByMostViews", () => {
+  it("returns empty array for empty input", () => {
+    expect(sortMatchGroupsByMostViews([])).toEqual([]);
+  });
+
+  it("sorts by MAX viewCount across platform posts, highest first", () => {
+    const low = group("low", [
+      { viewCount: 50, postedAt: null },
+      { viewCount: 200, postedAt: null },
+    ]);
+    const high = group("high", [
+      { viewCount: 10000, postedAt: null },
+      { viewCount: 500, postedAt: null },
+    ]);
+    const mid = group("mid", [{ viewCount: 1500, postedAt: null }]);
+    const out = sortMatchGroupsByMostViews([low, mid, high]);
+    expect(out.map((g) => g.id)).toEqual(["high", "mid", "low"]);
+  });
+
+  it("a group with zero views sorts to the bottom", () => {
+    const noViews = group("z", [{ viewCount: 0, postedAt: null }]);
+    const someViews = group("a", [{ viewCount: 1, postedAt: null }]);
+    const out = sortMatchGroupsByMostViews([noViews, someViews]);
+    expect(out.map((g) => g.id)).toEqual(["a", "z"]);
+  });
+
+  it("breaks ties deterministically by id (descending)", () => {
+    const a = group("a", [{ viewCount: 100, postedAt: null }]);
+    const b = group("b", [{ viewCount: 100, postedAt: null }]);
+    const c = group("c", [{ viewCount: 100, postedAt: null }]);
+    const out = sortMatchGroupsByMostViews([a, c, b]);
+    expect(out.map((g) => g.id)).toEqual(["c", "b", "a"]);
+  });
+
+  it("does not mutate the input array", () => {
+    const input = [
+      group("b", [{ viewCount: 200, postedAt: null }]),
+      group("a", [{ viewCount: 500, postedAt: null }]),
+    ];
+    const before = input.map((g) => g.id);
+    sortMatchGroupsByMostViews(input);
+    expect(input.map((g) => g.id)).toEqual(before);
+  });
+});
+
+describe("sortMatchGroupsByLeastViews", () => {
+  it("sorts by MAX viewCount ascending (lowest first)", () => {
+    const low = group("low", [{ viewCount: 10, postedAt: null }]);
+    const high = group("high", [{ viewCount: 9000, postedAt: null }]);
+    const out = sortMatchGroupsByLeastViews([high, low]);
+    expect(out.map((g) => g.id)).toEqual(["low", "high"]);
+  });
+
+  it("breaks ties deterministically by id (ascending)", () => {
+    const a = group("a", [{ viewCount: 50, postedAt: null }]);
+    const b = group("b", [{ viewCount: 50, postedAt: null }]);
+    const out = sortMatchGroupsByLeastViews([b, a]);
+    expect(out.map((g) => g.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("sortMatchGroupsByMostRecent", () => {
+  it("sorts by MIN(postedAt) descending (most-recently-published first)", () => {
+    // Group A: first published 2026-05-03 (MIN); Group B: first published 2026-05-01.
+    // A is more recent, so A should come first.
+    const a = group("a", [
+      { viewCount: 0, postedAt: "2026-05-03T00:00:00Z" },
+      { viewCount: 0, postedAt: "2026-05-06T00:00:00Z" },
+    ]);
+    const b = group("b", [
+      { viewCount: 0, postedAt: "2026-05-01T00:00:00Z" }, // older MIN
+      { viewCount: 0, postedAt: "2026-05-07T00:00:00Z" },
+    ]);
+    const out = sortMatchGroupsByMostRecent([b, a]);
+    expect(out.map((g) => g.id)).toEqual(["a", "b"]);
+  });
+
+  it("groups with no date sort last", () => {
+    const dated = group("dated", [{ viewCount: 0, postedAt: "2026-01-01T00:00:00Z" }]);
+    const undated = group("undated", [{ viewCount: 0, postedAt: null }]);
+    const out = sortMatchGroupsByMostRecent([undated, dated]);
+    expect(out.map((g) => g.id)).toEqual(["dated", "undated"]);
+  });
+
+  it("breaks ties by id descending", () => {
+    const t = "2026-05-05T00:00:00Z";
+    const a = group("a", [{ viewCount: 0, postedAt: t }]);
+    const b = group("b", [{ viewCount: 0, postedAt: t }]);
+    const out = sortMatchGroupsByMostRecent([a, b]);
+    expect(out.map((g) => g.id)).toEqual(["b", "a"]);
+  });
+});
+
+describe("sortMatchGroupsByOldest", () => {
+  it("sorts by MIN(postedAt) ascending (earliest-published first)", () => {
+    const older = group("older", [
+      { viewCount: 0, postedAt: "2026-04-01T00:00:00Z" },
+      { viewCount: 0, postedAt: "2026-05-10T00:00:00Z" },
+    ]);
+    const newer = group("newer", [
+      { viewCount: 0, postedAt: "2026-05-01T00:00:00Z" },
+      { viewCount: 0, postedAt: "2026-05-15T00:00:00Z" },
+    ]);
+    const out = sortMatchGroupsByOldest([newer, older]);
+    expect(out.map((g) => g.id)).toEqual(["older", "newer"]);
+  });
+
+  it("groups with no date sort last (after all dated groups)", () => {
+    const dated = group("dated", [{ viewCount: 0, postedAt: "2026-01-01T00:00:00Z" }]);
+    const undated = group("undated", [{ viewCount: 0, postedAt: null }]);
+    const out = sortMatchGroupsByOldest([undated, dated]);
+    expect(out.map((g) => g.id)).toEqual(["dated", "undated"]);
+  });
+
+  it("breaks ties by id ascending", () => {
+    const t = "2026-05-05T00:00:00Z";
+    const a = group("a", [{ viewCount: 0, postedAt: t }]);
+    const b = group("b", [{ viewCount: 0, postedAt: t }]);
+    const out = sortMatchGroupsByOldest([b, a]);
+    expect(out.map((g) => g.id)).toEqual(["a", "b"]);
   });
 });

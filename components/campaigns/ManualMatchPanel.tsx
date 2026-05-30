@@ -28,6 +28,12 @@ import {
   type MatchSelection,
   type MatchPlatform,
 } from "@/lib/matching/match-draft";
+import {
+  sortMatchGroupsByMostRecent,
+  sortMatchGroupsByOldest,
+  sortMatchGroupsByMostViews,
+  sortMatchGroupsByLeastViews,
+} from "@/lib/matching/sort";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -52,6 +58,7 @@ interface MatchedPairPost {
   caption: string | null;
   mediaUrl: string | null;
   viewCount: number;
+  postedAt: string;
 }
 
 interface MatchedGroup {
@@ -132,6 +139,17 @@ interface PostStyle {
   label: string;
 }
 
+// ─── Sort option ────────────────────────────────────────────────────────────
+
+type MatchedSortOption = "most-recent" | "oldest" | "most-views" | "least-views";
+
+const MATCHED_SORT_OPTIONS: { value: MatchedSortOption; label: string }[] = [
+  { value: "most-recent", label: "Most recent" },
+  { value: "oldest", label: "Oldest" },
+  { value: "most-views", label: "Most views" },
+  { value: "least-views", label: "Least views" },
+];
+
 // ─── Main Component ─────────────────────────────────────────────────────────
 
 type Tab = "matched" | "unmatched";
@@ -149,6 +167,7 @@ export function ManualMatchPanel({
 
   // ── Matched tab state ──
   const [matchedGroups, setMatchedGroups] = useState<MatchedGroup[]>([]);
+  const [matchedSort, setMatchedSort] = useState<MatchedSortOption>("most-recent");
   // The link currently being removed (per-post unmatch), keyed by linkId so
   // only the clicked post's control shows a spinner.
   const [unlinkingLinkId, setUnlinkingLinkId] = useState<string | null>(null);
@@ -420,6 +439,8 @@ export function ManualMatchPanel({
           campaignId={campaignId}
           unlinkingLinkId={unlinkingLinkId}
           pickerSlot={pickerSlot}
+          sortOption={matchedSort}
+          onSortChange={setMatchedSort}
           onRemovePost={handleRemovePost}
           onOpenPicker={setPickerSlot}
           onAddToGroup={handleAddToGroup}
@@ -450,6 +471,8 @@ function MatchedTab({
   campaignId,
   unlinkingLinkId,
   pickerSlot,
+  sortOption,
+  onSortChange,
   onRemovePost,
   onOpenPicker,
   onAddToGroup,
@@ -458,10 +481,24 @@ function MatchedTab({
   campaignId: string;
   unlinkingLinkId: string | null;
   pickerSlot: string | null;
+  sortOption: MatchedSortOption;
+  onSortChange: (opt: MatchedSortOption) => void;
   onRemovePost: (group: MatchedGroup, post: MatchedPairPost) => void;
   onOpenPicker: (slot: string | null) => void;
   onAddToGroup: (groupId: string, platformPostId: string) => Promise<void>;
 }) {
+  // Sort the groups according to the selected option. Pure — returns a new
+  // array so the original `groups` state is never mutated.
+  const sortedGroups: MatchedGroup[] = (() => {
+    switch (sortOption) {
+      case "most-views":   return sortMatchGroupsByMostViews(groups);
+      case "least-views":  return sortMatchGroupsByLeastViews(groups);
+      case "oldest":       return sortMatchGroupsByOldest(groups);
+      case "most-recent":
+      default:             return sortMatchGroupsByMostRecent(groups);
+    }
+  })();
+
   if (groups.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-20 text-themed/50">
@@ -474,11 +511,25 @@ function MatchedTab({
 
   return (
     <div className="space-y-3">
-      <p className="text-xs text-themed-dim mb-2">
-        Remove a post to unmatch just that platform — the rest stay matched.
-        Click an empty slot to add a missing platform.
-      </p>
-      {groups.map((group, i) => {
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <p className="text-xs text-themed-dim">
+          Remove a post to unmatch just that platform — the rest stay matched.
+          Click an empty slot to add a missing platform.
+        </p>
+        <select
+          value={sortOption}
+          onChange={(e) => onSortChange(e.target.value as MatchedSortOption)}
+          className="shrink-0 text-xs bg-white dark:bg-white/10 border border-themed rounded-lg px-3 py-1.5 text-themed font-medium focus:outline-none focus:border-blue-500/50 cursor-pointer"
+          aria-label="Sort matched videos"
+        >
+          {MATCHED_SORT_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      {sortedGroups.map((group, i) => {
         const c = MATCH_COLORS[i % MATCH_COLORS.length];
         // Render every post in the group (1 IG + 1 TikTok + 1 YouTube at
         // most), ordered consistently. A 3-platform video shows 3 cards.

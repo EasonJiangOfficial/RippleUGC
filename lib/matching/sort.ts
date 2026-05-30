@@ -106,3 +106,128 @@ export function sortVideosByOldestMatch<T extends SortableVideoCard>(
     return a.id.localeCompare(b.id);
   });
 }
+
+// ─── Match-panel sort helpers ────────────────────────────────────────────────
+//
+// These functions sort the list of matched groups inside the ManualMatchPanel
+// ("Matched" tab).  The semantics intentionally differ from the campaign-page
+// video sort above:
+//
+//   Views (most/least):
+//     Sort key = MAX(platformPost.viewCount) across ALL posts in the group.
+//     A video that performed well on even one platform floats to the top of
+//     "Most views".  A group with no view data (all zeros) sorts to the
+//     bottom of "Most views" (0 is a valid lower bound, not a sentinel for
+//     missing data).
+//
+//   Recency (most recent / oldest):
+//     Sort key = MIN(platformPost.postedAt) across ALL posts in the group.
+//     This is the date the EARLIEST platform went live — i.e. the video's
+//     true "first posted" date.  Choosing MIN (not MAX) reflects the intent:
+//     when did this piece of content first appear anywhere? The most-recent
+//     option shows groups whose content is newest; oldest surfaces the
+//     earliest-published content.
+//     Groups with no postedAt data sort to the END of "most recent" (MIN=∞
+//     sentinel) and to the FRONT of "oldest" (MIN=0 sentinel) — but in
+//     practice every PlatformPost has a non-null postedAt from the DB.
+
+interface SortableMatchedPost {
+  viewCount: number;
+  postedAt: Date | string | null;
+}
+
+interface SortableMatchedGroup {
+  id: string;
+  platformPosts: readonly SortableMatchedPost[];
+}
+
+/**
+ * MAX viewCount across all platform posts in a matched group.
+ * Returns 0 when the group has no posts (defensive).
+ */
+export function matchGroupMaxViews(group: SortableMatchedGroup): number {
+  let max = 0;
+  for (const post of group.platformPosts) {
+    if (post.viewCount > max) max = post.viewCount;
+  }
+  return max;
+}
+
+/**
+ * MIN(postedAt) across all platform posts in a matched group — i.e. the
+ * earliest date this content was published on any platform.
+ *
+ * Returns Infinity when all postedAt values are null/invalid so that
+ * missing-date groups sort to the END of "most recent" (newest first) and
+ * to the FRONT of "oldest" orderings, making them the least intrusive.
+ */
+export function matchGroupOldestPostedAt(group: SortableMatchedGroup): number {
+  let min = Infinity;
+  for (const post of group.platformPosts) {
+    const ms = toMs(post.postedAt);
+    if (ms > 0 && ms < min) min = ms;
+  }
+  return min;
+}
+
+/** Sort matched groups most-views first; ties broken deterministically by id. */
+export function sortMatchGroupsByMostViews<T extends SortableMatchedGroup>(
+  groups: readonly T[],
+): T[] {
+  return [...groups].sort((a, b) => {
+    const diff = matchGroupMaxViews(b) - matchGroupMaxViews(a);
+    if (diff !== 0) return diff;
+    return b.id.localeCompare(a.id);
+  });
+}
+
+/** Sort matched groups least-views first; ties broken deterministically by id. */
+export function sortMatchGroupsByLeastViews<T extends SortableMatchedGroup>(
+  groups: readonly T[],
+): T[] {
+  return [...groups].sort((a, b) => {
+    const diff = matchGroupMaxViews(a) - matchGroupMaxViews(b);
+    if (diff !== 0) return diff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+/**
+ * Sort matched groups most-recent first (largest MIN-postedAt first).
+ * Groups with no date information sort last.
+ */
+export function sortMatchGroupsByMostRecent<T extends SortableMatchedGroup>(
+  groups: readonly T[],
+): T[] {
+  return [...groups].sort((a, b) => {
+    const aMs = matchGroupOldestPostedAt(a);
+    const bMs = matchGroupOldestPostedAt(b);
+    // Infinity (no date) sorts last — treat it as 0 for comparison purposes
+    // so that dated groups always beat undated ones.
+    const aScore = isFinite(aMs) ? aMs : 0;
+    const bScore = isFinite(bMs) ? bMs : 0;
+    const diff = bScore - aScore;
+    if (diff !== 0) return diff;
+    return b.id.localeCompare(a.id);
+  });
+}
+
+/**
+ * Sort matched groups oldest first (smallest MIN-postedAt first).
+ * Groups with no date information sort last.
+ */
+export function sortMatchGroupsByOldest<T extends SortableMatchedGroup>(
+  groups: readonly T[],
+): T[] {
+  return [...groups].sort((a, b) => {
+    const aMs = matchGroupOldestPostedAt(a);
+    const bMs = matchGroupOldestPostedAt(b);
+    // Infinity (no date) sorts last — undated groups come after all dated ones.
+    if (!isFinite(aMs) && !isFinite(bMs)) return a.id.localeCompare(b.id);
+    if (!isFinite(aMs)) return 1;
+    if (!isFinite(bMs)) return -1;
+    const diff = aMs - bMs;
+    if (diff !== 0) return diff;
+    return a.id.localeCompare(b.id);
+  });
+}
