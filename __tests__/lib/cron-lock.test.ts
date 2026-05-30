@@ -22,12 +22,18 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 // All mocks use variadic `...args: unknown[]` so TypeScript allows indexing
 // into mock.calls[n] as `unknown[]` without tuple-length errors.
 
-const mockSet = vi.fn((..._args: unknown[]) => Promise.resolve<string | null>(null));
-const mockEval = vi.fn((..._args: unknown[]) => Promise.resolve<unknown>(1));
-const mockQuit = vi.fn(() => Promise.resolve("OK" as string));
-const mockDisconnect = vi.fn(() => undefined);
-const mockConnect = vi.fn(() => Promise.resolve(undefined as void));
-const mockOn = vi.fn((_event: string, _cb: unknown) => undefined);
+// vi.hoisted runs BEFORE the hoisted vi.mock factory, so these stubs are
+// initialized when the factory closure executes (avoids the TDZ hazard of
+// referencing top-level `const`s from inside a hoisted mock factory).
+const { mockSet, mockEval, mockQuit, mockDisconnect, mockConnect, mockOn } =
+  vi.hoisted(() => ({
+    mockSet: vi.fn((..._args: unknown[]) => Promise.resolve<string | null>(null)),
+    mockEval: vi.fn((..._args: unknown[]) => Promise.resolve<unknown>(1)),
+    mockQuit: vi.fn(() => Promise.resolve("OK" as string)),
+    mockDisconnect: vi.fn(() => undefined),
+    mockConnect: vi.fn(() => Promise.resolve(undefined as void)),
+    mockOn: vi.fn((_event: string, _cb: unknown) => undefined),
+  }));
 
 vi.mock("ioredis", () => {
   class FakeIORedis {
