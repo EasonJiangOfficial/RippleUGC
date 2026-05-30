@@ -40,7 +40,7 @@ export interface EmailProviderSendResult {
    * - `ambiguous` — request timed out, network reset, or 5xx after the
    *   provider may have accepted. NEVER fall back from this state.
    */
-  status: "sent" | "definite-failure" | "ambiguous";
+  status: "sent" | "definite-failure" | "ambiguous" | "retryable";
   providerMessageId?: string;
   error?: string;
 }
@@ -65,8 +65,17 @@ const SES_FROM_ADDRESS =
  */
 function classifyThrownError(
   err: unknown,
-): { status: "definite-failure" | "ambiguous"; message: string } {
+): { status: "definite-failure" | "ambiguous" | "retryable"; message: string } {
   const message = err instanceof Error ? err.message : String(err);
+
+  // Rate limiting / throttling — the request was REJECTED before send (so it's
+  // definitely NOT delivered) and capacity returns shortly, so it's safe to
+  // retry. This must NOT be terminal: with the SES fallback unavailable, a
+  // terminal 429 silently drops the email instead of retrying. Resend returns
+  // 429 / "rate_limit_exceeded" / "Too many requests".
+  if (/\b429\b|rate.?limit|too many requests|throttl/i.test(message)) {
+    return { status: "retryable", message };
+  }
 
   // Network resets / DNS / timeout signals — could have been accepted upstream.
   if (
@@ -82,6 +91,10 @@ function classifyThrownError(
   const httpMatch = message.match(/\b(\d{3})\b/);
   if (httpMatch) {
     const code = Number(httpMatch[1]);
+    // 408 Request Timeout / 425 Too Early → request not processed; safe retry.
+    if (code === 408 || code === 425) {
+      return { status: "retryable", message };
+    }
     if (code >= 400 && code < 500) {
       return { status: "definite-failure", message };
     }

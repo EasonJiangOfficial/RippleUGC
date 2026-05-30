@@ -35,9 +35,9 @@ const emailOutboxWorker = new Worker<EmailOutboxJobData>(
     async (job: Job<EmailOutboxJobData>) => {
       const batchSize = job.data.batchSize ?? 50;
       const result = await drainOutbox({ batchSize });
-      if (result.sent + result.failed + result.unknown > 0) {
+      if (result.sent + result.failed + result.unknown + result.retried > 0) {
         console.log(
-          `[email-outbox] sent=${result.sent} failed=${result.failed} unknown=${result.unknown}`,
+          `[email-outbox] sent=${result.sent} failed=${result.failed} unknown=${result.unknown} retried=${result.retried}`,
         );
       }
     },
