@@ -166,7 +166,7 @@ const formatDiscoveryWorker = new Worker<FormatDiscoveryJobData>(
         if (result.ok) {
           published++;
           console.log(
-            `[format-discover] published format=${result.formatId} name="${llmOut.name}" members=${candidate.videoRefs.length} clusterHash=${clusterHash.slice(0, 12)}`,
+            `[format-discover] published format=${result.formatId} name="${llmOut.name}" members=${candidate.videoRefs.length}${candidate.viralSingleVideo ? " (single-video viral)" : ""} clusterHash=${clusterHash.slice(0, 12)}`,
           );
         } else if (result.kind === "duplicate") {
           // Codex finding #5 — concurrent publisher already wrote the row.
