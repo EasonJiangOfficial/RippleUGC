@@ -12,10 +12,12 @@ import { describe, it, expect } from "vitest";
 import {
   evaluateViralVelocity,
   isViralVelocity,
+  envNumber,
   VIRAL_MIN_VIEWS,
   VIRAL_MIN_VIEWS_PER_HOUR,
   VIRAL_RECENCY_DAYS,
   MIN_HOURS_SINCE_POSTED,
+  VIRAL_MIN_ENGAGEMENT_RATE,
 } from "../viral-velocity";
 
 const NOW = new Date("2026-05-30T12:00:00.000Z");
@@ -224,5 +226,125 @@ describe("edge cases — timestamps and hours", () => {
       evaluateViralVelocity({ viewCount: -500, postedAt: hoursAgo(1) }, NOW)
         .viral,
     ).toBe(false);
+  });
+
+  it("Infinity viewCount is treated as 0 → fails floor (no Infinity velocity)", () => {
+    const r = evaluateViralVelocity(
+      { viewCount: Infinity, postedAt: hoursAgo(1) },
+      NOW,
+    );
+    expect(r.viral).toBe(false);
+    expect(r.reason).toContain("floor");
+    expect(Number.isFinite(r.viewsPerHour)).toBe(true);
+    expect(r.viewsPerHour).toBe(0);
+  });
+});
+
+describe("engagement sanity gate (d)", () => {
+  it("default floor is the documented 0.2%", () => {
+    expect(VIRAL_MIN_ENGAGEMENT_RATE).toBe(0.002);
+  });
+
+  it("rejects view-only inflation: high views, near-zero engagement", () => {
+    // 1M views in <1d but only 100 likes + 0 comments = 0.01% → looks bought.
+    const r = evaluateViralVelocity(
+      {
+        viewCount: 1_000_000,
+        postedAt: hoursAgo(5),
+        likeCount: 100,
+        commentCount: 0,
+      },
+      NOW,
+    );
+    expect(r.viral).toBe(false);
+    expect(r.reason).toContain("engagement");
+    expect(r.engagementRate).toBeCloseTo(0.0001, 6);
+  });
+
+  it("passes when engagement clears the floor", () => {
+    // 500k views, 25k likes + 5k comments = 6% → genuine virality.
+    const r = evaluateViralVelocity(
+      {
+        viewCount: 500_000,
+        postedAt: hoursAgo(6),
+        likeCount: 25_000,
+        commentCount: 5_000,
+      },
+      NOW,
+    );
+    expect(r.viral).toBe(true);
+    expect(r.engagementRate).toBeCloseTo(0.06, 6);
+  });
+
+  it("SKIPS the gate when engagement data is absent (0/0) → not a false negative", () => {
+    // Otherwise-viral video with NO engagement data populated: must still fire.
+    const r = evaluateViralVelocity(
+      {
+        viewCount: 500_000,
+        postedAt: hoursAgo(6),
+        likeCount: 0,
+        commentCount: 0,
+      },
+      NOW,
+    );
+    expect(r.viral).toBe(true);
+    expect(r.engagementRate).toBeUndefined();
+    expect(r.reason).toContain("engagement unknown");
+  });
+
+  it("SKIPS the gate when engagement fields are missing/null/NaN", () => {
+    for (const eng of [
+      {},
+      { likeCount: null, commentCount: null },
+      { likeCount: NaN, commentCount: NaN },
+      { likeCount: -5, commentCount: -5 },
+    ]) {
+      const r = evaluateViralVelocity(
+        { viewCount: 500_000, postedAt: hoursAgo(6), ...eng },
+        NOW,
+      );
+      expect(r.viral).toBe(true);
+      expect(r.engagementRate).toBeUndefined();
+    }
+  });
+
+  it("a single populated count is enough to apply the gate", () => {
+    // commentCount unknown, but likeCount present and far below floor → reject.
+    const r = evaluateViralVelocity(
+      {
+        viewCount: 1_000_000,
+        postedAt: hoursAgo(5),
+        likeCount: 500, // 0.05% < 0.2%
+      },
+      NOW,
+    );
+    expect(r.viral).toBe(false);
+    expect(r.reason).toContain("engagement");
+  });
+});
+
+describe("envNumber — parsing rules (NaN/Infinity/negative/zero/empty → fallback)", () => {
+  const KEY = "FORMAT_VIRAL_TEST_ONLY_KEY";
+  const reset = () => {
+    delete process.env[KEY];
+  };
+
+  it("returns the fallback when the var is unset", () => {
+    reset();
+    expect(envNumber(KEY, 42)).toBe(42);
+  });
+
+  it("parses a valid positive number", () => {
+    process.env[KEY] = "5000";
+    expect(envNumber(KEY, 42)).toBe(5000);
+    reset();
+  });
+
+  it("falls back for non-numeric, NaN, Infinity, negative, and zero", () => {
+    for (const bad of ["abc", "NaN", "Infinity", "-Infinity", "-5", "0", ""]) {
+      process.env[KEY] = bad;
+      expect(envNumber(KEY, 42)).toBe(42);
+    }
+    reset();
   });
 });

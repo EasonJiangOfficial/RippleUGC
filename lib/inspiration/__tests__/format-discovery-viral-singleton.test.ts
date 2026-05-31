@@ -78,6 +78,8 @@ interface RawRowOpts {
   postedAt: Date | null;
   nicheId?: string;
   kind?: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
+  likeCount?: number;
+  commentCount?: number;
 }
 
 function rawRow(o: RawRowOpts) {
@@ -90,6 +92,11 @@ function rawRow(o: RawRowOpts) {
     nicheId: o.nicheId ?? "niche_finance",
     creatorHandle: o.creatorHandle,
     postedAt: o.postedAt,
+    // Default to 0/0 → the engagement gate treats it as UNKNOWN and is
+    // skipped, so velocity alone decides (matches most scrape rows). Tests
+    // that exercise the engagement gate pass explicit counts.
+    likeCount: o.likeCount ?? 0,
+    commentCount: o.commentCount ?? 0,
   };
 }
 
@@ -285,19 +292,96 @@ describe("discoverFormatCandidates — viral singleton exception", () => {
 
 // A small sanity check that the velocity numbers wired into the discovery
 // path match the standalone helper, so the two never silently diverge.
+// NOTE: discoverFormatCandidates uses the real `new Date()` internally (the
+// clock cannot be injected here), so this asserts a candidate COMFORTABLY
+// above the velocity floor rather than sitting exactly on it — a millisecond
+// of clock drift between fixture creation and the internal read must not flip
+// the verdict. Exact-boundary behaviour is covered deterministically in
+// viral-velocity.test.ts with an injected `now`.
 describe("threshold sanity", () => {
-  it("a candidate at exactly the floor+velocity is treated as viral by discovery", async () => {
-    // 200k views at 40h = exactly 5000/h, posted 40h ago (< 14d).
+  it("a candidate clearly above the floor+velocity is treated as viral by discovery", async () => {
+    // 250k views at 40h ≈ 6250/h — well above the 5000/h floor, < 14d old.
     prismaMock.$queryRaw.mockResolvedValueOnce([
       rawRow({
         id: "edge",
         axis: 1,
-        viewCount: VIRAL_MIN_VIEWS_PER_HOUR * 40,
+        viewCount: VIRAL_MIN_VIEWS_PER_HOUR * 50,
         hook: "edge of viral",
         creatorHandle: "edgey",
         postedAt: new Date(Date.now() - 40 * HOUR),
       }),
     ]);
+    const candidates = await discoverFormatCandidates();
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].viralSingleVideo).toBe(true);
+  });
+});
+
+describe("discoverFormatCandidates — MEDIUM-fix coverage (Codex review)", () => {
+  it("two viral members in the SAME similarity island → only ONE candidate (island fully claimed)", async () => {
+    // Both videos are viral AND highly similar (same axis). The seed (highest
+    // views) is promoted; the island fix marks the whole island used so the
+    // second viral member cannot re-seed a near-duplicate singleton.
+    prismaMock.$queryRaw.mockResolvedValueOnce([
+      rawRow({
+        id: "viralA",
+        axis: 8,
+        viewCount: VIRAL_MIN_VIEWS * 8, // 800k — seed (walked first)
+        hook: "the new format",
+        creatorHandle: "creatorA",
+        postedAt: new Date(Date.now() - 4 * HOUR),
+      }),
+      rawRow({
+        id: "viralB",
+        axis: 8, // same axis → clusters with viralA
+        viewCount: VIRAL_MIN_VIEWS * 3, // 300k — also independently viral
+        hook: "the new format too",
+        creatorHandle: "creatorB",
+        postedAt: new Date(Date.now() - 4 * HOUR),
+      }),
+    ]);
+
+    const candidates = await discoverFormatCandidates();
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].viralSingleVideo).toBe(true);
+    expect(candidates[0].videoRefs[0].id).toBe("viralA");
+  });
+
+  it("viral velocity but view-ONLY inflation (tiny engagement) → NOT produced", async () => {
+    // 1M views in 5h (huge velocity, clears floor + recency) but only 200
+    // likes / 0 comments = 0.02% engagement → engagement gate rejects it, so
+    // no singleton candidate is produced.
+    prismaMock.$queryRaw.mockResolvedValueOnce([
+      rawRow({
+        id: "botfarm",
+        axis: 12,
+        viewCount: 1_000_000,
+        hook: "suspiciously viral",
+        creatorHandle: "inflated",
+        postedAt: new Date(Date.now() - 5 * HOUR),
+        likeCount: 200,
+        commentCount: 0,
+      }),
+    ]);
+
+    const candidates = await discoverFormatCandidates();
+    expect(candidates).toHaveLength(0);
+  });
+
+  it("viral with genuine engagement → produced (engagement gate passes)", async () => {
+    prismaMock.$queryRaw.mockResolvedValueOnce([
+      rawRow({
+        id: "genuine",
+        axis: 13,
+        viewCount: 500_000,
+        hook: "genuinely viral",
+        creatorHandle: "realcreator",
+        postedAt: new Date(Date.now() - 5 * HOUR),
+        likeCount: 30_000, // 6% engagement
+        commentCount: 2_000,
+      }),
+    ]);
+
     const candidates = await discoverFormatCandidates();
     expect(candidates).toHaveLength(1);
     expect(candidates[0].viralSingleVideo).toBe(true);

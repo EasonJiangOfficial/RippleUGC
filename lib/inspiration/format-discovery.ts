@@ -98,6 +98,9 @@ interface EnrichedRow {
   creatorHandle: string;
   /** When the video was posted on the platform — drives viral-velocity. */
   postedAt: Date | null;
+  /** Likes/comments — feed the viral-velocity engagement sanity gate. */
+  likeCount: number;
+  commentCount: number;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -259,6 +262,8 @@ export async function discoverFormatCandidates(
     nicheId: string;
     creatorHandle: string;
     postedAt: Date | null;
+    likeCount: number | null;
+    commentCount: number | null;
   };
 
   const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
@@ -271,7 +276,9 @@ export async function discoverFormatCandidates(
         tv."hook" AS "hook",
         tv."nicheId" AS "nicheId",
         tv."creatorHandle" AS "creatorHandle",
-        tv."postedAt" AS "postedAt"
+        tv."postedAt" AS "postedAt",
+        tv."likeCount" AS "likeCount",
+        tv."commentCount" AS "commentCount"
       FROM "TrendVideo" tv
       WHERE tv."embedding" IS NOT NULL
         AND tv."postedAt" >= ${since}
@@ -286,7 +293,9 @@ export async function discoverFormatCandidates(
         pcv."hook" AS "hook",
         pc."popularNicheId" AS "nicheId",
         pc."username" AS "creatorHandle",
-        pcv."postedAt" AS "postedAt"
+        pcv."postedAt" AS "postedAt",
+        pcv."likeCount" AS "likeCount",
+        pcv."commentCount" AS "commentCount"
       FROM "PublicCreatorVideo" pcv
       JOIN "PublicCreator" pc ON pc."id" = pcv."creatorId"
       WHERE pcv."embedding" IS NOT NULL
@@ -312,6 +321,8 @@ export async function discoverFormatCandidates(
       nicheId: r.nicheId,
       creatorHandle: r.creatorHandle,
       postedAt: r.postedAt ?? null,
+      likeCount: r.likeCount ?? 0,
+      commentCount: r.commentCount ?? 0,
     });
   }
 
@@ -343,7 +354,13 @@ export async function discoverFormatCandidates(
       // so a viral video whose format already exists will NOT duplicate it.
       if (isViralVelocity(seed)) {
         candidates.push(await buildCandidate([seed], true));
-        used.add(keyOf(seed.kind, seed.id));
+        // Claim the WHOLE similarity island (not just the seed): the other
+        // members are within cosineThreshold of this seed, i.e. the same
+        // format, so leaving them unused would let them re-seed into
+        // near-duplicate singleton candidates. (Matches the single-creator
+        // branch below.) Since rows are walked highest-views-first, the seed
+        // is already the strongest member of the island.
+        for (const m of members) used.add(keyOf(m.kind, m.id));
         continue;
       }
       // Not big enough — leave the seed marked unused so a smaller adjacent
@@ -376,8 +393,35 @@ export async function discoverFormatCandidates(
     for (const m of members) used.add(keyOf(m.kind, m.id));
   }
 
-  candidates.sort((a, b) => b.videoRefs.length - a.videoRefs.length);
-  return candidates.slice(0, maxCandidates);
+  // Selection under the maxCandidates cap. Viral singletons are TIME-SENSITIVE
+  // (a brand-new format proven *right now*), so a corpus full of large
+  // established clusters must not be able to crowd them all out via a plain
+  // sort-by-member-count + slice. Reserve up to half the slots for viral
+  // singletons (ranked by views), fill the rest with the biggest normal
+  // clusters, then backfill any unused slots from whichever side has leftovers
+  // — so neither side wastes capacity when the other is short.
+  const topViews = (c: ClusterCandidate): number =>
+    c.topVideosByViews[0]?.viewCount ?? 0;
+  const viralSingletons = candidates
+    .filter((c) => c.viralSingleVideo)
+    .sort((a, b) => topViews(b) - topViews(a));
+  const normalClusters = candidates
+    .filter((c) => !c.viralSingleVideo)
+    .sort((a, b) => b.videoRefs.length - a.videoRefs.length);
+
+  const viralReserve = Math.min(
+    viralSingletons.length,
+    Math.ceil(maxCandidates / 2),
+  );
+  const pickedViral = viralSingletons.slice(0, viralReserve);
+  const pickedNormal = normalClusters.slice(0, maxCandidates - pickedViral.length);
+  const backfillViral = viralSingletons.slice(
+    viralReserve,
+    viralReserve + (maxCandidates - pickedViral.length - pickedNormal.length),
+  );
+
+  // Viral singletons first so they are never the ones truncated downstream.
+  return [...pickedViral, ...backfillViral, ...pickedNormal];
 }
 
 /**

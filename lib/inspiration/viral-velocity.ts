@@ -13,7 +13,7 @@
  * (miss a borderline case) than spam the catalogue with false formats. All
  * three gates below must pass.
  *
- * ── The three gates ──────────────────────────────────────────────────────────
+ * ── The gates ────────────────────────────────────────────────────────────────
  *   (a) RECENCY  — postedAt within VIRAL_RECENCY_DAYS, so the video is
  *                  genuinely NEW, not an old evergreen hit resurfacing.
  *   (b) FLOOR    — viewCount ≥ VIRAL_MIN_VIEWS, an absolute bar so the signal
@@ -22,6 +22,14 @@
  *                  viewsPerHour = viewCount / max(hoursSincePosted, MIN_HOURS).
  *                  This is what separates "blew up fast" from "slowly
  *                  accumulated views over months".
+ *   (d) ENGAGEMENT — (likes + comments) / views ≥ VIRAL_MIN_ENGAGEMENT_RATE,
+ *                  a sanity check that guards against view-ONLY inflation (bot
+ *                  view farms, paid view boosts) that pump views without
+ *                  proportional engagement. Deliberately enforced ONLY when
+ *                  engagement data is present (> 0); when both counts are zero
+ *                  we treat engagement as UNKNOWN (the scrape may not have
+ *                  populated it) and do NOT reject — so incomplete data can
+ *                  never turn the conservative bias into a false negative.
  *
  * ── Why these numbers ────────────────────────────────────────────────────────
  *   - VIRAL_MIN_VIEWS = 100_000: six figures is a defensible "this clearly
@@ -47,8 +55,12 @@
  * application logic. Invalid/non-finite env values fall back to the default.
  */
 
-/** Read a positive finite number from env, else fall back to `fallback`. */
-function envNumber(key: string, fallback: number): number {
+/**
+ * Read a positive finite number from env, else fall back to `fallback`.
+ * Exported for direct unit testing of the parsing rules (NaN/Infinity/negative/
+ * zero/empty all fall back).
+ */
+export function envNumber(key: string, fallback: number): number {
   const raw = process.env[key];
   if (raw === undefined) return fallback;
   const n = Number(raw);
@@ -82,6 +94,19 @@ export const VIRAL_RECENCY_DAYS = envNumber("FORMAT_VIRAL_RECENCY_DAYS", 14);
  */
 export const MIN_HOURS_SINCE_POSTED = envNumber("FORMAT_VIRAL_MIN_HOURS", 1);
 
+/**
+ * Minimum engagement rate — (likes + comments) / views — for the engagement
+ * sanity gate. Default 0.002 (0.2%) is deliberately LOW: genuine short-form
+ * virality typically runs several percent, while bot/paid view-only inflation
+ * sits well below 0.2%, so this floor catches egregious fakery without risking
+ * false negatives on real-but-modestly-engaged hits. Only applied when
+ * engagement data is present. Override with FORMAT_VIRAL_MIN_ENGAGEMENT_RATE.
+ */
+export const VIRAL_MIN_ENGAGEMENT_RATE = envNumber(
+  "FORMAT_VIRAL_MIN_ENGAGEMENT_RATE",
+  0.002,
+);
+
 const MS_PER_HOUR = 60 * 60 * 1000;
 const MS_PER_DAY = 24 * MS_PER_HOUR;
 
@@ -90,6 +115,10 @@ export interface ViralVelocityInput {
   viewCount: number;
   /** When the video was posted on the platform (null/undefined if unknown). */
   postedAt: Date | null | undefined;
+  /** Like count, if known. Used only by the engagement sanity gate. */
+  likeCount?: number | null;
+  /** Comment count, if known. Used only by the engagement sanity gate. */
+  commentCount?: number | null;
 }
 
 export interface ViralVelocityResult {
@@ -98,6 +127,11 @@ export interface ViralVelocityResult {
   viewsPerHour: number;
   /** Hours since posting, floored at MIN_HOURS_SINCE_POSTED. */
   hoursSincePosted: number;
+  /**
+   * (likes + comments) / views when engagement data is present, else undefined
+   * (engagement unknown — gate not applied).
+   */
+  engagementRate?: number;
   /** Human-readable reason the gate fired or did not. */
   reason: string;
 }
@@ -113,6 +147,8 @@ export interface ViralVelocityResult {
  *     unknown rather than infinitely fast).
  *   - hoursSincePosted ≤ 0 (posted "now") → floored to MIN_HOURS_SINCE_POSTED.
  *   - non-finite/negative viewCount → treated as 0 (fails the floor).
+ *   - missing/zero engagement (likes+comments) → engagement gate SKIPPED
+ *     (treated as unknown), so it can never cause a false negative.
  */
 export function evaluateViralVelocity(
   input: ViralVelocityInput,
@@ -182,11 +218,48 @@ export function evaluateViralVelocity(
     };
   }
 
+  // (d) engagement sanity — guard against view-ONLY inflation. Only enforced
+  // when engagement data is actually present (> 0); zero is treated as UNKNOWN
+  // (scrape may not populate it) and never rejects. viewCount ≥ floor > 0 here,
+  // so the division is always safe.
+  const likes =
+    Number.isFinite(input.likeCount) && (input.likeCount as number) > 0
+      ? (input.likeCount as number)
+      : 0;
+  const comments =
+    Number.isFinite(input.commentCount) && (input.commentCount as number) > 0
+      ? (input.commentCount as number)
+      : 0;
+  const engagementTotal = likes + comments;
+  if (engagementTotal > 0) {
+    const engagementRate = engagementTotal / viewCount;
+    if (engagementRate < VIRAL_MIN_ENGAGEMENT_RATE) {
+      return {
+        viral: false,
+        viewsPerHour,
+        hoursSincePosted,
+        engagementRate,
+        reason: `engagement rate ${(engagementRate * 100).toFixed(2)}% < ${(
+          VIRAL_MIN_ENGAGEMENT_RATE * 100
+        ).toFixed(2)}% floor (likely view-only inflation)`,
+      };
+    }
+    return {
+      viral: true,
+      viewsPerHour,
+      hoursSincePosted,
+      engagementRate,
+      reason: `viral: ${viewCount} views @ ${viewsPerHour.toFixed(0)}/h, ${(
+        engagementRate * 100
+      ).toFixed(2)}% engagement, posted ${ageDays.toFixed(1)}d ago`,
+    };
+  }
+
   return {
     viral: true,
     viewsPerHour,
     hoursSincePosted,
-    reason: `viral: ${viewCount} views @ ${viewsPerHour.toFixed(0)}/h, posted ${ageDays.toFixed(1)}d ago`,
+    reason: `viral: ${viewCount} views @ ${viewsPerHour.toFixed(0)}/h, posted ${ageDays.toFixed(1)}d ago (engagement unknown)`,
   };
 }
 
