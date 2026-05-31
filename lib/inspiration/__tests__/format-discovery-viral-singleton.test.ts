@@ -48,10 +48,7 @@ import {
   isDuplicateOfExistingFormat,
   type ClusterCandidate,
 } from "../format-discovery";
-import {
-  VIRAL_MIN_VIEWS,
-  VIRAL_MIN_VIEWS_PER_HOUR,
-} from "../viral-velocity";
+import { VIRAL_MIN_VIEWS } from "../viral-velocity";
 
 const DIM = 1536;
 const HOUR = 60 * 60 * 1000;
@@ -300,12 +297,15 @@ describe("discoverFormatCandidates — viral singleton exception", () => {
 // viral-velocity.test.ts with an injected `now`.
 describe("threshold sanity", () => {
   it("a candidate clearly above the floor+velocity is treated as viral by discovery", async () => {
-    // 250k views at 40h ≈ 6250/h — well above the 5000/h floor, < 14d old.
+    // 500k views at 40h = 12,500/h — well above BOTH the 100k floor and the
+    // 5000/h velocity floor, < 14d old. Hard literal (not derived from the
+    // thresholds) so the test stays hermetic regardless of any FORMAT_VIRAL_*
+    // env overrides.
     prismaMock.$queryRaw.mockResolvedValueOnce([
       rawRow({
         id: "edge",
         axis: 1,
-        viewCount: VIRAL_MIN_VIEWS_PER_HOUR * 50,
+        viewCount: 500_000,
         hook: "edge of viral",
         creatorHandle: "edgey",
         postedAt: new Date(Date.now() - 40 * HOUR),

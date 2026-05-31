@@ -354,12 +354,15 @@ export async function discoverFormatCandidates(
       // so a viral video whose format already exists will NOT duplicate it.
       if (isViralVelocity(seed)) {
         candidates.push(await buildCandidate([seed], true));
-        // Claim the WHOLE similarity island (not just the seed): the other
-        // members are within cosineThreshold of this seed, i.e. the same
-        // format, so leaving them unused would let them re-seed into
-        // near-duplicate singleton candidates. (Matches the single-creator
-        // branch below.) Since rows are walked highest-views-first, the seed
-        // is already the strongest member of the island.
+        // Claim the WHOLE similarity island (not just the seed). The other
+        // members are within `cosineThreshold` (default 0.85 — deliberately
+        // high) of this seed, so this whole greedy walk treats them as the
+        // SAME format; leaving them unused would let them re-seed into
+        // near-duplicate singleton candidates. This mirrors what the normal
+        // cluster path and the single-creator branch already do — the
+        // seed-neighborhood == one-format assumption is an algorithm-wide
+        // invariant, not new here. Rows are walked highest-views-first, so the
+        // seed is the strongest member of the island.
         for (const m of members) used.add(keyOf(m.kind, m.id));
         continue;
       }
