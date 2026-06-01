@@ -22,9 +22,9 @@ import { z } from "zod";
 const patchSchema = z.object({
   description: z.string().min(1).max(2200).optional(),
   scheduledAt: z.string().datetime().optional(),
-  status: z.enum(["SCHEDULED", "PENDING_APPROVAL", "CANCELLED"]).optional(),
+  status: z.enum(["SCHEDULED", "CANCELLED"]).optional(),
   creativePhase: z
-    .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"])
+    .enum(["NOT_STARTED", "FILMING", "EDITING", "POSTED"])
     .optional(),
   sortOrder: z.number().int().min(1).max(2_000_000_000).optional(),
 });

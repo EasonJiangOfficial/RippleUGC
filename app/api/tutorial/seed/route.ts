@@ -181,7 +181,7 @@ export async function POST(req: Request) {
     },
   });
 
-  // Pending approval post (day after tomorrow)
+  // Scheduled post (day after tomorrow)
   const dayAfter = new Date(now.getTime() + 2 * 86400000);
   const post3 = await prisma.scheduledPost.create({
     data: {
@@ -191,10 +191,10 @@ export async function POST(req: Request) {
       description: `${TUTORIAL_PREFIX}POV: When the package finally arrives`,
       hashtags: "#ugc #unboxing #pov",
       scheduledAt: dayAfter,
-      status: "PENDING_APPROVAL",
+      status: "SCHEDULED",
       targets: {
         create: [
-          { connectedAccountId: igAccount.id, status: "PENDING_APPROVAL" },
+          { connectedAccountId: igAccount.id, status: "SCHEDULED" },
         ],
       },
     },

@@ -2,13 +2,12 @@
  * Status transition validation for ScheduledPost.
  *
  * Centralizes the rules that govern which PostStatus → PostStatus moves are
- * allowed, so the API layer (Planner status picker, approve/reject routes)
- * and any future admin tools share one source of truth.
+ * allowed, so the API layer (Planner status picker) and any future admin
+ * tools share one source of truth.
  *
  * Three roles can mutate post status:
  *   - "user"   — the human owner clicking through the Planner UI. Limited to
- *                content-creator-controllable moves (re-submit for approval,
- *                cancel, etc.).
+ *                content-creator-controllable moves (cancel, retry, etc.).
  *   - "worker" — the BullMQ worker (`worker/index.ts`) which owns the
  *                PUBLISHING / PUBLISHED / PARTIALLY_PUBLISHED / FAILED moves.
  *                Worker code must NOT go through the API; this role exists so
@@ -21,8 +20,10 @@
  *                in an API route, you almost certainly want "worker" or to
  *                widen the user matrix instead.
  *
- * The enum mirrors `PostStatus` in prisma/schema.prisma:319-328 exactly.
- * No DRAFT state exists — posts begin life as PENDING_APPROVAL or SCHEDULED.
+ * The enum mirrors `PostStatus` in prisma/schema.prisma exactly. No DRAFT
+ * state exists — posts begin life as SCHEDULED. PENDING_APPROVAL is a legacy
+ * enum value kept for backwards compatibility after the brand-approval system
+ * was removed; no code path creates it anymore.
  */
 
 export const POST_STATUSES = [
@@ -58,33 +59,24 @@ export type StatusActor = "user" | "worker" | "system";
  *     the user creates a new post.
  *   - FAILED → only SCHEDULED (retry) or CANCELLED (give up). Going
  *     straight to PUBLISHED would skip the worker entirely.
- *   - REJECTED → SCHEDULED or PENDING_APPROVAL only. Lets a creator either
- *     fix the issue and re-queue, or push it back to the brand for another
- *     look.
- *   - PENDING_APPROVAL → SCHEDULED and PENDING_APPROVAL → REJECTED are NOT
- *     user-allowed via this matrix. They are the canonical approval /
- *     rejection actions and MUST go through `POST /api/posts/[id]/approve`
- *     and `POST /api/posts/[id]/reject` so the atomic compare-and-set claim,
- *     BullMQ publish-job enqueue, PostTarget status fan-out, and brand-side
- *     notification all run. A bare PATCH `status: SCHEDULED` from
- *     PENDING_APPROVAL would skip every one of those and leave the post in
- *     SCHEDULED with no publish job. The `WORKER_EXTRA_TRANSITIONS` entry
- *     below keeps the worker-driven auto-approve flow valid for the
- *     brand-auto-approve case.
+ *   - REJECTED → SCHEDULED only. Lets a creator fix the issue and re-queue.
+ *     (REJECTED is now only reachable on legacy rows — the brand-approval
+ *     system that produced it was removed.)
+ *   - PENDING_APPROVAL is a legacy status. The only move kept for it is
+ *     → CANCELLED so a stale legacy row isn't stuck; no path creates new
+ *     PENDING_APPROVAL posts.
  */
 const USER_TRANSITIONS: Readonly<Record<PostStatus, readonly PostStatus[]>> = {
-  // PENDING_APPROVAL → SCHEDULED / REJECTED intentionally excluded — those
-  // are the canonical approval / rejection actions and own atomic claim +
-  // publish-job + notification side effects via /approve and /reject. The
-  // user-facing PATCH route only handles cancellation here.
+  // PENDING_APPROVAL is legacy-only (brand approval removed). Allow cancelling
+  // a stale row; nothing creates this status anymore.
   PENDING_APPROVAL: ["CANCELLED"],
-  SCHEDULED: ["PENDING_APPROVAL", "CANCELLED"],
+  SCHEDULED: ["CANCELLED"],
   PUBLISHING: [],
   PUBLISHED: [],
   PARTIALLY_PUBLISHED: [],
   FAILED: ["SCHEDULED", "CANCELLED"],
   CANCELLED: [],
-  REJECTED: ["SCHEDULED", "PENDING_APPROVAL"],
+  REJECTED: ["SCHEDULED"],
 };
 
 /**
@@ -97,7 +89,6 @@ const USER_TRANSITIONS: Readonly<Record<PostStatus, readonly PostStatus[]>> = {
  *   - PUBLISHING → CANCELLED                    job removed mid-publish (e.g. campaign delete)
  *   - PARTIALLY_PUBLISHED → PUBLISHED           retry-target succeeded for last failing target
  *   - PARTIALLY_PUBLISHED → FAILED              retry-target exhausted
- *   - PENDING_APPROVAL → SCHEDULED              auto-approve (e.g. brand auto-approve flag)
  *
  * Note: no blanket "* → FAILED" — terminal states (PUBLISHED, CANCELLED,
  * REJECTED) must not flip to FAILED retroactively because their downstream
@@ -108,6 +99,8 @@ const USER_TRANSITIONS: Readonly<Record<PostStatus, readonly PostStatus[]>> = {
 const WORKER_EXTRA_TRANSITIONS: Readonly<
   Record<PostStatus, readonly PostStatus[]>
 > = {
+  // Legacy PENDING_APPROVAL rows can still be re-homed to SCHEDULED by a
+  // migration/backfill running as the worker actor.
   PENDING_APPROVAL: ["SCHEDULED"],
   SCHEDULED: ["PUBLISHING", "FAILED"],
   PUBLISHING: ["PUBLISHED", "PARTIALLY_PUBLISHED", "FAILED", "CANCELLED"],
@@ -195,12 +188,6 @@ export function explainBlockedTransition(
   }
   if (actor === "user" && from === "CANCELLED") {
     return "Cancelled posts are final — duplicate the post to start over";
-  }
-  if (actor === "user" && from === "PENDING_APPROVAL" && to === "SCHEDULED") {
-    return "Use the Approve action to schedule a pending-approval post";
-  }
-  if (actor === "user" && from === "PENDING_APPROVAL" && to === "REJECTED") {
-    return "Use the Reject action to reject a pending-approval post";
   }
   return `Cannot move post from ${from} to ${to}`;
 }

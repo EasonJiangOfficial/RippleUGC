@@ -35,7 +35,8 @@ interface Post {
   scheduledAt: string;
   createdAt: string;
   campaignId: string | null;
-  /** Planner-only content-creation stage. null falls back to status mapping. */
+  /** Planner-only content-creation stage. null falls back to status mapping.
+   *  FEEDBACK is a legacy value (brand approval removed) — coerced to EDITING. */
   creativePhase: "NOT_STARTED" | "FILMING" | "EDITING" | "FEEDBACK" | "POSTED" | null;
 }
 
@@ -46,7 +47,6 @@ type PipelineStage =
   | "NOT_STARTED"
   | "FILMING"
   | "EDITING"
-  | "FEEDBACK"
   | "POSTED";
 
 /** Stage tag styling — used by both server posts and localStorage drafts. */
@@ -66,10 +66,6 @@ const STAGE_TAG: Record<
   EDITING: {
     label: "Editing",
     className: "bg-purple-500/15 text-purple-500 dark:text-purple-300",
-  },
-  FEEDBACK: {
-    label: "Feedback",
-    className: "bg-amber-500/15 text-amber-600 dark:text-amber-300",
   },
   POSTED: {
     label: "Posted",
@@ -95,21 +91,26 @@ const STAGE_COLUMNS: ReadonlyArray<{
     stages: ["FILMING", "EDITING"],
   },
   {
-    id: "feedback-posted",
-    label: "Feedback + Posted",
-    description: "Awaiting review or already live",
-    stages: ["FEEDBACK", "POSTED"],
+    id: "posted",
+    label: "Posted",
+    description: "Already live",
+    stages: ["POSTED"],
   },
 ];
 
 /**
  * Derive the effective stage for a post when creativePhase is null.
  * Maps status to a sensible default.
+ *
+ * FEEDBACK is a legacy creativePhase value (brand approval was removed) —
+ * a stored "FEEDBACK" is coerced to EDITING so legacy rows still render in
+ * a valid column.
  */
 function derivedStage(post: Post): PipelineStage | null {
-  if (post.creativePhase) return post.creativePhase;
+  if (post.creativePhase) {
+    return post.creativePhase === "FEEDBACK" ? "EDITING" : post.creativePhase;
+  }
   if (post.status === "SCHEDULED" || post.status === "FAILED") return "FILMING";
-  if (post.status === "PENDING_APPROVAL") return "FEEDBACK";
   if (post.status === "PUBLISHED" || post.status === "PUBLISHING") return "POSTED";
   return null; // CANCELLED / REJECTED stay out of the Stages view
 }
@@ -119,7 +120,6 @@ const STAGE_OPTIONS: ReadonlyArray<{ value: PipelineStage; label: string }> = [
   { value: "NOT_STARTED", label: "Not started" },
   { value: "FILMING", label: "Filming" },
   { value: "EDITING", label: "Editing" },
-  { value: "FEEDBACK", label: "Feedback" },
   { value: "POSTED", label: "Posted" },
 ];
 
@@ -135,7 +135,6 @@ function readDraftStage(draftKey: string): PipelineStage {
       v === "NOT_STARTED" ||
       v === "FILMING" ||
       v === "EDITING" ||
-      v === "FEEDBACK" ||
       v === "POSTED"
     ) {
       return v;
@@ -211,7 +210,6 @@ function dayLabel(dateStr: string): string {
 
 const STATUS_BADGE_VARIANT: Record<string, "default" | "success" | "warning" | "error" | "glass"> = {
   SCHEDULED: "default",
-  PENDING_APPROVAL: "warning",
   PUBLISHED: "success",
   FAILED: "error",
   REJECTED: "error",
@@ -1204,7 +1202,6 @@ export function PostPlanner({ onBlockClick, refreshKey, draftScanKey }: PostPlan
                                           hashtags: "",
                                           scheduledAt: "",
                                           selectedAccounts: [],
-                                          feedbackEnabled: false,
                                           recordWarmup: false,
                                           selectedCampaignId: slot.campaignId,
                                         }),

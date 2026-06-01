@@ -2,12 +2,13 @@
  * Tests for the warmup-aware scheduling buffer.
  *
  * Mirrors the logic in app/api/posts/route.ts: a 5-minute buffer is required
- * only when something has to happen BEFORE the scheduled time. That is:
- *   - Pre-post warmup runs (runWarmup=true AND at least one selected account
- *     has autoWarmup + cookies on a warmup-eligible platform), OR
- *   - Reviewer approval is needed (feedback OR brand-required approval).
+ * only when pre-post warmup has to run BEFORE the scheduled time — i.e.
+ * runWarmup=true AND at least one selected account has autoWarmup + cookies
+ * on a warmup-eligible platform.
  *
- * If neither is true, only ~30 sec are needed for BullMQ to enqueue the
+ * (Brand approval was removed, so it no longer factors into the buffer.)
+ *
+ * If warmup won't run, only ~30 sec are needed for BullMQ to enqueue the
  * publish job.
  */
 import { describe, it, expect } from "vitest";
@@ -32,13 +33,9 @@ function willRunWarmup(runWarmup: boolean, accounts: Account[]): boolean {
 function getMinBufferMs(opts: {
   runWarmup: boolean;
   accounts: Account[];
-  feedback: boolean;
-  brandRequiresApproval: boolean;
 }): number {
   const warmupWillRun = willRunWarmup(opts.runWarmup, opts.accounts);
-  const needsApproval = opts.feedback || opts.brandRequiresApproval;
-  const needsLeadTime = warmupWillRun || needsApproval;
-  return needsLeadTime ? 5 * 60 * 1000 : 30 * 1000;
+  return warmupWillRun ? 5 * 60 * 1000 : 30 * 1000;
 }
 
 const igAccountWithCookies: Account = {
@@ -112,25 +109,21 @@ describe("willRunWarmup — eligibility", () => {
   });
 });
 
-describe("getMinBufferMs — composite logic", () => {
-  it("warmup off + no feedback + no brand approval → 30 sec", () => {
+describe("getMinBufferMs — warmup-driven logic", () => {
+  it("warmup off → 30 sec", () => {
     expect(
       getMinBufferMs({
         runWarmup: false,
         accounts: [igAccountWithCookies],
-        feedback: false,
-        brandRequiresApproval: false,
       }),
     ).toBe(30 * 1000);
   });
 
-  it("warmup on (eligible accounts) → 5 min even with no feedback", () => {
+  it("warmup on (eligible accounts) → 5 min", () => {
     expect(
       getMinBufferMs({
         runWarmup: true,
         accounts: [igAccountWithCookies],
-        feedback: false,
-        brandRequiresApproval: false,
       }),
     ).toBe(5 * 60 * 1000);
   });
@@ -140,78 +133,39 @@ describe("getMinBufferMs — composite logic", () => {
       getMinBufferMs({
         runWarmup: true,
         accounts: [ytAccount, igAccountAutoWarmupOff],
-        feedback: false,
-        brandRequiresApproval: false,
       }),
     ).toBe(30 * 1000);
   });
 
-  it("feedback=true forces 5-min buffer regardless of warmup", () => {
-    expect(
-      getMinBufferMs({
-        runWarmup: false,
-        accounts: [],
-        feedback: true,
-        brandRequiresApproval: false,
-      }),
-    ).toBe(5 * 60 * 1000);
-  });
-
-  it("brandRequiresApproval=true forces 5-min buffer regardless of warmup", () => {
-    expect(
-      getMinBufferMs({
-        runWarmup: false,
-        accounts: [],
-        feedback: false,
-        brandRequiresApproval: true,
-      }),
-    ).toBe(5 * 60 * 1000);
-  });
-
-  it("warmup off + feedback off + brand off → 30 sec (the screencast case)", () => {
+  it("warmup off + IG account → 30 sec (the screencast case)", () => {
     expect(
       getMinBufferMs({
         runWarmup: false,
         accounts: [igAccountWithCookies],
-        feedback: false,
-        brandRequiresApproval: false,
       }),
     ).toBe(30 * 1000);
   });
 
-  it("warmup off + YouTube-only account + feedback off → 30 sec", () => {
+  it("warmup on + YouTube-only account → 30 sec", () => {
     expect(
       getMinBufferMs({
         runWarmup: true,
         accounts: [ytAccount],
-        feedback: false,
-        brandRequiresApproval: false,
       }),
     ).toBe(30 * 1000);
   });
 });
 
 describe("Picker minLeadMinutes — UI mirror", () => {
-  function getPickerMinLeadMinutes(
-    runWarmup: boolean,
-    feedbackEnabled: boolean,
-  ): number {
-    return runWarmup || feedbackEnabled ? 5 : 0;
+  function getPickerMinLeadMinutes(runWarmup: boolean): number {
+    return runWarmup ? 5 : 0;
   }
 
-  it("returns 0 when warmup off and feedback off", () => {
-    expect(getPickerMinLeadMinutes(false, false)).toBe(0);
+  it("returns 0 when warmup off", () => {
+    expect(getPickerMinLeadMinutes(false)).toBe(0);
   });
 
   it("returns 5 when warmup on", () => {
-    expect(getPickerMinLeadMinutes(true, false)).toBe(5);
-  });
-
-  it("returns 5 when feedback on", () => {
-    expect(getPickerMinLeadMinutes(false, true)).toBe(5);
-  });
-
-  it("returns 5 when both on", () => {
-    expect(getPickerMinLeadMinutes(true, true)).toBe(5);
+    expect(getPickerMinLeadMinutes(true)).toBe(5);
   });
 });

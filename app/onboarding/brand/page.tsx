@@ -9,7 +9,6 @@ import "@/app/tutorial.css";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   LayoutDashboard,
-  CheckSquare,
   DollarSign,
   BarChart3,
   Users,
@@ -34,7 +33,6 @@ import {
   ArrowLeft,
   Share2,
   MessageSquare,
-  Slack,
   Save,
   FileVideo,
   Settings,
@@ -399,54 +397,6 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
         },
       ];
 
-    case "brand-approval":
-      return [
-        {
-          popover: {
-            title: "Content Approval",
-            description: progressHtml("Review every piece of creator content BEFORE it goes live. Green-light on-brand work, reject anything off-brand."),
-            side: "over",
-            align: "center",
-          },
-        },
-        {
-          element: '[data-tutorial="approval-settings"]',
-          popover: {
-            title: "Approval Settings",
-            description: progressHtml("Toggle whether creator posts require your approval, and pick where you want to review them — on-site, Discord, or Slack."),
-            side: "bottom",
-            align: "start",
-          },
-        },
-        {
-          element: '[data-tutorial="messaging-integrations"]',
-          popover: {
-            title: "Messaging Integrations",
-            description: progressHtml("Connect Discord or Slack and route every pending post to a channel your team already lives in. One integration covers every campaign."),
-            side: "top",
-            align: "start",
-          },
-        },
-        {
-          element: '[data-tutorial="approval-filter"]',
-          popover: {
-            title: "Filter Queue",
-            description: progressHtml("Narrow the queue by creator or campaign when there are more pending posts than you want to eyeball at once."),
-            side: "bottom",
-            align: "start",
-          },
-        },
-        {
-          element: '[data-tutorial="approval-queue"]',
-          popover: {
-            title: "Pending Posts",
-            description: progressHtml("Each scheduled post waits here with a video preview, creator, campaign, and scheduled time. Approve to publish, reject with a reason — creators are notified instantly."),
-            side: "top",
-            align: "start",
-          },
-        },
-      ];
-
     case "brand-payments":
       return [
         {
@@ -580,7 +530,6 @@ function getBrandSteps(phase: BrandTutorialPhase, phaseIndex: number): BrandDriv
 const SIDEBAR_ITEMS: { name: string; icon: typeof LayoutDashboard; phase: BrandTutorialPhase }[] = [
   { name: "Dashboard", icon: LayoutDashboard, phase: "brand-dashboard" },
   { name: "Creators", icon: Users, phase: "brand-creators" },
-  { name: "Content Approval", icon: CheckSquare, phase: "brand-approval" },
   { name: "Creator Payments", icon: DollarSign, phase: "brand-payments" },
   { name: "Team", icon: UserPlus, phase: "brand-team" },
   { name: "Settings", icon: Settings, phase: "brand-settings" },
@@ -1624,199 +1573,6 @@ function BrandCreatorDetailView() {
 }
 
 
-// ─── Phase: Content Approval ───────────────────────────────────────────────
-
-function BrandApprovalView() {
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-themed">
-          Content <span className="font-display italic text-blue-600 dark:text-blue-400">approval</span>
-        </h1>
-        <p className="mt-1 text-sm text-themed-muted">
-          Review and approve creator content before it goes live.
-        </p>
-      </div>
-
-      {/* Approval Settings — mirrors the real approval-settings card */}
-      <div data-tutorial="approval-settings">
-        <GlassCard>
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <CheckSquare className="h-5 w-5 text-emerald-500 dark:text-emerald-400" />
-            <h2 className="text-base font-semibold text-themed">Approval Settings</h2>
-          </div>
-          <div className="space-y-5">
-            <label className="flex items-center gap-3 cursor-pointer">
-              <input
-                type="checkbox"
-                defaultChecked
-                className="h-4 w-4 accent-blue-500"
-                readOnly
-              />
-              <span className="text-sm text-themed">
-                Require approval before publishing creator posts
-              </span>
-            </label>
-            <div>
-              <label className="block text-sm font-medium text-themed-muted mb-2">
-                Approval Channel
-              </label>
-              <div className="flex flex-wrap gap-3">
-                {[
-                  { value: "ON_SITE", label: "On-site", checked: true },
-                  { value: "DISCORD", label: "Discord", checked: false },
-                  { value: "SLACK", label: "Slack", checked: false },
-                ].map((ch) => (
-                  <label key={ch.value} className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="demo-approval-mode"
-                      defaultChecked={ch.checked}
-                      className="accent-blue-500"
-                      readOnly
-                    />
-                    <span className="text-sm text-themed">{ch.label}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-            <div className="flex justify-end pt-2">
-              <Button size="sm" variant="primary">
-                <Save size={14} className="mr-1.5" />
-                Save settings
-              </Button>
-            </div>
-          </div>
-        </GlassCard>
-      </div>
-
-      {/* Messaging Integrations — mirrors the real MessagingIntegrations
-          component: Discord + Slack cards with status and a connect CTA. */}
-      <div data-tutorial="messaging-integrations">
-        <GlassCard>
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
-            <MessageSquare className="h-5 w-5 text-blue-500 dark:text-blue-400" />
-            <h2 className="text-base font-semibold text-themed">Messaging Integrations</h2>
-            <span className="ml-auto text-xs text-themed-dim">
-              Route pending posts to your team chat
-            </span>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="rounded-xl border border-themed surface-secondary p-4 flex items-start gap-3">
-              <div className="h-10 w-10 rounded-lg bg-indigo-500/10 flex items-center justify-center shrink-0">
-                <MessageSquare className="h-5 w-5 text-indigo-500" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-themed">Discord</p>
-                <p className="text-xs text-themed-dim mt-0.5">
-                  Not connected — post approvals will stay on-site.
-                </p>
-                <Button variant="secondary" size="sm" className="mt-3">Connect Discord</Button>
-              </div>
-            </div>
-            <div className="rounded-xl border border-themed surface-secondary p-4 flex items-start gap-3">
-              <div className="h-10 w-10 rounded-lg bg-emerald-500/10 flex items-center justify-center shrink-0">
-                <Slack className="h-5 w-5 text-emerald-500" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <p className="text-sm font-semibold text-themed">Slack</p>
-                  <span className="inline-flex items-center rounded-full bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-300">
-                    Connected
-                  </span>
-                </div>
-                <p className="text-xs text-themed-dim mt-0.5">
-                  Routing to <span className="font-mono">#ugc-approvals</span>
-                </p>
-                <Button variant="ghost" size="sm" className="mt-3 border border-themed">Manage</Button>
-              </div>
-            </div>
-          </div>
-        </GlassCard>
-      </div>
-
-      {/* Filters — mirrors real <select> chips that appear when posts exist */}
-      <div data-tutorial="approval-filter" className="flex flex-wrap items-center gap-3">
-        <Filter className="h-4 w-4 text-themed-dim" />
-        <div className="surface-card rounded-lg px-3 py-2 text-sm text-themed border border-themed">
-          All Creators
-        </div>
-        <div className="surface-card rounded-lg px-3 py-2 text-sm text-themed border border-themed">
-          All Campaigns
-        </div>
-        <div className="ml-auto text-sm text-themed-muted">
-          {DEMO_PENDING_POSTS.length} pending
-        </div>
-      </div>
-
-      {/* Queue — mirrors the real approval card: thumbnail, creator + campaign
-          pill, description, scheduled time with relative "in X days", and a
-          vertical Approve/Reject button column on the right. */}
-      <div data-tutorial="approval-queue" className="space-y-3">
-        {DEMO_PENDING_POSTS.map((post, i) => (
-          <motion.div
-            key={post.id}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ type: "spring", damping: 25, stiffness: 300, delay: i * 0.06 }}
-          >
-            <GlassCard className="!p-4">
-              <div className="flex flex-col sm:flex-row gap-4">
-                {/* Video thumbnail — matches real click-to-preview surface */}
-                <div className="relative w-full sm:w-32 h-24 rounded-lg surface-secondary flex items-center justify-center shrink-0 overflow-hidden">
-                  <FileVideo className="w-8 h-8 text-themed-dim" />
-                  <div className="absolute top-1.5 left-1.5 bg-black/60 backdrop-blur-sm rounded px-1.5 py-0.5 text-[10px] text-white flex items-center gap-1">
-                    {post.platform === "INSTAGRAM" ? (
-                      <Instagram className="h-2.5 w-2.5" />
-                    ) : (
-                      <TikTokIcon className="h-2.5 w-2.5" />
-                    )}
-                    <span>{post.platform === "INSTAGRAM" ? "Reel" : "TikTok"}</span>
-                  </div>
-                </div>
-
-                {/* Details */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                    <span className="text-sm font-medium text-themed">{post.creatorName}</span>
-                    <span
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium"
-                      style={{ backgroundColor: `${post.campaignColor}20`, color: post.campaignColor }}
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: post.campaignColor }} />
-                      {post.campaignName}
-                    </span>
-                  </div>
-
-                  <p className="text-sm text-themed-muted line-clamp-2 mb-2">{post.description}</p>
-
-                  <div className="flex items-center gap-2 text-xs text-themed-dim">
-                    <Clock className="w-3 h-3" />
-                    <span>Scheduled for {formatDateTime(post.scheduledAt)}</span>
-                    <span className="text-themed-dim">(in {i + 1} day{i === 0 ? "" : "s"})</span>
-                  </div>
-                </div>
-
-                {/* Actions — vertical on sm+, matches real layout */}
-                <div className="flex sm:flex-col items-center gap-2 shrink-0">
-                  <Button size="sm" variant="primary" className="bg-emerald-600 hover:bg-emerald-700">
-                    <Check className="w-3.5 h-3.5 mr-1" />
-                    Approve
-                  </Button>
-                  <Button size="sm" variant="ghost" className="text-red-500 hover:bg-red-500/10">
-                    <X className="w-3.5 h-3.5 mr-1" />
-                    Reject
-                  </Button>
-                </div>
-              </div>
-            </GlassCard>
-          </motion.div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 // ─── Phase: Team ───────────────────────────────────────────────────────────
 
 function BrandTeamView() {
@@ -2589,8 +2345,6 @@ function PhaseContent({ phase }: { phase: BrandTutorialPhase }) {
       return <BrandCreatorsView />;
     case "brand-creator-detail":
       return <BrandCreatorDetailView />;
-    case "brand-approval":
-      return <BrandApprovalView />;
     case "brand-payments":
       return <BrandPaymentsView />;
     case "brand-team":

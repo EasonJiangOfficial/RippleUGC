@@ -263,12 +263,8 @@ export async function POST(req: NextRequest) {
       // Create ScheduledPost + PostTargets
       const scheduledDate = new Date(file.scheduledAt);
 
-      // Brand campaigns with requireApproval must route through the brand's
-      // approval queue instead of publishing directly. Skip the BullMQ enqueue
-      // until the brand approves — the approve endpoint queues it then.
-      const needsApproval =
-        campaign.brandId !== null && campaign.requireApproval === true;
-      const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
+      // Approval was removed — posts go straight to SCHEDULED and are enqueued.
+      const initialStatus = "SCHEDULED";
 
       const post = await prisma.scheduledPost.create({
         data: {
@@ -314,19 +310,17 @@ export async function POST(req: NextRequest) {
 
       await incrementPostUsage(userId!);
 
-      if (!needsApproval) {
-        const jobId = `post-${post.id}-${Date.now()}`;
-        await prisma.scheduledPost.update({
-          where: { id: post.id },
-          data: { publishJobId: jobId },
-        });
-        const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
-        await postQueue.add(
-          "publish-post",
-          { scheduledPostId: post.id } satisfies PublishJobData,
-          { delay: delayMs, jobId }
-        );
-      }
+      const jobId = `post-${post.id}-${Date.now()}`;
+      await prisma.scheduledPost.update({
+        where: { id: post.id },
+        data: { publishJobId: jobId },
+      });
+      const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
+      await postQueue.add(
+        "publish-post",
+        { scheduledPostId: post.id } satisfies PublishJobData,
+        { delay: delayMs, jobId }
+      );
 
       results.push({
         filename: file.filename,

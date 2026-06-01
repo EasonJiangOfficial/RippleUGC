@@ -49,11 +49,12 @@ export interface SlideoutPostShape {
 }
 
 /**
- * Editable statuses match `canEdit` in PlannerSlideout (~line 1180): the
- * user can still PATCH description/scheduledAt/etc.
+ * Editable statuses match `canEdit` in PlannerSlideout: the user can still
+ * PATCH description/scheduledAt/etc. Brand approval was removed, so only
+ * SCHEDULED posts are editable now (PENDING_APPROVAL is a dead legacy status).
  */
 export function canEdit(status: SlideoutStatus): boolean {
-  return status === "SCHEDULED" || status === "PENDING_APPROVAL";
+  return status === "SCHEDULED";
 }
 
 /**
@@ -140,7 +141,7 @@ describe("isDraftRow", () => {
 });
 
 describe("canFinalizeNow", () => {
-  it("requires SCHEDULED or PENDING_APPROVAL status", () => {
+  it("requires SCHEDULED status", () => {
     expect(
       canFinalizeNow(
         mkPost({ status: "FAILED", video: { id: "v1" }, targets: [{ id: "t1" }] }),
@@ -212,10 +213,10 @@ describe("shouldRenderAccountsPanel — REGRESSION GUARD for the pure-revert", (
       false,
     );
   });
-  it("renders for PENDING_APPROVAL drafts (canEdit==true)", () => {
+  it("does NOT render for a legacy PENDING_APPROVAL row with zero targets (no longer editable)", () => {
     expect(
       shouldRenderAccountsPanel(mkPost({ status: "PENDING_APPROVAL" })),
-    ).toBe(true);
+    ).toBe(false);
   });
 });
 

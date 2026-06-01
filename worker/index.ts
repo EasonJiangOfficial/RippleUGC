@@ -236,8 +236,8 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     // Every code path that enqueues a publish-post job MUST set
     // `post.publishJobId = job.id` in the same flow (see: app/api/posts/route.ts,
     // app/api/posts/[id]/route.ts PATCH, app/api/videos/from-drive-batch/route.ts,
-    // lib/messaging/index.ts handleApprovalDecision, and the drive-watch block
-    // further down in this file). If we're processing a job but the post has
+    // and the drive-watch block further down in this file). If we're
+    // processing a job but the post has
     // a null publishJobId, something is wrong (legacy row pre-migration,
     // partial write, or a direct queue insert) — refuse to publish. The
     // conservative default prevents double-posts.
@@ -254,17 +254,13 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
       return;
     }
 
-    precondition(post.status === 'SCHEDULED' || post.status === 'PUBLISHING' || post.status === 'CANCELLED' || post.status === 'PENDING_APPROVAL' || post.status === 'REJECTED',
+    precondition(post.status === 'SCHEDULED' || post.status === 'PUBLISHING' || post.status === 'CANCELLED' || post.status === 'REJECTED',
       `Post ${scheduledPostId} has unexpected status: ${post.status}`);
     precondition(post.targets && post.targets.length > 0,
       `Post ${scheduledPostId} must have at least one target`);
 
     if (post.status === "CANCELLED") {
       console.log(`[worker] Post ${scheduledPostId} was cancelled — skipping`);
-      return;
-    }
-    if (post.status === "PENDING_APPROVAL") {
-      console.log(`[worker] Post ${scheduledPostId} pending approval — skipping`);
       return;
     }
     if (post.status === "REJECTED") {
@@ -1688,11 +1684,6 @@ cron.schedule("*/30 * * * *", () => {
   });
 });
 
-// ─── Approval timeout note ──────────────────────────────────────────────────
-// Posts in PENDING_APPROVAL stay there until manually approved/rejected via
-// Discord/Slack. If the scheduled time passes, the user must set a new time
-// after approval. No auto-approve/reject behavior.
-
 // ─── Inspiration cron — refreshes all public creators daily ─────────────────
 
 cron.schedule("0 * * * *", () => {
@@ -2132,19 +2123,10 @@ async function processDriveWatchFolder(
       // Build caption from filename (without extension)
       const filenameWithoutExt = file.name.replace(/\.[^/.]+$/, "");
 
-      // Create ScheduledPost
-      // Brand campaigns with requireApproval ALWAYS route through approval,
-      // overriding the creator's autoApprove setting. Otherwise autoApprove
-      // = true means "auto submit for feedback" → PENDING_APPROVAL.
-      const brandRequiresApproval =
-        folder.campaign.brandId !== null && folder.campaign.requireApproval === true;
-      const routesThroughMessaging =
-        brandRequiresApproval
-          ? folder.campaign.approvalMode === "DISCORD" ||
-            folder.campaign.approvalMode === "SLACK"
-          : folder.autoApprove;
-      const needsApproval = brandRequiresApproval || folder.autoApprove;
-      const status = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
+      // Create ScheduledPost. Approval was removed entirely — auto-imported
+      // drive-watch posts always go straight to SCHEDULED and are enqueued
+      // for publishing right after the targets are created.
+      const status = "SCHEDULED";
       const post = await prisma.scheduledPost.create({
         data: {
           userId: folder.userId,
@@ -2263,44 +2245,18 @@ async function processDriveWatchFolder(
         `${label} Scheduled "${file.name}" → ${scheduleTime.toISOString()} (${status})`
       );
 
-      // Send feedback notification via Discord/Slack only when approval
-      // actually routes through messaging. Brand ON_SITE approval needs no
-      // outbound notification — the brand reviews in-app.
-      if (needsApproval && routesThroughMessaging) {
-        try {
-          const { notifyNewPost } = await import("@/lib/messaging");
-          const user = await prisma.user.findUnique({
-            where: { id: folder.userId },
-            select: { name: true, email: true },
-          });
-          await notifyNewPost({
-            id: post.id,
-            description: filenameWithoutExt,
-            status: "PENDING_APPROVAL",
-            scheduledAt: scheduleTime,
-            videoId: video.id,
-            campaign: { id: folder.campaignId, name: folder.campaign.name },
-            user: user ? { name: user.name, email: user.email } : undefined,
-          });
-          console.log(`${label} Sent feedback notification for "${file.name}"`);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : "Unknown error";
-          console.error(`${label} Failed to send feedback notification: ${msg}`);
-        }
-      } else if (!needsApproval) {
-        // Skip feedback — enqueue publish job directly
-        const jobId = `post-${post.id}-${Date.now()}`;
-        await prisma.scheduledPost.update({
-          where: { id: post.id },
-          data: { publishJobId: jobId },
-        });
-        const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
-        await postQueue.add(
-          "publish-post",
-          { scheduledPostId: post.id } satisfies PublishJobData,
-          { delay: delayMs, jobId }
-        );
-      }
+      // Approval was removed — enqueue the publish job directly.
+      const jobId = `post-${post.id}-${Date.now()}`;
+      await prisma.scheduledPost.update({
+        where: { id: post.id },
+        data: { publishJobId: jobId },
+      });
+      const delayMs = Math.max(0, scheduleTime.getTime() - Date.now());
+      await postQueue.add(
+        "publish-post",
+        { scheduledPostId: post.id } satisfies PublishJobData,
+        { delay: delayMs, jobId }
+      );
 
       // Track for next iteration
       lastScheduledAt = scheduleTime;

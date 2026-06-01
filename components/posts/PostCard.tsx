@@ -159,7 +159,6 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
                 : status === "FAILED" ? "error"
                 : status === "REJECTED" ? "error"
                 : status === "PUBLISHING" ? "warning"
-                : status === "PENDING_APPROVAL" ? "warning"
                 : status === "SCHEDULED" ? "default"
                 : "glass"
             }
@@ -167,10 +166,7 @@ export function PostCard({ id, description, status, video, targets }: PostCardPr
             {status === "PUBLISHING" && (
               <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1.5" />
             )}
-            {status === "PENDING_APPROVAL" && (
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse mr-1.5" />
-            )}
-            {status === "PENDING_APPROVAL" ? "PENDING APPROVAL" : status}
+            {status}
           </Badge>
         </div>
 

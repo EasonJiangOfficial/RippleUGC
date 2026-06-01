@@ -90,7 +90,7 @@ export function showCancelWarmupButton({
 }): boolean {
   return (
     warmupScheduled &&
-    (status === "SCHEDULED" || status === "PENDING_APPROVAL") &&
+    status === "SCHEDULED" &&
     new Date(scheduledAt) > now &&
     !warmupCancelled
   );

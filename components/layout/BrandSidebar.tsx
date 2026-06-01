@@ -14,7 +14,6 @@ import {
   Moon,
   CreditCard,
   Building2,
-  CheckSquare,
   Users,
   UserCog,
 } from "lucide-react";
@@ -25,7 +24,6 @@ import { useTheme } from "@/lib/theme-context";
 const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
   { name: "Creators", href: "/brand/creators", icon: Users },
-  { name: "Content Approval", href: "/brand/approval", icon: CheckSquare },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
   { name: "Team", href: "/brand/team", icon: UserCog },
   { name: "Settings", href: "/brand/settings", icon: Settings },

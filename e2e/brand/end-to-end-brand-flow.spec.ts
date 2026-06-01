@@ -101,65 +101,9 @@ test.describe("Brand → creator: payment settings", () => {
   });
 });
 
-test.describe("Brand → creator: approval mode", () => {
-  test("brand toggles require-approval ON → Sarah sees feedback locked", async ({
-    page,
-  }) => {
-    // ── Brand side: require approval before publishing ─────────────────
-    await loginAsBrand(page);
-    await page.goto("/brand/approval");
-
-    await expect(
-      page.getByRole("heading", { name: "Approval Settings" }),
-    ).toBeVisible({ timeout: 15_000 });
-
-    const requireCheckbox = page.getByRole("checkbox", {
-      name: /Require approval before publishing/i,
-    });
-    // Ensure it's ON — don't toggle if already checked (idempotent).
-    if (!(await requireCheckbox.isChecked())) {
-      await requireCheckbox.check();
-    }
-
-    await page.getByRole("button", { name: /Save settings/i }).click();
-    await page.waitForLoadState("networkidle");
-
-    // ── Logout and switch to Sarah ─────────────────────────────────────
-    await logout(page);
-    await loginAsCreator(page, CREATOR_EMAILS[0]);
-
-    const opened = await openBrandCampaign(page);
-    test.skip(
-      !opened,
-      "No brand campaign visible for Sarah — brand membership may not be seeded",
-    );
-
-    // Try to open the PlannerSlideout from the campaign detail page. The
-    // slideout may be opened via a "New Post" / "Schedule" CTA, which
-    // varies by build. If we can't find one, verify at least that the
-    // campaign detail page marks revenue as "Set by <brand>" (a proxy for
-    // brand-controlled state being applied).
-    const newPostBtn = page
-      .getByRole("button", { name: /new post|schedule|create post/i })
-      .first();
-
-    if (await newPostBtn.count()) {
-      await newPostBtn.click();
-      // The slideout renders the feedback row which shows "Required by
-      // <brand>" when the brand has required approval.
-      const lockedCopy = page
-        .getByText(/Required by .+/i)
-        .or(page.getByText(/requires approval/i));
-      await expect(lockedCopy.first()).toBeVisible({ timeout: 8_000 });
-    } else {
-      // Fallback assertion — the revenue card badge still confirms the
-      // campaign is brand-controlled for this creator.
-      await expect(page.getByText(/Set by /i).first()).toBeVisible({
-        timeout: 10_000,
-      });
-    }
-  });
-});
+// NOTE: the "Brand → creator: approval mode" flow was removed along with the
+// brand-approval system (Discord/Slack bots + the required-feedback toggle +
+// on-site approval). Posts now publish without any approval gate.
 
 test.describe("Brand → creator: default hashtags", () => {
   test("brand updates default hashtags → Sarah sees them on campaign", async ({

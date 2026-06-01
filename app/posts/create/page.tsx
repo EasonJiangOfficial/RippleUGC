@@ -46,12 +46,6 @@ interface CampaignAccount {
   provider?: string | null;
 }
 
-interface MessagingIntegrationInfo {
-  id: string;
-  platform: string;
-  approvalRequired: boolean;
-}
-
 interface Campaign {
   id: string;
   name: string;
@@ -59,10 +53,7 @@ interface Campaign {
   dailyVideos?: number;
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
-  messagingIntegrations?: MessagingIntegrationInfo[];
   brandId?: string | null;
-  requireApproval?: boolean;
-  approvalMode?: "NONE" | "ON_SITE" | "DISCORD" | "SLACK" | null;
   brand?: { id: string; brandName: string | null; name?: string | null } | null;
 }
 
@@ -287,8 +278,7 @@ export default function CreatePostPage() {
           // Reset form for new config
           setSelectedFolderId("");
           setSelectedFolderName("");
-          const campaign = campaigns.find((c) => c.id === driveCampaignId);
-          setAutoApprove((campaign?.messagingIntegrations?.length ?? 0) > 0);
+          setAutoApprove(true);
           setScheduleMode("interval");
           setScheduleInterval(3);
           const validIds = driveCampaignAccounts.map((a) => a.id);
@@ -654,11 +644,6 @@ export default function CreatePostPage() {
               tokenExpiresAt: a.tokenExpiresAt,
               provider: a.provider ?? null,
             }))}
-            campaignMessagingIntegrations={(campaign?.messagingIntegrations ?? []).map((m) => ({
-              id: m.id,
-              platform: m.platform,
-              approvalRequired: m.approvalRequired,
-            }))}
             campaigns={campaigns.map((c) => ({
               id: c.id,
               name: c.name,
@@ -671,15 +656,8 @@ export default function CreatePostPage() {
                 tokenExpiresAt: a.tokenExpiresAt,
                 provider: a.provider ?? null,
               })),
-              messagingIntegrations: (c.messagingIntegrations ?? []).map((m) => ({
-                id: m.id,
-                platform: m.platform,
-                approvalRequired: m.approvalRequired,
-              })),
               brandId: c.brandId ?? null,
               brandName: c.brand?.brandName ?? c.brand?.name ?? null,
-              requireApproval: c.requireApproval ?? false,
-              approvalMode: c.approvalMode ?? null,
             }))}
             prefillDate={slideoutDate}
             existingPostId={slideoutPostId}
@@ -716,7 +694,6 @@ export default function CreatePostPage() {
             username: a.username,
             tokenExpiresAt: a.tokenExpiresAt ?? null,
           })),
-          hasMessaging: (c.messagingIntegrations?.length ?? 0) > 0,
         }))}
         onBatchComplete={() => {
           setBatchModalOpen(false);
@@ -1044,62 +1021,6 @@ export default function CreatePostPage() {
                         </div>
                       )}
                     </div>
-
-                    {/* Auto submit for feedback toggle */}
-                    {(() => {
-                      const isBrandCampaign = !!driveCampaign?.brandId;
-                      const brandRequireApproval = driveCampaign?.requireApproval === true;
-                      const brandMode = driveCampaign?.approvalMode ?? null;
-                      const brandLocked = isBrandCampaign && brandRequireApproval;
-                      const hasMessaging = (driveCampaign?.messagingIntegrations?.length ?? 0) > 0;
-                      const effectiveOn = brandLocked ? true : autoApprove;
-                      const canToggle = !brandLocked && (hasMessaging || autoApprove);
-                      const methodLabel =
-                        brandMode === "ON_SITE"
-                          ? "on-site review"
-                          : brandMode === "DISCORD"
-                            ? "Discord review"
-                            : brandMode === "SLACK"
-                              ? "Slack review"
-                              : null;
-                      return (
-                        <div>
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm font-medium text-themed">
-                              Auto submit for feedback
-                              {brandLocked && methodLabel && (
-                                <span className="ml-2 text-[10px] font-normal text-themed-dim">
-                                  (Required — {methodLabel})
-                                </span>
-                              )}
-                            </span>
-                            <Toggle
-                              checked={effectiveOn}
-                              onChange={() => {
-                                if (!canToggle) return;
-                                setAutoApprove(!autoApprove);
-                              }}
-                              disabled={!canToggle}
-                              ariaLabel="Auto submit for feedback"
-                              tone="blue"
-                            />
-                          </div>
-                          {brandLocked ? (
-                            <p className="text-xs text-themed-dim mt-1">
-                              {brandMode === "ON_SITE"
-                                ? "This brand program requires in-app approval. Drive uploads will queue for review before publishing."
-                                : `This brand program requires approval via ${brandMode === "DISCORD" ? "Discord" : "Slack"}.`}
-                            </p>
-                          ) : (
-                            !hasMessaging && (
-                              <p className="text-xs text-amber-400 mt-1">
-                                Connect Discord or Slack to this campaign first to enable feedback.
-                              </p>
-                            )
-                          )}
-                        </div>
-                      );
-                    })()}
 
                     {/* Action buttons */}
                     <div className="flex items-center gap-3 pt-2">
