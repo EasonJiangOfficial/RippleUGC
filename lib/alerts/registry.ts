@@ -29,6 +29,7 @@ export const ALERT_SOURCES = {
   ENGAGEMENT: "worker/engagement",
   WARMUP: "worker/warmup",
   DRIVE_WATCH: "worker/drive-watch",
+  WORKER_PROCESS: "worker/process",
   MATCH_VIDEOS: "worker/match-videos",
   ALERT_WEBHOOK_DISPATCH: "worker/alert-webhook-dispatch",
   EXAMPLE_VIDEO: "worker/example-video",

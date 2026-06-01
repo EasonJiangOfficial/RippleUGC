@@ -135,6 +135,69 @@ import "./media-url-backfill";
 // codex-revised ambiguous-result safeguard against double-sends.
 import "./email-outbox";
 
+// ─── Process-level safety net (pre-launch hardening) ─────────────────────────
+// The crons below are scheduled as fire-and-forget `void safeWithCronLock(...)`.
+// Before this, a single rejected cron promise (e.g. a transient Redis blip)
+// became an unhandledRejection that crashed the ENTIRE worker — taking
+// publishing, billing reconciliation, token refresh and email drain down at
+// once. These handlers keep the worker alive through transient async failures
+// (log + alert instead of crash), and restart cleanly on a truly unknown
+// synchronous uncaught exception.
+process.on("unhandledRejection", (reason) => {
+  const err = reason instanceof Error ? reason : new Error(String(reason));
+  console.error("[worker] UNHANDLED REJECTION:", err);
+  // Do NOT exit — one rejected cron/job promise must not take down every other
+  // cron. Surface it via an alert for investigation.
+  void recordAlert({
+    severity: "ERROR",
+    source: ALERT_SOURCES.WORKER_PROCESS,
+    code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+    message: `Unhandled promise rejection: ${err.message}`,
+    error: err,
+  }).catch(() => {});
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("[worker] UNCAUGHT EXCEPTION — exiting for clean restart:", err);
+  // Process state is unknown after an uncaught synchronous exception; alert,
+  // give it a moment to flush, then exit non-zero so the orchestrator restarts.
+  void recordAlert({
+    severity: "CRITICAL",
+    source: ALERT_SOURCES.WORKER_PROCESS,
+    code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+    message: `Uncaught exception: ${err.message}`,
+    error: err,
+  })
+    .catch(() => {})
+    .finally(() => {
+      setTimeout(() => process.exit(1), 1000).unref();
+    });
+});
+
+/**
+ * Wrapper around withCronLock that NEVER rejects — logs + alerts on failure so
+ * a fire-and-forget `void safeWithCronLock(...)` cron tick can't produce an
+ * unhandledRejection. Same signature as withCronLock; used for every cron tick.
+ */
+function safeWithCronLock(
+  name: string,
+  ttlMs: number,
+  fn: () => Promise<unknown>,
+): Promise<unknown> {
+  return withCronLock(name, ttlMs, fn).catch((err) => {
+    console.error(`[cron:${name}] failed:`, err);
+    return recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.WORKER_PROCESS,
+      code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+      message: `Cron "${name}" failed: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+      error: err,
+    }).catch(() => {});
+  });
+}
+
 /** Helper to record a service heartbeat after a cron/job run. */
 async function heartbeat(
   service: ServiceName,
@@ -1247,7 +1310,7 @@ if (!PUBLISH_WORKER_DISABLED) {
   );
   // Then every 60s on a single replica.
   cron.schedule("* * * * *", () => {
-    void withCronLock("publish-stuck-recovery", 5 * 60 * 1000, async () => {
+    void safeWithCronLock("publish-stuck-recovery", 5 * 60 * 1000, async () => {
       await recoverStuckPublishingTargets();
     });
   });
@@ -1401,7 +1464,7 @@ matchWorker.on("failed", (job, err) => {
 cron.schedule("0 2 * * *", () => {
   // 15 min TTL — refreshes every expiring token across all accounts; comfortably
   // covers the worst-case run while still auto-expiring on a crashed replica.
-  void withCronLock("token-refresh", 15 * 60 * 1000, async () => {
+  void safeWithCronLock("token-refresh", 15 * 60 * 1000, async () => {
     console.log("[cron] Running token refresh...");
     const start = Date.now();
     try {
@@ -1428,7 +1491,7 @@ cron.schedule("0 2 * * *", () => {
 cron.schedule("0 4 * * *", () => {
   // 15 min TTL — scans every brand's inspiration sources; daily job with ample
   // headroom over its worst-case runtime.
-  void withCronLock("inspiration-reconciler", 15 * 60 * 1000, async () => {
+  void safeWithCronLock("inspiration-reconciler", 15 * 60 * 1000, async () => {
     console.log("[cron] Reconciling brand inspiration sources...");
     const start = Date.now();
     try {
@@ -1463,7 +1526,7 @@ cron.schedule("0 4 * * *", () => {
 cron.schedule("0 9 * * *", () => {
   // 10 min TTL — one email per user with expiring tokens; bounded by email
   // provider throughput.
-  void withCronLock("token-expiry-alerts", 10 * 60 * 1000, async () => {
+  void safeWithCronLock("token-expiry-alerts", 10 * 60 * 1000, async () => {
     console.log("[cron] Checking for expiring tokens to send alerts...");
     try {
       const now = new Date();
@@ -1534,7 +1597,7 @@ cron.schedule("0 9 * * *", () => {
 // The narrow 24h windows keep each user from being emailed more than once.
 cron.schedule("30 9 * * *", () => {
   // 10 min TTL — one email per affected user; bounded by email throughput.
-  void withCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
+  void safeWithCronLock("trial-end-alerts", 10 * 60 * 1000, async () => {
     console.log("[cron] Checking for trials ending / just ended...");
     try {
       const now = new Date();
@@ -1599,7 +1662,7 @@ cron.schedule("30 9 * * *", () => {
 
 cron.schedule("30 3 * * *", () => {
   // 10 min TTL — daily run; never overruns into the next day.
-  void withCronLock("alert-cleanup", 10 * 60 * 1000, async () => {
+  void safeWithCronLock("alert-cleanup", 10 * 60 * 1000, async () => {
     console.log("[cron] Running alert cleanup...");
     const start = Date.now();
     try {
@@ -1636,7 +1699,7 @@ cron.schedule("30 3 * * *", () => {
 
 cron.schedule("0 5 * * *", () => {
   // 15 min TTL — full sweep over every paying user; well under the daily cadence.
-  void withCronLock("stripe-reconciliation", 15 * 60 * 1000, async () => {
+  void safeWithCronLock("stripe-reconciliation", 15 * 60 * 1000, async () => {
     // Reconcile needs a Stripe client. Worker services that don't carry
     // STRIPE_SECRET_KEY (the primary plan sync runs via webhooks on the web
     // app) should skip quietly instead of firing a daily ERROR alert.
@@ -1696,7 +1759,7 @@ cron.schedule("0 5 * * *", () => {
 
 cron.schedule("*/15 * * * *", () => {
   // 5 min TTL — well under the 15-min interval.
-  void withCronLock("heartbeat-staleness", 5 * 60 * 1000, async () => {
+  void safeWithCronLock("heartbeat-staleness", 5 * 60 * 1000, async () => {
     try {
       const { checkHeartbeatStaleness } = await import("@/lib/alerts/heartbeat-staleness");
       const report = await checkHeartbeatStaleness();
@@ -1720,7 +1783,7 @@ cron.schedule("*/15 * * * *", () => {
 
 cron.schedule("*/30 * * * *", () => {
   // 5 min TTL — well under the 30-min interval.
-  void withCronLock("alert-health-probe", 5 * 60 * 1000, async () => {
+  void safeWithCronLock("alert-health-probe", 5 * 60 * 1000, async () => {
     try {
       const { runSyntheticAlertHealth } = await import("@/lib/alerts/synthetic-health");
       await runSyntheticAlertHealth();
@@ -1737,7 +1800,7 @@ cron.schedule("*/30 * * * *", () => {
 cron.schedule("0 * * * *", () => {
   // 5 min TTL — only enqueues scrape jobs (the actual scraping runs in BullMQ
   // workers); well under the hourly interval so a later tick can re-acquire.
-  void withCronLock("inspiration-refresh", 5 * 60 * 1000, async () => {
+  void safeWithCronLock("inspiration-refresh", 5 * 60 * 1000, async () => {
     // Runs every hour but only acts when the hour matches the configured refresh hour
     try {
       const { getSiteSettings } = await import("@/lib/site-settings");
@@ -1789,7 +1852,7 @@ cron.schedule("0 * * * *", () => {
 cron.schedule("0 6 * * *", () => {
   // 60 min TTL — worst case 1000 videos × 500 ms pace ≈ 9 min real time,
   // well under the lock window.
-  void withCronLock("popular-creator-metric-refresh", 60 * 60 * 1000, async () => {
+  void safeWithCronLock("popular-creator-metric-refresh", 60 * 60 * 1000, async () => {
     console.log("[cron] Enqueuing popular-creator metric refresh tick...");
     try {
       await popularCreatorMetricRefreshQueue.add(
@@ -2369,7 +2432,7 @@ driveWatchWorker.on("failed", (job, err) => {
 cron.schedule("*/45 * * * *", () => {
   // 20 min TTL — loops active Drive folders refreshing Google tokens. Kept well
   // below the 45 min interval so it auto-expires before the next tick.
-  void withCronLock("drive-token-refresh", 20 * 60 * 1000, async () => {
+  void safeWithCronLock("drive-token-refresh", 20 * 60 * 1000, async () => {
     try {
       const folders = await prisma.driveWatchFolder.findMany({
         where: { isActive: true, driveRefreshToken: { not: null } },
@@ -2415,7 +2478,7 @@ cron.schedule("*/45 * * * *", () => {
 // skips. The 50 min TTL (under the hourly interval) covers a long all-user run
 // while still auto-expiring before the next tick if a replica crashes.
 cron.schedule("0 * * * *", () => {
-  void withCronLock("auto-refresh-views", 50 * 60 * 1000, async () => {
+  void safeWithCronLock("auto-refresh-views", 50 * 60 * 1000, async () => {
     const start = Date.now();
     try {
     const { getSiteSettings } = await import("@/lib/site-settings");
