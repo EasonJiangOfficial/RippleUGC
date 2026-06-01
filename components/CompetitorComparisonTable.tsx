@@ -8,13 +8,16 @@ const competitors = [
   {
     name: "RippleUGC",
     highlight: true,
-    startingPrice: "$20/mo",
+    // Keep in sync with PRICING (lib/pricing-display.ts: Pro $29/mo, Max
+    // $49/mo) and PLAN_LIMITS (lib/plan.ts: Pro 10/day, Max 25/day). Monthly
+    // rates, to match the competitor columns' monthly basis.
+    startingPrice: "$29/mo",
     freePlan: true,
     freePlanDetail: "7-day free trial",
-    maxPosts: "30/day ($20/mo)",
+    maxPosts: "25/day ($49/mo)",
     videoFirst: true,
     creatorPayments: true,
-    teamCollaboration: "Pro ($20/mo)",
+    teamCollaboration: "Pro ($29/mo)",
     videoAutoApproval: true,
     platforms: "Instagram, TikTok",
   },
