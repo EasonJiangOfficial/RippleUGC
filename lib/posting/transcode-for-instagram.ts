@@ -59,6 +59,19 @@ interface ProbeResult {
   containerFormats: string[];
 }
 
+/**
+ * Thrown when a video cannot be decoded by ffprobe (truncated/corrupt source —
+ * e.g. a missing moov atom or "Invalid data found") or has no video stream.
+ * Lets callers distinguish "the source is broken → fail the post" from a
+ * transcode-tool hiccup on an otherwise-valid file.
+ */
+export class VideoDecodeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VideoDecodeError";
+  }
+}
+
 async function probeWithFfprobe(localPath: string): Promise<ProbeResult> {
   const { stdout } = await execFileAsync(
     "ffprobe",
@@ -225,7 +238,7 @@ export async function ensureInstagramCompatible(
     probe = await probeWithFfprobe(sourceLocalPath);
   } catch (err) {
     await fsPromises.unlink(sourceLocalPath).catch(() => {});
-    throw new Error(
+    throw new VideoDecodeError(
       `[transcode] ffprobe failed for ${originalStoragePath}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
@@ -272,4 +285,41 @@ export async function ensureInstagramCompatible(
     `[transcode] ${originalStoragePath} ${action} → cached at ${compatPath}`,
   );
   return { storagePath: compatPath, action };
+}
+
+/**
+ * Pre-publish gate: validate that a stored video is actually decodable and
+ * contains a video stream. Throws VideoDecodeError if ffprobe can't read it
+ * (corrupt/truncated — e.g. a missing moov atom) or there's no video stream.
+ *
+ * Used for ALL publish targets (not just Instagram, whose transcoder already
+ * probes) so a corrupt source — e.g. a truncated Google Drive import — fails
+ * the post with a clear reason instead of being shipped as a broken asset that
+ * the platforms reject. Downloads to /tmp and always cleans up.
+ */
+export async function assertDecodableVideo(
+  originalStoragePath: string,
+): Promise<void> {
+  const ext = getExtension(originalStoragePath);
+  const localPath = join(tmpdir(), `${randomUUID()}.${ext || "bin"}`);
+  try {
+    await downloadToLocalFile(originalStoragePath, localPath);
+    let probe: ProbeResult;
+    try {
+      probe = await probeWithFfprobe(localPath);
+    } catch (err) {
+      throw new VideoDecodeError(
+        `ffprobe could not decode ${originalStoragePath}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    if (!probe.videoCodec) {
+      throw new VideoDecodeError(
+        `${originalStoragePath} has no decodable video stream`,
+      );
+    }
+  } finally {
+    await fsPromises.unlink(localPath).catch(() => {});
+  }
 }

@@ -578,8 +578,19 @@ async function pollPostForMePublish(socialPostId: string): Promise<string> {
     }
     // success undefined + no platform_data.id yet → still processing.
   }
+  // One final check before giving up: a failure reason may have landed just
+  // before the deadline. Surface it instead of a bare "timeout" so the cause
+  // (often a corrupt/rejected video) isn't lost.
+  const last = await fetchPostForMePublishResult(socialPostId).catch(() => null);
+  const lastInfo = last?.error
+    ? `; last status: ${
+        typeof last.error === "string" ? last.error : JSON.stringify(last.error)
+      }`
+    : last?.success === false
+      ? "; last status: failed (no detail)"
+      : "";
   throw new Error(
-    `POST_FOR_ME publish ${socialPostId} did not complete within timeout`,
+    `POST_FOR_ME publish ${socialPostId} did not complete within timeout${lastInfo}`,
   );
 }
 
