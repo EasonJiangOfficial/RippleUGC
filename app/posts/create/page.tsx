@@ -290,19 +290,30 @@ export default function CreatePostPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driveCampaignId]);
 
-  // ─── Initialize custom times based on daily target ─────────────────────────
+  // ─── Keep custom-time slots in sync with the campaign's videos/day target ──
+  // The number of custom post times always equals the campaign's daily video
+  // target. This runs for BOTH a brand-new config AND an already-saved Drive
+  // watcher (driveWatch is in the deps), so raising/lowering videos/day in
+  // campaign settings re-expands or trims the slot list to match — previously
+  // this only ran for new configs (`!driveWatch`), so an existing watcher kept
+  // a stale slot count after the target changed. When the count already matches
+  // we keep the saved/edited times untouched; only a count mismatch regenerates
+  // the even 9am–9pm spread. The functional updater reads the freshest value so
+  // it doesn't race the async config-load effect above.
   useEffect(() => {
-    if (!driveWatch && dailyTarget > 0) {
-      const times: string[] = [];
+    if (dailyTarget <= 0) return;
+    setCustomTimes((prev) => {
+      if (prev.length === dailyTarget) return prev; // count matches — keep times
       const startHour = 9;
       const endHour = 21;
-      const step = Math.floor((endHour - startHour) / dailyTarget);
+      const step = Math.max(1, Math.floor((endHour - startHour) / dailyTarget));
+      const times: string[] = [];
       for (let i = 0; i < dailyTarget; i++) {
-        const hour = startHour + i * step;
+        const hour = Math.min(endHour, startHour + i * step);
         times.push(`${String(hour).padStart(2, "0")}:00`);
       }
-      setCustomTimes(times);
-    }
+      return times;
+    });
   }, [dailyTarget, driveWatch]);
 
   // ─── Auto-select all accounts when campaign changes (no existing config) ───

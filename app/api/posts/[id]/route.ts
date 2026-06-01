@@ -20,7 +20,9 @@ import {
 import { canCreatePost } from "@/lib/plan";
 
 const patchSchema = z.object({
-  description: z.string().min(1).max(2200).optional(),
+  // Caption is optional and may be cleared to empty — a post can have no
+  // caption. Only the length ceiling is enforced.
+  description: z.string().max(2200).optional(),
   hashtags: z.string().max(2200).nullable().optional(),
   script: z.string().max(5000).optional().nullable(),
   scheduledAt: z.string().datetime().optional(),
