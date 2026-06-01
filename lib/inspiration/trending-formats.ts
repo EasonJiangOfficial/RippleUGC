@@ -259,12 +259,21 @@ export async function listPublishedTrendingFormats(
     include: formatInclude,
   });
 
-  return formats.map(toFormatView).map((f) => ({
-    ...f,
-    exampleVideos: f.exampleVideos.filter(
-      (v) => v.fetchStatus === "OK" && Boolean(v.thumbnailUrl?.trim()),
-    ),
-  }));
+  return formats
+    // A format must be backed by 2+ posts. clusterMemberCount is the discovery
+    // member count: single-video viral formats are 1, real clusters are ≥5, and
+    // admin-authored formats are null (no count) — so keep null + ≥2 and drop
+    // the 1-post viral singletons that earlier discovery created. New ones are
+    // no longer produced (see ALLOW_SINGLE_VIDEO_VIRAL_FORMATS in
+    // format-discovery.ts); this also hides any already in the DB.
+    .filter((f) => f.clusterMemberCount === null || f.clusterMemberCount >= 2)
+    .map(toFormatView)
+    .map((f) => ({
+      ...f,
+      exampleVideos: f.exampleVideos.filter(
+        (v) => v.fetchStatus === "OK" && Boolean(v.thumbnailUrl?.trim()),
+      ),
+    }));
 }
 
 // ─── Write ──────────────────────────────────────────────────────────────────

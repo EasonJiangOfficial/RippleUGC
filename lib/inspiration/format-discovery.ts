@@ -248,6 +248,14 @@ export async function discoverFormatCandidates(
 ): Promise<ClusterCandidate[]> {
   const minClusterSize = Math.max(opts.minClusterSize ?? 5, 2);
   const cosineThreshold = Math.min(Math.max(opts.cosineThreshold ?? 0.85, 0), 1);
+  // Single-video viral formats are DISABLED by default: a format must be backed
+  // by 2+ posts ("don't make a format unless it's 2 or more posts"). Clusters
+  // already require minClusterSize (≥5); this gates ONLY the viral-velocity
+  // exception that promoted a lone viral video as a singleton. Behind an env
+  // flag so it can be re-enabled without re-deriving the logic — read per-call
+  // (not at module load) so it can be toggled at runtime and in tests.
+  const ALLOW_SINGLE_VIDEO_VIRAL_FORMATS =
+    process.env.FORMAT_ALLOW_SINGLE_VIDEO_VIRAL === "true";
   const maxCandidates = Math.max(opts.maxCandidates ?? 10, 1);
   const recencyDays = Math.max(opts.recencyDays ?? 90, 1);
   const maxRows = Math.min(
@@ -365,7 +373,11 @@ export async function discoverFormatCandidates(
       // It must also be a SCRIPTED talking-head (a real transcription with at
       // least a sentence or two). A viral skit — no/few spoken words — is NOT a
       // format, so a missing/too-short transcript disqualifies the singleton.
-      if (isViralVelocity(seed) && isScriptedTranscript(seed.transcript)) {
+      if (
+        ALLOW_SINGLE_VIDEO_VIRAL_FORMATS &&
+        isViralVelocity(seed) &&
+        isScriptedTranscript(seed.transcript)
+      ) {
         candidates.push(await buildCandidate([seed], true));
         // Claim the WHOLE similarity island (not just the seed). The other
         // members are within `cosineThreshold` (default 0.85 — deliberately
@@ -397,7 +409,11 @@ export async function discoverFormatCandidates(
       // the format is anchored to the proven video; the rest of the series is
       // marked used so it does not re-seed. Same scripted-talking-head gate as
       // the size branch: a viral skit (no/short transcript) is NOT a format.
-      if (isViralVelocity(seed) && isScriptedTranscript(seed.transcript)) {
+      if (
+        ALLOW_SINGLE_VIDEO_VIRAL_FORMATS &&
+        isViralVelocity(seed) &&
+        isScriptedTranscript(seed.transcript)
+      ) {
         candidates.push(await buildCandidate([seed], true));
         for (const m of members) used.add(keyOf(m.kind, m.id));
         continue;
