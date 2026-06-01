@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
@@ -16,6 +16,16 @@ import { useToast } from "@/lib/toast-context";
 import { Toggle } from "@/components/ui/Toggle";
 
 import { openOAuthPopup } from "@/lib/oauth-popup";
+import {
+  CONNECT_PHASE1_MAX_ATTEMPTS,
+  CONNECT_PHASE2_MAX_ATTEMPTS,
+  CONNECT_POLL_INTERVAL_MS,
+  CONNECT_POPUP_CLOSED_GRACE_MS,
+  CONNECT_SPINNER_CAP_MS,
+  CONNECT_STABLE_COUNT_TARGET,
+  nextStableCount,
+  shouldStopFeedPoll,
+} from "@/lib/oauth-connect-helpers";
 
 function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0";
@@ -88,6 +98,27 @@ export default function AccountsPage() {
     null,
   );
   const pollingActiveRef = useRef(false);
+  // True while an OAuth popup is in-flight. Lets the popup-closed watchdog
+  // + the hard-cap timeout know a connect is still pending so they only
+  // act when no completion signal has arrived yet.
+  const oauthPendingRef = useRef(false);
+
+  // Track every timer the connect flow spawns so we can clear them on
+  // unmount + once polling concludes — otherwise the popup-closed interval
+  // and the spinner hard-cap keep firing on a navigated-away component
+  // (setState-on-unmounted warnings + a slow per-click leak). Mirrors the
+  // campaign page's hardened startConnect.
+  const connectTimersRef = useRef<{
+    interval: number | null;
+    timeouts: number[];
+  }>({ interval: null, timeouts: [] });
+  const clearConnectTimers = useCallback(() => {
+    const { interval, timeouts } = connectTimersRef.current;
+    if (interval !== null) window.clearInterval(interval);
+    for (const t of timeouts) window.clearTimeout(t);
+    connectTimersRef.current = { interval: null, timeouts: [] };
+  }, []);
+  useEffect(() => () => clearConnectTimers(), [clearConnectTimers]);
 
   const toast = useToast();
 
@@ -190,6 +221,10 @@ export default function AccountsPage() {
         if (first) handled.delete(first);
       }
 
+      // A completion signal reached us — the connect is no longer "pending"
+      // from the watchdog's POV (whether it succeeded or failed).
+      oauthPendingRef.current = false;
+
       const label = platformLabel[payload.platform as string] ?? "Account";
       if (payload.success) {
         toast.success(`${label} account connected!`);
@@ -203,6 +238,10 @@ export default function AccountsPage() {
         const reason = typeof payload.errorReason === "string" ? payload.errorReason : null;
         const explanation = reason ? reasonText[reason] ?? reason : "unknown error";
         toast.error(`${label} connection failed: ${explanation}`);
+        // Failure path: clear the connecting spinner the click set, since
+        // no account will arrive. Watchdogs are now obsolete.
+        setConnectingPlatform(null);
+        clearConnectTimers();
       }
     }
 
@@ -230,17 +269,32 @@ export default function AccountsPage() {
     function onFocus() {
       try {
         const raw = localStorage.getItem("oauth_signal");
-        if (!raw) return;
-        const payload = JSON.parse(raw) as { ts?: number };
-        // Only act on signals from the last 60 seconds — avoids re-firing
-        // for stale signals from previous OAuth sessions.
-        if (typeof payload.ts === "number" && Date.now() - payload.ts < 60_000) {
-          handle(payload as Parameters<typeof handle>[0]);
-          // Clear so a future focus doesn't trigger again
-          localStorage.removeItem("oauth_signal");
+        if (raw) {
+          const payload = JSON.parse(raw) as { ts?: number };
+          // Only act on signals from the last 60 seconds — avoids re-firing
+          // for stale signals from previous OAuth sessions.
+          if (
+            typeof payload.ts === "number" &&
+            Date.now() - payload.ts < 60_000
+          ) {
+            handle(payload as Parameters<typeof handle>[0]);
+            // Clear so a future focus doesn't trigger again
+            localStorage.removeItem("oauth_signal");
+            return;
+          }
         }
       } catch {
         // Ignore malformed entries
+      }
+      // Ultimate fallback: the user returned to this tab after an OAuth
+      // popup but NO usable signal was found — postMessage + storage both
+      // failed (COOP severs window.opener, popup blocked, or PFM's hosted
+      // full-page redirect, where none of those signals ever fire). Run the
+      // poll anyway off the platform recorded at click time so the account
+      // and its posts still appear without a manual refresh.
+      if (oauthPendingRef.current && pendingPlatformRef.current) {
+        oauthPendingRef.current = false;
+        void runConnectPolling(pendingPlatformRef.current);
       }
     }
 
@@ -273,9 +327,66 @@ export default function AccountsPage() {
   };
 
   // Begin a Connect popup, recording the platform for the focus fallback.
+  //
+  // The connecting spinner is set SYNCHRONOUSLY here (not inside
+  // runConnectPolling) so the placeholder card appears the instant the
+  // user clicks — the polling loop only fires once an OAuth signal
+  // arrives, which can be 10s+ later. Two watchdogs guarantee the spinner
+  // always resolves and the account/posts appear without a manual refresh,
+  // mirroring the campaign page's hardened flow:
+  //   1. popup-closed interval → force the poll if the popup closes and no
+  //      signal arrives (PFM hosted redirect + COOP, where postMessage /
+  //      storage / focus never reach the opener).
+  //   2. hard cap → clear the spinner after CONNECT_SPINNER_CAP_MS if a
+  //      poll never even started, so the UI is never trapped in a spinner.
   const startConnect = (platform: "instagram" | "tiktok" | "youtube") => {
+    oauthPendingRef.current = true;
     pendingPlatformRef.current = platform;
-    openOAuthPopup(`/api/oauth/${platform}`);
+    setConnectingPlatform(
+      platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
+    );
+
+    const popup = openOAuthPopup(`/api/oauth/${platform}`);
+
+    // Watchdog 1: when the popup closes, give the signal a grace window to
+    // arrive; if it doesn't, force the poll.
+    if (popup) {
+      const iv = window.setInterval(() => {
+        let closed = false;
+        try {
+          closed = popup.closed;
+        } catch {
+          closed = false;
+        }
+        if (!closed) return;
+        window.clearInterval(iv);
+        const t = window.setTimeout(() => {
+          if (!pollingActiveRef.current && oauthPendingRef.current) {
+            oauthPendingRef.current = false;
+            void runConnectPolling(platform);
+          }
+        }, CONNECT_POPUP_CLOSED_GRACE_MS);
+        connectTimersRef.current.timeouts.push(t);
+      }, 1000);
+      connectTimersRef.current.interval = iv;
+      // Safety: stop watching the popup after 10 min even if it never closes.
+      const safety = window.setTimeout(
+        () => window.clearInterval(iv),
+        10 * 60 * 1000,
+      );
+      connectTimersRef.current.timeouts.push(safety);
+    }
+
+    // Watchdog 2: hard cap on the spinner. If polling hasn't started by
+    // CONNECT_SPINNER_CAP_MS, clear loading state so the user is never
+    // trapped in an infinite spinner.
+    const cap = window.setTimeout(() => {
+      if (!pollingActiveRef.current) {
+        setConnectingPlatform(null);
+        oauthPendingRef.current = false;
+      }
+    }, CONNECT_SPINNER_CAP_MS);
+    connectTimersRef.current.timeouts.push(cap);
   };
 
   // Poll after a connect completes: reconcile the PFM account, then keep
@@ -293,7 +404,7 @@ export default function AccountsPage() {
       // avoid a stale closure inside the OAuth-listener effect.
       let newId: string | null = null;
       const before = new Set((await fetchAccounts()).map((a) => a.id));
-      for (let i = 0; i < 8 && !newId; i++) {
+      for (let i = 0; i < CONNECT_PHASE1_MAX_ATTEMPTS && !newId; i++) {
         await fetch("/api/accounts/sync-from-pfm", { method: "POST" }).catch(
           () => {},
         );
@@ -307,25 +418,40 @@ export default function AccountsPage() {
           fresh?.id ??
           data.find((a) => a.platform.toUpperCase() === P)?.id ??
           null;
-        if (!newId) await new Promise((r) => setTimeout(r, 3000));
+        if (!newId)
+          await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
       }
       setConnectingPlatform(null);
       if (!newId) return;
       // Phase 2 — sync: posts scrape in the background. Poll until the
       // account's post count stops climbing (data-driven, not a fixed
-      // timer) so the loading bar clears as soon as the feed is in.
+      // timer) so the loading bar clears as soon as the feed is in. The
+      // attempt cap guarantees this terminates even if the count never
+      // arrives (e.g. a brand-new account with zero posts) — the loading
+      // bar can never hang forever.
       setSyncingAccountIds((prev) => new Set(prev).add(newId!));
       let stableCount = 0;
       let prevMediaCount = -1;
-      for (let i = 0; i < 20 && stableCount < 2; i++) {
-        await new Promise((r) => setTimeout(r, 3000));
+      for (let i = 0; ; i++) {
+        await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
         const data = await fetchAccounts();
-        const count =
-          data.find((a) => a.id === newId)?.mediaCount ?? 0;
-        // Two consecutive equal, non-zero counts → the scrape settled.
-        if (count > 0 && count === prevMediaCount) stableCount++;
-        else stableCount = 0;
+        const count = data.find((a) => a.id === newId)?.mediaCount ?? 0;
+        stableCount = nextStableCount({
+          count,
+          prevCount: prevMediaCount,
+          stableCount,
+        });
         prevMediaCount = count;
+        if (
+          shouldStopFeedPoll({
+            attempt: i + 1,
+            maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            stableCount,
+            stableTarget: CONNECT_STABLE_COUNT_TARGET,
+          })
+        ) {
+          break;
+        }
       }
     } finally {
       setConnectingPlatform(null);
@@ -333,6 +459,9 @@ export default function AccountsPage() {
         setSyncingAccountIds(new Set());
       }
       pollingActiveRef.current = false;
+      // Watchdog timers from startConnect are obsolete once polling
+      // concludes (success or failure) — clear them so they don't leak.
+      clearConnectTimers();
     }
   };
 

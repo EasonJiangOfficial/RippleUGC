@@ -21,6 +21,14 @@ import {
   isPfmManaged,
   normalisePlatform,
   resolvePlatformLabel,
+  CONNECT_PHASE1_MAX_ATTEMPTS,
+  CONNECT_PHASE2_MAX_ATTEMPTS,
+  CONNECT_POLL_INTERVAL_MS,
+  CONNECT_POPUP_CLOSED_GRACE_MS,
+  CONNECT_SPINNER_CAP_MS,
+  CONNECT_STABLE_COUNT_TARGET,
+  nextStableCount,
+  shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 
 describe("oauth-connect-helpers — platform constants", () => {
@@ -127,5 +135,155 @@ describe("isPfmManaged", () => {
     expect(isPfmManaged("")).toBe(false);
     expect(isPfmManaged(null)).toBe(false);
     expect(isPfmManaged(undefined)).toBe(false);
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * Post-connect polling — loop bounds + termination
+ *
+ * These lock the user-visible guarantees behind the "connect shows
+ * loading but you still have to refresh" fix:
+ *   - The loading/syncing indicator ALWAYS resolves (attempt cap forces
+ *     a stop — no infinite spinner).
+ *   - The account shows BEFORE posts finish syncing (phase 1 reconcile is
+ *     separate from + shorter than the phase 2 feed scrape).
+ *   - The page keeps re-fetching while the feed count climbs (the stable
+ *     tracker resets on any change), so the videos land without a manual
+ *     refresh.
+ * ------------------------------------------------------------------ */
+describe("connect polling — constants", () => {
+  it("phase 1 (account reconcile) is shorter than phase 2 (feed scrape)", () => {
+    // The account row must surface fast so the connected account renders
+    // promptly; the feed scrape (videos/posts) is allowed to run longer in
+    // the background behind a non-blocking syncing indicator.
+    expect(CONNECT_PHASE1_MAX_ATTEMPTS).toBeGreaterThan(0);
+    expect(CONNECT_PHASE2_MAX_ATTEMPTS).toBeGreaterThan(
+      CONNECT_PHASE1_MAX_ATTEMPTS,
+    );
+  });
+
+  it("poll interval and watchdog timings are sane positive durations", () => {
+    expect(CONNECT_POLL_INTERVAL_MS).toBeGreaterThan(0);
+    expect(CONNECT_POPUP_CLOSED_GRACE_MS).toBeGreaterThan(0);
+    // The hard cap must outlast a full phase-1 reconcile plus signal
+    // latency — otherwise the spinner could be killed mid-reconcile.
+    expect(CONNECT_SPINNER_CAP_MS).toBeGreaterThan(
+      CONNECT_PHASE1_MAX_ATTEMPTS * CONNECT_POLL_INTERVAL_MS,
+    );
+  });
+
+  it("settles a scrape after two consecutive equal counts", () => {
+    expect(CONNECT_STABLE_COUNT_TARGET).toBe(2);
+  });
+});
+
+describe("nextStableCount", () => {
+  it("increments when the new count equals the previous non-zero count", () => {
+    expect(nextStableCount({ count: 5, prevCount: 5, stableCount: 0 })).toBe(1);
+    expect(nextStableCount({ count: 5, prevCount: 5, stableCount: 1 })).toBe(2);
+  });
+
+  it("resets to 0 when the count changes (feed still scraping)", () => {
+    // The count climbing means posts are still landing — the loop must keep
+    // re-fetching, NOT settle early. This is what makes videos appear
+    // without a manual refresh.
+    expect(nextStableCount({ count: 7, prevCount: 5, stableCount: 1 })).toBe(0);
+    expect(nextStableCount({ count: 5, prevCount: 7, stableCount: 1 })).toBe(0);
+  });
+
+  it("never settles on a zero count (a 0-post account is not 'synced')", () => {
+    expect(nextStableCount({ count: 0, prevCount: 0, stableCount: 1 })).toBe(0);
+    expect(nextStableCount({ count: 0, prevCount: -1, stableCount: 0 })).toBe(0);
+  });
+});
+
+describe("shouldStopFeedPoll", () => {
+  const target = CONNECT_STABLE_COUNT_TARGET;
+  const max = CONNECT_PHASE2_MAX_ATTEMPTS;
+
+  it("stops once the count has been stable for the target streak", () => {
+    expect(
+      shouldStopFeedPoll({
+        attempt: 3,
+        maxAttempts: max,
+        stableCount: target,
+        stableTarget: target,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps polling while the feed is still settling", () => {
+    expect(
+      shouldStopFeedPoll({
+        attempt: 3,
+        maxAttempts: max,
+        stableCount: target - 1,
+        stableTarget: target,
+      }),
+    ).toBe(false);
+  });
+
+  it("ALWAYS terminates at the attempt cap even if the count never settles", () => {
+    // CRITICAL: this is the guarantee that the syncing indicator can never
+    // spin forever. A brand-new account whose feed never returns posts
+    // (count stuck at 0 → stableCount stuck at 0) must still stop the loop.
+    expect(
+      shouldStopFeedPoll({
+        attempt: max,
+        maxAttempts: max,
+        stableCount: 0,
+        stableTarget: target,
+      }),
+    ).toBe(true);
+    expect(
+      shouldStopFeedPoll({
+        attempt: max + 1,
+        maxAttempts: max,
+        stableCount: 0,
+        stableTarget: target,
+      }),
+    ).toBe(true);
+  });
+
+  it("simulated full loop: stops only at settle or cap, never hangs", () => {
+    // Drive the exact loop the pages run: a count that climbs forever would
+    // hang WITHOUT the cap; assert the loop terminates regardless.
+    function runLoop(counts: number[]): { attempts: number; stopped: boolean } {
+      let stableCount = 0;
+      let prevCount = -1;
+      for (let i = 0; ; i++) {
+        const count = counts[Math.min(i, counts.length - 1)] ?? 0;
+        stableCount = nextStableCount({ count, prevCount, stableCount });
+        prevCount = count;
+        if (
+          shouldStopFeedPoll({
+            attempt: i + 1,
+            maxAttempts: max,
+            stableCount,
+            stableTarget: target,
+          })
+        ) {
+          return { attempts: i + 1, stopped: true };
+        }
+      }
+    }
+
+    // Settles early once the count holds: 10, 10 → stop on the 2nd equal.
+    const settled = runLoop([5, 8, 10, 10, 10]);
+    expect(settled.stopped).toBe(true);
+    expect(settled.attempts).toBeLessThan(max);
+
+    // Count climbs every single attempt → never "stable" → the cap is the
+    // only thing that stops it. Must terminate at exactly `max`.
+    const everClimbing = runLoop(
+      Array.from({ length: max + 5 }, (_, i) => i + 1),
+    );
+    expect(everClimbing.stopped).toBe(true);
+    expect(everClimbing.attempts).toBe(max);
+
+    // Zero posts forever (account with an empty feed) → cap stops it.
+    const empty = runLoop([0]);
+    expect(empty.stopped).toBe(true);
+    expect(empty.attempts).toBe(max);
   });
 });

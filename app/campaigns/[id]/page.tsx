@@ -24,6 +24,13 @@ import {
   isPfmManaged,
   normalisePlatform,
   resolvePlatformLabel,
+  CONNECT_PHASE2_MAX_ATTEMPTS,
+  CONNECT_POLL_INTERVAL_MS,
+  CONNECT_POPUP_CLOSED_GRACE_MS,
+  CONNECT_SPINNER_CAP_MS,
+  CONNECT_STABLE_COUNT_TARGET,
+  nextStableCount,
+  shouldStopFeedPoll,
 } from "@/lib/oauth-connect-helpers";
 import {
   calcPay,
@@ -525,7 +532,7 @@ export default function CampaignDetailPage() {
             oauthPendingRef.current = false;
             void runConnectPolling(platform);
           }
-        }, 2000);
+        }, CONNECT_POPUP_CLOSED_GRACE_MS);
         connectTimersRef.current.timeouts.push(t);
       }, 1000);
       connectTimersRef.current.interval = iv;
@@ -541,7 +548,7 @@ export default function CampaignDetailPage() {
         setConnectingPlatform(null);
         oauthPendingRef.current = false;
       }
-    }, 90_000);
+    }, CONNECT_SPINNER_CAP_MS);
     connectTimersRef.current.timeouts.push(cap);
   };
 
@@ -601,8 +608,8 @@ export default function CampaignDetailPage() {
       setSyncingPlatform(P);
       let stableCount = 0;
       let prevVideoCount = -1;
-      for (let i = 0; i < 20 && stableCount < 2; i++) {
-        await new Promise((r) => setTimeout(r, 3000));
+      for (let i = 0; ; i++) {
+        await new Promise((r) => setTimeout(r, CONNECT_POLL_INTERVAL_MS));
         await fetchCampaign();
         const res = await fetch(`/api/campaigns/${id}/videos`, {
           cache: "no-store",
@@ -611,10 +618,25 @@ export default function CampaignDetailPage() {
           res && res.ok
             ? ((await res.json().catch(() => null))?.videos?.length ?? 0)
             : 0;
-        // Two consecutive equal, non-zero counts → the scrape has settled.
-        if (count > 0 && count === prevVideoCount) stableCount++;
-        else stableCount = 0;
+        stableCount = nextStableCount({
+          count,
+          prevCount: prevVideoCount,
+          stableCount,
+        });
         prevVideoCount = count;
+        // Two consecutive equal, non-zero counts → the scrape has settled.
+        // The attempt cap guarantees termination even if the count never
+        // arrives — the syncing bar can never hang forever.
+        if (
+          shouldStopFeedPoll({
+            attempt: i + 1,
+            maxAttempts: CONNECT_PHASE2_MAX_ATTEMPTS,
+            stableCount,
+            stableTarget: CONNECT_STABLE_COUNT_TARGET,
+          })
+        ) {
+          break;
+        }
       }
       setSyncingPlatform(null);
 

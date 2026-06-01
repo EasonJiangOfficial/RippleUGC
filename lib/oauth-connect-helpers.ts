@@ -101,3 +101,83 @@ export function isPfmManaged(
   const key = normalisePlatform(platformRaw);
   return key !== null && (PFM_MANAGED_PLATFORMS as readonly string[]).includes(key);
 }
+
+/* ------------------------------------------------------------------ *
+ * Post-connect polling loop — shared pure decisions
+ *
+ * Both the /accounts page and the /campaigns/[id] page run a poll after
+ * an OAuth connect completes: reconcile the account row (phase 1), then
+ * keep refetching while the platform feed scrapes in the background
+ * (phase 2). The feed scrape runs in a Next.js `after()` callback in
+ * `reconcilePfmAccounts`, so it is NOT done when the OAuth callback
+ * returns — the account row exists but its posts/videos land seconds
+ * later. The poll must therefore keep going until the count settles,
+ * and the loading indicator must ALWAYS terminate even if no count ever
+ * arrives. These pure helpers encode the loop bounds + termination rules
+ * so they can be unit-tested without a DOM, and so both pages share one
+ * source of truth (previously the campaign page had a watchdog layer the
+ * accounts page was missing — the root cause of "have to refresh for the
+ * spinner to stop and videos to show").
+ * ------------------------------------------------------------------ */
+
+/** Phase-1 (account-row reconcile) poll: attempts × delay. */
+export const CONNECT_PHASE1_MAX_ATTEMPTS = 8;
+/** Phase-2 (feed scrape) poll: attempts × delay. */
+export const CONNECT_PHASE2_MAX_ATTEMPTS = 20;
+/** Delay between every poll attempt, ms. */
+export const CONNECT_POLL_INTERVAL_MS = 3_000;
+/**
+ * Consecutive equal non-zero counts that mark the feed scrape "settled".
+ * Two in a row → the background scrape has stopped writing rows.
+ */
+export const CONNECT_STABLE_COUNT_TARGET = 2;
+/**
+ * Hard cap (ms) on the connecting spinner. If the OAuth signal never
+ * reaches the opener (popup blocked, COOP severs window.opener, PFM's
+ * hosted full-page redirect) AND the popup-closed watchdog never fires,
+ * the spinner must still clear so the user is never trapped. Sized to
+ * comfortably exceed phase 1 (8×3s = 24s) plus signal latency.
+ */
+export const CONNECT_SPINNER_CAP_MS = 90_000;
+/**
+ * Delay (ms) after the popup is detected closed before force-starting the
+ * poll. Gives the postMessage / storage signal a moment to arrive first so
+ * we don't double-fire (the poll itself is idempotent-guarded regardless).
+ */
+export const CONNECT_POPUP_CLOSED_GRACE_MS = 2_000;
+
+/**
+ * Decide whether the feed-scrape poll (phase 2) should stop.
+ *
+ * Stops when the synced count has been equal and non-zero for
+ * `CONNECT_STABLE_COUNT_TARGET` consecutive attempts (the scrape settled),
+ * OR when the attempt budget is exhausted (so the loading bar can never
+ * hang forever — termination is guaranteed by the attempt cap alone).
+ */
+export function shouldStopFeedPoll(input: {
+  readonly attempt: number;
+  readonly maxAttempts: number;
+  readonly stableCount: number;
+  readonly stableTarget: number;
+}): boolean {
+  if (input.attempt >= input.maxAttempts) return true;
+  return input.stableCount >= input.stableTarget;
+}
+
+/**
+ * Fold a freshly-observed count into the running stable-count tracker.
+ *
+ * Returns the next stable-count: incremented when the new count is
+ * non-zero and equal to the previous count, reset to 0 otherwise. Pure so
+ * the "two equal non-zero counts settle the scrape" rule is testable.
+ */
+export function nextStableCount(input: {
+  readonly count: number;
+  readonly prevCount: number;
+  readonly stableCount: number;
+}): number {
+  if (input.count > 0 && input.count === input.prevCount) {
+    return input.stableCount + 1;
+  }
+  return 0;
+}
