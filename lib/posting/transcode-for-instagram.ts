@@ -72,6 +72,48 @@ export class VideoDecodeError extends Error {
   }
 }
 
+/**
+ * ffprobe stderr/message markers that mean the MEDIA itself is undecodable
+ * (truncated/corrupt source). Kept tight so we only ever fail a post when
+ * ffprobe explicitly complained about the file's data.
+ */
+const MEDIA_DECODE_MARKERS = [
+  "moov atom not found",
+  "invalid data found",
+  "could not find codec",
+  "does not contain any stream",
+  "no streams",
+];
+
+/**
+ * Distinguish a genuine media-decode failure (→ VideoDecodeError → fail the
+ * post) from a tool/infra failure (→ rethrow → caller proceeds / falls back).
+ *
+ * CRITICAL: an infra failure must NEVER fail a valid post. So `ffprobe` being
+ * missing (ENOENT), killed/timed-out, exceeding maxBuffer, or returning
+ * malformed JSON are all treated as NON-media — only a non-zero exit whose
+ * stderr matches a known decode-failure marker counts as a media verdict.
+ */
+export function isMediaDecodeFailure(err: unknown): boolean {
+  const e = err as {
+    code?: unknown;
+    killed?: boolean;
+    signal?: unknown;
+    stderr?: unknown;
+    message?: string;
+  };
+  if (e?.code === "ENOENT") return false; // ffprobe binary not found
+  if (e?.killed === true || e?.signal) return false; // timeout / killed
+  if (typeof e?.code === "string" && e.code.toUpperCase().includes("MAXBUFFER")) {
+    return false; // ffprobe output too large — not a media verdict
+  }
+  if (err instanceof SyntaxError) return false; // JSON.parse on odd output
+  const haystack = `${typeof e?.stderr === "string" ? e.stderr : ""} ${
+    e?.message ?? ""
+  }`.toLowerCase();
+  return MEDIA_DECODE_MARKERS.some((m) => haystack.includes(m));
+}
+
 async function probeWithFfprobe(localPath: string): Promise<ProbeResult> {
   const { stdout } = await execFileAsync(
     "ffprobe",
@@ -238,14 +280,34 @@ export async function ensureInstagramCompatible(
     probe = await probeWithFfprobe(sourceLocalPath);
   } catch (err) {
     await fsPromises.unlink(sourceLocalPath).catch(() => {});
-    throw new VideoDecodeError(
-      `[transcode] ffprobe failed for ${originalStoragePath}: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    if (isMediaDecodeFailure(err)) {
+      throw new VideoDecodeError(
+        `[transcode] ffprobe could not decode ${originalStoragePath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    // Tool/infra failure (ffprobe missing, killed, oversized output, malformed
+    // JSON) — NOT a media verdict. Rethrow so the worker falls back to the
+    // original rather than failing a valid post.
+    throw err instanceof Error
+      ? err
+      : new Error(
+          `[transcode] ffprobe error for ${originalStoragePath}: ${String(err)}`,
+        );
   }
 
   console.log(
     `[transcode] Probe ${originalStoragePath}: ext=${ext} video=${probe.videoCodec} audio=${probe.audioCodec} containers=${probe.containerFormats.join(",")}`,
   );
+
+  // No video stream at all (e.g. an audio-only or non-video file) — a media
+  // verdict ffprobe can give on a "successful" probe. Fail rather than feed a
+  // streamless file into the transcoder (which would fall back to original).
+  if (!probe.videoCodec) {
+    await fsPromises.unlink(sourceLocalPath).catch(() => {});
+    throw new VideoDecodeError(
+      `${originalStoragePath} has no decodable video stream`,
+    );
+  }
 
   // 3. Already compliant → use original, don't waste S3 storage on a
   //    duplicate. Don't even create the .compat.mp4 cache key.
@@ -308,11 +370,16 @@ export async function assertDecodableVideo(
     try {
       probe = await probeWithFfprobe(localPath);
     } catch (err) {
-      throw new VideoDecodeError(
-        `ffprobe could not decode ${originalStoragePath}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
+      if (isMediaDecodeFailure(err)) {
+        throw new VideoDecodeError(
+          `ffprobe could not decode ${originalStoragePath}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+      // Tool/infra failure — not a media verdict. Rethrow as a plain error so
+      // the worker logs a warning and proceeds instead of failing a valid post.
+      throw err instanceof Error ? err : new Error(String(err));
     }
     if (!probe.videoCodec) {
       throw new VideoDecodeError(
