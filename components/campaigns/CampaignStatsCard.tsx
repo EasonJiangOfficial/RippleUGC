@@ -137,8 +137,17 @@ function platformLabel(platform: Platform): string {
 }
 
 function AccountRow({ account }: { account: ConnectedAccountSummary }) {
-  const followers = account.followersCount ?? 0;
-  const media = account.mediaCount ?? 0;
+  // Only show stats we actually have. PFM-connected accounts don't expose
+  // follower/media counts, so they come back null — render nothing rather
+  // than a misleading "0 followers · 0 posts". Real values (incl. a genuine
+  // 0 from a direct connect) still show.
+  const metaParts: string[] = [];
+  if (account.followersCount !== null) {
+    metaParts.push(`${fmtNumber(account.followersCount)} followers`);
+  }
+  if (account.mediaCount !== null) {
+    metaParts.push(`${fmtNumber(account.mediaCount)} posts`);
+  }
 
   return (
     <div className="flex items-center gap-3 surface-secondary border border-themed rounded-xl p-3">
@@ -166,9 +175,11 @@ function AccountRow({ account }: { account: ConnectedAccountSummary }) {
             {platformLabel(account.platform)}
           </span>
         </div>
-        <div className="text-xs text-themed-dim tabular-nums">
-          {fmtNumber(followers)} followers · {fmtNumber(media)} posts
-        </div>
+        {metaParts.length > 0 && (
+          <div className="text-xs text-themed-dim tabular-nums">
+            {metaParts.join(" · ")}
+          </div>
+        )}
       </div>
     </div>
   );

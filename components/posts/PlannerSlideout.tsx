@@ -363,10 +363,11 @@ export function PlannerSlideout({
   const needsCampaignPicker =
     !initialCampaignId && !draftCampaignId && !selectedCampaignId;
 
-  // Per-post warmup toggle. Defaults ON (matches existing behavior). When
-  // OFF, no pre/post warmup runs for this specific post even if the account
-  // has autoWarmup=true — and the scheduling buffer drops to ~30 seconds.
-  const [runWarmup, setRunWarmup] = useState(true);
+  // Per-post warmup toggle. Currently DISABLED in the UI (see the toggle
+  // below) and defaulted OFF, so no pre/post warmup runs before a post and
+  // the scheduling buffer drops to ~30 seconds. Kept as state (not removed)
+  // so re-enabling is a one-line change if warmup-before-posting returns.
+  const [runWarmup, setRunWarmup] = useState(false);
 
   // Per-TikTok-account settings keyed by connectedAccountId. Required by
   // TikTok's content sharing guidelines — privacy + interaction settings
@@ -2412,14 +2413,15 @@ export function PlannerSlideout({
           />
         </div>
 
-        {/* Warmup toggle (per-post override) */}
-        <div className="flex items-center justify-between">
+        {/* Warmup toggle (per-post override) — currently DISABLED: posts
+            publish immediately without a pre-publish warmup step. */}
+        <div className="flex items-center justify-between opacity-60">
           <div>
             <p className="text-sm font-medium text-themed">
               Run warmup before posting
             </p>
             <p className="text-xs text-themed-dim mt-0.5">
-              Pre-warms the session for ~5 min before publishing so the post lands reliably. Turn off for immediate publishing.
+              Warmup before posting is currently disabled — posts publish without a pre-warm step.
             </p>
           </div>
           <Toggle
@@ -2429,6 +2431,7 @@ export function PlannerSlideout({
             tone="blue"
             testId="warmup-toggle"
             className="flex-shrink-0 ml-3"
+            disabled
           />
         </div>
 
