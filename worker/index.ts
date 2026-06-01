@@ -945,9 +945,24 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
               "FAILED";
     await prisma.scheduledPost.update({
       where: { id: scheduledPostId },
-      data: { status: finalStatus },
+      data: {
+        status: finalStatus,
+        // When the post actually goes live, advance the creative phase to
+        // POSTED so it shows "Posted" and moves into the posted section of the
+        // planner — mirrors the publish-recovery path below. This is NOT a
+        // lock: creativePhase stays user-editable from any status, so the user
+        // can move it back afterward. Only set on a live result.
+        ...(finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED"
+          ? { creativePhase: "POSTED" }
+          : {}),
+      },
     });
-    publishPostEvent(scheduledPostId, { status: finalStatus });
+    publishPostEvent(scheduledPostId, {
+      status: finalStatus,
+      ...(finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED"
+        ? { creativePhase: "POSTED" }
+        : {}),
+    });
 
     await log(
       anyFailed ? "ERROR" : "INFO",

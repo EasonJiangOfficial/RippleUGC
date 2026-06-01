@@ -1,24 +1,25 @@
 /**
- * Regression guard: the publish worker must NEVER auto-write `creativePhase`.
+ * Contract: when the publish worker finishes a post, it advances the post's
+ * `creativePhase` to POSTED — but ONLY for a live outcome (PUBLISHED or
+ * PARTIALLY_PUBLISHED) — so the planner shows the post as "Posted" and moves
+ * it into the posted section.
  *
- * The earlier planner redesign included an auto-sync that flipped
- * `creativePhase` to `POSTED` whenever the worker decided a post was
- * PUBLISHED or PARTIALLY_PUBLISHED. The user explicitly rejected that —
- * `creativePhase` is a USER-CONTROLLED label (a creative-pipeline stage
- * the user moves manually) and the worker is forbidden from writing it.
+ * This is an INITIAL convenience write, NOT a lock: `creativePhase` stays
+ * user-editable from any status (enforced in app/api/posts/[id]/route.ts,
+ * which exempts creativePhase-only PATCHes from the editable-status gate), so
+ * the user can move the post back out of "Posted" afterward.
  *
- * This test asserts the property at the source level: the worker source
- * file must contain ZERO mentions of `creativePhase` in any of its
- * post-publish branches. We grep the worker source rather than booting
- * the full worker because the rule is "the worker has no writes to
- * creativePhase at all" — that's a static-source contract, not a runtime
- * one, and the source check catches every reintroduction immediately
- * regardless of which final-status branch the new code lands in.
+ * NOTE: this reverses the earlier "the worker must never write creativePhase"
+ * guard. The user explicitly requested that a video which actually posts be
+ * marked POSTED automatically (while remaining changeable). Both worker publish
+ * paths (the main publish loop and the publish-recovery cron) must therefore
+ * advance the phase to POSTED on a live result and leave it untouched for
+ * FAILED / CANCELLED outcomes.
  *
- * Covers all four publish outcomes the worker computes:
- *   PUBLISHED, PARTIALLY_PUBLISHED, FAILED, CANCELLED.
- * (If the source contains no `creativePhase` writes at all, none of the
- * four branches can write one.)
+ * We assert at the source level (a static-source contract): the worker writes
+ * `creativePhase`, the ONLY value it ever writes is POSTED, and every such
+ * write is gated on a PUBLISHED/PARTIALLY_PUBLISHED check so a non-live outcome
+ * can never advance the phase.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
@@ -26,34 +27,33 @@ import path from "node:path";
 
 const WORKER_INDEX_PATH = path.resolve(__dirname, "..", "index.ts");
 
-describe("worker publish path — no auto creativePhase writes", () => {
-  it("worker/index.ts source contains zero references to creativePhase", () => {
-    const src = readFileSync(WORKER_INDEX_PATH, "utf8");
-    // A literal substring search is enough — the worker has no legitimate
-    // reason to even READ `creativePhase`. Any reintroduction (auto-sync,
-    // logging that includes it, even a comment naming it as a "TODO") will
-    // surface here.
-    expect(src).not.toMatch(/creativePhase/);
+describe("worker publish path — advances creativePhase to POSTED on a live result", () => {
+  const src = readFileSync(WORKER_INDEX_PATH, "utf8");
+
+  it("advances creativePhase to POSTED when a post goes live", () => {
+    expect(src).toMatch(/creativePhase:\s*"POSTED"/);
   });
 
-  it("publishPostEvent in worker/index.ts is called with status-only payload (no creativePhase)", () => {
-    const src = readFileSync(WORKER_INDEX_PATH, "utf8");
-    // Find every publishPostEvent call site and assert none of them name
-    // creativePhase in the payload. This is a belt-and-suspenders check
-    // for the case where someone later imports creativePhase indirectly.
-    const calls = src.match(/publishPostEvent\([\s\S]*?\);/g) ?? [];
-    expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) {
-      expect(call).not.toMatch(/creativePhase/);
+  it("only ever writes the POSTED phase (never another creative stage)", () => {
+    const writes = src.match(/creativePhase:\s*"([A-Z_]+)"/g) ?? [];
+    expect(writes.length).toBeGreaterThan(0);
+    for (const w of writes) {
+      expect(w.replace(/\s+/g, " ")).toBe('creativePhase: "POSTED"');
     }
   });
 
-  it("scheduledPost.update in worker/index.ts never names creativePhase", () => {
-    const src = readFileSync(WORKER_INDEX_PATH, "utf8");
-    const updates = src.match(/prisma\.scheduledPost\.update\([\s\S]*?\}\);/g) ?? [];
-    expect(updates.length).toBeGreaterThan(0);
-    for (const update of updates) {
-      expect(update).not.toMatch(/creativePhase/);
+  it("guards every creativePhase write behind a PUBLISHED/PARTIALLY_PUBLISHED check", () => {
+    // Split on each POSTED write and assert the preceding context contains the
+    // live-status guard — so FAILED / CANCELLED outcomes never advance phase.
+    const GUARD =
+      'finalStatus === "PUBLISHED" || finalStatus === "PARTIALLY_PUBLISHED"';
+    const occurrences = src.split(/creativePhase:\s*"POSTED"/);
+    // N writes → N+1 split segments; the gap before each write (segments[0..N-1])
+    // must end with the guard within a short window.
+    expect(occurrences.length).toBeGreaterThan(1);
+    for (let i = 0; i < occurrences.length - 1; i++) {
+      const preceding = occurrences[i].slice(-160);
+      expect(preceding).toContain(GUARD);
     }
   });
 });
