@@ -7,7 +7,7 @@ import { z } from "zod";
 
 // Mirror the PATCH schema from app/api/posts/[id]/route.ts
 const patchSchema = z.object({
-  description: z.string().min(1).max(2200).optional(),
+  description: z.string().max(2200).optional(),
   hashtags: z.string().max(2200).optional().nullable(),
   script: z.string().max(5000).optional().nullable(),
   scheduledAt: z.string().datetime().optional(),
@@ -21,9 +21,9 @@ describe("Post PATCH — schema validation", () => {
     expect(result.success).toBe(true);
   });
 
-  it("rejects empty description", () => {
+  it("accepts an empty description (caption can be cleared)", () => {
     const result = patchSchema.safeParse({ description: "" });
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
   });
 
   it("rejects description exceeding 2200 chars", () => {

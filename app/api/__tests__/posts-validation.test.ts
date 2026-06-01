@@ -10,7 +10,7 @@ import { z } from "zod";
 // Exact replica of the schema from app/api/posts/route.ts
 const createSchema = z.object({
   videoId: z.string().min(1),
-  description: z.string().min(1).max(2200),
+  description: z.string().max(2200),
   scheduledAt: z.string().datetime(), // ISO 8601
   accountIds: z.array(z.string()).min(1, "Select at least one account"),
   campaignId: z.string().optional(),
@@ -94,9 +94,9 @@ describe("POST /api/posts — Zod schema validation", () => {
     expect(result.success).toBe(false);
   });
 
-  it("rejects empty description", () => {
+  it("accepts an empty description (caption is optional)", () => {
     const result = createSchema.safeParse(validPayload({ description: "" }));
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
   });
 
   it("rejects description over 2200 characters", () => {

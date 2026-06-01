@@ -14,7 +14,7 @@ import { z } from "zod";
 // Mirror the Zod schema from app/api/posts/route.ts
 const createSchema = z.object({
   videoId: z.string().min(1),
-  description: z.string().min(1).max(2200),
+  description: z.string().max(2200),
   scheduledAt: z.string().datetime(),
   accountIds: z.array(z.string()).min(1, "Select at least one account"),
   campaignId: z.string().optional(),

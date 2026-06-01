@@ -18,7 +18,9 @@ import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
 
 const createSchema = z.object({
   videoId: z.string().min(1),
-  description: z.string().min(1).max(2200),
+  // Caption is optional — a post may be published with no caption at all
+  // (empty string allowed). Only the length ceiling is enforced.
+  description: z.string().max(2200),
   script: z.string().max(5000).optional(),
   scheduledAt: z.string().datetime(), // ISO 8601
   accountIds: z.array(z.string()).min(1, "Select at least one account"),
