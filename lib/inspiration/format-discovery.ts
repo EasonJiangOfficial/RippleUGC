@@ -39,7 +39,6 @@ import {
   embedFormatDescriptionIdentity,
   toVectorLiteral,
 } from "./format-description-embedding";
-import { isViralVelocity, isScriptedTranscript } from "./viral-velocity";
 
 // ─── Public shapes ──────────────────────────────────────────────────────────
 
@@ -246,16 +245,13 @@ const DEFAULT_DISCOVER_ROWS = 5_000;
 export async function discoverFormatCandidates(
   opts: DiscoverOptions = {},
 ): Promise<ClusterCandidate[]> {
-  const minClusterSize = Math.max(opts.minClusterSize ?? 5, 2);
+  // A format must be backed by a MINIMUM of 2 similar videos. minClusterSize is
+  // that minimum (the greedy clusterer keeps a cluster only when it has at
+  // least this many similar members). Default + floor are both 2: two similar
+  // videos (from 2+ distinct creators — see the single-creator filter below)
+  // is the smallest real "this format is being replicated" signal.
+  const minClusterSize = Math.max(opts.minClusterSize ?? 2, 2);
   const cosineThreshold = Math.min(Math.max(opts.cosineThreshold ?? 0.85, 0), 1);
-  // Single-video viral formats are DISABLED by default: a format must be backed
-  // by 2+ posts ("don't make a format unless it's 2 or more posts"). Clusters
-  // already require minClusterSize (≥5); this gates ONLY the viral-velocity
-  // exception that promoted a lone viral video as a singleton. Behind an env
-  // flag so it can be re-enabled without re-deriving the logic — read per-call
-  // (not at module load) so it can be toggled at runtime and in tests.
-  const ALLOW_SINGLE_VIDEO_VIRAL_FORMATS =
-    process.env.FORMAT_ALLOW_SINGLE_VIDEO_VIRAL === "true";
   const maxCandidates = Math.max(opts.maxCandidates ?? 10, 1);
   const recencyDays = Math.max(opts.recencyDays ?? 90, 1);
   const maxRows = Math.min(
@@ -364,60 +360,19 @@ export async function discoverFormatCandidates(
     }
 
     if (members.length < minClusterSize) {
-      // Normally too small to be a format. EXCEPTION: a single seed that is
-      // blowing up FAST (viral velocity) is itself evidence of a brand-new
-      // format — promote it as a singleton candidate, bypassing this gate.
-      // Novelty is still enforced downstream by the full dedup/publish path,
-      // so a viral video whose format already exists will NOT duplicate it.
-      //
-      // It must also be a SCRIPTED talking-head (a real transcription with at
-      // least a sentence or two). A viral skit — no/few spoken words — is NOT a
-      // format, so a missing/too-short transcript disqualifies the singleton.
-      if (
-        ALLOW_SINGLE_VIDEO_VIRAL_FORMATS &&
-        isViralVelocity(seed) &&
-        isScriptedTranscript(seed.transcript)
-      ) {
-        candidates.push(await buildCandidate([seed], true));
-        // Claim the WHOLE similarity island (not just the seed). The other
-        // members are within `cosineThreshold` (default 0.85 — deliberately
-        // high) of this seed, so this whole greedy walk treats them as the
-        // SAME format; leaving them unused would let them re-seed into
-        // near-duplicate singleton candidates. This mirrors what the normal
-        // cluster path and the single-creator branch already do — the
-        // seed-neighborhood == one-format assumption is an algorithm-wide
-        // invariant, not new here. Rows are walked highest-views-first, so the
-        // seed is the strongest member of the island.
-        for (const m of members) used.add(keyOf(m.kind, m.id));
-        continue;
-      }
-      // Not big enough — leave the seed marked unused so a smaller adjacent
-      // seed could conceivably claim it. In practice we mark it used to
-      // bound the walk; clusters that fail size are very unlikely to grow
-      // by switching the seed.
+      // Too few similar videos to be a format — a format requires a MINIMUM of
+      // `minClusterSize` (2) similar members. (The single-video viral-velocity
+      // exception was removed: a lone trending video is no longer promoted as a
+      // format, no matter how many views it has.) Mark the seed used to bound
+      // the walk; an undersized neighbourhood won't grow by switching seeds.
       used.add(keyOf(seed.kind, seed.id));
       continue;
     }
 
     // Single-creator filter — a tight cluster from one creator is a series,
-    // not a format.
+    // not a format. Require 2+ DISTINCT creators replicating it.
     const uniqueCreators = new Set(members.map((m) => m.creatorHandle));
     if (uniqueCreators.size <= 1) {
-      // EXCEPTION (mirrors the size gate above): a single-creator cluster
-      // whose top video is viral is still a valid new-format signal. We
-      // promote ONLY the viral seed as a singleton (not the whole series) so
-      // the format is anchored to the proven video; the rest of the series is
-      // marked used so it does not re-seed. Same scripted-talking-head gate as
-      // the size branch: a viral skit (no/short transcript) is NOT a format.
-      if (
-        ALLOW_SINGLE_VIDEO_VIRAL_FORMATS &&
-        isViralVelocity(seed) &&
-        isScriptedTranscript(seed.transcript)
-      ) {
-        candidates.push(await buildCandidate([seed], true));
-        for (const m of members) used.add(keyOf(m.kind, m.id));
-        continue;
-      }
       for (const m of members) used.add(keyOf(m.kind, m.id));
       continue;
     }
@@ -426,35 +381,11 @@ export async function discoverFormatCandidates(
     for (const m of members) used.add(keyOf(m.kind, m.id));
   }
 
-  // Selection under the maxCandidates cap. Viral singletons are TIME-SENSITIVE
-  // (a brand-new format proven *right now*), so a corpus full of large
-  // established clusters must not be able to crowd them all out via a plain
-  // sort-by-member-count + slice. Reserve up to half the slots for viral
-  // singletons (ranked by views), fill the rest with the biggest normal
-  // clusters, then backfill any unused slots from whichever side has leftovers
-  // — so neither side wastes capacity when the other is short.
-  const topViews = (c: ClusterCandidate): number =>
-    c.topVideosByViews[0]?.viewCount ?? 0;
-  const viralSingletons = candidates
-    .filter((c) => c.viralSingleVideo)
-    .sort((a, b) => topViews(b) - topViews(a));
-  const normalClusters = candidates
-    .filter((c) => !c.viralSingleVideo)
-    .sort((a, b) => b.videoRefs.length - a.videoRefs.length);
-
-  const viralReserve = Math.min(
-    viralSingletons.length,
-    Math.ceil(maxCandidates / 2),
-  );
-  const pickedViral = viralSingletons.slice(0, viralReserve);
-  const pickedNormal = normalClusters.slice(0, maxCandidates - pickedViral.length);
-  const backfillViral = viralSingletons.slice(
-    viralReserve,
-    viralReserve + (maxCandidates - pickedViral.length - pickedNormal.length),
-  );
-
-  // Viral singletons first so they are never the ones truncated downstream.
-  return [...pickedViral, ...backfillViral, ...pickedNormal];
+  // Selection under the maxCandidates cap: biggest (most-replicated) clusters
+  // first. Every candidate is a real multi-video, multi-creator cluster now.
+  return candidates
+    .sort((a, b) => b.videoRefs.length - a.videoRefs.length)
+    .slice(0, maxCandidates);
 }
 
 /**
