@@ -206,11 +206,23 @@ const MAX_HASHTAGS = 5;
 
 const STATUS_BADGE_VARIANT: Record<string, "default" | "success" | "warning" | "error" | "glass"> = {
   SCHEDULED: "default",
+  PUBLISHING: "glass",
   PUBLISHED: "success",
   FAILED: "error",
   REJECTED: "error",
   POSTING: "glass",
 };
+
+/**
+ * User-facing label for a post/target status. PUBLISHING reads as "Finalizing"
+ * because a platform processes the upload server-side before it goes live —
+ * TikTok in particular can take several minutes, so a PUBLISHING target isn't
+ * stuck, it's finalizing. Other statuses just humanise the underscore.
+ */
+function statusLabel(status: string): string {
+  if (status === "PUBLISHING") return "Finalizing";
+  return status.replace("_", " ");
+}
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
@@ -1308,7 +1320,7 @@ export function PlannerSlideout({
           </Badge>
           <div className="flex items-center gap-2">
             <Badge variant={STATUS_BADGE_VARIANT[existingPost.status] ?? "default"}>
-              {existingPost.status.replace("_", " ")}
+              {statusLabel(existingPost.status)}
             </Badge>
           </div>
         </div>
@@ -1762,12 +1774,19 @@ export function PlannerSlideout({
                           {fmtNumber(t.metrics.viewCount)} views · {fmtNumber(t.metrics.likeCount)} likes
                         </p>
                       )}
+                      {t.status === "PUBLISHING" && (
+                        <p className="text-[10px] text-themed-dim mt-0.5">
+                          {t.connectedAccount.platform === "TIKTOK"
+                            ? "Finalizing — TikTok can take a few minutes to process the upload"
+                            : "Finalizing…"}
+                        </p>
+                      )}
                     </div>
                     <Badge
                       variant={STATUS_BADGE_VARIANT[t.status] ?? "default"}
                       className="text-[10px] shrink-0"
                     >
-                      {t.status.replace("_", " ")}
+                      {statusLabel(t.status)}
                     </Badge>
                     {t.status === "FAILED" && (
                       <button
