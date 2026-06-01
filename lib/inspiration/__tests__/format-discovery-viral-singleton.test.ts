@@ -2,7 +2,14 @@
  * Integration tests for the single-video viral-format exception in
  * `discoverFormatCandidates` (lib/inspiration/format-discovery.ts).
  *
- * Scenarios (mirrors the feature spec):
+ * NOTE: the single-video viral exception is now DISABLED by default — a format
+ * must be backed by 2+ posts ("don't make a format unless it's 2 or more
+ * posts"). It is preserved behind the `FORMAT_ALLOW_SINGLE_VIDEO_VIRAL` env
+ * flag. These exception scenarios therefore run with the flag ENABLED (set in
+ * beforeEach); the final describe block asserts the DEFAULT (flag off) behavior
+ * — a lone viral video produces NO candidate.
+ *
+ * Scenarios (mirrors the feature spec, flag ENABLED):
  *   1. viral + novel singleton  → a candidate IS produced (both the
  *      minClusterSize gate and the single-creator gate are bypassed).
  *   2. viral but structurally-duplicate → the candidate is produced, but the
@@ -115,10 +122,15 @@ beforeEach(() => {
   prismaMock.trendingFormat.findMany.mockResolvedValue([]);
   prismaMock.trendingFormat.count.mockResolvedValue(0);
   prismaMock.trendingFormatExampleVideo.findMany.mockResolvedValue([]);
+  // The single-video viral exception is off by default — enable it so the
+  // scenarios below exercise that (now opt-in) path. The final describe
+  // overrides this to assert the default-off behavior.
+  process.env.FORMAT_ALLOW_SINGLE_VIDEO_VIRAL = "true";
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  delete process.env.FORMAT_ALLOW_SINGLE_VIDEO_VIRAL;
 });
 
 describe("discoverFormatCandidates — viral singleton exception", () => {
@@ -471,5 +483,76 @@ describe("discoverFormatCandidates — MEDIUM-fix coverage (Codex review)", () =
     const candidates = await discoverFormatCandidates();
     expect(candidates).toHaveLength(1);
     expect(candidates[0].viralSingleVideo).toBe(true);
+  });
+});
+
+describe("single-video viral formats DISABLED by default (2+ posts rule)", () => {
+  beforeEach(() => {
+    // Override the suite default (which enables the flag) — assert the SHIPPED
+    // default: a format must be backed by 2+ posts, so single-video viral
+    // formats are not produced.
+    delete process.env.FORMAT_ALLOW_SINGLE_VIDEO_VIRAL;
+  });
+
+  it("a lone viral, scripted, novel video → NO candidate (needs 2+ posts)", async () => {
+    // Identical fixture to scenario 1 (which produces a candidate WITH the
+    // flag on). With the flag off the singleton is not promoted.
+    prismaMock.$queryRaw.mockResolvedValueOnce([
+      rawRow({
+        id: "viral_default_off",
+        axis: 21,
+        viewCount: VIRAL_MIN_VIEWS * 5,
+        hook: "I tried the new thing nobody has seen",
+        creatorHandle: "solo_creator",
+        postedAt: new Date(Date.now() - 5 * HOUR),
+      }),
+    ]);
+
+    const candidates = await discoverFormatCandidates();
+    expect(candidates).toHaveLength(0);
+  });
+
+  it("a viral seed inside a single-creator series → NO candidate either", async () => {
+    const rows = [];
+    for (let i = 0; i < 6; i++) {
+      rows.push(
+        rawRow({
+          id: `defseries${i}`,
+          axis: 22,
+          viewCount: i === 0 ? VIRAL_MIN_VIEWS * 4 : 5_000,
+          hook: `series episode ${i}`,
+          creatorHandle: "one_and_only",
+          postedAt: new Date(Date.now() - 6 * HOUR),
+        }),
+      );
+    }
+    prismaMock.$queryRaw.mockResolvedValueOnce(rows);
+
+    const candidates = await discoverFormatCandidates();
+    expect(candidates).toHaveLength(0);
+  });
+
+  it("a normal ≥minClusterSize multi-creator cluster STILL produces a format", async () => {
+    // The 2+-posts rule changes only the single-video path; real multi-creator
+    // clusters are unaffected by the flag.
+    const rows = [];
+    for (let i = 0; i < 5; i++) {
+      rows.push(
+        rawRow({
+          id: `defcluster${i}`,
+          axis: 23,
+          viewCount: 10_000 + i * 100,
+          hook: `cluster hook ${i}`,
+          creatorHandle: `creator_${i}`,
+          postedAt: new Date(Date.now() - 2 * DAY),
+        }),
+      );
+    }
+    prismaMock.$queryRaw.mockResolvedValueOnce(rows);
+
+    const candidates = await discoverFormatCandidates();
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].videoRefs).toHaveLength(5);
+    expect(candidates[0].viralSingleVideo).toBeUndefined();
   });
 });
