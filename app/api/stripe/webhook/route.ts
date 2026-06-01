@@ -298,13 +298,14 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       });
       if (user?.email) {
         const { sendPaymentFailedEmail } = await import("@/lib/notifications");
-        // Let a send failure PROPAGATE. invoice.payment_failed is a
-        // retry-on-failure event (see lib/stripe/event-policy.ts), so an
-        // unhandled throw surfaces a 500 and Stripe redelivers — the dunning
-        // notice still goes out. Swallowing it (the old behaviour) returned
-        // 200, telling Stripe to stop retrying, so a transient email outage
-        // silently dropped the payment-failed notification forever.
-        await sendPaymentFailedEmail(user.email);
+        // Enqueue the dunning notice to the idempotent outbox, keyed by the
+        // invoice id — so a Stripe webhook redelivery collapses to a SINGLE
+        // send (no spam) while the outbox worker handles provider retries.
+        // We still let an ENQUEUE failure propagate: invoice.payment_failed is
+        // a retry-on-failure event (lib/stripe/event-policy.ts), so a 500 makes
+        // Stripe redeliver rather than silently dropping the notice forever
+        // (the old behaviour swallowed the error and returned 200).
+        await sendPaymentFailedEmail(user.email, invoice.id);
       }
       console.log(`[stripe/webhook] Payment failed for customer ${invoice.customer}`);
       break;

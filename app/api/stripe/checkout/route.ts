@@ -29,7 +29,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid interval" }, { status: 400 });
   }
 
-  const user = await prisma.user.findUnique({ where: { id: userId! } });
+  let user;
+  try {
+    user = await prisma.user.findUnique({ where: { id: userId! } });
+  } catch (err) {
+    console.error("[stripe/checkout] user lookup failed:", err);
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.API_STRIPE_CHECKOUT,
+      code: ALERT_CODES.STRIPE_CHECKOUT_FAILED,
+      message: `Checkout user lookup failed: ${err instanceof Error ? err.message : String(err)}`,
+      error: err,
+    }).catch(() => {});
+    return NextResponse.json(
+      { error: "Couldn't start checkout. Please try again." },
+      { status: 502 },
+    );
+  }
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
   // Already at or above the requested paid tier. PRO can still upgrade to MAX.
@@ -41,9 +57,15 @@ export async function POST(req: NextRequest) {
   }
 
   // MAX → PRO is a downgrade. Checkout only handles new subs / upgrades; a
-  // downgrade via checkout would re-bill the wrong price. Route the user to
-  // billing instead of silently proceeding.
-  if (user.plan === "MAX" && parsed.data.tier === "PRO") {
+  // downgrade via checkout would re-bill the wrong price. Block it ONLY for a
+  // real paying MAX subscriber (route them to billing). A trial or admin user
+  // who is effectively-MAX but has NO real Stripe subscription must still be
+  // able to buy PRO — keying off `user.plan` alone would wrongly block them.
+  if (
+    user.plan === "MAX" &&
+    parsed.data.tier === "PRO" &&
+    isRealStripeSubscriptionId(user.stripeSubscriptionId)
+  ) {
     return NextResponse.json(
       {
         error:

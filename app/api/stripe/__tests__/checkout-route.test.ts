@@ -167,6 +167,30 @@ describe("POST /api/stripe/checkout", () => {
     expect(mockCheckoutCreate).not.toHaveBeenCalled();
   });
 
+  it("allows an effective-MAX user WITHOUT a real subscription (trial/admin) to buy PRO", async () => {
+    // plan === "MAX" but no real Stripe subscription (e.g. an active trial, or
+    // an admin override). The downgrade guard must NOT fire — they can still
+    // purchase PRO through normal checkout.
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "trial@example.com",
+      name: null,
+      plan: "MAX",
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
+    mockCustomerCreate.mockResolvedValue({ id: "cus_t" });
+    mockCheckoutCreate.mockResolvedValue({ url: "https://checkout.stripe.test/t" });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).toHaveBeenCalled();
+    expect(body.url).toBe("https://checkout.stripe.test/t");
+  });
+
   it("returns 503 + alert and does NOT call Stripe when the price id is not configured", async () => {
     // Blank out the PRO yearly price to simulate a runtime missing the env.
     PLANS.PRO.yearlyPriceId = "";
