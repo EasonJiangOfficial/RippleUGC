@@ -56,6 +56,8 @@ import cron from "node-cron";
 // Redis distributed lock — keeps the hourly lifecycle sweep single-run across
 // portfolio-worker replicas (architecture P0-2).
 import { withCronLock } from "@/lib/cron-lock";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 import { prisma } from "@/lib/prisma";
 import { buildBrief } from "@/lib/portfolio/brief";
 import {
@@ -1941,6 +1943,40 @@ async function runLifecycleSweep(): Promise<void> {
     }
   }
 }
+
+// ─── Process-level safety net (pre-launch hardening) ─────────────────────────
+// The portfolio worker runs heavy generate-portfolio jobs (Claude CLI, npm
+// install, Vercel deploy). Without these handlers, an unhandled rejection
+// anywhere outside the BullMQ job try/catch crashes the worker silently.
+// Mirror the main worker: stay alive through a transient async failure,
+// restart cleanly on an unknown sync exception. (The lifecycle cron below is
+// already individually .catch()'d.)
+process.on("unhandledRejection", (reason) => {
+  const err = reason instanceof Error ? reason : new Error(String(reason));
+  console.error("[portfolio-worker] UNHANDLED REJECTION:", err);
+  void recordAlert({
+    severity: "ERROR",
+    source: ALERT_SOURCES.WORKER_PROCESS,
+    code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+    message: `[portfolio-worker] Unhandled promise rejection: ${err.message}`,
+    error: err,
+  }).catch(() => {});
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("[portfolio-worker] UNCAUGHT EXCEPTION — exiting for restart:", err);
+  void recordAlert({
+    severity: "CRITICAL",
+    source: ALERT_SOURCES.WORKER_PROCESS,
+    code: ALERT_CODES.WORKER_UNHANDLED_ERROR,
+    message: `[portfolio-worker] Uncaught exception: ${err.message}`,
+    error: err,
+  })
+    .catch(() => {})
+    .finally(() => {
+      setTimeout(() => process.exit(1), 1000).unref();
+    });
+});
 
 cron.schedule("0 * * * *", () => {
   // 30 min TTL — purges expired portfolios; under the hourly interval so it
