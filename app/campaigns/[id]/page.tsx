@@ -1150,7 +1150,18 @@ export default function CampaignDetailPage() {
   const tiktokAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
   const youtubeAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
 
+  // "Finished" posts leave the Scheduled Posts list once they're done —
+  // published content shows in the per-platform sections below; cancelled /
+  // rejected are dead. SCHEDULED / PUBLISHING / FAILED (needs retry) stay
+  // visible and actionable.
+  const FINISHED_STATUSES: readonly string[] = [
+    "PUBLISHED",
+    "PARTIALLY_PUBLISHED",
+    "CANCELLED",
+    "REJECTED",
+  ];
   const filteredPosts = posts.filter((post) => {
+    if (FINISHED_STATUSES.includes(post.status)) return false;
     if (platformFilter === "ALL") return true;
     return post.targets.some((t) => t.connectedAccount.platform.toLowerCase() === platformFilter);
   });
