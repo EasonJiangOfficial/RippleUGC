@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import dynamic from "next/dynamic";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
-import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput";
 import { ReferenceVideoViewer } from "@/components/posts/ReferenceVideoViewer";
 import {
   type ReferenceVideoSnapshot,
@@ -37,6 +37,7 @@ import {
   Trash2,
   ExternalLink,
   RotateCcw,
+  Plus,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { DateTimePicker } from "@/components/ui/DateTimePicker";
@@ -90,6 +91,15 @@ interface CampaignOption {
   /** Human-friendly brand label used for badges. */
   brandName?: string | null;
 }
+
+// The reference-video picker (inspiration grid + paste-a-link) is heavy and
+// only opens on demand — load it lazily, same as the planner table's cell.
+const InspirationPickerPanel = dynamic(
+  () =>
+    import("@/components/posts/InspirationPickerPanel").then(
+      (m) => m.InspirationPickerPanel,
+    ),
+);
 
 interface PlannerSlideoutProps {
   open: boolean;
@@ -310,6 +320,8 @@ export function PlannerSlideout({
     referenceVideoId: string;
     snapshot: ReferenceVideoSnapshot;
   } | null>(null);
+  // Inspiration reference-video picker (same chooser as the planner table row).
+  const [referencePickerOpen, setReferencePickerOpen] = useState(false);
   const [referenceViewerOpen, setReferenceViewerOpen] = useState(false);
 
   // Hydrate the attached-reference chip from a pre-existing link on the loaded
@@ -1546,10 +1558,11 @@ export function PlannerSlideout({
           </div>
         )}
 
-        {/* Reference video — paste a TikTok/IG/YouTube link to scrape + attach
-            it as this post's reference. Pro-gated (same as the picker); the
-            backend enforces the gate, the UI greys out for non-Pro. Needs a
-            saved post id, which the existing-post view always has. */}
+        {/* Reference video — pick from the inspiration catalogue (trending /
+            creator videos) OR paste a TikTok/IG/YouTube link, via the same
+            chooser as the planner table row. Pro-gated; the picker enforces
+            the gate, the UI greys out for non-Pro. The post always has a saved
+            id here, which the picker needs to attach. */}
         <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
           <label className="block text-xs font-medium text-themed-dim mb-1.5">
             Reference video
@@ -1583,28 +1596,34 @@ export function PlannerSlideout({
                   </span>
                 </span>
               </button>
+              <button
+                type="button"
+                onClick={() => setReferencePickerOpen(true)}
+                className="text-xs text-blue-500 hover:text-blue-400 transition-colors shrink-0 px-2"
+              >
+                Change
+              </button>
             </div>
           ) : (
-            <ReferenceFromUrlInput
-              postId={existingPost.id}
-              onAttached={(update) => {
-                const snapshot: ReferenceVideoSnapshot = update.snapshot ?? {
-                  title: null,
-                  thumbnailUrl: null,
-                  videoUrl: null,
-                  postUrl: null,
-                  platform: null,
-                  createdAt: new Date().toISOString(),
-                };
-                setAttachedReference({
-                  type: update.type,
-                  referenceVideoId: update.referenceVideoId,
-                  snapshot,
-                });
-                toast.success("Reference video attached.");
-              }}
-            />
+            <button
+              type="button"
+              onClick={() => setReferencePickerOpen(true)}
+              className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-blue-500 transition-colors"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              Add reference video
+            </button>
           )}
+          <InspirationPickerPanel
+            postId={existingPost.id}
+            open={referencePickerOpen}
+            onClose={() => setReferencePickerOpen(false)}
+            onPicked={(update) => {
+              setAttachedReference(update);
+              setReferencePickerOpen(false);
+              toast.success("Reference video attached.");
+            }}
+          />
         </div>
 
         {/* Schedule info */}
