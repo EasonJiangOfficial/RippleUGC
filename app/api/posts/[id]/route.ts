@@ -78,16 +78,17 @@ const patchSchema = z.object({
   // Manual status override from the Stages planner view. Only allows
   // moving between user-controllable states — never PUBLISHED /
   // PUBLISHING / FAILED (the worker owns those). SCHEDULED is the
-  // "Filming + Editing" / draft state, PENDING_APPROVAL is "Feedback",
-  // CANCELLED ends the post.
-  status: z.enum(["SCHEDULED", "PENDING_APPROVAL", "CANCELLED"]).optional(),
+  // "Filming + Editing" / draft state, CANCELLED ends the post.
+  // (Brand approval was removed, so PENDING_APPROVAL is no longer settable.)
+  status: z.enum(["SCHEDULED", "CANCELLED"]).optional(),
   // Planner-only creative-production phase. Drives the planner's section
   // grouping. Independent of `status` — any phase can be set from any
   // status (no transition matrix). The worker auto-syncs `POSTED` when
   // it flips status to PUBLISHED / PARTIALLY_PUBLISHED. The DB column is
   // non-null with default NOT_STARTED so we don't accept null here.
+  // FEEDBACK is a legacy phase (brand approval removed) — no longer settable.
   creativePhase: z
-    .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"])
+    .enum(["NOT_STARTED", "FILMING", "EDITING", "POSTED"])
     .optional(),
   // When the user manually flips stage to POSTED, they can attach the
   // live IG / TikTok URLs. We persist them on the ScheduledPost so the
@@ -655,8 +656,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   // Statuses the creator can still edit / move out of via this PATCH route.
   // REJECTED is included so the creator can fix-and-requeue (matrix allows
-  // REJECTED → SCHEDULED / PENDING_APPROVAL). Bypass when the request only
-  // touches creativePhase (independent axis — see comment above).
+  // REJECTED → SCHEDULED). PENDING_APPROVAL is a legacy status (brand approval
+  // removed) — kept editable so a stale legacy row can still be cancelled.
+  // Bypass when the request only touches creativePhase (independent axis).
   const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL", "REJECTED"];
   if (editsOtherFields && !editableStatuses.includes(post.status)) {
     return NextResponse.json(
@@ -706,39 +708,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
-  // Mirror the create-flow buffer logic: posts awaiting approval need 5 min
-  // for reviewers; everything else (already-approved SCHEDULED, FAILED reschedule)
-  // only needs ~30 sec for the queue to pick up.
+  // Buffer logic: a SCHEDULED post only needs ~30 sec for the queue to pick
+  // it up (or 10 sec when Post Now is on). Approval was removed, so there's
+  // no longer a 5-minute reviewer buffer.
   //
-  // Use the EFFECTIVE next status, not post.status, when the caller is also
-  // moving the status. Otherwise:
-  //   - A SCHEDULED → PENDING_APPROVAL move with a new date would be held to
-  //     the 30s buffer (post.status === SCHEDULED), letting a user sneak a
-  //     post into review with only 31s for the reviewer to act.
-  //   - A PENDING_APPROVAL → CANCELLED move with a new date would be held to
-  //     the 5min reviewer buffer even though the post is being cancelled (no
-  //     reviewer needed) — minor UX wart, but consistent now.
-  // The reschedule path forces nextStatus to SCHEDULED, so `isReschedule`
-  // pins the effective status to SCHEDULED for the 30s buffer.
-  const effectiveStatus: PostStatus = isReschedule
-    ? "SCHEDULED"
-    : ((nextStatus as PostStatus | undefined) ?? (post.status as PostStatus));
-  const isPendingApproval = effectiveStatus === "PENDING_APPROVAL";
   // `postNow` mirrors POST /api/posts: drops the buffer from 30s → 10s
   // so a blank-draft slideout save with the Post Now toggle on always
   // clears the buffer (the slideout rounds to the next minute mark +15s
-  // ahead which is only sometimes ≥ 30s in the future). Ignored when an
-  // approval/warmup demands real lead time.
-  const minBufferMs = isPendingApproval
-    ? 5 * 60 * 1000
-    : postNow
-      ? 10 * 1000
-      : 30 * 1000;
-  const minBufferLabel = isPendingApproval
-    ? "5 minutes"
-    : postNow
-      ? "10 seconds"
-      : "30 seconds";
+  // ahead which is only sometimes ≥ 30s in the future).
+  const minBufferMs = postNow ? 10 * 1000 : 30 * 1000;
+  const minBufferLabel = postNow ? "10 seconds" : "30 seconds";
   if (newDate && newDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
       { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
@@ -810,8 +789,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         ? { campaignId: nextCampaignId }
         : {}),
       // Manual status override from Stages planner — zod-restricted to
-      // SCHEDULED / PENDING_APPROVAL / CANCELLED so users can't force
-      // PUBLISHED etc. Reschedule path still sets SCHEDULED below; it
+      // SCHEDULED / CANCELLED so users can't force PUBLISHED etc.
+      // Reschedule path still sets SCHEDULED below; it
       // takes precedence over a passed-in status to avoid contradictory
       // intents on the same request. Transition rules are enforced above
       // by isValidStatusTransition — only a validated forward move
@@ -1023,7 +1002,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // If the time changed, (re)schedule the BullMQ job.
   //
   // Only enqueue if ALL of:
-  //   - post status is SCHEDULED (PENDING_APPROVAL enqueues on approval)
+  //   - post status is SCHEDULED
   //   - OR we're rescheduling a FAILED post
   //   - AND there's a real video attached (drafts have videoId = null)
   //   - AND at least one PostTarget exists (drafts have zero targets)

@@ -180,8 +180,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     delete updateData.defaultHashtags;
     delete updateData.dailyVideos;
     delete updateData.color;
-    // requireApproval, approvalMode, payCycleFrequency aren't in patchSchema today
-    // but if they're added, they belong in this strip list too.
+    // payCycleFrequency isn't in patchSchema today but if it's added, it
+    // belongs in this strip list too.
   }
 
   try {

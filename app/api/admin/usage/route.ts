@@ -62,9 +62,9 @@ export async function GET(req: NextRequest) {
     prisma.campaign.count(),
     prisma.connectedAccount.count(),
 
-    // Redis/BullMQ proxy — pending + scheduled posts
+    // Redis/BullMQ proxy — scheduled posts awaiting publish
     prisma.scheduledPost.count({
-      where: { status: { in: ["PENDING_APPROVAL", "SCHEDULED"] } },
+      where: { status: "SCHEDULED" },
     }),
 
     // Email proxy — distinct users with at least one failed post

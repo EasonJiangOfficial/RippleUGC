@@ -51,17 +51,6 @@ export async function GET(_req: NextRequest) {
           brandColors: true,
         },
       },
-      messagingIntegrations: {
-        select: {
-          id: true,
-          platform: true,
-          approvalRequired: true,
-          channelName: true,
-          slackChannelName: true,
-          guildName: true,
-          slackTeamName: true,
-        },
-      },
       _count: {
         select: {
           scheduledPosts: { where: { status: "SCHEDULED" } },

@@ -3,9 +3,12 @@
  *
  * The worker skips processing for posts in these statuses:
  *   - CANCELLED → "was cancelled — skipping"
- *   - PENDING_APPROVAL → "pending approval — skipping"
  *   - REJECTED → "was rejected — skipping"
  *   - PUBLISHED → skipped via `target.status === "PUBLISHED"` (idempotency on retry)
+ *
+ * Note: the brand-approval system was removed, so PENDING_APPROVAL is no longer
+ * a status the worker special-cases (and no code path creates it anymore). The
+ * enum value still exists but is unused.
  *
  * Only SCHEDULED posts proceed to the publishing flow.
  *
@@ -57,9 +60,6 @@ function evaluatePostGuard(
   if (status === "CANCELLED") {
     return { action: "skip", reason: "was cancelled — skipping" };
   }
-  if (status === "PENDING_APPROVAL") {
-    return { action: "skip", reason: "pending approval — skipping" };
-  }
   if (status === "REJECTED") {
     return { action: "skip", reason: "was rejected — skipping" };
   }
@@ -83,14 +83,6 @@ describe("Worker publish guard — post status", () => {
     expect(result.action).toBe("skip");
     if (result.action === "skip") {
       expect(result.reason).toContain("cancelled");
-    }
-  });
-
-  it("PENDING_APPROVAL post is skipped", () => {
-    const result = evaluatePostGuard("PENDING_APPROVAL");
-    expect(result.action).toBe("skip");
-    if (result.action === "skip") {
-      expect(result.reason).toContain("approval");
     }
   });
 

@@ -31,7 +31,6 @@ import {
   Instagram,
   Youtube,
   FileText,
-  RefreshCw,
   Trash2,
   Pencil,
   Save,
@@ -180,7 +179,7 @@ const TERMINAL_POST_STATUSES: ReadonlySet<string> = new Set([
 
 /** Fast cadence while actively publishing — progress should feel live. */
 const PUBLISH_POLL_INTERVAL_MS = 2_500;
-/** Slow cadence while merely waiting to publish (SCHEDULED / PENDING_APPROVAL). */
+/** Slow cadence while merely waiting to publish (SCHEDULED). */
 const WAITING_POLL_INTERVAL_MS = 15_000;
 
 function fmtNumber(n: number): string {
@@ -206,7 +205,6 @@ function getStatusBadgeVariant(status: string) {
     case "REJECTED": return "error" as const;
     case "SCHEDULED": return "default" as const;
     case "PUBLISHING": return "warning" as const;
-    case "PENDING_APPROVAL": return "warning" as const;
     default: return "glass" as const;
   }
 }
@@ -439,15 +437,15 @@ export default function PostDetailPage() {
   // Stop polling once the *post* reaches a terminal status (see
   // TERMINAL_POST_STATUSES — the post is the authoritative done signal).
   //   - PUBLISHING  → fast cadence so the progress bar advances live
-  //   - SCHEDULED / PENDING_APPROVAL → slow cadence; just waiting for the
-  //     worker to pick the post up, so a heavy 2.5s poll would be wasteful
+  //   - SCHEDULED → slow cadence; just waiting for the worker to pick the
+  //     post up, so a heavy 2.5s poll would be wasteful
   //   - terminal post status → no polling
   const pollIntervalMs: number | null =
     !post || TERMINAL_POST_STATUSES.has(post.status)
       ? null
       : post.status === "PUBLISHING"
         ? PUBLISH_POLL_INTERVAL_MS
-        : post.status === "SCHEDULED" || post.status === "PENDING_APPROVAL"
+        : post.status === "SCHEDULED"
           ? WAITING_POLL_INTERVAL_MS
           : null;
 
@@ -491,7 +489,7 @@ export default function PostDetailPage() {
     }
   }, [post?.status, toast]);
 
-  const canEdit = post?.status === "SCHEDULED" || post?.status === "PENDING_APPROVAL";
+  const canEdit = post?.status === "SCHEDULED";
   const canReschedule = post?.status === "FAILED" || canEdit;
 
   // ─── Video replacement via file upload ──────────────────────────────────
@@ -672,29 +670,8 @@ export default function PostDetailPage() {
         </button>
         <div className="flex items-center gap-2">
           <Badge variant={getStatusBadgeVariant(post.status)}>
-            {post.status === "PENDING_APPROVAL" ? "PENDING APPROVAL" : post.status}
+            {post.status}
           </Badge>
-          {post.status === "PENDING_APPROVAL" && (
-            <button
-              onClick={async () => {
-                try {
-                  const res = await fetch(`/api/posts/${post.id}/resend-approval`, { method: "POST" });
-                  const data = await res.json();
-                  if (res.ok) {
-                    toast.success("Approval request resent to Discord/Slack");
-                  } else {
-                    toast.error(data.error || "Failed to resend");
-                  }
-                } catch {
-                  toast.error("Failed to resend approval request");
-                }
-              }}
-              className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium text-themed-muted hover:text-themed surface-secondary hover:bg-black/10 dark:hover:bg-white/10 border border-themed rounded-lg transition-all"
-            >
-              <RefreshCw className="w-3 h-3" />
-              Resend Approval
-            </button>
-          )}
           <button
             disabled={isDeleting}
             onClick={async () => {
@@ -1175,10 +1152,8 @@ export default function PostDetailPage() {
                   })()}
                 </div>
 
-                {/* Status — hide for PENDING_APPROVAL since the post-level badge already shows it */}
-                {target.status !== "PENDING_APPROVAL" && (
-                  <Badge variant={getStatusBadgeVariant(target.status)}>{target.status}</Badge>
-                )}
+                {/* Per-target status badge */}
+                <Badge variant={getStatusBadgeVariant(target.status)}>{target.status}</Badge>
 
                 {/* Metrics */}
                 <div className="flex items-center gap-5 ml-auto">

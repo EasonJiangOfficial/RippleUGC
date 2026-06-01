@@ -1,25 +1,21 @@
 /**
- * Tests for the feedback-conditional scheduling buffer.
+ * Tests for the scheduling buffer enforced by POST /api/posts and
+ * PATCH /api/posts/[id].
  *
- * The POST /api/posts and PATCH /api/posts/[id] handlers enforce a minimum
- * gap between "now" and the scheduled time. This gap depends on whether
- * the post needs review:
- *   - feedback ON / status PENDING_APPROVAL → 5 minutes (give reviewers time)
- *   - feedback OFF / status SCHEDULED       → 30 seconds (just enough for queue)
- *
- * These tests pin the buffer logic so future changes don't accidentally
- * regress the feedback=false near-instant publishing behavior.
+ * The brand-approval system was removed, so there is no longer a 5-minute
+ * "reviewer" buffer. The remaining rules:
+ *   - POST create: 5 min only when pre-post warmup will run, else 30 sec
+ *     (or 10 sec with Post Now). The warmup-driven buffer is covered in
+ *     warmup-buffer.test.ts; this file pins the simple PATCH + near-instant
+ *     behaviour.
+ *   - PATCH: 30 sec normally, 10 sec when `postNow` is set. No status-based
+ *     5-minute buffer anymore.
  */
 import { describe, it, expect } from "vitest";
 
-/** Mirror of POST /api/posts buffer logic. */
-function getCreateBufferMs(feedback: boolean): number {
-  return feedback ? 5 * 60 * 1000 : 30 * 1000;
-}
-
-/** Mirror of PATCH /api/posts/[id] buffer logic. */
-function getPatchBufferMs(postStatus: string): number {
-  return postStatus === "PENDING_APPROVAL" ? 5 * 60 * 1000 : 30 * 1000;
+/** Mirror of PATCH /api/posts/[id] buffer logic (post-approval-removal). */
+function getPatchBufferMs(postNow: boolean): number {
+  return postNow ? 10 * 1000 : 30 * 1000;
 }
 
 function isScheduleAllowed(
@@ -30,110 +26,67 @@ function isScheduleAllowed(
   return scheduledAtMs - nowMs >= bufferMs;
 }
 
-describe("POST /api/posts — feedback-conditional buffer", () => {
-  it("feedback=true requires 5-minute buffer", () => {
-    expect(getCreateBufferMs(true)).toBe(5 * 60 * 1000);
+describe("PATCH /api/posts/[id] — buffer (approval removed)", () => {
+  it("default reschedule requires a 30-second buffer", () => {
+    expect(getPatchBufferMs(false)).toBe(30 * 1000);
   });
 
-  it("feedback=false requires only 30-second buffer", () => {
-    expect(getCreateBufferMs(false)).toBe(30 * 1000);
+  it("Post Now drops the buffer to 10 seconds", () => {
+    expect(getPatchBufferMs(true)).toBe(10 * 1000);
   });
 
-  it("rejects scheduling 1 minute ahead when feedback=true", () => {
+  it("accepts 1-min-ahead reschedule (default buffer)", () => {
     const now = Date.now();
-    const oneMinAhead = now + 60 * 1000;
-    expect(isScheduleAllowed(oneMinAhead, getCreateBufferMs(true), now)).toBe(false);
+    expect(isScheduleAllowed(now + 60_000, getPatchBufferMs(false), now)).toBe(
+      true,
+    );
   });
 
-  it("accepts scheduling 1 minute ahead when feedback=false", () => {
+  it("accepts 30-sec-ahead reschedule (default buffer)", () => {
     const now = Date.now();
-    const oneMinAhead = now + 60 * 1000;
-    expect(isScheduleAllowed(oneMinAhead, getCreateBufferMs(false), now)).toBe(true);
+    expect(isScheduleAllowed(now + 30_000, getPatchBufferMs(false), now)).toBe(
+      true,
+    );
   });
 
-  it("accepts scheduling 30 seconds ahead when feedback=false", () => {
+  it("rejects 29-sec-ahead reschedule (default buffer)", () => {
     const now = Date.now();
-    const thirtySecondsAhead = now + 30 * 1000;
-    expect(isScheduleAllowed(thirtySecondsAhead, getCreateBufferMs(false), now)).toBe(true);
+    expect(isScheduleAllowed(now + 29_000, getPatchBufferMs(false), now)).toBe(
+      false,
+    );
   });
 
-  it("rejects scheduling 29 seconds ahead when feedback=false", () => {
+  it("accepts 10-sec-ahead reschedule with Post Now", () => {
     const now = Date.now();
-    const tooSoon = now + 29 * 1000;
-    expect(isScheduleAllowed(tooSoon, getCreateBufferMs(false), now)).toBe(false);
+    expect(isScheduleAllowed(now + 10_000, getPatchBufferMs(true), now)).toBe(
+      true,
+    );
   });
 
-  it("rejects scheduling exactly now regardless of feedback", () => {
+  it("rejects scheduling exactly now regardless of Post Now", () => {
     const now = Date.now();
-    expect(isScheduleAllowed(now, getCreateBufferMs(false), now)).toBe(false);
-    expect(isScheduleAllowed(now, getCreateBufferMs(true), now)).toBe(false);
+    expect(isScheduleAllowed(now, getPatchBufferMs(false), now)).toBe(false);
+    expect(isScheduleAllowed(now, getPatchBufferMs(true), now)).toBe(false);
   });
 
-  it("rejects scheduling in the past regardless of feedback", () => {
+  it("rejects scheduling in the past regardless of Post Now", () => {
     const now = Date.now();
     const past = now - 60_000;
-    expect(isScheduleAllowed(past, getCreateBufferMs(false), now)).toBe(false);
-    expect(isScheduleAllowed(past, getCreateBufferMs(true), now)).toBe(false);
-  });
-
-  it("accepts scheduling 5 minutes ahead when feedback=true", () => {
-    const now = Date.now();
-    const fiveMinAhead = now + 5 * 60 * 1000;
-    expect(isScheduleAllowed(fiveMinAhead, getCreateBufferMs(true), now)).toBe(true);
-  });
-
-  it("rejects scheduling 4:59 ahead when feedback=true", () => {
-    const now = Date.now();
-    const justUnder = now + 4 * 60 * 1000 + 59 * 1000;
-    expect(isScheduleAllowed(justUnder, getCreateBufferMs(true), now)).toBe(false);
-  });
-});
-
-describe("PATCH /api/posts/[id] — status-conditional buffer", () => {
-  it("PENDING_APPROVAL post requires 5-minute buffer", () => {
-    expect(getPatchBufferMs("PENDING_APPROVAL")).toBe(5 * 60 * 1000);
-  });
-
-  it("SCHEDULED post requires only 30-second buffer", () => {
-    expect(getPatchBufferMs("SCHEDULED")).toBe(30 * 1000);
-  });
-
-  it("FAILED post (rescheduling) requires only 30-second buffer", () => {
-    expect(getPatchBufferMs("FAILED")).toBe(30 * 1000);
-  });
-
-  it("rejects 1-min-ahead reschedule for PENDING_APPROVAL", () => {
-    const now = Date.now();
-    expect(
-      isScheduleAllowed(now + 60_000, getPatchBufferMs("PENDING_APPROVAL"), now),
-    ).toBe(false);
-  });
-
-  it("accepts 1-min-ahead reschedule for SCHEDULED", () => {
-    const now = Date.now();
-    expect(
-      isScheduleAllowed(now + 60_000, getPatchBufferMs("SCHEDULED"), now),
-    ).toBe(true);
-  });
-
-  it("accepts 30-sec-ahead reschedule for FAILED post", () => {
-    const now = Date.now();
-    expect(
-      isScheduleAllowed(now + 30_000, getPatchBufferMs("FAILED"), now),
-    ).toBe(true);
+    expect(isScheduleAllowed(past, getPatchBufferMs(false), now)).toBe(false);
+    expect(isScheduleAllowed(past, getPatchBufferMs(true), now)).toBe(false);
   });
 });
 
 describe("Buffer error message format", () => {
   function getBufferLabel(bufferMs: number): string {
-    return bufferMs >= 5 * 60 * 1000 ? "5 minutes" : "30 seconds";
+    return bufferMs <= 10 * 1000 ? "10 seconds" : "30 seconds";
   }
 
-  it("returns '5 minutes' for the 5-min buffer", () => {
-    expect(getBufferLabel(getCreateBufferMs(true))).toBe("5 minutes");
+  it("returns '30 seconds' for the default buffer", () => {
+    expect(getBufferLabel(getPatchBufferMs(false))).toBe("30 seconds");
   });
 
-  it("returns '30 seconds' for the 30-sec buffer", () => {
-    expect(getBufferLabel(getCreateBufferMs(false))).toBe("30 seconds");
+  it("returns '10 seconds' for the Post Now buffer", () => {
+    expect(getBufferLabel(getPatchBufferMs(true))).toBe("10 seconds");
   });
 });

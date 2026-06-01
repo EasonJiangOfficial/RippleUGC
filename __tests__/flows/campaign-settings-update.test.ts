@@ -206,7 +206,11 @@ describe("Flow: brand updates campaign → creator sees new terms", () => {
     expect(res.status).toBe(400);
   });
 
-  it("propagates requireApproval and approvalMode to creator copies (regression)", async () => {
+  // Brand approval was removed, so requireApproval/approvalMode no longer
+  // exist. This regression now proves a still-brand-controlled field
+  // (defaultHashtags) propagates to every creator copy of the brand's
+  // campaign and never leaks to another brand's campaign.
+  it("propagates brand-controlled fields to creator copies (regression)", async () => {
     const brandId = "brand-propagation";
     store.users.set(brandId, {
       id: brandId,
@@ -221,8 +225,7 @@ describe("Flow: brand updates campaign → creator sees new terms", () => {
       userId: brandId,
       brandId,
       name: "Acme UGC Program",
-      requireApproval: false,
-      approvalMode: "ON_SITE",
+      defaultHashtags: "#old",
       createdAt: new Date(),
     });
     // Two creator copies with different userIds — any brand-creator pair
@@ -232,8 +235,7 @@ describe("Flow: brand updates campaign → creator sees new terms", () => {
       userId: "creator-alpha",
       brandId,
       name: "Acme UGC Program",
-      requireApproval: false,
-      approvalMode: "ON_SITE",
+      defaultHashtags: "#old",
       createdAt: new Date(),
     });
     store.campaigns.set("creator-copy-beta", {
@@ -241,8 +243,7 @@ describe("Flow: brand updates campaign → creator sees new terms", () => {
       userId: "creator-beta",
       brandId,
       name: "Acme UGC Program",
-      requireApproval: false,
-      approvalMode: "ON_SITE",
+      defaultHashtags: "#old",
       createdAt: new Date(),
     });
     // Another brand's creator copy — must NOT be affected.
@@ -251,33 +252,28 @@ describe("Flow: brand updates campaign → creator sees new terms", () => {
       userId: "creator-other",
       brandId: "brand-other",
       name: "Other UGC",
-      requireApproval: false,
-      approvalMode: "ON_SITE",
+      defaultHashtags: "#untouched",
       createdAt: new Date(),
     });
 
     asBrand(brandId);
     const patchReq = new NextRequest("https://test.app/api/brand/campaign", {
       method: "PATCH",
-      body: JSON.stringify({ requireApproval: true, approvalMode: "DISCORD" }),
+      body: JSON.stringify({ defaultHashtags: "#new #brand" }),
       headers: { "content-type": "application/json" },
     });
     const patchRes = await brandCampaignRoute.PATCH(patchReq);
     expect(patchRes.status).toBe(200);
 
     // Brand master updated.
-    expect(store.campaigns.get("master-p").requireApproval).toBe(true);
-    expect(store.campaigns.get("master-p").approvalMode).toBe("DISCORD");
+    expect(store.campaigns.get("master-p").defaultHashtags).toBe("#new #brand");
 
     // Both creator copies under this brand updated.
-    expect(store.campaigns.get("creator-copy-alpha").requireApproval).toBe(true);
-    expect(store.campaigns.get("creator-copy-alpha").approvalMode).toBe("DISCORD");
-    expect(store.campaigns.get("creator-copy-beta").requireApproval).toBe(true);
-    expect(store.campaigns.get("creator-copy-beta").approvalMode).toBe("DISCORD");
+    expect(store.campaigns.get("creator-copy-alpha").defaultHashtags).toBe("#new #brand");
+    expect(store.campaigns.get("creator-copy-beta").defaultHashtags).toBe("#new #brand");
 
     // Unrelated brand's campaign untouched.
-    expect(store.campaigns.get("unrelated").requireApproval).toBe(false);
-    expect(store.campaigns.get("unrelated").approvalMode).toBe("ON_SITE");
+    expect(store.campaigns.get("unrelated").defaultHashtags).toBe("#untouched");
   });
 
   it("forbids non-brand users from updating", async () => {

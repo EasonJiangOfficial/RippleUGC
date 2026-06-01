@@ -49,7 +49,7 @@ interface SeedVideo {
 
 interface SeedPost {
   description: string;
-  status: "PUBLISHED" | "SCHEDULED" | "PENDING_APPROVAL";
+  status: "PUBLISHED" | "SCHEDULED";
 }
 
 interface SeedResult {
@@ -116,7 +116,7 @@ function buildSeedPayload(userId: string): SeedResult {
     },
     {
       description: `${TUTORIAL_PREFIX}POV: When the package finally arrives`,
-      status: "PENDING_APPROVAL",
+      status: "SCHEDULED",
     },
   ];
 
@@ -334,8 +334,8 @@ describe("buildSeedPayload() — posts", () => {
     expect(posts[1].status).toBe("SCHEDULED");
   });
 
-  it("third post is PENDING_APPROVAL", () => {
-    expect(posts[2].status).toBe("PENDING_APPROVAL");
+  it("third post is SCHEDULED (was PENDING_APPROVAL before brand approval was removed)", () => {
+    expect(posts[2].status).toBe("SCHEDULED");
   });
 
   it("all post descriptions start with TUTORIAL_PREFIX", () => {
@@ -344,11 +344,11 @@ describe("buildSeedPayload() — posts", () => {
     }
   });
 
-  it("has exactly one post for each status variant", () => {
+  it("seeds a published post plus scheduled posts (no approval status)", () => {
     const statuses = posts.map((p) => p.status);
     expect(statuses).toContain("PUBLISHED");
     expect(statuses).toContain("SCHEDULED");
-    expect(statuses).toContain("PENDING_APPROVAL");
+    expect(statuses).not.toContain("PENDING_APPROVAL");
   });
 });
 

@@ -42,7 +42,7 @@ npx vitest --coverage
 | `app/api/__tests__/posts-validation.test.ts` | Full Zod schema validation for POST /api/posts — required fields, format checks, edge cases |
 | `lib/__tests__/rate-limit.test.ts` | In-memory rate limiter: window enforcement, N+1 rejection, window expiry, independent keys, IP extraction |
 | `lib/__tests__/finance-calculations.test.ts` | Earnings calculation: base pay, view tier bonuses (replace not add), boundary matching, edge cases |
-| `worker/__tests__/worker-guards.test.ts` | Publish worker status guards: CANCELLED/PENDING_APPROVAL/REJECTED skip, target idempotency, final status, caption assembly |
+| `worker/__tests__/worker-guards.test.ts` | Publish worker status guards: CANCELLED/REJECTED skip, target idempotency, final status, caption assembly |
 
 ## Architecture
 

@@ -79,27 +79,16 @@ interface CampaignAccountInfo {
   provider?: string | null;
 }
 
-interface MessagingIntegrationInfo {
-  id: string;
-  platform: string;
-  approvalRequired: boolean;
-}
-
 interface CampaignOption {
   id: string;
   name: string;
   color: string;
   defaultHashtags?: string;
   connectedAccounts: CampaignAccountInfo[];
-  messagingIntegrations?: MessagingIntegrationInfo[];
   /** Set when this campaign belongs to a brand program. */
   brandId?: string | null;
-  /** Human-friendly brand label used for badges like "Required by Acme". */
+  /** Human-friendly brand label used for badges. */
   brandName?: string | null;
-  /** Brand-controlled. When `brandId` is set, the creator can't change it. */
-  requireApproval?: boolean;
-  /** Brand-controlled. How approval is routed: on-site, Discord, or Slack. */
-  approvalMode?: "NONE" | "ON_SITE" | "DISCORD" | "SLACK" | null;
 }
 
 interface PlannerSlideoutProps {
@@ -111,7 +100,6 @@ interface PlannerSlideoutProps {
   campaignColor: string;
   campaignDefaultHashtags?: string;
   campaignAccounts: CampaignAccountInfo[];
-  campaignMessagingIntegrations?: MessagingIntegrationInfo[];
   /** All campaigns — needed when campaignId is empty so user can pick */
   campaigns?: CampaignOption[];
   prefillDate: string;
@@ -207,7 +195,6 @@ const MAX_HASHTAGS = 5;
 
 const STATUS_BADGE_VARIANT: Record<string, "default" | "success" | "warning" | "error" | "glass"> = {
   SCHEDULED: "default",
-  PENDING_APPROVAL: "warning",
   PUBLISHED: "success",
   FAILED: "error",
   REJECTED: "error",
@@ -224,7 +211,6 @@ export function PlannerSlideout({
   campaignColor: initialCampaignColor,
   campaignDefaultHashtags: initialDefaultHashtags,
   campaignAccounts: initialAccounts,
-  campaignMessagingIntegrations: initialMessaging,
   campaigns: allCampaigns,
   prefillDate,
   existingPostId,
@@ -302,7 +288,6 @@ export function PlannerSlideout({
   const campaignColor = activeCampaign?.color ?? initialCampaignColor;
   const campaignDefaultHashtags = activeCampaign?.defaultHashtags ?? initialDefaultHashtags;
   const campaignAccounts = activeCampaign?.connectedAccounts ?? initialAccounts;
-  const campaignMessagingIntegrations = activeCampaign?.messagingIntegrations ?? initialMessaging;
 
   // Place the campaign-picker gate AFTER `existingPost` is declared so we
   // can read its loaded campaign. See the JSX below for the picker.
@@ -366,10 +351,6 @@ export function PlannerSlideout({
   const needsCampaignPicker =
     !initialCampaignId && !draftCampaignId && !selectedCampaignId;
 
-  // ─── Feedback state ─────────────────────────────────────────────────────────
-
-  const [feedbackEnabled, setFeedbackEnabled] = useState(true);
-
   // Per-post warmup toggle. Defaults ON (matches existing behavior). When
   // OFF, no pre/post warmup runs for this specific post even if the account
   // has autoWarmup=true — and the scheduling buffer drops to ~30 seconds.
@@ -389,24 +370,6 @@ export function PlannerSlideout({
   const [youtubeSettingsByAccount, setYoutubeSettingsByAccount] = useState<
     Record<string, YouTubeSettings>
   >({});
-  const hasMessagingConnected = (campaignMessagingIntegrations?.length ?? 0) > 0;
-
-  // Brand-campaign lock: when the active campaign belongs to a brand program
-  // and the brand has `requireApproval` set, the creator CANNOT disable
-  // feedback. The toggle becomes a locked, always-on badge. When the brand
-  // disables it, the toggle is also locked off — creators can't flip it on
-  // for a brand campaign because the brand hasn't authorized routing.
-  const activeCampaignBrandId = activeCampaign?.brandId ?? null;
-  const brandRequireApproval = activeCampaign?.requireApproval === true;
-  const brandApprovalMode = activeCampaign?.approvalMode ?? null;
-  const isBrandCampaign = !!activeCampaignBrandId;
-  const brandNameLabel = activeCampaign?.brandName ?? "the brand";
-  const brandUsesOnSiteApproval =
-    isBrandCampaign && brandRequireApproval && brandApprovalMode === "ON_SITE";
-  const feedbackLocked = isBrandCampaign;
-  const effectiveFeedbackEnabled = isBrandCampaign
-    ? brandRequireApproval
-    : feedbackEnabled;
 
   // ─── Record Warmup state ───────────────────────────────────────────────────
 
@@ -615,7 +578,6 @@ export function PlannerSlideout({
       setDescription("");
       setScript("");
       setHashtags(campaignDefaultHashtags ?? "");
-      setFeedbackEnabled(true);
       setRecordWarmup(false);
       setSelectedCampaignId(initialCampaignId);
       setInspirationVideoId(null);
@@ -714,7 +676,7 @@ export function PlannerSlideout({
 
   const prevStatusRef = useRef(existingPost?.status);
   useEffect(() => {
-    if (!existingPost || !["PUBLISHING", "PENDING_APPROVAL", "SCHEDULED"].includes(existingPost.status)) return;
+    if (!existingPost || !["PUBLISHING", "SCHEDULED"].includes(existingPost.status)) return;
 
     const eventSource = new EventSource(`/api/posts/${existingPost.id}/events`);
 
@@ -1222,7 +1184,6 @@ export function PlannerSlideout({
               ? { postToAccountIds: Array.from(selectedAccounts) }
               : { accountIds: Array.from(selectedAccounts) }),
             campaignId,
-            feedback: isPro && effectiveFeedbackEnabled,
             recordWarmup: isPro && recordWarmup,
             runWarmup,
             postNow: postNowMode,
@@ -1303,9 +1264,8 @@ export function PlannerSlideout({
 
     const totalLikes = existingPost.targets.reduce((s, t) => s + (t.metrics?.likeCount ?? 0), 0);
     const totalComments = existingPost.targets.reduce((s, t) => s + (t.metrics?.commentCount ?? 0), 0);
-    const isPending = existingPost.status === "PENDING_APPROVAL";
     const isPublishing = existingPost.status === "PUBLISHING";
-    const canEdit = existingPost.status === "SCHEDULED" || existingPost.status === "PENDING_APPROVAL";
+    const canEdit = existingPost.status === "SCHEDULED";
     const canReschedule = existingPost.status === "FAILED" || canEdit;
 
     return (
@@ -1326,20 +1286,6 @@ export function PlannerSlideout({
             <Badge variant={STATUS_BADGE_VARIANT[existingPost.status] ?? "default"}>
               {existingPost.status.replace("_", " ")}
             </Badge>
-            {isPending && (
-              <button
-                onClick={async () => {
-                  try {
-                    const res = await fetch(`/api/posts/${existingPost.id}/resend-approval`, { method: "POST" });
-                    if (res.ok) toast.success("Approval request resent");
-                    else toast.error("Failed to resend");
-                  } catch { toast.error("Failed to resend"); }
-                }}
-                className="text-[10px] px-2 py-1 text-blue-500 hover:text-blue-400 bg-blue-500/10 border border-blue-500/30 rounded-lg transition-all"
-              >
-                Resend
-              </button>
-            )}
           </div>
         </div>
 
@@ -2397,45 +2343,38 @@ export function PlannerSlideout({
                     Round UP to the next minute boundary, with a 90 s floor.
                     That guarantees ≥30 s clear of the backend min buffer
                     (and ≥0 s clear after truncation) in every case.
-                  - Personal feedback would otherwise push the backend
-                    min-buffer to 5 min, so we disable it.
-                  - Warmup needs 5 min of lead time — also disable.
-                  - Brand-required approval is unavoidable (5 min lead),
-                    so we hide Post Now entirely on those campaigns. */}
-            {!brandRequireApproval && (
-              <label
-                htmlFor="post-now-switch"
-                className="flex items-center gap-2 text-xs font-medium text-themed-muted cursor-pointer select-none"
-                data-testid="post-now-toggle"
-              >
-                <Clock className="w-3 h-3 text-blue-500" />
-                <span>Post now</span>
-                <Toggle
-                  id="post-now-switch"
-                  checked={postNowMode}
-                  onChange={(on) => {
-                    if (on) {
-                      // Round up to the next minute mark at least 15 s
-                      // ahead. postNowMode=true tells the backend to allow
-                      // the 10 s minimum buffer instead of the default 30 s
-                      // so the BullMQ pickup is almost immediate.
-                      const target =
-                        Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
-                      setScheduledAt(
-                        toLocalDatetimeString(new Date(target)),
-                      );
-                      if (runWarmup) setRunWarmup(false);
-                      if (feedbackEnabled) setFeedbackEnabled(false);
-                    }
-                    setPostNowMode(on);
-                  }}
-                  ariaLabel="Post now"
-                  tone="blue"
-                  size="sm"
-                  testId="post-now-switch"
-                />
-              </label>
-            )}
+                  - Warmup needs 5 min of lead time — disable it on Post Now. */}
+            <label
+              htmlFor="post-now-switch"
+              className="flex items-center gap-2 text-xs font-medium text-themed-muted cursor-pointer select-none"
+              data-testid="post-now-toggle"
+            >
+              <Clock className="w-3 h-3 text-blue-500" />
+              <span>Post now</span>
+              <Toggle
+                id="post-now-switch"
+                checked={postNowMode}
+                onChange={(on) => {
+                  if (on) {
+                    // Round up to the next minute mark at least 15 s
+                    // ahead. postNowMode=true tells the backend to allow
+                    // the 10 s minimum buffer instead of the default 30 s
+                    // so the BullMQ pickup is almost immediate.
+                    const target =
+                      Math.ceil((Date.now() + 15_000) / 60_000) * 60_000;
+                    setScheduledAt(
+                      toLocalDatetimeString(new Date(target)),
+                    );
+                    if (runWarmup) setRunWarmup(false);
+                  }
+                  setPostNowMode(on);
+                }}
+                ariaLabel="Post now"
+                tone="blue"
+                size="sm"
+                testId="post-now-switch"
+              />
+            </label>
           </div>
           <DateTimePicker
             value={scheduledAt}
@@ -2448,9 +2387,9 @@ export function PlannerSlideout({
             }}
             min={getLocalNow()}
             className="w-full"
-            // Buffer mirrors the backend: 5 min if anything has to happen
-            // before publish (warmup or approval), else 0 (any future time).
-            minLeadMinutes={runWarmup || effectiveFeedbackEnabled ? 5 : 0}
+            // Buffer mirrors the backend: 5 min if warmup must run before
+            // publish, else 0 (any future time).
+            minLeadMinutes={runWarmup ? 5 : 0}
           />
         </div>
 
@@ -2602,63 +2541,6 @@ export function PlannerSlideout({
             />
           ))}
 
-        {/* Feedback toggle — Pro only (greyed out but doesn't block free features) */}
-        <div className={`rounded-xl border border-themed surface-secondary p-4 ${!isPro ? "opacity-40" : ""}`}>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-lg bg-blue-600/10 flex items-center justify-center">
-                <MessageSquare className="w-4 h-4 text-blue-500" />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-themed">
-                  Feedback{" "}
-                  {!isPro && (
-                    <span className="text-[10px] text-themed-dim ml-1">(Pro)</span>
-                  )}
-                  {feedbackLocked && (
-                    <span className="text-[10px] text-themed-dim ml-1">
-                      {brandRequireApproval
-                        ? `(Required by ${brandNameLabel})`
-                        : `(Optional — ${brandNameLabel} hasn't required approval)`}
-                    </span>
-                  )}
-                </p>
-                <p className="text-xs text-themed-dim">
-                  {brandUsesOnSiteApproval
-                    ? `Review by ${brandNameLabel} in-app`
-                    : "Get approval via Discord/Slack"}
-                </p>
-              </div>
-            </div>
-            <Toggle
-              checked={effectiveFeedbackEnabled && isPro}
-              onChange={() => {
-                if (!isPro || feedbackLocked) return;
-                setFeedbackEnabled(!feedbackEnabled);
-              }}
-              ariaLabel="Enable feedback"
-              tone="blue"
-              disabled={!isPro || feedbackLocked}
-            />
-          </div>
-          {effectiveFeedbackEnabled && !hasMessagingConnected && !isBrandCampaign && (
-            <p className="mt-3 text-xs text-amber-400">
-              Connect a Discord or Slack channel in{" "}
-              <a href={`/campaigns/${campaignId}`} className="underline hover:text-amber-300">
-                campaign settings
-              </a>{" "}
-              to use feedback.
-            </p>
-          )}
-          {isBrandCampaign && (
-            <p className="mt-3 text-xs text-themed-dim">
-              {brandRequireApproval
-                ? `This brand program requires approval. Your post will be sent to ${brandNameLabel} for review before publishing.`
-                : `${brandNameLabel} hasn't required approval for this program — posts publish directly at the scheduled time.`}
-            </p>
-          )}
-        </div>
-
         {/* Record Warmup — Pro only */}
         <div className={`flex items-center justify-between ${!isPro ? "opacity-50" : ""}`}>
           <div>
@@ -2780,7 +2662,6 @@ export function PlannerSlideout({
               !campaignId ||
               selectedAccounts.size === 0 ||
               !scheduledAt ||
-              (effectiveFeedbackEnabled && isPro && !hasMessagingConnected && !isBrandCampaign) ||
               Array.from(selectedAccounts).some((id) => {
                 const acc = validAccounts.find((a) => a.id === id);
                 if (acc?.platform !== "TIKTOK") return false;
@@ -2794,7 +2675,7 @@ export function PlannerSlideout({
               })
             }
           >
-            {effectiveFeedbackEnabled && isPro ? "Submit for Approval" : "Schedule Post"}
+            Schedule Post
           </Button>
         )}
       </form>

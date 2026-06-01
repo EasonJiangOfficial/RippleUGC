@@ -16,7 +16,6 @@ export type BrandTutorialPhase =
   | "brand-dashboard"
   | "brand-creators"
   | "brand-creator-detail"
-  | "brand-approval"
   | "brand-payments"
   | "brand-team"
   | "brand-settings";
@@ -25,7 +24,6 @@ export const BRAND_PHASE_ORDER: readonly BrandTutorialPhase[] = [
   "brand-dashboard",
   "brand-creators",
   "brand-creator-detail",
-  "brand-approval",
   "brand-payments",
   "brand-team",
   "brand-settings",
@@ -37,7 +35,6 @@ export const BRAND_PHASE_LABELS: Record<BrandTutorialPhase, string> = {
   "brand-dashboard": "Dashboard",
   "brand-creators": "Creators",
   "brand-creator-detail": "Creator Detail",
-  "brand-approval": "Content Approval",
   "brand-payments": "Payments",
   "brand-team": "Team",
   "brand-settings": "Settings",
@@ -47,7 +44,6 @@ export const BRAND_PHASE_ROUTES: Record<BrandTutorialPhase, string> = {
   "brand-dashboard": "/brand/dashboard",
   "brand-creators": "/brand/creators",
   "brand-creator-detail": "/brand/creators/demo",
-  "brand-approval": "/brand/approval",
   "brand-payments": "/brand/payments",
   "brand-team": "/brand/team",
   "brand-settings": "/brand/settings",

@@ -6,8 +6,9 @@
  *   if (!post) return;              // post was deleted
  *   if (post.publishJobId && job.id && post.publishJobId !== job.id) return; // stale
  *   if (post.status === "CANCELLED") return;
- *   if (post.status === "PENDING_APPROVAL") return;
  *   if (post.status === "REJECTED") return;
+ *
+ * (Brand approval was removed, so there is no longer a PENDING_APPROVAL skip.)
  *
  * We model the guard logic as a pure function and exercise every branch.
  * No payment attempt is made for cancelled posts (there's no payment logic
@@ -27,7 +28,6 @@ type PublishOutcome =
   | { action: "skip-missing" }
   | { action: "skip-stale" }
   | { action: "skip-cancelled" }
-  | { action: "skip-pending-approval" }
   | { action: "skip-rejected" }
   | { action: "publish" };
 
@@ -37,7 +37,6 @@ function guard(post: Post | null, jobId: string | undefined): PublishOutcome {
     return { action: "skip-stale" };
   }
   if (post.status === "CANCELLED") return { action: "skip-cancelled" };
-  if (post.status === "PENDING_APPROVAL") return { action: "skip-pending-approval" };
   if (post.status === "REJECTED") return { action: "skip-rejected" };
   return { action: "publish" };
 }
@@ -91,14 +90,14 @@ describe("BullMQ stale-job guard logic", () => {
     expect(guard(post, "job-old")).toEqual({ action: "skip-stale" });
   });
 
-  it("PENDING_APPROVAL → skip-pending-approval", () => {
+  it("legacy PENDING_APPROVAL → publish (approval removed; no longer skipped)", () => {
     const post: Post = {
       id: "p3",
       status: "PENDING_APPROVAL",
       publishJobId: "job-1",
       targets: [{}],
     };
-    expect(guard(post, "job-1")).toEqual({ action: "skip-pending-approval" });
+    expect(guard(post, "job-1")).toEqual({ action: "publish" });
   });
 
   it("REJECTED → skip-rejected", () => {

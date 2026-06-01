@@ -50,7 +50,6 @@ interface Campaign {
   readonly color: string;
   readonly defaultHashtags?: string | null;
   readonly connectedAccounts: readonly ConnectedAccount[];
-  readonly hasMessaging?: boolean;
 }
 
 interface UploadResult {
@@ -128,7 +127,6 @@ interface SavedDraft {
   intervalHours: string;
   schedules: ScheduleEntry[];
   videoMetas: Record<string, VideoMeta>;
-  sendFeedback: boolean;
 }
 
 function saveDraft(state: SavedDraft): void {
@@ -227,9 +225,6 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
   // Detail view: which file is being edited (null = list view)
   const [editingFileId, setEditingFileId] = useState<string | null>(null);
 
-  // Feedback toggle
-  const [sendFeedback, setSendFeedback] = useState(false);
-
   // Per-account YouTube settings (keyed by connectedAccountId)
   // One set of settings applies to all posts in this batch for each account.
   const [youtubeSettingsMap, setYoutubeSettingsMap] = useState<Record<string, YouTubeSettings>>({});
@@ -262,7 +257,6 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
         setIntervalHours(draft.intervalHours);
         setSchedules(draft.schedules);
         setVideoMetas(draft.videoMetas);
-        setSendFeedback(draft.sendFeedback ?? false);
       }
     }
     if (!open) {
@@ -283,12 +277,11 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
         intervalHours,
         schedules: schedules as ScheduleEntry[],
         videoMetas,
-        sendFeedback,
       });
     }
     setEditingFileId(null);
     onClose();
-  }, [files, results, folderUrl, selectedFileIds, campaignId, selectedAccountIds, startDate, intervalHours, schedules, videoMetas, sendFeedback, onClose]);
+  }, [files, results, folderUrl, selectedFileIds, campaignId, selectedAccountIds, startDate, intervalHours, schedules, videoMetas, onClose]);
 
   // Prevent body scroll when open
   useEffect(() => {
@@ -306,7 +299,6 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
 
   const selectedCampaign = campaigns.find((c) => c.id === campaignId);
   const availableAccounts = selectedCampaign?.connectedAccounts ?? [];
-  const hasMessaging = selectedCampaign?.hasMessaging ?? false;
 
   // Accounts that are selected AND belong to a platform requiring extra settings
   const selectedYouTubeAccounts = availableAccounts.filter(
@@ -646,37 +638,13 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
       clearDraft();
       success(`${successCount} video(s) scheduled successfully${failCount > 0 ? `, ${failCount} failed` : ""}.`);
 
-      // Send folder link feedback if enabled
-      if (sendFeedback && hasMessaging) {
-        try {
-          const successfulFiles = selectedFiles.filter((f) =>
-            allResults.find((r) => r.filename === f.name && r.status === "success")
-          );
-          await fetch("/api/videos/from-drive-batch/notify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              campaignId,
-              folderUrl,
-              videos: successfulFiles.map((f) => ({
-                filename: f.name,
-                scheduledAt: schedules.find((s) => s.fileId === f.id)!.scheduledAt,
-              })),
-            }),
-          });
-        } catch {
-          // Non-critical — don't block completion
-          console.error("[BatchDriveModal] Failed to send feedback notification");
-        }
-      }
-
       onBatchComplete();
     } else {
       showError("All uploads failed. Check the errors below.");
     }
 
     setUploading(false);
-  }, [files, selectedFileIds, campaignId, selectedAccountIds, schedules, videoMetas, getVideoMeta, sendFeedback, hasMessaging, folderUrl, showError, success, onBatchComplete, selectedYouTubeAccounts, selectedTikTokAccounts, youtubeSettingsMap, tiktokSettingsMap]);
+  }, [files, selectedFileIds, campaignId, selectedAccountIds, schedules, videoMetas, getVideoMeta, folderUrl, showError, success, onBatchComplete, selectedYouTubeAccounts, selectedTikTokAccounts, youtubeSettingsMap, tiktokSettingsMap]);
 
   /* ── Render ─────────────────────────────────────────────────────────────────── */
 
@@ -922,30 +890,6 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
                           </Button>
                         </div>
                       </div>
-
-                      {/* Feedback toggle */}
-                      {hasMessaging && (
-                        <div className="flex items-center gap-3 px-4 py-3 rounded-xl border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.02]">
-                          <button
-                            onClick={() => setSendFeedback((v) => !v)}
-                            disabled={uploading}
-                            className="shrink-0 text-themed-muted hover:text-themed transition-colors"
-                          >
-                            {sendFeedback ? (
-                              <CheckSquare size={18} className="text-blue-400" />
-                            ) : (
-                              <Square size={18} />
-                            )}
-                          </button>
-                          <MessageSquare size={16} className="shrink-0 text-themed-muted" />
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm text-themed">Send folder link to Discord/Slack</p>
-                            <p className="text-xs text-themed-muted">
-                              Posts a summary with the Drive folder link and scheduled video list to your connected channels
-                            </p>
-                          </div>
-                        </div>
-                      )}
 
                       {/* ─── YouTube settings (shown when a YouTube account is selected) ── */}
                       {hasYouTube && !uploading && (

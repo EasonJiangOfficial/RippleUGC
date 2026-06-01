@@ -9,10 +9,8 @@ import { prisma } from "@/lib/prisma";
 import { postQueue } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
-import { notifyNewPost, resolveMessagingSourceCampaignId } from "@/lib/messaging";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPublicUrl } from "@/lib/storage";
-import { createNotification } from "@/lib/notification-service";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { toNumOrNull } from "@/lib/money";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
@@ -25,7 +23,6 @@ const createSchema = z.object({
   scheduledAt: z.string().datetime(), // ISO 8601
   accountIds: z.array(z.string()).min(1, "Select at least one account"),
   campaignId: z.string().optional(),
-  feedback: z.boolean().default(true),
   hashtags: z.string().max(2200).optional().refine(
     (val) => !val || (val.match(/#\S+/g) ?? []).length <= 5,
     { message: "Maximum 5 hashtags allowed" }
@@ -40,8 +37,8 @@ const createSchema = z.object({
    * Override the minimum-future-time buffer. When true, the only floor
    * is the bare minimum BullMQ needs to pick up the job (~10 seconds).
    * Set by the "Post Now" UI affordance for users who want immediate
-   * publishing. Has no effect when warmup or approval is required —
-   * those need real lead time and can't be skipped.
+   * publishing. Has no effect when warmup is required — warmup needs real
+   * lead time and can't be skipped.
    */
   postNow: z.boolean().default(false),
   // Per-account TikTok settings keyed by connectedAccountId. Required for
@@ -110,11 +107,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { videoId, description, script, scheduledAt, accountIds, campaignId, feedback, hashtags, firstComment, recordWarmup, runWarmup, postNow } = parsed.data;
+  const { videoId, description, script, scheduledAt, accountIds, campaignId, hashtags, firstComment, recordWarmup, runWarmup, postNow } = parsed.data;
   const scheduledDate = new Date(scheduledAt);
 
   // Sanity: must be in the future at all (more nuanced buffer check happens
-  // after campaign lookup, since brand approval requirements affect it).
+  // after campaign lookup, since warmup requirements affect it).
   if (scheduledDate.getTime() <= Date.now()) {
     return NextResponse.json(
       { error: "Schedule time must be in the future" },
@@ -155,11 +152,6 @@ export async function POST(req: NextRequest) {
   }
 
   // If campaignId provided, verify it belongs to the user
-  let hasMessagingConnected = false;
-  let brandRequiresApproval = false;
-  let brandApprovalMode: string | null = null;
-  let campaignBrandId: string | null = null;
-  let campaignName = "";
   if (campaignId) {
     const campaign = await prisma.campaign.findFirst({
       where: { id: campaignId, userId: userId! },
@@ -167,35 +159,19 @@ export async function POST(req: NextRequest) {
     if (!campaign) {
       return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
     }
-    // Resolve the source-of-truth messaging campaign — brand's master for
-    // brand campaigns, this campaign for personal ones — and check if any
-    // integrations are connected there.
-    const sourceId =
-      (await resolveMessagingSourceCampaignId(campaign.id)) ?? campaign.id;
-    const integrationCount = await prisma.campaignMessaging.count({
-      where: { campaignId: sourceId },
-    });
-    hasMessagingConnected = integrationCount > 0;
-    brandRequiresApproval = campaign.requireApproval === true && campaign.brandId !== null;
-    brandApprovalMode = campaign.approvalMode ?? null;
-    campaignBrandId = campaign.brandId;
-    campaignName = campaign.name;
   }
 
   // Buffer logic — needs 5 min only when something has to happen BEFORE the
   // scheduled time:
   //   - Pre-post warmup (any selected account with autoWarmup + cookies on a
   //     warmup-eligible platform AND runWarmup=true for this post)
-  //   - Reviewer approval (feedback flag OR brand-required approval)
   // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
   const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
-  const needsApproval = feedback || brandRequiresApproval;
-  const needsLeadTime = willRunWarmup || needsApproval;
+  const needsLeadTime = willRunWarmup;
   // postNow opts into the absolute minimum buffer (10 sec) — barely
   // enough for BullMQ to pick up the job. Only honored when there's
-  // no warmup or approval requirement, since those need real lead
-  // time and can't be skipped. The UI should disable the Post Now
-  // checkbox in those cases.
+  // no warmup requirement, since warmup needs real lead time and can't
+  // be skipped. The UI should disable the Post Now checkbox in that case.
   let minBufferMs: number;
   let minBufferLabel: string;
   if (needsLeadTime) {
@@ -211,19 +187,6 @@ export async function POST(req: NextRequest) {
   if (scheduledDate.getTime() - Date.now() < minBufferMs) {
     return NextResponse.json(
       { error: `Posts must be scheduled at least ${minBufferLabel} in the future` },
-      { status: 400 }
-    );
-  }
-
-  // Messaging is only needed when approval actually routes through Discord/Slack.
-  // Brand campaigns with approvalMode=ON_SITE (or personal campaigns with feedback
-  // enabled but no brand approval) don't need a messaging channel.
-  const needsMessagingChannel =
-    feedback &&
-    (brandApprovalMode === "DISCORD" || brandApprovalMode === "SLACK" || !campaignBrandId);
-  if (needsMessagingChannel && !hasMessagingConnected) {
-    return NextResponse.json(
-      { error: "Feedback requires a Discord or Slack channel connected to this campaign. Connect one in campaign settings or turn off feedback." },
       { status: 400 }
     );
   }
@@ -283,8 +246,8 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Brand campaigns with requireApproval always start as PENDING_APPROVAL
-  const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
+  // Approval was removed — every post starts SCHEDULED and is enqueued below.
+  const initialStatus = "SCHEDULED";
 
   const post = await prisma.scheduledPost.create({
     data: {
@@ -343,61 +306,41 @@ export async function POST(req: NextRequest) {
 
   await incrementPostUsage(userId!);
 
-  // Send Discord/Slack notifications when feedback is enabled
-  if (feedback && campaignId) {
-    notifyNewPost(post).catch((err) =>
-      console.error("[posts] Failed to send messaging notification:", err)
-    );
-  }
-
-  // Notify brand that a new post needs approval
-  if (brandRequiresApproval && campaignBrandId) {
-    createNotification({
-      userId: campaignBrandId,
-      type: "CAMPAIGN_INVITE",
-      title: "New post pending approval",
-      body: `A creator submitted a post in "${campaignName}" that needs your approval.`,
-      linkUrl: "/brand/approval",
-    }).catch(() => {});
-  }
-
   // Enqueue jobs after post creation — failures here shouldn't return 500
   // since the post is already saved in the database.
   try {
-    if (!needsApproval) {
-      const jobId = `post-${post.id}-${Date.now()}`;
+    const jobId = `post-${post.id}-${Date.now()}`;
+    await prisma.scheduledPost.update({
+      where: { id: post.id },
+      data: { publishJobId: jobId },
+    });
+    const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
+    await postQueue.add(
+      "publish-post",
+      { scheduledPostId: post.id } satisfies PublishJobData,
+      { delay: delayMs, jobId }
+    );
+
+    // Warmup is enqueued by the publish worker (the SINGLE authoritative
+    // enqueue site — worker/index.ts), which runs the pre-post warmup right
+    // before publishing (blocking until it finishes) and the post-post warmup
+    // right after. The worker gates that on `post.warmupScheduled`, so this
+    // route's only warmup responsibility is to RECORD the per-post decision:
+    // set the flag true iff warmup is wanted (per-post runWarmup override on)
+    // AND at least one selected account is warmup-eligible (autoWarmup +
+    // cookies on a browser-bot platform). YouTube is API-only, never warms up.
+    //
+    // This single flag is the end-to-end gate: runWarmup=false leaves it
+    // false (no warmup anywhere), and the "Cancel warmup" button / cancel
+    // paths clear it (so the worker skips warmup too). It also drives the
+    // "Cancel warmup" button visibility in the planner slideout.
+    const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
+
+    if (willScheduleWarmup) {
       await prisma.scheduledPost.update({
         where: { id: post.id },
-        data: { publishJobId: jobId },
+        data: { warmupScheduled: true },
       });
-      const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
-      await postQueue.add(
-        "publish-post",
-        { scheduledPostId: post.id } satisfies PublishJobData,
-        { delay: delayMs, jobId }
-      );
-
-      // Warmup is enqueued by the publish worker (the SINGLE authoritative
-      // enqueue site — worker/index.ts), which runs the pre-post warmup right
-      // before publishing (blocking until it finishes) and the post-post warmup
-      // right after. The worker gates that on `post.warmupScheduled`, so this
-      // route's only warmup responsibility is to RECORD the per-post decision:
-      // set the flag true iff warmup is wanted (per-post runWarmup override on)
-      // AND at least one selected account is warmup-eligible (autoWarmup +
-      // cookies on a browser-bot platform). YouTube is API-only, never warms up.
-      //
-      // This single flag is the end-to-end gate: runWarmup=false leaves it
-      // false (no warmup anywhere), and the "Cancel warmup" button / cancel
-      // paths clear it (so the worker skips warmup too). It also drives the
-      // "Cancel warmup" button visibility in the planner slideout.
-      const willScheduleWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
-
-      if (willScheduleWarmup) {
-        await prisma.scheduledPost.update({
-          where: { id: post.id },
-          data: { warmupScheduled: true },
-        });
-      }
     }
   } catch (queueErr) {
     // Post was created — queue/warmup failures are non-fatal

@@ -11,7 +11,6 @@ import { VideoLinks } from "@/components/ui/VideoLinks";
 import { PostCard } from "@/components/posts/PostCard";
 import { InspirationSection } from "@/components/campaigns/InspirationSection";
 import { CampaignStatsCard } from "@/components/campaigns/CampaignStatsCard";
-import { MessagingIntegrations } from "@/components/campaigns/MessagingIntegrations";
 import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesModal";
 import { ManualMatchPanel } from "@/components/campaigns/ManualMatchPanel";
 import { DocumentList } from "@/components/brand/DocumentList";
@@ -1781,27 +1780,6 @@ export default function CampaignDetailPage() {
         )}
         <div className={!isPro ? "pointer-events-none grayscale opacity-60" : ""}>
           <InspirationSection campaignId={campaign.id} />
-        </div>
-      </div>
-
-      {/* Auto Feedback (Discord/Slack) — Pro only */}
-      <div className="relative">
-        {!isPro && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-gray-400/30 dark:bg-gray-700/40 rounded-xl backdrop-blur-[2px]">
-            <Link href="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-500 transition-colors">
-              <Sparkles className="w-3 h-3" />
-              Upgrade to Pro
-            </Link>
-          </div>
-        )}
-        <div className={!isPro ? "pointer-events-none grayscale opacity-60" : ""}>
-          <MessagingIntegrations
-            campaignId={campaign.id}
-            campaignName={campaign.name}
-            brandId={campaign.brandId}
-            brandName={campaign.brand?.brandName ?? campaign.brand?.name ?? null}
-            viewerIsBrand={false}
-          />
         </div>
       </div>
 

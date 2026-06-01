@@ -30,7 +30,7 @@ export async function POST(
   }
 
   // Only makes sense for posts that are still pending publication.
-  const cancelable = ["SCHEDULED", "PENDING_APPROVAL", "FAILED", "REJECTED"];
+  const cancelable = ["SCHEDULED", "FAILED", "REJECTED"];
   if (!cancelable.includes(post.status)) {
     return NextResponse.json(
       { error: `Cannot cancel warmup for a post with status ${post.status}` },

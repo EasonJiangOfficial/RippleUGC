@@ -186,8 +186,6 @@ model Campaign {
   // Brand integration
   brandId          String?              // null for creator-only campaigns, set for brand campaigns
   inviteCode       String?   @unique    // shareable invite link code
-  requireApproval  Boolean   @default(false) // brand must approve posts before publishing
-  approvalMode     String    @default("NONE") // NONE | ON_SITE | DISCORD | SLACK
   payCycleFrequency String?  // WEEKLY | BIWEEKLY | MONTHLY (null = no auto pay cycles)
 
   // Hashtags
@@ -222,7 +220,6 @@ model Campaign {
   scheduledPosts           ScheduledPost[]
   payments                 Payment[]
   inspirationSources       InspirationSource[]
-  messagingIntegrations    CampaignMessaging[]
   driveWatchFolder         DriveWatchFolder?
   payCycles                PayCycle[]
   documents                CampaignDocument[]
@@ -438,7 +435,6 @@ model ScheduledPost {
   targets             PostTarget[]
   logs                PostLog[]
   engagementSessions  EngagementSession[]
-  approvalRecords     ApprovalRecord[]
   comments            PostComment[]
 
   @@index([userId])
@@ -1146,46 +1142,6 @@ model DebugRequest {
   @@index([userId])
 }
 
-// ─── Messaging Integrations (Discord/Slack per campaign) ─────────────────────
-
-enum MessagingPlatform {
-  DISCORD
-  SLACK
-}
-
-model CampaignMessaging {
-  id                    String            @id @default(cuid())
-  campaignId            String
-  platform              MessagingPlatform
-
-  // Discord-specific
-  guildId               String?
-  guildName             String?
-  channelId             String?
-  channelName           String?
-  botAccessToken        String?           @db.Text  // encrypted
-
-  // Slack-specific
-  slackTeamId           String?
-  slackTeamName         String?
-  slackChannelId        String?
-  slackChannelName      String?
-  slackBotToken         String?           @db.Text  // encrypted
-
-  // Shared config
-  approvalRequired      Boolean           @default(false)
-  approvalTimeoutAction String            @default("AUTO_APPROVE") // AUTO_APPROVE | AUTO_REJECT
-  mentionUserIds        String[]          // Discord/Slack user IDs to @
-  mentionRoleIds        String[]          // Discord role IDs to @
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-
-  @@unique([campaignId, platform])
-}
-
 // ─── Drive Watch Folders (Google Drive auto-schedule) ───────────────────────
 
 model DriveWatchFolder {
@@ -1234,23 +1190,6 @@ model DriveWatchFolder {
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
   @@index([userId])
-}
-
-model ApprovalRecord {
-  id              String            @id @default(cuid())
-  scheduledPostId String
-  platform        MessagingPlatform
-  messageId       String            // Discord/Slack message ID (to update after decision)
-  channelId       String            // Where the message was sent
-  status          String            @default("PENDING") // PENDING | APPROVED | REJECTED
-  decidedBy       String?           // Platform user ID who clicked the button
-  decidedByName   String?
-  decidedAt       DateTime?
-  createdAt       DateTime          @default(now())
-
-  scheduledPost ScheduledPost @relation(fields: [scheduledPostId], references: [id], onDelete: Cascade)
-
-  @@index([scheduledPostId])
 }
 
 // ─── User Feedback (help widget submissions) ────────────────────────────────

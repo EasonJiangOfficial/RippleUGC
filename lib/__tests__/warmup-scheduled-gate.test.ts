@@ -146,7 +146,7 @@ describe("showCancelWarmupButton gate", () => {
     ).toBe(true);
   });
 
-  it("shows the button for PENDING_APPROVAL as well as SCHEDULED", () => {
+  it("hides the button for legacy PENDING_APPROVAL (approval removed — only SCHEDULED qualifies)", () => {
     expect(
       showCancelWarmupButton({
         warmupScheduled: true,
@@ -154,7 +154,7 @@ describe("showCancelWarmupButton gate", () => {
         scheduledAt: FUTURE,
         warmupCancelled: false,
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("hides the button when warmupScheduled is false (warmup was never queued)", () => {
