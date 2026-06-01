@@ -1,0 +1,220 @@
+/**
+ * Tests for syncPlanFromStripe (lib/plan.ts) — BLOCKER 6 fixes.
+ *
+ * Covers:
+ *   - Optimistic lock: every write is gated on the subscription id observed
+ *     at read time. A concurrent webhook that changed stripeSubscriptionId
+ *     makes the guarded updateMany match 0 rows → no clobber, no cascade.
+ *   - Return shape: { success: true } on the happy path, { success: false,
+ *     error } when Stripe throws (errors are no longer silently swallowed).
+ *   - Unmapped price id files a STRIPE_UNMAPPED_PRICE_ID alert and skips
+ *     the write.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mockUserFindUnique = vi.fn();
+const mockUserUpdateMany = vi.fn();
+const mockConnectedAccountUpdateMany = vi.fn();
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: {
+      findUnique: (...args: unknown[]) => mockUserFindUnique(...args),
+      updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
+    },
+    connectedAccount: {
+      updateMany: (...args: unknown[]) => mockConnectedAccountUpdateMany(...args),
+    },
+  },
+}));
+
+const mockSubscriptionsList = vi.fn();
+const mockPlanForPriceId = vi.fn();
+vi.mock("@/lib/stripe", () => ({
+  planForPriceId: (...args: unknown[]) => mockPlanForPriceId(...args),
+  stripe: { subscriptions: { list: (...args: unknown[]) => mockSubscriptionsList(...args) } },
+}));
+
+const mockRecordAlert = vi.fn();
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+}));
+
+import { syncPlanFromStripe } from "@/lib/plan";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+
+/** Build a Stripe subscription-list response with a single sub. */
+function subList(id: string, priceId: string | null, cancelAt: number | null = null) {
+  return {
+    data: [
+      {
+        id,
+        cancel_at: cancelAt,
+        items: { data: [{ price: { id: priceId } }] },
+      },
+    ],
+  };
+}
+
+const EMPTY = { data: [] };
+
+describe("syncPlanFromStripe — optimistic lock (no-clobber)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("gates the active-sub write on the subscription id observed at read time", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_old",
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(subList("sub_new", "price_pro"));
+    mockPlanForPriceId.mockReturnValue("PRO");
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    // The WHERE clause must pin the expected subscription id (sub_old).
+    expect(mockUserUpdateMany).toHaveBeenCalledWith({
+      where: { id: "u1", stripeSubscriptionId: "sub_old" },
+      data: expect.objectContaining({ plan: "PRO", stripeSubscriptionId: "sub_new" }),
+    });
+  });
+
+  it("does NOT clobber when a concurrent webhook changed the subscription id (count 0)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_old",
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(subList("sub_new", "price_pro"));
+    mockPlanForPriceId.mockReturnValue("PRO");
+    // Concurrent webhook already moved the row off sub_old → 0 rows match.
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+
+    const result = await syncPlanFromStripe("u1");
+
+    // We report success (no error) but performed no further writes / no retry.
+    expect(result).toEqual({ success: true });
+    expect(mockUserUpdateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips the downgrade cascade when the guarded downgrade matches 0 rows", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_old",
+      trialEndsAt: null,
+    });
+    // No active, no trialing, no past_due → would downgrade to FREE.
+    mockSubscriptionsList
+      .mockResolvedValueOnce(EMPTY) // active
+      .mockResolvedValueOnce(EMPTY) // trialing
+      .mockResolvedValueOnce(EMPTY); // past_due
+    // A concurrent webhook re-subscribed the user → downgrade matches 0 rows.
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    // The autoWarmup-disable side effect must NOT run when the downgrade lost.
+    expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("runs the autoWarmup cascade only when the downgrade actually applied", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "MAX",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_old",
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList
+      .mockResolvedValueOnce(EMPTY)
+      .mockResolvedValueOnce(EMPTY)
+      .mockResolvedValueOnce(EMPTY);
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    mockConnectedAccountUpdateMany.mockResolvedValue({ count: 2 });
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    expect(mockConnectedAccountUpdateMany).toHaveBeenCalledWith({
+      where: { userId: "u1" },
+      data: { autoWarmup: false },
+    });
+  });
+});
+
+describe("syncPlanFromStripe — return shape", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("returns { success: false, error } when Stripe throws", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_old",
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockRejectedValue(new Error("stripe down"));
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toContain("stripe down");
+  });
+
+  it("returns { success: true } and skips writes for an admin-override user", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "admin-override",
+      trialEndsAt: null,
+    });
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    expect(mockSubscriptionsList).not.toHaveBeenCalled();
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("syncPlanFromStripe — unmapped price id", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("files a STRIPE_UNMAPPED_PRICE_ID alert and skips the write", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_old",
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(subList("sub_new", "price_unknown"));
+    mockPlanForPriceId.mockReturnValue(null);
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: ALERT_SOURCES.INTERNAL_PLAN_SYNC,
+        code: ALERT_CODES.STRIPE_UNMAPPED_PRICE_ID,
+        severity: "ERROR",
+      }),
+    );
+  });
+});

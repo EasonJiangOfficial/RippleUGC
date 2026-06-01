@@ -6,6 +6,8 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 import { authOptions } from "@/lib/auth";
 import { utcStartOfDay } from "@/lib/date-utc";
 import { prisma } from "@/lib/prisma";
@@ -14,6 +16,16 @@ import { planForPriceId, stripe } from "@/lib/stripe";
 import { needsTrialDecision } from "@/lib/trial-gate";
 
 export type Plan = "FREE" | "PRO" | "MAX" | "ADMIN";
+
+/**
+ * Sentinel `stripeSubscriptionId` written by the admin PATCH route when an
+ * operator manually grants PRO/MAX/ADMIN with no real Stripe subscription.
+ * It is non-null (so trial-gate / downgrade logic treats the user as
+ * "subscribed") but is NOT a real `sub_` id, so `syncPlanFromStripe` skips
+ * it — there is no Stripe subscription to reconcile against and a sync must
+ * never clobber an operator's manual grant back to FREE.
+ */
+export const ADMIN_OVERRIDE_SUBSCRIPTION_ID = "admin-override";
 
 export type LimitCheckResult =
   | { allowed: true }
@@ -202,11 +214,24 @@ export async function incrementUploadCount(userId: string): Promise<void> {
   });
 }
 
+export type SyncPlanResult = { success: true } | { success: false; error: string };
+
 /**
  * Syncs the user's plan from Stripe if they have a real subscription. Handles
  * missed webhooks and maps Stripe price IDs to PRO vs MAX.
+ *
+ * Concurrency (optimistic lock — no schema migration): we capture the user's
+ * `stripeSubscriptionId` at read time (`expectedSubId`) and gate every write
+ * on `WHERE stripeSubscriptionId = expectedSubId`. If a concurrent webhook
+ * mutated the subscription id between our read and write (e.g. a webhook set
+ * plan=FREE while this stale sync would re-write PRO, or vice-versa), the
+ * guarded `updateMany` matches 0 rows and we abort instead of clobbering the
+ * fresher state. We do NOT retry — the winning writer already holds the
+ * truth. A dedicated `syncedAt`/version column would be a stricter guard but
+ * requires a migration; the WHERE-guard is the lock for this batch and a
+ * timestamp guard is a possible follow-up.
  */
-export async function syncPlanFromStripe(userId: string): Promise<void> {
+export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -216,13 +241,21 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
       trialEndsAt: true,
     },
   });
-  if (!user) return;
+  if (!user) return { success: true };
 
-  if (user.plan === "ADMIN") return;
-  if (user.plan === "FREE" && !user.stripeSubscriptionId) return;
-  if ((user.plan === "PRO" || user.plan === "MAX") && !user.stripeSubscriptionId) return;
-  if (user.stripeSubscriptionId === "admin-override") return;
-  if (!user.stripeCustomerId) return;
+  // The subscription id we observed; every write below is gated on it still
+  // matching, so a concurrent webhook can't be silently overwritten.
+  const expectedSubId = user.stripeSubscriptionId;
+
+  if (user.plan === "ADMIN") return { success: true };
+  if (user.plan === "FREE" && !user.stripeSubscriptionId) return { success: true };
+  if ((user.plan === "PRO" || user.plan === "MAX") && !user.stripeSubscriptionId)
+    return { success: true };
+  // Manual operator grant — there is no real Stripe subscription to reconcile,
+  // and syncing must never downgrade it. See the constant's doc comment.
+  if (user.stripeSubscriptionId === ADMIN_OVERRIDE_SUBSCRIPTION_ID)
+    return { success: true };
+  if (!user.stripeCustomerId) return { success: true };
 
   try {
     const subscriptions = await stripe.subscriptions.list({
@@ -235,13 +268,24 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
     if (activeSub) {
       const priceId = activeSub.items.data[0]?.price.id ?? null;
       const plan = priceId ? planForPriceId(priceId) : null;
-      if (!plan) return;
+      if (!plan) {
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.INTERNAL_PLAN_SYNC,
+          code: ALERT_CODES.STRIPE_UNMAPPED_PRICE_ID,
+          message: `Active subscription ${activeSub.id} has unmapped price id ${
+            priceId ?? "<none>"
+          } — cannot resolve plan tier`,
+          context: { userId, subscriptionId: activeSub.id, priceId },
+        });
+        return { success: true };
+      }
       const planExpiresAt = activeSub.cancel_at
         ? new Date(activeSub.cancel_at * 1000)
         : null;
 
-      await prisma.user.update({
-        where: { id: userId },
+      const { count } = await prisma.user.updateMany({
+        where: { id: userId, stripeSubscriptionId: expectedSubId },
         data: {
           plan,
           stripeSubscriptionId: activeSub.id,
@@ -249,6 +293,12 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
           planExpiresAt,
         },
       });
+      if (count === 0) {
+        console.warn(
+          "[syncPlanFromStripe] Skipped active-sub write — concurrent update won",
+          { userId },
+        );
+      }
     } else if (user.plan === "PRO" || user.plan === "MAX") {
       const trialingSubs = await stripe.subscriptions.list({
         customer: user.stripeCustomerId,
@@ -259,12 +309,23 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
       if (trialingSub) {
         const priceId = trialingSub.items.data[0]?.price.id ?? null;
         const plan = priceId ? planForPriceId(priceId) : null;
-        if (!plan) return;
+        if (!plan) {
+          await recordAlert({
+            severity: "ERROR",
+            source: ALERT_SOURCES.INTERNAL_PLAN_SYNC,
+            code: ALERT_CODES.STRIPE_UNMAPPED_PRICE_ID,
+            message: `Trialing subscription ${trialingSub.id} has unmapped price id ${
+              priceId ?? "<none>"
+            } — cannot resolve plan tier`,
+            context: { userId, subscriptionId: trialingSub.id, priceId },
+          });
+          return { success: true };
+        }
         const planExpiresAt = trialingSub.cancel_at
           ? new Date(trialingSub.cancel_at * 1000)
           : null;
-        await prisma.user.update({
-          where: { id: userId },
+        const { count } = await prisma.user.updateMany({
+          where: { id: userId, stripeSubscriptionId: expectedSubId },
           data: {
             plan,
             stripeSubscriptionId: trialingSub.id,
@@ -272,7 +333,13 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
             planExpiresAt,
           },
         });
-        return;
+        if (count === 0) {
+          console.warn(
+            "[syncPlanFromStripe] Skipped trialing-sub write — concurrent update won",
+            { userId },
+          );
+        }
+        return { success: true };
       }
 
       const graceSubs = await stripe.subscriptions.list({
@@ -280,10 +347,10 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
         status: "past_due",
         limit: 1,
       });
-      if (graceSubs.data.length > 0) return;
+      if (graceSubs.data.length > 0) return { success: true };
 
-      await prisma.user.update({
-        where: { id: userId },
+      const { count } = await prisma.user.updateMany({
+        where: { id: userId, stripeSubscriptionId: expectedSubId },
         data: {
           plan: "FREE",
           stripeSubscriptionId: null,
@@ -291,13 +358,28 @@ export async function syncPlanFromStripe(userId: string): Promise<void> {
           planExpiresAt: null,
         },
       });
+      if (count === 0) {
+        // A concurrent webhook changed the subscription id between our read
+        // and write — it holds fresher state, so we must NOT cascade the
+        // downgrade side effects below.
+        console.warn(
+          "[syncPlanFromStripe] Skipped downgrade — concurrent update won",
+          { userId },
+        );
+        return { success: true };
+      }
       await prisma.connectedAccount.updateMany({
         where: { userId },
         data: { autoWarmup: false },
       });
     }
+    return { success: true };
   } catch (err) {
     console.error("[syncPlanFromStripe] Failed:", err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 

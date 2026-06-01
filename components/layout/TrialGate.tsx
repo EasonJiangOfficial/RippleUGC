@@ -23,10 +23,13 @@ export function TrialGate({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   // "checking" until the plan API answers; "blocked" once we know a redirect
-  // is happening; "clear" when the user may proceed.
-  const [gateState, setGateState] = useState<"checking" | "blocked" | "clear">(
-    "checking",
-  );
+  // is happening; "clear" when the user may proceed; "error" when the plan
+  // check failed — we fail CLOSED (never render children) and offer a retry.
+  const [gateState, setGateState] = useState<
+    "checking" | "blocked" | "clear" | "error"
+  >("checking");
+  // Bumping this re-runs the effect to retry a failed plan check.
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const role = (session?.user as { role?: string } | undefined)?.role;
 
@@ -39,9 +42,19 @@ export function TrialGate({ children }: { children: React.ReactNode }) {
     }
 
     let cancelled = false;
+    // Re-check from scratch on navigation / retry — never leave a stale
+    // "clear" that could let gated content through after a failure.
+    setGateState("checking");
 
     fetch("/api/user/plan", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        if (!res.ok) {
+          // A non-2xx response is a failed check — we cannot prove the user
+          // is allowed, so fail closed rather than assume access.
+          throw new Error(`plan check failed: ${res.status}`);
+        }
+        return res.json();
+      })
       .then((data) => {
         if (cancelled) return;
         if (data?.needsDecision) {
@@ -51,21 +64,45 @@ export function TrialGate({ children }: { children: React.ReactNode }) {
           setGateState("clear");
         }
       })
-      .catch(() => {
-        // Fail open — a transient plan-API error must not lock a user out.
-        if (!cancelled) setGateState("clear");
+      .catch((err) => {
+        // Fail CLOSED — a plan-check error must NEVER bypass the gate (that
+        // would be a paywall hole). Keep the gate blocking and surface a
+        // retry instead of unblocking the user.
+        if (cancelled) return;
+        console.error("[TrialGate] plan check failed:", err);
+        setGateState("error");
       });
 
     return () => {
       cancelled = true;
     };
     // pathname is intentionally included so the gate re-checks on navigation,
-    // catching a trial that expires mid-session.
-  }, [status, role, router, pathname]);
+    // catching a trial that expires mid-session. retryNonce re-runs the check
+    // when the user clicks "Try again".
+  }, [status, role, router, pathname, retryNonce]);
 
   // While unauthenticated/loading, AppLayout handles its own redirects — let
   // its children through unchanged.
   if (status !== "authenticated") return <>{children}</>;
+
+  // Failed plan check — blocked with a retry affordance. We do NOT render the
+  // gated children here; the only way forward is a successful re-check.
+  if (gateState === "error") {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
+        <p className="text-sm text-neutral-600">
+          We couldn&apos;t verify your plan. Please try again.
+        </p>
+        <button
+          type="button"
+          onClick={() => setRetryNonce((n) => n + 1)}
+          className="rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-800 hover:bg-neutral-50"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
 
   if (gateState !== "clear") {
     return (

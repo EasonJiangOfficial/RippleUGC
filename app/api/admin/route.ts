@@ -10,7 +10,7 @@ import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { startOfDay, subDays } from "date-fns";
 import { requireAdmin } from "@/lib/admin-auth";
-import { cancelStripeSubscription } from "@/lib/plan";
+import { ADMIN_OVERRIDE_SUBSCRIPTION_ID, cancelStripeSubscription } from "@/lib/plan";
 import { z } from "zod";
 import { PRICING } from "@/lib/pricing-display";
 import { PLANS } from "@/lib/stripe";
@@ -403,7 +403,7 @@ export async function PATCH(req: NextRequest) {
       updateData.planExpiresAt = null;
     } else if (plan === "PRO" || plan === "MAX" || plan === "ADMIN") {
       // Mark as admin-override so syncPlanFromStripe doesn't downgrade
-      updateData.stripeSubscriptionId = "admin-override";
+      updateData.stripeSubscriptionId = ADMIN_OVERRIDE_SUBSCRIPTION_ID;
     }
   }
 
