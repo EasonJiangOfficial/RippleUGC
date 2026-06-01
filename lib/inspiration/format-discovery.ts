@@ -40,6 +40,7 @@ import {
   toVectorLiteral,
 } from "./format-description-embedding";
 import { isViralVelocity, isScriptedTranscript } from "./viral-velocity";
+import { mirrorThumbnailToStorage } from "./thumbnail-mirror";
 
 // ─── Public shapes ──────────────────────────────────────────────────────────
 
@@ -1178,6 +1179,28 @@ export async function publishFormatCandidate(
   // TrendingFormat.clusterHash, two concurrent publishers will see one win
   // and the loser will trip P2002 (we surface that as a benign duplicate).
   const clusterHash = computeClusterHash(candidate.videoRefs.map((r) => r.id));
+
+  // ─── Durable thumbnail mirroring (Bug A fix) ──────────────────────────────
+  // TrendVideo / PublicCreatorVideo thumbnails are RAW signed IG/TikTok CDN
+  // URLs (never mirrored at ingest time). Copying them straight onto the
+  // example-video rows means they break within hours once the signed URL
+  // expires — the /api/proxy/thumbnail route deliberately does NOT re-sign, it
+  // 410s and the UI shows a placeholder. So mirror each thumbnail to durable
+  // storage HERE (outside the transaction — it's network + S3 I/O) exactly
+  // like the example-video worker does for the admin-authored path. Best-
+  // effort: a failed mirror falls back to the original URL.
+  //
+  // Key is derived from the clusterHash + sortOrder so it is stable and
+  // collision-free even though the rows don't have ids yet (they're inserted
+  // via createMany). A re-publish of the same cluster reuses the same keys.
+  const mirroredThumbnails = await Promise.all(
+    exampleData.map((d) =>
+      mirrorThumbnailToStorage(`auto-${clusterHash}-${d.sortOrder}`, d.thumbnailUrl),
+    ),
+  );
+  exampleData.forEach((d, i) => {
+    d.thumbnailUrl = mirroredThumbnails[i];
+  });
   const centroidLiteral = toVectorLiteral(candidate.centroid);
   let descriptionEmbeddingLiteral: string | null = null;
   try {

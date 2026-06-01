@@ -12,7 +12,7 @@ import { execSync } from "child_process";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { fetchSingleVideo } from "@/lib/scrape/fetch-single-video";
-import { uploadBuffer, getPublicUrl } from "@/lib/storage";
+import { mirrorThumbnailToStorage } from "@/lib/inspiration/thumbnail-mirror";
 import type { ExampleVideoJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import {
@@ -65,37 +65,6 @@ function ensureYtDlpInstalled(): void {
 ensureYtDlpInstalled();
 
 
-/**
- * Download a thumbnail and mirror it to S3. Returns the durable public URL,
- * or the original URL on failure (best-effort — never blocks the job).
- */
-async function mirrorThumbnail(
-  exampleVideoId: string,
-  thumbnailUrl: string | null,
-): Promise<string | null> {
-  if (!thumbnailUrl) return null;
-  try {
-    const res = await fetch(thumbnailUrl, {
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; RippleUGC/1.0)" },
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!res.ok) return thumbnailUrl;
-    const contentType = res.headers.get("content-type") ?? "image/jpeg";
-    const ext = contentType.includes("png") ? "png" : "jpg";
-    const buffer = Buffer.from(await res.arrayBuffer());
-    if (buffer.length === 0) return thumbnailUrl;
-    const path = `inspiration/example-videos/${exampleVideoId}.${ext}`;
-    await uploadBuffer(path, buffer, contentType);
-    return getPublicUrl(path);
-  } catch (err) {
-    console.warn(
-      `[example-video] Thumbnail mirror failed for ${exampleVideoId}:`,
-      err instanceof Error ? err.message : String(err),
-    );
-    return thumbnailUrl;
-  }
-}
-
 const exampleVideoWorker = new Worker<ExampleVideoJobData>(
   "fetch-example-video",
   withWorkerAlerts<ExampleVideoJobData, void>(
@@ -118,7 +87,7 @@ const exampleVideoWorker = new Worker<ExampleVideoJobData>(
 
     try {
       const meta = await fetchSingleVideo(video.postUrl);
-      const durableThumbnail = await mirrorThumbnail(
+      const durableThumbnail = await mirrorThumbnailToStorage(
         exampleVideoId,
         meta.thumbnailUrl,
       );

@@ -41,6 +41,16 @@ vi.mock("../openai", () => ({
   embedText: vi.fn().mockResolvedValue(null),
 }));
 
+// Bug A: the auto-discovery path must mirror raw CDN thumbnails to durable
+// storage before persisting them. Mock the mirror so we can assert it ran and
+// that its durable URL (not the raw expiring CDN URL) lands on the row.
+const { mirrorThumbnailMock } = vi.hoisted(() => ({
+  mirrorThumbnailMock: vi.fn(),
+}));
+vi.mock("../thumbnail-mirror", () => ({
+  mirrorThumbnailToStorage: mirrorThumbnailMock,
+}));
+
 // ─── Imports after vi.mock ──────────────────────────────────────────────────
 
 import { Prisma } from "@prisma/client";
@@ -84,6 +94,10 @@ beforeEach(() => {
   txMock.trendingFormatExampleVideo.createMany.mockResolvedValue({ count: 0 });
   txMock.$executeRaw.mockResolvedValue(1);
   prismaMock.trendingFormat.findUnique.mockResolvedValue({ id: "fmt_existing" });
+  // Default: mirror returns a durable URL for whatever raw URL it's given.
+  mirrorThumbnailMock.mockImplementation(async (_key: string, url: string | null) =>
+    url ? `https://media.rippleugc.com/mirror/${encodeURIComponent(url)}` : null,
+  );
 });
 
 describe("publishFormatCandidate — success", () => {
@@ -102,6 +116,49 @@ describe("publishFormatCandidate — success", () => {
       data: { clusterHash?: string };
     };
     expect(createArgs?.data?.clusterHash).toMatch(/^[0-9a-f]{32}$/);
+  });
+});
+
+describe("publishFormatCandidate — durable thumbnail mirroring (Bug A)", () => {
+  it("mirrors raw CDN thumbnails and persists the durable URL, not the expiring one", async () => {
+    const candidate = buildCandidate();
+    // One TREND_VIDEO surfaces as a top example video.
+    candidate.topVideosByViews = [{ kind: "TREND_VIDEO", id: "v1", viewCount: 100_000 }];
+    const rawCdnUrl =
+      "https://scontent.cdninstagram.com/v/t51/signed.jpg?_nc_ht=x&oh=abc&oe=DEAD";
+    prismaMock.trendVideo.findMany.mockResolvedValueOnce([
+      {
+        id: "v1",
+        platform: "INSTAGRAM",
+        postUrl: "https://instagram.com/reel/v1",
+        platformVideoId: "ig-v1",
+        caption: "a finance hook",
+        thumbnailUrl: rawCdnUrl,
+        viewCount: 100_000,
+        likeCount: 500,
+        commentCount: 10,
+        postedAt: new Date(),
+      },
+    ]);
+
+    const result = await publishFormatCandidate(candidate, LLM_OUTPUT);
+    expect(result).toEqual({ ok: true, formatId: "fmt_new" });
+
+    // The raw expiring CDN URL must have been handed to the mirror...
+    expect(mirrorThumbnailMock).toHaveBeenCalledWith(
+      expect.stringMatching(/^auto-[0-9a-f]{32}-0$/),
+      rawCdnUrl,
+    );
+
+    // ...and the row that gets inserted must carry the DURABLE mirrored URL,
+    // never the raw expiring CDN URL.
+    const createManyArgs = txMock.trendingFormatExampleVideo.createMany.mock
+      .calls[0]?.[0] as { data: Array<{ thumbnailUrl: string | null }> };
+    expect(createManyArgs.data).toHaveLength(1);
+    expect(createManyArgs.data[0].thumbnailUrl).toBe(
+      `https://media.rippleugc.com/mirror/${encodeURIComponent(rawCdnUrl)}`,
+    );
+    expect(createManyArgs.data[0].thumbnailUrl).not.toBe(rawCdnUrl);
   });
 });
 
