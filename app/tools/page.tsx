@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { motion } from "framer-motion";
-import { Globe, Flame, ArrowRight, Wrench } from "lucide-react";
+// Flame removed with the hidden "New Account Warmup" tool — (hidden: auto-warmup feature disabled in UI)
+import { Globe, ArrowRight, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 /**
@@ -32,13 +33,14 @@ const TOOLS: readonly Tool[] = [
     icon: Globe,
     href: "/portfolio-maker",
   },
-  {
-    name: "New Account Warmup",
-    description:
-      "Safely warm up brand-new Instagram and TikTok accounts before you start posting.",
-    icon: Flame,
-    comingSoon: true,
-  },
+  // (hidden: auto-warmup feature disabled in UI)
+  // {
+  //   name: "New Account Warmup",
+  //   description:
+  //     "Safely warm up brand-new Instagram and TikTok accounts before you start posting.",
+  //   icon: Flame,
+  //   comingSoon: true,
+  // },
 ] as const;
 
 export default function ToolsPage() {

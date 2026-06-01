@@ -72,7 +72,7 @@ export function PlanEarningsBadge({
             className={`flex flex-col gap-1.5 text-xs leading-relaxed ${panelText}`}
           >
             <li>
-              RippleUGC automates upload, warm-up &amp; cross-posting — about{" "}
+              RippleUGC automates upload &amp; cross-posting — about{" "}
               <span className={`font-semibold ${panelStrong}`}>
                 {a.minutesSavedPerVideo} min saved
               </span>{" "}

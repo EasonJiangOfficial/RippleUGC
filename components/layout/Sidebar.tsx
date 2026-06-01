@@ -14,7 +14,7 @@ import {
   Settings,
   CreditCard,
   DollarSign,
-  Zap,
+  // Zap, // (hidden: auto-warmup feature disabled in UI — Engagement nav removed)
   ChevronUp,
   Sun,
   Moon,
@@ -36,7 +36,8 @@ const creatorNavigation = [
   { name: "Inspiration", href: "/inspiration", icon: Sparkles },
   { name: "Accounts", href: "/accounts", icon: Share2 },
   { name: "Finances", href: "/finances", icon: DollarSign },
-  { name: "Engagement", href: "/engagement", icon: Zap },
+  // (hidden: auto-warmup feature disabled in UI)
+  // { name: "Engagement", href: "/engagement", icon: Zap },
   { name: "Tools", href: "/tools", icon: Wrench },
 ];
 
