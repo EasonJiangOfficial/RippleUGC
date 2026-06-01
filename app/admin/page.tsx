@@ -496,7 +496,9 @@ export default function AdminPage() {
   // ─── Toggle plan ──────────────────────────────────────────────────────────
 
   const handleTogglePlan = async (userId: string, currentPlan: string) => {
-    const planCycle: Record<string, string> = { FREE: "PRO", PRO: "ADMIN", ADMIN: "FREE" };
+    // FREE → PRO → MAX → ADMIN → FREE. MAX was previously skipped, so admins
+    // could never set a user to MAX (the API already accepts it).
+    const planCycle: Record<string, string> = { FREE: "PRO", PRO: "MAX", MAX: "ADMIN", ADMIN: "FREE" };
     const newPlan = planCycle[currentPlan] ?? "FREE";
     setTogglingPlanId(userId);
     try {
