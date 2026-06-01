@@ -248,7 +248,13 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
   const expectedSubId = user.stripeSubscriptionId;
 
   if (user.plan === "ADMIN") return { success: true };
-  if (user.plan === "FREE" && !user.stripeSubscriptionId) return { success: true };
+  // A FREE user with NO Stripe customer record has genuinely nothing to sync.
+  // But a FREE user WITH a stripeCustomerId may have a real active subscription
+  // we missed (dropped/delayed checkout webhook) — fall through to the active-sub
+  // lookup so the IS-NULL-guarded write below can heal them to PRO/MAX instead of
+  // stranding a paying user on FREE with no retry path. (Codex review HIGH.)
+  if (user.plan === "FREE" && !user.stripeSubscriptionId && !user.stripeCustomerId)
+    return { success: true };
   if ((user.plan === "PRO" || user.plan === "MAX") && !user.stripeSubscriptionId)
     return { success: true };
   // Manual operator grant — there is no real Stripe subscription to reconcile,

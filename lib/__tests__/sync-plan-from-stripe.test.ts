@@ -188,6 +188,72 @@ describe("syncPlanFromStripe — return shape", () => {
   });
 });
 
+describe("syncPlanFromStripe — FREE user heal (dropped checkout webhook)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("heals a FREE user with a customer + active sub to PRO, guarded on IS NULL", async () => {
+    // Paid, but the checkout webhook was dropped: plan still FREE, no sub id,
+    // but a stripeCustomerId exists and Stripe has an active subscription.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(subList("sub_real", "price_pro"));
+    mockPlanForPriceId.mockReturnValue("PRO");
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    // The guard pins the observed (null) subscription id → compiles to IS NULL,
+    // so a concurrent webhook that already set a sub id can't be clobbered.
+    expect(mockUserUpdateMany).toHaveBeenCalledWith({
+      where: { id: "u1", stripeSubscriptionId: null },
+      data: expect.objectContaining({ plan: "PRO", stripeSubscriptionId: "sub_real" }),
+    });
+  });
+
+  it("short-circuits a FREE user with NO customer (never touched Stripe)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE",
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+      trialEndsAt: null,
+    });
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    // No Stripe call, no write — the common free-user path stays cheap.
+    expect(mockSubscriptionsList).not.toHaveBeenCalled();
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("leaves a FREE user with a customer but no active sub on FREE (no write)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(EMPTY); // no active sub
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    // FREE is not PRO/MAX, so the trialing/grace/downgrade branch is skipped —
+    // exactly one Stripe lookup, no write.
+    expect(mockSubscriptionsList).toHaveBeenCalledTimes(1);
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
 describe("syncPlanFromStripe — unmapped price id", () => {
   beforeEach(() => {
     vi.clearAllMocks();
