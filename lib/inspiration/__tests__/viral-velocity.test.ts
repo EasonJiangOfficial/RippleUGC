@@ -13,11 +13,13 @@ import {
   evaluateViralVelocity,
   isViralVelocity,
   envNumber,
+  isScriptedTranscript,
   VIRAL_MIN_VIEWS,
   VIRAL_MIN_VIEWS_PER_HOUR,
   VIRAL_RECENCY_DAYS,
   MIN_HOURS_SINCE_POSTED,
   VIRAL_MIN_ENGAGEMENT_RATE,
+  MIN_TRANSCRIPT_WORDS,
 } from "../viral-velocity";
 
 const NOW = new Date("2026-05-30T12:00:00.000Z");
@@ -346,5 +348,47 @@ describe("envNumber — parsing rules (NaN/Infinity/negative/zero/empty → fall
       expect(envNumber(KEY, 42)).toBe(42);
     }
     reset();
+  });
+});
+
+describe("isScriptedTranscript — talking-head vs skit gate", () => {
+  const longScript =
+    "Here is the one thing nobody tells you about this trick — I tested it every single day for a month and the results completely changed my routine.";
+
+  it("default minimum is the documented 20 words", () => {
+    expect(MIN_TRANSCRIPT_WORDS).toBe(20);
+  });
+
+  it("rejects null / undefined / empty / whitespace (a skit)", () => {
+    expect(isScriptedTranscript(null)).toBe(false);
+    expect(isScriptedTranscript(undefined)).toBe(false);
+    expect(isScriptedTranscript("")).toBe(false);
+    expect(isScriptedTranscript("    \n\t  ")).toBe(false);
+  });
+
+  it("rejects a few stray words (below the minimum length)", () => {
+    expect(isScriptedTranscript("protein hack")).toBe(false);
+    expect(isScriptedTranscript("protein hack let's go")).toBe(false);
+  });
+
+  it("accepts a real scripted transcript (a sentence or two)", () => {
+    expect(isScriptedTranscript(longScript)).toBe(true);
+  });
+
+  it("honors the word-count boundary (exactly minWords passes; one fewer fails)", () => {
+    const nineteen = Array.from({ length: 19 }, (_, i) => `w${i}`).join(" ");
+    const twenty = Array.from({ length: 20 }, (_, i) => `w${i}`).join(" ");
+    expect(isScriptedTranscript(nineteen)).toBe(false);
+    expect(isScriptedTranscript(twenty)).toBe(true);
+  });
+
+  it("collapses irregular whitespace when counting words", () => {
+    expect(isScriptedTranscript("one   two\n\nthree", 3)).toBe(true);
+    expect(isScriptedTranscript("one   two", 3)).toBe(false);
+  });
+
+  it("respects a custom minWords argument", () => {
+    expect(isScriptedTranscript("a b c d e", 5)).toBe(true);
+    expect(isScriptedTranscript("a b c d e", 6)).toBe(false);
   });
 });

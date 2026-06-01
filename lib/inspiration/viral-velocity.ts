@@ -107,6 +107,39 @@ export const VIRAL_MIN_ENGAGEMENT_RATE = envNumber(
   0.002,
 );
 
+/**
+ * Minimum word count for a single video's transcript to qualify as a SCRIPTED
+ * talking-head format (vs. a skit). A genuine format is delivered as a spoken
+ * script; a skit has little/no spoken words. A handful of stray words is not a
+ * script — we require at least a real sentence or two. Default 20 words
+ * (~1-2 sentences). Override with FORMAT_VIRAL_MIN_TRANSCRIPT_WORDS.
+ */
+export const MIN_TRANSCRIPT_WORDS = envNumber(
+  "FORMAT_VIRAL_MIN_TRANSCRIPT_WORDS",
+  20,
+);
+
+/**
+ * True when a transcript represents a real spoken script — a talking-head /
+ * scripted video — rather than a skit. A single viral video is only treated as
+ * a NEW FORMAT when this passes: it must have a transcription with at least
+ * `MIN_TRANSCRIPT_WORDS` words. No transcript (skit, music-only, visual gag) or
+ * just a few stray words → NOT a format.
+ *
+ * Counts whitespace-separated tokens (transcription rarely has reliable
+ * sentence punctuation, so word count is the robust signal).
+ */
+export function isScriptedTranscript(
+  transcript: string | null | undefined,
+  minWords: number = MIN_TRANSCRIPT_WORDS,
+): boolean {
+  if (typeof transcript !== "string") return false;
+  const trimmed = transcript.trim();
+  if (trimmed.length === 0) return false;
+  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+  return wordCount >= minWords;
+}
+
 const MS_PER_HOUR = 60 * 60 * 1000;
 const MS_PER_DAY = 24 * MS_PER_HOUR;
 
