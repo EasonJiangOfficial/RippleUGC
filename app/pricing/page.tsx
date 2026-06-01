@@ -220,10 +220,7 @@ export default function PricingPage() {
                       ) : (
                         <Rocket className="w-4 h-4" />
                       )}
-                      Get {c.label} —{" "}
-                      {interval === "yearly"
-                        ? `$${price.yearlyTotal}/yr`
-                        : `$${price.monthly}/mo`}
+                      Get {c.label}
                     </>
                   )}
                 </button>
