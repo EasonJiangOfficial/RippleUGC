@@ -21,11 +21,18 @@ const mockCustomerCreate = vi.fn();
 const mockCheckoutCreate = vi.fn();
 const mockSubscriptionRetrieve = vi.fn();
 const mockSubscriptionUpdate = vi.fn();
-vi.mock("@/lib/stripe", () => ({
+// Mutable so a test can blank out a price id to exercise the
+// "billing not configured" 503 guard. Defined via vi.hoisted so it exists
+// before the hoisted vi.mock factory runs.
+const { PLANS } = vi.hoisted(() => ({
   PLANS: {
     PRO: { monthlyPriceId: "price_pro_month", yearlyPriceId: "price_pro_year" },
     MAX: { monthlyPriceId: "price_max_month", yearlyPriceId: "price_max_year" },
   },
+}));
+const DEFAULT_PLANS = JSON.parse(JSON.stringify(PLANS));
+vi.mock("@/lib/stripe", () => ({
+  PLANS,
   planForPriceId: (priceId: string) =>
     priceId.startsWith("price_max") ? "MAX" : "PRO",
   stripe: {
@@ -45,7 +52,13 @@ vi.mock("@/lib/plan", () => ({
     typeof id === "string" && id.startsWith("sub_"),
 }));
 
+const mockRecordAlert = vi.fn();
+vi.mock("@/lib/alerts/record", () => ({
+  recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
+}));
+
 import { POST } from "../checkout/route";
+import { ALERT_CODES } from "@/lib/alerts/registry";
 
 function req(body: unknown): NextRequest {
   return new NextRequest("http://localhost/api/stripe/checkout", {
@@ -60,6 +73,9 @@ describe("POST /api/stripe/checkout", () => {
     process.env.NEXTAUTH_URL = "http://localhost:3000";
     mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
     mockUserUpdate.mockResolvedValue({});
+    // Restore price ids mutated by the "not configured" test.
+    PLANS.PRO = { ...DEFAULT_PLANS.PRO };
+    PLANS.MAX = { ...DEFAULT_PLANS.MAX };
   });
 
   it("updates an existing real subscription instead of creating a second checkout subscription", async () => {
@@ -128,5 +144,111 @@ describe("POST /api/stripe/checkout", () => {
       }),
     );
     expect(body.url).toBe("https://checkout.stripe.test/s");
+  });
+
+  it("returns 409 and does NOT touch Stripe when a MAX user tries to downgrade to PRO via checkout", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "max@example.com",
+      name: "Max User",
+      plan: "MAX",
+      stripeCustomerId: "cus_max",
+      stripeSubscriptionId: "sub_max",
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.error).toMatch(/downgrades aren't available/i);
+    // No Stripe mutation should have happened.
+    expect(mockSubscriptionRetrieve).not.toHaveBeenCalled();
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+  });
+
+  it("allows an effective-MAX user WITHOUT a real subscription (trial/admin) to buy PRO", async () => {
+    // plan === "MAX" but no real Stripe subscription (e.g. an active trial, or
+    // an admin override). The downgrade guard must NOT fire — they can still
+    // purchase PRO through normal checkout.
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "trial@example.com",
+      name: null,
+      plan: "MAX",
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
+    mockCustomerCreate.mockResolvedValue({ id: "cus_t" });
+    mockCheckoutCreate.mockResolvedValue({ url: "https://checkout.stripe.test/t" });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).toHaveBeenCalled();
+    expect(body.url).toBe("https://checkout.stripe.test/t");
+  });
+
+  it("returns 503 + alert and does NOT call Stripe when the price id is not configured", async () => {
+    // Blank out the PRO yearly price to simulate a runtime missing the env.
+    PLANS.PRO.yearlyPriceId = "";
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "free@example.com",
+      name: null,
+      plan: "FREE",
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "yearly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(503);
+    expect(body.error).toMatch(/billing isn't configured/i);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED,
+      }),
+    );
+    expect(mockCustomerCreate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 (not 500) on a malformed JSON body", async () => {
+    const badReq = new NextRequest("http://localhost/api/stripe/checkout", {
+      method: "POST",
+      body: "{ not json",
+    });
+
+    const res = await POST(badReq);
+
+    expect(res.status).toBe(400);
+    expect(mockUserFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("returns 502 + alert (not an unhandled 500) when Stripe fails mid-checkout", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "free@example.com",
+      name: null,
+      plan: "FREE",
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
+    mockCustomerCreate.mockRejectedValue(new Error("stripe down"));
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(502);
+    expect(body.error).toMatch(/couldn't start checkout/i);
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.STRIPE_CHECKOUT_FAILED,
+      }),
+    );
   });
 });

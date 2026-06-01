@@ -113,15 +113,41 @@ async function handlePortfolioPayment(
 }
 
 async function activatePro(customerId: string, subscription: Stripe.Subscription) {
-  const user = await prisma.user.findFirst({
+  // stripeCustomerId is @unique in the schema, so >1 match should be
+  // impossible — but if data ever drifts (manual edits, a botched migration),
+  // activating an *arbitrary* user would be a billing-integrity bug. Resolve
+  // the customer explicitly and only act when exactly one user maps to it.
+  const users = await prisma.user.findMany({
     where: { stripeCustomerId: customerId },
   });
-  if (!user) return;
+  if (users.length === 0) return;
+  if (users.length > 1) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      code: ALERT_CODES.STRIPE_MULTIPLE_USERS_PER_CUSTOMER,
+      message: `${users.length} users share stripeCustomerId ${customerId} — refusing to activate an arbitrary user`,
+      context: {
+        customerId,
+        userIds: users.map((u) => u.id),
+        op: "activatePro",
+      },
+    });
+    return;
+  }
+  const user = users[0];
 
   const priceId = subscription.items.data[0]?.price.id ?? null;
   const plan = priceId ? planForPriceId(priceId) : null;
   if (!plan) {
     console.error("[stripe/webhook] unknown subscription price id:", priceId);
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      code: ALERT_CODES.STRIPE_UNMAPPED_PRICE_ID,
+      message: `Subscription ${subscription.id} has unmapped price id ${priceId ?? "(none)"} — cannot determine plan`,
+      context: { customerId, subscriptionId: subscription.id, priceId },
+    });
     return;
   }
   // cancel_at is the scheduled cancellation date (null if not cancelling)
@@ -144,8 +170,32 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
 }
 
 async function deactivatePro(customerId: string) {
-  await prisma.user.updateMany({
+  // Mirror activatePro's guard. A downgrade is destructive (drops plan to
+  // FREE), so a multi-match here would mass-downgrade unrelated paying users.
+  // stripeCustomerId is @unique so >1 should be impossible; if it ever
+  // happens, alert and SKIP — never blanket-downgrade an ambiguous set.
+  const users = await prisma.user.findMany({
     where: { stripeCustomerId: customerId },
+    select: { id: true },
+  });
+  if (users.length === 0) return;
+  if (users.length > 1) {
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      code: ALERT_CODES.STRIPE_MULTIPLE_USERS_PER_CUSTOMER,
+      message: `${users.length} users share stripeCustomerId ${customerId} — refusing to mass-downgrade`,
+      context: {
+        customerId,
+        userIds: users.map((u) => u.id),
+        op: "deactivatePro",
+      },
+    });
+    return;
+  }
+
+  await prisma.user.update({
+    where: { id: users[0].id },
     data: {
       plan: "FREE",
       stripeSubscriptionId: null,
@@ -191,7 +241,19 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
           subscription_details?: { subscription?: string | Stripe.Subscription };
         }
       )?.subscription_details?.subscription;
-      if (!subscriptionId) break;
+      if (!subscriptionId) {
+        // Customer paid but the invoice carries no subscription reference, so
+        // we can't activate their plan — they'd be stuck on FREE despite
+        // paying. Alert instead of silently dropping the event.
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+          code: ALERT_CODES.STRIPE_INVOICE_PAID_NO_SUBSCRIPTION,
+          message: `invoice.paid for customer ${invoice.customer} has no subscription reference — cannot activate plan`,
+          context: { customerId: invoice.customer, invoiceId: invoice.id },
+        });
+        break;
+      }
       const subscription = await stripe.subscriptions.retrieve(
         typeof subscriptionId === "string" ? subscriptionId : subscriptionId.id,
       );
@@ -236,9 +298,14 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       });
       if (user?.email) {
         const { sendPaymentFailedEmail } = await import("@/lib/notifications");
-        await sendPaymentFailedEmail(user.email).catch((e) =>
-          console.error("[stripe/webhook] Failed to send payment failed email:", e),
-        );
+        // Enqueue the dunning notice to the idempotent outbox, keyed by the
+        // invoice id — so a Stripe webhook redelivery collapses to a SINGLE
+        // send (no spam) while the outbox worker handles provider retries.
+        // We still let an ENQUEUE failure propagate: invoice.payment_failed is
+        // a retry-on-failure event (lib/stripe/event-policy.ts), so a 500 makes
+        // Stripe redeliver rather than silently dropping the notice forever
+        // (the old behaviour swallowed the error and returned 200).
+        await sendPaymentFailedEmail(user.email, invoice.id);
       }
       console.log(`[stripe/webhook] Payment failed for customer ${invoice.customer}`);
       break;
@@ -254,13 +321,31 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Missing signature" }, { status: 400 });
   }
 
+  // Validate the signing secret here (inside the handler, NOT at module top —
+  // a top-level throw would break the Next build/import). Without it,
+  // constructEvent throws an opaque error and every delivery 500s with no
+  // signal. Fail fast with a CRITICAL alert and a clear log instead.
+  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+  if (!webhookSecret) {
+    console.error(
+      "[stripe/webhook] STRIPE_WEBHOOK_SECRET is not set — cannot verify any webhook. Set it in this runtime's env.",
+    );
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.API_STRIPE_WEBHOOK,
+      code: ALERT_CODES.STRIPE_WEBHOOK_SECRET_MISSING,
+      message:
+        "STRIPE_WEBHOOK_SECRET is not configured — webhook signature verification is impossible",
+    });
+    return NextResponse.json(
+      { error: "Webhook not configured" },
+      { status: 500 },
+    );
+  }
+
   let event: Stripe.Event;
   try {
-    event = stripe.webhooks.constructEvent(
-      body,
-      sig,
-      process.env.STRIPE_WEBHOOK_SECRET!,
-    );
+    event = stripe.webhooks.constructEvent(body, sig, webhookSecret);
   } catch (err) {
     console.error("[stripe/webhook] Signature verification failed:", err);
     await recordAlert({

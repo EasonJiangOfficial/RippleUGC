@@ -41,6 +41,7 @@ interface LedgerRow {
 const ledger = new Map<string, LedgerRow>();
 
 const mockUserFindFirst = vi.fn();
+const mockUserFindMany = vi.fn();
 const mockUserUpdate = vi.fn();
 const mockUserUpdateMany = vi.fn();
 
@@ -48,6 +49,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
       findFirst: (...args: unknown[]) => mockUserFindFirst(...args),
+      findMany: (...args: unknown[]) => mockUserFindMany(...args),
       update: (...args: unknown[]) => mockUserUpdate(...args),
       updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
     },
@@ -103,6 +105,14 @@ vi.mock("@/lib/alerts/record", () => ({
 
 vi.mock("@/lib/portfolio/lifecycle", () => ({ markPaid: vi.fn() }));
 vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
+
+// payment_failed handler dynamically imports this — make the send throw so we
+// can assert the error propagates (Stripe should retry, not be told to stop).
+const mockSendPaymentFailedEmail = vi.fn();
+vi.mock("@/lib/notifications", () => ({
+  sendPaymentFailedEmail: (...args: unknown[]) =>
+    mockSendPaymentFailedEmail(...args),
+}));
 
 import { POST } from "../webhook/route";
 import { ALERT_CODES } from "@/lib/alerts/registry";
@@ -162,19 +172,22 @@ describe("Stripe webhook idempotency + per-event policy", () => {
       type: "customer.subscription.deleted",
       data: { object: { customer: "cus_1", status: "canceled" } },
     });
-    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    // deactivatePro now resolves the (unique) customer via findMany, then
+    // downgrades the single match with update.
+    mockUserFindMany.mockResolvedValue([{ id: "user_1" }]);
+    mockUserUpdate.mockResolvedValue({});
 
     // First delivery
     const res1 = await POST(makeReq("sig"));
     expect(res1.status).toBe(200);
-    expect(mockUserUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
 
     // Second delivery — handler must NOT run again
     const res2 = await POST(makeReq("sig"));
     expect(res2.status).toBe(200);
     const body = await res2.json();
     expect(body.alreadyProcessed).toBe(true);
-    expect(mockUserUpdateMany).toHaveBeenCalledTimes(1); // unchanged
+    expect(mockUserUpdate).toHaveBeenCalledTimes(1); // unchanged
   });
 
   it("returns 500 when invoice.paid handler throws (retry-on-failure)", async () => {
@@ -247,6 +260,106 @@ describe("Stripe webhook idempotency + per-event policy", () => {
     expect(body.received).toBe(true);
   });
 
+  it("alerts and refuses to mass-downgrade when >1 user shares a stripeCustomerId", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_multi_user",
+      type: "customer.subscription.deleted",
+      data: { object: { customer: "cus_shared", status: "canceled" } },
+    });
+    // Two users mapped to the same customer (data drift). deactivatePro must
+    // NOT downgrade either of them.
+    mockUserFindMany.mockResolvedValue([{ id: "user_a" }, { id: "user_b" }]);
+
+    const res = await POST(makeReq("sig"));
+
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockUserUpdateMany).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.STRIPE_MULTIPLE_USERS_PER_CUSTOMER,
+        severity: "ERROR",
+      }),
+    );
+  });
+
+  it("records STRIPE_INVOICE_PAID_NO_SUBSCRIPTION when invoice.paid has no subscription reference", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_paid_nosub",
+      type: "invoice.paid",
+      data: { object: { customer: "cus_1", id: "in_1", parent: {} } },
+    });
+
+    const res = await POST(makeReq("sig"));
+
+    expect(res.status).toBe(200);
+    expect(mockSubRetrieve).not.toHaveBeenCalled();
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.STRIPE_INVOICE_PAID_NO_SUBSCRIPTION,
+      }),
+    );
+  });
+
+  it("records STRIPE_UNMAPPED_PRICE_ID when a subscription price has no plan mapping", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_unmapped_price",
+      type: "checkout.session.completed",
+      data: {
+        object: { mode: "subscription", customer: "cus_1", subscription: "sub_x" },
+      },
+    });
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_x",
+      cancel_at: null,
+      items: { data: [{ price: { id: "price_unknown" } }] },
+    });
+    mockUserFindMany.mockResolvedValue([{ id: "user_1" }]);
+    mockPlanForPriceId.mockReturnValue(null); // unmapped
+
+    const res = await POST(makeReq("sig"));
+
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.STRIPE_UNMAPPED_PRICE_ID,
+      }),
+    );
+  });
+
+  it("returns 500 (Stripe will retry) when the payment-failed email send throws", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_pay_failed",
+      type: "invoice.payment_failed",
+      data: { object: { customer: "cus_1" } },
+    });
+    mockUserFindFirst.mockResolvedValue({ email: "u@example.com" });
+    mockSendPaymentFailedEmail.mockRejectedValue(new Error("resend down"));
+
+    const res = await POST(makeReq("sig"));
+
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.retry).toBe(true);
+  });
+
+  it("returns 500 + SECRET_MISSING alert when STRIPE_WEBHOOK_SECRET is unset", async () => {
+    delete process.env.STRIPE_WEBHOOK_SECRET;
+
+    const res = await POST(makeReq("sig"));
+
+    expect(res.status).toBe(500);
+    expect(mockConstructEvent).not.toHaveBeenCalled();
+    expect(mockRecordAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: ALERT_CODES.STRIPE_WEBHOOK_SECRET_MISSING,
+        severity: "CRITICAL",
+      }),
+    );
+  });
+
   it("after a successful retry, the redelivery is fast-pathed (no third handler call)", async () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_retry",
@@ -264,13 +377,14 @@ describe("Stripe webhook idempotency + per-event policy", () => {
     const res1 = await POST(makeReq("sig"));
     expect(res1.status).toBe(500);
 
-    // Attempt 2 — handler succeeds → 200, ledger marks succeeded
+    // Attempt 2 — handler succeeds → 200, ledger marks succeeded.
+    // activatePro now resolves the customer via findMany (exactly one match).
     mockSubRetrieve.mockResolvedValueOnce({
       id: "sub_xyz",
       items: { data: [{ price: { id: "price_1" } }] },
       cancel_at: null,
     });
-    mockUserFindFirst.mockResolvedValueOnce({ id: "user_1" });
+    mockUserFindMany.mockResolvedValueOnce([{ id: "user_1" }]);
     mockUserUpdate.mockResolvedValueOnce({});
 
     const res2 = await POST(makeReq("sig"));

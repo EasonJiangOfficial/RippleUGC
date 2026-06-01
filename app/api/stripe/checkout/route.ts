@@ -9,6 +9,8 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { stripe, PLANS, planForPriceId } from "@/lib/stripe";
 import { isRealStripeSubscriptionId } from "@/lib/plan";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
 const schema = z.object({
   tier: z.enum(["PRO", "MAX"]).default("PRO"),
@@ -19,13 +21,31 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  const body = await req.json();
+  // A malformed JSON body throws inside req.json(). Treat an unparseable
+  // body as a validation failure (400), not a Stripe failure.
+  const body = await req.json().catch(() => null);
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid interval" }, { status: 400 });
   }
 
-  const user = await prisma.user.findUnique({ where: { id: userId! } });
+  let user;
+  try {
+    user = await prisma.user.findUnique({ where: { id: userId! } });
+  } catch (err) {
+    console.error("[stripe/checkout] user lookup failed:", err);
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.API_STRIPE_CHECKOUT,
+      code: ALERT_CODES.STRIPE_CHECKOUT_FAILED,
+      message: `Checkout user lookup failed: ${err instanceof Error ? err.message : String(err)}`,
+      error: err,
+    }).catch(() => {});
+    return NextResponse.json(
+      { error: "Couldn't start checkout. Please try again." },
+      { status: 502 },
+    );
+  }
   if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
   // Already at or above the requested paid tier. PRO can still upgrade to MAX.
@@ -36,77 +56,139 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Already subscribed" }, { status: 409 });
   }
 
+  // MAX → PRO is a downgrade. Checkout only handles new subs / upgrades; a
+  // downgrade via checkout would re-bill the wrong price. Block it ONLY for a
+  // real paying MAX subscriber (route them to billing). A trial or admin user
+  // who is effectively-MAX but has NO real Stripe subscription must still be
+  // able to buy PRO — keying off `user.plan` alone would wrongly block them.
+  if (
+    user.plan === "MAX" &&
+    parsed.data.tier === "PRO" &&
+    isRealStripeSubscriptionId(user.stripeSubscriptionId)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Downgrades aren't available via checkout — manage your plan in billing.",
+      },
+      { status: 409 },
+    );
+  }
+
   const priceId =
     parsed.data.interval === "yearly"
       ? PLANS[parsed.data.tier].yearlyPriceId
       : PLANS[parsed.data.tier].monthlyPriceId;
 
-  // Get or create Stripe customer
-  let customerId = user.stripeCustomerId ?? undefined;
-  if (!customerId) {
-    const customer = await stripe.customers.create({
-      email: user.email,
-      name: user.name ?? undefined,
-      metadata: { userId: user.id },
+  // Price IDs come from env. A missing/empty id means this runtime isn't
+  // configured for billing — never hand an empty price to Stripe (it 400s
+  // with an opaque message). Fail loud with a support-facing 503 + alert.
+  if (!priceId?.trim()) {
+    await recordAlert({
+      severity: "CRITICAL",
+      source: ALERT_SOURCES.API_STRIPE_CHECKOUT,
+      code: ALERT_CODES.STRIPE_CHECKOUT_PRICE_NOT_CONFIGURED,
+      message: `Missing Stripe price id for ${parsed.data.tier}/${parsed.data.interval}`,
+      context: { tier: parsed.data.tier, interval: parsed.data.interval },
     });
-    customerId = customer.id;
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { stripeCustomerId: customerId },
-    });
+    return NextResponse.json(
+      { error: "Billing isn't configured yet — please contact support." },
+      { status: 503 },
+    );
   }
 
-  if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
-    const subscription = await stripe.subscriptions.retrieve(user.stripeSubscriptionId);
-    const existingItem = subscription.items.data[0];
-    if (!existingItem) {
-      return NextResponse.json(
-        { error: "Existing subscription has no billable item" },
-        { status: 409 },
-      );
+  // Everything below talks to Stripe / persists billing state. Any failure
+  // here is an infra/dependency failure (not user validation) — surface a
+  // 502 with a friendly retry message and an alert, never an unhandled 500.
+  try {
+    // Get or create Stripe customer
+    let customerId = user.stripeCustomerId ?? undefined;
+    if (!customerId) {
+      const customer = await stripe.customers.create({
+        email: user.email,
+        name: user.name ?? undefined,
+        metadata: { userId: user.id },
+      });
+      customerId = customer.id;
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { stripeCustomerId: customerId },
+      });
     }
 
-    const updatedSubscription = await stripe.subscriptions.update(
-      user.stripeSubscriptionId,
-      {
-        items: [{ id: existingItem.id, price: priceId }],
-        proration_behavior: "create_prorations",
+    if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
+      const subscription = await stripe.subscriptions.retrieve(
+        user.stripeSubscriptionId,
+      );
+      const existingItem = subscription.items.data[0];
+      if (!existingItem) {
+        return NextResponse.json(
+          { error: "Existing subscription has no billable item" },
+          { status: 409 },
+        );
+      }
+
+      const updatedSubscription = await stripe.subscriptions.update(
+        user.stripeSubscriptionId,
+        {
+          items: [{ id: existingItem.id, price: priceId }],
+          proration_behavior: "create_prorations",
+          metadata: { userId: user.id },
+        },
+      );
+      const updatedPriceId =
+        updatedSubscription.items.data[0]?.price.id ?? priceId;
+      const updatedPlan = planForPriceId(updatedPriceId) ?? parsed.data.tier;
+      const planExpiresAt = updatedSubscription.cancel_at
+        ? new Date(updatedSubscription.cancel_at * 1000)
+        : null;
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          plan: updatedPlan,
+          stripeSubscriptionId: updatedSubscription.id,
+          stripePriceId: updatedPriceId,
+          planExpiresAt,
+          trialDecisionMade: true,
+        },
+      });
+
+      return NextResponse.json({
+        url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
+      });
+    }
+
+    const session = await stripe.checkout.sessions.create({
+      customer: customerId,
+      mode: "subscription",
+      allow_promotion_codes: parsed.data.interval === "monthly",
+      line_items: [{ price: priceId, quantity: 1 }],
+      success_url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
+      cancel_url: `${process.env.NEXTAUTH_URL}/pricing`,
+      subscription_data: {
         metadata: { userId: user.id },
       },
-    );
-    const updatedPriceId = updatedSubscription.items.data[0]?.price.id ?? priceId;
-    const updatedPlan = planForPriceId(updatedPriceId) ?? parsed.data.tier;
-    const planExpiresAt = updatedSubscription.cancel_at
-      ? new Date(updatedSubscription.cancel_at * 1000)
-      : null;
+    });
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        plan: updatedPlan,
-        stripeSubscriptionId: updatedSubscription.id,
-        stripePriceId: updatedPriceId,
-        planExpiresAt,
-        trialDecisionMade: true,
+    return NextResponse.json({ url: session.url });
+  } catch (err) {
+    console.error("[stripe/checkout] Failed to start checkout:", err);
+    await recordAlert({
+      severity: "ERROR",
+      source: ALERT_SOURCES.API_STRIPE_CHECKOUT,
+      code: ALERT_CODES.STRIPE_CHECKOUT_FAILED,
+      message: err instanceof Error ? err.message : String(err),
+      error: err,
+      context: {
+        userId: user.id,
+        tier: parsed.data.tier,
+        interval: parsed.data.interval,
       },
     });
-
-    return NextResponse.json({
-      url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
-    });
+    return NextResponse.json(
+      { error: "Couldn't start checkout. Please try again." },
+      { status: 502 },
+    );
   }
-
-  const session = await stripe.checkout.sessions.create({
-    customer: customerId,
-    mode: "subscription",
-    allow_promotion_codes: parsed.data.interval === "monthly",
-    line_items: [{ price: priceId, quantity: 1 }],
-    success_url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
-    cancel_url: `${process.env.NEXTAUTH_URL}/pricing`,
-    subscription_data: {
-      metadata: { userId: user.id },
-    },
-  });
-
-  return NextResponse.json({ url: session.url });
 }

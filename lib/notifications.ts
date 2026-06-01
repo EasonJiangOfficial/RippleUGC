@@ -479,11 +479,21 @@ export async function sendFailureEmail(
 
 // ─── Payment failed (synchronous — Stripe webhook hot path) ─────────────────
 
-export async function sendPaymentFailedEmail(to: string): Promise<void> {
+export async function sendPaymentFailedEmail(
+  to: string,
+  invoiceId?: string,
+): Promise<void> {
   const settingsUrl = `${process.env.NEXTAUTH_URL}/settings`;
-
-  await getResend().emails.send({
-    from: fromAddress,
+  // Route through the idempotent outbox (like every other notification) so a
+  // Stripe webhook redelivery — or any retry — collapses to a SINGLE send via
+  // the stable messageKey. Keyed by Stripe invoice id when available, else a
+  // per-day bucket. Previously this sent via Resend directly with no key, so
+  // once the webhook started propagating failures, retries could spam the user.
+  const messageKey = `payment-failed:${
+    invoiceId ?? `${normaliseEmail(to)}:${dayBucket()}`
+  }`;
+  await enqueueEmail({
+    messageKey,
     to,
     subject: "⚠️ Your payment failed — update your billing info",
     html: `

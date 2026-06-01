@@ -31,6 +31,7 @@ vi.mock("@/lib/stripe", () => ({
 
 // ── Mock prisma ────────────────────────────────────────────────────────────
 const mockUserFindFirst = vi.fn();
+const mockUserFindMany = vi.fn();
 const mockUserUpdate = vi.fn();
 const mockUserUpdateMany = vi.fn();
 const mockStripeEventUpsert = vi.fn();
@@ -39,6 +40,7 @@ vi.mock("@/lib/prisma", () => ({
   prisma: {
     user: {
       findFirst: (...args: unknown[]) => mockUserFindFirst(...args),
+      findMany: (...args: unknown[]) => mockUserFindMany(...args),
       update: (...args: unknown[]) => mockUserUpdate(...args),
       updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
     },
@@ -96,8 +98,10 @@ describe("POST /api/stripe/webhook", () => {
       type: "customer.subscription.deleted",
       data: { object: { customer: "cus_1", status: "canceled" } },
     });
-    // Handler path: deactivatePro → user.updateMany throws (transient DB error)
-    mockUserUpdateMany.mockRejectedValue(new Error("db down"));
+    // Handler path: deactivatePro resolves the single customer via findMany,
+    // then user.update throws (transient DB error).
+    mockUserFindMany.mockResolvedValue([{ id: "user_1" }]);
+    mockUserUpdate.mockRejectedValue(new Error("db down"));
 
     const res = await POST(makeReq("{}", "sig"));
 
@@ -113,7 +117,8 @@ describe("POST /api/stripe/webhook", () => {
       type: "customer.subscription.deleted",
       data: { object: { customer: "cus_1", status: "canceled" } },
     });
-    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    mockUserFindMany.mockResolvedValue([{ id: "user_1" }]);
+    mockUserUpdate.mockResolvedValue({});
 
     const res = await POST(makeReq("{}", "sig"));
 
@@ -158,7 +163,7 @@ describe("POST /api/stripe/webhook", () => {
       items: { data: [{ price: { id: "price_max_monthly" } }] },
     });
     mockPlanForPriceId.mockReturnValue("MAX");
-    mockUserFindFirst.mockResolvedValue({ id: "u1" });
+    mockUserFindMany.mockResolvedValue([{ id: "u1" }]);
     mockUserUpdate.mockResolvedValue({});
 
     const res = await POST(makeReq("{}", "sig"));
