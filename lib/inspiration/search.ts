@@ -227,25 +227,84 @@ export async function getTrendingFeed(
 
   scored.sort((a, b) => b.trendScore - a.trendScore);
 
+  // Spread videos across creators so one prolific creator can't flood the feed
+  // with a run of consecutive videos. Round-robin interleave by creator
+  // (buckets ranked by their best trendScore), capped per creator.
+  const diversified = diversifyByCreator(scored, MAX_VIDEOS_PER_CREATOR);
+
   // ─── Fallback: pad with admin-curated PublicCreatorVideos ────────────────
   // The TrendVideo corpus is populated by the niche-ingestion worker. When it
   // is empty (or thin), we fall back to videos from admin-marked popular
   // creators so the Trending Now section is never blank. PRIMARY source stays
   // unchanged — fallback only fills the gap up to `limit`.
-  if (scored.length < limit) {
+  if (diversified.length < limit) {
     const fallback = await getPopularCreatorFallback({
       nicheId: options.nicheId,
       since,
       now,
       // Avoid showing the same row twice if a TrendVideo and a
       // PublicCreatorVideo happen to share a postUrl.
-      excludePostUrls: new Set(scored.map((s) => s.postUrl)),
-      limit: limit - scored.length,
+      excludePostUrls: new Set(diversified.map((s) => s.postUrl)),
+      limit: limit - diversified.length,
     });
-    return [...scored, ...fallback].slice(0, limit);
+    return [
+      ...diversified,
+      ...diversifyByCreator(fallback, MAX_VIDEOS_PER_CREATOR),
+    ].slice(0, limit);
   }
 
-  return scored.slice(0, limit);
+  return diversified.slice(0, limit);
+}
+
+/**
+ * Max videos from a single creator in the trending feed, so one prolific
+ * creator can't dominate it. Tunable.
+ */
+export const MAX_VIDEOS_PER_CREATOR = 4;
+
+/**
+ * Spread a score-sorted list across creators so no single creator owns a run
+ * of consecutive slots ("too many videos in a row from the same creator").
+ *
+ * Round-robin by creator: bucket the (already score-sorted) items by creator,
+ * cap each bucket at `maxPerCreator`, then emit one item per creator per round
+ * in best-creator-first order. Because the input is pre-sorted, first-seen
+ * creator order == descending best-trendScore order, so the strongest video
+ * stays first and each creator's best surfaces before any creator's seconds.
+ * Pure + exported for tests.
+ */
+export function diversifyByCreator<T extends { creatorHandle: string | null }>(
+  items: T[],
+  maxPerCreator: number,
+): T[] {
+  const buckets = new Map<string, T[]>();
+  const order: string[] = []; // first-seen creator order = score order
+  for (const item of items) {
+    const key = (item.creatorHandle ?? "").toLowerCase();
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(key, bucket);
+      order.push(key);
+    }
+    if (bucket.length < maxPerCreator) bucket.push(item);
+  }
+
+  const orderedBuckets = order.map((k) => buckets.get(k)!);
+  const out: T[] = [];
+  let round = 0;
+  let added = true;
+  while (added) {
+    added = false;
+    for (const bucket of orderedBuckets) {
+      if (round < bucket.length) {
+        out.push(bucket[round]);
+        added = true;
+      }
+    }
+    round += 1;
+  }
+  return out;
 }
 
 /**

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import {
   Flame,
   Eye,
@@ -84,6 +84,17 @@ export function TrendingNowSection({
     [items, page],
   );
 
+  const sectionRef = useRef<HTMLElement>(null);
+  // Change page AND bring the section's top into view. Pagination is
+  // client-side, so a shorter last page makes the grid (and the whole
+  // document) shrink — the viewport then ends up showing the section BELOW,
+  // which reads as "it scrolled down." Anchoring to the section top on every
+  // page change shows the new page from the top deterministically.
+  const goToPage = useCallback((updater: (p: number) => number) => {
+    setPage(updater);
+    sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
   const fetchFeed = useCallback(
     async (nicheId: string | null, recencyDays: number | null) => {
       setLoading(true);
@@ -112,7 +123,11 @@ export function TrendingNowSection({
   }, [fetchFeed, selectedNiche, recencyRange]);
 
   return (
-    <section className="space-y-5" aria-labelledby="trending-now-heading">
+    <section
+      ref={sectionRef}
+      className="space-y-5"
+      aria-labelledby="trending-now-heading"
+    >
       <SectionHeader
         eyebrow="Live feed"
         icon={Flame}
@@ -193,7 +208,7 @@ export function TrendingNowSection({
             <div className="mt-6 flex items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                onClick={() => goToPage((p) => Math.max(1, p - 1))}
                 disabled={page === 1}
                 aria-label="Previous page"
                 className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
@@ -205,7 +220,7 @@ export function TrendingNowSection({
               </span>
               <button
                 type="button"
-                onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
+                onClick={() => goToPage((p) => Math.min(pageCount, p + 1))}
                 disabled={page === pageCount}
                 aria-label="Next page"
                 className="rounded-full surface-secondary p-2 text-themed-muted transition-colors hover:bg-black/[0.04] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-white/[0.06]"
