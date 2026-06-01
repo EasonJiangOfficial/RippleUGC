@@ -16,7 +16,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Campaigns** (/campaigns) — Organize your work by brand/project. Each campaign can have its own videos, posting schedule, hashtags, revenue tracking, and inspiration sources. Free plan: 1 campaign. Pro: up to 5.
 
-**Campaign Detail** (/campaigns/[id]) — Manage a single campaign: add videos, schedule posts, set payment rates (per-video and view bonuses), configure hashtags, add inspiration creators to study, and connect Discord/Slack for post approval notifications.
+**Campaign Detail** (/campaigns/[id]) — Manage a single campaign: add videos, schedule posts, set payment rates (per-video and view bonuses), configure hashtags, and add inspiration creators to study.
 
 **Post Creation** (/posts/create) — Upload videos and schedule posts. Select which connected accounts to post to, pick date/time, write captions, and add hashtags. Supports batch scheduling via Google Drive auto-import (Pro only).
 
@@ -46,8 +46,6 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Google Drive Import** (Pro) — Link a Google Drive folder to a campaign. New videos in the folder are auto-detected and can be batch-scheduled.
 
-**Discord/Slack Notifications** (Pro) — Get notified in your team channel when posts are scheduled. Optional approval workflow — team members can approve/reject posts before they go live.
-
 **Earnings Tracking** — Set per-video base pay and view-count bonuses per campaign. The system tracks views from Instagram and TikTok and calculates your earnings automatically.
 
 **XP & Levels** — Earn XP for scheduling and publishing posts. Level up and climb tiers (Rookie → Creator → Rising Star → Influencer → Viral → Legend).
@@ -58,7 +56,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Free Plan** — Post scheduling, 3 video uploads/day, 1 campaign, basic dashboard, account connections.
 
-**Pro Plan** — Everything in Free plus: auto-warmup, engagement dashboard, inspiration scraper, Discord/Slack integration, Google Drive import, up to 5 campaigns, 30 uploads/day.
+**Pro Plan** — Everything in Free plus: auto-warmup, engagement dashboard, inspiration scraper, Google Drive import, up to 5 campaigns, 30 uploads/day.
 
 To upgrade: go to Settings → Billing, or visit the Pricing page.
 
