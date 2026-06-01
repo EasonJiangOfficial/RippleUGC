@@ -243,7 +243,9 @@ export async function listTrendingFormatsForAdmin(): Promise<
 /**
  * List published trending formats for the public Inspiration page, optionally
  * filtered by niche (matches CURRENT or EXPERIMENTAL tags). Only example
- * videos with fetchStatus === "OK" are returned.
+ * videos with fetchStatus === "OK" AND a non-empty thumbnail are returned —
+ * a fetch can succeed yet yield a null thumbnail (yt-dlp/oEmbed extracted no
+ * image), which would otherwise render as a broken empty placeholder card.
  */
 export async function listPublishedTrendingFormats(
   nicheId?: string,
@@ -259,7 +261,9 @@ export async function listPublishedTrendingFormats(
 
   return formats.map(toFormatView).map((f) => ({
     ...f,
-    exampleVideos: f.exampleVideos.filter((v) => v.fetchStatus === "OK"),
+    exampleVideos: f.exampleVideos.filter(
+      (v) => v.fetchStatus === "OK" && Boolean(v.thumbnailUrl?.trim()),
+    ),
   }));
 }
 
