@@ -39,7 +39,7 @@ import {
   embedFormatDescriptionIdentity,
   toVectorLiteral,
 } from "./format-description-embedding";
-import { isViralVelocity } from "./viral-velocity";
+import { isViralVelocity, isScriptedTranscript } from "./viral-velocity";
 
 // ─── Public shapes ──────────────────────────────────────────────────────────
 
@@ -101,6 +101,11 @@ interface EnrichedRow {
   /** Likes/comments — feed the viral-velocity engagement sanity gate. */
   likeCount: number;
   commentCount: number;
+  /**
+   * Spoken-script transcript — gates the single-video viral-format exception
+   * (a scripted talking-head can be a format; a skit with no/few words cannot).
+   */
+  transcript: string | null;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -264,6 +269,7 @@ export async function discoverFormatCandidates(
     postedAt: Date | null;
     likeCount: number | null;
     commentCount: number | null;
+    transcript: string | null;
   };
 
   const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
@@ -278,7 +284,8 @@ export async function discoverFormatCandidates(
         tv."creatorHandle" AS "creatorHandle",
         tv."postedAt" AS "postedAt",
         tv."likeCount" AS "likeCount",
-        tv."commentCount" AS "commentCount"
+        tv."commentCount" AS "commentCount",
+        tv."transcript" AS "transcript"
       FROM "TrendVideo" tv
       WHERE tv."embedding" IS NOT NULL
         AND tv."postedAt" >= ${since}
@@ -295,7 +302,8 @@ export async function discoverFormatCandidates(
         pc."username" AS "creatorHandle",
         pcv."postedAt" AS "postedAt",
         pcv."likeCount" AS "likeCount",
-        pcv."commentCount" AS "commentCount"
+        pcv."commentCount" AS "commentCount",
+        pcv."transcript" AS "transcript"
       FROM "PublicCreatorVideo" pcv
       JOIN "PublicCreator" pc ON pc."id" = pcv."creatorId"
       WHERE pcv."embedding" IS NOT NULL
@@ -323,6 +331,7 @@ export async function discoverFormatCandidates(
       postedAt: r.postedAt ?? null,
       likeCount: r.likeCount ?? 0,
       commentCount: r.commentCount ?? 0,
+      transcript: r.transcript ?? null,
     });
   }
 
@@ -352,7 +361,11 @@ export async function discoverFormatCandidates(
       // format — promote it as a singleton candidate, bypassing this gate.
       // Novelty is still enforced downstream by the full dedup/publish path,
       // so a viral video whose format already exists will NOT duplicate it.
-      if (isViralVelocity(seed)) {
+      //
+      // It must also be a SCRIPTED talking-head (a real transcription with at
+      // least a sentence or two). A viral skit — no/few spoken words — is NOT a
+      // format, so a missing/too-short transcript disqualifies the singleton.
+      if (isViralVelocity(seed) && isScriptedTranscript(seed.transcript)) {
         candidates.push(await buildCandidate([seed], true));
         // Claim the WHOLE similarity island (not just the seed). The other
         // members are within `cosineThreshold` (default 0.85 — deliberately
@@ -382,8 +395,9 @@ export async function discoverFormatCandidates(
       // whose top video is viral is still a valid new-format signal. We
       // promote ONLY the viral seed as a singleton (not the whole series) so
       // the format is anchored to the proven video; the rest of the series is
-      // marked used so it does not re-seed.
-      if (isViralVelocity(seed)) {
+      // marked used so it does not re-seed. Same scripted-talking-head gate as
+      // the size branch: a viral skit (no/short transcript) is NOT a format.
+      if (isViralVelocity(seed) && isScriptedTranscript(seed.transcript)) {
         candidates.push(await buildCandidate([seed], true));
         for (const m of members) used.add(keyOf(m.kind, m.id));
         continue;

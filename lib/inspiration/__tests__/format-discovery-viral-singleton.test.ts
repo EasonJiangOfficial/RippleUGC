@@ -77,7 +77,16 @@ interface RawRowOpts {
   kind?: "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
   likeCount?: number;
   commentCount?: number;
+  transcript?: string | null;
 }
+
+/**
+ * A real scripted talking-head transcript (~28 words). Used as the default so
+ * existing viral scenarios still qualify as formats; skit scenarios pass an
+ * empty/short transcript explicitly.
+ */
+const SCRIPTED_TRANSCRIPT =
+  "Here is the one thing nobody tells you about this trick — I tested it every single day for a month and the results completely changed my routine.";
 
 function rawRow(o: RawRowOpts) {
   return {
@@ -94,6 +103,9 @@ function rawRow(o: RawRowOpts) {
     // that exercise the engagement gate pass explicit counts.
     likeCount: o.likeCount ?? 0,
     commentCount: o.commentCount ?? 0,
+    // Default to a real scripted transcript so a viral seed qualifies as a
+    // talking-head format. Skit tests pass transcript: "" / a few words.
+    transcript: o.transcript === undefined ? SCRIPTED_TRANSCRIPT : o.transcript,
   };
 }
 
@@ -284,6 +296,80 @@ describe("discoverFormatCandidates — viral singleton exception", () => {
     const candidates = await discoverFormatCandidates();
     expect(candidates).toHaveLength(1);
     expect(candidates[0].videoRefs[0].id).toBe("va");
+  });
+});
+
+describe("discoverFormatCandidates — scripted-transcript (skit) gate", () => {
+  it("viral singleton with NO transcript (a skit) → NOT a format", async () => {
+    // Blows up fast, but no spoken script — e.g. the protein-hack skit. A
+    // single viral video is only a format if it's a scripted talking-head.
+    prismaMock.$queryRaw.mockResolvedValueOnce([
+      rawRow({
+        id: "skit1",
+        axis: 14,
+        viewCount: VIRAL_MIN_VIEWS * 6,
+        hook: "protein hack",
+        creatorHandle: "skitcreator",
+        postedAt: new Date(Date.now() - 4 * HOUR),
+        transcript: "", // no spoken words → skit
+      }),
+    ]);
+    const candidates = await discoverFormatCandidates();
+    expect(candidates).toHaveLength(0);
+  });
+
+  it("viral singleton with only a few words → NOT a format (below min length)", async () => {
+    prismaMock.$queryRaw.mockResolvedValueOnce([
+      rawRow({
+        id: "fewwords",
+        axis: 15,
+        viewCount: VIRAL_MIN_VIEWS * 6,
+        hook: "protein hack",
+        creatorHandle: "skitcreator2",
+        postedAt: new Date(Date.now() - 4 * HOUR),
+        transcript: "protein hack let's go", // 4 words → not a real script
+      }),
+    ]);
+    const candidates = await discoverFormatCandidates();
+    expect(candidates).toHaveLength(0);
+  });
+
+  it("viral singleton with a real scripted transcript → IS a format", async () => {
+    // Same protein topic, but a talking-head explaining it with a full script.
+    prismaMock.$queryRaw.mockResolvedValueOnce([
+      rawRow({
+        id: "scripted1",
+        axis: 16,
+        viewCount: VIRAL_MIN_VIEWS * 6,
+        hook: "the protein hack nobody talks about",
+        creatorHandle: "explainer",
+        postedAt: new Date(Date.now() - 4 * HOUR),
+        // transcript defaults to SCRIPTED_TRANSCRIPT (~28 words)
+      }),
+    ]);
+    const candidates = await discoverFormatCandidates();
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].viralSingleVideo).toBe(true);
+  });
+
+  it("viral skit inside a single-creator series → also rejected (both branches gated)", async () => {
+    const rows = [];
+    for (let i = 0; i < 6; i++) {
+      rows.push(
+        rawRow({
+          id: `skitseries${i}`,
+          axis: 17,
+          viewCount: i === 0 ? VIRAL_MIN_VIEWS * 5 : 4_000,
+          hook: `skit ${i}`,
+          creatorHandle: "one_skitter",
+          postedAt: new Date(Date.now() - 5 * HOUR),
+          transcript: i === 0 ? "" : "",
+        }),
+      );
+    }
+    prismaMock.$queryRaw.mockResolvedValueOnce(rows);
+    const candidates = await discoverFormatCandidates();
+    expect(candidates).toHaveLength(0);
   });
 });
 
