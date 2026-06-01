@@ -56,7 +56,8 @@ import {
   type YouTubeSettings,
 } from "@/components/posts/YouTubePostSettings";
 import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
-import { showCancelWarmupButton } from "@/lib/posts/warmup-gate";
+// (hidden: auto-warmup feature disabled in UI — Cancel warmup button removed)
+// import { showCancelWarmupButton } from "@/lib/posts/warmup-gate";
 import { useSession } from "next-auth/react";
 import { format } from "date-fns";
 import { parseDatetimeLocal } from "@/lib/calendar-grid";
@@ -259,8 +260,9 @@ export function PlannerSlideout({
   const [retryingTargetId, setRetryingTargetId] = useState<string | null>(null);
 
   // ─── Cancel warmup state ──────────────────────────────────────────────────
-  const [isCancellingWarmup, setIsCancellingWarmup] = useState(false);
-  const [warmupCancelled, setWarmupCancelled] = useState(false);
+  // (hidden: auto-warmup feature disabled in UI — cancel-warmup button removed)
+  // const [isCancellingWarmup, setIsCancellingWarmup] = useState(false);
+  // const [warmupCancelled, setWarmupCancelled] = useState(false);
 
   // ─── Reschedule state ─────────────────────────────────────────────────────
   const [showReschedule, setShowReschedule] = useState(false);
@@ -363,11 +365,13 @@ export function PlannerSlideout({
   const needsCampaignPicker =
     !initialCampaignId && !draftCampaignId && !selectedCampaignId;
 
-  // Per-post warmup toggle. Currently DISABLED in the UI (see the toggle
-  // below) and defaulted OFF, so no pre/post warmup runs before a post and
-  // the scheduling buffer drops to ~30 seconds. Kept as state (not removed)
-  // so re-enabling is a one-line change if warmup-before-posting returns.
-  const [runWarmup, setRunWarmup] = useState(false);
+  // Per-post warmup toggle. (hidden: auto-warmup feature disabled in UI — the
+  // "Run warmup before posting" toggle is commented out below.) Pinned to a
+  // constant `false` so the request body still sends `runWarmup: false` and
+  // the API contract doesn't break; no warmup runs. Restore the useState line
+  // (and the toggle JSX) to re-enable warmup-before-posting.
+  // const [runWarmup, setRunWarmup] = useState(false);
+  const runWarmup = false;
 
   // Per-TikTok-account settings keyed by connectedAccountId. Required by
   // TikTok's content sharing guidelines — privacy + interaction settings
@@ -385,13 +389,19 @@ export function PlannerSlideout({
   >({});
 
   // ─── Record Warmup state ───────────────────────────────────────────────────
-
-  const [recordWarmup, setRecordWarmup] = useState(false);
+  // (hidden: auto-warmup feature disabled in UI — the "Record Warmup" toggle
+  // and its confirm modal are commented out below.) Pinned to a constant
+  // `false` so the request body still sends `recordWarmup: false` and the API
+  // contract doesn't break. Restore the useState line (and the toggle JSX) to
+  // re-enable warmup recording.
+  // const [recordWarmup, setRecordWarmup] = useState(false);
+  const recordWarmup = false;
   // True after the user clicks "Post now" — tells the backend to use the
   // 10 s minimum buffer instead of 30 s. Cleared if the user manually
   // edits scheduledAt after clicking Post now.
   const [postNowMode, setPostNowMode] = useState(false);
-  const [showRecordConfirm, setShowRecordConfirm] = useState(false);
+  // (hidden: auto-warmup feature disabled in UI — Record Warmup confirm modal removed)
+  // const [showRecordConfirm, setShowRecordConfirm] = useState(false);
 
   // ─── Draft persistence ──────────────────────────────────────────────────────
   // Local-storage backed draft per (user × slideout-instance). See the hook
@@ -591,7 +601,8 @@ export function PlannerSlideout({
       setDescription("");
       setScript("");
       setHashtags(campaignDefaultHashtags ?? "");
-      setRecordWarmup(false);
+      // (hidden: auto-warmup feature disabled in UI — recordWarmup is now a const false)
+      // setRecordWarmup(false);
       setSelectedCampaignId(initialCampaignId);
       setInspirationVideoId(null);
 
@@ -1811,10 +1822,13 @@ export function PlannerSlideout({
 
         {/* Actions */}
         <div className="flex items-center gap-2 pt-2 border-t border-themed">
-          {/* Cancel warmup — shown only when warmup was actually scheduled for
-              this post AND it's still a future-scheduled post AND warmup
-              hasn't already been cancelled in this session. The rule lives in
-              lib/posts/warmup-gate.ts so it can be unit tested directly. */}
+          {/* (hidden: auto-warmup feature disabled in UI — "Cancel warmup"
+              button + "Warmup cancelled" label removed. Backend cancel-warmup
+              route + the showCancelWarmupButton gate stay intact. Original JSX
+              preserved below for recovery; restoring it also requires
+              un-commenting the isCancellingWarmup / warmupCancelled state and
+              the showCancelWarmupButton import.)
+
           {showCancelWarmupButton({
             warmupScheduled: existingPost.warmupScheduled,
             status: existingPost.status,
@@ -1851,6 +1865,7 @@ export function PlannerSlideout({
           {warmupCancelled && (
             <span className="text-xs text-themed-dim">Warmup cancelled</span>
           )}
+          */}
           <button
             disabled={isDeleting}
             onClick={async () => {
@@ -2385,7 +2400,8 @@ export function PlannerSlideout({
                     setScheduledAt(
                       toLocalDatetimeString(new Date(target)),
                     );
-                    if (runWarmup) setRunWarmup(false);
+                    // (hidden: auto-warmup feature disabled in UI — runWarmup is now a const false)
+                    // if (runWarmup) setRunWarmup(false);
                   }
                   setPostNowMode(on);
                 }}
@@ -2413,27 +2429,30 @@ export function PlannerSlideout({
           />
         </div>
 
-        {/* Warmup toggle (per-post override) — currently DISABLED: posts
-            publish immediately without a pre-publish warmup step. */}
-        <div className="flex items-center justify-between opacity-60">
-          <div>
-            <p className="text-sm font-medium text-themed">
-              Run warmup before posting
-            </p>
-            <p className="text-xs text-themed-dim mt-0.5">
-              Warmup before posting is currently disabled — posts publish without a pre-warm step.
-            </p>
-          </div>
-          <Toggle
-            checked={runWarmup}
-            onChange={setRunWarmup}
-            ariaLabel="Run warmup before posting"
-            tone="blue"
-            testId="warmup-toggle"
-            className="flex-shrink-0 ml-3"
-            disabled
-          />
-        </div>
+        {/* (hidden: auto-warmup feature disabled in UI — "Run warmup before
+            posting" toggle removed. Original JSX preserved below for recovery;
+            `runWarmup` is now a const false so the API body still sends it.)
+
+            <div className="flex items-center justify-between opacity-60">
+              <div>
+                <p className="text-sm font-medium text-themed">
+                  Run warmup before posting
+                </p>
+                <p className="text-xs text-themed-dim mt-0.5">
+                  Warmup before posting is currently disabled — posts publish without a pre-warm step.
+                </p>
+              </div>
+              <Toggle
+                checked={runWarmup}
+                onChange={setRunWarmup}
+                ariaLabel="Run warmup before posting"
+                tone="blue"
+                testId="warmup-toggle"
+                className="flex-shrink-0 ml-3"
+                disabled
+              />
+            </div>
+        */}
 
         {/* Account checkboxes */}
         <div>
@@ -2563,7 +2582,10 @@ export function PlannerSlideout({
             />
           ))}
 
-        {/* Record Warmup — Pro only */}
+        {/* (hidden: auto-warmup feature disabled in UI — "Record Warmup"
+            toggle + confirm modal removed. Original JSX preserved below for
+            recovery; `recordWarmup` is now a const false.)
+
         <div className={`flex items-center justify-between ${!isPro ? "opacity-50" : ""}`}>
           <div>
             <p className="text-sm font-medium text-themed">Record Warmup {!isPro && <span className="text-[10px] text-themed-dim ml-1">(Pro)</span>}</p>
@@ -2614,6 +2636,7 @@ export function PlannerSlideout({
             </div>
           </div>
         )}
+        */}
 
         {/* TikTok preview + legal disclaimer (CSG Points 4 & 5).
             Renders only when at least one TikTok account is selected so other

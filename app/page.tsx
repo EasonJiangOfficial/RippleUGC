@@ -23,7 +23,7 @@ import {
   MessageSquare,
   X,
   HardDrive,
-  Bot,
+  // Bot, // (hidden: auto-warmup feature disabled in UI — Auto Engagement Warmup Bot feature removed)
   Instagram,
   CheckCircle2,
   Eye,
@@ -820,7 +820,8 @@ const TIMELINE_STEPS = [
   { step: "Filming", icon: Play, automated: false },
   { step: "Editing", icon: LayoutGrid, automated: false },
   { step: "Getting Feedback", icon: MessageSquare, automated: true },
-  { step: "Warming Up Account", icon: Zap, automated: true },
+  // (hidden: auto-warmup feature disabled in UI)
+  // { step: "Warming Up Account", icon: Zap, automated: true },
   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
   { step: "Tracking Payment", icon: DollarSign, automated: true },
 ];
@@ -1229,15 +1230,17 @@ const smallFeatures = [
     iconBg: "bg-indigo-50",
     iconColor: "text-indigo-600",
   },
-  {
-    icon: Bot,
-    title: "Auto Engagement Warmup Bot",
-    desc: "Automatically scrolls your feed, likes posts, follows accounts, and leaves comments — all with human-like timing and anti-detection built in.",
-    image: "/features/engagement-bot.webp",
-    placeholder: "Engagement warmup bot scrolling Instagram and TikTok feeds with automatic likes, follows, and comments",
-    iconBg: "bg-rose-50",
-    iconColor: "text-rose-600",
-  },
+  // (hidden: auto-warmup feature disabled in UI — "Auto Engagement Warmup Bot"
+  // landing feature removed.)
+  // {
+  //   icon: Bot,
+  //   title: "Auto Engagement Warmup Bot",
+  //   desc: "Automatically scrolls your feed, likes posts, follows accounts, and leaves comments — all with human-like timing and anti-detection built in.",
+  //   image: "/features/engagement-bot.webp",
+  //   placeholder: "Engagement warmup bot scrolling Instagram and TikTok feeds with automatic likes, follows, and comments",
+  //   iconBg: "bg-rose-50",
+  //   iconColor: "text-rose-600",
+  // },
 ];
 
 /* ─── Why section cards ─────────────────────────────────────────── */
@@ -1650,7 +1653,8 @@ export default function LandingPage() {
                   { step: "Filming", icon: Play, automated: false },
                   { step: "Editing", icon: LayoutGrid, automated: false },
                   { step: "Getting Feedback", icon: MessageSquare, automated: true },
-                  { step: "Warming Up Account", icon: Zap, automated: true },
+                  // (hidden: auto-warmup feature disabled in UI)
+                  // { step: "Warming Up Account", icon: Zap, automated: true },
                   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
                   { step: "Tracking Payment", icon: DollarSign, automated: true },
                 ].map((item) => {
@@ -1700,7 +1704,7 @@ export default function LandingPage() {
               </div>
             </div>
             <p className="text-center text-xs text-gray-400 mt-4 max-w-lg mx-auto">
-              Max earnings: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay} videos/day = {maxEarnings.videosPerDay}/day. Automating upload, warm-up &amp; posting saves ~{EARNINGS_ASSUMPTIONS.minutesSavedPerVideo} min/video — reinvested into filming, that&apos;s ~{maxEarnings.extraVideosPerMonth.toLocaleString()} more videos/mo at ${EARNINGS_ASSUMPTIONS.payPerVideo} each. Not including view bonuses.
+              Max earnings: {maxEarnings.brands} brands × {EARNINGS_ASSUMPTIONS.videosPerBrandPerDay} videos/day = {maxEarnings.videosPerDay}/day. Automating upload &amp; posting saves ~{EARNINGS_ASSUMPTIONS.minutesSavedPerVideo} min/video — reinvested into filming, that&apos;s ~{maxEarnings.extraVideosPerMonth.toLocaleString()} more videos/mo at ${EARNINGS_ASSUMPTIONS.payPerVideo} each. Not including view bonuses.
             </p>
           </motion.div>
         </motion.div>
@@ -2330,6 +2334,8 @@ export default function LandingPage() {
                       </div>
                     </div>
                   )}
+                  {/* (hidden: auto-warmup feature disabled in UI — "Auto
+                      Engagement Warmup Bot" feature card render branch removed.)
                   {f.title === "Auto Engagement Warmup Bot" && (
                     <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
                       <div className="flex items-center justify-between mb-2">
@@ -2358,6 +2364,7 @@ export default function LandingPage() {
                       <p className="text-[8px] text-gray-400 mt-1">Session 65% complete · 4m 12s</p>
                     </div>
                   )}
+                  */}
                 </div>
               </div>
             )}
@@ -2602,7 +2609,7 @@ export default function LandingPage() {
                 <ul className="flex flex-col gap-1.5 text-xs text-gray-400">
                   {[
                     "Google Drive batch import",
-                    "Auto-warmups",
+                    // "Auto-warmups", // (hidden: auto-warmup feature disabled in UI)
                     "Video inspiration scraper",
                     "Research agent",
                   ].map((item) => (
@@ -2653,7 +2660,7 @@ export default function LandingPage() {
                 "10 posts per day",
                 "3 campaigns",
                 "3 view refreshes per day",
-                "10 auto-warmups per day",
+                // "10 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
                 "Google Drive batch import",
                 "Video inspiration scraper",
               ].map((item) => (
@@ -2706,7 +2713,7 @@ export default function LandingPage() {
                 "25 posts per day",
                 "7 campaigns",
                 "5 view refreshes per day",
-                "25 auto-warmups per day",
+                // "25 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
                 "Video inspiration scraper",
                 "AI research agent",
                 "Priority support",

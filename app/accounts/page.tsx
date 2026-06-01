@@ -13,7 +13,8 @@ import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesM
 // import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal"; // re-enable when proxies ship
 import { format } from "date-fns";
 import { useToast } from "@/lib/toast-context";
-import { Toggle } from "@/components/ui/Toggle";
+// (hidden: auto-warmup feature disabled in UI — Auto Warmup toggle row removed)
+// import { Toggle } from "@/components/ui/Toggle";
 
 import { openOAuthPopup } from "@/lib/oauth-popup";
 import {
@@ -557,28 +558,31 @@ export default function AccountsPage() {
     }
   };
 
-  const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
-    try {
-      const res = await fetch(`/api/accounts/${accountId}/auto-warmup`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ autoWarmup: !currentValue }),
-      });
-      if (res.ok) {
-        setAccounts((prev) =>
-          prev.map((a) =>
-            a.id === accountId ? { ...a, autoWarmup: !currentValue } : a
-          )
-        );
-        toast.success(`Auto warmup ${!currentValue ? "enabled" : "disabled"}`);
-      } else {
-        const d = await res.json().catch(() => ({}));
-        toast.error(d.error || "Failed to toggle auto warmup");
-      }
-    } catch {
-      toast.error("Failed to toggle auto warmup");
-    }
-  };
+  // (hidden: auto-warmup feature disabled in UI — Auto Warmup toggle row + its
+  // empty-state CTA were removed, so this handler is now unused. Backend route
+  // /api/accounts/[id]/auto-warmup stays intact. Restore alongside the toggle.)
+  // const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
+  //   try {
+  //     const res = await fetch(`/api/accounts/${accountId}/auto-warmup`, {
+  //       method: "PATCH",
+  //       headers: { "Content-Type": "application/json" },
+  //       body: JSON.stringify({ autoWarmup: !currentValue }),
+  //     });
+  //     if (res.ok) {
+  //       setAccounts((prev) =>
+  //         prev.map((a) =>
+  //           a.id === accountId ? { ...a, autoWarmup: !currentValue } : a
+  //         )
+  //       );
+  //       toast.success(`Auto warmup ${!currentValue ? "enabled" : "disabled"}`);
+  //     } else {
+  //       const d = await res.json().catch(() => ({}));
+  //       toast.error(d.error || "Failed to toggle auto warmup");
+  //     }
+  //   } catch {
+  //     toast.error("Failed to toggle auto warmup");
+  //   }
+  // };
 
   if (isLoading) {
     return (
@@ -600,6 +604,11 @@ export default function AccountsPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-3">
+          {/* (hidden: auto-warmup feature disabled in UI — "Link Accounts to
+              Auto Warmup" CTA + its Pro-gate toast removed. The
+              BatchLinkCookiesModal stays mounted below but is now unreachable
+              since this was its only trigger.)
+
           <Button
             variant="primary"
             size="sm"
@@ -616,6 +625,7 @@ export default function AccountsPage() {
             <Link2 className="w-4 h-4 mr-1.5" />
             Link Accounts to Auto Warmup
           </Button>
+          */}
           <button
             data-tutorial="connect-instagram"
             className="inline-flex items-center px-4 py-2 rounded-xl text-sm font-medium bg-gradient-to-tr from-purple-600 via-pink-500 to-orange-400 hover:from-purple-700 hover:via-pink-600 hover:to-orange-500 text-white shadow-md shadow-pink-500/25 hover:shadow-lg hover:shadow-pink-500/30 transition-all duration-200"
@@ -887,7 +897,11 @@ export default function AccountsPage() {
                 </div>
 
 
-                {/* Auto Warmup row */}
+                {/* (hidden: auto-warmup feature disabled in UI — "Auto Warmup"
+                    toggle row removed. The autoWarmup field + backend route
+                    stay intact. Original JSX preserved below for recovery;
+                    restoring also requires un-commenting handleToggleAutoWarmup.)
+
                 <div className={`mt-4 p-3 rounded-lg surface-secondary border border-themed ${!isPro ? "opacity-50" : ""}`}>
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -918,6 +932,7 @@ export default function AccountsPage() {
                     </div>
                   </div>
                 </div>
+                */}
 
                 {/* Warmup Proxy row — hidden for now; managed proxy pool is deferred.
                     Re-enable when BYO/auto-assigned proxies ship.
