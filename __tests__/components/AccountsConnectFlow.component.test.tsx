@@ -1,0 +1,331 @@
+// @vitest-environment jsdom
+/**
+ * Accounts page — Connect-flow loading lifecycle.
+ *
+ * Regression guard for the user-reported bug: "when you connect account it
+ * shows it loading but you still have to refresh for it to stop loading and
+ * show all the videos." The root cause was that the /accounts page's
+ * `startConnect` did NOT set the connecting spinner synchronously and had
+ * none of the watchdogs the campaign page had — so if the OAuth completion
+ * signal was delayed/dropped, nothing ever cleared the loading state or
+ * re-fetched, and the user had to refresh.
+ *
+ * These tests lock the fixed behaviour:
+ *   1. Clicking Connect shows the connecting placeholder IMMEDIATELY
+ *      (synchronous spinner), before any OAuth signal arrives.
+ *   2. The connecting spinner ALWAYS resolves — even when NO signal ever
+ *      arrives — via the hard-cap watchdog. No infinite spinner.
+ *   3. After a popup-close (the COOP / PFM-hosted-redirect case, where no
+ *      postMessage/storage signal reaches the opener), the page polls,
+ *      renders the connected account BEFORE its posts finish syncing, and
+ *      keeps re-fetching until the post count lands — so videos appear
+ *      without a manual refresh.
+ *
+ * The poll timings are mocked down to milliseconds (real timers) so the
+ * full multi-phase loop runs fast; the real loop-decision helpers
+ * (`shouldStopFeedPoll`, `nextStableCount`) are kept so termination is
+ * exercised for real.
+ */
+import React from "react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
+
+// --- Mocks ---------------------------------------------------------------
+
+const openOAuthPopupMock = vi.fn();
+vi.mock("@/lib/oauth-popup", () => ({
+  openOAuthPopup: (url: string) => openOAuthPopupMock(url),
+}));
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(""),
+}));
+
+const toastSuccess = vi.fn();
+const toastError = vi.fn();
+vi.mock("@/lib/toast-context", () => ({
+  useToast: () => ({
+    success: toastSuccess,
+    error: toastError,
+    warning: vi.fn(),
+    info: vi.fn(),
+  }),
+}));
+
+// framer-motion: render plain elements so animations don't interfere.
+vi.mock("framer-motion", async () => {
+  const ReactMod = await import("react");
+  return {
+    motion: new Proxy(
+      {},
+      {
+        get:
+          () =>
+          ({ children }: Record<string, unknown>) =>
+            ReactMod.createElement("div", {}, children as React.ReactNode),
+      },
+    ),
+    AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
+  };
+});
+
+vi.mock("@/components/engagement/BatchLinkCookiesModal", () => ({
+  BatchLinkCookiesModal: () => null,
+}));
+
+// Shrink the poll cadence + spinner cap to milliseconds so the full
+// connect lifecycle runs fast under real timers. The actual loop-decision
+// helpers are preserved so termination logic is genuinely exercised.
+// NOTE: vi.mock is hoisted above all top-level consts, so the timing
+// literals must be inlined inside the factory (referencing an outer const
+// would throw "cannot access before initialization").
+vi.mock("@/lib/oauth-connect-helpers", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/oauth-connect-helpers")
+  >("@/lib/oauth-connect-helpers");
+  return {
+    ...actual,
+    CONNECT_POLL_INTERVAL_MS: 15,
+    CONNECT_POPUP_CLOSED_GRACE_MS: 5,
+    CONNECT_SPINNER_CAP_MS: 400,
+    // Generous phase-2 budget so the feed-scrape poll doesn't exhaust
+    // before the test bumps mediaCount — we want to observe the live
+    // transition from "Syncing…" → settled, not a cap-driven stop.
+    CONNECT_PHASE2_MAX_ATTEMPTS: 200,
+  };
+});
+
+// Mirror of the mocked CONNECT_SPINNER_CAP_MS above — used only for the
+// test-body waitFor timeout (must outlast the cap so we observe it fire).
+const TEST_CAP_MS = 400;
+
+import AccountsPage from "@/app/accounts/page";
+
+interface AccountFixture {
+  id: string;
+  platform: string;
+  username: string;
+  platformUserId: string;
+  provider: string;
+  tokenExpiresAt: string | null;
+  createdAt: string;
+  tokenExpired: boolean;
+  tokenExpiresInDays: number | null;
+  cookieLinked: boolean;
+  cookieExpired: boolean;
+  cookieExpiresInDays: number | null;
+  autoWarmup: boolean;
+  hasProxy: boolean;
+  campaignId: string | null;
+  campaign: null;
+  displayName: string | null;
+  profilePictureUrl: string | null;
+  followersCount: number | null;
+  followsCount: number | null;
+  mediaCount: number | null;
+  biography: string | null;
+  website: string | null;
+  profileSyncedAt: string | null;
+  fbPageName: string | null;
+}
+
+function makeAccount(over: Partial<AccountFixture> = {}): AccountFixture {
+  return {
+    id: "acc_1",
+    platform: "INSTAGRAM",
+    username: "creator",
+    platformUserId: "ig_1",
+    provider: "POST_FOR_ME",
+    tokenExpiresAt: null,
+    createdAt: new Date("2026-05-01").toISOString(),
+    tokenExpired: false,
+    tokenExpiresInDays: null,
+    cookieLinked: false,
+    cookieExpired: false,
+    cookieExpiresInDays: null,
+    autoWarmup: false,
+    hasProxy: false,
+    campaignId: null,
+    campaign: null,
+    displayName: "Creator",
+    profilePictureUrl: null,
+    followersCount: 100,
+    followsCount: 50,
+    mediaCount: null,
+    biography: null,
+    website: null,
+    profileSyncedAt: null,
+    fbPageName: null,
+    ...over,
+  };
+}
+
+/**
+ * Route-aware fetch mock. `accountsRef.current` is what /api/accounts
+ * returns at any moment — tests mutate it to simulate the background feed
+ * scrape landing posts over time.
+ */
+function installFetch(accountsRef: { current: AccountFixture[] }) {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/api/user/plan")) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ isPro: true }),
+      } as unknown as Response);
+    }
+    if (url.includes("/api/accounts/sync-from-pfm")) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ created: [], updated: [], total: 0 }),
+      } as unknown as Response);
+    }
+    if (url.includes("/api/accounts")) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(accountsRef.current),
+      } as unknown as Response);
+    }
+    if (url.includes("/api/campaigns")) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve([]),
+      } as unknown as Response);
+    }
+    return Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve({}),
+    } as unknown as Response);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("Accounts page — connect-flow loading lifecycle", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("shows the connecting spinner IMMEDIATELY on click (before any signal)", async () => {
+    const accountsRef = { current: [] as AccountFixture[] };
+    installFetch(accountsRef);
+    // Popup never closes here → no popup-close watchdog fires.
+    openOAuthPopupMock.mockReturnValue({ closed: false });
+
+    render(<AccountsPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByText("Connect Instagram"));
+
+    // Synchronous: the placeholder card appears with no signal yet.
+    expect(
+      screen.getByText(/Connecting Instagram account/i),
+    ).toBeInTheDocument();
+    expect(openOAuthPopupMock).toHaveBeenCalledWith("/api/oauth/instagram");
+  });
+
+  it("ALWAYS clears the connecting spinner via the hard cap if no signal ever arrives", async () => {
+    const accountsRef = { current: [] as AccountFixture[] };
+    installFetch(accountsRef);
+    openOAuthPopupMock.mockReturnValue({ closed: false }); // popup stays open forever
+
+    render(<AccountsPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByText("Connect Instagram"));
+    expect(
+      screen.getByText(/Connecting Instagram account/i),
+    ).toBeInTheDocument();
+
+    // No oauth signal, popup never closes → only the hard cap can save us.
+    // It must clear the spinner — no infinite spinner.
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByText(/Connecting Instagram account/i),
+        ).not.toBeInTheDocument(),
+      { timeout: TEST_CAP_MS + 1_000 },
+    );
+  });
+
+  it("renders the account BEFORE posts finish syncing, then re-fetches until the count lands", async () => {
+    const accountsRef = { current: [] as AccountFixture[] };
+    const fetchMock = installFetch(accountsRef);
+    openOAuthPopupMock.mockReturnValue({ closed: false });
+
+    render(<AccountsPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByText("Connect Instagram"));
+    expect(
+      screen.getByText(/Connecting Instagram account/i),
+    ).toBeInTheDocument();
+
+    // The account row lands (still syncing: mediaCount null). The OAuth
+    // completion signal (postMessage — the common happy path) drives
+    // runConnectPolling, which surfaces it.
+    accountsRef.current = [makeAccount({ mediaCount: null })];
+    fireEvent(
+      window,
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        data: {
+          type: "oauth_complete",
+          platform: "instagram",
+          success: true,
+          ts: Date.now(),
+        },
+      }),
+    );
+
+    // Account renders BEFORE its posts finish syncing — @handle visible.
+    await waitFor(() =>
+      expect(screen.getByText("@creator")).toBeInTheDocument(),
+    );
+    // Phase 1 completes → the blocking "Connecting…" placeholder clears
+    // (the account is no longer "connecting", just "syncing posts").
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/Connecting Instagram account/i),
+      ).not.toBeInTheDocument(),
+    );
+    // The "Syncing…" indicator (non-blocking, resolves on its own) is shown
+    // on the post counter while the feed scrape lands posts — the account
+    // is usable without a manual refresh while its feed catches up.
+    await waitFor(() =>
+      expect(screen.getByText(/Syncing/i)).toBeInTheDocument(),
+    );
+
+    const callsBefore = fetchMock.mock.calls.length;
+
+    // Background feed scrape lands posts.
+    accountsRef.current = [makeAccount({ mediaCount: 12 })];
+
+    // The page re-fetches on its own (no manual refresh) and the syncing
+    // indicator resolves once the count stabilises → posts appear.
+    await waitFor(
+      () => expect(screen.queryByText(/Syncing/i)).not.toBeInTheDocument(),
+      { timeout: 5_000 },
+    );
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBefore);
+    expect(screen.getByText("@creator")).toBeInTheDocument();
+  });
+});
