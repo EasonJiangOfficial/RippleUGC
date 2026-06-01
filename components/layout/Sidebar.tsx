@@ -278,8 +278,11 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
         </LayoutGroup>
       </nav>
 
-      {/* Upgrade to Pro — visible for all non-Pro creators (hidden for brands) */}
-      {!isBrand && userPlan !== "PRO" && userPlan !== "ADMIN" && (
+      {/* Upgrade to Pro — only for genuine FREE creators. Trial users are on
+          MAX (effectivePlan) and get the "Stay Max" trial block below; expired
+          users get the "Choose your plan" block. Showing "Upgrade to Pro" to a
+          MAX trial user would contradict the trial CTA. */}
+      {!isBrand && userPlan === "FREE" && !isTrialUser && !trialExpired && (
         <div className="mx-4 mb-3">
           <Link
             href="/pricing"
@@ -310,7 +313,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
             className="mt-2 flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 transition-colors"
           >
             <Sparkles className="h-3 w-3" />
-            Subscribe to Pro
+            Stay Max
           </Link>
         </div>
       )}
@@ -325,14 +328,14 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
             </span>
           </div>
           <p className="text-[11px] text-themed-dim mb-2">
-            Subscribe to continue using RippleUGC.
+            Choose a plan to continue using RippleUGC.
           </p>
           <Link
-            href="/pricing"
+            href="/pricing/decide"
             className="flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 transition-colors"
           >
             <Sparkles className="h-3 w-3" />
-            Subscribe to Pro
+            Choose your plan
           </Link>
         </div>
       )}
@@ -412,12 +415,16 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
                 </Link>
               ) : (
                 <Link
-                  href="/pricing"
+                  href={trialExpired ? "/pricing/decide" : "/pricing"}
                   onClick={() => setMenuOpen(false)}
                   className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-blue-500 hover:bg-blue-500/10 hover:text-blue-400 transition-colors"
                 >
                   <Sparkles className="h-4 w-4" />
-                  {trialExpired ? "Subscribe to Pro" : "Subscribe to Pro"}
+                  {trialExpired
+                    ? "Choose your plan"
+                    : isTrialUser
+                      ? "Stay Max"
+                      : "Subscribe to Pro"}
                 </Link>
               )}
               <button
