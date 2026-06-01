@@ -365,6 +365,50 @@ describe("POST_FOR_ME provider", () => {
     });
   });
 
+  describe("publish — deterministic external_id (idempotency/traceability)", () => {
+    // PFM does NOT dedupe on external_id (verified against PFM docs
+    // "Linking Data with External IDs", 2026-06-01 — it is correlation
+    // metadata only). The status-check-before-repost in the retry-target
+    // route is the real duplicate guard. external_id must still be STABLE
+    // per PostTarget so a retry of the same target reuses the same id for
+    // traceability, never a per-attempt random value (the old
+    // `account-${id}-${Date.now()}` minted a new id on every retry).
+    async function publishOnce(idempotencyKey?: string): Promise<string> {
+      mockAxiosPost.mockResolvedValueOnce({ data: { id: "sp_x" } });
+      mockAxiosGet.mockResolvedValueOnce({
+        data: {
+          data: [{ post_id: "sp_x", success: true, platform_data: { id: "ig_x" } }],
+        },
+      });
+      const { postForMeProvider } = await import("../post-for-me");
+      vi.useFakeTimers();
+      const promise = postForMeProvider.publish(
+        makeAccount({ platform: "INSTAGRAM" }),
+        { videoUrl: "https://x/v.mp4", caption: "c", idempotencyKey },
+      );
+      await vi.advanceTimersByTimeAsync(5_000);
+      await promise;
+      vi.useRealTimers();
+      const body = mockAxiosPost.mock.calls.at(-1)?.[1] as { external_id: string };
+      return body.external_id;
+    }
+
+    it("derives external_id from the PostTarget idempotency key (post-target-<id>)", async () => {
+      expect(await publishOnce("pt_777")).toBe("post-target-pt_777");
+    });
+
+    it("is STABLE across retries of the same target — same key → identical external_id", async () => {
+      const first = await publishOnce("pt_stable");
+      const second = await publishOnce("pt_stable");
+      expect(first).toBe(second);
+      expect(first).toBe("post-target-pt_stable");
+    });
+
+    it("falls back to account-<id> when no idempotency key is supplied", async () => {
+      expect(await publishOnce(undefined)).toBe("account-acc-001");
+    });
+  });
+
   describe("publish — poll loop", () => {
     it("uses post_id (NOT social_post_id) as the filter param", async () => {
       mockAxiosPost.mockResolvedValueOnce({ data: { id: "sp_99" } });
