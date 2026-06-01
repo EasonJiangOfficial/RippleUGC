@@ -10,6 +10,7 @@ import { createId } from "@paralleldrive/cuid2";
 import { requireSession } from "@/lib/session";
 import { uploadBuffer } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
+import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -103,6 +104,21 @@ export async function POST(req: NextRequest) {
     if (buffer.length === 0) {
       return NextResponse.json(
         { error: "Downloaded file is empty. Check that the Drive link is correct and publicly shared." },
+        { status: 400 }
+      );
+    }
+
+    // Reject truncated transfers / HTML error pages disguised as a video so a
+    // corrupt file is never stored (it would only fail later at publish with a
+    // cryptic "moov atom not found").
+    try {
+      assertCompleteVideoDownload(buffer, {
+        expectedBytes: contentLength ? parseInt(contentLength) : null,
+        filename: "the Drive file",
+      });
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "Downloaded file is invalid." },
         { status: 400 }
       );
     }

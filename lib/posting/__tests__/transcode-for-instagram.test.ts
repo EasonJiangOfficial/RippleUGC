@@ -55,7 +55,10 @@ vi.mock("node:fs", () => ({
   },
 }));
 
-import { ensureInstagramCompatible } from "../transcode-for-instagram";
+import {
+  ensureInstagramCompatible,
+  VideoDecodeError,
+} from "../transcode-for-instagram";
 
 function makeFfprobeOutput(
   videoCodec: string | null,
@@ -240,14 +243,32 @@ describe("ensureInstagramCompatible", () => {
     );
   });
 
-  it("propagates ffprobe failure as a clear error", async () => {
+  it("throws VideoDecodeError for a corrupt source (ffprobe reports bad data)", async () => {
     mockExecFile.mockImplementationOnce((_c, _a, _o, cb) =>
       cb(new Error("ffprobe: invalid data found"), { stdout: "", stderr: "" }),
     );
 
     await expect(
       ensureInstagramCompatible("user-123/corrupt.mp4"),
-    ).rejects.toThrow(/ffprobe failed/);
+    ).rejects.toBeInstanceOf(VideoDecodeError);
+  });
+
+  it("does NOT throw VideoDecodeError on a tool/infra failure (ffprobe missing) — rethrows so the caller falls back", async () => {
+    mockExecFile.mockImplementationOnce((_c, _a, _o, cb) =>
+      cb(Object.assign(new Error("spawn ffprobe ENOENT"), { code: "ENOENT" }), {
+        stdout: "",
+        stderr: "",
+      }),
+    );
+
+    let caught: unknown;
+    try {
+      await ensureInstagramCompatible("user-123/valid.mp4");
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect(caught).not.toBeInstanceOf(VideoDecodeError);
   });
 
   it("re-encode path catches unsupported video codec (VP9)", async () => {

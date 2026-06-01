@@ -15,7 +15,12 @@ import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/stora
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
 import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
-import { ensureInstagramCompatible } from "@/lib/posting/transcode-for-instagram";
+import {
+  ensureInstagramCompatible,
+  assertDecodableVideo,
+  VideoDecodeError,
+} from "@/lib/posting/transcode-for-instagram";
+import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
 import { type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
 import { decrypt, encrypt } from "@/lib/encrypt";
 import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
@@ -461,6 +466,28 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     const hasInstagramTarget = post.targets.some(
       (t) => t.connectedAccount.platform === "INSTAGRAM",
     );
+    // Pre-publish gate: a corrupt/incomplete source video (e.g. a truncated
+    // Drive import with no moov atom) must FAIL the post with a clear reason —
+    // never be shipped as a broken asset that the platforms silently reject
+    // (Instagram stalls until our poll times out; TikTok rejects outright).
+    const failCorruptVideo = async (detail: string) => {
+      await log(
+        "ERROR",
+        `Source video is corrupt or incomplete — please re-upload or re-import it. (${detail})`,
+      );
+      await prisma.scheduledPost.update({
+        where: { id: scheduledPostId },
+        data: { status: "FAILED" },
+      });
+      publishPostEvent(scheduledPostId, { status: "FAILED" });
+      if (post.user.email && post.user.emailOnPostFailure) {
+        const firstName = post.user.name?.split(" ")[0] ?? null;
+        await sendFailureEmail(post.user.email, scheduledPostId, [], {
+          firstName,
+        }).catch(() => {});
+      }
+    };
+
     let publishStoragePath = videoCheck.storagePath;
     if (hasInstagramTarget) {
       try {
@@ -473,9 +500,30 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
           );
         }
       } catch (err) {
+        if (err instanceof VideoDecodeError) {
+          // Undecodable source — fail now, do NOT publish a broken file.
+          await failCorruptVideo(err.message);
+          return;
+        }
+        // A transcode-tool hiccup on a decodable source — fall back to the
+        // original; a valid source file can still be accepted by the platforms.
         const msg = err instanceof Error ? err.message : String(err);
         await log("ERROR", `Transcoding failed: ${msg} — proceeding with original`);
-        // Fall back to original — IG might still accept it
+      }
+    } else {
+      // No Instagram transcode to implicitly probe the file, so validate it
+      // ourselves — otherwise a corrupt source sails straight to TikTok/YouTube.
+      try {
+        await assertDecodableVideo(videoCheck.storagePath);
+      } catch (err) {
+        if (err instanceof VideoDecodeError) {
+          await failCorruptVideo(err.message);
+          return;
+        }
+        // Probe infra error (download/ffprobe), NOT a corruption verdict — don't
+        // block a valid post on a transient issue; proceed as before.
+        const msg = err instanceof Error ? err.message : String(err);
+        await log("WARN", `Could not pre-validate video (${msg}) — proceeding`);
       }
     }
 
@@ -2096,6 +2144,18 @@ async function processDriveWatchFolder(
       }
       const arrayBuffer = await downloadRes.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
+
+      // Reject truncated transfers / HTML error pages up front so a corrupt
+      // file never gets imported (and later fails to publish with a cryptic
+      // "moov atom not found"). Throws → caught by this loop's catch → the
+      // file is skipped, no Video row created.
+      assertCompleteVideoDownload(buffer, {
+        expectedBytes:
+          Number(downloadRes.headers.get("content-length")) ||
+          Number(file.size) ||
+          null,
+        filename: file.name,
+      });
 
       // Upload to Supabase Storage
       const storagePath = `${folder.userId}/${Date.now()}-${file.name}`;
