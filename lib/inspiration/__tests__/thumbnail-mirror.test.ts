@@ -20,7 +20,11 @@ vi.mock("@/lib/storage", () => ({
   getPublicUrl: getPublicUrlMock,
 }));
 
-import { mirrorThumbnailToStorage } from "@/lib/inspiration/thumbnail-mirror";
+import {
+  mirrorThumbnailToStorage,
+  mirrorThumbnails,
+  isDurableThumbnailUrl,
+} from "@/lib/inspiration/thumbnail-mirror";
 
 function imageResponse(bytes: Uint8Array, contentType = "image/jpeg"): Response {
   return {
@@ -115,5 +119,95 @@ describe("mirrorThumbnailToStorage", () => {
     const original = "https://x.tiktokcdn.com/boom.jpg";
     expect(await mirrorThumbnailToStorage("k", original)).toBe(original);
     expect(uploadBufferMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("isDurableThumbnailUrl", () => {
+  it.each([
+    "https://media.rippleugc.com/inspiration/example-videos/x.jpg",
+    "https://ripple-videos.s3.us-east-1.amazonaws.com/x.jpg",
+    "https://s3.us-east-1.amazonaws.com/bucket/x.jpg",
+  ])("treats durable storage URLs as durable: %s", (url) => {
+    expect(isDurableThumbnailUrl(url)).toBe(true);
+  });
+
+  it.each([
+    "https://scontent.cdninstagram.com/signed.jpg?token=x",
+    "https://p16.tiktokcdn-us.com/c.jpg",
+    "not-a-url",
+    "",
+  ])("treats ephemeral / unparseable / empty as NOT durable: %s", (url) => {
+    expect(isDurableThumbnailUrl(url)).toBe(false);
+  });
+
+  it("returns false for null / undefined", () => {
+    expect(isDurableThumbnailUrl(null)).toBe(false);
+    expect(isDurableThumbnailUrl(undefined)).toBe(false);
+  });
+
+  it("does not treat a look-alike spoof host as durable", () => {
+    expect(
+      isDurableThumbnailUrl("https://media.rippleugc.com.evil.io/x.jpg"),
+    ).toBe(false);
+    expect(isDurableThumbnailUrl("https://amazonaws.com.evil.io/x.jpg")).toBe(
+      false,
+    );
+  });
+});
+
+describe("mirrorThumbnails (bounded batch)", () => {
+  it("mirrors only ephemeral urls, skips null + already-durable without fetching", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(imageResponse(new Uint8Array([1, 2, 3]), "image/jpeg"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const durable =
+      "https://media.rippleugc.com/inspiration/example-videos/old.jpg";
+    const out = await mirrorThumbnails([
+      { key: "a", url: "https://scontent.cdninstagram.com/sign.jpg" },
+      { key: "b", url: null },
+      { key: "c", url: durable },
+    ]);
+
+    // Positionally aligned output.
+    expect(out).toHaveLength(3);
+    expect(out[0]).toBe("https://media.rippleugc.com/inspiration/example-videos/a.jpg");
+    expect(out[1]).toBeNull();
+    expect(out[2]).toBe(durable);
+    // Only the single ephemeral url triggered a download.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(uploadBufferMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("never exceeds the concurrency limit of in-flight downloads", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async () => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight--;
+        return imageResponse(new Uint8Array([1]), "image/jpeg");
+      }),
+    );
+
+    const items = Array.from({ length: 12 }, (_, i) => ({
+      key: `k${i}`,
+      url: `https://scontent.cdninstagram.com/${i}.jpg`,
+    }));
+    const out = await mirrorThumbnails(items, 3);
+
+    expect(out).toHaveLength(12);
+    expect(maxInFlight).toBeLessThanOrEqual(3);
+  });
+
+  it("never throws — a failing mirror falls back to the original url", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("boom")));
+    const original = "https://x.tiktokcdn.com/a.jpg";
+    const out = await mirrorThumbnails([{ key: "a", url: original }]);
+    expect(out).toEqual([original]);
   });
 });

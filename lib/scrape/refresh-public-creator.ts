@@ -19,6 +19,7 @@ import {
 import type { InspirationVideoData } from "./instagram-inspiration";
 import { scrapeTikTokInspiration } from "./tiktok-inspiration";
 import type { IncrementalSyncOptions } from "./incremental-sync";
+import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
 
 interface RefreshResult {
   creatorId: string;
@@ -233,8 +234,31 @@ export async function refreshPublicCreator(
     // branches under strict null checks — capture into a local const that's
     // unambiguously a non-empty array at this point.
     const videosToUpsert: InspirationVideoData[] = scrapedVideos ?? [];
+
+    // Mirror each scraped thumbnail to durable storage BEFORE the upsert loop.
+    // This is a parallel writer to the same PublicCreatorVideo table that
+    // popular-creator-sync.ts mirrors — the raw IG/TikTok CDN URLs are signed
+    // and expire within hours, and /api/proxy/thumbnail does NOT re-sign them,
+    // so a stored signed URL renders a blank card once it expires. Mirroring
+    // downloads the bytes into our own S3/CDN and returns a durable URL. Done
+    // as a bounded-concurrency batch (default 5 in-flight) so a large creator
+    // refresh neither serializes N round-trips nor blasts N at once. Best-
+    // effort and idempotent: already-durable URLs are skipped (no re-download)
+    // and any mirror failure falls back to the original URL — it can never
+    // throw or abort the refresh. Keys match popular-creator-sync's scheme
+    // (`creator-<id>-<platformVideoId>`) so both writers mirror to the same
+    // storage path for a given video.
+    const mirroredThumbnails = await mirrorThumbnails(
+      videosToUpsert.map((video) => ({
+        key: `creator-${creator.id}-${video.platformVideoId}`,
+        url: video.thumbnailUrl,
+      })),
+    );
+
     let upsertCount = 0;
-    for (const video of videosToUpsert) {
+    for (let i = 0; i < videosToUpsert.length; i++) {
+      const video = videosToUpsert[i];
+      const thumbnailUrl = mirroredThumbnails[i];
       await prisma.publicCreatorVideo.upsert({
         where: {
           creatorId_platformVideoId: {
@@ -246,7 +270,7 @@ export async function refreshPublicCreator(
           creatorId: creator.id,
           platformVideoId: video.platformVideoId,
           caption: video.caption,
-          thumbnailUrl: video.thumbnailUrl,
+          thumbnailUrl,
           mediaUrl: video.mediaUrl ?? null,
           postUrl: video.postUrl,
           viewCount: video.viewCount,
@@ -256,7 +280,7 @@ export async function refreshPublicCreator(
         },
         update: {
           caption: video.caption,
-          thumbnailUrl: video.thumbnailUrl,
+          thumbnailUrl,
           mediaUrl: video.mediaUrl ?? undefined,
           viewCount: video.viewCount,
           likeCount: video.likeCount,

@@ -12,6 +12,17 @@ describe("isAllowlistedThumbnailHost", () => {
     "instagram.facebook.com",
     "tiktokcdn.com",
     "p16-sign.tiktokcdn-us.com",
+    // Newly-added TikTok/ByteDance CDN zones (Fix C).
+    "tiktokcdn-eu.com",
+    "p16-sign-va.tiktokcdn-eu.com",
+    "byteoversea.com",
+    "p9-sign.byteoversea.com",
+    "ibyteimg.com",
+    "p3.ibyteimg.com",
+    "tiktokv.com",
+    "v16.tiktokv.com",
+    "muscdn.com",
+    "p16.muscdn.com",
     "lh3.googleusercontent.com",
     "static.xx.fbcdn.net",
   ])("accepts known CDN host: %s", (host) => {

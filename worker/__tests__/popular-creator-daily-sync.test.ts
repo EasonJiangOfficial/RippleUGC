@@ -51,6 +51,27 @@ const prismaMock = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }));
 
+// ─── Thumbnail-mirror mock ──────────────────────────────────────────────────
+// syncCreator mirrors each thumbnail to durable storage (via the bounded
+// `mirrorThumbnails` batch helper) BEFORE upserting. Mock the batch helper so
+// no network/S3 I/O happens in unit tests, while keeping `isDurableThumbnailUrl`
+// real so the idempotency (skip-already-durable / null) logic is genuinely
+// exercised. The mock implements the real contract: skip null/durable items
+// (returned unchanged), and "mirror" everything else into a durable URL keyed
+// by the storage-key segment — so assertions can verify both the per-item key
+// and the durable output the upsert receives.
+import { isDurableThumbnailUrl as realIsDurable } from "@/lib/inspiration/thumbnail-mirror";
+const mirrorThumbnailsMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/thumbnail-mirror")
+  >("@/lib/inspiration/thumbnail-mirror");
+  return {
+    ...actual,
+    mirrorThumbnails: (...args: unknown[]) => mirrorThumbnailsMock(...args),
+  };
+});
+
 // ─── Imports AFTER mocks ─────────────────────────────────────────────────
 import { syncCreator, computeSyncCursor } from "@/lib/popular-creator-sync";
 
@@ -124,6 +145,19 @@ beforeEach(() => {
     }),
   );
   prismaMock.publicCreator.update.mockResolvedValue({ id: "c1" });
+  // Default: faithful stand-in for the real bounded batch — skip null +
+  // already-durable items (returned unchanged, no "download"), and mirror
+  // everything else into a durable media.rippleugc.com URL keyed by its
+  // storage-key segment. resetAllMocks wipes this each run, so re-install it
+  // here alongside the other persistent mocks.
+  mirrorThumbnailsMock.mockImplementation(
+    async (items: ReadonlyArray<{ key: string; url: string | null }>) =>
+      items.map(({ key, url }) =>
+        !url || realIsDurable(url)
+          ? url
+          : `https://media.rippleugc.com/inspiration/example-videos/${key}.jpg`,
+      ),
+  );
 });
 
 // ─── computeSyncCursor — pure ────────────────────────────────────────────
@@ -537,5 +571,103 @@ describe("daily sync tick (driver)", () => {
 
     expect(tick.newVideos).toBe(0);
     expect(queue.add).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Thumbnail mirroring (Bug A) ───────────────────────────────────────────
+// syncCreator mirrors every scraped thumbnail to durable storage BEFORE the
+// upsert so the stored URL survives the signed IG/TikTok CDN URL expiring.
+describe("syncCreator thumbnail mirroring", () => {
+  it("stores the DURABLE mirrored url in BOTH the create and update upsert branches", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", platform: "INSTAGRAM" }),
+    );
+    // v1 is brand-new (create branch); v2 already exists (update branch).
+    igScrapeMock.mockResolvedValueOnce([video("v1"), video("v2")]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([
+      { platformVideoId: "v2" },
+    ]);
+
+    await syncCreator("c1");
+
+    // Mirrored as ONE bounded batch (not 1 unbounded call per video), with a
+    // deterministic per-item key.
+    expect(mirrorThumbnailsMock).toHaveBeenCalledTimes(1);
+    const batchItems = mirrorThumbnailsMock.mock.calls[0][0];
+    expect(batchItems).toEqual([
+      { key: "creator-c1-v1", url: "https://cdn/v1.jpg" },
+      { key: "creator-c1-v2", url: "https://cdn/v2.jpg" },
+    ]);
+
+    const calls = prismaMock.publicCreatorVideo.upsert.mock.calls;
+    const byId = (pid: string) =>
+      calls.find(
+        (c) => c[0].where.creatorId_platformVideoId.platformVideoId === pid,
+      )?.[0];
+
+    const v1Upsert = byId("v1");
+    const v2Upsert = byId("v2");
+    // create branch (new row) gets the durable url
+    expect(v1Upsert.create.thumbnailUrl).toBe(
+      "https://media.rippleugc.com/inspiration/example-videos/creator-c1-v1.jpg",
+    );
+    // update branch (existing row) gets the durable url too
+    expect(v2Upsert.update.thumbnailUrl).toBe(
+      "https://media.rippleugc.com/inspiration/example-videos/creator-c1-v2.jpg",
+    );
+  });
+
+  it("SKIPS mirroring for thumbnails that are already durable (idempotent)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", platform: "INSTAGRAM" }),
+    );
+    const alreadyDurable =
+      "https://media.rippleugc.com/inspiration/example-videos/creator-c1-v1.jpg";
+    igScrapeMock.mockResolvedValueOnce([
+      video("v1", { thumbnailUrl: alreadyDurable }),
+    ]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    await syncCreator("c1");
+
+    // The batch helper short-circuits an already-durable URL: it is returned
+    // unchanged with no re-download, and the unchanged URL lands in the upsert.
+    const upsertArg = prismaMock.publicCreatorVideo.upsert.mock.calls[0][0];
+    expect(upsertArg.create.thumbnailUrl).toBe(alreadyDurable);
+  });
+
+  it("passes a null thumbnail through unchanged (no mirror)", async () => {
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", platform: "INSTAGRAM" }),
+    );
+    igScrapeMock.mockResolvedValueOnce([video("v1", { thumbnailUrl: null })]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    await syncCreator("c1");
+
+    const upsertArg = prismaMock.publicCreatorVideo.upsert.mock.calls[0][0];
+    expect(upsertArg.create.thumbnailUrl).toBeNull();
+  });
+
+  it("does NOT throw and still completes the sync when mirroring fails", async () => {
+    // Contract: the batch helper is best-effort — on failure it returns the
+    // ORIGINAL url rather than throwing, so the sync must never abort.
+    mirrorThumbnailsMock.mockImplementation(
+      async (items: ReadonlyArray<{ url: string | null }>) =>
+        items.map((it) => it.url),
+    );
+    prismaMock.publicCreator.findUnique.mockResolvedValueOnce(
+      creator({ id: "c1", platform: "INSTAGRAM" }),
+    );
+    igScrapeMock.mockResolvedValueOnce([video("v1")]);
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValueOnce([]);
+
+    const result = await syncCreator("c1");
+
+    expect(result.error).toBeUndefined();
+    expect(result.newVideoCount).toBe(1);
+    const upsertArg = prismaMock.publicCreatorVideo.upsert.mock.calls[0][0];
+    // Falls back to the original (ephemeral) url rather than crashing.
+    expect(upsertArg.create.thumbnailUrl).toBe("https://cdn/v1.jpg");
   });
 });

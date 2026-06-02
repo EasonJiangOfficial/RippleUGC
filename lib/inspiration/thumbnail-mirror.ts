@@ -65,3 +65,95 @@ export async function mirrorThumbnailToStorage(
     return thumbnailUrl;
   }
 }
+
+/**
+ * True when `url` is already a durable, non-expiring storage URL — either the
+ * Ripple media CDN (`media.rippleugc.com`) or a raw S3 bucket host
+ * (`*.amazonaws.com`). These are exactly the hosts `getPublicUrl` can emit, so
+ * re-mirroring them would be wasted bandwidth (download → re-upload) and, worse,
+ * could corrupt a good URL if the transient S3 read 4xx'd. Used to make the
+ * scrape/ingest mirror step idempotent: a row that was already mirrored on a
+ * previous run is skipped.
+ *
+ * Pure string ops — safe to call in hot loops. Returns false for null/empty and
+ * for any non-absolute / unparseable URL (those are treated as "needs mirror").
+ */
+export function isDurableThumbnailUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  // NOTE: this hardcoded `media.rippleugc.com` literal must stay in sync with
+  // the CDN host emitted by `getPublicUrl` (driven by process.env.MEDIA_CDN_URL
+  // in lib/storage.ts) AND the proxy allowlist in lib/inspiration/thumbnail-proxy.ts.
+  // If MEDIA_CDN_URL ever changes, update all three in lockstep — a mismatch
+  // would make this guard treat freshly-mirrored URLs as "not durable" and
+  // re-download them every run.
+  if (host === "media.rippleugc.com") return true;
+  // Any S3 bucket host — both virtual-hosted (`<bucket>.s3.<region>.amazonaws.com`)
+  // and path-style (`s3.<region>.amazonaws.com`). getPublicUrl only emits the
+  // former, but accept both so manually-seeded S3 URLs are also treated durable.
+  if (host === "amazonaws.com" || host.endsWith(".amazonaws.com")) return true;
+  return false;
+}
+
+/**
+ * Bounded, best-effort batch mirror. Mirrors many thumbnails with a small
+ * concurrency limit so a single creator/niche sync (50+ videos) neither
+ * serializes 50 network round-trips nor blasts 50 parallel downloads.
+ *
+ * For each item:
+ *   - if the URL is null or ALREADY durable (see `isDurableThumbnailUrl`),
+ *     it is returned unchanged with NO network call (idempotent);
+ *   - otherwise `mirrorThumbnailToStorage(key, url)` is invoked, which itself
+ *     is best-effort and returns the original URL on any failure.
+ *
+ * Never throws: each item is additionally wrapped so even an unexpected
+ * synchronous/async error in the mirror call falls back to the original URL.
+ * Output array is positionally aligned with `items`.
+ *
+ * @param items   `{ key, url }` pairs. `key` must be a stable, deterministic
+ *                storage-key segment (e.g. `creator-<id>-<platformVideoId>`).
+ * @param concurrency Max in-flight downloads (default 5).
+ */
+export async function mirrorThumbnails(
+  items: ReadonlyArray<{ key: string; url: string | null }>,
+  concurrency = 5,
+): Promise<Array<string | null>> {
+  const out: Array<string | null> = new Array(items.length);
+  const limit = Math.max(1, concurrency);
+  let next = 0;
+
+  async function worker(): Promise<void> {
+    // Each worker pulls the next unclaimed index until the queue is drained.
+    // A simple shared cursor caps in-flight work at `limit` without a library.
+    for (;;) {
+      const i = next++;
+      if (i >= items.length) return;
+      const { key, url } = items[i];
+      if (!url || isDurableThumbnailUrl(url)) {
+        out[i] = url;
+        continue;
+      }
+      try {
+        out[i] = await mirrorThumbnailToStorage(key, url);
+      } catch (err) {
+        // mirrorThumbnailToStorage is already best-effort, but belt-and-braces:
+        // a mirror failure must NEVER abort the surrounding sync.
+        console.warn(
+          `[thumbnail-mirror] batch mirror failed for ${key}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+        out[i] = url;
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, () => worker()),
+  );
+  return out;
+}

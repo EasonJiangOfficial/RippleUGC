@@ -29,6 +29,20 @@ vi.mock("@/lib/scrape/fetch-single-video", async () => {
   return { ...actual, fetchSingleVideo: fetchSingleVideoMock };
 });
 
+// ─── Thumbnail-mirror mock ──────────────────────────────────────────────────
+// reference-from-url cross-module imports mirrorThumbnailToStorage; mock that.
+// `isDurableThumbnailUrl` keeps its real implementation so the module's
+// idempotency guard (skip already-durable URLs — no mirror call) is exercised.
+const { mirrorThumbnailMock } = vi.hoisted(() => ({
+  mirrorThumbnailMock: vi.fn(),
+}));
+vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/thumbnail-mirror")
+  >("@/lib/inspiration/thumbnail-mirror");
+  return { ...actual, mirrorThumbnailToStorage: mirrorThumbnailMock };
+});
+
 import {
   resolvePublicCreatorVideoFromUrl,
   deriveCreatorUsername,
@@ -44,6 +58,11 @@ beforeEach(() => {
   vi.clearAllMocks();
   prismaMock.publicCreatorVideo.findFirst.mockResolvedValue(null);
   prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+  // Default: mirror succeeds with a durable URL derived from the key.
+  mirrorThumbnailMock.mockImplementation(
+    async (key: string) =>
+      `https://media.rippleugc.com/inspiration/example-videos/${key}.jpg`,
+  );
 });
 
 describe("resolvePublicCreatorVideoFromUrl — validation", () => {
@@ -149,7 +168,10 @@ describe("resolvePublicCreatorVideoFromUrl — scrape and create", () => {
       creatorId: "creator-1",
       platformVideoId: "7300000000000000001",
       caption: "great recipe",
-      thumbnailUrl: "https://t/thumb.jpg",
+      // The raw signed CDN thumbnail is mirrored to durable storage before the
+      // upsert (Bug A) — the stored value is the durable URL, not the original.
+      thumbnailUrl:
+        "https://media.rippleugc.com/inspiration/example-videos/reference-7300000000000000001.jpg",
       viewCount: 1234,
       likeCount: 56,
       commentCount: 7,
@@ -192,6 +214,88 @@ describe("resolvePublicCreatorVideoFromUrl — scrape and create", () => {
     await expect(
       resolvePublicCreatorVideoFromUrl(YT_URL),
     ).rejects.toBeInstanceOf(ReferenceScrapeError);
+  });
+});
+
+describe("resolvePublicCreatorVideoFromUrl — thumbnail mirroring (Bug A)", () => {
+  it("stores the DURABLE mirrored thumbnail url on create + update", async () => {
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "TIKTOK",
+      platformVideoId: "7300000000000000001",
+      caption: "great recipe",
+      thumbnailUrl: "https://t/thumb.jpg",
+      viewCount: 1234,
+      likeCount: 56,
+      commentCount: 7,
+      postedAt: new Date("2024-01-02T03:04:05.000Z"),
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-1" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-new" });
+
+    await resolvePublicCreatorVideoFromUrl(TIKTOK_URL);
+
+    // Mirrored under a reference-scoped key before the upsert.
+    expect(mirrorThumbnailMock).toHaveBeenCalledWith(
+      "reference-7300000000000000001",
+      "https://t/thumb.jpg",
+    );
+    const durable =
+      "https://media.rippleugc.com/inspiration/example-videos/reference-7300000000000000001.jpg";
+    const videoArg = prismaMock.publicCreatorVideo.upsert.mock.calls[0][0];
+    // Durable url written into BOTH the create and update branches.
+    expect(videoArg.create.thumbnailUrl).toBe(durable);
+    expect(videoArg.update.thumbnailUrl).toBe(durable);
+  });
+
+  it("SKIPS mirroring when the scraped thumbnail is already durable", async () => {
+    const durable =
+      "https://media.rippleugc.com/inspiration/example-videos/reference-7300000000000000001.jpg";
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "TIKTOK",
+      platformVideoId: "7300000000000000001",
+      caption: "great recipe",
+      thumbnailUrl: durable,
+      viewCount: 1234,
+      likeCount: 56,
+      commentCount: 7,
+      postedAt: new Date("2024-01-02T03:04:05.000Z"),
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-1" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-new" });
+
+    await resolvePublicCreatorVideoFromUrl(TIKTOK_URL);
+
+    // Already-durable → no network, stored as-is in both branches.
+    expect(mirrorThumbnailMock).not.toHaveBeenCalled();
+    const videoArg = prismaMock.publicCreatorVideo.upsert.mock.calls[0][0];
+    expect(videoArg.create.thumbnailUrl).toBe(durable);
+    expect(videoArg.update.thumbnailUrl).toBe(durable);
+  });
+
+  it("does NOT throw and falls back to the original url when mirroring fails", async () => {
+    // mirrorThumbnailToStorage is best-effort: it returns the ORIGINAL url on
+    // failure (never throws). Simulate that contract here.
+    mirrorThumbnailMock.mockImplementation(async (_key: string, url: string) => url);
+    fetchSingleVideoMock.mockResolvedValue({
+      platform: "TIKTOK",
+      platformVideoId: "7300000000000000001",
+      caption: "great recipe",
+      thumbnailUrl: "https://t/thumb.jpg",
+      viewCount: 1234,
+      likeCount: 56,
+      commentCount: 7,
+      postedAt: new Date("2024-01-02T03:04:05.000Z"),
+    });
+    prismaMock.publicCreator.upsert.mockResolvedValue({ id: "creator-1" });
+    prismaMock.publicCreatorVideo.upsert.mockResolvedValue({ id: "pcv-new" });
+
+    const res = await resolvePublicCreatorVideoFromUrl(TIKTOK_URL);
+
+    expect(res.created).toBe(true);
+    const videoArg = prismaMock.publicCreatorVideo.upsert.mock.calls[0][0];
+    // Falls back to the original (still-ephemeral) url rather than aborting.
+    expect(videoArg.create.thumbnailUrl).toBe("https://t/thumb.jpg");
+    expect(videoArg.update.thumbnailUrl).toBe("https://t/thumb.jpg");
   });
 });
 

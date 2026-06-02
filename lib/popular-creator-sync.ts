@@ -37,6 +37,7 @@ import { prisma } from "@/lib/prisma";
 import { scrapeInstagramViaRapidApi } from "@/lib/scrape/instagram-inspiration";
 import { scrapeTikTokInspiration } from "@/lib/scrape/tiktok-inspiration";
 import type { InspirationVideoData } from "@/lib/scrape/instagram-inspiration";
+import { mirrorThumbnails } from "@/lib/inspiration/thumbnail-mirror";
 
 export interface SyncCreatorOptions {
   /** Days to overlap with the previous sync (default 7). */
@@ -250,10 +251,28 @@ export async function syncCreator(
   });
   const existingIds = new Set(existingRows.map((r) => r.platformVideoId));
 
+  // Mirror each scraped thumbnail to durable storage BEFORE the upsert loop.
+  // The raw IG/TikTok CDN URLs are signed and expire within hours; the
+  // /api/proxy/thumbnail route does NOT re-sign them, so a stored signed URL
+  // renders a blank card once it expires. Mirroring downloads the bytes into
+  // our own S3/CDN and returns a durable URL. Done as a bounded-concurrency
+  // batch (default 5 in-flight) so a 50-video creator sync neither serializes
+  // 50 network round-trips nor blasts 50 at once. Best-effort and idempotent:
+  // already-durable URLs are skipped (no re-download) and any mirror failure
+  // falls back to the original URL — it can never throw or abort the sync.
+  const mirroredThumbnails = await mirrorThumbnails(
+    candidates.map((v) => ({
+      key: `creator-${creator.id}-${v.platformVideoId}`,
+      url: v.thumbnailUrl,
+    })),
+  );
+
   const newVideoIds: string[] = [];
   let updatedVideoCount = 0;
 
-  for (const v of candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    const v = candidates[i];
+    const thumbnailUrl = mirroredThumbnails[i];
     const wasExisting = existingIds.has(v.platformVideoId);
     const row = await prisma.publicCreatorVideo.upsert({
       where: {
@@ -266,7 +285,7 @@ export async function syncCreator(
         creatorId: creator.id,
         platformVideoId: v.platformVideoId,
         caption: v.caption,
-        thumbnailUrl: v.thumbnailUrl,
+        thumbnailUrl,
         mediaUrl: v.mediaUrl ?? null,
         postUrl: v.postUrl,
         viewCount: v.viewCount,
@@ -276,7 +295,7 @@ export async function syncCreator(
       },
       update: {
         caption: v.caption,
-        thumbnailUrl: v.thumbnailUrl,
+        thumbnailUrl,
         // Don't overwrite a known mediaUrl with null — the IG scraper
         // sometimes omits it on second pass, and a null wipe here would
         // break enrichment retries.
