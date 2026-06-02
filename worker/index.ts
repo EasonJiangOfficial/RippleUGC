@@ -125,6 +125,14 @@ import "./popular-creator-metric-refresh";
 // Research-agent overhaul Phase 3: clusters enriched videos by embedding
 // cosine similarity and auto-publishes new TrendingFormat rows daily.
 import "./format-discover";
+// Side-effect import — registers the scrape-creator BullMQ worker that
+// processes the on-demand + cron-enqueued scrape queue (refreshPublicCreator).
+// Without this, NO process consuming the railway.toml start command
+// (worker/start.ts → worker/index.ts) runs the scrape worker, so inspiration
+// "add creator" scrapes sit unprocessed and tracked creators show 0 videos.
+// The scrape worker self-installs yt-dlp on boot (try/caught) and falls back
+// to RapidAPI; it needs RAPIDAPI_KEY on whatever service runs the main worker.
+import "./scrape";
 import "./inspiration-ask";
 // Post-mortem #2: re-scrapes rows whose `mediaUrl` was never captured and
 // either fixes the row or marks it `unEnrichable` so the enrich worker
