@@ -37,6 +37,12 @@ import {
   type TikTokSettings,
   type TikTokPrivacyLevel,
 } from "@/components/posts/TikTokPostSettings";
+import {
+  YouTubePostSettings,
+  DEFAULT_YOUTUBE_SETTINGS,
+  type YouTubeSettings,
+  type YouTubePrivacy,
+} from "@/components/posts/YouTubePostSettings";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
@@ -87,6 +93,12 @@ interface DriveWatchConfig {
   tiktokAllowStitch: boolean;
   tiktokIsBrandOrganic: boolean;
   tiktokIsBrandedContent: boolean;
+  // Folder-level YouTube defaults — applied to every YouTube post this folder
+  // auto-schedules. Title is NOT stored here (the worker derives it per video
+  // from the filename). madeForKids null = not configured → worker skips.
+  youtubePrivacy: string | null;
+  youtubeCategoryId: string | null;
+  youtubeMadeForKids: boolean | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -110,6 +122,21 @@ function tiktokSettingsFromWatch(data: DriveWatchConfig): TikTokSettings {
     disclosureEnabled: data.tiktokIsBrandOrganic || data.tiktokIsBrandedContent,
     isBrandOrganic: data.tiktokIsBrandOrganic,
     isBrandedContent: data.tiktokIsBrandedContent,
+  };
+}
+
+/**
+ * Map a saved Drive watch folder's YouTube columns onto the UI's
+ * YouTubeSettings shape. `title` is unused at the folder level (per-video,
+ * derived from the filename by the worker) but the shared component's type
+ * requires it — seed an empty string and hide the field via showTitle={false}.
+ */
+function youtubeSettingsFromWatch(data: DriveWatchConfig): YouTubeSettings {
+  return {
+    title: "",
+    privacy: (data.youtubePrivacy as YouTubePrivacy) ?? "public",
+    categoryId: data.youtubeCategoryId ?? DEFAULT_YOUTUBE_SETTINGS.categoryId,
+    madeForKids: data.youtubeMadeForKids,
   };
 }
 
@@ -248,6 +275,9 @@ export default function CreatePostPage() {
   // TikTok post from this folder. `disclosureEnabled` is a UI-only mirror of
   // "is either brand flag set" (the DB stores only the two brand booleans).
   const [driveTiktok, setDriveTiktok] = useState<TikTokSettings>(DEFAULT_TIKTOK_SETTINGS);
+  // Folder-level YouTube defaults — one config applied to every auto-scheduled
+  // YouTube post from this folder (title is per-video, derived from filename).
+  const [driveYoutube, setDriveYoutube] = useState<YouTubeSettings>(DEFAULT_YOUTUBE_SETTINGS);
   const [driveSaving, setDriveSaving] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
   // Resolved client-side (in an effect) to avoid an SSR/client hydration
@@ -277,14 +307,13 @@ export default function CreatePostPage() {
   // ─── Drive campaign derived data ──────────────────────────────────────────
   const driveCampaign = campaigns.find((c) => c.id === driveCampaignId);
   // YouTube is excluded from Drive Watch: every YouTube upload requires
-  // per-post settings (title, privacy, category, and an explicit COPPA
-  // made-for-kids choice) that the Drive Watch flow has no UI to collect.
-  // Without them the worker throws at publish time, so don't let users
-  // select YouTube accounts for automated Drive posting.
+  // YouTube needs per-post settings (privacy + an explicit COPPA
+  // made-for-kids choice; category for direct accounts). These are now
+  // collected as folder-level defaults below (the "YouTube settings" section),
+  // so YouTube accounts ARE selectable — the worker applies the folder
+  // defaults to each auto-imported video (title derived from the filename).
   const driveCampaignAccounts = (driveCampaign?.connectedAccounts ?? []).filter(
-    (a) =>
-      a.platform !== "YOUTUBE" &&
-      (!a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date())
+    (a) => !a.tokenExpiresAt || new Date(a.tokenExpiresAt) > new Date()
   );
   const dailyTarget = driveCampaign?.dailyVideos ?? 3;
 
@@ -306,6 +335,7 @@ export default function CreatePostPage() {
           setAutoApprove(data.autoApprove);
           setDriveSelectedAccounts(new Set(data.postToAccountIds));
           setDriveTiktok(tiktokSettingsFromWatch(data));
+          setDriveYoutube(youtubeSettingsFromWatch(data));
           if (data.customTimes) {
             try {
               const parsed = JSON.parse(data.customTimes) as string[];
@@ -327,6 +357,7 @@ export default function CreatePostPage() {
           setScheduleMode("interval");
           setScheduleInterval(3);
           setDriveTiktok(DEFAULT_TIKTOK_SETTINGS);
+          setDriveYoutube(DEFAULT_YOUTUBE_SETTINGS);
           const validIds = driveCampaignAccounts.map((a) => a.id);
           setDriveSelectedAccounts(new Set(validIds));
         }
@@ -386,7 +417,10 @@ export default function CreatePostPage() {
             .then((r) => (r.ok ? r.json() : null))
             .then((data: DriveWatchConfig | null) => {
               setDriveWatch(data);
-              if (data) setDriveTiktok(tiktokSettingsFromWatch(data));
+              if (data) {
+                setDriveTiktok(tiktokSettingsFromWatch(data));
+                setDriveYoutube(youtubeSettingsFromWatch(data));
+              }
               toast.success("Google Drive connected!");
               setShowFolderPicker(true);
               fetchDriveFolders();
@@ -434,6 +468,7 @@ export default function CreatePostPage() {
               if (data) {
                 setDriveWatch(data);
                 setDriveTiktok(tiktokSettingsFromWatch(data));
+                setDriveYoutube(youtubeSettingsFromWatch(data));
               }
             })
             .catch(() => {});
@@ -534,6 +569,18 @@ export default function CreatePostPage() {
       return;
     }
 
+    // YouTube needs a visibility + an explicit COPPA made-for-kids choice, or
+    // the worker skips those accounts at schedule time. (Title is per-video.)
+    const hasYouTube = driveCampaignAccounts.some(
+      (a) => a.platform === "YOUTUBE" && driveSelectedAccounts.has(a.id),
+    );
+    if (hasYouTube && driveYoutube.madeForKids === null) {
+      toast.error(
+        "Finish the YouTube settings below — choose whether the videos are made for kids (required by COPPA).",
+      );
+      return;
+    }
+
     setDriveSaving(true);
     try {
       const method = driveWatch ? "PATCH" : "POST";
@@ -570,6 +617,15 @@ export default function CreatePostPage() {
         body.tiktokAllowStitch = driveTiktok.allowStitch;
         body.tiktokIsBrandOrganic = driveTiktok.isBrandOrganic;
         body.tiktokIsBrandedContent = driveTiktok.isBrandedContent;
+      }
+
+      // Persist the folder-level YouTube defaults whenever a YouTube account is
+      // selected. Title is omitted — the worker derives it per video from the
+      // filename. madeForKids is guaranteed non-null here by the guard above.
+      if (hasYouTube) {
+        body.youtubePrivacy = driveYoutube.privacy;
+        body.youtubeCategoryId = driveYoutube.categoryId;
+        body.youtubeMadeForKids = driveYoutube.madeForKids;
       }
 
       const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
@@ -1155,6 +1211,49 @@ export default function CreatePostPage() {
                             username={rep.username}
                             settings={driveTiktok}
                             onChange={setDriveTiktok}
+                          />
+                        </div>
+                      );
+                    })()}
+
+                    {/* YouTube settings — folder-level defaults applied to every
+                        YouTube video this folder auto-posts. Title is per-video
+                        (derived from the filename), so it's hidden; we collect
+                        visibility + the COPPA made-for-kids choice (+ category
+                        for direct-API accounts). Shown only when a YouTube
+                        account is selected. */}
+                    {(() => {
+                      const ytAccounts = driveCampaignAccounts.filter(
+                        (a) =>
+                          a.platform === "YOUTUBE" &&
+                          driveSelectedAccounts.has(a.id),
+                      );
+                      if (ytAccounts.length === 0) return null;
+                      const rep = ytAccounts[0];
+                      return (
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-2">
+                            <Youtube className="w-4 h-4 text-red-500" />
+                            <h3 className="text-sm font-medium text-themed-muted">
+                              YouTube settings
+                            </h3>
+                          </div>
+                          <p className="text-xs text-themed-dim">
+                            These apply to every YouTube video this folder
+                            auto-posts
+                            {ytAccounts.length > 1
+                              ? ` (shared across all ${ytAccounts.length} selected YouTube accounts).`
+                              : "."}{" "}
+                            Each video&apos;s title comes from its filename.
+                          </p>
+                          <YouTubePostSettings
+                            key={rep.id}
+                            accountId={rep.id}
+                            username={rep.username}
+                            settings={driveYoutube}
+                            onChange={setDriveYoutube}
+                            showTitle={false}
+                            showCategory={rep.provider === "YOUTUBE_DIRECT"}
                           />
                         </div>
                       );
