@@ -15,6 +15,7 @@ import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/stora
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
 import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
+import { getNextScheduleTime } from "@/lib/drive/schedule-time";
 import {
   ensureInstagramCompatible,
   assertDecodableVideo,
@@ -1935,105 +1936,8 @@ async function refreshDriveToken(
   };
 }
 
-function getNextScheduleTime(
-  customTimes: string | null,
-  scheduleInterval: number | null,
-  scheduleStartTime: string | null,
-  lastScheduledAt: Date,
-  dailyVideos: number,
-  scheduledTodayCount: number
-): Date | null {
-  const startTime = scheduleStartTime ?? "09:00";
-  const [startH, startM] = startTime.split(":").map(Number);
-
-  // If daily limit reached, push to next day at start time
-  if (scheduledTodayCount >= dailyVideos) {
-    const nextDay = new Date(lastScheduledAt);
-    nextDay.setDate(nextDay.getDate() + 1);
-
-    if (customTimes) {
-      let parsedTimes: string[] = [];
-      try {
-        const raw = JSON.parse(customTimes);
-        if (Array.isArray(raw)) {
-          parsedTimes = raw.filter((t): t is string => typeof t === "string" && /^\d{2}:\d{2}$/.test(t));
-        }
-      } catch {
-        // Invalid JSON — fall through to default behavior
-      }
-      if (parsedTimes.length > 0) {
-        const [h, m] = parsedTimes[0].split(":").map(Number);
-        nextDay.setHours(h, m, 0, 0);
-      } else {
-        nextDay.setHours(startH, startM, 0, 0);
-      }
-    } else {
-      nextDay.setHours(startH, startM, 0, 0);
-    }
-    return nextDay;
-  }
-
-  if (customTimes) {
-    let parsedTimes: string[] = [];
-    try {
-      const raw = JSON.parse(customTimes);
-      if (Array.isArray(raw)) {
-        parsedTimes = raw.filter((t): t is string => typeof t === "string" && /^\d{2}:\d{2}$/.test(t));
-      }
-    } catch {
-      // Invalid JSON — fall through to default behavior
-    }
-
-    if (parsedTimes.length > 0) {
-      const now = new Date();
-      const minTime = new Date(now.getTime() + 5 * 60 * 1000); // 5 min buffer
-
-      // Find the next available time slot today
-      for (const timeStr of parsedTimes) {
-        const [h, m] = timeStr.split(":").map(Number);
-        const candidate = new Date(now);
-        candidate.setHours(h, m, 0, 0);
-        if (candidate >= minTime && candidate > lastScheduledAt) {
-          return candidate;
-        }
-      }
-
-      // No slots left today — use first slot tomorrow
-      const tomorrow = new Date(now);
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const [h, m] = parsedTimes[0].split(":").map(Number);
-      tomorrow.setHours(h, m, 0, 0);
-      return tomorrow;
-    }
-  }
-
-  if (scheduleInterval) {
-    const now = new Date();
-    const intervalMs = scheduleInterval * 60 * 1000;
-
-    const minBuffer = 5 * 60 * 1000;
-
-    if (scheduledTodayCount === 0) {
-      // First post of the day
-      const todayStart = new Date(now);
-      todayStart.setHours(startH, startM, 0, 0);
-      if (todayStart.getTime() >= now.getTime() + minBuffer) return todayStart;
-      // Start time too close or passed — post in 5 min
-      return new Date(now.getTime() + minBuffer);
-    }
-
-    // Subsequent posts: interval after the last scheduled post
-    const next = new Date(lastScheduledAt.getTime() + intervalMs);
-    // Ensure at least 5 min buffer from now
-    if (next.getTime() < now.getTime() + minBuffer) {
-      return new Date(now.getTime() + minBuffer);
-    }
-    return next;
-  }
-
-  // Fallback: 30 minutes from last scheduled
-  return new Date(lastScheduledAt.getTime() + 30 * 60 * 1000);
-}
+// getNextScheduleTime + parseCustomTimes live in lib/drive/schedule-time.ts
+// (pure, unit-tested) and are imported at the top of this file.
 
 // ─── Drive watch worker ─────────────────────────────────────────────────────
 
