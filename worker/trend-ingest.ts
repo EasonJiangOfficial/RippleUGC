@@ -51,6 +51,15 @@ const trendIngestWorker = new Worker<TrendIngestJobData>(
     async (job: Job<TrendIngestJobData>) => {
     // ─── Fan-out tick: enqueue one job per niche ─────────────────────────
     if (job.data.fanout) {
+      // Spend guardrail / kill switch: hashtag trend ingestion sweeps every
+      // niche every tick (hourly) and falls back to RapidAPI when yt-dlp
+      // returns nothing — the closest thing to a "scrape everything on a
+      // timer" cost driver. Set TREND_INGEST_ENABLED=false to halt it without
+      // a redeploy (mirrors the other crons' kill switches).
+      if (process.env.TREND_INGEST_ENABLED === "false") {
+        console.log("[trend-ingest] disabled via TREND_INGEST_ENABLED=false — skipping fan-out");
+        return { fannedOut: 0, disabled: true };
+      }
       const niches = await prisma.niche.findMany({ select: { id: true } });
       for (const niche of niches) {
         await trendIngestQueue.add(

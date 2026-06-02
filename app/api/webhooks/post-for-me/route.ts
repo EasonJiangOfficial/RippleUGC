@@ -22,6 +22,7 @@ import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { matchQueue, matchJobId } from "@/lib/queue";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
+import { checkRateLimit } from "@/lib/rate-limit";
 import type { Platform } from "@prisma/client";
 
 /**
@@ -190,7 +191,17 @@ async function handleAccountEvent(
   // Pull the feed + run matching in the background so we ack PFM fast.
   after(async () => {
     try {
-      await postForMeProvider.syncPosts(account, { force: true });
+      // Spend guardrail: PFM can redeliver account.updated repeatedly (token
+      // refresh, profile change), each previously force-draining the full
+      // feed. Share the 30-min per-account throttle with reconcile + drop
+      // `force` so redeliveries can't re-drain. Fails open if Redis is down.
+      const throttle = await checkRateLimit(`pfm-feed-sync:${account.id}`, {
+        maxRequests: 1,
+        windowSec: 30 * 60,
+      });
+      if (throttle.allowed) {
+        await postForMeProvider.syncPosts(account, {});
+      }
     } catch (err) {
       console.error(
         `[pfm-webhook] feed sync failed for ${account.id}:`,
