@@ -1361,7 +1361,15 @@ export default function CampaignDetailPage() {
                     onClick={() => setColorPickerOpen(false)}
                   />
                   <div className="absolute left-0 top-14 z-20 p-2 rounded-xl glass-panel border border-themed shadow-lg">
-                    <div className="grid grid-cols-4 gap-2">
+                    {/* Fixed-width columns (1.75rem = w-7), NOT grid-cols-4.
+                        grid-cols-4 uses minmax(0,1fr) tracks, which collapse to
+                        0 width inside this shrink-to-fit absolute popover —
+                        stacking all 8 swatches on top of each other. Explicit
+                        column tracks keep them in a clean 4×2 grid. */}
+                    <div
+                      className="grid gap-2"
+                      style={{ gridTemplateColumns: "repeat(4, 1.75rem)" }}
+                    >
                       {["#2563eb", "#3b82f6", "#8b5cf6", "#10b981", "#f59e0b", "#ef4444", "#06b6d4", "#84cc16"].map((c) => (
                         <button
                           key={c}
