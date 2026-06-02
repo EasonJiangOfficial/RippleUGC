@@ -589,19 +589,49 @@ export default function CampaignDetailPage() {
       // YouTube channel via its hosted OAuth.
       const maxAttempts = 6;
       let found = false;
+      // PFM's answer to "did the platform you clicked actually come back?".
+      // false ⇒ a wrong-platform connect (e.g. clicked TikTok but a Google/
+      // YouTube account was signed into the browser, so PFM linked YouTube) —
+      // we warn instead of claiming success. null until the first response.
+      let requestedPlatformPresent: boolean | null = null;
       for (let i = 0; i < maxAttempts && !found; i++) {
-        await fetch(
-          `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(id)}&attach=true`,
+        const syncRes = await fetch(
+          `/api/accounts/sync-from-pfm?campaignId=${encodeURIComponent(
+            id,
+          )}&attach=true&platform=${P.toLowerCase()}`,
           { method: "POST" },
-        ).catch(() => {});
+        ).catch(() => null);
+        if (syncRes && syncRes.ok) {
+          const body = await syncRes.json().catch(() => null);
+          if (body && typeof body.requestedPlatformPresent === "boolean") {
+            requestedPlatformPresent = body.requestedPlatformPresent;
+          }
+        }
         const data = await fetchCampaign();
         found = !!data?.connectedAccounts?.some(
           (a) => a.platform.toUpperCase() === P,
         );
+        // Wrong-platform connect: PFM has no account on the clicked platform,
+        // so the row will never appear — stop polling early.
+        if (!found && requestedPlatformPresent === false) break;
         if (!found) await new Promise((r) => setTimeout(r, 3000));
       }
       setConnectingPlatform(null);
-      if (!found) return;
+      if (found) {
+        toast.success(`${resolvePlatformLabel(P)} connected!`);
+      } else {
+        // Only show the wrong-account error when PFM positively reported no
+        // account on the clicked platform. If the platform IS present but the
+        // row hasn't surfaced yet (slow sync), stay quiet — the account will
+        // appear on the next reconcile rather than show a false error.
+        if (requestedPlatformPresent === false) {
+          const label = resolvePlatformLabel(P);
+          toast.error(
+            `You clicked ${label}, but no ${label} account was linked. Post for Me uses whatever account is signed into this browser — sign out or use a private/incognito window, then connect again.`,
+          );
+        }
+        return;
+      }
 
       // Skip phase 2/3 for platforms that don't go through the PFM scrape
       // + cross-platform matching pipeline. Account is present → done.
@@ -712,9 +742,12 @@ export default function CampaignDetailPage() {
         return;
       }
       oauthPendingRef.current = false;
-      toast.success(`${resolvePlatformLabel(platform)} connected!`);
-      // runConnectPolling does the reconcile + poll-until-synced so the
-      // account and its posts appear without a manual refresh.
+      // Don't claim success here — the OAuth popup only tells us the user
+      // FINISHED the flow, not WHICH account/platform came back. runConnect-
+      // Polling reconciles, then shows "connected!" only if the platform you
+      // clicked actually linked, or a wrong-account warning if it didn't. (A
+      // premature toast here was the false "TikTok connected!" the user saw
+      // even when PFM linked their YouTube channel instead.)
       void runConnectPolling(platform);
     };
 
@@ -2023,6 +2056,13 @@ export default function CampaignDetailPage() {
           </span>
         </div>
       )}
+      {/* Heads-up about the #1 wrong-account cause: the hosted connect reuses
+          whatever account is already signed into this browser. */}
+      <div className="rounded-xl surface-secondary border border-themed px-3.5 py-2.5 text-xs text-themed-dim">
+        Connecting opens each platform&apos;s login using whatever account you&apos;re
+        already signed into in this browser. If the wrong account links, sign out
+        of that platform (or use a private/incognito window) and connect again.
+      </div>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" data-tutorial="campaign-accounts">
         {/* Instagram */}
         <GlassCard className="p-5">
