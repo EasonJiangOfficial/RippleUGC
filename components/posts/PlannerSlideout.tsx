@@ -2404,6 +2404,118 @@ export function PlannerSlideout({
           </div>
         </div>
 
+        {/* Reference video — the SAME chooser as the planner row's "Add
+            reference" cell, attached to THIS post. The planner pre-creates a
+            draft row before opening the slideout, so `existingPostId` is
+            present while composing; the picker attaches to it and handleSubmit
+            PATCHes that same draft on save. Row button ↔ slideout are linked:
+            both write the post's referenceVideo via /api/posts/[id]/
+            reference-video. Pro-gated (the picker enforces the gate too). */}
+        {existingPostId && (
+          <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
+            <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
+              <VideoIcon className="w-4 h-4" />
+              Reference video
+            </label>
+            {attachedReference ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReferenceViewerOpen(true)}
+                  className="flex items-center gap-2 flex-1 min-w-0 rounded-xl surface-secondary border border-themed p-2.5 text-left hover:bg-black/5 dark:hover:bg-white/5 transition-colors"
+                >
+                  <span className="w-9 h-9 rounded-lg overflow-hidden bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
+                    {attachedReference.snapshot.thumbnailUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={attachedReference.snapshot.thumbnailUrl}
+                        alt=""
+                        className="w-full h-full object-cover"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <VideoIcon className="w-4 h-4 text-themed-dim" />
+                    )}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-xs font-medium text-themed truncate">
+                      {attachedReference.snapshot.title?.trim() || "Reference video"}
+                    </span>
+                    <span className="block text-[10px] text-themed-dim uppercase tracking-wider">
+                      {attachedReference.snapshot.platform ?? "linked"}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReferencePickerOpen(true)}
+                  className="text-xs text-blue-500 hover:text-blue-400 transition-colors shrink-0 px-2"
+                >
+                  Change
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setReferencePickerOpen(true)}
+                className="flex items-center gap-2 w-full rounded-xl surface-secondary border border-dashed border-themed p-2.5 text-sm text-themed-muted hover:text-themed hover:border-blue-500 transition-colors"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                Add reference video
+              </button>
+            )}
+            <InspirationPickerPanel
+              postId={existingPostId}
+              open={referencePickerOpen}
+              onClose={() => setReferencePickerOpen(false)}
+              onPicked={(update) => {
+                setAttachedReference(update);
+                setReferencePickerOpen(false);
+                toast.success("Reference video attached.");
+              }}
+            />
+            {referenceViewerOpen && attachedReference && (
+              <ReferenceVideoViewer
+                open={referenceViewerOpen}
+                onClose={() => setReferenceViewerOpen(false)}
+                snapshot={attachedReference.snapshot}
+                referenceType={attachedReference.type}
+                referenceVideoId={attachedReference.referenceVideoId}
+                onUnlink={async () => {
+                  try {
+                    const res = await fetch(
+                      `/api/posts/${existingPostId}/reference-video`,
+                      {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          type: null,
+                          referenceVideoId: null,
+                        }),
+                      },
+                    );
+                    if (!res.ok) {
+                      const body = await res.json().catch(() => ({}));
+                      toast.error(body.error || "Failed to remove reference video.");
+                      return false;
+                    }
+                    setAttachedReference(null);
+                    setReferenceViewerOpen(false);
+                    return true;
+                  } catch (err) {
+                    toast.error(
+                      err instanceof Error
+                        ? err.message
+                        : "Network error removing reference.",
+                    );
+                    return false;
+                  }
+                }}
+              />
+            )}
+          </div>
+        )}
+
         {/* Video upload */}
         <div>
           <label className="block text-sm font-medium text-themed-muted mb-2 flex items-center gap-2">
