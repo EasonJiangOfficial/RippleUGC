@@ -1158,6 +1158,7 @@ model DriveWatchFolder {
   scheduleInterval  Int?      // minutes between posts (null = use custom times)
   scheduleStartTime String?   // HH:mm — first post of the day starts at this time (interval mode)
   customTimes       String?   @db.Text  // JSON array of times e.g. ["09:00","12:00","18:00"]
+  timezone          String?   // IANA tz (e.g. "America/New_York") the custom/start times are expressed in. Null = legacy folder → interpreted in the worker's tz (UTC).
   autoApprove      Boolean   @default(true)
   postToAccountIds String[]  // connected account IDs to post to
 

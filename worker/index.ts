@@ -2154,7 +2154,8 @@ async function processDriveWatchFolder(
         folder.scheduleStartTime,
         lastScheduledAt,
         folder.campaign.dailyVideos,
-        scheduledTodayCount
+        scheduledTodayCount,
+        folder.timezone,
       );
 
       if (!scheduleTime) {

@@ -2,14 +2,18 @@ import { describe, it, expect } from "vitest";
 import {
   getNextScheduleTime,
   parseCustomTimes,
+  zonedWallTimeToUtc,
 } from "@/lib/drive/schedule-time";
 
 /**
- * Slot times are built with Date#setHours (worker-local time), so we assert
- * against LOCAL getters (getHours / getDate) rather than toISOString() — that
- * keeps these tests independent of the runner's timezone. `now` and
- * `lastScheduledAt` are constructed with the local Date(year, monthIdx, …)
- * form for the same reason.
+ * For LEGACY (timeZone = null) cases, slot times are built in worker-local
+ * time, so we assert against LOCAL getters (getHours / getDate) and construct
+ * `now` / `lastScheduledAt` with the local Date(year, monthIdx, …) form — that
+ * keeps those tests independent of the runner's timezone.
+ *
+ * For TIMEZONE cases the result is an absolute instant, so we construct inputs
+ * with Date.UTC(...) and assert with getUTCHours / getUTCMinutes — also
+ * runner-tz independent.
  */
 
 // Simulate the worker loop: each scheduled video becomes the next call's
@@ -22,6 +26,7 @@ function scheduleBatch(opts: {
   dailyVideos: number;
   now: Date;
   count: number;
+  timeZone?: string | null;
 }): Date[] {
   const out: Date[] = [];
   let last = opts.firstLast;
@@ -32,8 +37,8 @@ function scheduleBatch(opts: {
       opts.scheduleStartTime,
       last,
       opts.dailyVideos,
-      // custom mode ignores this; interval mode uses it — track real count
-      i,
+      i, // custom mode ignores this; interval mode uses it
+      opts.timeZone ?? null,
       opts.now,
     );
     expect(t).not.toBeNull();
@@ -60,10 +65,38 @@ describe("parseCustomTimes", () => {
   });
 });
 
-describe("getNextScheduleTime — custom times", () => {
+describe("zonedWallTimeToUtc", () => {
+  const jun = { year: 2026, month: 6, day: 15 }; // DST in effect in US zones
+  const jan = { year: 2026, month: 1, day: 15 }; // standard time in US zones
+
+  it("maps US Eastern wall time → UTC with DST awareness", () => {
+    // EDT (UTC-4) in June: 09:00 → 13:00 UTC
+    expect(zonedWallTimeToUtc(jun, 9, 0, "America/New_York").getUTCHours()).toBe(13);
+    // EST (UTC-5) in January: 09:00 → 14:00 UTC
+    expect(zonedWallTimeToUtc(jan, 9, 0, "America/New_York").getUTCHours()).toBe(14);
+  });
+
+  it("maps US Pacific wall time → UTC (PDT, UTC-7)", () => {
+    expect(zonedWallTimeToUtc(jun, 9, 0, "America/Los_Angeles").getUTCHours()).toBe(16);
+  });
+
+  it("handles a half-hour zone (Asia/Kolkata, UTC+5:30)", () => {
+    const t = zonedWallTimeToUtc(jun, 9, 0, "Asia/Kolkata");
+    expect(t.getUTCHours()).toBe(3);
+    expect(t.getUTCMinutes()).toBe(30);
+  });
+
+  it("is identity for UTC", () => {
+    const t = zonedWallTimeToUtc(jun, 9, 0, "UTC");
+    expect(t.getUTCHours()).toBe(9);
+    expect(t.getUTCMinutes()).toBe(0);
+  });
+});
+
+describe("getNextScheduleTime — custom times (legacy worker-local, timeZone=null)", () => {
   it("fills EVERY slot each day, then rolls to the next day (regression: no collapse to slot[0])", () => {
     const now = new Date(2026, 5, 2, 7, 0, 0); // Jun 2, 07:00 local
-    const last = new Date(2026, 5, 2, 6, 0, 0); // last post earlier today
+    const last = new Date(2026, 5, 2, 6, 0, 0);
     const times = scheduleBatch({
       customTimes: '["09:00","11:00","13:00","15:00","17:00"]',
       scheduleInterval: null,
@@ -73,13 +106,11 @@ describe("getNextScheduleTime — custom times", () => {
       now,
       count: 7,
     });
-
     expect(times.map((t) => t.getHours())).toEqual([9, 11, 13, 15, 17, 9, 11]);
-    // First five land on Jun 2, the overflow rolls to Jun 3 (NOT 5 days of 09:00)
     expect(times.map((t) => t.getDate())).toEqual([2, 2, 2, 2, 2, 3, 3]);
   });
 
-  it("the old bug shape — 3 slots, 6 videos — now spreads 3/day instead of 1/day at slot[0]", () => {
+  it("3 slots, 6 videos — spreads 3/day instead of 1/day at slot[0]", () => {
     const now = new Date(2026, 5, 2, 6, 0, 0);
     const last = new Date(2026, 5, 2, 5, 0, 0);
     const times = scheduleBatch({
@@ -95,80 +126,82 @@ describe("getNextScheduleTime — custom times", () => {
     expect(times.map((t) => t.getDate())).toEqual([2, 2, 2, 3, 3, 3]);
   });
 
-  it("queues after a pre-existing FUTURE post rather than double-booking earlier slots", () => {
+  it("queues after a pre-existing FUTURE post rather than double-booking", () => {
     const now = new Date(2026, 5, 2, 8, 0, 0);
-    const futureLast = new Date(2026, 5, 3, 16, 0, 0); // already scheduled tmrw 16:00
+    const futureLast = new Date(2026, 5, 3, 16, 0, 0);
     const t = getNextScheduleTime(
-      '["09:00","12:00","16:00"]',
-      null,
-      null,
-      futureLast,
-      3,
-      0,
-      now,
+      '["09:00","12:00","16:00"]', null, null, futureLast, 3, 0, null, now,
     )!;
-    // Next free slot is the day AFTER the last existing post, first slot.
     expect(t.getDate()).toBe(4);
     expect(t.getHours()).toBe(9);
   });
 
-  it("rolls to tomorrow's first slot when all of today's slots have passed", () => {
-    const now = new Date(2026, 5, 2, 18, 0, 0); // 6pm, past every slot
+  it("rolls to tomorrow's first slot when today's slots have passed", () => {
+    const now = new Date(2026, 5, 2, 18, 0, 0);
     const last = new Date(2026, 5, 2, 16, 0, 0);
     const t = getNextScheduleTime(
-      '["09:00","12:00","16:00"]',
-      null,
-      null,
-      last,
-      3,
-      3,
-      now,
+      '["09:00","12:00","16:00"]', null, null, last, 3, 3, null, now,
     )!;
     expect(t.getDate()).toBe(3);
     expect(t.getHours()).toBe(9);
   });
 
-  it("skips a slot that falls inside the 5-minute publish buffer", () => {
-    const now = new Date(2026, 5, 2, 8, 58, 0); // 08:58 → buffer ends 09:03
+  it("skips a slot inside the 5-minute publish buffer", () => {
+    const now = new Date(2026, 5, 2, 8, 58, 0); // buffer ends 09:03
     const last = new Date(2026, 5, 2, 7, 0, 0);
     const t = getNextScheduleTime(
-      '["09:00","12:00"]',
-      null,
-      null,
-      last,
-      2,
-      0,
-      now,
+      '["09:00","12:00"]', null, null, last, 2, 0, null, now,
     )!;
-    // 09:00 is < now+5min, so the next usable slot today is 12:00.
     expect(t.getDate()).toBe(2);
     expect(t.getHours()).toBe(12);
   });
 
-  it("is independent of scheduledTodayCount in custom mode (slot list is the cadence)", () => {
+  it("ignores scheduledTodayCount in custom mode (slot list is the cadence)", () => {
     const now = new Date(2026, 5, 2, 7, 0, 0);
     const last = new Date(2026, 5, 2, 6, 0, 0);
-    // Even with a huge scheduledTodayCount, custom mode still returns today's
-    // next slot — it must NOT divert into the interval daily-limit branch.
     const t = getNextScheduleTime(
-      '["09:00","11:00"]',
-      null,
-      null,
-      last,
-      2,
-      999,
-      now,
+      '["09:00","11:00"]', null, null, last, 2, 999, null, now,
     )!;
     expect(t.getDate()).toBe(2);
     expect(t.getHours()).toBe(9);
   });
 });
 
+describe("getNextScheduleTime — custom times WITH a timezone", () => {
+  it("interprets slots in the folder's zone (America/New_York → +4h to UTC in summer)", () => {
+    // now = 10:00 UTC = 06:00 EDT on Jun 2 — before the 09:00 EDT slot.
+    const now = new Date(Date.UTC(2026, 5, 2, 10, 0, 0));
+    const last = new Date(Date.UTC(2026, 5, 2, 9, 0, 0)); // 05:00 EDT
+    const times = scheduleBatch({
+      customTimes: '["09:00","12:00"]',
+      scheduleInterval: null,
+      scheduleStartTime: null,
+      firstLast: last,
+      dailyVideos: 2,
+      now,
+      count: 3,
+      timeZone: "America/New_York",
+    });
+    // 09:00 EDT = 13:00 UTC, 12:00 EDT = 16:00 UTC, then next day 09:00 EDT.
+    expect(times.map((t) => t.getUTCHours())).toEqual([13, 16, 13]);
+    expect(times.map((t) => t.getUTCDate())).toEqual([2, 2, 3]);
+  });
+
+  it("a Pacific creator's 9 AM is NOT scheduled at 09:00 UTC", () => {
+    const now = new Date(Date.UTC(2026, 5, 2, 12, 0, 0)); // 05:00 PDT
+    const last = new Date(Date.UTC(2026, 5, 2, 11, 0, 0));
+    const t = getNextScheduleTime(
+      '["09:00"]', null, null, last, 1, 0, "America/Los_Angeles", now,
+    )!;
+    expect(t.getUTCHours()).toBe(16); // 09:00 PDT = 16:00 UTC
+  });
+});
+
 describe("getNextScheduleTime — interval / default modes (unchanged)", () => {
   it("first post of the day uses the start time when it clears the buffer", () => {
-    const now = new Date(2026, 5, 2, 6, 0, 0); // before 09:00
+    const now = new Date(2026, 5, 2, 6, 0, 0);
     const last = new Date(2026, 5, 1, 17, 0, 0);
-    const t = getNextScheduleTime(null, 180, "09:00", last, 5, 0, now)!;
+    const t = getNextScheduleTime(null, 180, "09:00", last, 5, 0, null, now)!;
     expect(t.getDate()).toBe(2);
     expect(t.getHours()).toBe(9);
     expect(t.getMinutes()).toBe(0);
@@ -177,14 +210,14 @@ describe("getNextScheduleTime — interval / default modes (unchanged)", () => {
   it("subsequent posts add the interval to the last scheduled time", () => {
     const now = new Date(2026, 5, 2, 9, 1, 0);
     const last = new Date(2026, 5, 2, 9, 0, 0);
-    const t = getNextScheduleTime(null, 180, "09:00", last, 5, 1, now)!; // +3h
+    const t = getNextScheduleTime(null, 180, "09:00", last, 5, 1, null, now)!;
     expect(t.getHours()).toBe(12);
   });
 
   it("pushes to next day's start time once the daily limit is reached", () => {
     const now = new Date(2026, 5, 2, 14, 0, 0);
     const last = new Date(2026, 5, 2, 13, 0, 0);
-    const t = getNextScheduleTime(null, 180, "09:00", last, 3, 3, now)!; // count==limit
+    const t = getNextScheduleTime(null, 180, "09:00", last, 3, 3, null, now)!;
     expect(t.getDate()).toBe(3);
     expect(t.getHours()).toBe(9);
   });
@@ -192,7 +225,17 @@ describe("getNextScheduleTime — interval / default modes (unchanged)", () => {
   it("empty / invalid customTimes fall through to interval mode", () => {
     const now = new Date(2026, 5, 2, 6, 0, 0);
     const last = new Date(2026, 5, 1, 17, 0, 0);
-    const t = getNextScheduleTime("[]", 180, "09:00", last, 5, 0, now)!;
-    expect(t.getHours()).toBe(9); // interval first-post path, not null
+    const t = getNextScheduleTime("[]", 180, "09:00", last, 5, 0, null, now)!;
+    expect(t.getHours()).toBe(9);
+  });
+
+  it("interval start time also honors the folder timezone", () => {
+    // First post of day in NY: 09:00 EDT = 13:00 UTC.
+    const now = new Date(Date.UTC(2026, 5, 2, 10, 0, 0)); // 06:00 EDT
+    const last = new Date(Date.UTC(2026, 5, 1, 20, 0, 0));
+    const t = getNextScheduleTime(
+      null, 180, "09:00", last, 5, 0, "America/New_York", now,
+    )!;
+    expect(t.getUTCHours()).toBe(13);
   });
 });
