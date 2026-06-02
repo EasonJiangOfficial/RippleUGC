@@ -76,8 +76,17 @@ export interface ReconcileResult {
 export async function reconcilePfmAccounts(args: {
   userId: string;
   attachCampaignId: string | null;
+  /**
+   * The platform the user just went through the connect flow for (from the
+   * OAuth callback). When set, a NEWLY-connected account on this platform wins
+   * the campaign slot — even if an older account already holds it. Without
+   * this, a user with multiple accounts on a platform who picks a different
+   * one in PFM's chooser stays bound to the OLD account, because reconcile
+   * otherwise keeps the existing campaign account and orphans the new pick.
+   */
+  connectedPlatform?: Platform | null;
 }): Promise<ReconcileResult> {
-  const { userId, attachCampaignId } = args;
+  const { userId, attachCampaignId, connectedPlatform = null } = args;
 
   const apiKey = process.env.POST_FOR_ME_API_KEY;
   if (!apiKey) {
@@ -105,6 +114,9 @@ export async function reconcilePfmAccounts(args: {
   // Accounts whose feed must be synced after the response — collected so the
   // match job runs only AFTER every sync resolves (cross-feature P1-5).
   const accountsToSync: ConnectedAccount[] = [];
+  // Track platforms whose campaign slot a just-connected account has already
+  // claimed this run, so only the first new account per platform takes it.
+  const claimedPlatforms = new Set<Platform>();
 
   for (const sa of pfmAccounts) {
     const platform = PLATFORM_SLUG_TO_ENUM[sa.platform];
@@ -125,6 +137,14 @@ export async function reconcilePfmAccounts(args: {
     // an active account on this platform, don't write campaignId — the new
     // account stays orphaned for the user to assign via the dropdown.
     let canAttach = attachCampaignId !== null;
+    // A NEWLY-connected account on the just-connected platform is the one the
+    // user explicitly chose in PFM's chooser for THIS campaign — it must win
+    // the slot over any older account already bound there.
+    const isJustConnected =
+      !existing &&
+      connectedPlatform != null &&
+      platform === connectedPlatform &&
+      !claimedPlatforms.has(platform);
     if (canAttach && attachCampaignId) {
       const conflict = await prisma.connectedAccount.findFirst({
         where: {
@@ -135,7 +155,22 @@ export async function reconcilePfmAccounts(args: {
         },
         select: { id: true },
       });
-      if (conflict) canAttach = false;
+      if (conflict) {
+        if (isJustConnected) {
+          // Move the previously-bound account off this campaign so the
+          // just-connected pick takes the slot (it stays connected, just
+          // orphaned for reassignment).
+          await prisma.connectedAccount.update({
+            where: { id: conflict.id },
+            data: { campaignId: null },
+          });
+          claimedPlatforms.add(platform);
+        } else {
+          canAttach = false;
+        }
+      } else if (isJustConnected) {
+        claimedPlatforms.add(platform);
+      }
     }
 
     const account = await prisma.connectedAccount.upsert({

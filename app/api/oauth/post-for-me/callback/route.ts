@@ -59,9 +59,15 @@ export async function GET(req: NextRequest) {
     }
 
     // Reconcile EVERY PFM account — upsert by user_id, adopt-only
-    // campaignId, conflict-guarded. The freshly-connected account is bound
-    // correctly without guessing which one it is.
-    await reconcilePfmAccounts({ userId: userId!, attachCampaignId });
+    // campaignId, conflict-guarded. Pass the just-connected platform so a
+    // newly-connected account on it wins the campaign slot over an older one
+    // (fixes: a multi-account user picks a different account in PFM's chooser
+    // but stays bound to their previous account on this campaign).
+    await reconcilePfmAccounts({
+      userId: userId!,
+      attachCampaignId,
+      connectedPlatform: platformParam ?? null,
+    });
 
     const successPath = attachCampaignId
       ? `/campaigns/${attachCampaignId}?success=${platformSlug}`
