@@ -8,7 +8,13 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { postQueue, engagementQueue, cancelWarmupJobs } from "@/lib/queue";
+import {
+  postQueue,
+  engagementQueue,
+  cancelWarmupJobs,
+  cancelPostReminderJob,
+  enqueuePostReminder,
+} from "@/lib/queue";
 import { publishPostEvent } from "@/lib/redis-pubsub";
 import { createSignedDownloadUrl, deleteStorageObject, getPublicUrl } from "@/lib/storage";
 import { toNumOrNull } from "@/lib/money";
@@ -1074,6 +1080,12 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       { delay: delayMs, jobId: newJobId }
     );
 
+    // Re-time the warm-up reminder for the new publish time: remove the old
+    // delayed reminder (BullMQ treats a duplicate jobId as a no-op, so we must
+    // clear it before re-adding) then re-enqueue against the new time.
+    await cancelPostReminderJob(id);
+    await enqueuePostReminder(id, newDate);
+
     // Cancel any running warmup sessions for this post
     const runningWarmups = await prisma.engagementSession.findMany({
       where: { scheduledPostId: id, status: { in: ["PENDING", "RUNNING"] } },
@@ -1138,6 +1150,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (updated.status === "CANCELLED") {
     try {
       await cancelWarmupJobs(id);
+      await cancelPostReminderJob(id);
       // Clear the warmupScheduled flag so the "Cancel warmup" button
       // never shows for a cancelled post.
       await prisma.scheduledPost.update({
@@ -1200,11 +1213,12 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     }
   }
 
-  // Remove queued warmup jobs (non-fatal)
+  // Remove queued warmup jobs + the warm-up reminder (non-fatal)
   try {
     await cancelWarmupJobs(id);
+    await cancelPostReminderJob(id);
   } catch (err) {
-    console.warn(`[posts] Failed to cancel warmup jobs for ${id}:`, err);
+    console.warn(`[posts] Failed to cancel warmup/reminder jobs for ${id}:`, err);
   }
 
   // Delete the post — cascades to targets, logs, approval records

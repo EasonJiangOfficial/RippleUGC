@@ -133,6 +133,72 @@ export async function cancelWarmupJobs(
   }
 }
 
+// ─── Post warm-up reminder queue ────────────────────────────────────────────
+// A delayed job fired ~5 minutes before a scheduled post goes live. The worker
+// emails the post owner telling them to warm up (open + scroll) the accounts
+// the post will publish to, so the post lands more naturally. Modeled on the
+// warmup queue; the deterministic jobId `reminder-<postId>` lets reschedule /
+// cancel / delete find and remove it (see cancelPostReminderJob).
+
+/** How far before go-live the reminder fires. */
+export const POST_REMINDER_LEAD_MS = 5 * 60 * 1000;
+
+export const postReminderQueue = new Queue("post-reminder", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 2,
+    backoff: { type: "fixed", delay: 30_000 },
+    removeOnComplete: { count: 500 },
+    removeOnFail: { count: 500 },
+  },
+});
+
+export interface PostReminderJobData {
+  scheduledPostId: string;
+}
+
+/** Deterministic jobId so reschedule/cancel/delete can target the reminder. */
+export function postReminderJobId(postId: string): string {
+  return `reminder-${postId}`;
+}
+
+/**
+ * Cancel the queued warm-up reminder for a post. Safe to call even if no
+ * reminder was ever queued (e.g. the post was <5 min out at creation, or the
+ * job already ran) — "job not found" is swallowed.
+ */
+export async function cancelPostReminderJob(postId: string): Promise<void> {
+  try {
+    const job = await postReminderQueue.getJob(postReminderJobId(postId));
+    if (job) await job.remove();
+  } catch {
+    // Job not found or already completed — not an error condition.
+  }
+}
+
+/**
+ * Schedule the warm-up reminder for a post, or no-op if it's too soon.
+ *
+ * Fires POST_REMINDER_LEAD_MS before `scheduledAt`. No-ops when the post is
+ * already inside the lead window (a reminder would fire immediately / after
+ * publish, which is pointless). BullMQ treats a duplicate jobId as a no-op, so
+ * callers that re-run for an existing post (reschedule) must
+ * cancelPostReminderJob() first, then call this.
+ */
+export async function enqueuePostReminder(
+  postId: string,
+  scheduledAt: Date,
+  now: number = Date.now(),
+): Promise<void> {
+  const delayMs = scheduledAt.getTime() - now - POST_REMINDER_LEAD_MS;
+  if (delayMs <= 0) return;
+  await postReminderQueue.add(
+    "post-reminder",
+    { scheduledPostId: postId } satisfies PostReminderJobData,
+    { delay: delayMs, jobId: postReminderJobId(postId) },
+  );
+}
+
 // ─── Scrape queue (runs on Railway worker to avoid Vercel IP blocks) ────────
 
 export const scrapeQueue = new Queue("scrape-creator", {

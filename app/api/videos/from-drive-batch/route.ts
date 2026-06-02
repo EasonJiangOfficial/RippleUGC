@@ -10,7 +10,7 @@ import { createId } from "@paralleldrive/cuid2";
 import { requireSession } from "@/lib/session";
 import { uploadBuffer } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
-import { postQueue } from "@/lib/queue";
+import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -321,6 +321,9 @@ export async function POST(req: NextRequest) {
         { scheduledPostId: post.id } satisfies PublishJobData,
         { delay: delayMs, jobId }
       );
+
+      // Warm-up reminder ~5 min before go-live (no-ops if sooner).
+      await enqueuePostReminder(post.id, scheduledDate);
 
       results.push({
         filename: file.filename,
