@@ -144,12 +144,21 @@ export async function uploadBuffer(
 export function getPublicUrl(path: string): string {
   const cdn = process.env.MEDIA_CDN_URL?.trim().replace(/\/+$/, "");
   const cleanPath = path.replace(/^\/+/, "");
+  // Percent-encode each path SEGMENT so an object key with spaces, `?`, `#`,
+  // `&`, etc. produces a VALID URL. Drive imports key the object by filename
+  // (e.g. "lowkey both??.mp4"), so without this the URL ends up as
+  // ".../lowkey both??.mp4" — the raw space + `?` make it malformed and
+  // Post for Me's media fetcher rejects it ("All media failed to process").
+  // The S3 object key keeps the raw characters; only the URL is encoded, and
+  // S3/CloudFront decode it back to the key. Slashes stay literal (segment
+  // separators); encodeURIComponent handles the rest.
+  const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
   if (cdn) {
-    return `${cdn}/${cleanPath}`;
+    return `${cdn}/${encodedPath}`;
   }
   const bucket = getBucket();
   const region = process.env.AWS_REGION ?? "us-east-1";
-  return `https://${bucket}.s3.${region}.amazonaws.com/${cleanPath}`;
+  return `https://${bucket}.s3.${region}.amazonaws.com/${encodedPath}`;
 }
 
 /**

@@ -29,10 +29,19 @@ describe("Storage — getPublicUrl", () => {
     expect(url).toBe("https://test-bucket.s3.us-east-1.amazonaws.com/avatars/user123/profile.jpg");
   });
 
-  it("handles paths with special characters", async () => {
+  it("percent-encodes spaces and special chars so the media URL is valid", async () => {
     const { getPublicUrl } = await import("@/lib/storage");
-    const url = getPublicUrl("user123/video with spaces.mp4");
-    expect(url).toContain("video with spaces.mp4");
+    // Drive imports key the object by filename; raw spaces/?? make the URL
+    // malformed and Post for Me rejects it ("All media failed to process").
+    const url = getPublicUrl("user123/lowkey both??.mp4");
+    expect(url).toContain("/user123/lowkey%20both%3F%3F.mp4");
+    expect(url).not.toContain("lowkey both??");
+  });
+
+  it("keeps slashes as segment separators while encoding segments", async () => {
+    const { getPublicUrl } = await import("@/lib/storage");
+    const url = getPublicUrl("a b/c#d/e&f.mp4");
+    expect(url).toContain("/a%20b/c%23d/e%26f.mp4");
   });
 
   it("uses default region us-east-1 when AWS_REGION not set", async () => {
