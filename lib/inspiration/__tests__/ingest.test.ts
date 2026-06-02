@@ -30,6 +30,23 @@ vi.mock("@/lib/scrape/hashtag-discovery", async () => {
   };
 });
 
+// ─── Thumbnail-mirror mock ──────────────────────────────────────────────────
+// Default: mirror succeeds, returning a durable media.rippleugc.com URL keyed
+// by the second arg. `isDurableThumbnailUrl` keeps its real implementation so
+// the ingest path's idempotency guard (skip already-durable) is exercised.
+const { mirrorThumbnailMock } = vi.hoisted(() => ({
+  mirrorThumbnailMock: vi.fn(),
+}));
+vi.mock("@/lib/inspiration/thumbnail-mirror", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/inspiration/thumbnail-mirror")
+  >("@/lib/inspiration/thumbnail-mirror");
+  return {
+    ...actual,
+    mirrorThumbnailToStorage: mirrorThumbnailMock,
+  };
+});
+
 import { ingestNiche } from "@/lib/inspiration/ingest";
 
 beforeEach(() => {
@@ -39,6 +56,10 @@ beforeEach(() => {
     name: "Fitness",
     slug: "fitness",
   });
+  // Default: mirror succeeds with a durable URL derived from the key.
+  mirrorThumbnailMock.mockImplementation(
+    async (key: string) => `https://media.rippleugc.com/inspiration/example-videos/${key}.jpg`,
+  );
 });
 
 const sampleVideo = (id: string) => ({
@@ -127,5 +148,82 @@ describe("ingestNiche", () => {
 
     const result = await ingestNiche("n1", { maxVideos: 5 });
     expect(result.discovered).toBeLessThanOrEqual(5);
+  });
+
+  // ─── Thumbnail mirroring (Bug A) ──────────────────────────────────────────
+  it("stores the DURABLE mirrored thumbnail url on a newly-created TrendVideo", async () => {
+    discoverTikTokMock.mockResolvedValue([sampleVideo("t1")]);
+    discoverInstagramMock.mockResolvedValue([]);
+    prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+    prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
+
+    await ingestNiche("n1");
+
+    expect(mirrorThumbnailMock).toHaveBeenCalledWith(
+      "trend-TIKTOK-t1",
+      "https://t/thumb.jpg",
+    );
+    const createArg = prismaMock.trendVideo.create.mock.calls[0][0];
+    expect(createArg.data.thumbnailUrl).toBe(
+      "https://media.rippleugc.com/inspiration/example-videos/trend-TIKTOK-t1.jpg",
+    );
+  });
+
+  it("stores the durable mirrored thumbnail url when updating an existing TrendVideo", async () => {
+    discoverTikTokMock.mockResolvedValue([sampleVideo("t1")]);
+    discoverInstagramMock.mockResolvedValue([]);
+    prismaMock.trendVideo.findUnique.mockResolvedValue({
+      id: "existing",
+      caption: "old",
+      thumbnailUrl: "https://old/thumb.jpg",
+      mediaUrl: "old",
+    });
+    prismaMock.trendVideo.update.mockResolvedValue({ id: "existing" });
+    prismaMock.trendVideoMetric.create.mockResolvedValue({ id: "m1" });
+
+    await ingestNiche("n1");
+
+    const updateArg = prismaMock.trendVideo.update.mock.calls[0][0];
+    expect(updateArg.data.thumbnailUrl).toBe(
+      "https://media.rippleugc.com/inspiration/example-videos/trend-TIKTOK-t1.jpg",
+    );
+  });
+
+  it("SKIPS mirroring when the scraped thumbnail is already durable", async () => {
+    const durable = {
+      ...sampleVideo("t1"),
+      thumbnailUrl:
+        "https://media.rippleugc.com/inspiration/example-videos/trend-TIKTOK-t1.jpg",
+    };
+    discoverTikTokMock.mockResolvedValue([durable]);
+    discoverInstagramMock.mockResolvedValue([]);
+    prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+    prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
+
+    const result = await ingestNiche("n1");
+
+    expect(mirrorThumbnailMock).not.toHaveBeenCalled();
+    const createArg = prismaMock.trendVideo.create.mock.calls[0][0];
+    // Already-durable URL is stored as-is, untouched.
+    expect(createArg.data.thumbnailUrl).toBe(durable.thumbnailUrl);
+    expect(result.created).toBe(1);
+  });
+
+  it("does NOT throw and still ingests when mirroring fails (returns original url)", async () => {
+    // mirrorThumbnailToStorage is best-effort: it returns the ORIGINAL url on
+    // failure (never throws). Simulate that contract here.
+    mirrorThumbnailMock.mockImplementation(async (_key: string, url: string) => url);
+    discoverTikTokMock.mockResolvedValue([sampleVideo("t1")]);
+    discoverInstagramMock.mockResolvedValue([]);
+    prismaMock.trendVideo.findUnique.mockResolvedValue(null);
+    prismaMock.trendVideo.create.mockResolvedValue({ id: "new" });
+
+    const result = await ingestNiche("n1");
+
+    expect(result.created).toBe(1);
+    expect(result.errors).toEqual([]);
+    const createArg = prismaMock.trendVideo.create.mock.calls[0][0];
+    // Falls back to the original (still-ephemeral) url rather than aborting.
+    expect(createArg.data.thumbnailUrl).toBe("https://t/thumb.jpg");
   });
 });

@@ -18,6 +18,10 @@ import {
   hashtagsForNiche,
   type DiscoveredVideo,
 } from "@/lib/scrape/hashtag-discovery";
+import {
+  mirrorThumbnailToStorage,
+  isDurableThumbnailUrl,
+} from "@/lib/inspiration/thumbnail-mirror";
 
 /** Per-niche, per-refresh cap on how many videos we ingest — controls cost. */
 export const DEFAULT_MAX_VIDEOS_PER_NICHE = 40;
@@ -150,6 +154,20 @@ async function upsertTrendVideo(
     select: { id: true, caption: true, thumbnailUrl: true, mediaUrl: true },
   });
 
+  // Mirror the (signed, soon-to-expire) IG/TikTok CDN thumbnail to durable
+  // storage so the card stays renderable after the signature expires. Skip
+  // re-mirroring when the URL is null or already durable — idempotent so a
+  // re-discovery on a later refresh costs no extra download. Best-effort:
+  // mirrorThumbnailToStorage returns the original URL on any failure and never
+  // throws, so ingest is never blocked by a storage hiccup.
+  const durableThumbnail =
+    video.thumbnailUrl && !isDurableThumbnailUrl(video.thumbnailUrl)
+      ? await mirrorThumbnailToStorage(
+          `trend-${platform}-${video.platformVideoId}`,
+          video.thumbnailUrl,
+        )
+      : video.thumbnailUrl;
+
   if (existing) {
     // Update engagement counts; only overwrite metadata when we have a value.
     await prisma.trendVideo.update({
@@ -159,7 +177,7 @@ async function upsertTrendVideo(
         likeCount: video.likeCount,
         commentCount: video.commentCount,
         caption: video.caption ?? existing.caption,
-        thumbnailUrl: video.thumbnailUrl ?? existing.thumbnailUrl,
+        thumbnailUrl: durableThumbnail ?? existing.thumbnailUrl,
         mediaUrl: video.mediaUrl ?? existing.mediaUrl,
       },
     });
@@ -181,7 +199,7 @@ async function upsertTrendVideo(
       platformVideoId: video.platformVideoId,
       creatorHandle: video.creatorHandle || "unknown",
       caption: video.caption,
-      thumbnailUrl: video.thumbnailUrl,
+      thumbnailUrl: durableThumbnail,
       mediaUrl: video.mediaUrl ?? null,
       postUrl: video.postUrl,
       viewCount: video.viewCount,

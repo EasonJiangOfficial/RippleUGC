@@ -27,6 +27,14 @@ export const THUMBNAIL_HOST_ALLOWLIST: readonly string[] = [
   "instagram.facebook.com",
   "tiktokcdn.com",
   "tiktokcdn-us.com",
+  // Additional TikTok/ByteDance CDN zones — TikTok serves thumbnails from a
+  // rotating set of regional and legacy hosts, so an IG-style scrape can hand
+  // back any of these. Without them the proxy 400s and the card goes blank.
+  "tiktokcdn-eu.com",
+  "byteoversea.com",
+  "ibyteimg.com",
+  "tiktokv.com",
+  "muscdn.com",
   "googleusercontent.com",
   "fbcdn.net",
   // Supabase Storage direct host. The proxy still validates each redirect
