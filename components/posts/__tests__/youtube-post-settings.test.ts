@@ -3,8 +3,10 @@
  *
  * This is the planner's submit-gate AND the server-side mirror used by
  * POST /api/posts. The compliance-critical rule: madeForKids must be an
- * explicit boolean (COPPA). The default is `null` so the planner forces a
- * choice. Title must be non-empty and ≤ 100 chars after trim.
+ * explicit boolean (COPPA). The default is `false` ("not made for kids" —
+ * the common UGC case) so creators aren't forced to pick on every upload,
+ * but it stays a reviewable, editable toggle. Title must be non-empty and
+ * ≤ 100 chars after trim.
  *
  * Only the pure validator is exercised here — no React render (node env).
  */
@@ -26,8 +28,8 @@ function valid(overrides: Partial<YouTubeSettings> = {}): YouTubeSettings {
 }
 
 describe("DEFAULT_YOUTUBE_SETTINGS", () => {
-  it("leaves madeForKids unset (null) so the user must choose — COPPA", () => {
-    expect(DEFAULT_YOUTUBE_SETTINGS.madeForKids).toBeNull();
+  it("defaults madeForKids to false (not made for kids) — the common UGC case", () => {
+    expect(DEFAULT_YOUTUBE_SETTINGS.madeForKids).toBe(false);
   });
 
   it("starts with an empty title", () => {
@@ -45,7 +47,10 @@ describe("DEFAULT_YOUTUBE_SETTINGS", () => {
     expect(DEFAULT_YOUTUBE_SETTINGS.categoryId).toBe("24");
   });
 
-  it("is itself invalid by default — forces the user to complete it", () => {
+  it("is itself invalid by default — the empty title still forces completion", () => {
+    // madeForKids now defaults to false (valid), but title starts empty and
+    // is prefilled from the caption's first line at render time, so the bare
+    // default is still incomplete until a title exists.
     expect(isYouTubeSettingsValid(DEFAULT_YOUTUBE_SETTINGS)).toBe(false);
   });
 });

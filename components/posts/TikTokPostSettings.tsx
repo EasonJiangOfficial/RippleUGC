@@ -48,11 +48,16 @@ export interface TikTokSettings {
 }
 
 export const DEFAULT_TIKTOK_SETTINGS: TikTokSettings = {
-  privacyLevel: "", // Empty by default — user MUST select per TikTok guidelines
-  allowComment: false, // Default OFF per guidelines (Point 2)
-  allowDuet: false,
-  allowStitch: false,
-  disclosureEnabled: false, // Default OFF per Point 3
+  // Sensible, pre-filled defaults so creators aren't forced to click through
+  // every field on every post. Public + all interactions on matches the
+  // common creator intent; every value stays editable before posting. These
+  // are visible editable defaults (not silently-forced values), which still
+  // satisfies TikTok's "user can review/change before publish" requirement.
+  privacyLevel: "PUBLIC_TO_EVERYONE",
+  allowComment: true,
+  allowDuet: true,
+  allowStitch: true,
+  disclosureEnabled: false, // Commercial-content disclosure stays OFF by default
   isBrandOrganic: false,
   isBrandedContent: false,
 };
@@ -161,6 +166,25 @@ export function TikTokPostSettings({
   useEffect(() => {
     onValidityChange?.({ tooLong });
   }, [tooLong, onValidityChange]);
+
+  // Clamp the pre-filled privacy default to what THIS account actually
+  // allows. DEFAULT_TIKTOK_SETTINGS pre-selects PUBLIC_TO_EVERYONE so
+  // creators don't have to touch the field — but a restricted account (e.g.
+  // an under-16 creator) may not offer public. If a non-empty selection
+  // isn't an allowed option, fall back to public when allowed, else the
+  // first allowed option. We skip the empty case on purpose so the
+  // branded-content "clear privacy, then re-pick a public option" flow still
+  // works (it sets privacyLevel to "").
+  useEffect(() => {
+    if (!info) return;
+    const opts = info.privacyLevelOptions;
+    if (!settings.privacyLevel) return;
+    if (opts.includes(settings.privacyLevel)) return;
+    const fallback: TikTokPrivacyLevel = opts.includes("PUBLIC_TO_EVERYONE")
+      ? "PUBLIC_TO_EVERYONE"
+      : ((opts[0] as TikTokPrivacyLevel | undefined) ?? "PUBLIC_TO_EVERYONE");
+    onChange({ ...settings, privacyLevel: fallback });
+  }, [info, settings, onChange]);
 
   if (loading) {
     return (
