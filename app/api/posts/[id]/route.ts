@@ -607,6 +607,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   });
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
+  // Tutorial posts (description starts with "[Tutorial] ") are demo-only and
+  // must never be converted into real schedulable posts. Only allow phase and
+  // sort-order changes (planner cosmetic tweaks) on them; block any mutation
+  // that could lead to a real publish (scheduledAt, videoId, postToAccountIds,
+  // status, postNow) or a quota bypass (videoId attachment on a draft).
+  const isExistingTutorialPost =
+    typeof post.description === "string" &&
+    post.description.startsWith("[Tutorial] ");
+
   // Parse FIRST so we can detect a creative-phase-only edit (which is
   // allowed from any status, including PUBLISHED) before the editable-
   // statuses guard rejects it. Per codex pre-design review: the creative
@@ -655,6 +664,20 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     tiktokSettings !== undefined ||
     youtubeSettings !== undefined ||
     (manualPostUrls !== undefined && creativePhase === undefined);
+
+  // Tutorial-post guard: tutorial rows must never be converted into real
+  // publishable posts or used to bypass the daily quota. Allow only cosmetic
+  // planner edits (creativePhase, sortOrder). Any other mutation — including
+  // rescheduling, account retargeting, videoId changes, or status overrides —
+  // is blocked here. This closes the PATCH-retarget exploit: an attacker
+  // cannot PATCH a tutorial post's scheduledAt/accounts to enqueue it for real
+  // publishing (canEnqueue also guards this, but defence-in-depth applies).
+  if (isExistingTutorialPost && editsOtherFields) {
+    return NextResponse.json(
+      { error: "Tutorial posts cannot be edited or published. Use the tutorial cleanup to remove them." },
+      { status: 403 },
+    );
+  }
 
   // Statuses the creator can still edit / move out of via this PATCH route.
   // REJECTED is included so the creator can fix-and-requeue (matrix allows
@@ -1013,7 +1036,17 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   // queue a publish job that crashes the worker on its precondition checks.
   // Count targets via the DB because `updated` from prisma.scheduledPost
   // .update above doesn't include the targets relation.
+  //
+  // Tutorial posts (identified by the "[Tutorial] " description prefix) must
+  // never reach the real publish queue — they exist solely for the onboarding
+  // demo and use fake tokens / fake accounts. Blocking enqueue here closes the
+  // PATCH-retarget exploit: a user cannot reschedule a tutorial post to bypass
+  // canCreatePost or flood the BullMQ queue.
+  const isTutorialPost =
+    typeof updated.description === "string" &&
+    updated.description.startsWith("[Tutorial] ");
   const canEnqueue =
+    !isTutorialPost &&
     Boolean(newDate) &&
     (updated.status === "SCHEDULED" || isReschedule) &&
     Boolean(updated.videoId) &&

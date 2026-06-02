@@ -12,12 +12,27 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const TUTORIAL_PREFIX = "[Tutorial] ";
 
 export async function POST(req: Request) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // Rate-limit: max 3 calls/min per user. The seed route is idempotent (it
+  // returns alreadySeeded:true on the second call), but an attacker can still
+  // use it to create many rows by cycling campaigns. Cap tightly.
+  const rl = await checkRateLimit(`tutorial-seed:${userId}`, {
+    maxRequests: 3,
+    windowSec: 60,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please slow down." },
+      { status: 429 },
+    );
+  }
 
   let body: { campaignId?: string } = {};
   try {

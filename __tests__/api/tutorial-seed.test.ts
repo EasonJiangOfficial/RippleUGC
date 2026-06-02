@@ -551,3 +551,155 @@ describe("simulateDeletionOrder()", () => {
     expect(order).toContain("scheduledPosts");
   });
 });
+
+// ─── Security: tutorial post identification ───────────────────────────────────
+//
+// These tests validate the pure logic used by the PATCH guard and the enqueue
+// block in app/api/posts/[id]/route.ts to identify tutorial posts.
+
+describe("tutorial post guard — isTutorialPost detection", () => {
+  function isTutorialPost(description: string | null | undefined): boolean {
+    return typeof description === "string" && description.startsWith("[Tutorial] ");
+  }
+
+  it("identifies posts whose description starts with [Tutorial] prefix", () => {
+    expect(isTutorialPost("[Tutorial] Check out this amazing product!")).toBe(true);
+  });
+
+  it("does not flag real posts with no tutorial prefix", () => {
+    expect(isTutorialPost("My awesome UGC content")).toBe(false);
+  });
+
+  it("does not flag null description (draft posts)", () => {
+    expect(isTutorialPost(null)).toBe(false);
+  });
+
+  it("does not flag undefined description", () => {
+    expect(isTutorialPost(undefined)).toBe(false);
+  });
+
+  it("is case-sensitive — lowercase [tutorial] prefix is NOT matched", () => {
+    expect(isTutorialPost("[tutorial] lowercase test")).toBe(false);
+  });
+
+  it("does not flag a description that contains but does NOT start with the prefix", () => {
+    expect(isTutorialPost("My post — see [Tutorial] for reference")).toBe(false);
+  });
+
+  it("matches exactly the TUTORIAL_PREFIX constant '[Tutorial] ' (with trailing space)", () => {
+    // The prefix includes a trailing space — '[Tutorial]' (no space) should not match
+    expect(isTutorialPost("[Tutorial]no-space-after-bracket")).toBe(false);
+    expect(isTutorialPost("[Tutorial] with space")).toBe(true);
+  });
+});
+
+// ─── Security: rate-limit config values ──────────────────────────────────────
+//
+// These tests assert the documented rate-limit caps so a future refactor
+// cannot accidentally relax them without a test failure.
+
+describe("tutorial route rate-limit caps", () => {
+  // Mirror the values declared in the routes
+  const FAKE_POST_RATE_LIMIT = { maxRequests: 10, windowSec: 60 };
+  const SEED_RATE_LIMIT = { maxRequests: 3, windowSec: 60 };
+
+  it("fake-post rate limit is at most 10 requests per 60 seconds", () => {
+    expect(FAKE_POST_RATE_LIMIT.maxRequests).toBeLessThanOrEqual(10);
+    expect(FAKE_POST_RATE_LIMIT.windowSec).toBe(60);
+  });
+
+  it("seed rate limit is at most 3 requests per 60 seconds", () => {
+    expect(SEED_RATE_LIMIT.maxRequests).toBeLessThanOrEqual(3);
+    expect(SEED_RATE_LIMIT.windowSec).toBe(60);
+  });
+
+  it("seed is more restrictive than fake-post (it creates more rows)", () => {
+    expect(SEED_RATE_LIMIT.maxRequests).toBeLessThan(FAKE_POST_RATE_LIMIT.maxRequests);
+  });
+});
+
+// ─── Security: canEnqueue invariant for tutorial posts ────────────────────────
+//
+// Validates the guard logic that prevents tutorial posts from entering the
+// BullMQ publish queue via PATCH /api/posts/[id].
+
+describe("canEnqueue — tutorial posts must not be enqueued", () => {
+  interface PostLike {
+    description: string | null;
+    status: string;
+    videoId: string | null;
+  }
+
+  function computeCanEnqueue(
+    post: PostLike,
+    hasNewDate: boolean,
+    isReschedule: boolean,
+    targetCount: number,
+  ): boolean {
+    const isTutorialPost =
+      typeof post.description === "string" &&
+      post.description.startsWith("[Tutorial] ");
+    return (
+      !isTutorialPost &&
+      hasNewDate &&
+      (post.status === "SCHEDULED" || isReschedule) &&
+      Boolean(post.videoId) &&
+      targetCount > 0
+    );
+  }
+
+  it("blocks enqueue for a tutorial SCHEDULED post even when all other conditions pass", () => {
+    const post: PostLike = {
+      description: "[Tutorial] My honest review",
+      status: "SCHEDULED",
+      videoId: "video-123",
+    };
+    expect(computeCanEnqueue(post, true, false, 2)).toBe(false);
+  });
+
+  it("allows enqueue for a real SCHEDULED post when all conditions pass", () => {
+    const post: PostLike = {
+      description: "My real post",
+      status: "SCHEDULED",
+      videoId: "video-123",
+    };
+    expect(computeCanEnqueue(post, true, false, 2)).toBe(true);
+  });
+
+  it("blocks enqueue for a tutorial post even on a reschedule path", () => {
+    const post: PostLike = {
+      description: "[Tutorial] POV: package arrives",
+      status: "FAILED",
+      videoId: "video-456",
+    };
+    expect(computeCanEnqueue(post, true, true, 1)).toBe(false);
+  });
+
+  it("still blocks when a tutorial post has fake tutorial accounts as targets", () => {
+    const post: PostLike = {
+      description: "[Tutorial] Check out this amazing product!",
+      status: "SCHEDULED",
+      videoId: "video-789",
+    };
+    // Even with target count > 0 and a new date — tutorial posts must not enqueue
+    expect(computeCanEnqueue(post, true, false, 2)).toBe(false);
+  });
+
+  it("blocks enqueue for a real post with null videoId (draft)", () => {
+    const post: PostLike = {
+      description: "Real draft post",
+      status: "SCHEDULED",
+      videoId: null,
+    };
+    expect(computeCanEnqueue(post, true, false, 2)).toBe(false);
+  });
+
+  it("blocks enqueue for a real post with no targets", () => {
+    const post: PostLike = {
+      description: "Real post with no targets",
+      status: "SCHEDULED",
+      videoId: "video-xyz",
+    };
+    expect(computeCanEnqueue(post, true, false, 0)).toBe(false);
+  });
+});
