@@ -368,6 +368,9 @@ export default function CampaignDetailPage() {
 
 
   // Default hashtags
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [savingName, setSavingName] = useState(false);
   const [editingHashtags, setEditingHashtags] = useState(false);
   const [draftHashtags, setDraftHashtags] = useState("");
   const [savingHashtags, setSavingHashtags] = useState(false);
@@ -859,6 +862,39 @@ export default function CampaignDetailPage() {
     }
   };
 
+  const handleSaveName = async () => {
+    const next = draftName.trim();
+    if (!next) {
+      toast.error("Campaign name can't be empty");
+      return;
+    }
+    if (next === campaign?.name) {
+      setEditingName(false);
+      return;
+    }
+    setSavingName(true);
+    try {
+      const res = await fetch(`/api/campaigns/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: next }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setCampaign((prev) => (prev ? { ...prev, name: data.name } : prev));
+        setEditingName(false);
+        toast.success("Campaign renamed");
+      } else {
+        const msg = typeof data.error === "string" ? data.error : "Failed to rename campaign";
+        toast.error(msg);
+      }
+    } catch {
+      toast.error("Network error — could not rename campaign");
+    } finally {
+      setSavingName(false);
+    }
+  };
+
   const handleSaveHashtags = async () => {
     setSavingHashtags(true);
     try {
@@ -1241,8 +1277,57 @@ export default function CampaignDetailPage() {
         </Link>
         <div className="flex items-center gap-4">
           <div className="w-4 h-12 rounded-full shrink-0" style={{ backgroundColor: accentColor }} />
-          <div>
-            <h1 className="text-2xl font-bold text-themed">{campaign.name}</h1>
+          <div className="min-w-0">
+            {editingName ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  autoFocus
+                  value={draftName}
+                  maxLength={80}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleSaveName();
+                    if (e.key === "Escape") setEditingName(false);
+                  }}
+                  className="text-2xl font-bold text-themed bg-black/5 dark:bg-white/5 border border-themed focus:border-blue-600/50 rounded-lg px-2 py-0.5 focus:outline-none transition-all"
+                />
+                <button
+                  onClick={handleSaveName}
+                  disabled={savingName}
+                  className="flex items-center gap-1 text-xs text-blue-500 hover:text-blue-400 border border-blue-600/30 hover:border-blue-600/50 rounded-lg px-3 py-1.5 transition-colors disabled:opacity-50"
+                >
+                  {savingName ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                  Save
+                </button>
+                <button
+                  onClick={() => setEditingName(false)}
+                  className="text-xs text-themed-dim hover:text-themed-muted px-2 py-1 transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <h1 className="text-2xl font-bold text-themed">{campaign.name}</h1>
+                {/* Brand-managed campaigns own their name (the brand PATCH
+                    clobbers it), so only self-serve campaigns are renamable —
+                    matches the server's brandId strip in PATCH /api/campaigns/[id]. */}
+                {!campaign.brandId && (
+                  <button
+                    onClick={() => {
+                      setDraftName(campaign.name);
+                      setEditingName(true);
+                    }}
+                    className="text-themed-dim hover:text-themed-muted transition-colors shrink-0"
+                    title="Rename campaign"
+                    aria-label="Rename campaign"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            )}
             {campaign.description && <p className="mt-1 text-themed-dim">{campaign.description}</p>}
           </div>
         </div>
