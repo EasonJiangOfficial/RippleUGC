@@ -74,6 +74,7 @@ interface DriveWatchConfig {
   scheduleInterval: number | null;
   scheduleStartTime: string | null;
   customTimes: string | null;
+  timezone: string | null;
   autoApprove: boolean;
   postToAccountIds: string[];
   driveConnected: boolean;
@@ -249,6 +250,12 @@ export default function CreatePostPage() {
   const [driveTiktok, setDriveTiktok] = useState<TikTokSettings>(DEFAULT_TIKTOK_SETTINGS);
   const [driveSaving, setDriveSaving] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
+  // Resolved client-side (in an effect) to avoid an SSR/client hydration
+  // mismatch — this is the timezone the custom/start times will be saved in.
+  const [browserTz, setBrowserTz] = useState("");
+  useEffect(() => {
+    setBrowserTz(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  }, []);
 
   // ─── Fetch campaigns ──────────────────────────────────────────────────────
   const fetchCampaigns = useCallback(() => {
@@ -536,6 +543,11 @@ export default function CreatePostPage() {
         postToAccountIds: Array.from(driveSelectedAccounts),
         autoApprove,
         isActive: true,
+        // Capture the creator's browser timezone so the worker interprets
+        // the custom/start times in their local time (not the worker's UTC).
+        // Sent on every save so it tracks where the user actually configures.
+        timezone:
+          Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
       };
 
       if (scheduleMode === "interval") {
@@ -1038,6 +1050,10 @@ export default function CreatePostPage() {
                                 ))}
                                 <p className="text-xs text-themed-dim mt-1">
                                   Based on campaign&apos;s {dailyTarget} videos/day target
+                                </p>
+                                <p className="text-xs text-themed-dim">
+                                  Times are in your timezone
+                                  {browserTz ? ` (${browserTz})` : ""}.
                                 </p>
                               </div>
                             )}

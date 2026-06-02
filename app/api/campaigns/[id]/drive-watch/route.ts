@@ -29,6 +29,7 @@ function sanitizeWatchFolder(wf: {
   scheduleInterval: number | null;
   scheduleStartTime: string | null;
   customTimes: string | null;
+  timezone: string | null;
   autoApprove: boolean;
   postToAccountIds: string[];
   driveTokenExpiry: Date | null;
@@ -55,6 +56,7 @@ function sanitizeWatchFolder(wf: {
     scheduleInterval: wf.scheduleInterval,
     scheduleStartTime: wf.scheduleStartTime,
     customTimes: wf.customTimes,
+    timezone: wf.timezone,
     autoApprove: wf.autoApprove,
     postToAccountIds: wf.postToAccountIds,
     driveConnected: !!wf.driveTokenExpiry,
@@ -102,6 +104,21 @@ export async function GET(
 
 // ─── POST ─────────────────────────────────────────────────────────────────────
 
+// Validate an IANA timezone name by feeding it to Intl — throws for garbage.
+function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+const timezoneField = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine(isValidTimeZone, { message: "Invalid IANA timezone" });
+
 // Per-platform settings sub-schemas (shared between create and patch)
 const youtubeDefaultsSchema = z.object({
   youtubePrivacy: z.enum(["public", "unlisted", "private"]).optional(),
@@ -131,6 +148,7 @@ const createSchema = z.object({
   scheduleInterval: z.number().int().positive().optional(),
   scheduleStartTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
   customTimes: z.array(z.string()).optional(),
+  timezone: timezoneField.optional(),
   postToAccountIds: z.array(z.string()).min(1),
   autoApprove: z.boolean().optional(),
 }).merge(youtubeDefaultsSchema).merge(tiktokDefaultsSchema);
@@ -160,6 +178,7 @@ export async function POST(
 
   const {
     folderId, folderName, scheduleInterval, scheduleStartTime, customTimes,
+    timezone,
     postToAccountIds, autoApprove,
     youtubePrivacy, youtubeCategoryId, youtubeMadeForKids,
     tiktokPrivacyLevel, tiktokAllowComment, tiktokAllowDuet, tiktokAllowStitch,
@@ -168,6 +187,7 @@ export async function POST(
 
   // Build the per-platform defaults object (only include if provided)
   const platformDefaults = {
+    ...(timezone !== undefined ? { timezone } : {}),
     ...(youtubePrivacy !== undefined ? { youtubePrivacy } : {}),
     ...(youtubeCategoryId !== undefined ? { youtubeCategoryId } : {}),
     ...(youtubeMadeForKids !== undefined ? { youtubeMadeForKids } : {}),
@@ -228,6 +248,7 @@ const patchSchema = z.object({
   scheduleInterval: z.number().int().positive().nullable().optional(),
   scheduleStartTime: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
   customTimes: z.array(z.string()).nullable().optional(),
+  timezone: timezoneField.nullable().optional(),
   postToAccountIds: z.array(z.string()).min(1).optional(),
   autoApprove: z.boolean().optional(),
   isActive: z.boolean().optional(),
