@@ -7,6 +7,7 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const addSourceSchema = z.object({
   username: z
@@ -83,6 +84,20 @@ export async function POST(req: NextRequest, { params }: Params) {
   });
   if (user?.plan === "FREE") {
     return NextResponse.json({ error: "Inspiration is a Pro feature. Upgrade to add inspiration sources." }, { status: 403 });
+  }
+
+  // Spend guardrail: adding/re-adding a source enqueues a RapidAPI scrape
+  // (and an errored creator re-scrapes on every re-add). Cap to 20/hour per
+  // user so a toggle/loop can't force unbounded on-demand scrapes.
+  const rl = await checkRateLimit(`add-inspiration-source:${userId}`, {
+    maxRequests: 20,
+    windowSec: 60 * 60,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many inspiration sources added recently — try again later." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } },
+    );
   }
 
   const { id } = await params;

@@ -28,6 +28,7 @@ import axios from "axios";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { matchQueue, matchJobId } from "@/lib/queue";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { postForMeProvider } from "@/lib/providers/post-for-me";
 import type { ConnectedAccount, Platform } from "@prisma/client";
 
@@ -219,7 +220,19 @@ export async function reconcilePfmAccounts(args: {
       await Promise.allSettled(
         accountsToSync.map(async (account) => {
           try {
-            await postForMeProvider.syncPosts(account, { force: true });
+            // Spend guardrail: reconcile runs on EVERY /accounts + campaign
+            // page mount and used to force-drain every account's full PFM feed
+            // (up to ~40 paid GETs each) every time — cost scaled with page
+            // views. Throttle each account to at most one full sync per 30 min
+            // (fails open if Redis is down) and drop `force` so the sync uses
+            // the incremental path. Freshly-connected accounts have no prior
+            // throttle entry, so the first post-connect sync still runs.
+            const throttle = await checkRateLimit(
+              `pfm-feed-sync:${account.id}`,
+              { maxRequests: 1, windowSec: 30 * 60 },
+            );
+            if (!throttle.allowed) return;
+            await postForMeProvider.syncPosts(account, {});
           } catch (err) {
             console.error(
               `[pfm-reconcile] feed sync failed for ${account.id}:`,

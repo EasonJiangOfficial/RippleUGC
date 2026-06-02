@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { syncPostsForAccount } from "@/lib/providers";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export async function POST(
   _req: NextRequest,
@@ -26,6 +27,21 @@ export async function POST(
 
   if (account.platform !== "INSTAGRAM" && account.platform !== "TIKTOK") {
     return NextResponse.json({ error: "Unsupported platform" }, { status: 400 });
+  }
+
+  // Spend guardrail: each sync does a full feed drain (up to ~40 paid PFM
+  // GETs / a RapidAPI scrape). This endpoint had no cap — a looping/abusive
+  // authenticated client could trigger unbounded drains. Cap to 5/hour per
+  // account.
+  const rl = await checkRateLimit(`account-sync:${id}`, {
+    maxRequests: 5,
+    windowSec: 60 * 60,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many syncs for this account — try again later." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } },
+    );
   }
 
   try {

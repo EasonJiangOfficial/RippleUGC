@@ -11,7 +11,7 @@
 import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
-import { createSignedDownloadUrl, uploadBuffer, getPublicUrl } from "@/lib/storage";
+import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObject } from "@/lib/storage";
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
 import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
@@ -2105,6 +2105,38 @@ async function processDriveWatchFolder(
   });
   let lastScheduledAt = lastPost?.scheduledAt ?? new Date();
 
+  // Spend guardrail: if NONE of the folder's selected accounts can actually
+  // publish with the folder's current settings (TikTok needs a privacy level;
+  // YouTube needs privacy + an explicit made-for-kids choice; Instagram always
+  // can), there is nothing publishable — so do NOT download/upload anything.
+  // The old path downloaded + uploaded EACH file, found no target, then
+  // deleted the DB row (clearing the dedup marker), so the SAME file was
+  // re-downloaded + re-uploaded (and orphaned in S3) on every 2-min poll until
+  // settings were configured. Bail before the expensive work.
+  const folderAccounts = await prisma.connectedAccount.findMany({
+    where: { id: { in: folder.postToAccountIds }, disconnectedAt: null },
+    select: { platform: true },
+  });
+  const anyPublishable = folderAccounts.some(
+    (a) =>
+      a.platform === "INSTAGRAM" ||
+      (a.platform === "TIKTOK" && !!folder.tiktokPrivacyLevel) ||
+      (a.platform === "YOUTUBE" &&
+        !!folder.youtubePrivacy &&
+        folder.youtubeMadeForKids !== null &&
+        folder.youtubeMadeForKids !== undefined),
+  );
+  if (!anyPublishable) {
+    console.warn(
+      `${label} ${files.length} new file(s) found but NO selected account is publishable with the folder's current settings — skipping download until TikTok privacy / YouTube made-for-kids defaults are configured.`,
+    );
+    await prisma.driveWatchFolder.update({
+      where: { id: folder.id },
+      data: { lastCheckedAt: new Date() },
+    });
+    return;
+  }
+
   // 3. Process each new video
   for (const file of files) {
     try {
@@ -2280,6 +2312,11 @@ async function processDriveWatchFolder(
         // Without this, the file would be permanently treated as "already
         // imported" — once the user configures the folder's YouTube/TikTok
         // defaults, a later poll WILL re-pick the file and schedule it.
+        // Free the just-uploaded S3 object before deleting the DB row, or it
+        // would be orphaned forever (the storagePath is the only reference).
+        await deleteStorageObject(storagePath).catch((e) =>
+          console.warn(`${label} Failed to delete orphaned storage object ${storagePath}:`, e),
+        );
         await prisma.video.delete({ where: { id: video.id } });
         console.warn(
           `${label} No publishable targets for "${file.name}" — all accounts were skipped due to missing platform settings. Cleared the import marker so it will be retried once YouTube/TikTok defaults are configured in the Drive watch folder.`,
