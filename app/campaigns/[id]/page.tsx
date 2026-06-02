@@ -687,27 +687,30 @@ export default function CampaignDetailPage() {
   // Listen for OAuth popup completion and refresh campaign data
   useEffect(() => {
     const onOAuthComplete = (platformRaw: string | null | undefined) => {
-      oauthPendingRef.current = false;
-      // Defensive lookup — the prior ternary defaulted to "TikTok" for ANY
-      // non-matching string, so YouTube success toasts showed "TikTok
-      // connected". Now: case-insensitive map lookup with a generic
-      // "Account connected" fallback when the platform is unrecognised.
-      const label = resolvePlatformLabel(platformRaw);
-      const normalised = normalisePlatform(platformRaw);
-      if (!normalised) {
-        // Don't silently misroute — surface the malformed payload in dev /
-        // browser logs so we can chase the source.
+      // Resolve to a REAL platform before doing anything else. The PFM hosted
+      // callback historically sent the provider name ("post-for-me"), which
+      // normalises to null — runConnectPolling() then hit its platform guard
+      // and no-op'd, so the spinner hung forever AND nothing refetched (the
+      // root cause of the stuck-connect bug). Fall back to the platform the
+      // user actually clicked Connect for (pendingPlatformRef) so a bad/legacy
+      // signal payload can never strand the spinner again.
+      const platform = normalisePlatform(platformRaw) ?? pendingPlatformRef.current;
+      if (!platform) {
         console.warn(
           "[oauth] unknown platform value from OAuth callback:",
           platformRaw,
         );
+        // Clear loading state rather than no-op — a hung spinner is worse than
+        // a missed auto-refresh (the user can still reload).
+        setConnectingPlatform(null);
+        oauthPendingRef.current = false;
+        return;
       }
-      toast.success(`${label} connected!`);
+      oauthPendingRef.current = false;
+      toast.success(`${resolvePlatformLabel(platform)} connected!`);
       // runConnectPolling does the reconcile + poll-until-synced so the
       // account and its posts appear without a manual refresh.
-      // Pass the normalised key when we have one so the polling loop's
-      // PFM check is unambiguous; otherwise pass the raw value through.
-      void runConnectPolling(normalised ?? platformRaw ?? "");
+      void runConnectPolling(platform);
     };
 
     const messageHandler = (e: MessageEvent) => {

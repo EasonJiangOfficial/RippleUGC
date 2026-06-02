@@ -66,10 +66,16 @@ export async function GET(req: NextRequest) {
     const successPath = attachCampaignId
       ? `/campaigns/${attachCampaignId}?success=${platformSlug}`
       : `${returnUrlBase}?success=${platformSlug}`;
+    // Signal the opener with the CANONICAL platform slug (instagram/tiktok/
+    // youtube) — NOT the provider name. The opener's onOAuthComplete runs
+    // normalisePlatform() on this value; "post-for-me" normalises to null, so
+    // runConnectPolling() no-ops on the platform guard and the "Connecting
+    // account…" spinner hangs forever (it never reconciles or refetches). This
+    // was the root cause of the stuck-connect bug on every PFM connect.
     return popupCloseOrRedirect(
       req,
       `${nextAuthUrl}${successPath}`,
-      "post-for-me",
+      platformSlug,
       true,
     );
   } catch (err: unknown) {
@@ -80,7 +86,7 @@ export async function GET(req: NextRequest) {
     return popupCloseOrRedirect(
       req,
       `${nextAuthUrl}/accounts?error=post_for_me_failed`,
-      "post-for-me",
+      platformSlug,
       false,
     );
   }
