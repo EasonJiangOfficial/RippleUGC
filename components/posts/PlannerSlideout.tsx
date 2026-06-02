@@ -47,6 +47,7 @@ import {
   DEFAULT_TIKTOK_SETTINGS,
   isTikTokSettingsValid,
   type TikTokSettings,
+  type TikTokPrivacyLevel,
 } from "@/components/posts/TikTokPostSettings";
 import { TikTokPreviewCard } from "@/components/posts/TikTokPreviewCard";
 import {
@@ -150,6 +151,16 @@ interface ExistingPost {
     viewCount: number | null;
     connectedAccount: { id: string; platform: string; username: string };
     metrics: TargetMetrics | null;
+    // Per-target TikTok compliance settings — GET /api/posts/[id] returns
+    // these via `...t` (raw PostTarget columns). Used to hydrate the edit
+    // form so a scheduled post's TikTok settings can be changed before it
+    // publishes. Null privacy = never configured (legacy/non-TikTok target).
+    tiktokPrivacyLevel: TikTokPrivacyLevel | null;
+    tiktokAllowComment: boolean;
+    tiktokAllowDuet: boolean;
+    tiktokAllowStitch: boolean;
+    tiktokIsBrandOrganic: boolean;
+    tiktokIsBrandedContent: boolean;
   }>;
   totalViews: number;
   revenue: { base: number; bonus: number; total: number } | null;
@@ -199,6 +210,56 @@ function toLocalDatetimeString(d: Date): string {
 
 function getLocalNow(): string {
   return toLocalDatetimeString(new Date());
+}
+
+/**
+ * Map a PostTarget's stored TikTok columns onto the UI's TikTokSettings shape
+ * for the edit form. `disclosureEnabled` is UI-only (the DB stores only the
+ * two brand booleans), so we derive it: disclosure is "on" iff either brand
+ * flag is set. A target that was never configured (null privacy) falls back to
+ * the composer defaults.
+ */
+function tiktokSettingsFromTarget(t: {
+  tiktokPrivacyLevel: TikTokPrivacyLevel | null;
+  tiktokAllowComment: boolean;
+  tiktokAllowDuet: boolean;
+  tiktokAllowStitch: boolean;
+  tiktokIsBrandOrganic: boolean;
+  tiktokIsBrandedContent: boolean;
+}): TikTokSettings {
+  if (!t.tiktokPrivacyLevel) return { ...DEFAULT_TIKTOK_SETTINGS };
+  return {
+    privacyLevel: t.tiktokPrivacyLevel,
+    allowComment: t.tiktokAllowComment,
+    allowDuet: t.tiktokAllowDuet,
+    allowStitch: t.tiktokAllowStitch,
+    disclosureEnabled: t.tiktokIsBrandOrganic || t.tiktokIsBrandedContent,
+    isBrandOrganic: t.tiktokIsBrandOrganic,
+    isBrandedContent: t.tiktokIsBrandedContent,
+  };
+}
+
+const TIKTOK_PRIVACY_SHORT: Record<TikTokPrivacyLevel, string> = {
+  PUBLIC_TO_EVERYONE: "Public",
+  MUTUAL_FOLLOW_FRIENDS: "Friends",
+  FOLLOWER_OF_CREATOR: "Followers",
+  SELF_ONLY: "Only me",
+};
+
+/** One-line read-only summary of a target's TikTok settings for the collapsed
+ *  (non-editing) view. */
+function tiktokSummaryLine(t: {
+  tiktokPrivacyLevel: TikTokPrivacyLevel | null;
+  tiktokAllowComment: boolean;
+  tiktokIsBrandOrganic: boolean;
+  tiktokIsBrandedContent: boolean;
+}): string {
+  if (!t.tiktokPrivacyLevel) return "Not set — tap Edit to configure";
+  const parts = [TIKTOK_PRIVACY_SHORT[t.tiktokPrivacyLevel] ?? t.tiktokPrivacyLevel];
+  parts.push(t.tiktokAllowComment ? "comments on" : "comments off");
+  if (t.tiktokIsBrandedContent) parts.push("Paid partnership");
+  else if (t.tiktokIsBrandOrganic) parts.push("Promotional");
+  return parts.join(" · ");
 }
 
 const MAX_DESC_LENGTH = 2200;
@@ -287,6 +348,16 @@ export function PlannerSlideout({
   const [isEditingAccounts, setIsEditingAccounts] = useState(false);
   const [editAccountIds, setEditAccountIds] = useState<Set<string>>(new Set());
   const [isSavingAccounts, setIsSavingAccounts] = useState(false);
+  // Edit-mode TikTok settings for an already-scheduled (not-yet-posted) post.
+  // Keyed by connectedAccountId. Hydrated from the post's targets when the
+  // user opens the editor; saved via PATCH /api/posts/[id] { tiktokSettings }
+  // (the route's settings-only path updates targets in place and skips any
+  // PUBLISHED/PUBLISHING target).
+  const [isEditingTiktok, setIsEditingTiktok] = useState(false);
+  const [editTiktokByAccount, setEditTiktokByAccount] = useState<
+    Record<string, TikTokSettings>
+  >({});
+  const [isSavingTiktok, setIsSavingTiktok] = useState(false);
 
   // ─── Video replace state ──────────────────────────────────────────────────
   const [showReplace, setShowReplace] = useState(false);
@@ -521,6 +592,10 @@ export function PlannerSlideout({
     setUploadProgress(0);
     setIsSubmitting(false);
     setExistingPost(null);
+    // Reset the TikTok editor so a half-open edit on a prior post never
+    // leaks into the next one opened in the same slideout instance.
+    setIsEditingTiktok(false);
+    setEditTiktokByAccount({});
     setPersistedVideoId(null);
     setPersistedVideoFilename(null);
     setShowRestoredBanner(false);
@@ -808,6 +883,48 @@ export function PlannerSlideout({
       toast.error(err instanceof Error ? err.message : "Failed to update accounts");
     } finally {
       setIsSavingAccounts(false);
+    }
+  };
+
+  // ─── Save TikTok settings handler ─────────────────────────────────────────
+  // Persists per-target TikTok settings on an already-scheduled post via the
+  // PATCH route's settings-only path (postToAccountIds omitted). The server
+  // skips any PUBLISHED/PUBLISHING target, so live posts are never rewritten.
+
+  const handleSaveTikTok = async () => {
+    if (!existingPost) return;
+    // Validate every account's settings with the same rules the composer uses.
+    for (const [accountId, s] of Object.entries(editTiktokByAccount)) {
+      if (!isTikTokSettingsValid(s)) {
+        const t = existingPost.targets.find(
+          (x) => x.connectedAccount.id === accountId,
+        );
+        toast.error(
+          `Finish the TikTok settings for @${t?.connectedAccount.username ?? "account"} — pick who can view, and if disclosure is on choose at least one content type.`,
+        );
+        return;
+      }
+    }
+    setIsSavingTiktok(true);
+    try {
+      const res = await fetch(`/api/posts/${existingPost.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tiktokSettings: editTiktokByAccount }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error ?? "Failed to update TikTok settings");
+      }
+      toast.success("TikTok settings updated!");
+      setIsEditingTiktok(false);
+      const updated = await fetch(`/api/posts/${existingPost.id}`).then((r) => r.json());
+      setExistingPost(updated);
+      (onPostUpdated ?? onPostCreated)();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update TikTok settings");
+    } finally {
+      setIsSavingTiktok(false);
     }
   };
 
@@ -1804,6 +1921,99 @@ export function PlannerSlideout({
             )}
           </div>
         )}
+
+        {/* TikTok settings — editable until the post publishes. The PATCH
+            route's settings-only path updates each target in place and skips
+            any PUBLISHED/PUBLISHING target, so we only surface TikTok targets
+            that can still change. Mirrors the Caption/Accounts edit pattern. */}
+        {(() => {
+          const ttTargets = existingPost.targets.filter(
+            (t) =>
+              t.connectedAccount.platform === "TIKTOK" &&
+              t.status !== "PUBLISHED" &&
+              t.status !== "PUBLISHING",
+          );
+          if (ttTargets.length === 0) return null;
+          return (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <label className="text-xs font-medium text-themed-dim">
+                  TikTok settings
+                </label>
+                {canEdit && !isEditingTiktok && (
+                  <button
+                    onClick={() => {
+                      const seed: Record<string, TikTokSettings> = {};
+                      for (const t of ttTargets) {
+                        seed[t.connectedAccount.id] = tiktokSettingsFromTarget(t);
+                      }
+                      setEditTiktokByAccount(seed);
+                      setIsEditingTiktok(true);
+                    }}
+                    className="text-xs text-blue-500 hover:text-blue-400 transition-colors"
+                  >
+                    Edit
+                  </button>
+                )}
+              </div>
+              {isEditingTiktok ? (
+                <div className="space-y-3">
+                  {ttTargets.map((t) => (
+                    <TikTokPostSettings
+                      key={t.connectedAccount.id}
+                      accountId={t.connectedAccount.id}
+                      username={t.connectedAccount.username}
+                      settings={
+                        editTiktokByAccount[t.connectedAccount.id] ??
+                        DEFAULT_TIKTOK_SETTINGS
+                      }
+                      onChange={(next) =>
+                        setEditTiktokByAccount((prev) => ({
+                          ...prev,
+                          [t.connectedAccount.id]: next,
+                        }))
+                      }
+                    />
+                  ))}
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      onClick={handleSaveTikTok}
+                      disabled={isSavingTiktok}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-500 transition-colors disabled:opacity-50"
+                    >
+                      {isSavingTiktok ? "Saving..." : "Save"}
+                    </button>
+                    <button
+                      onClick={() => setIsEditingTiktok(false)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium text-themed-muted hover:text-themed surface-secondary border border-themed transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {ttTargets.map((t) => (
+                    <div
+                      key={t.connectedAccount.id}
+                      className="flex items-center gap-2 text-xs text-themed-muted"
+                    >
+                      <TikTokIcon className="w-3 h-3 shrink-0 text-themed-dim" />
+                      <span className="truncate">
+                        @{t.connectedAccount.username} — {tiktokSummaryLine(t)}
+                      </span>
+                    </div>
+                  ))}
+                  {!canEdit && (
+                    <p className="text-[10px] text-themed-dim">
+                      Settings lock once the post starts publishing.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Activity Logs */}
         {existingPost.logs && existingPost.logs.length > 0 && (

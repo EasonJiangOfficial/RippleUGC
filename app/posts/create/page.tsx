@@ -30,6 +30,13 @@ import { PlannerSlideout } from "@/components/posts/PlannerSlideout";
 import { BatchDriveModal } from "@/components/posts/BatchDriveModal";
 import { PerformanceGraph } from "@/components/posts/PerformanceGraph";
 import { PostCalendar } from "@/components/posts/PostCalendar";
+import {
+  TikTokPostSettings,
+  DEFAULT_TIKTOK_SETTINGS,
+  isTikTokSettingsValid,
+  type TikTokSettings,
+  type TikTokPrivacyLevel,
+} from "@/components/posts/TikTokPostSettings";
 import { openOAuthPopup } from "@/lib/oauth-popup";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
@@ -70,6 +77,15 @@ interface DriveWatchConfig {
   autoApprove: boolean;
   postToAccountIds: string[];
   driveConnected: boolean;
+  // Folder-level TikTok defaults — applied to every TikTok post this folder
+  // auto-schedules (the worker reads these off the watch folder at schedule
+  // time). One config shared across all TikTok accounts the folder posts to.
+  tiktokPrivacyLevel: TikTokPrivacyLevel | null;
+  tiktokAllowComment: boolean;
+  tiktokAllowDuet: boolean;
+  tiktokAllowStitch: boolean;
+  tiktokIsBrandOrganic: boolean;
+  tiktokIsBrandedContent: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -77,6 +93,23 @@ interface DriveWatchConfig {
 interface DriveFolder {
   id: string;
   name: string;
+}
+
+/**
+ * Map a saved Drive watch folder's TikTok columns onto the UI's TikTokSettings
+ * shape. The DB has no `disclosureEnabled` column (it's a UI-only master
+ * toggle), so we derive it: disclosure is "on" iff either brand flag is set.
+ */
+function tiktokSettingsFromWatch(data: DriveWatchConfig): TikTokSettings {
+  return {
+    privacyLevel: data.tiktokPrivacyLevel ?? "",
+    allowComment: data.tiktokAllowComment,
+    allowDuet: data.tiktokAllowDuet,
+    allowStitch: data.tiktokAllowStitch,
+    disclosureEnabled: data.tiktokIsBrandOrganic || data.tiktokIsBrandedContent,
+    isBrandOrganic: data.tiktokIsBrandOrganic,
+    isBrandedContent: data.tiktokIsBrandedContent,
+  };
 }
 
 // ─── Searchable folder picker ────────────────────────────────────────────────
@@ -210,6 +243,10 @@ export default function CreatePostPage() {
   const [customTimes, setCustomTimes] = useState<string[]>(["09:00", "12:00", "18:00"]);
   const [driveSelectedAccounts, setDriveSelectedAccounts] = useState<Set<string>>(new Set());
   const [autoApprove, setAutoApprove] = useState(true);
+  // Folder-level TikTok defaults — one config applied to every auto-scheduled
+  // TikTok post from this folder. `disclosureEnabled` is a UI-only mirror of
+  // "is either brand flag set" (the DB stores only the two brand booleans).
+  const [driveTiktok, setDriveTiktok] = useState<TikTokSettings>(DEFAULT_TIKTOK_SETTINGS);
   const [driveSaving, setDriveSaving] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
 
@@ -261,6 +298,7 @@ export default function CreatePostPage() {
           setShowFolderPicker(!data.folderId);
           setAutoApprove(data.autoApprove);
           setDriveSelectedAccounts(new Set(data.postToAccountIds));
+          setDriveTiktok(tiktokSettingsFromWatch(data));
           if (data.customTimes) {
             try {
               const parsed = JSON.parse(data.customTimes) as string[];
@@ -281,6 +319,7 @@ export default function CreatePostPage() {
           setAutoApprove(true);
           setScheduleMode("interval");
           setScheduleInterval(3);
+          setDriveTiktok(DEFAULT_TIKTOK_SETTINGS);
           const validIds = driveCampaignAccounts.map((a) => a.id);
           setDriveSelectedAccounts(new Set(validIds));
         }
@@ -340,6 +379,7 @@ export default function CreatePostPage() {
             .then((r) => (r.ok ? r.json() : null))
             .then((data: DriveWatchConfig | null) => {
               setDriveWatch(data);
+              if (data) setDriveTiktok(tiktokSettingsFromWatch(data));
               toast.success("Google Drive connected!");
               setShowFolderPicker(true);
               fetchDriveFolders();
@@ -383,7 +423,12 @@ export default function CreatePostPage() {
         if (driveCampaignId) {
           fetch(`/api/campaigns/${driveCampaignId}/drive-watch`)
             .then((r) => (r.ok ? r.json() : null))
-            .then((data: DriveWatchConfig | null) => { if (data) setDriveWatch(data); })
+            .then((data: DriveWatchConfig | null) => {
+              if (data) {
+                setDriveWatch(data);
+                setDriveTiktok(tiktokSettingsFromWatch(data));
+              }
+            })
             .catch(() => {});
         }
       }
@@ -468,6 +513,20 @@ export default function CreatePostPage() {
       return;
     }
 
+    // If any selected account is TikTok, the folder's TikTok defaults must be
+    // complete — otherwise the worker silently skips those accounts at
+    // schedule time (it requires a privacy level). Block the save with the
+    // same rules the manual composer enforces.
+    const hasTikTok = driveCampaignAccounts.some(
+      (a) => a.platform === "TIKTOK" && driveSelectedAccounts.has(a.id),
+    );
+    if (hasTikTok && !isTikTokSettingsValid(driveTiktok)) {
+      toast.error(
+        "Finish the TikTok settings below — pick who can view, and if disclosure is on choose at least one content type.",
+      );
+      return;
+    }
+
     setDriveSaving(true);
     try {
       const method = driveWatch ? "PATCH" : "POST";
@@ -486,6 +545,19 @@ export default function CreatePostPage() {
       } else {
         body.customTimes = customTimes;
         body.scheduleInterval = null;
+      }
+
+      // Persist the folder-level TikTok defaults whenever a TikTok account is
+      // in the mix. `disclosureEnabled` is UI-only, so we send only the two
+      // brand booleans (cleared when disclosure is off, since toggling it off
+      // already resets them in the TikTokPostSettings component).
+      if (hasTikTok) {
+        body.tiktokPrivacyLevel = driveTiktok.privacyLevel || null;
+        body.tiktokAllowComment = driveTiktok.allowComment;
+        body.tiktokAllowDuet = driveTiktok.allowDuet;
+        body.tiktokAllowStitch = driveTiktok.allowStitch;
+        body.tiktokIsBrandOrganic = driveTiktok.isBrandOrganic;
+        body.tiktokIsBrandedContent = driveTiktok.isBrandedContent;
       }
 
       const res = await fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
@@ -1032,6 +1104,45 @@ export default function CreatePostPage() {
                         </div>
                       )}
                     </div>
+
+                    {/* TikTok settings — folder-level defaults applied to every
+                        TikTok video this folder auto-posts. Only shown when a
+                        TikTok account is selected. One config is shared across
+                        all selected TikTok accounts (the worker stores it on
+                        the watch folder and applies it to each TikTok target). */}
+                    {(() => {
+                      const ttAccounts = driveCampaignAccounts.filter(
+                        (a) =>
+                          a.platform === "TIKTOK" &&
+                          driveSelectedAccounts.has(a.id),
+                      );
+                      if (ttAccounts.length === 0) return null;
+                      const rep = ttAccounts[0];
+                      return (
+                        <div className="space-y-2">
+                          <div className="flex items-center gap-2">
+                            <TikTokIcon className="w-4 h-4 fill-current text-themed" />
+                            <h3 className="text-sm font-medium text-themed-muted">
+                              TikTok settings
+                            </h3>
+                          </div>
+                          <p className="text-xs text-themed-dim">
+                            These apply to every TikTok video this folder
+                            auto-posts
+                            {ttAccounts.length > 1
+                              ? ` (shared across all ${ttAccounts.length} selected TikTok accounts).`
+                              : "."}
+                          </p>
+                          <TikTokPostSettings
+                            key={rep.id}
+                            accountId={rep.id}
+                            username={rep.username}
+                            settings={driveTiktok}
+                            onChange={setDriveTiktok}
+                          />
+                        </div>
+                      );
+                    })()}
 
                     {/* Action buttons */}
                     <div className="flex items-center gap-3 pt-2">
