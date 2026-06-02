@@ -78,6 +78,10 @@ model User {
   // success emails reach everyone unless they explicitly disable them.
   emailOnPostSuccess Boolean @default(true)
   emailOnPostFailure Boolean @default(true)
+  /// Warm-up reminder email, sent ~5 min before a scheduled post goes live,
+  /// telling the user to warm up the accounts the post will publish to.
+  /// Defaults ON; users can disable it in Settings.
+  emailOnPostReminder Boolean @default(true)
 
   /// Delivery status from Resend / SES bounce + complaint webhooks.
   /// "ok"         — no delivery problems recorded

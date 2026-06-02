@@ -6,7 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
-import { postQueue } from "@/lib/queue";
+import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -322,6 +322,10 @@ export async function POST(req: NextRequest) {
       { scheduledPostId: post.id } satisfies PublishJobData,
       { delay: delayMs, jobId }
     );
+
+    // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner
+    // than that). Tells the user to warm up the accounts this post targets.
+    await enqueuePostReminder(post.id, scheduledDate);
 
     // Warmup is enqueued by the publish worker (the SINGLE authoritative
     // enqueue site — worker/index.ts), which runs the pre-post warmup right

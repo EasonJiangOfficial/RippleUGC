@@ -28,6 +28,7 @@ export const ALERT_SOURCES = {
   SCRAPE_CREATOR: "worker/scrape-creator",
   ENGAGEMENT: "worker/engagement",
   WARMUP: "worker/warmup",
+  POST_REMINDER: "worker/post-reminder",
   DRIVE_WATCH: "worker/drive-watch",
   WORKER_PROCESS: "worker/process",
   MATCH_VIDEOS: "worker/match-videos",

@@ -28,11 +28,17 @@ import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh"
 import {
   sendFailureEmail,
   sendPostSuccessEmail,
+  sendWarmupReminderEmail,
   sendTokenExpiryEmail,
   sendTrialExpiryEmail,
   type TargetSummary,
 } from "@/lib/notifications";
-import type { PublishJobData, EngagementJobData, MatchJobData } from "@/lib/queue";
+import type {
+  PublishJobData,
+  EngagementJobData,
+  MatchJobData,
+  PostReminderJobData,
+} from "@/lib/queue";
 import {
   postQueue,
   driveWatchQueue,
@@ -1991,6 +1997,73 @@ const driveWatchWorker = new Worker(
 );
 
 attachWorkerEventAlerts(driveWatchWorker, ALERT_SOURCES.DRIVE_WATCH);
+
+// ─── Post warm-up reminder worker ───────────────────────────────────────────
+// Fires ~5 min before a scheduled post goes live (enqueued by the scheduling
+// routes). Emails the owner the accounts the post will publish to so they can
+// warm them up. Writes to the EmailOutbox (idempotent), drained by the email
+// worker. A stale-guard skips posts that are no longer SCHEDULED (cancelled,
+// published, deleted, or rescheduled — reschedule removes + re-adds this job).
+const postReminderWorker = new Worker<PostReminderJobData, void>(
+  "post-reminder",
+  withWorkerAlerts<PostReminderJobData, void>(
+    { source: ALERT_SOURCES.POST_REMINDER },
+    async (job) => {
+      const { scheduledPostId } = job.data;
+      const post = await prisma.scheduledPost.findUnique({
+        where: { id: scheduledPostId },
+        select: {
+          id: true,
+          status: true,
+          user: {
+            select: { email: true, name: true, emailOnPostReminder: true },
+          },
+          campaign: { select: { name: true } },
+          targets: {
+            select: {
+              connectedAccount: {
+                select: { platform: true, username: true },
+              },
+            },
+          },
+        },
+      });
+
+      // Only remind for a post that is still going to publish.
+      if (!post || post.status !== "SCHEDULED") return;
+      if (!post.user?.email || !post.user.emailOnPostReminder) return;
+
+      // Dedupe target accounts (platform+username) and drop any nulls.
+      const seen = new Set<string>();
+      const accounts = post.targets
+        .map((t) => t.connectedAccount)
+        .filter(
+          (a): a is { platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE"; username: string } =>
+            a != null,
+        )
+        .filter((a) => {
+          const key = `${a.platform}:${a.username}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+      if (accounts.length === 0) return;
+
+      await sendWarmupReminderEmail(
+        post.user.email,
+        post.id,
+        post.campaign?.name ?? "your campaign",
+        accounts,
+        { firstName: post.user.name ?? null },
+      );
+      console.log(
+        `[post-reminder] queued warm-up reminder for post ${post.id} (${accounts.length} account(s))`,
+      );
+    },
+  ),
+  { connection: getRedisConnection(), concurrency: 5 },
+);
+attachWorkerEventAlerts(postReminderWorker, ALERT_SOURCES.POST_REMINDER);
 
 type DriveWatchFolderWithRelations = Awaited<
   ReturnType<typeof prisma.driveWatchFolder.findMany>

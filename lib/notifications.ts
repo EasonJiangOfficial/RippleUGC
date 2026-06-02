@@ -419,6 +419,85 @@ export async function sendPostSuccessEmail(
   await enqueueEmail({ messageKey, to, subject, html });
 }
 
+// ─── Warm-up reminder (sent ~5 min before a scheduled post goes live) ────────
+
+export interface ReminderAccount {
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  username: string;
+}
+
+function reminderFooter(): string {
+  const settingsUrl = `${process.env.NEXTAUTH_URL ?? ""}/settings`;
+  return `
+    <p style="color:${EMAIL_BRAND.faint};font-size:12px;margin-top:24px;line-height:1.5;">
+      You're receiving this because warm-up reminders are enabled.
+      <a href="${esc(settingsUrl)}" style="color:${EMAIL_BRAND.body};text-decoration:underline;">Manage email preferences</a>.
+    </p>
+  `;
+}
+
+function renderWarmupAccountsList(accounts: ReminderAccount[]): string {
+  const rows = accounts
+    .map(
+      (a) => `
+      <tr><td style="padding:5px 0;">
+        <span style="display:inline-flex;align-items:center;gap:8px;color:${EMAIL_BRAND.faint};">
+          ${platformGlyph(a.platform)}
+          <span style="color:${EMAIL_BRAND.ink};font-weight:500;">${platformLabel(a.platform)}</span>
+          <span style="color:${EMAIL_BRAND.body};">@${esc(a.username)}</span>
+        </span>
+      </td></tr>`,
+    )
+    .join("");
+  return `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;margin:8px 0 20px;">${rows}</table>`;
+}
+
+function renderWarmupReminderHtml(
+  scheduledPostId: string,
+  campaignName: string,
+  accounts: ReminderAccount[],
+  options: PostEmailOptions,
+): { subject: string; html: string } {
+  const url = `${process.env.NEXTAUTH_URL ?? ""}/posts/${scheduledPostId}`;
+  const subject = "Warm up your accounts — your post goes live in ~5 min";
+  return {
+    subject,
+    html: emailShell(
+      `${emailEyebrow()}
+       ${emailHeading("Time to warm up your accounts")}
+       <p style="color:${EMAIL_BRAND.body};margin:0 0 16px;line-height:1.55;font-size:15px;">${greeting(options.firstName ?? null)} your scheduled post for <strong style="color:${EMAIL_BRAND.ink};">${esc(campaignName)}</strong> goes live in about 5 minutes. Open these accounts now and scroll / like a few posts for a minute or two so your post lands naturally:</p>
+       ${renderWarmupAccountsList(accounts)}
+       ${emailButton(esc(url), "Open RippleUGC")}
+       ${reminderFooter()}`,
+      560,
+    ),
+  };
+}
+
+/**
+ * Email the post owner ~5 min before go-live, listing the accounts the post
+ * will publish to so they can warm them up. Writes to the EmailOutbox
+ * (idempotent on messageKey `warmup-reminder:<postId>` — at most one per post).
+ */
+export async function sendWarmupReminderEmail(
+  to: string,
+  scheduledPostId: string,
+  campaignName: string,
+  accounts: ReminderAccount[],
+  options: PostEmailOptions = {},
+): Promise<void> {
+  if (accounts.length === 0) return;
+  if (await isSuppressed(to)) return;
+  const { subject, html } = renderWarmupReminderHtml(
+    scheduledPostId,
+    campaignName,
+    accounts,
+    options,
+  );
+  const messageKey = `warmup-reminder:${scheduledPostId}`;
+  await enqueueEmail({ messageKey, to, subject, html });
+}
+
 function renderFailureHtml(
   scheduledPostId: string,
   targets: TargetSummary[],

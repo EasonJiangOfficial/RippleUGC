@@ -38,6 +38,7 @@ interface UserProfile {
   createdAt: string;
   emailOnPostSuccess: boolean;
   emailOnPostFailure: boolean;
+  emailOnPostReminder: boolean;
   _count: {
     connectedAccounts: number;
     scheduledPosts: number;
@@ -81,7 +82,7 @@ export default function SettingsPage() {
   // being persisted so the user gets immediate visual feedback without
   // disabling both toggles at once.
   const [savingPref, setSavingPref] = useState<
-    "emailOnPostSuccess" | "emailOnPostFailure" | null
+    "emailOnPostSuccess" | "emailOnPostFailure" | "emailOnPostReminder" | null
   >(null);
 
   useEffect(() => {
@@ -148,7 +149,7 @@ export default function SettingsPage() {
   };
 
   const handleToggleEmailPref = async (
-    key: "emailOnPostSuccess" | "emailOnPostFailure",
+    key: "emailOnPostSuccess" | "emailOnPostFailure" | "emailOnPostReminder",
     next: boolean,
   ) => {
     if (!profile) return;
@@ -503,6 +504,28 @@ export default function SettingsPage() {
                 handleToggleEmailPref("emailOnPostFailure", e.target.checked)
               }
               aria-label="Email on post failure"
+              className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-themed">
+                Remind me to warm up my accounts before a post goes live
+              </p>
+              <p className="text-xs text-themed-muted mt-0.5">
+                Sent about 5 minutes before a scheduled post publishes, listing
+                the accounts to open and warm up first.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={profile?.emailOnPostReminder ?? true}
+              disabled={savingPref === "emailOnPostReminder"}
+              onChange={(e) =>
+                handleToggleEmailPref("emailOnPostReminder", e.target.checked)
+              }
+              aria-label="Email warm-up reminder before a post goes live"
               className="h-5 w-5 shrink-0 cursor-pointer accent-purple-500 disabled:opacity-50"
             />
           </div>
