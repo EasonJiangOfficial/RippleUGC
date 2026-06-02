@@ -734,24 +734,49 @@ export default function CampaignDetailPage() {
     // popup, run the same poll. Works even if postMessage and localStorage
     // signals both fail (COOP headers, popup blockers) — and covers PFM's
     // hosted success page, where those signals never fire.
-    const focusHandler = () => {
-      if (oauthPendingRef.current) {
+    const startPendingPoll = () => {
+      if (oauthPendingRef.current && !pollingActiveRef.current) {
         oauthPendingRef.current = false;
         const platform = pendingPlatformRef.current;
         if (platform) void runConnectPolling(platform);
       }
     };
+    const focusHandler = () => startPendingPoll();
+    // visibilitychange is the most reliable "returned to this tab" signal —
+    // it fires when the OAuth popup closes / the user switches back even when
+    // window `focus` doesn't, and covers PFM's hosted (COOP) redirect where
+    // postMessage + storage never reach the opener. Without it the spinner can
+    // hang until a manual refresh.
+    const visibilityHandler = () => {
+      if (document.visibilityState === "visible") startPendingPoll();
+    };
 
     window.addEventListener("message", messageHandler);
     window.addEventListener("storage", storageHandler);
     window.addEventListener("focus", focusHandler);
+    document.addEventListener("visibilitychange", visibilityHandler);
     return () => {
       window.removeEventListener("message", messageHandler);
       window.removeEventListener("storage", storageHandler);
       window.removeEventListener("focus", focusHandler);
+      document.removeEventListener("visibilitychange", visibilityHandler);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Safety net: once the connecting account actually appears in the campaign
+  // data — via the polling loop, a visibility re-fetch, or any other fetch —
+  // the blocking "Connecting account…" spinner must clear, no matter which
+  // OAuth signal (or watchdog) delivered it. This guarantees the spinner can't
+  // linger once the account is present, which is the symptom users hit when
+  // PFM's hosted redirect drops the postMessage/storage signal.
+  useEffect(() => {
+    if (!connectingPlatform) return;
+    const present = (campaign?.connectedAccounts ?? []).some(
+      (a) => a.platform.toUpperCase() === connectingPlatform,
+    );
+    if (present) setConnectingPlatform(null);
+  }, [campaign, connectingPlatform]);
 
   // Returns the fresh campaign object (or null) so callers — notably the
   // post-connect polling loop — can inspect connectedAccounts without
