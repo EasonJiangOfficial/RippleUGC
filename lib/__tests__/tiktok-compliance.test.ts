@@ -24,11 +24,14 @@ interface TikTokSettings {
   isBrandedContent: boolean;
 }
 
+// Mirrors the SHIPPED DEFAULT_TIKTOK_SETTINGS — pre-filled to a public post
+// with interactions on so creators don't click through every field. The
+// validator still requires a non-empty privacy level (see the "" case below).
 const DEFAULTS: TikTokSettings = {
-  privacyLevel: "",
-  allowComment: false,
-  allowDuet: false,
-  allowStitch: false,
+  privacyLevel: "PUBLIC_TO_EVERYONE",
+  allowComment: true,
+  allowDuet: true,
+  allowStitch: true,
   disclosureEnabled: false,
   isBrandOrganic: false,
   isBrandedContent: false,
@@ -57,9 +60,13 @@ function publishGuard(opts: {
   return { ok: true };
 }
 
-describe("TikTok Point 2 — privacy must be selected (no default)", () => {
-  it("defaults are invalid (privacy empty)", () => {
-    expect(isTikTokSettingsValid(DEFAULTS)).toBe(false);
+describe("TikTok Point 2 — validator requires a non-empty privacy level", () => {
+  it("is invalid when privacy is empty (e.g. cleared by branded content)", () => {
+    expect(isTikTokSettingsValid({ ...DEFAULTS, privacyLevel: "" })).toBe(false);
+  });
+
+  it("shipped defaults are valid (pre-filled to public)", () => {
+    expect(isTikTokSettingsValid(DEFAULTS)).toBe(true);
   });
 
   it("becomes valid when user picks a public privacy level", () => {
@@ -81,11 +88,11 @@ describe("TikTok Point 2 — privacy must be selected (no default)", () => {
   });
 });
 
-describe("TikTok Point 2 — interaction toggles default OFF", () => {
-  it("DEFAULTS has all three interaction toggles OFF", () => {
-    expect(DEFAULTS.allowComment).toBe(false);
-    expect(DEFAULTS.allowDuet).toBe(false);
-    expect(DEFAULTS.allowStitch).toBe(false);
+describe("TikTok — interaction toggles default ON", () => {
+  it("shipped DEFAULTS enable comment, duet, and stitch (zero-click public post)", () => {
+    expect(DEFAULTS.allowComment).toBe(true);
+    expect(DEFAULTS.allowDuet).toBe(true);
+    expect(DEFAULTS.allowStitch).toBe(true);
   });
 });
 

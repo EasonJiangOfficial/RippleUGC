@@ -5,11 +5,12 @@
  *   - Title (≤ 100 chars; prefilled from the caption's first line)
  *   - Privacy (Public / Unlisted / Private)
  *   - Category (curated subset of YouTube videoCategory ids)
- *   - Made for kids (COPPA — a required choice, no default)
+ *   - Made for kids (COPPA — defaults to "No", the common UGC case)
  *
- * One instance per selected YouTube account. The made-for-kids choice has
- * NO default: leaving it unset is a COPPA compliance gap, so the planner
- * blocks submit until the user explicitly picks Yes or No.
+ * One instance per selected YouTube account. The made-for-kids choice
+ * defaults to "No" (not made for kids) so creators aren't forced to pick on
+ * every upload, but the toggle stays visible so it's a reviewable default
+ * the user can flip to "Yes" before posting.
  */
 "use client";
 
@@ -47,7 +48,11 @@ export const DEFAULT_YOUTUBE_SETTINGS: YouTubeSettings = {
   title: "",
   privacy: "public",
   categoryId: DEFAULT_YOUTUBE_CATEGORY_ID, // People & Blogs
-  madeForKids: null, // COPPA — user MUST choose explicitly
+  // Default to "not made for kids" — the common case for UGC creators, so
+  // they aren't forced to pick on every upload. Stays editable; the
+  // made-for-kids toggle is still shown so it's a reviewable default, not a
+  // hidden one.
+  madeForKids: false,
 };
 
 /**
