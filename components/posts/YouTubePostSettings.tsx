@@ -84,6 +84,13 @@ interface Props {
    * Title / privacy / made-for-kids are always shown (all required by PFM).
    */
   showCategory?: boolean;
+  /**
+   * Hide the per-post Title field. Used by the Google Drive folder-level
+   * defaults, where there is no single title — the worker derives each
+   * auto-imported video's title from its filename. Defaults to true (the
+   * per-post planner always shows it).
+   */
+  showTitle?: boolean;
 }
 
 export function YouTubePostSettings({
@@ -92,6 +99,7 @@ export function YouTubePostSettings({
   settings,
   onChange,
   showCategory = false,
+  showTitle = true,
 }: Props) {
   const update = (patch: Partial<YouTubeSettings>): void =>
     onChange({ ...settings, ...patch });
@@ -124,37 +132,40 @@ export function YouTubePostSettings({
         </div>
       </div>
 
-      {/* Title */}
-      <div>
-        <label className="block text-sm font-medium text-themed mb-1">
-          Title <span className="text-red-400">*</span>
-        </label>
-        <input
-          type="text"
-          value={title}
-          maxLength={TITLE_MAX_LEN + 20 /* allow overrun so the warning shows */}
-          onChange={(e) => update({ title: e.target.value })}
-          placeholder="Video title for YouTube"
-          className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
-          data-testid={`youtube-title-${accountId}`}
-        />
-        <div className="flex items-center justify-between mt-1">
-          <span className="text-xs text-themed-dim">
-            {titleMissing
-              ? "Title is required."
-              : titleTooLong
-                ? "Title is too long — YouTube allows 100 characters."
-                : ""}
-          </span>
-          <span
-            className={`text-xs ${
-              titleTooLong ? "text-red-400" : "text-themed-dim"
-            }`}
-          >
-            {title.length}/{TITLE_MAX_LEN}
-          </span>
+      {/* Title — hidden for folder-level Drive defaults (title derives from
+          each video's filename there). */}
+      {showTitle && (
+        <div>
+          <label className="block text-sm font-medium text-themed mb-1">
+            Title <span className="text-red-400">*</span>
+          </label>
+          <input
+            type="text"
+            value={title}
+            maxLength={TITLE_MAX_LEN + 20 /* allow overrun so the warning shows */}
+            onChange={(e) => update({ title: e.target.value })}
+            placeholder="Video title for YouTube"
+            className="w-full bg-transparent border border-themed rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+            data-testid={`youtube-title-${accountId}`}
+          />
+          <div className="flex items-center justify-between mt-1">
+            <span className="text-xs text-themed-dim">
+              {titleMissing
+                ? "Title is required."
+                : titleTooLong
+                  ? "Title is too long — YouTube allows 100 characters."
+                  : ""}
+            </span>
+            <span
+              className={`text-xs ${
+                titleTooLong ? "text-red-400" : "text-themed-dim"
+              }`}
+            >
+              {title.length}/{TITLE_MAX_LEN}
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Privacy */}
       <div>
