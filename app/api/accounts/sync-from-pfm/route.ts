@@ -18,6 +18,9 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import axios from "axios";
 import { reconcilePfmAccounts } from "@/lib/providers/pfm-reconcile";
+import type { Platform } from "@prisma/client";
+
+const VALID_PLATFORMS: Platform[] = ["INSTAGRAM", "TIKTOK", "YOUTUBE"];
 
 function getApiKey(): string | null {
   return process.env.POST_FOR_ME_API_KEY ?? null;
@@ -38,6 +41,15 @@ export async function POST(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const campaignIdParam = searchParams.get("campaignId") || null;
   const attachExplicit = searchParams.get("attach") === "true";
+  // The platform the user actually clicked to connect. REQUIRED for an
+  // explicit attach: the reconciler only binds an account to the campaign
+  // when its platform matches this, so a "TikTok" connect can never attach a
+  // stray YouTube channel PFM happened to import. Passive sync omits it.
+  const platformRaw = searchParams.get("platform")?.toUpperCase();
+  const connectedPlatform =
+    platformRaw && VALID_PLATFORMS.includes(platformRaw as Platform)
+      ? (platformRaw as Platform)
+      : null;
 
   // Validate the campaign actually belongs to this user before we assign
   // rows to it — defense against URL-tampering trying to attach an
@@ -68,16 +80,21 @@ export async function POST(req: NextRequest) {
     // All the upsert / adopt-only-campaign / conflict-guard logic lives in
     // the shared reconciler so this route and the OAuth callback can't
     // diverge. `attachCampaignId` is null in passive mode.
-    const { created, updated, pfmCount } = await reconcilePfmAccounts({
-      userId: userId!,
-      attachCampaignId: writeCampaignId ? validCampaignId : null,
-    });
+    const { created, updated, pfmCount, requestedPlatformPresent } =
+      await reconcilePfmAccounts({
+        userId: userId!,
+        attachCampaignId: writeCampaignId ? validCampaignId : null,
+        connectedPlatform,
+      });
 
     return NextResponse.json({
       created,
       updated,
       total: created.length + updated.length,
       pfmCount,
+      // false when a typed connect (platform param present) returned no
+      // account on that platform → the client shows a wrong-account message.
+      requestedPlatformPresent,
     });
   } catch (err: unknown) {
     const detail =

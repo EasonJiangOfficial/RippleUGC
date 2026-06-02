@@ -59,6 +59,16 @@ export interface ReconcileResult {
   created: ReconciledRow[];
   updated: ReconciledRow[];
   pfmCount: number;
+  /**
+   * For a typed connect (connectedPlatform set): did PFM actually return an
+   * account on the platform the user clicked? false means the connect linked
+   * a DIFFERENT platform (e.g. clicked TikTok but only a YouTube channel came
+   * back because a Google account was signed into the browser) — the caller
+   * should surface a "wrong account / no <platform> linked" message instead of
+   * a false success. Always false for passive reconcile (connectedPlatform
+   * null), where no specific platform was requested.
+   */
+  requestedPlatformPresent: boolean;
 }
 
 /**
@@ -109,6 +119,15 @@ export async function reconcilePfmAccounts(args: {
   );
 
   const pfmAccounts = res.data?.data ?? [];
+  // Did the connect the user actually clicked yield an account on that
+  // platform? Used by the caller to detect a wrong-platform connect (clicked
+  // TikTok, only a YouTube channel came back) and show a clear message instead
+  // of a false success.
+  const requestedPlatformPresent =
+    connectedPlatform != null &&
+    pfmAccounts.some(
+      (sa) => PLATFORM_SLUG_TO_ENUM[sa.platform] === connectedPlatform,
+    );
   const created: ReconciledRow[] = [];
   const updated: ReconciledRow[] = [];
   // Accounts whose feed must be synced after the response — collected so the
@@ -136,7 +155,24 @@ export async function reconcilePfmAccounts(args: {
     // One IG + one TikTok per campaign. If the target campaign already has
     // an active account on this platform, don't write campaignId — the new
     // account stays orphaned for the user to assign via the dropdown.
-    let canAttach = attachCampaignId !== null;
+    //
+    // REGRESSION FENCE (the wrong-platform connect bug): only ever attach an
+    // account to the campaign when it is on the SAME platform the user
+    // actually clicked to connect (connectedPlatform). Before the May-2026
+    // reconcile rework, the connect callback was hard-scoped to the requested
+    // platform — `findRecentSocialAccount(userId, platform)` + `upsert({
+    // platform })` — so a TikTok connect could never touch a YouTube account.
+    // The rework replaced that with "pull EVERY PFM account and attach any
+    // orphan", which let a YouTube channel (authorized via a signed-in Google
+    // account during a "TikTok" connect — PFM imports every account the
+    // browser session can access) get bound to the campaign. Re-fence it:
+    // attaching requires a known connect platform AND a platform match.
+    // Passive reconcile (connectedPlatform == null) attaches nothing, exactly
+    // as the dedicated passive path always did.
+    let canAttach =
+      attachCampaignId !== null &&
+      connectedPlatform != null &&
+      platform === connectedPlatform;
     // A NEWLY-connected account on the just-connected platform is the one the
     // user explicitly chose in PFM's chooser for THIS campaign — it must win
     // the slot over any older account already bound there.
@@ -291,5 +327,10 @@ export async function reconcilePfmAccounts(args: {
     });
   }
 
-  return { created, updated, pfmCount: pfmAccounts.length };
+  return {
+    created,
+    updated,
+    pfmCount: pfmAccounts.length,
+    requestedPlatformPresent,
+  };
 }
