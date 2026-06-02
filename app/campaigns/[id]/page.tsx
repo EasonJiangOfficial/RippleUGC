@@ -371,6 +371,8 @@ export default function CampaignDetailPage() {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [savingName, setSavingName] = useState(false);
+  const [colorPickerOpen, setColorPickerOpen] = useState(false);
+  const [savingColor, setSavingColor] = useState(false);
   const [editingHashtags, setEditingHashtags] = useState(false);
   const [draftHashtags, setDraftHashtags] = useState("");
   const [savingHashtags, setSavingHashtags] = useState(false);
@@ -895,6 +897,34 @@ export default function CampaignDetailPage() {
     }
   };
 
+  const handleSaveColor = async (nextColor: string) => {
+    if (nextColor === campaign?.color) {
+      setColorPickerOpen(false);
+      return;
+    }
+    setSavingColor(true);
+    try {
+      const res = await fetch(`/api/campaigns/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ color: nextColor }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setCampaign((prev) => (prev ? { ...prev, color: data.color } : prev));
+        setColorPickerOpen(false);
+        toast.success("Campaign color updated");
+      } else {
+        const msg = typeof data.error === "string" ? data.error : "Failed to update color";
+        toast.error(msg);
+      }
+    } catch {
+      toast.error("Network error — could not update color");
+    } finally {
+      setSavingColor(false);
+    }
+  };
+
   const handleSaveHashtags = async () => {
     setSavingHashtags(true);
     try {
@@ -1276,7 +1306,50 @@ export default function CampaignDetailPage() {
           Campaigns
         </Link>
         <div className="flex items-center gap-4">
-          <div className="w-4 h-12 rounded-full shrink-0" style={{ backgroundColor: accentColor }} />
+          {/* Color accent — click to recolor (self-serve campaigns only;
+              brand campaigns own their color, stripped server-side). */}
+          {campaign.brandId ? (
+            <div className="w-4 h-12 rounded-full shrink-0" style={{ backgroundColor: accentColor }} />
+          ) : (
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setColorPickerOpen((o) => !o)}
+                className="w-4 h-12 rounded-full transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--background)] focus:ring-blue-500"
+                style={{ backgroundColor: accentColor }}
+                title="Change campaign color"
+                aria-label="Change campaign color"
+              />
+              {colorPickerOpen && (
+                <>
+                  {/* click-away */}
+                  <div
+                    className="fixed inset-0 z-10"
+                    onClick={() => setColorPickerOpen(false)}
+                  />
+                  <div className="absolute left-0 top-14 z-20 p-2 rounded-xl glass-panel border border-themed shadow-lg">
+                    <div className="grid grid-cols-4 gap-2">
+                      {["#2563eb", "#3b82f6", "#8b5cf6", "#10b981", "#f59e0b", "#ef4444", "#06b6d4", "#84cc16"].map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          disabled={savingColor}
+                          onClick={() => handleSaveColor(c)}
+                          className={`w-7 h-7 rounded-full transition-transform hover:scale-110 disabled:opacity-50 ${
+                            (campaign.color ?? "#2563eb").toLowerCase() === c.toLowerCase()
+                              ? "ring-2 ring-offset-2 ring-offset-[var(--background)] ring-themed"
+                              : ""
+                          }`}
+                          style={{ backgroundColor: c }}
+                          aria-label={`Set color ${c}`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           <div className="min-w-0">
             {editingName ? (
               <div className="flex flex-wrap items-center gap-2">
