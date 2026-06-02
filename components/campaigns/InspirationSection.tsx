@@ -78,7 +78,20 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
       const res = await fetch(`/api/campaigns/${campaignId}/inspiration`);
       if (!res.ok) throw new Error("Failed to load inspiration sources");
       const data = await res.json();
-      setSources(data.sources);
+      const fresh: InspirationSourceData[] = data.sources;
+      setSources(fresh);
+      // Seed the loading set from any source still mid-scrape (no videos AND
+      // never scraped). This makes a pending scrape show "Fetching videos…"
+      // and start polling even after a page reload — the user shouldn't have
+      // to refresh to see it resolve. Failed scrapes (lastScrapedAt set) are
+      // excluded so they surface their error instead of spinning forever.
+      setScrapingSourceIds((prev) => {
+        const next = new Set(prev);
+        for (const s of fresh) {
+          if (s.videos.length === 0 && !s.lastScrapedAt) next.add(s.id);
+        }
+        return next;
+      });
     } catch (err: any) {
       setError(err.message);
     } finally {

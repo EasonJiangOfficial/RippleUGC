@@ -144,8 +144,12 @@ export async function POST(req: NextRequest, { params }: Params) {
     );
   }
 
-  // Scrape if creator is new OR was never successfully scraped (retry previous failures)
-  const needsScrape = isNewCreator || !creator.lastScrapedAt;
+  // Scrape if creator is new, was never scraped, OR the last scrape FAILED
+  // (scrapeError set). A failed scrape still stamps lastScrapedAt, so without
+  // the scrapeError check a creator that errored (e.g. the worker was down or
+  // missing RAPIDAPI_KEY) would be stuck at 0 videos forever — re-adding it
+  // would no-op. Including scrapeError lets a re-add re-trigger the scrape.
+  const needsScrape = isNewCreator || !creator.lastScrapedAt || !!creator.scrapeError;
 
   if (needsScrape) {
     // Clear previous scrape error before retrying
