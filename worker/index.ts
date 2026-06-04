@@ -15,7 +15,12 @@ import { createSignedDownloadUrl, uploadBuffer, getPublicUrl, deleteStorageObjec
 import { publishForAccount, syncPostsForAccount } from "@/lib/providers";
 import { resolveNonAdminProvider } from "@/lib/providers/registry";
 import { getPostForMePublishStatus } from "@/lib/providers/post-for-me";
-import { getNextScheduleTime } from "@/lib/drive/schedule-time";
+import {
+  getNextScheduleTime,
+  parseCustomTimes,
+  startOfDayInstant,
+  slotKey,
+} from "@/lib/drive/schedule-time";
 import {
   ensureInstagramCompatible,
   assertDecodableVideo,
@@ -2160,9 +2165,19 @@ async function processDriveWatchFolder(
     return;
   }
 
-  // Count posts already scheduled today for this campaign
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
+  // The folder's timezone defines the creator's wall clock — "today", the
+  // per-day cap, and the custom slot times are all evaluated in it. Null =
+  // legacy folder → worker-local (UTC on Railway); the tz backfill migration
+  // + client auto-heal populate it for existing folders.
+  const now = new Date();
+  const tz = folder.timezone;
+  const slots = parseCustomTimes(folder.customTimes);
+  const isCustomMode = slots.length > 0;
+
+  // Count posts already scheduled "today" (in the folder's timezone) for this
+  // campaign — the interval-mode daily cap. Using the folder tz (not the
+  // worker's local midnight) keeps the cap aligned with the creator's day.
+  const todayStart = startOfDayInstant(now, tz);
   let scheduledTodayCount = await prisma.scheduledPost.count({
     where: {
       campaignId: folder.campaignId,
@@ -2170,13 +2185,33 @@ async function processDriveWatchFolder(
     },
   });
 
-  // Track the last scheduled time for interval calculation
+  // Track the last scheduled time for interval calculation.
   const lastPost = await prisma.scheduledPost.findFirst({
     where: { campaignId: folder.campaignId },
     orderBy: { scheduledAt: "desc" },
     select: { scheduledAt: true },
   });
-  let lastScheduledAt = lastPost?.scheduledAt ?? new Date();
+  let lastScheduledAt = lastPost?.scheduledAt ?? now;
+
+  // Custom-times mode is a slot allocator: build the set of slot minutes that
+  // are already reserved for this campaign (from today onward) so new uploads
+  // fill the EARLIEST OPEN slot instead of appending after the campaign-wide
+  // latest post ("goes long"). Only statuses that still hold a future slot
+  // count; terminal / cancelled posts free their slot. Off-slot posts (e.g. a
+  // 03:15 manual post) never match a configured slot minute, so they neither
+  // block the real slots nor consume the per-day cap.
+  const occupiedSlotKeys = new Set<number>();
+  if (isCustomMode) {
+    const reserving = await prisma.scheduledPost.findMany({
+      where: {
+        campaignId: folder.campaignId,
+        status: { in: ["SCHEDULED", "PENDING_APPROVAL", "PUBLISHING"] },
+        scheduledAt: { gte: todayStart },
+      },
+      select: { scheduledAt: true },
+    });
+    for (const p of reserving) occupiedSlotKeys.add(slotKey(p.scheduledAt));
+  }
 
   // Spend guardrail: if NONE of the folder's selected accounts can actually
   // publish with the folder's current settings (TikTok needs a privacy level;
@@ -2268,7 +2303,9 @@ async function processDriveWatchFolder(
         lastScheduledAt,
         folder.campaign.dailyVideos,
         scheduledTodayCount,
-        folder.timezone,
+        tz,
+        now,
+        occupiedSlotKeys,
       );
 
       if (!scheduleTime) {
@@ -2419,11 +2456,13 @@ async function processDriveWatchFolder(
         { delay: delayMs, jobId }
       );
 
-      // Track for next iteration
+      // Track for the next file in this batch.
       lastScheduledAt = scheduleTime;
-      const scheduleDay = new Date(scheduleTime);
-      scheduleDay.setHours(0, 0, 0, 0);
-      if (scheduleDay.getTime() === todayStart.getTime()) {
+      // Reserve this slot so the next custom-mode file takes the next OPEN one.
+      occupiedSlotKeys.add(slotKey(scheduleTime));
+      // Interval-mode daily cap: count it only if it landed on the folder-tz
+      // "today" (compared in the folder's timezone, not the worker's local).
+      if (startOfDayInstant(scheduleTime, tz).getTime() === todayStart.getTime()) {
         scheduledTodayCount++;
       }
     } catch (err) {

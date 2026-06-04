@@ -349,6 +349,28 @@ export default function CreatePostPage() {
             if (data.scheduleStartTime) setScheduleStartTime(data.scheduleStartTime);
             setScheduleMode("interval");
           }
+          // Auto-heal legacy folders saved before the timezone column existed:
+          // if this folder has no timezone, capture the creator's current
+          // browser zone and persist it so the worker schedules the custom
+          // slots in their LOCAL time (not the worker's UTC). Fire-and-forget —
+          // failure is non-fatal (the next explicit save also captures it).
+          if (!data.timezone) {
+            const browserZone =
+              Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+            fetch(`/api/campaigns/${driveCampaignId}/drive-watch`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ timezone: browserZone }),
+            })
+              .then((r) => {
+                if (r.ok) {
+                  setDriveWatch((prev) =>
+                    prev ? { ...prev, timezone: browserZone } : prev,
+                  );
+                }
+              })
+              .catch(() => {});
+          }
         } else {
           // Reset form for new config
           setSelectedFolderId("");
