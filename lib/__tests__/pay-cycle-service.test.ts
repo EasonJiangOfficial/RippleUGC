@@ -72,8 +72,22 @@ function makePayCycle(campaign: Record<string, unknown>, overrides: Record<strin
  * prisma.platformPost.findMany — targets have platformPostId: null,
  * so the service's `t.platformPostId !== null` filter excludes them.
  */
-function makePost(userId: string, viewCounts: (number | null)[]) {
+// Each fixture gets a unique id — production ScheduledPosts always carry one
+// (the service query uses `include`, returning all scalars), and the pay-cycle
+// groups unmatched posts by `post.id`, so distinct posts must have distinct ids.
+let _postIdSeq = 0;
+function nextPostId(): string {
+  _postIdSeq += 1;
+  return `sp-${_postIdSeq}`;
+}
+
+function makePost(
+  userId: string,
+  viewCounts: (number | null)[],
+  id: string = nextPostId(),
+) {
   return {
+    id,
     userId,
     targets: viewCounts.map((v) => ({
       viewCount: v,
@@ -92,9 +106,11 @@ function makePostWithPlatform(
   userId: string,
   viewCounts: (number | null)[],
   connectedAccountId = "acct-snap",
-  platformPostIdPrefix = "pp"
+  platformPostIdPrefix = "pp",
+  id: string = nextPostId(),
 ) {
   return {
+    id,
     userId,
     targets: viewCounts.map((v, i) => ({
       viewCount: v,
@@ -361,12 +377,15 @@ describe("calculatePayCycleEntries", () => {
     expect(money(upsertCall.create.totalPay)).toBe(10);
   });
 
-  it("aggregates views across targets within a post", async () => {
+  it("counts a post's targets as ONE video at its best-platform views (max, not sum)", async () => {
     const campaign = makeCampaign({ paymentPerVideo: 20 });
     mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
-    // Single post with multiple targets
+    // Single post (one video) cross-posted to three platforms. The targets are
+    // the SAME video on different platforms, so it's one video paid once on the
+    // most-viewed platform — never the sum of the platforms' views.
     mockPrisma.scheduledPost.findMany.mockResolvedValue([
       {
+        id: "sp-agg",
         userId: "creator-1",
         targets: [
           { viewCount: 300, platformPostId: null, connectedAccountId: "acct-1" },
@@ -379,7 +398,62 @@ describe("calculatePayCycleEntries", () => {
     await calculatePayCycleEntries("pc-1");
 
     const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
-    expect(upsertCall.create.totalViews).toBe(500); // 300 + 200 + 0
+    expect(upsertCall.create.videoCount).toBe(1); // one video, not three
+    expect(upsertCall.create.totalViews).toBe(300); // max(300,200,0), not 500
+    expect(money(upsertCall.create.basePay)).toBe(20); // base pay charged ONCE
+  });
+
+  it("cross-platform matched video pays ONCE on its best platform (regression: payments stacking)", async () => {
+    // The reported bug: a video posted to Instagram AND TikTok with ~1k views
+    // each was counted as TWO payments and tier-matched on the SUMMED views.
+    // The cross-platform matcher links both PlatformPosts under one
+    // unifiedVideoId, so it must be ONE video paid on the most-viewed platform.
+    const campaign = makeCampaign({
+      paymentPerVideo: 20,
+      viewBonuses: [{ views: 2000, bonus: 50 }], // only triggers if views SUM
+      viewBonusMode: "ADD",
+    });
+    mockPrisma.payCycle.findUnique.mockResolvedValue(makePayCycle(campaign));
+
+    // Two separate ScheduledPosts (IG + TikTok) for the same underlying video.
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      makePostWithPlatform("creator-1", [1000], "acct-ig", "ig", "sp-ig"),
+      makePostWithPlatform("creator-1", [1200], "acct-tt", "tt", "sp-tt"),
+    ]);
+
+    // Both platform rows share unifiedVideoId "uv-1" → same video.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        connectedAccountId: "acct-ig",
+        platformPostId: "ig-0",
+        paymentPerVideoSnapshot: null,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        manualEarningsOverride: null,
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      },
+      {
+        connectedAccountId: "acct-tt",
+        platformPostId: "tt-0",
+        paymentPerVideoSnapshot: null,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "REPLACE",
+        manualEarningsOverride: null,
+        unifiedVideoLink: { unifiedVideoId: "uv-1" },
+      },
+    ]);
+
+    await calculatePayCycleEntries("pc-1");
+
+    expect(mockPrisma.payCycleEntry.upsert).toHaveBeenCalledOnce();
+    const upsertCall = mockPrisma.payCycleEntry.upsert.mock.calls[0][0];
+    expect(upsertCall.create.videoCount).toBe(1); // ONE video, not two
+    expect(upsertCall.create.totalViews).toBe(1200); // best platform, not 2200
+    expect(money(upsertCall.create.basePay)).toBe(20); // base paid once, not 40
+    expect(money(upsertCall.create.bonusPay)).toBe(0); // 1200 < 2000 → no tier
+    expect(money(upsertCall.create.totalPay)).toBe(20); // not 90 (40 + 50)
   });
 
   // ── NEW: snapshot tests ────────────────────────────────────────────────────

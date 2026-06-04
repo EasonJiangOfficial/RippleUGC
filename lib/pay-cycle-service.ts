@@ -114,6 +114,10 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
           viewBonusesSnapshot: true,
           viewBonusModeSnapshot: true,
           manualEarningsOverride: true,
+          // The cross-platform matcher links the same video's platform posts
+          // under one unifiedVideoId. We group by it below so a video posted
+          // to IG + TikTok + YouTube is paid ONCE, on its best platform.
+          unifiedVideoLink: { select: { unifiedVideoId: true } },
         },
       });
 
@@ -123,28 +127,24 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
   }
 
   /**
-   * Pick the rate to apply for ONE post. We use the snapshot from any of
-   * the post's PlatformPost rows (first one with a non-null snapshot wins),
-   * and fall back to the campaign's current rate only when no snapshot
-   * exists (legacy posts pre-Apr 2026).
-   *
-   * Each post gets its own rate — when a brand changes their pay rate
-   * mid-cycle, posts before the change keep the old rate and posts after
-   * the change get the new rate.
+   * Resolve the pay rate for a SINGLE platform-post row from its snapshot,
+   * falling back to the campaign's current rate when the row has no snapshot
+   * (legacy posts pre-Apr 2026) or the row is missing. Each row keeps the rate
+   * active when it synced, so a mid-cycle rate change applies only to posts
+   * after it.
    */
-  function resolvePostRate(post: typeof posts[number]): {
+  type PlatformPostRow = (typeof platformPostRows)[number];
+  function resolveRowRate(row: PlatformPostRow | undefined): {
     paymentPerVideo: number;
     basePayMinViews: number;
     viewBonuses: ViewBonus[];
     viewBonusMode: string;
   } {
-    for (const target of post.targets) {
-      if (target.platformPostId === null) continue;
-      const row = platformPostMap.get(`${target.connectedAccountId}:${target.platformPostId}`);
-      if (!row) continue;
+    if (row) {
       const bonuses = (row.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
-      const hasSnapshot = row.paymentPerVideoSnapshot !== null
-        || (bonuses !== null && bonuses.length > 0);
+      const hasSnapshot =
+        row.paymentPerVideoSnapshot !== null ||
+        (bonuses !== null && bonuses.length > 0);
       if (hasSnapshot) {
         return {
           // Decimal snapshot column → plain number for this single rate.
@@ -163,39 +163,60 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     };
   }
 
-  /**
-   * Compute the manual-override total for a single post (or null if the
-   * post has no override). When a post has any override set on any of its
-   * platform-post rows, we use that value as the total pay for the post —
-   * bypassing base + bonus calc. Returns a Prisma.Decimal — manualEarnings-
-   * Override is a Decimal money column (audit P1-8).
-   */
-  function pickPostOverride(post: typeof posts[number]): Prisma.Decimal | null {
-    for (const target of post.targets) {
-      if (target.platformPostId === null) continue;
-      const row = platformPostMap.get(`${target.connectedAccountId}:${target.platformPostId}`);
-      if (row && row.manualEarningsOverride !== null && row.manualEarningsOverride !== undefined) {
-        return row.manualEarningsOverride;
-      }
-    }
-    return null;
+  // Group every published platform row into VIDEO groups, keyed by the
+  // cross-platform matcher's unifiedVideoId (so the SAME video on IG + TikTok
+  // + YouTube is ONE video), falling back to the scheduled-post id for rows
+  // not yet matched. Each group is paid ONCE, on its best (most-viewed)
+  // platform. Previously the loop counted each ScheduledPost as a separate
+  // video and summed cross-platform views, so a matched cross-platform video
+  // paid base pay TWICE and tier-matched on inflated 2x views — the
+  // double-payment bug.
+  interface VideoRow {
+    viewCount: number;
+    rate: ReturnType<typeof resolveRowRate>;
+    override: Prisma.Decimal | null;
   }
-
-  // Group posts by creator so we can pick a rate per creator and aggregate
-  // views — preserving the original tier-on-aggregate-views behaviour.
-  const postsByCreator = new Map<string, typeof posts>();
+  const creatorVideoGroups = new Map<string, Map<string, VideoRow[]>>();
   for (const post of posts) {
-    const existing = postsByCreator.get(post.userId) ?? [];
-    existing.push(post);
-    postsByCreator.set(post.userId, existing);
+    // A ScheduledPost is ONE video; its targets are that video on different
+    // platforms, which the matcher links under a single unifiedVideoId (a post
+    // never spans two unified videos). Take the first non-null one. A target
+    // with no platformPostId (failed publish) contributes 0 views but stays in
+    // the post's group, so it never spawns a phantom extra video.
+    let unifiedVideoId: string | null = null;
+    const postRows: VideoRow[] = [];
+    for (const target of post.targets) {
+      const row =
+        target.platformPostId !== null
+          ? platformPostMap.get(
+              `${target.connectedAccountId}:${target.platformPostId}`,
+            )
+          : undefined;
+      if (!unifiedVideoId && row?.unifiedVideoLink?.unifiedVideoId) {
+        unifiedVideoId = row.unifiedVideoLink.unifiedVideoId;
+      }
+      postRows.push({
+        viewCount: target.viewCount ?? 0,
+        rate: resolveRowRate(row),
+        override: row?.manualEarningsOverride ?? null,
+      });
+    }
+    // Posts sharing a unifiedVideoId (the same video cross-posted as separate
+    // IG/TikTok posts, then matched) collapse into one group; unmatched posts
+    // stand alone under their own id.
+    const groupKey = unifiedVideoId ? `u:${unifiedVideoId}` : `s:${post.id}`;
+    const byKey =
+      creatorVideoGroups.get(post.userId) ?? new Map<string, VideoRow[]>();
+    const rows = byKey.get(groupKey) ?? [];
+    rows.push(...postRows);
+    byKey.set(groupKey, rows);
+    creatorVideoGroups.set(post.userId, byKey);
   }
 
-  // Delete stale PayCycleEntry rows (architecture P0-3 / P1-9): if a post was
-  // unpublished or moved out of the period since the last calculation, its
-  // creator may no longer be in `postsByCreator`. Without this, the old entry
-  // survives and closePayCycle still materialises a Payment for it. Keep only
-  // entries for creators in the freshly-recomputed set.
-  const activeCreatorIds = Array.from(postsByCreator.keys());
+  // Delete stale PayCycleEntry rows (architecture P0-3 / P1-9): a creator whose
+  // posts all left the period since the last calc won't be in the recomputed
+  // set; without this their old entry survives and closePayCycle still pays it.
+  const activeCreatorIds = Array.from(creatorVideoGroups.keys());
   await prisma.payCycleEntry.deleteMany({
     where: {
       payCycleId,
@@ -203,46 +224,42 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     },
   });
 
-  for (const [creatorId, creatorPosts] of postsByCreator) {
+  for (const [creatorId, groups] of creatorVideoGroups) {
     let videoCount = 0;
     let qualifiedVideoCount = 0;
     let totalViews = 0;
     // Money accumulators are Prisma.Decimal — exact, no float drift (audit
-    // P1-8). overrideSum is the sum of manual per-post overrides; basePaySum
-    // is accumulated per-post base pay (each post at its own snapshot rate).
+    // P1-8). overrideSum sums manual per-video overrides; basePaySum sums
+    // per-video base pay (each video at its best platform's snapshot rate).
     let overrideSum = new Prisma.Decimal(0);
     let basePaySum = new Prisma.Decimal(0);
-    // Track the highest-rate viewBonuses seen for the cycle's bonus tier — bonus
-    // is computed once per creator on aggregated views, but the tier table
-    // comes from the most recent post's snapshot to reflect the latest deal.
+    // The cycle's bonus tier table comes from the last video's snapshot (the
+    // latest deal); bonus is computed once per creator on aggregated views.
     let bonusTiers: ViewBonus[] = [];
     let bonusMode = "REPLACE";
 
-    for (const post of creatorPosts) {
-      const postViews = post.targets.reduce(
-        (sum, t) => sum + (t.viewCount ?? 0),
-        0,
-      );
+    for (const [, rows] of groups) {
+      // The platform with the MOST views drives this video's pay structure
+      // (base-pay qualification, tier table, and the views it contributes to
+      // the creator's aggregate) — never the sum across platforms.
+      const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
+      const bestViews = best.viewCount;
       videoCount += 1;
-      totalViews += postViews;
+      totalViews += bestViews;
+      bonusTiers = best.rate.viewBonuses;
+      bonusMode = best.rate.viewBonusMode;
 
-      const override = pickPostOverride(post);
+      // A manual override on ANY of the video's platform rows sets its pay.
+      const override = rows.find((r) => r.override !== null)?.override ?? null;
       if (override !== null) {
         overrideSum = overrideSum.plus(override);
         continue;
       }
 
-      // Per-post rate: locks each video to whatever rate was active when it
-      // was synced. Posts before a rate change use the old rate.
-      const postRate = resolvePostRate(post);
-      if (postViews >= postRate.basePayMinViews) {
+      if (bestViews >= best.rate.basePayMinViews) {
         qualifiedVideoCount += 1;
-        basePaySum = basePaySum.plus(postRate.paymentPerVideo);
+        basePaySum = basePaySum.plus(best.rate.paymentPerVideo);
       }
-      // Use the most recent post's bonus table for the cycle's bonus tier
-      // (creators are typically on a single bonus structure at any moment).
-      bonusTiers = postRate.viewBonuses;
-      bonusMode = postRate.viewBonusMode;
     }
 
     // Bonus tier matches on aggregated views. Override posts still contribute
