@@ -123,6 +123,27 @@ function materialize(
   return new Date(cal.year, cal.month - 1, cal.day, hour, minute, 0, 0);
 }
 
+/**
+ * The instant of local midnight (00:00) on the calendar day of `instant` —
+ * in `timeZone` if given, else the worker's local timezone (legacy behavior).
+ * Used by the worker to compute a timezone-correct "start of today" boundary
+ * for the per-day video cap and the occupied-slot query, so a creator's
+ * "today" follows their wall clock, not the worker's UTC clock.
+ */
+export function startOfDayInstant(instant: Date, timeZone: string | null): Date {
+  return materialize(calendarDate(instant, timeZone), 0, 0, timeZone);
+}
+
+/** Normalize an absolute instant to its epoch-minute — the key the slot
+ *  allocator uses to decide whether a configured slot is already taken. Both
+ *  the candidate slot instants and the existing posts' `scheduledAt` are
+ *  reduced through this, so a post lands on a slot iff their minutes match. */
+export function slotKey(instant: Date): number {
+  return Math.floor(instant.getTime() / 60000);
+}
+
+const NO_OCCUPIED_SLOTS: ReadonlySet<number> = new Set();
+
 // ─── Public API ──────────────────────────────────────────────────────────
 
 /**
@@ -154,30 +175,37 @@ export { zonedWallTimeToUtc };
 /**
  * Decide when the next auto-imported Drive video should be scheduled.
  *
- * Custom-times mode: the slot list IS the daily cadence (the planner keeps
- * exactly one slot per videos/day target). We walk forward day-by-day from
- * the later of {today, the last scheduled post} and return the first slot
- * that is both strictly after the last scheduled post AND clears the 5-min
- * publish buffer. This fills EVERY slot each day
- * (09:00 → 11:00 → … → next day 09:00 …).
+ * Custom-times mode is a SLOT ALLOCATOR, not an append cursor. The slot list
+ * is the daily cadence (the planner keeps one slot per videos/day target).
+ * We walk forward day-by-day from TODAY (in the folder's timezone) and return
+ * the EARLIEST OPEN slot — one that (a) clears the 5-min publish buffer and
+ * (b) isn't already taken by an existing post — while never exceeding the
+ * per-day cap of `min(slots, dailyVideos)`. As each Drive file in a batch is
+ * scheduled the worker adds its slot to `occupiedSlotKeys`, so the next file
+ * takes the next open slot. This fills 09:00 → 11:00 → … → next day 09:00.
+ *
+ * Why this changed: the previous logic anchored on `max(now, lastScheduledAt)`
+ * where `lastScheduledAt` was the campaign-wide MAX `scheduledAt`, and only
+ * returned slots strictly AFTER it. So a single far-future post — a manual
+ * post, a prior large batch, or a second Drive folder on the same campaign —
+ * dragged every new upload past that anchor ("goes long") instead of filling
+ * the open slots starting now. Driving off `occupiedSlotKeys` + the per-day
+ * cap fixes that and also stops off-slot posts (e.g. a 03:15 manual post) from
+ * blocking the 09:00/12:00/16:00 slots, since only exact slot minutes count as
+ * occupied.
  *
  * Slots and the interval start time are interpreted in `timeZone` (the
  * folder's IANA zone) — so the candidate compared below is an absolute
  * instant. With `timeZone` null they fall back to the worker's local tz.
  *
- * The previous logic returned `parsedTimes[0]` on `lastScheduledAt + 1 day`
- * whenever a per-day counter tripped, so any video beyond the first day's
- * remaining slots dripped one-per-day at ONLY the first slot — the bug that
- * made e.g. a 3-slot [09,12,16] schedule collapse to a single 09:00 post each
- * subsequent day. Driving purely off the slot list + lastScheduledAt also
- * stops pre-existing posts (a manual post, legacy interval rows) from eating
- * into the day's slot budget.
- *
- * Interval / default modes are unchanged (aside from the same tz handling).
+ * Interval / default modes are unchanged: they still anchor on
+ * `lastScheduledAt` + `scheduledTodayCount` and ignore `occupiedSlotKeys`.
  *
  * @param timeZone IANA zone the wall-clock times are expressed in; null →
  *   worker-local (legacy).
  * @param now Injectable clock for deterministic tests; defaults to real time.
+ * @param occupiedSlotKeys Epoch-minute keys (see {@link slotKey}) of posts
+ *   that already reserve a slot for this campaign. Custom mode only.
  */
 export function getNextScheduleTime(
   customTimes: string | null,
@@ -188,6 +216,7 @@ export function getNextScheduleTime(
   scheduledTodayCount: number,
   timeZone: string | null = null,
   now: Date = new Date(),
+  occupiedSlotKeys: ReadonlySet<number> = NO_OCCUPIED_SLOTS,
 ): Date | null {
   const startTime = scheduleStartTime ?? "09:00";
   const [startH, startM] = startTime.split(":").map(Number);
@@ -198,23 +227,35 @@ export function getNextScheduleTime(
   // ── CUSTOM TIMES ────────────────────────────────────────────────────────
   const slots = parseCustomTimes(customTimes);
   if (slots.length > 0) {
-    // Anchor on the local calendar date of the later of {now, last
-    // scheduled}, then advance a day at a time. A non-empty slot list always
-    // yields a qualifying slot within two days, so 366 is just a backstop.
-    const anchorInstant = new Date(Math.max(lastMs, now.getTime()));
-    const anchorCal = calendarDate(anchorInstant, timeZone);
+    // Per-day cap: never schedule more than the videos/day target in one day,
+    // even if the saved slot list is longer (drifted config). At least 1.
+    const perDayCap = Math.min(slots.length, Math.max(1, dailyVideos));
+    // Walk forward from TODAY (in the folder's tz). A non-empty slot list with
+    // remaining capacity always resolves within ~perDayCap days, so 366 is a
+    // backstop against an all-occupied year (effectively unreachable).
+    const startCal = calendarDate(now, timeZone);
     for (let dayOffset = 0; dayOffset < 366; dayOffset++) {
-      const cal = addDays(anchorCal, dayOffset);
+      const cal = addDays(startCal, dayOffset);
+      let filledToday = 0;
+      let firstOpen: Date | null = null;
       for (const slot of slots) {
         const [h, m] = slot.split(":").map(Number);
         const candidate = materialize(cal, h, m, timeZone);
-        const ms = candidate.getTime();
-        if (ms > lastMs && ms >= minTimeMs) {
-          return candidate;
+        if (occupiedSlotKeys.has(slotKey(candidate))) {
+          filledToday++; // this slot is already taken on this day
+          continue;
+        }
+        // First open slot that clears the publish buffer wins (slots are
+        // pre-sorted ascending, so the first qualifying one is the earliest).
+        if (firstOpen === null && candidate.getTime() >= minTimeMs) {
+          firstOpen = candidate;
         }
       }
+      if (filledToday >= perDayCap) continue; // day already at the cap
+      if (firstOpen) return firstOpen;
+      // else: every open slot today is in the past / buffer — roll to next day
     }
-    return null; // unreachable for a non-empty slot list
+    return null; // no capacity within a year (effectively unreachable)
   }
 
   // ── INTERVAL / default modes (no custom times) ──────────────────────────
