@@ -49,6 +49,7 @@ import {
   postQueue,
   driveWatchQueue,
   popularCreatorMetricRefreshQueue,
+  enqueuePostReminder,
 } from "@/lib/queue";
 // Shared Redis connection (architecture P2-1). getWorkerConnection() sets
 // `maxRetriesPerRequest: null`, which BullMQ Workers require — it was missing
@@ -2473,6 +2474,10 @@ async function processDriveWatchFolder(
         { scheduledPostId: post.id } satisfies PublishJobData,
         { delay: delayMs, jobId }
       );
+      // Parity with the manual / planner / drive-batch scheduling paths: queue
+      // the ~5-min-before warm-up reminder so Drive auto-scheduled posts get
+      // the same nudge instead of silently skipping it.
+      await enqueuePostReminder(post.id, scheduleTime);
 
       // Track for the next file in this batch.
       lastScheduledAt = scheduleTime;

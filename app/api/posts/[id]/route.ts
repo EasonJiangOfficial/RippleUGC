@@ -94,9 +94,13 @@ const patchSchema = z.object({
   // status (no transition matrix). The worker auto-syncs `POSTED` when
   // it flips status to PUBLISHED / PARTIALLY_PUBLISHED. The DB column is
   // non-null with default NOT_STARTED so we don't accept null here.
-  // FEEDBACK is a legacy phase (brand approval removed) — no longer settable.
+  // FEEDBACK is a legacy phase (brand approval removed) and renders folded into
+  // EDITING, but it MUST stay accepted here: legacy rows still carry it, and a
+  // planner drag onto/near such a row sends `creativePhase: "FEEDBACK"`.
+  // Omitting it made zod reject the whole PATCH, surfacing as the generic
+  // "Couldn't reorder post" toast when dragging a (posted) card.
   creativePhase: z
-    .enum(["NOT_STARTED", "FILMING", "EDITING", "POSTED"])
+    .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"])
     .optional(),
   // When the user manually flips stage to POSTED, they can attach the
   // live IG / TikTok URLs. We persist them on the ScheduledPost so the
