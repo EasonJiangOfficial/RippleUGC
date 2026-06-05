@@ -21,6 +21,7 @@ import {
   startOfDayInstant,
   slotKey,
 } from "@/lib/drive/schedule-time";
+import { isVideoFile } from "@/lib/drive/video-file";
 import {
   ensureInstagramCompatible,
   assertDecodableVideo,
@@ -2109,31 +2110,48 @@ async function processDriveWatchFolder(
     accessToken = decrypt(folder.driveAccessToken);
   }
 
-  // 2. Query Google Drive for new video files
-  const sinceISO = folder.lastCheckedAt?.toISOString() ?? "1970-01-01T00:00:00Z";
-  const query = `'${folder.folderId}' in parents AND mimeType contains 'video/' AND createdTime > '${sinceISO}'`;
-
-  const driveRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files?${new URLSearchParams({
-      q: query,
-      fields: "files(id,name,mimeType,size,createdTime,webContentLink)",
+  // 2. Query Google Drive for every video in the folder.
+  //
+  // We intentionally do NOT filter by `createdTime` or `mimeType` in the query:
+  //   - `createdTime > lastCheckedAt` permanently skipped files whose Drive
+  //     indexing lagged past the next poll, or that were MOVED into the folder
+  //     (createdTime stays in the past) — and a manual resync couldn't recover
+  //     them. Dedup is already handled below via the `driveFileId` marker, so
+  //     listing the full folder every poll is both correct and idempotent.
+  //   - `mimeType contains 'video/'` drops valid videos Drive reports as
+  //     `application/octet-stream`; we filter with `isVideoFile` (mime OR
+  //     extension) instead.
+  const collected: DriveFile[] = [];
+  let pageToken: string | undefined;
+  let pages = 0;
+  do {
+    const params = new URLSearchParams({
+      q: `'${folder.folderId}' in parents and trashed = false`,
+      fields: "nextPageToken,files(id,name,mimeType,size,createdTime,webContentLink)",
       orderBy: "createdTime",
-      pageSize: "50",
+      pageSize: "1000",
       includeItemsFromAllDrives: "true",
       supportsAllDrives: "true",
-    })}`,
-    {
-      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (pageToken) params.set("pageToken", pageToken);
+
+    const driveRes = await fetch(
+      `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+
+    if (!driveRes.ok) {
+      const errBody = await driveRes.text();
+      throw new Error(`Drive API error ${driveRes.status}: ${errBody}`);
     }
-  );
 
-  if (!driveRes.ok) {
-    const errBody = await driveRes.text();
-    throw new Error(`Drive API error ${driveRes.status}: ${errBody}`);
-  }
+    const driveData = await driveRes.json();
+    for (const f of (driveData.files ?? []) as DriveFile[]) collected.push(f);
+    pageToken = driveData.nextPageToken;
+    pages += 1;
+  } while (pageToken && pages < 20);
 
-  const driveData = await driveRes.json();
-  const allFiles: DriveFile[] = driveData.files ?? [];
+  const allFiles: DriveFile[] = collected.filter((f) => isVideoFile(f.name, f.mimeType));
 
   if (allFiles.length === 0) {
     console.log(`${label} No new videos found`);

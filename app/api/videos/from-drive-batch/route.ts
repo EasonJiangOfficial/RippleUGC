@@ -248,7 +248,9 @@ export async function POST(req: NextRequest) {
       // Upload to Supabase Storage
       await uploadBuffer(storagePath, buffer, mimeType);
 
-      // Create Video record
+      // Create Video record. Persist driveFileId so the auto-watch worker's
+      // dedup recognizes batch-imported files and never re-imports them as
+      // duplicates (the watcher lists the whole folder and skips known IDs).
       await prisma.video.create({
         data: {
           id: videoId,
@@ -257,6 +259,7 @@ export async function POST(req: NextRequest) {
           storagePath,
           sizeBytes: BigInt(buffer.length),
           mimeType,
+          driveFileId: file.driveFileId,
         },
       });
 
