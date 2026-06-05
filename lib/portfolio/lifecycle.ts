@@ -9,7 +9,6 @@
 import type { Portfolio, PortfolioStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getPortfolioSettings } from "@/lib/portfolio/settings";
-import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
 
 /** Default free preview length: 3 days (admin-overridable via settings). */
 export const TRIAL_DURATION_MS = 3 * 24 * 60 * 60 * 1000;
@@ -119,29 +118,10 @@ export const LIVE_STATUSES: ReadonlySet<PortfolioStatus> = new Set<PortfolioStat
 export async function markLiveTrial(portfolioId: string): Promise<void> {
   const portfolio = await prisma.portfolio.findUnique({
     where: { id: portfolioId },
-    select: { status: true, trialStartedAt: true, trialEndsAt: true, email: true },
+    select: { status: true, trialStartedAt: true, trialEndsAt: true },
   });
   if (!portfolio) return;
   if (portfolio.status === "PAID") return; // never downgrade a paid portfolio
-
-  // Plan entitlement: MAX-plan and ADMIN owners get the portfolio free and
-  // permanent — no 3-day trial, no $50 prompt. We model that as PAID (the
-  // existing "permanent, never taken down, checkout-rejected" state), so the
-  // status page, the lifecycle sweep, and the checkout route all already do
-  // the right thing with zero extra branching. A later downgrade does NOT
-  // retroactively take the site down (it is grandfathered as PAID).
-  if (await isPortfolioFreeForEmail(portfolio.email)) {
-    await prisma.portfolio.update({
-      where: { id: portfolioId },
-      data: {
-        status: "PAID",
-        generationError: null,
-        takenDownAt: null,
-        purgeAfter: null,
-      },
-    });
-    return;
-  }
 
   // Preserve an existing trial window; only start a fresh one when there
   // isn't one yet (i.e. this is the first successful generation).
@@ -168,6 +148,29 @@ export async function markLiveTrial(portfolioId: string): Promise<void> {
             trialStartedAt: now,
             trialEndsAt: computeTrialEndsAt(now, trialDays),
           }),
+    },
+  });
+}
+
+/**
+ * Mark a portfolio permanently free (PAID, with no Stripe charge → paidAt left
+ * null) because its owner is entitled by plan (MAX/ADMIN). Modeled as PAID so
+ * the status page, lifecycle sweep, and checkout route all treat it as
+ * permanent with no extra branching.
+ *
+ * The entitlement DECISION lives in lib/portfolio/entitlement.ts and is made by
+ * the worker / API routes — NOT here — so this module stays free of the
+ * prisma+plan import chain that would otherwise leak into the client bundle via
+ * the pure trial-format helpers StatusView imports from this file.
+ */
+export async function markPortfolioPaidFree(portfolioId: string): Promise<void> {
+  await prisma.portfolio.update({
+    where: { id: portfolioId },
+    data: {
+      status: "PAID",
+      generationError: null,
+      takenDownAt: null,
+      purgeAfter: null,
     },
   });
 }

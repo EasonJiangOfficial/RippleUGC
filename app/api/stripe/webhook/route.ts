@@ -24,7 +24,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { planForPriceId, stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/prisma";
 import type Stripe from "stripe";
-import { markPaid } from "@/lib/portfolio/lifecycle";
+import { markPaid, markPortfolioPaidFree } from "@/lib/portfolio/lifecycle";
+import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
 import { enqueuePortfolioJob } from "@/lib/portfolio/queue";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
@@ -59,7 +60,7 @@ async function handlePortfolioPayment(
   // one is not trusted to flip payment state.
   const existing = await prisma.portfolio.findUnique({
     where: { id: portfolioId },
-    select: { id: true, stripeCheckoutSessionId: true },
+    select: { id: true, stripeCheckoutSessionId: true, email: true },
   });
   if (!existing) {
     console.error(`[stripe/webhook] portfolio ${portfolioId} not found`);
@@ -72,6 +73,29 @@ async function handlePortfolioPayment(
     console.error(
       `[stripe/webhook] portfolio ${portfolioId} session mismatch — ignoring`,
     );
+    return;
+  }
+
+  // Entitlement race: the owner upgraded to MAX/ADMIN AFTER opening this $50
+  // session (the upgrade doesn't pass through the portfolio routes, so the
+  // session was never cancelled). Don't keep an entitled user's money — refund
+  // it and grant the portfolio free (PAID, paidAt null) instead of markPaid.
+  if (await isPortfolioFreeForEmail(existing.email)) {
+    const pi =
+      typeof session.payment_intent === "string"
+        ? session.payment_intent
+        : (session.payment_intent?.id ?? null);
+    if (pi) {
+      try {
+        await stripe.refunds.create({ payment_intent: pi });
+      } catch (e) {
+        console.error(
+          `[stripe/webhook] portfolio ${portfolioId} entitled-owner refund failed`,
+          e,
+        );
+      }
+    }
+    await markPortfolioPaidFree(portfolioId);
     return;
   }
 

@@ -39,10 +39,27 @@ export function isFreePortfolioPlan(owner: PortfolioOwnerPlan): boolean {
  * regardless of how either side is cased.
  */
 export async function isPortfolioFreeForEmail(email: string): Promise<boolean> {
-  const owner = await prisma.user.findFirst({
+  // Match ALL case-insensitive variants (e.g. a stray `Alice@x.com` alongside
+  // `alice@x.com`) and treat the owner as entitled if ANY matching account is
+  // MAX/ADMIN. Erring toward "free" is the safe bias — email IS identity, so
+  // variants are the same person, and we must never wrongly charge a Max user.
+  const owners = await prisma.user.findMany({
     where: { email: { equals: email, mode: "insensitive" } },
     select: { plan: true, trialEndsAt: true, adminRole: true },
   });
-  if (!owner) return false;
-  return isFreePortfolioPlan(owner as PortfolioOwnerPlan);
+  return owners.some((o) => isFreePortfolioPlan(o as PortfolioOwnerPlan));
+}
+
+/**
+ * Entitlement by portfolio id — resolves the portfolio's owner email first.
+ * Used at call sites (e.g. the worker's deploy path) that have the id but not
+ * the email handy.
+ */
+export async function isPortfolioFreeForId(portfolioId: string): Promise<boolean> {
+  const pf = await prisma.portfolio.findUnique({
+    where: { id: portfolioId },
+    select: { email: true },
+  });
+  if (!pf) return false;
+  return isPortfolioFreeForEmail(pf.email);
 }
