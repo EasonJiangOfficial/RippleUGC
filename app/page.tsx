@@ -2716,6 +2716,7 @@ export default function LandingPage() {
                 // "25 auto-warmups per day", // (hidden: auto-warmup feature disabled in UI)
                 "Video inspiration scraper",
                 "AI research agent",
+                "Free creator portfolio website ($50 value)",
                 "Priority support",
               ].map((item) => (
                 <li key={item} className="flex items-center gap-2.5">

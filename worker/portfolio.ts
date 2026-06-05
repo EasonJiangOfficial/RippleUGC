@@ -82,6 +82,7 @@ import {
   shouldSendReminder,
   trialMsRemaining,
 } from "@/lib/portfolio/lifecycle";
+import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
 import { reserveDailyGenerationSlot } from "@/lib/portfolio/rate-limit";
 import { getPortfolioSettings } from "@/lib/portfolio/settings";
 import { buildClaudeChildEnv } from "@/lib/claude/child-env";
@@ -1847,6 +1848,16 @@ async function runLifecycleSweep(): Promise<void> {
   });
   for (const portfolio of expiring) {
     if (!shouldTakeDown(portfolio, now)) continue;
+    // Entitled owner (MAX/ADMIN) → keep the site live for free. Promote to
+    // PAID so this LIVE_TRIAL sweep stops re-selecting it. Covers portfolios
+    // created before the entitlement check and owners who upgraded mid-trial.
+    if (await isPortfolioFreeForEmail(portfolio.email)) {
+      await prisma.portfolio.update({
+        where: { id: portfolio.id },
+        data: { status: "PAID", takenDownAt: null, purgeAfter: null },
+      });
+      continue;
+    }
     try {
       if (portfolio.vercelProjectId && portfolio.subdomain) {
         await removeProjectDomain(

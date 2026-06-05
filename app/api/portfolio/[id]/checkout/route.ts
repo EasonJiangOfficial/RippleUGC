@@ -9,6 +9,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { isPortfolioFreeForEmail } from "@/lib/portfolio/entitlement";
 import { getStripe } from "@/lib/stripe";
 import { getClientIp, checkRateLimit } from "@/lib/rate-limit";
 import { verifyManageLink, buildStatusUrl } from "@/lib/portfolio/magic-link";
@@ -55,6 +56,19 @@ export async function POST(
   if (portfolio.status === "PAID") {
     return NextResponse.json(
       { error: "This portfolio is already paid for" },
+      { status: 409 },
+    );
+  }
+  // Plan entitlement: MAX/ADMIN owners get the portfolio free — never charge
+  // them. Promote to PAID (permanent) so the status page reflects it
+  // immediately rather than waiting on the hourly lifecycle sweep.
+  if (await isPortfolioFreeForEmail(portfolio.email)) {
+    await prisma.portfolio.update({
+      where: { id },
+      data: { status: "PAID", takenDownAt: null, purgeAfter: null },
+    });
+    return NextResponse.json(
+      { error: "Your plan includes a portfolio for free — no payment needed.", entitled: true },
       { status: 409 },
     );
   }
