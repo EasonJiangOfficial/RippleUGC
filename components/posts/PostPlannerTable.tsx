@@ -834,6 +834,23 @@ export function PostPlannerTable({
       sortOrder: number,
       creativePhase?: CreativePhase,
     ): Promise<boolean> => {
+      // A cross-phase drop (creativePhase set) is subject to the same
+      // poll-clobber race as the phase picker: a /api/posts poll in flight
+      // during the PATCH can resolve with the pre-move phase (e.g. a freshly
+      // PUBLISHED row whose creativePhase is still null → derivedStage POSTED)
+      // and overwrite the optimistic move. Hold the id in pendingPhase so
+      // mergeWithPending keeps the local phase, and bump fetchSeq to discard
+      // any pre-mutation poll — exactly what handlePhaseChange does. Without
+      // this, dragging a posted card out would visibly snap back to Posted.
+      const guardsPhase = Boolean(creativePhase);
+      if (guardsPhase) {
+        setPendingPhaseSafe((prev) => {
+          const next = new Map(prev);
+          next.set(postId, creativePhase as CreativePhase);
+          return next;
+        });
+        fetchSeq.current += 1;
+      }
       try {
         const body: Record<string, unknown> = { sortOrder };
         if (creativePhase) body.creativePhase = creativePhase;
@@ -865,9 +882,21 @@ export function PostPlannerTable({
           err instanceof Error ? err.message : "Network error during reorder",
         );
         return false;
+      } finally {
+        if (guardsPhase) {
+          setPendingPhaseSafe((prev) => {
+            if (!prev.has(postId)) return prev;
+            const next = new Map(prev);
+            next.delete(postId);
+            return next;
+          });
+          // Bump again so a poll in flight DURING the PATCH is also discarded,
+          // fully closing the race window (mirrors handlePhaseChange).
+          fetchSeq.current += 1;
+        }
       }
     },
-    [toast],
+    [toast, setPendingPhaseSafe],
   );
 
   /**
@@ -1034,10 +1063,10 @@ export function PostPlannerTable({
       if (overId.startsWith("phase-drop:")) {
         const toPhase = overId.slice("phase-drop:".length) as CreativePhase;
         if (toPhase === fromPhase) return; // no-op
-        if (fromPhase === "POSTED") {
-          toast.error("Posted rows can only be reordered within Posted.");
-          return;
-        }
+        // Posted is auto-assigned at publish time (worker syncs creativePhase
+        // = POSTED), but it is NOT a permanent lock — the user may drag a
+        // posted row back into any other phase. The PATCH endpoint already
+        // allows a creativePhase change from any status (including PUBLISHED).
         // Codex P1.1: scope by (toPhase, fromCampaign). The destination
         // section is the SAME campaign in a different phase.
         const destRows = sectionRowsFor(toPhase, fromCampaign);
@@ -1087,10 +1116,7 @@ export function PostPlannerTable({
       // user's row would visually land in the wrong campaign group.
       const isCrossCampaign = overCampaign !== fromCampaign;
       const isCrossPhase = overPhase !== fromPhase;
-      if (isCrossPhase && fromPhase === "POSTED") {
-        toast.error("Posted rows can only be reordered within Posted.");
-        return;
-      }
+      // Posted rows are draggable OUT of Posted (see note above) — no lock.
       if (isCrossCampaign) {
         // Fall back to "drop at top of (fromCampaign, overPhase)" —
         // same behaviour as dropping on the phase header.
@@ -1255,22 +1281,44 @@ export function PostPlannerTable({
 
   /**
    * Monotonic counter for placeholder-row clicks. createDraftPost de-dupes
-   * by `${campaignId}:${slotIndex}`; using a fresh slot per click avoids
-   * silent debouncing when the user clicks two different placeholders in
-   * the same campaign within the in-flight window.
+   * by `${campaignId}:${slotIndex}`; using a fresh (negative) slot per click
+   * avoids silent debouncing when the user clicks two DIFFERENT placeholders
+   * in the same campaign within the in-flight window. Negative slots are
+   * disjoint from QUICK_ADD_SLOT (1000) and all positive "+ Add" slots.
    */
   const placeholderClickCounterRef = useRef(0);
 
+  /**
+   * Per-placeholder in-flight guard so a rapid double-click on the SAME
+   * placeholder cell mints exactly ONE draft (each click otherwise takes a
+   * fresh slot key and would slip past createDraftPost's pendingAdds dedup).
+   */
+  const pendingPlaceholderClicksRef = useRef<Set<string>>(new Set());
+
   const handleRowClick = useCallback(
     (post: ApiPost) => {
-      // Placeholder rows aren't persisted — clicking one opens the
-      // slideout in pure CREATE mode (no existingPostId) so the user
-      // sees the full create form with all options, matching the
-      // pre-redesign UX. The slideout's localStorage draft persists
-      // user input between sessions.
+      // A placeholder is a template slot (synthetic, dashed-border). Clicking
+      // one mints a REAL DB-backed draft immediately (same path as "+ Add")
+      // and opens the slideout in EDIT mode bound to that draft — so the
+      // template instantly becomes a normal card and any change (a caption,
+      // a video, etc.) persists to the DB instead of a stranded localStorage
+      // draft the table never renders. createDraftPost de-dupes by
+      // (campaignId, slotIndex); placeholderClickCounterRef hands each click a
+      // fresh slot so clicking two placeholders in a row never debounces.
       if (isPlaceholderRow(post.id)) {
+        // Double-click guard: one placeholder cell mints at most one draft.
+        if (pendingPlaceholderClicksRef.current.has(post.id)) return;
+        pendingPlaceholderClicksRef.current.add(post.id);
         const args = deriveSlideoutArgs(post as PlannerPost, today);
-        onRowClick(args.campaignId, args.date, undefined);
+        placeholderClickCounterRef.current += 1;
+        void createDraftRef.current(
+          args.campaignId,
+          `${args.date}T09:00:00.000Z`,
+          -placeholderClickCounterRef.current,
+          coerceCreativePhase(post.creativePhase),
+        ).finally(() => {
+          pendingPlaceholderClicksRef.current.delete(post.id);
+        });
         return;
       }
       const args = deriveSlideoutArgs(post as PlannerPost, today);
