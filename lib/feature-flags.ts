@@ -50,3 +50,23 @@ export const YOUTUBE_ENABLED: boolean =
  */
 export const PLANNER_OPTIMISTIC_DRAFTS: boolean =
   process.env.PLANNER_OPTIMISTIC_DRAFTS !== "false";
+
+/**
+ * Warm-up / engagement browser-bot automation.
+ *
+ * SHELVED (2026-06): the headless-browser engagement bot (likes / follows /
+ * comments / views via Patchright Chromium) is the highest account-ban-risk
+ * surface in the product — exactly the "inauthentic automated behavior"
+ * platforms suspend for. It is turned OFF end-to-end while we reassess:
+ *   - backend: `isWarmupEligibleAccount` returns false, so neither the
+ *     creation route marks a post warmup-scheduled nor the worker enqueues
+ *     any warmup session — even for accounts that previously enabled it.
+ *   - API: the enable + manual-trigger routes reject while this is false.
+ *   - UI: the per-account toggle is greyed out; the /engagement page already
+ *     redirects to the dashboard.
+ *
+ * Flip to `true` (or unset the env override) to fully restore the feature —
+ * no other code change is needed for the backend path.
+ */
+export const WARMUP_FEATURE_ENABLED: boolean =
+  process.env.WARMUP_FEATURE_ENABLED === "true";

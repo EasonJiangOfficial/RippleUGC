@@ -7,6 +7,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { warmupQueue, WarmupJobData } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 
 const startWarmupSchema = z.object({
   accountId: z.string().min(1),
@@ -17,6 +18,14 @@ export async function POST(req: NextRequest) {
   try {
     const { userId, error } = await requireSession();
     if (error) return error;
+
+    // Feature shelved — no warmup sessions can be started.
+    if (!WARMUP_FEATURE_ENABLED) {
+      return NextResponse.json(
+        { error: "Warmup is temporarily unavailable." },
+        { status: 403 },
+      );
+    }
 
     const rl = await checkRateLimit(`warmup:${userId}`, { maxRequests: 10, windowSec: 3600 });
     if (!rl.allowed) {

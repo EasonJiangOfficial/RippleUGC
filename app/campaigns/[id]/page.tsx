@@ -20,6 +20,7 @@ import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard"
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { openOAuthPopup } from "@/lib/oauth-popup";
+import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 import {
   isPfmManaged,
   normalisePlatform,
@@ -1088,6 +1089,9 @@ export default function CampaignDetailPage() {
   };
 
   const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
+    // Feature shelved — the toggle is greyed out, but guard the handler too so
+    // no stale code path can flip it on.
+    if (!WARMUP_FEATURE_ENABLED) return;
     // If enabling, check if cookies are linked first
     if (!currentValue) {
       const account = campaign?.connectedAccounts.find((a) => a.id === accountId);
@@ -2132,7 +2136,9 @@ export default function CampaignDetailPage() {
                         )}
                       </div>
                       <div className="flex items-center gap-2">
-                        {a.cookieLinked && !a.cookieExpired && (
+                        {!WARMUP_FEATURE_ENABLED ? (
+                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4 opacity-60">Paused</Badge>
+                        ) : a.cookieLinked && !a.cookieExpired ? (
                           <Toggle
                             checked={a.autoWarmup}
                             onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
@@ -2140,7 +2146,7 @@ export default function CampaignDetailPage() {
                             tone="emerald"
                             size="sm"
                           />
-                        )}
+                        ) : null}
                       </div>
                     </div>
                   </div>
@@ -2218,7 +2224,9 @@ export default function CampaignDetailPage() {
                         )}
                       </div>
                       <div className="flex items-center gap-2">
-                        {a.cookieLinked && !a.cookieExpired && (
+                        {!WARMUP_FEATURE_ENABLED ? (
+                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4 opacity-60">Paused</Badge>
+                        ) : a.cookieLinked && !a.cookieExpired ? (
                           <Toggle
                             checked={a.autoWarmup}
                             onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
@@ -2226,7 +2234,7 @@ export default function CampaignDetailPage() {
                             tone="emerald"
                             size="sm"
                           />
-                        )}
+                        ) : null}
                       </div>
                     </div>
                   </div>
