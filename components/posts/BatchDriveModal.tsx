@@ -327,24 +327,37 @@ export function BatchDriveModal({ open, onClose, campaigns, onBatchComplete }: B
     }));
   }, [getVideoMeta]);
 
-  // When campaign changes, reset metas that haven't been customized
+  // When the campaign changes, refresh each video's hashtags to the new
+  // campaign's defaults — but only for videos the user hasn't customized.
+  // "Not customized" = empty description AND hashtags still equal to either
+  // empty or the PREVIOUS campaign's defaults (tracked below). The previous
+  // code compared hashtags to a campaign *id*, which never matched, so
+  // switching campaigns silently kept the old campaign's hashtags.
   const prevCampaignIdRef = useRef(campaignId);
+  const prevDefaultHashtagsRef = useRef(selectedCampaign?.defaultHashtags ?? "");
   useEffect(() => {
     if (campaignId !== prevCampaignIdRef.current) {
       prevCampaignIdRef.current = campaignId;
       const campaign = campaigns.find((c) => c.id === campaignId);
       const defaults = campaign?.defaultHashtags ?? "";
+      const prevDefaults = prevDefaultHashtagsRef.current;
+      prevDefaultHashtagsRef.current = defaults;
       setVideoMetas((prev) => {
         const next = { ...prev };
         for (const file of files) {
-          if (!next[file.id] || (next[file.id].description === "" && (next[file.id].hashtags === "" || next[file.id].hashtags === prevCampaignIdRef.current))) {
+          const entry = next[file.id];
+          const isUntouched =
+            !entry ||
+            (entry.description === "" &&
+              (entry.hashtags === "" || entry.hashtags === prevDefaults));
+          if (isUntouched) {
             next[file.id] = { description: "", hashtags: defaults };
           }
         }
         return next;
       });
     }
-  }, [campaignId, campaigns, files]);
+  }, [campaignId, campaigns, files, selectedCampaign]);
 
   /* ── Handlers ───────────────────────────────────────────────────────────────── */
 

@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createId } from "@paralleldrive/cuid2";
 import { requireSession } from "@/lib/session";
-import { uploadBuffer } from "@/lib/storage";
+import { uploadBuffer, deleteStorageObject } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
 import { postQueue, enqueuePostReminder } from "@/lib/queue";
 import type { PublishJobData } from "@/lib/queue";
@@ -134,6 +134,9 @@ export async function POST(req: NextRequest) {
   const results: BatchResult[] = [];
 
   for (const file of files) {
+    // Tracks the Supabase object once uploaded, so we can delete it if a later
+    // step (Video/ScheduledPost create) throws — otherwise it orphans forever.
+    let uploadedPath: string | null = null;
     try {
       // Check plan limits for each post
       const planCheck = await canCreatePost(userId!);
@@ -247,8 +250,11 @@ export async function POST(req: NextRequest) {
 
       // Upload to Supabase Storage
       await uploadBuffer(storagePath, buffer, mimeType);
+      uploadedPath = storagePath;
 
-      // Create Video record
+      // Create Video record. Persist driveFileId so the auto-watch worker's
+      // dedup recognizes batch-imported files and never re-imports them as
+      // duplicates (the watcher lists the whole folder and skips known IDs).
       await prisma.video.create({
         data: {
           id: videoId,
@@ -257,6 +263,7 @@ export async function POST(req: NextRequest) {
           storagePath,
           sizeBytes: BigInt(buffer.length),
           mimeType,
+          driveFileId: file.driveFileId,
         },
       });
 
@@ -333,6 +340,13 @@ export async function POST(req: NextRequest) {
       });
     } catch (err) {
       console.error(`[from-drive-batch] Error processing ${file.filename}:`, err);
+      // Clean up the uploaded object if a later step failed, so we don't leak
+      // orphaned storage that nothing references.
+      if (uploadedPath) {
+        await deleteStorageObject(uploadedPath).catch((e) =>
+          console.warn(`[from-drive-batch] Failed to delete orphaned storage object ${uploadedPath}:`, e)
+        );
+      }
       results.push({
         filename: file.filename,
         videoId: "",

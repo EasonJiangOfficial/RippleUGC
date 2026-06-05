@@ -861,6 +861,7 @@ export default function CreatePostPage() {
           id: c.id,
           name: c.name,
           color: c.color ?? "#3b82f6",
+          defaultHashtags: c.defaultHashtags ?? undefined,
           connectedAccounts: (c.connectedAccounts ?? []).map((a) => ({
             id: a.id,
             platform: a.platform,
