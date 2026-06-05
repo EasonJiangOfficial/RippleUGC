@@ -11,6 +11,7 @@ import {
   countWarmupSessionsCreatedToday,
   type Plan,
 } from "@/lib/plan";
+import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 
 const schema = z.object({
   autoWarmup: z.boolean(),
@@ -29,6 +30,15 @@ export async function PATCH(
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+    }
+
+    // Feature shelved: refuse to ENABLE warmup (disabling stays allowed so any
+    // account that previously turned it on can be cleared).
+    if (parsed.data.autoWarmup && !WARMUP_FEATURE_ENABLED) {
+      return NextResponse.json(
+        { error: "Auto warmup is temporarily unavailable." },
+        { status: 403 },
+      );
     }
 
     // Verify account belongs to user

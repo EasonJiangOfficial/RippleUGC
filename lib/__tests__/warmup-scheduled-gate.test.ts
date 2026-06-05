@@ -8,7 +8,14 @@
  * worker refuses to enqueue), so turning "Run warmup" off and clicking
  * "Cancel warmup" both reliably stop ALL warmup.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+// These tests exercise the underlying eligibility/gating RULES, which only
+// apply when the warmup feature is enabled. Force the flag ON here. The
+// shelved-state behavior (flag off → everything false) is covered separately
+// in warmup-feature-flag.test.ts.
+vi.mock("@/lib/feature-flags", () => ({ WARMUP_FEATURE_ENABLED: true }));
+
 import {
   isWarmupEligibleAccount,
   shouldScheduleWarmupAtCreation,

@@ -18,6 +18,8 @@
  *      is honored end-to-end.
  */
 
+import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
+
 /** The minimal account shape the warmup-eligibility predicate needs. */
 export interface WarmupEligibleAccountInput {
   readonly autoWarmup: boolean;
@@ -37,6 +39,12 @@ const WARMUP_PLATFORMS = ["INSTAGRAM", "TIKTOK"] as const;
 export function isWarmupEligibleAccount(
   account: WarmupEligibleAccountInput,
 ): boolean {
+  // Feature shelved: no account is eligible while warmup is disabled. This is
+  // the single backend kill-switch — it cascades into both
+  // shouldScheduleWarmupAtCreation and shouldEnqueueWarmupAtPublish, so the
+  // creation route never marks a post warmup-scheduled and the worker never
+  // enqueues a session, regardless of the account's stored autoWarmup flag.
+  if (!WARMUP_FEATURE_ENABLED) return false;
   return (
     account.autoWarmup &&
     !!account.browserCookies &&
