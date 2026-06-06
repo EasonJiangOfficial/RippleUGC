@@ -50,7 +50,7 @@ export const tiktokDirectProvider: PostingProvider = {
       .createHash("sha256")
       .update(codeVerifier)
       .digest("base64url");
-    await storePkceVerifier(userId, codeVerifier);
+    await storePkceVerifier(userId, nonce, codeVerifier);
 
     const baseUrl = nextAuthUrl.replace(/\/+$/, "");
     const params = new URLSearchParams({
