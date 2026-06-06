@@ -25,6 +25,14 @@ export async function matchByHash(userId: string): Promise<MatchResult> {
       hashValue: { not: "" },
       platformPost: {
         connectedAccount: { userId },
+        // Only fuzzy-match EXTERNAL/scraped posts. A post Ripple published
+        // (scheduledPostTargetId set, or — for PFM — back-linked to its
+        // PostTarget at feed-sync) is grouped DETERMINISTICALLY by
+        // linkFromScheduledPosts, so the hash matcher must never touch it
+        // (it would mis-group or split the legs before the deterministic
+        // linker runs). The user's rule: matching algorithm only for posts
+        // NOT posted through Ripple.
+        scheduledPostTargetId: null,
       },
     },
     select: {

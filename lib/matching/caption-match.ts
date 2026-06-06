@@ -175,6 +175,12 @@ export async function matchByCaption(userId: string): Promise<MatchResult> {
       connectedAccount: { userId },
       mediaType: { in: ["VIDEO", "REELS", "REEL"] },
       unifiedVideoLink: null,
+      // External/scraped posts only — Ripple-published posts (scheduledPostTargetId
+      // set) are grouped deterministically by linkFromScheduledPosts. Keeping
+      // the fuzzy caption matcher off them honors the "matcher only for posts
+      // NOT posted through Ripple" rule and prevents it from racing/splitting
+      // the deterministic groups.
+      scheduledPostTargetId: null,
     },
     select: {
       id: true,

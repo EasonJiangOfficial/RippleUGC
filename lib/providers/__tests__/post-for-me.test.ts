@@ -48,6 +48,11 @@ vi.mock("@/lib/prisma", () => ({
       // known posts (= first-ever sync) so the cutoff never fires and
       // every test below sees the legacy full-feed walk.
       findMany: async () => [],
+      // Ripple-phantom de-dup: per feed item we check for an existing native
+      // row, then (if none) try to promote a phantom. No native rows and no
+      // phantoms here (findMany → []), so promotion never fires and every
+      // item takes the normal upsert path.
+      findUnique: async () => null,
     },
     // loadCampaignPaySnapshot (audit P0-1) reads the account's campaign at
     // sync time. No campaign here → null snapshot, falls back to campaign

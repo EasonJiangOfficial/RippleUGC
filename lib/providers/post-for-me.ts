@@ -412,6 +412,37 @@ export const postForMeProvider: PostingProvider = {
     // fields on CREATE only (never on update), matching the IG behavior.
     const paySnapshot = await loadCampaignPaySnapshot(account.id);
 
+    // ── Ripple-published de-duplication ──────────────────────────────────
+    //
+    // A video published THROUGH Ripple via Post-for-Me mints a "phantom"
+    // PlatformPost at publish time (trackPublishedPost) keyed on the PFM
+    // publish ref (`v_pub_url~…`), because PFM does NOT return the native
+    // platform post id until the post surfaces in THIS feed. Without
+    // reconciliation the feed would then create a SECOND row keyed on the
+    // native id → two rows for one video → double-counted views/earnings and
+    // a duplicate card.
+    //
+    // So before creating a feed row we try to PROMOTE a matching phantom:
+    // reuse its row (keeping its scheduledPostTargetId + publish-time pay
+    // snapshot) and correct its platformPostId to the native one. Match is
+    // precision-biased — same account + identical (normalized, non-empty)
+    // caption + nearest publish time within a day — so a Ripple post is
+    // recognised as already-posted and never duplicated, while two genuinely
+    // different videos are never merged. The deterministic linker then groups
+    // the promoted rows by their shared ScheduledPost.
+    const ripplePhantoms = await prisma.platformPost.findMany({
+      where: {
+        connectedAccountId: account.id,
+        scheduledPostTargetId: { not: null },
+        platformPostId: { startsWith: "v_pub_url" },
+      },
+      select: { id: true, caption: true, postedAt: true },
+    });
+    const consumedPhantomIds = new Set<string>();
+    const normCaption = (c: string | null | undefined): string =>
+      (c ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+    const PROMOTE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
     for (const item of feed) {
       try {
         const platformPostId = item.platform_post_id;
@@ -431,6 +462,73 @@ export const postForMeProvider: PostingProvider = {
         // IG → REEL; TikTok + YouTube → VIDEO (both already in the filter).
         const mediaType: string =
           account.platform === "INSTAGRAM" ? "REEL" : "VIDEO";
+
+        // ── Promote a Ripple phantom instead of creating a duplicate ──
+        // If no native-id row exists yet AND this feed item matches a
+        // Ripple-published phantom (same account, identical non-empty caption,
+        // nearest publish time within the window), REUSE the phantom's row:
+        // correct its platformPostId from the PFM ref to the native id and
+        // refresh metrics, KEEPING its scheduledPostTargetId + publish-time pay
+        // snapshot. This is what makes "syncing recognises Ripple posts and
+        // never duplicates them" true — one row per video, grouped
+        // deterministically by linkFromScheduledPosts.
+        const existingNative = await prisma.platformPost.findUnique({
+          where: {
+            connectedAccountId_platformPostId: {
+              connectedAccountId: account.id,
+              platformPostId,
+            },
+          },
+          select: { id: true },
+        });
+        if (!existingNative) {
+          const itemCap = normCaption(item.caption);
+          let bestPhantomId: string | null = null;
+          let bestDiff = Infinity;
+          if (itemCap) {
+            for (const p of ripplePhantoms) {
+              if (consumedPhantomIds.has(p.id)) continue;
+              if (normCaption(p.caption) !== itemCap) continue;
+              const diff = Math.abs(
+                (p.postedAt?.getTime() ?? 0) - postedAt.getTime(),
+              );
+              if (diff < bestDiff) {
+                bestDiff = diff;
+                bestPhantomId = p.id;
+              }
+            }
+          }
+          if (bestPhantomId && bestDiff <= PROMOTE_WINDOW_MS) {
+            try {
+              await prisma.platformPost.update({
+                where: { id: bestPhantomId },
+                data: {
+                  // PFM ref (v_pub_url~…) → native id; future syncs now dedupe
+                  // on the native key. scheduledPostTargetId + *Snapshot are
+                  // intentionally NOT touched (the phantom carries them).
+                  platformPostId,
+                  caption: item.caption ?? null,
+                  mediaUrl,
+                  mediaType,
+                  viewCount: metrics.viewCount,
+                  likeCount: metrics.likeCount,
+                  commentCount: metrics.commentCount,
+                  shareCount: metrics.shareCount,
+                  savedCount: metrics.savedCount,
+                  postedAt,
+                  viewsFrozen: false,
+                },
+              });
+              consumedPhantomIds.add(bestPhantomId);
+              synced++;
+              continue;
+            } catch {
+              // A concurrent sync may have created the native row between the
+              // findUnique and this update (unique conflict). Fall through to
+              // the upsert, which handles the now-existing row.
+            }
+          }
+        }
 
         await prisma.platformPost.upsert({
           where: {

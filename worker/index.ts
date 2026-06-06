@@ -1603,6 +1603,16 @@ const matchWorker = new Worker<MatchJobData>(
     const { userId, force } = job.data;
     console.log(`[match-worker] Starting match job for user ${userId}`);
 
+    // Deterministic Ripple grouping FIRST: link all platform posts that share
+    // a ScheduledPost (we know they're the same video) before the fuzzy
+    // matchers run. Combined with the matchers' scheduledPostTargetId:null
+    // scope, this guarantees Ripple-published legs are grouped by the
+    // authoritative signal and never mis-grouped/split by hash/caption.
+    const linkResult = await linkFromScheduledPosts(userId);
+    console.log(
+      `[match-worker] Scheduled post groups: ${linkResult.groupsCreated}, links: ${linkResult.linksCreated}`
+    );
+
     const hashResult = await generateHashes(userId, { force });
     console.log(`[match-worker] Hashed: ${hashResult.hashed}, failed: ${hashResult.failed}`);
 
@@ -1621,11 +1631,6 @@ const matchWorker = new Worker<MatchJobData>(
     const captionResult = await matchByCaption(userId);
     console.log(
       `[match-worker] Caption-match groups: ${captionResult.groupsCreated}, links: ${captionResult.linksCreated}`
-    );
-
-    const linkResult = await linkFromScheduledPosts(userId);
-    console.log(
-      `[match-worker] Scheduled post groups: ${linkResult.groupsCreated}, links: ${linkResult.linksCreated}`
     );
   },
   ),
