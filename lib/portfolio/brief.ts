@@ -172,7 +172,11 @@ export async function buildBrief(params: {
     }),
   );
 
-  const isPaid = portfolio.status === "PAID";
+  // Derive paid-ness from the persistent `paidAt`, NOT the transient status:
+  // the worker flips status to GENERATING before this runs, so a PAID
+  // portfolio being regenerated would otherwise read as unpaid and bake the
+  // "keep this site live / upgrade" trial banner into the deployed paid site.
+  const isPaid = portfolio.status === "PAID" || portfolio.paidAt != null;
 
   return {
     schemaVersion: 1,
