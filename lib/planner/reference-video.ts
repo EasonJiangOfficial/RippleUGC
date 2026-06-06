@@ -336,9 +336,17 @@ export function deriveEmbed(input: {
   // The canonical permalink is REBUILT from parsed parts so any query
   // string / hash / extra path segments are stripped.
   if (isInstagramHost(host)) {
-    const m = parsed.pathname.match(/^\/(reel|p)\/([A-Za-z0-9_-]+)\/?$/);
+    // Accept every common permalink shape, not just /reel|/p at the path root:
+    //   /reel/<id>/, /reels/<id>/ (plural), /p/<id>/, and the profile-scoped
+    //   /<username>/reel/<id>/ form. Match the (type, id) ANYWHERE in the path
+    //   and rebuild a canonical /reel|/p embed URL (query/hash/extra segments
+    //   are dropped). The previous `^/(reel|p)/<id>/?$` anchor rejected the
+    //   plural and username-prefixed forms, leaving valid IG links un-playable
+    //   (they fell through to the dead-thumbnail branch).
+    const m = parsed.pathname.match(/\/(reels?|p)\/([A-Za-z0-9_-]+)/);
     if (m) {
-      const canonical = `https://www.instagram.com/${m[1]}/${m[2]}`;
+      const kind = m[1] === "p" ? "p" : "reel";
+      const canonical = `https://www.instagram.com/${kind}/${m[2]}`;
       return {
         kind: "instagram",
         embedUrl: `${canonical}/embed/`,

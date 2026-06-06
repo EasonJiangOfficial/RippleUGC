@@ -2335,15 +2335,21 @@ export function PlannerSlideout({
         {/* Inspiration section — Pro only. Moved above Script so users can
             "Use this transcript" → it pre-fills Script directly below. */}
         <div className={!isPro ? "pointer-events-none grayscale opacity-50" : ""}>
-          <InspirationSection
-            campaignId={campaignId}
-            compact
-            usedVideoId={inspirationVideoId}
-            onUseTranscript={(t, videoId) => {
-              setScript(t);
-              setInspirationVideoId(videoId);
-            }}
-          />
+          {campaignId ? (
+            <InspirationSection
+              campaignId={campaignId}
+              compact
+              usedVideoId={inspirationVideoId}
+              onUseTranscript={(t, videoId) => {
+                setScript(t);
+                setInspirationVideoId(videoId);
+              }}
+            />
+          ) : (
+            <div className="rounded-lg border border-dashed border-themed p-4 text-sm text-themed-dim">
+              Select a campaign above to add inspiration creators and browse their videos.
+            </div>
+          )}
         </div>
 
         {/* Script — personal notes, not posted */}
