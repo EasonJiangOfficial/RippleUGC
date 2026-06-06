@@ -261,6 +261,19 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
     const encryptedToken = encrypt(longToken);
     const tokenExpiresAt = addSeconds(new Date(), expiresIn);
 
+    // IDOR guard: `campaignId` rides in the OAuth `state`, which the user
+    // influences. Only honor it if the campaign belongs to THIS user —
+    // otherwise drop it so an account can never be attached to someone else's
+    // campaign (the YouTube/PFM callbacks already validate ownership).
+    const ownedCampaignId =
+      campaignId &&
+      (await prisma.campaign.findFirst({
+        where: { id: campaignId, userId: userId! },
+        select: { id: true },
+      }))
+        ? campaignId
+        : null;
+
     const account = await prisma.connectedAccount.upsert({
       where: {
         userId_platform_platformUserId: {
@@ -277,7 +290,7 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
         accessToken: encryptedToken,
         tokenExpiresAt,
         provider: "META_DIRECT",
-        ...(campaignId ? { campaignId } : {}),
+        ...(ownedCampaignId ? { campaignId: ownedCampaignId } : {}),
       },
       update: {
         username,
@@ -285,7 +298,7 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
         tokenExpiresAt,
         disconnectedAt: null,
         provider: "META_DIRECT",
-        ...(campaignId ? { campaignId } : {}),
+        ...(ownedCampaignId ? { campaignId: ownedCampaignId } : {}),
       },
     });
 
@@ -365,7 +378,7 @@ async function igCallbackHandler(req: NextRequest): Promise<NextResponse> {
       }
     });
 
-    return redirectSuccess(req, campaignId);
+    return redirectSuccess(req, ownedCampaignId);
   } catch (err: unknown) {
     let step = "unknown_step";
     if (isAxiosError(err)) {
