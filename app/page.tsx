@@ -1732,10 +1732,12 @@ export default function LandingPage() {
             <p className="text-gray-500 text-sm md:text-base leading-relaxed mb-8">
               Connect all your Instagram and TikTok accounts. Pick your video, write your caption,
               choose the time — RippleUGC posts it automatically across every account you select. Drag
-              and drop in the calendar to reschedule instantly.
+              and drop in the calendar to reschedule instantly. Posts publish through the platforms&apos;
+              official APIs, so auto-posting <span className="font-medium text-gray-700">never affects your view count or reach</span>.
             </p>
             <ul className="space-y-3">
               {[
+                "Auto-posting never affects your view count or reach",
                 "Post to multiple accounts simultaneously",
                 "Visual calendar with month, week, and day views",
                 "Drag and drop to reschedule posts",
