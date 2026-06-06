@@ -336,11 +336,15 @@ async function handleTransferStateChange(
       }
 
       if (nextStatus === "CONFIRMED") {
-        // CONFIRMED can only be reached from non-terminal states.
+        // CONFIRMED can only be reached from non-terminal states. FAILED is
+        // terminal: a refunded/cancelled payment (funds_refunded → FAILED) must
+        // NOT be re-confirmed by a delayed/out-of-order outgoing_payment_sent —
+        // that would credit money never actually sent. (PayPal already excludes
+        // FAILED; Wise did not.) Mirror the FAILED-transition guard below.
         const { count } = await db.payment.updateMany({
           where: {
             id: payment.id,
-            status: { notIn: ["CONFIRMED"] },
+            status: { notIn: ["CONFIRMED", "FAILED"] },
           },
           data: {
             status: "CONFIRMED",
