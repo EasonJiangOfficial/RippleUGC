@@ -4,6 +4,18 @@ import GoogleProvider from "next-auth/providers/google";
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { recordAlert } from "@/lib/alerts/record";
+import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+
+/**
+ * Redirect target returned from the `signIn` callback when the Google-linking
+ * DB work fails on a (likely transient) error. Returning a string from a
+ * NextAuth v4 `signIn` callback redirects the browser there, so the user lands
+ * on the login page with a retryable error rather than NextAuth's permanent
+ * `AccessDenied` (which a thrown error / `return false` would produce).
+ */
+export const GOOGLE_SIGNIN_RETRY_REDIRECT =
+  "/login?error=oauth_temporarily_unavailable";
 
 /**
  * How long (ms) a token's `role`/`adminRole` snapshot is trusted before the
@@ -95,8 +107,14 @@ export const authOptions: NextAuthOptions = {
   ],
   callbacks: {
     async signIn({ user, account, profile }) {
-      // Google OAuth: merge with existing email account or create new
+      // Google OAuth: merge with existing email account or create new.
+      // The DB work below runs unguarded out of the box; a transient DB error
+      // would propagate and NextAuth would treat it as access-denied, hard-
+      // failing a login with otherwise-valid Google credentials. Wrap it so a
+      // blip surfaces a RETRYABLE redirect (not a permanent deny) and records
+      // an alert for observability.
       if (account?.provider === "google" && profile?.email) {
+       try {
         const existingUser = await prisma.user.findUnique({
           where: { email: profile.email },
           include: { accounts: true },
@@ -180,6 +198,20 @@ export const authOptions: NextAuthOptions = {
         (user as { adminRole?: string }).adminRole = newUser.adminRole;
         (user as { onboardingCompleted?: boolean }).onboardingCompleted = newUser.onboardingCompleted;
         return true;
+       } catch (err) {
+        // Transient DB failure during Google linking/creation. Don't hard-deny
+        // a valid Google login — record an alert and redirect to login with a
+        // retryable error so the user can try again. recordAlert never throws.
+        await recordAlert({
+          severity: "ERROR",
+          source: ALERT_SOURCES.INTERNAL_ALERTS,
+          code: ALERT_CODES.ROUTE_UNHANDLED_ERROR,
+          message: "Google signIn DB op failed",
+          error: err,
+          context: { provider: "google", email: profile.email },
+        });
+        return GOOGLE_SIGNIN_RETRY_REDIRECT;
+      }
       }
 
       return true;

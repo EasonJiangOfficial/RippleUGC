@@ -562,6 +562,12 @@ export async function sendPaymentFailedEmail(
   to: string,
   invoiceId?: string,
 ): Promise<void> {
+  // Producer-side suppression for parity with every other sender
+  // (sendTokenExpiryEmail, sendTrialExpiryEmail, sendPostSuccessEmail,
+  // sendFailureEmail, sendWarmupReminderEmail). Skip enqueueing for a
+  // bounced/complained recipient rather than relying solely on the outbox
+  // drain's suppression check.
+  if (await isSuppressed(to)) return;
   const settingsUrl = `${process.env.NEXTAUTH_URL}/settings`;
   // Route through the idempotent outbox (like every other notification) so a
   // Stripe webhook redelivery — or any retry — collapses to a SINGLE send via

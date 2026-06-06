@@ -89,6 +89,27 @@ function videoPost(id: string, takenAtSeconds: number) {
   };
 }
 
+/**
+ * Build a video item with NO usable timestamp (taken_at absent / 0). The
+ * mapper must default postedAt to a clearly-OLD sentinel (epoch), never a
+ * synthetic `new Date()` (now) — otherwise a known-old post with a missing
+ * taken_at would look fresh and defeat the incremental cutoff for that post.
+ */
+function videoPostNoTimestamp(id: string) {
+  return {
+    pk: id,
+    code: `code-${id}`,
+    media_type: 2,
+    caption: { text: `post-${id}` },
+    play_count: 100,
+    like_count: 10,
+    comment_count: 1,
+    // taken_at + taken_at_timestamp intentionally omitted.
+    image_versions2: { candidates: [{ url: `https://cdn/${id}.jpg` }] },
+    video_versions: [{ url: `https://cdn/${id}.mp4` }],
+  };
+}
+
 /** Build a looter2 /user-feeds response envelope. */
 function feedResponse(items: Array<Record<string, unknown>>) {
   return {
@@ -334,6 +355,44 @@ describe("scrapeInstagramViaRapidApi — incremental cutoff (looter2)", () => {
     );
     expect(result.cutoffApplied).toBe(false);
     expect(result.videos.map((v) => v.platformVideoId)).toEqual(["a", "b"]);
+  });
+
+  it("a missing taken_at defaults postedAt to the epoch sentinel, not now (cutoff still fires for a known item)", async () => {
+    // A KNOWN post with no taken_at must be treated as clearly-old so the
+    // incremental cutoff filters it. The previous behaviour defaulted to
+    // `new Date()` (now), which made `now < cutoff = false` and re-upserted
+    // the post forever. With the epoch-sentinel default the cutoff fires.
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([
+        videoPost("recent", NOW_S - 1 * DAY_S),
+        videoPostNoTimestamp("known-no-ts"),
+      ]),
+    );
+    const { scrapeInstagramViaRapidApi } = await importHelper();
+
+    const videos = await scrapeInstagramViaRapidApi("u", 50, {
+      knownPlatformPostIds: new Set(["known-no-ts"]),
+    });
+
+    // known-no-ts is filtered (known + sentinel-old); recent survives.
+    expect(videos.map((v) => v.platformVideoId)).toEqual(["recent"]);
+  });
+
+  it("a missing taken_at on an UNKNOWN post stamps an epoch postedAt (never a synthetic now)", async () => {
+    mockAxiosGet.mockImplementation(
+      routeForCutoff([videoPostNoTimestamp("unknown-no-ts")]),
+    );
+    const { scrapeInstagramViaRapidApi } = await importHelper();
+
+    const videos = await scrapeInstagramViaRapidApi("u", 50, {
+      knownPlatformPostIds: new Set<string>(),
+    });
+
+    // Unknown → still scraped (backfill gap), but with a clearly-old
+    // postedAt, NOT now — so it doesn't poison recency/trending ranking.
+    expect(videos).toHaveLength(1);
+    expect(videos[0].platformVideoId).toBe("unknown-no-ts");
+    expect(videos[0].postedAt.getTime()).toBe(0);
   });
 
   it("WithCutoff variant exposes cutoffApplied=false on truly-empty looter2 response (failure case)", async () => {

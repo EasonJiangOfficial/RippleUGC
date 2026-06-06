@@ -17,6 +17,19 @@ interface SignedRequestPayload {
   expires?: number;
 }
 
+export interface VerifyMetaSignedRequestOptions {
+  /**
+   * If set, reject a payload whose `issued_at` is older than this many seconds.
+   * Replay protection: a captured-but-valid signed_request can otherwise be
+   * POSTed repeatedly to deauth/delete callbacks. Applied LENIENTLY — only when
+   * the payload actually carries `issued_at` (Meta's data-deletion
+   * signed_request may omit it), so legitimate omitting callbacks still pass.
+   */
+  maxAgeSec?: number;
+  /** Clock injection for deterministic tests (ms since epoch). */
+  now?: number;
+}
+
 function base64UrlDecode(input: string): Buffer {
   // Convert base64url → base64 and pad
   const b64 = input.replace(/-/g, "+").replace(/_/g, "/");
@@ -27,6 +40,7 @@ function base64UrlDecode(input: string): Buffer {
 export function verifyMetaSignedRequest(
   signedRequest: string,
   appSecret: string,
+  options: VerifyMetaSignedRequestOptions = {},
 ): SignedRequestPayload | null {
   if (typeof signedRequest !== "string" || !signedRequest.includes(".")) {
     return null;
@@ -65,6 +79,41 @@ export function verifyMetaSignedRequest(
 
   if (payload.algorithm && payload.algorithm.toUpperCase() !== "HMAC-SHA256") {
     return null;
+  }
+
+  // ── Replay / staleness protection ──────────────────────────────────────────
+  // HMAC alone proves the request was once-issued by Meta, not that it's fresh.
+  // A captured valid signed_request can be POSTed repeatedly (deauth zeroes the
+  // token for the platformUserId; delete hard-deletes the rows). Reject stale
+  // ones when the payload carries a timestamp — leniently, since Meta's data-
+  // deletion signed_request may omit both fields.
+  const nowSec = Math.floor((options.now ?? Date.now()) / 1000);
+
+  // `expires` is an absolute "valid until" epoch second. Honor it whenever
+  // present and finite, regardless of opts.
+  if (typeof payload.expires === "number" && Number.isFinite(payload.expires)) {
+    if (payload.expires < nowSec) {
+      console.warn("[meta-signed-request] rejected: payload expired");
+      return null;
+    }
+  }
+
+  // `issued_at` bound is opt-in (callers pass maxAgeSec). Only enforced when the
+  // payload actually carries a finite issued_at.
+  if (
+    typeof options.maxAgeSec === "number" &&
+    options.maxAgeSec > 0 &&
+    typeof payload.issued_at === "number" &&
+    Number.isFinite(payload.issued_at)
+  ) {
+    const ageSec = nowSec - payload.issued_at;
+    if (ageSec > options.maxAgeSec) {
+      console.warn("[meta-signed-request] rejected: issued_at too old", {
+        ageSec,
+        maxAgeSec: options.maxAgeSec,
+      });
+      return null;
+    }
   }
 
   return payload;

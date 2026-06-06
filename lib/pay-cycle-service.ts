@@ -495,6 +495,48 @@ export async function closePayCycle(
   });
 }
 
+/**
+ * Add exactly one calendar month to `from`, entirely in UTC, with end-of-month
+ * clamping. The previous implementation used the LOCAL-time `Date(y, m, d)`
+ * constructor with LOCAL getters, which (1) shifted the cycle boundary by the
+ * server's TZ offset away from the UTC `publishedAt` comparison in
+ * `calculatePayCycleEntries`, and (2) overflowed on long months — e.g. Jan 31
+ * + 1 month rolled forward to Mar 3, skipping February entirely.
+ *
+ * Using `Date.UTC` keeps the boundary UTC-derived (matching `periodStart` and
+ * the `addWeeks` used by WEEKLY/BIWEEKLY), and clamping the day to the target
+ * month's length maps Jan 31 → Feb 28/29 instead of overflowing. The original
+ * time-of-day (hours/min/sec/ms) is preserved so the exclusive-upper-bound
+ * boundary contract is unchanged.
+ */
+function addUtcMonth(from: Date): Date {
+  const year = from.getUTCFullYear();
+  const month = from.getUTCMonth();
+  const day = from.getUTCDate();
+
+  const targetYear = month === 11 ? year + 1 : year;
+  const targetMonth = (month + 1) % 12;
+
+  // Day 0 of (targetMonth + 1) is the last day of targetMonth — its UTC date
+  // gives the number of days in the target month, so we never overflow.
+  const daysInTargetMonth = new Date(
+    Date.UTC(targetYear, targetMonth + 1, 0),
+  ).getUTCDate();
+  const clampedDay = Math.min(day, daysInTargetMonth);
+
+  return new Date(
+    Date.UTC(
+      targetYear,
+      targetMonth,
+      clampedDay,
+      from.getUTCHours(),
+      from.getUTCMinutes(),
+      from.getUTCSeconds(),
+      from.getUTCMilliseconds(),
+    ),
+  );
+}
+
 export async function autoCreatePayCycles(): Promise<void> {
   const campaigns = await prisma.campaign.findMany({
     where: {
@@ -536,11 +578,7 @@ export async function autoCreatePayCycles(): Promise<void> {
         periodEnd = addWeeks(periodStart, 2);
         break;
       case "MONTHLY":
-        periodEnd = new Date(
-          periodStart.getFullYear(),
-          periodStart.getMonth() + 1,
-          periodStart.getDate()
-        );
+        periodEnd = addUtcMonth(periodStart);
         break;
       default:
         continue;

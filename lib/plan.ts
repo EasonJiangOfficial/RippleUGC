@@ -230,6 +230,15 @@ export type SyncPlanResult = { success: true } | { success: false; error: string
  * truth. A dedicated `syncedAt`/version column would be a stricter guard but
  * requires a migration; the WHERE-guard is the lock for this batch and a
  * timestamp guard is a possible follow-up.
+ *
+ * Heal path (FREE-with-customerId, `expectedSubId = null`): the sub-id guard
+ * alone compiles to `WHERE stripeSubscriptionId IS NULL`, which two concurrent
+ * heal syncs can BOTH satisfy — harmless when they resolve the same plan, but
+ * if their `stripe.list` snapshots differ they could write different plans
+ * (last-writer-wins). We additionally pin the captured `plan` in the WHERE
+ * (`expectedPlan`) so the first writer flips the row off FREE and the second's
+ * guard no longer matches — making the heal write single-winner without a
+ * schema/version column. A `syncedAt`/version column is the stricter fix.
  */
 export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult> {
   const user = await prisma.user.findUnique({
@@ -246,6 +255,10 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
   // The subscription id we observed; every write below is gated on it still
   // matching, so a concurrent webhook can't be silently overwritten.
   const expectedSubId = user.stripeSubscriptionId;
+  // The plan we observed. On the heal path the sub-id guard is `IS NULL`
+  // (non-exclusive against a second concurrent heal), so we ALSO pin the plan:
+  // the first writer moves the row off this plan and the second's guard misses.
+  const expectedPlan = user.plan;
 
   if (user.plan === "ADMIN") return { success: true };
   // A FREE user with NO Stripe customer record has genuinely nothing to sync.
@@ -291,7 +304,11 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
         : null;
 
       const { count } = await prisma.user.updateMany({
-        where: { id: userId, stripeSubscriptionId: expectedSubId },
+        where: {
+          id: userId,
+          stripeSubscriptionId: expectedSubId,
+          plan: expectedPlan,
+        },
         data: {
           plan,
           stripeSubscriptionId: activeSub.id,
@@ -374,6 +391,13 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
         );
         return { success: true };
       }
+      // Downgrade to FREE disables auto-warmup on every connected account
+      // (a Pro/Max-only feature). OWNER DECISION: this is intentionally NOT
+      // mirrored on re-activation — auto-warmup is opt-in, so a later upgrade
+      // (activatePro in the webhook, or a heal sync above) leaves autoWarmup
+      // as-is and the user re-enables it per account. Auto-restoring would
+      // silently resume warmup on accounts the user may have deliberately
+      // turned off. See the test pinning this behavior.
       await prisma.connectedAccount.updateMany({
         where: { userId },
         data: { autoWarmup: false },

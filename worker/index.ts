@@ -1325,6 +1325,73 @@ async function recomputeScheduledPostStatusAfterRecovery(
   });
 }
 
+// Minutes a PUBLISHING target may sit with a NULL providerPostId before the
+// recovery cron gives up on it. A null providerPostId means the worker was
+// hard-killed (OOM/SIGKILL) between the PUBLISHING claim commit and PFM
+// returning the social_post_id — nothing was ever confirmed posted, and PFM
+// can't be queried (no id). After this window we revert the target to FAILED
+// so the user can retry. Set well above the publish job's own timeouts so a
+// legitimately in-flight worker (mid-POST) is never clobbered.
+const STUCK_NULL_PROVIDER_RECOVERY_MS = 10 * 60 * 1000;
+
+/**
+ * Recover targets stuck in PUBLISHING with a NULL providerPostId. Unlike the
+ * providerPostId-present path (which asks PFM the real outcome), these have no
+ * id to query: the worker died before recording one, so nothing was confirmed
+ * live. The safe, retry-friendly resolution is FAILED. Returns the set of
+ * scheduledPostIds touched so the caller can recompute parent post status.
+ */
+async function recoverStuckPublishingTargetsWithoutProviderId(): Promise<Set<string>> {
+  const cutoff = new Date(Date.now() - STUCK_NULL_PROVIDER_RECOVERY_MS);
+  const stuck = await prisma.postTarget.findMany({
+    where: {
+      status: "PUBLISHING",
+      providerPostId: null,
+      scheduledPost: {
+        updatedAt: { lt: cutoff, gt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+      },
+    },
+    select: {
+      id: true,
+      scheduledPostId: true,
+      connectedAccount: { select: { platform: true, username: true } },
+    },
+    take: 50,
+  });
+
+  const touched = new Set<string>();
+  if (stuck.length === 0) return touched;
+  console.log(
+    `[publish-recovery] scanning ${stuck.length} stuck PUBLISHING target(s) with no providerPostId`,
+  );
+
+  for (const t of stuck) {
+    // Atomic claim — only flip from PUBLISHING *and* still-null providerPostId
+    // so a worker that just recorded an id (and is mid-POST) is never reverted.
+    const claim = await prisma.postTarget.updateMany({
+      where: { id: t.id, status: "PUBLISHING", providerPostId: null },
+      data: { status: "FAILED" },
+    });
+    if (claim.count === 0) continue;
+    const platform = t.connectedAccount.platform;
+    const username = t.connectedAccount.username ?? "(unknown)";
+    console.log(
+      `[publish-recovery] ${platform} @${username} → FAILED (stuck PUBLISHING, no providerPostId — worker died before confirming a post)`,
+    );
+    await prisma.postLog
+      .create({
+        data: {
+          scheduledPostId: t.scheduledPostId,
+          level: "ERROR",
+          message: `Recovered stuck ${platform} @${username} — was PUBLISHING with no provider post id (worker likely crashed before posting). Marked FAILED so it can be retried.`,
+        },
+      })
+      .catch(() => {});
+    touched.add(t.scheduledPostId);
+  }
+  return touched;
+}
+
 async function recoverStuckPublishingTargets(): Promise<void> {
   // Only resolve rows that have been PUBLISHING for >3min — anything
   // fresher is likely an actively-polling worker. The post's updatedAt
@@ -1349,22 +1416,33 @@ async function recoverStuckPublishingTargets(): Promise<void> {
     take: 50,
   });
 
-  if (stuck.length === 0) return;
-  console.log(`[publish-recovery] scanning ${stuck.length} stuck PUBLISHING target(s)`);
-
+  // NB: do NOT early-return when this set is empty — the null-providerPostId
+  // recovery below runs independently and must still execute.
   const touchedPosts = new Set<string>();
-  for (const t of stuck) {
-    if (!t.providerPostId) continue;
-    const outcome = await recoverStuckPublishingTarget({
-      id: t.id,
-      providerPostId: t.providerPostId,
-      scheduledPostId: t.scheduledPostId,
-      platform: t.connectedAccount.platform,
-      username: t.connectedAccount.username ?? "(unknown)",
-    });
-    if (outcome === "published" || outcome === "failed") {
-      touchedPosts.add(t.scheduledPostId);
+  if (stuck.length > 0) {
+    console.log(`[publish-recovery] scanning ${stuck.length} stuck PUBLISHING target(s)`);
+    for (const t of stuck) {
+      if (!t.providerPostId) continue;
+      const outcome = await recoverStuckPublishingTarget({
+        id: t.id,
+        providerPostId: t.providerPostId,
+        scheduledPostId: t.scheduledPostId,
+        platform: t.connectedAccount.platform,
+        username: t.connectedAccount.username ?? "(unknown)",
+      });
+      if (outcome === "published" || outcome === "failed") {
+        touchedPosts.add(t.scheduledPostId);
+      }
     }
+  }
+
+  // Separately recover targets stuck PUBLISHING with NO providerPostId — these
+  // can't be resolved via PFM (no id) and would otherwise sit PUBLISHING
+  // forever. Revert them to FAILED so the user can retry. Merge the touched
+  // posts so their parent status is recomputed below.
+  const nullProviderTouched = await recoverStuckPublishingTargetsWithoutProviderId();
+  for (const postId of nullProviderTouched) {
+    touchedPosts.add(postId);
   }
 
   for (const postId of touchedPosts) {
@@ -1606,10 +1684,18 @@ cron.schedule("0 9 * * *", () => {
       const now = new Date();
       const sevenDaysFromNow = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
 
-      // Find accounts with tokens expiring within 7 days (or already expired)
+      // Find accounts with tokens expiring within 7 days (or already expired).
+      //   - Skip soft-disconnected accounts (disconnectedAt set): the user has
+      //     already removed them; a reconnect nudge would be noise. Mirrors the
+      //     token-refresh cron's `disconnectedAt: null` filter (lib/token-refresh.ts:152).
+      //   - Skip POST_FOR_ME accounts: their tokens are managed by the Post for
+      //     Me aggregator, not by a user-reconnectable OAuth flow — there is no
+      //     reconnect action the user can take, so a daily reconnect email is wrong.
       const expiringAccounts = await prisma.connectedAccount.findMany({
         where: {
           tokenExpiresAt: { lte: sevenDaysFromNow },
+          disconnectedAt: null,
+          provider: { not: "POST_FOR_ME" },
         },
         include: {
           user: { select: { email: true } },
@@ -1882,7 +1968,11 @@ cron.schedule("0 * * * *", () => {
 
       if (!settings.inspirationAutoRefresh) return;
 
-      const currentHour = new Date().getHours();
+      // Gate on UTC hour for parity with the auto-refresh-views cron
+      // (getUTCHours, ~line 2633). Both crons interpret the same admin-set
+      // refresh hour; using local time here would fire at a different
+      // wall-clock hour on a non-UTC worker for the identical setting.
+      const currentHour = new Date().getUTCHours();
       if (currentHour !== settings.inspirationRefreshHour) return;
 
       console.log("[cron] Queuing daily public creator inspiration refresh...");
@@ -2556,18 +2646,55 @@ driveWatchWorker.on("failed", (job, err) => {
   heartbeat("google-drive-watcher", "error", `Poll failed: ${err.message}`);
 });
 
-// Clean up old repeatable jobs and register fresh one
+// Register (or re-register) the single repeatable drive-watch poll job.
+//
+// This runs once per replica at boot. Two issues the lock + targeted cleanup
+// fix:
+//   1. Concurrent boots / a rolling deploy previously ran remove-ALL-then-add
+//      on EVERY replica with no coordination, opening a transient window with
+//      no scheduled poll while the repeatables were briefly gone. Wrapping the
+//      whole register in `safeWithCronLock` lets exactly one replica do it.
+//   2. The old code removed *every* repeatable on the queue; we now remove only
+//      the drive-watch poll's own repeatables (name === "poll") whose interval
+//      no longer matches, and skip re-adding when a correct one already exists
+//      — so a healthy poll is never flapped.
+const DRIVE_WATCH_POLL_NAME = "poll";
+const DRIVE_WATCH_POLL_INTERVAL_MS = 2 * 60 * 1000;
 (async () => {
-  try {
+  // 5 min TTL: registration is a few Redis calls; well under any sane boot
+  // cadence so it auto-expires long before the next replica boot.
+  void safeWithCronLock("drive-watch-register", 5 * 60 * 1000, async () => {
     const repeatableJobs = await driveWatchQueue.getRepeatableJobs();
-    for (const job of repeatableJobs) {
-      await driveWatchQueue.removeRepeatableByKey(job.key);
+    const pollJobs = repeatableJobs.filter(
+      (j) => j.name === DRIVE_WATCH_POLL_NAME,
+    );
+    // A "current" repeatable is one with the exact interval we want.
+    const hasCurrent = pollJobs.some(
+      (j) => Number(j.every) === DRIVE_WATCH_POLL_INTERVAL_MS,
+    );
+    // Remove only STALE drive-watch poll repeatables (wrong interval) — never
+    // the current one, and never repeatables belonging to other job names.
+    for (const job of pollJobs) {
+      if (Number(job.every) !== DRIVE_WATCH_POLL_INTERVAL_MS) {
+        await driveWatchQueue.removeRepeatableByKey(job.key);
+      }
     }
-    await driveWatchQueue.add("poll", {}, { repeat: { every: 2 * 60 * 1000 }, jobId: "drive-watch-poll" });
+    if (hasCurrent) {
+      console.log(
+        "[drive-watch] Repeatable poll job already registered (every 2 min) — leaving in place",
+      );
+      return;
+    }
+    await driveWatchQueue.add(
+      DRIVE_WATCH_POLL_NAME,
+      {},
+      {
+        repeat: { every: DRIVE_WATCH_POLL_INTERVAL_MS },
+        jobId: "drive-watch-poll",
+      },
+    );
     console.log("[drive-watch] Repeatable poll job registered (every 2 min)");
-  } catch (err) {
-    console.error("[drive-watch] Failed to register repeatable job:", err);
-  }
+  });
 })();
 
 // ─── Proactive Drive token refresh (every 45 min) ────────────────────────────

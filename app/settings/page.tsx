@@ -157,7 +157,10 @@ export default function SettingsPage() {
     // back to the prior value and surface a toast so the user knows the
     // server didn't take the change.
     const prev = profile[key];
-    setProfile({ ...profile, [key]: next });
+    // Functional update so a concurrent toggle of a different key can't
+    // clobber this one by overwriting with a stale `profile` snapshot —
+    // mirrors the rollback paths below.
+    setProfile((p) => (p ? { ...p, [key]: next } : p));
     setSavingPref(key);
     try {
       const res = await fetch("/api/user/profile", {

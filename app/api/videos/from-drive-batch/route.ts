@@ -19,6 +19,16 @@ import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integr
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
+// Server-side bounds for the client-supplied `scheduledAt`. The schema only
+// validates it as an ISO datetime, so without these a PAST time clamps delayMs
+// to 0 (worker line ~474 then claims the SCHEDULED job and publishes
+// immediately, bypassing the user's warm-up window) and a far-future time
+// parks a BullMQ delayed job in Redis indefinitely. Mirror the worker slot
+// allocator's 5-min publish buffer (lib/drive/schedule-time.ts) and cap the
+// horizon so nothing can be parked years out.
+const MIN_SCHEDULE_BUFFER_MS = 5 * 60 * 1000; // 5-min publish buffer
+const MAX_SCHEDULE_HORIZON_MS = 365 * 24 * 60 * 60 * 1000; // 1 year
+
 const fileSchema = z.object({
   driveFileId: z.string().regex(/^[a-zA-Z0-9_-]{10,80}$/, "Invalid Drive file ID"),
   filename: z.string().min(1),
@@ -148,6 +158,34 @@ export async function POST(req: NextRequest) {
     // step (Video/ScheduledPost create) throws — otherwise it orphans forever.
     let uploadedPath: string | null = null;
     try {
+      // Bound the client-supplied schedule time server-side BEFORE doing any
+      // work. A past (or too-soon) time would clamp delayMs to 0 and publish
+      // immediately, bypassing the warm-up window; a far-future time parks a
+      // BullMQ delayed job in Redis indefinitely. Reject both, mirroring the
+      // worker scheduler's 5-min publish buffer.
+      const scheduledMs = new Date(file.scheduledAt).getTime();
+      const nowMs = Date.now();
+      if (scheduledMs - nowMs < MIN_SCHEDULE_BUFFER_MS) {
+        results.push({
+          filename: file.filename,
+          videoId: "",
+          postId: "",
+          status: "error",
+          error: "Schedule time must be at least 5 minutes in the future.",
+        });
+        continue;
+      }
+      if (scheduledMs - nowMs > MAX_SCHEDULE_HORIZON_MS) {
+        results.push({
+          filename: file.filename,
+          videoId: "",
+          postId: "",
+          status: "error",
+          error: "Schedule time is too far in the future (max 1 year out).",
+        });
+        continue;
+      }
+
       // Check plan limits for each post
       const planCheck = await canCreatePost(userId!);
       if (!planCheck.allowed) {

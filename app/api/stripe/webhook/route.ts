@@ -64,8 +64,18 @@ async function handlePortfolioPayment(
     select: { id: true, stripeCheckoutSessionId: true, email: true },
   });
   if (!existing) {
-    console.error(`[stripe/webhook] portfolio ${portfolioId} not found`);
-    return;
+    // A signature-verified, paid session carries OUR own metadata.portfolioId,
+    // so the portfolio genuinely should exist. A miss here is most plausibly a
+    // transient read-your-write race (the portfolio row not yet committed when
+    // the webhook arrives), NOT a permanent condition. Throwing makes the
+    // checkout.session.* event (retry-on-failure policy) redeliver instead of
+    // marking the ledger succeeded and never retrying an actionable payment.
+    console.error(
+      `[stripe/webhook] portfolio ${portfolioId} not found — throwing so Stripe retries (likely a not-yet-committed row)`,
+    );
+    throw new Error(
+      `portfolio ${portfolioId} not found for paid session ${session.id}`,
+    );
   }
 
   // A session-id mismatch with the stored `stripeCheckoutSessionId` is NOT a
@@ -236,6 +246,11 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
   // single-winner write: if the event's sub id is NOT the user's current sub,
   // updateMany matches 0 rows and we skip (the live sub survives).
   //
+  // We also pin `plan IN (PRO, MAX)`: a subscription.deleted for a user who is
+  // ALREADY on FREE (a redelivery, or a user who downgraded via another path)
+  // should be a no-op, not a redundant write that re-nulls already-null fields.
+  // count=0 then means "nothing to downgrade" — logged and skipped, idempotent.
+  //
   // OWNER DECISION: a real cancellation/downgrade also clears trialEndsAt — a
   // canceled subscriber drops to FREE immediately, with no trial-granted MAX
   // lingering (effectivePlan in lib/plan.ts upgrades any user with a future
@@ -244,6 +259,7 @@ async function deactivatePro(customerId: string, subscriptionId: string) {
     where: {
       id: users[0].id,
       stripeSubscriptionId: subscriptionId,
+      plan: { in: ["PRO", "MAX"] },
     },
     data: {
       plan: "FREE",

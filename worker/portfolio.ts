@@ -98,6 +98,7 @@ import {
   createCliHeartbeat,
   formatTimeoutShort,
   resolveCliTimeoutMs,
+  MAX_CLI_TIMEOUT_MS,
 } from "@/lib/portfolio/cli-runtime";
 import {
   seedWorkdirSkills,
@@ -1116,6 +1117,7 @@ async function generatePortfolio(
 
     const assetsDir = path.join(workdir, "assets");
     mkdirSync(assetsDir, { recursive: true });
+    const failedAssetIds: string[] = [];
     await Promise.all(
       brief.assets.map((a) =>
         downloadTo(
@@ -1125,10 +1127,21 @@ async function generatePortfolio(
         ).catch((e) => {
           // Per-asset failures don't fail the whole job — the original code
           // intentionally tolerates this. Log so admins can see which one.
+          failedAssetIds.push(a.id);
           logger.warn(`asset ${a.id} skipped: ${(e as Error).message ?? String(e)}`);
         }),
       ),
     );
+    // Surface a single high-visibility summary when any asset failed to
+    // download. We still proceed (tolerate-and-continue, by design), but the
+    // generated site may now reference missing images — without this summary
+    // that fact was buried in per-asset WARN lines and invisible in the job
+    // log's terminal phase. ERROR level so admins polling the job log see it.
+    if (failedAssetIds.length > 0) {
+      logger.error(
+        `${failedAssetIds.length}/${brief.assets.length} asset(s) failed to download and are MISSING from the published site: ${failedAssetIds.join(", ")}`,
+      );
+    }
     try {
       writeFileSync(
         path.join(workdir, "brief.json"),
@@ -1873,7 +1886,15 @@ const portfolioWorker = new Worker<PortfolioJobData>(
   {
     connection: getRedisConnection(),
     concurrency: 1, // generation is heavy — never run two at once
-    lockDuration: 20 * 60 * 1000, // 20-min lock — covers CLI + build + deploy
+    // Lock must outlast the WORST-CASE single attempt: the CLI can run up to
+    // MAX_CLI_TIMEOUT_MS (60min) before its own hard timeout fires, then build
+    // (BUILD_TIMEOUT_MS, 8min) + deploy/upload. The old 20-min lock was shorter
+    // than the 40-min default CLI timeout, so a long-but-legitimate generation
+    // tripped the BullMQ stalled-job check → the job was re-delivered to another
+    // worker and ran a SECOND time concurrently (duplicate portfolio generation,
+    // doubled CLI spend). Size the lock above the worst case so a slow-but-alive
+    // attempt is never declared stalled.
+    lockDuration: MAX_CLI_TIMEOUT_MS + BUILD_TIMEOUT_MS + 10 * 60 * 1000,
   },
 );
 

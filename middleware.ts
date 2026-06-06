@@ -167,7 +167,17 @@ export async function middleware(req: NextRequest) {
       secret: process.env.NEXTAUTH_SECRET,
     });
 
-    if (token && (token.role as string | undefined) === "BRAND") {
+    // Not logged in at all — send page requests to login (mirrors the brand/
+    // admin branches). Previously the creator shell rendered for anonymous
+    // users because the page layouts/components had no auth guard and this
+    // branch only redirected BRAND users.
+    if (!token) {
+      const loginUrl = new URL("/login", req.url);
+      loginUrl.searchParams.set("callbackUrl", req.url);
+      return NextResponse.redirect(loginUrl);
+    }
+
+    if ((token.role as string | undefined) === "BRAND") {
       return NextResponse.redirect(new URL("/brand/dashboard", req.url));
     }
   }
