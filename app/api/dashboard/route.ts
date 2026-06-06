@@ -229,7 +229,7 @@ export async function GET(_req: NextRequest) {
       ? siteSettings.maxMaxRefreshes
       : plan === "PRO"
         ? siteSettings.maxProRefreshes
-        : siteSettings.maxFreeRefreshes;
+        : 0; // Free: refresh is a paid feature → 0 so canRefresh=false (button grays out, POST 429s)
   const isToday =
     user?.dashboardRefreshDate &&
     isSameUtcDay(user.dashboardRefreshDate, new Date());
@@ -370,7 +370,7 @@ export async function POST(_req: NextRequest) {
       ? settings.maxMaxRefreshes
       : plan === "PRO"
         ? settings.maxProRefreshes
-        : settings.maxFreeRefreshes;
+        : 0; // Free: refresh is a paid feature (gated; mirrors the GET handler)
   // Capture `now` ONCE — the same instant drives both the UTC-day comparison
   // and the row stamp. Re-evaluating `new Date()` in two places can land on
   // opposite sides of 00:00 UTC, which would increment today's count but

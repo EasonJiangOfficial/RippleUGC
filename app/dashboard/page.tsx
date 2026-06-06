@@ -463,6 +463,11 @@ export default function DashboardPage() {
               className="border border-themed"
               onClick={handleRefresh}
               isLoading={isRefreshing}
+              // Gray out + block when the plan can't refresh (Free = 0/day) or a
+              // refresh is in flight. Previously the button had no disabled prop,
+              // so a Free user could click it and consume a refresh.
+              disabled={isRefreshing || !data?.canRefresh}
+              title={!data?.canRefresh ? "Upgrade to Pro to refresh metrics" : undefined}
               data-tutorial="refresh-views"
             >
               <motion.span className="mr-2 inline-flex" animate={{ rotate: isRefreshing ? 360 : 0 }} transition={{ duration: 0.8, repeat: isRefreshing ? Infinity : 0, ease: "linear" }}>
