@@ -49,12 +49,19 @@
     --foreground: #f4f4f5;
 
     /* surface system */
-    --surface: rgba(255, 255, 255, 0.06);
+    /* Opaque in dark mode: --surface is the shared background for every overlay
+       (.surface-card, bg-[var(--surface)] dropdowns/popovers/the notifications
+       panel). A translucent value let the page bleed through floating overlays.
+       #18181b ≈ the exact color rgba(255,255,255,0.06) rendered over the
+       #09090b page, so on-page cards look unchanged while overlays go solid. */
+    --surface: #18181b;
     --surface-secondary: rgba(255, 255, 255, 0.03);
     --surface-hover: rgba(255, 255, 255, 0.10);
 
     /* glass tokens */
-    --glass-bg: rgba(255, 255, 255, 0.05);
+    /* Near-opaque so blur-backed modals (.glass-panel → Modal) read as solid,
+       not see-through. backdrop-filter blur still applies on top. */
+    --glass-bg: rgba(24, 24, 27, 0.92);
     --glass-border: rgba(255, 255, 255, 0.08);
     --glass-highlight: rgba(255, 255, 255, 0.04);
     --glass-hover: rgba(255, 255, 255, 0.08);
