@@ -219,7 +219,12 @@ export function getNextScheduleTime(
   occupiedSlotKeys: ReadonlySet<number> = NO_OCCUPIED_SLOTS,
 ): Date | null {
   const startTime = scheduleStartTime ?? "09:00";
-  const [startH, startM] = startTime.split(":").map(Number);
+  const [parsedStartH, parsedStartM] = startTime.split(":").map(Number);
+  // Guard a malformed/legacy start time (e.g. "bad" → NaN). Without this the
+  // daily-cap branch below materializes an Invalid Date that the worker would
+  // persist as an unschedulable scheduledAt; fall back to the 09:00 default.
+  const startH = Number.isFinite(parsedStartH) ? parsedStartH : 9;
+  const startM = Number.isFinite(parsedStartM) ? parsedStartM : 0;
   const minBufferMs = 5 * 60 * 1000;
   const minTimeMs = now.getTime() + minBufferMs; // 5-min publish buffer
   const lastMs = lastScheduledAt.getTime();

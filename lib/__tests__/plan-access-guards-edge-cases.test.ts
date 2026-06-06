@@ -1,0 +1,307 @@
+/**
+ * Edge-case coverage for the plan ACCESS GUARDS in lib/plan.ts:
+ *
+ *   - requireProUser / requireMaxUser: FREE blocked (403), missing user (404),
+ *     upstream session error passthrough, ADMIN allowed, active-trial allowed,
+ *     paid-PRO blocked from Max-only.
+ *   - cancelStripeSubscription: real sub_ id → subscriptions.cancel; non-real
+ *     id (incl. admin-override) + customerId → list+cancel-all fallback; no
+ *     subscription + no customer → no-op; missing user → no-op; Stripe error is
+ *     swallowed (best-effort, never throws into the delete path).
+ *   - redirectIfNotPro / redirectIfNotMax: unauth → /login, missing user →
+ *     /login, insufficient plan → /billing, sufficient plan → no redirect.
+ *
+ * All DB / Stripe / session boundaries are mocked — no live DB, no Stripe.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// ── prisma ───────────────────────────────────────────────────────────────────
+const mockUserFindUnique = vi.fn();
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: { findUnique: (...a: unknown[]) => mockUserFindUnique(...a) },
+  },
+}));
+
+// ── stripe ───────────────────────────────────────────────────────────────────
+const mockSubCancel = vi.fn();
+const mockSubList = vi.fn();
+vi.mock("@/lib/stripe", () => ({
+  planForPriceId: vi.fn(),
+  stripe: {
+    subscriptions: {
+      cancel: (...a: unknown[]) => mockSubCancel(...a),
+      list: (...a: unknown[]) => mockSubList(...a),
+    },
+  },
+}));
+
+// ── session (used by requireProUser/requireMaxUser via requireSession) ────────
+const mockRequireSession = vi.fn();
+vi.mock("@/lib/session", () => ({
+  requireSession: () => mockRequireSession(),
+}));
+
+// ── next-auth + auth options (used by the redirect* helpers) ──────────────────
+const mockGetServerSession = vi.fn();
+vi.mock("next-auth", () => ({
+  getServerSession: (...a: unknown[]) => mockGetServerSession(...a),
+}));
+vi.mock("@/lib/auth", () => ({ authOptions: {} }));
+
+// ── next/navigation redirect (dynamically imported inside lib/plan.ts) ────────
+// Next's redirect() throws a control-flow signal; emulate that so we can assert
+// the target without the helper continuing past the call.
+const mockRedirect = vi.fn((url: string) => {
+  throw new Error(`NEXT_REDIRECT:${url}`);
+});
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => mockRedirect(url),
+}));
+
+import { NextResponse } from "next/server";
+import {
+  cancelStripeSubscription,
+  redirectIfNotMax,
+  redirectIfNotPro,
+  requireMaxUser,
+  requireProUser,
+} from "@/lib/plan";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+// ── requireProUser / requireMaxUser ──────────────────────────────────────────
+
+describe("requireProUser", () => {
+  beforeEach(() => {
+    mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
+  });
+
+  it("passes through the upstream session error (401) without hitting the DB", async () => {
+    const unauth = NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    mockRequireSession.mockResolvedValue({ userId: null, error: unauth });
+
+    const result = await requireProUser();
+
+    expect(result.userId).toBeNull();
+    expect(result.error).toBe(unauth);
+    expect(mockUserFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when the session is valid but the user row is gone", async () => {
+    mockUserFindUnique.mockResolvedValue(null);
+
+    const result = await requireProUser();
+
+    expect(result.userId).toBeNull();
+    expect(result.error?.status).toBe(404);
+  });
+
+  it("blocks a FREE user with 403 and a Pro upsell message", async () => {
+    mockUserFindUnique.mockResolvedValue({ plan: "FREE", trialEndsAt: null });
+
+    const result = await requireProUser();
+
+    expect(result.userId).toBeNull();
+    expect(result.error?.status).toBe(403);
+    const body = await result.error!.json();
+    expect(body.error).toContain("Pro");
+  });
+
+  it("allows a paid PRO user", async () => {
+    mockUserFindUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
+
+    const result = await requireProUser();
+
+    expect(result.userId).toBe("u1");
+    expect(result.error).toBeNull();
+  });
+
+  it("allows an ADMIN user", async () => {
+    mockUserFindUnique.mockResolvedValue({ plan: "ADMIN", trialEndsAt: null });
+
+    const result = await requireProUser();
+
+    expect(result.userId).toBe("u1");
+    expect(result.error).toBeNull();
+  });
+
+  it("allows a FREE user inside an active trial (effective MAX ∈ allowed)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE",
+      trialEndsAt: new Date(Date.now() + 60_000),
+    });
+
+    const result = await requireProUser();
+
+    expect(result.userId).toBe("u1");
+    expect(result.error).toBeNull();
+  });
+});
+
+describe("requireMaxUser", () => {
+  beforeEach(() => {
+    mockRequireSession.mockResolvedValue({ userId: "u1", error: null });
+  });
+
+  it("blocks a paid PRO user from a Max-only feature (403, Max message)", async () => {
+    mockUserFindUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
+
+    const result = await requireMaxUser();
+
+    expect(result.error?.status).toBe(403);
+    const body = await result.error!.json();
+    expect(body.error).toContain("Max");
+  });
+
+  it("allows MAX and ADMIN", async () => {
+    mockUserFindUnique.mockResolvedValue({ plan: "MAX", trialEndsAt: null });
+    expect((await requireMaxUser()).userId).toBe("u1");
+
+    mockUserFindUnique.mockResolvedValue({ plan: "ADMIN", trialEndsAt: null });
+    expect((await requireMaxUser()).userId).toBe("u1");
+  });
+});
+
+// ── cancelStripeSubscription ─────────────────────────────────────────────────
+
+describe("cancelStripeSubscription", () => {
+  it("cancels a real sub_ subscription directly (no list fallback)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_real",
+    });
+    mockSubCancel.mockResolvedValue({});
+
+    await cancelStripeSubscription("u1");
+
+    expect(mockSubCancel).toHaveBeenCalledWith("sub_real", { prorate: false });
+    expect(mockSubList).not.toHaveBeenCalled();
+  });
+
+  it("falls back to list+cancel-all for the admin-override sentinel (not a real sub)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "admin-override",
+    });
+    mockSubList.mockResolvedValue({ data: [{ id: "sub_a" }, { id: "sub_b" }] });
+    mockSubCancel.mockResolvedValue({});
+
+    await cancelStripeSubscription("u1");
+
+    expect(mockSubList).toHaveBeenCalledWith({
+      customer: "cus_1",
+      status: "active",
+      limit: 10,
+    });
+    expect(mockSubCancel).toHaveBeenCalledWith("sub_a", { prorate: false });
+    expect(mockSubCancel).toHaveBeenCalledWith("sub_b", { prorate: false });
+    expect(mockSubCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists and cancels active subs when only a customerId is known (no sub id)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+    });
+    mockSubList.mockResolvedValue({ data: [{ id: "sub_x" }] });
+    mockSubCancel.mockResolvedValue({});
+
+    await cancelStripeSubscription("u1");
+
+    expect(mockSubCancel).toHaveBeenCalledWith("sub_x", { prorate: false });
+  });
+
+  it("is a no-op when the user has neither a sub id nor a customer id", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    });
+
+    await cancelStripeSubscription("u1");
+
+    expect(mockSubCancel).not.toHaveBeenCalled();
+    expect(mockSubList).not.toHaveBeenCalled();
+  });
+
+  it("is a no-op when the user row does not exist", async () => {
+    mockUserFindUnique.mockResolvedValue(null);
+
+    await cancelStripeSubscription("ghost");
+
+    expect(mockSubCancel).not.toHaveBeenCalled();
+    expect(mockSubList).not.toHaveBeenCalled();
+  });
+
+  it("swallows a Stripe failure (best-effort — never throws into the delete path)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_real",
+    });
+    mockSubCancel.mockRejectedValue(new Error("stripe 500"));
+
+    await expect(cancelStripeSubscription("u1")).resolves.toBeUndefined();
+  });
+});
+
+// ── redirectIfNotPro / redirectIfNotMax ──────────────────────────────────────
+
+async function expectRedirect(
+  fn: () => Promise<void>,
+  target: string,
+): Promise<void> {
+  await expect(fn()).rejects.toThrow(`NEXT_REDIRECT:${target}`);
+  expect(mockRedirect).toHaveBeenCalledWith(target);
+}
+
+describe("redirectIfNotPro / redirectIfNotMax", () => {
+  it("redirects an unauthenticated visitor to /login", async () => {
+    mockGetServerSession.mockResolvedValue(null);
+    await expectRedirect(redirectIfNotPro, "/login");
+  });
+
+  it("redirects to /login when the session has a user but no id", async () => {
+    mockGetServerSession.mockResolvedValue({ user: {} });
+    await expectRedirect(redirectIfNotPro, "/login");
+  });
+
+  it("redirects to /login when the user row is missing", async () => {
+    mockGetServerSession.mockResolvedValue({ user: { id: "u1" } });
+    mockUserFindUnique.mockResolvedValue(null);
+    await expectRedirect(redirectIfNotPro, "/login");
+  });
+
+  it("redirects a FREE user to /billing for a Pro-gated page", async () => {
+    mockGetServerSession.mockResolvedValue({ user: { id: "u1" } });
+    mockUserFindUnique.mockResolvedValue({ plan: "FREE", trialEndsAt: null });
+    await expectRedirect(redirectIfNotPro, "/billing");
+  });
+
+  it("does NOT redirect a PRO user on a Pro-gated page", async () => {
+    mockGetServerSession.mockResolvedValue({ user: { id: "u1" } });
+    mockUserFindUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
+
+    await expect(redirectIfNotPro()).resolves.toBeUndefined();
+    expect(mockRedirect).not.toHaveBeenCalled();
+  });
+
+  it("redirects a PRO user to /billing for a MAX-gated page", async () => {
+    mockGetServerSession.mockResolvedValue({ user: { id: "u1" } });
+    mockUserFindUnique.mockResolvedValue({ plan: "PRO", trialEndsAt: null });
+    await expectRedirect(redirectIfNotMax, "/billing");
+  });
+
+  it("does NOT redirect an active-trial FREE user (effective MAX) on a MAX-gated page", async () => {
+    mockGetServerSession.mockResolvedValue({ user: { id: "u1" } });
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE",
+      trialEndsAt: new Date(Date.now() + 60_000),
+    });
+
+    await expect(redirectIfNotMax()).resolves.toBeUndefined();
+    expect(mockRedirect).not.toHaveBeenCalled();
+  });
+});
