@@ -39,6 +39,15 @@ function campaignOf(p: PlatformPostSeed): string | null {
   return p.campaignId === undefined ? "campaign-default" : p.campaignId;
 }
 
+// The linker now resolves PlatformPosts by PlatformPost.scheduledPostTargetId
+// (not the platformPostId string). Synthesize a stable target id from
+// (connectedAccountId, platformPostId) so the existing fixtures — which link
+// a post to its target by those two fields — keep working without edits.
+const synthTid = vi.hoisted(
+  () => (connectedAccountId: string, platformPostId: string): string =>
+    `tgt:${connectedAccountId}:${platformPostId}`,
+);
+
 const store = vi.hoisted(() => ({
   userId: "user-1",
   scheduled: [] as ScheduledSeed[],
@@ -58,22 +67,20 @@ vi.mock("@/lib/prisma", () => {
         store.scheduled.map((s) => ({
           id: s.id,
           videoId: s.videoId,
+          // Linker selects only the target id now; resolve posts via
+          // PlatformPost.scheduledPostTargetId (synthesized from the seed).
           targets: s.targets.map((t) => ({
-            connectedAccountId: t.connectedAccountId,
-            platformPostId: t.platformPostId,
+            id: synthTid(t.connectedAccountId, t.platformPostId),
           })),
         })),
     },
     platformPost: {
       findMany: async ({ where }: any) => {
-        // where.OR = [{ connectedAccountId, platformPostId }, ...]
+        // where.scheduledPostTargetId.in = [synthTid, ...]
+        const wantIds = new Set<string>(where.scheduledPostTargetId.in);
         return store.platformPosts
           .filter((p) =>
-            where.OR.some(
-              (cond: any) =>
-                cond.connectedAccountId === p.connectedAccountId &&
-                cond.platformPostId === p.platformPostId,
-            ),
+            wantIds.has(synthTid(p.connectedAccountId, p.platformPostId)),
           )
           .map((p) => ({
             id: p.id,
