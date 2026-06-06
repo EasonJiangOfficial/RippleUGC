@@ -220,6 +220,52 @@ export interface ScrapeJobData {
   creatorId: string;
 }
 
+// ─── Transcribe queue (runs on the Railway scrape worker — has yt-dlp) ──────
+// On-demand Whisper transcription of a PublicCreatorVideo. The Next.js route
+// (POST /api/transcribe) handles the inline fast path (a working mediaUrl that
+// downloads on Vercel) and otherwise enqueues here so the heavy
+// resolve(yt-dlp) → download → Groq path runs on the worker that installs the
+// yt-dlp binary (worker/scrape.ts). The jobId is deterministic
+// (`transcribe-<videoId>`) so repeated polls from the client never pile up:
+// BullMQ treats add() with an existing jobId as a no-op. removeOnComplete is
+// kept small but non-zero so a just-finished job's row is briefly retained —
+// the client's NEXT poll reads the cached transcript from the DB (200), not
+// from BullMQ, so retention size doesn't gate re-enqueue correctness.
+
+export const transcribeQueue = new Queue("transcribe-video", {
+  connection: getRedisConnection(),
+  defaultJobOptions: {
+    attempts: 2,
+    backoff: { type: "fixed", delay: 5000 },
+    removeOnComplete: { count: 200 },
+    removeOnFail: { count: 200 },
+  },
+});
+
+export interface TranscribeJobData {
+  videoId: string;
+}
+
+/** Deterministic jobId so re-enqueues (client polling) dedup to one job. */
+export function transcribeJobId(videoId: string): string {
+  return `transcribe-${videoId}`;
+}
+
+/**
+ * Enqueue an idempotent transcription job for a PublicCreatorVideo.
+ *
+ * The deterministic jobId means a client polling POST /api/transcribe every
+ * 5s re-enqueues the SAME job id on each call — BullMQ no-ops the duplicate,
+ * so the job runs exactly once until it completes/fails out of retention.
+ */
+export async function enqueueTranscription(videoId: string): Promise<void> {
+  await transcribeQueue.add(
+    "transcribe-video",
+    { videoId } satisfies TranscribeJobData,
+    { jobId: transcribeJobId(videoId) },
+  );
+}
+
 // ─── Example-video queue (lightweight single-video metadata fetch) ──────────
 // Runs on the Railway worker — fetches one trending-format example video's
 // metadata + thumbnail from a pasted post URL. Separate from scrapeQueue:
