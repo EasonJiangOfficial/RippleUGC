@@ -38,19 +38,33 @@ import React, {
   useState,
 } from "react";
 import Link from "next/link";
-import { Search, X as XIcon, AlertTriangle, ChevronRight } from "lucide-react";
+import {
+  Search,
+  X as XIcon,
+  AlertTriangle,
+  ChevronRight,
+  ArrowLeft,
+  FileText,
+  ExternalLink,
+} from "lucide-react";
 import { format, parseISO } from "date-fns";
 import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
 import { Spinner } from "@/components/ui/Spinner";
+import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
 import { InstagramIcon, TikTokIcon, YouTubeIcon } from "@/components/ui/PlatformIcon";
 import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput";
+import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
+import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
 import {
+  deriveEmbed,
   filterInspirationByQuery,
   keyForCard,
   mergeInspirationPages,
   nextFocusIndex,
+  safeExternalHref,
   snapshotFromCard,
+  viewOnLabel,
   type InspirationVideoPage,
   type ReferenceVideoCard,
   type ReferenceVideoSnapshot,
@@ -123,6 +137,13 @@ export function InspirationPickerPanel({
   // Keyboard focus index inside the filtered grid.
   const [focusIndex, setFocusIndex] = useState(0);
 
+  // When set, the panel shows an inline preview of this card (playback +
+  // transcript + attach) instead of the grid — this is the "click a video →
+  // attach OR transcribe" prompt. Cleared on Back / panel open.
+  const [previewCard, setPreviewCard] = useState<ReferenceVideoCard | null>(
+    null,
+  );
+
   // Refs.
   const fetchSeq = useRef(0);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -192,6 +213,7 @@ export function InspirationPickerPanel({
     setCursor(null);
     setHasMore(true);
     setFocusIndex(0);
+    setPreviewCard(null);
     fetchPage(tab, null, true);
   }, [open, tab, fetchPage]);
 
@@ -387,10 +409,10 @@ export function InspirationPickerPanel({
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         const card = filtered[focusIndex];
-        if (card) void handlePick(card);
+        if (card) setPreviewCard(card);
       }
     },
-    [filtered, focusIndex, handlePick],
+    [filtered, focusIndex],
   );
 
   // Esc support — SlideoutPanel doesn't listen for Escape, so we add it here.
@@ -409,9 +431,17 @@ export function InspirationPickerPanel({
     <SlideoutPanel
       open={open}
       onClose={onClose}
-      title="Pick a reference video"
+      title={previewCard ? "Preview video" : "Pick a reference video"}
       width="max-w-xl"
     >
+      {previewCard ? (
+        <PickerPreview
+          card={previewCard}
+          attaching={submittingKey === keyForCard(previewCard)}
+          onBack={() => setPreviewCard(null)}
+          onAttach={() => handlePick(previewCard)}
+        />
+      ) : (
       <div className="space-y-4">
         {/* Tabs */}
         <div
@@ -487,7 +517,7 @@ export function InspirationPickerPanel({
                 card={card}
                 focused={idx === focusIndex}
                 submitting={submittingKey === keyForCard(card)}
-                onClick={() => handlePick(card)}
+                onClick={() => setPreviewCard(card)}
               />
             </div>
           ))}
@@ -546,6 +576,7 @@ export function InspirationPickerPanel({
           )}
         </div>
       </div>
+      )}
     </SlideoutPanel>
   );
 }
@@ -594,7 +625,7 @@ function Card({ card, focused, submitting, onClick }: CardProps) {
       // the keyboard-navigated item). codex-review-5.
       type="button"
       aria-pressed={focused}
-      aria-label={`Use ${card.title?.trim() || "untitled"} as reference`}
+      aria-label={`Preview ${card.title?.trim() || "untitled"}`}
       onClick={onClick}
       disabled={submitting}
       className={`group flex flex-col text-left w-full rounded-lg border border-themed overflow-hidden surface-card hover:border-blue-600/40 transition-colors ${
@@ -626,5 +657,157 @@ function Card({ card, focused, submitting, onClick }: CardProps) {
         <div className="text-[10px] text-themed-dim">{date}</div>
       </div>
     </button>
+  );
+}
+
+// ─── Inline preview ──────────────────────────────────────────────────────────
+//
+// Shown when a card is clicked: play the video, attach it as the reference, OR
+// pull its transcript — all without leaving the picker. Transcription reuses
+// the same hook + 202-polling as the attached-reference viewer; attaching
+// reuses the parent's handlePick (so the linked-state render path is identical
+// to picking from the grid).
+
+interface PickerPreviewProps {
+  readonly card: ReferenceVideoCard;
+  readonly attaching: boolean;
+  readonly onBack: () => void;
+  readonly onAttach: () => void | Promise<void>;
+}
+
+function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps) {
+  const snapshot = useMemo(() => snapshotFromCard(card), [card]);
+  const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
+  const embed = useMemo(
+    () => deriveEmbed({ platform: snapshot.platform, videoUrl: effectiveUrl }),
+    [snapshot.platform, effectiveUrl],
+  );
+  const {
+    transcript,
+    transcribing,
+    transcriptError,
+    transcriptStatus,
+    transcriptSupported,
+    requestTranscript,
+  } = useReferenceTranscript({
+    referenceType: card.type,
+    referenceVideoId: card.id,
+  });
+
+  const externalHref = safeExternalHref(effectiveUrl);
+
+  return (
+    <div className="space-y-4">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex items-center gap-1 text-xs font-medium text-themed-dim hover:text-themed"
+      >
+        <ArrowLeft className="w-3.5 h-3.5" />
+        Back to list
+      </button>
+
+      {/* Playback */}
+      <div className="rounded-xl overflow-hidden bg-black aspect-[9/16] max-h-[50vh]">
+        <EmbedFrame embed={embed} snapshot={snapshot} externalUrl={effectiveUrl} />
+      </div>
+
+      {/* Title + platform + open-original */}
+      <div className="space-y-1">
+        <div className="text-sm font-medium text-themed">
+          {snapshot.title?.trim() || "Untitled"}
+        </div>
+        <div className="flex items-center gap-2 text-xs text-themed-dim">
+          <span className="uppercase tracking-wider">
+            {snapshot.platform ?? "—"}
+          </span>
+          {externalHref && (
+            <a
+              href={externalHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 underline"
+            >
+              {viewOnLabel(snapshot.platform)}
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* Actions — attach OR transcribe */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="primary"
+          onClick={() => void onAttach()}
+          disabled={attaching}
+        >
+          {attaching ? (
+            <span className="inline-flex items-center gap-2">
+              <Spinner size="sm" />
+              Attaching…
+            </span>
+          ) : (
+            "Attach as reference"
+          )}
+        </Button>
+
+        <div className="inline-flex flex-col items-start gap-0.5">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={requestTranscript}
+            disabled={!transcriptSupported || transcribing}
+            aria-describedby={
+              !transcriptSupported ? "picker-transcript-unsupported" : undefined
+            }
+          >
+            {transcribing ? (
+              <span className="inline-flex items-center gap-2">
+                <Spinner size="sm" />
+                Transcribing…
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-2">
+                <FileText className="w-4 h-4" />
+                {transcript ? "Show transcript" : "Get transcript"}
+              </span>
+            )}
+          </Button>
+          {!transcriptSupported && (
+            <span
+              id="picker-transcript-unsupported"
+              className="text-[10px] text-themed-dim"
+            >
+              Transcripts are only available for creator videos.
+            </span>
+          )}
+          {transcriptSupported && transcriptStatus && (
+            <span
+              className="text-[10px] text-themed-dim"
+              role="status"
+              aria-live="polite"
+            >
+              {transcriptStatus}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Transcript / error */}
+      {transcript && (
+        <div className="rounded-lg border border-themed bg-black/5 dark:bg-white/5 p-3 max-h-48 overflow-y-auto">
+          <pre className="text-xs text-themed-muted whitespace-pre-wrap font-sans">
+            {transcript}
+          </pre>
+        </div>
+      )}
+      {transcriptError && (
+        <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-3 text-xs text-red-700 dark:text-red-300">
+          {transcriptError}
+        </div>
+      )}
+    </div>
   );
 }
