@@ -140,8 +140,13 @@ export async function cancelWarmupJobs(
 // warmup queue; the deterministic jobId `reminder-<postId>` lets reschedule /
 // cancel / delete find and remove it (see cancelPostReminderJob).
 
-/** How far before go-live the reminder fires. */
-export const POST_REMINDER_LEAD_MS = 5 * 60 * 1000;
+/**
+ * How far before go-live the reminder fires. Set to 7 min (not 5) so the
+ * EmailOutbox drain lag — the reminder worker writes to the outbox, which a
+ * separate worker flushes on a ~60s tick, on top of BullMQ delayed-job pickup —
+ * doesn't eat into the heads-up window. 7 min leaves a real ~6 min buffer.
+ */
+export const POST_REMINDER_LEAD_MS = 7 * 60 * 1000;
 
 export const postReminderQueue = new Queue("post-reminder", {
   connection: getRedisConnection(),
