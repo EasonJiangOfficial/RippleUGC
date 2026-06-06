@@ -25,6 +25,14 @@ const BROWSER_USER_AGENT =
 const GROQ_WHISPER_MODEL = "whisper-large-v3-turbo";
 
 /**
+ * Hard cap on downloaded media bytes. Guards against (a) a CDN handing back a
+ * huge file that would balloon serverless/worker memory and (b) exceeding
+ * Groq's upload size limit. 100 MB comfortably covers any short-form vertical
+ * video while bounding the worst case. Overridable per-call for testing.
+ */
+export const MAX_MEDIA_BYTES = 100 * 1024 * 1024; // 100 MB
+
+/**
  * Resolve the direct video download URL from a post URL via the `yt-dlp`
  * binary. Works for TikTok and Instagram public video pages.
  *
@@ -69,11 +77,18 @@ export function resolveVideoUrl(postUrl: string): Promise<string | null> {
  * media payload — a non-ok status or an HTML body (bot challenge / expired
  * link landing page) yields null rather than feeding garbage to Whisper.
  *
+ * Enforces a hard size cap (`maxBytes`, default {@link MAX_MEDIA_BYTES}) two
+ * ways: a `content-length` pre-check so we never start a download we already
+ * know is too big, and a running-total backstop while streaming for responses
+ * that omit or under-report `content-length` (chunked transfers, lying CDNs).
+ * An over-cap payload yields null (treated like "no usable bytes").
+ *
  * Exported so the Next.js inline fast path can reuse the exact same
  * "downloads to real bytes" test the worker uses.
  */
 export async function downloadMediaBytes(
   url: string,
+  maxBytes: number = MAX_MEDIA_BYTES,
 ): Promise<ArrayBuffer | null> {
   try {
     const response = await fetch(url, {
@@ -84,7 +99,57 @@ export async function downloadMediaBytes(
     if (!response.ok || contentType.includes("text/html")) {
       return null;
     }
-    return await response.arrayBuffer();
+
+    // Pre-check the declared size — bail before downloading a payload we
+    // already know exceeds the cap.
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      console.warn(
+        `[transcription] media content-length ${declared} exceeds ${maxBytes}-byte cap; skipping`,
+      );
+      return null;
+    }
+
+    // Stream with a running-total backstop for responses that omit or
+    // under-report content-length.
+    const body = response.body;
+    if (body && typeof body.getReader === "function") {
+      const reader = body.getReader();
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        received += value.byteLength;
+        if (received > maxBytes) {
+          await reader.cancel().catch(() => {});
+          console.warn(
+            `[transcription] media exceeded ${maxBytes}-byte cap mid-stream; aborting`,
+          );
+          return null;
+        }
+        chunks.push(value);
+      }
+      const out = new Uint8Array(received);
+      let offset = 0;
+      for (const chunk of chunks) {
+        out.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return out.buffer;
+    }
+
+    // No readable stream (e.g. a mocked Response) — buffer fully, then enforce
+    // the cap as a post-download backstop.
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > maxBytes) {
+      console.warn(
+        `[transcription] media ${buffer.byteLength} bytes exceeds ${maxBytes}-byte cap; discarding`,
+      );
+      return null;
+    }
+    return buffer;
   } catch {
     // Network error / DNS failure / expired URL — treat as "no bytes".
     return null;
@@ -198,20 +263,19 @@ export async function transcribeFromMedia(videoId: string): Promise<string> {
 
   const transcript = await transcribeBufferWithGroq(videoBuffer);
 
-  // Persist the transcript and cache the resolved mediaUrl (if we resolved a
-  // fresh one) so future transcriptions short-circuit. Best-effort — the
-  // transcript is still returned even if the write fails.
-  await prisma.publicCreatorVideo
-    .update({
-      where: { id: videoId },
-      data: {
-        transcript,
-        ...(resolvedMediaUrl ? { mediaUrl: resolvedMediaUrl } : {}),
-      },
-    })
-    .catch(() => {
-      // Non-critical — caller still gets the transcript.
-    });
+  // Persist the transcript (and cache the freshly-resolved mediaUrl, if any) so
+  // future polls short-circuit. This is NOT best-effort: the polling client
+  // only ever reads the transcript back from the DB, so a transcript that
+  // fails to persist is invisible to it. Letting the write throw fails the
+  // BullMQ job (retry + alert) instead of silently producing a transcript no
+  // one can see. The transcript is returned only after a successful write.
+  await prisma.publicCreatorVideo.update({
+    where: { id: videoId },
+    data: {
+      transcript,
+      ...(resolvedMediaUrl ? { mediaUrl: resolvedMediaUrl } : {}),
+    },
+  });
 
   return transcript;
 }
