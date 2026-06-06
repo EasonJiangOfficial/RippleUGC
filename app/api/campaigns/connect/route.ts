@@ -89,9 +89,17 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    // Fire-and-forget: add brand creators as inspiration + create membership
-    void autoAddBrandCreatorsAsInspirationSources(existing.id, userId!);
-    void prisma.brandMembership.upsert({
+    // The brand membership is the load-bearing record the brand's creators
+    // list reads — it MUST be awaited. A fire-and-forget upsert is dropped when
+    // the serverless function freezes right after responding, so the creator
+    // joined (campaign linked above) but silently never appeared on the brand
+    // side. The inspiration auto-add is non-critical but had the same
+    // freeze-loss issue, so await it too (errors swallowed, never block join).
+    await autoAddBrandCreatorsAsInspirationSources(existing.id, userId!).catch(
+      (e) =>
+        console.error("[campaigns/connect] inspiration auto-add failed:", e),
+    );
+    await prisma.brandMembership.upsert({
       where: { brandId_creatorId: { brandId: campaign.brandId, creatorId: userId! } },
       create: { brandId: campaign.brandId, creatorId: userId! },
       update: {},
@@ -117,9 +125,14 @@ export async function POST(req: NextRequest) {
     },
   });
 
-  // Fire-and-forget: add brand creators as inspiration + create membership
-  void autoAddBrandCreatorsAsInspirationSources(newCampaign.id, userId!);
-  void prisma.brandMembership.upsert({
+  // Await the membership (load-bearing — the brand creators list reads it) and
+  // the inspiration auto-add (non-critical, errors swallowed). See the
+  // existing-campaign branch above: fire-and-forget here was dropped on
+  // serverless freeze, so the creator never showed on the brand side.
+  await autoAddBrandCreatorsAsInspirationSources(newCampaign.id, userId!).catch(
+    (e) => console.error("[campaigns/connect] inspiration auto-add failed:", e),
+  );
+  await prisma.brandMembership.upsert({
     where: { brandId_creatorId: { brandId: campaign.brandId, creatorId: userId! } },
     create: { brandId: campaign.brandId, creatorId: userId! },
     update: {},
