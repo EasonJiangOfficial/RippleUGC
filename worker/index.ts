@@ -23,13 +23,17 @@ import {
 } from "@/lib/drive/schedule-time";
 import { isVideoFile } from "@/lib/drive/video-file";
 import {
+  getValidDriveAccessToken,
+  ensureDriveTokenFresh,
+} from "@/lib/drive/access-token";
+import {
   ensureInstagramCompatible,
   assertDecodableVideo,
   VideoDecodeError,
 } from "@/lib/posting/transcode-for-instagram";
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
 import { type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
-import { decrypt, encrypt } from "@/lib/encrypt";
+import { decrypt } from "@/lib/encrypt";
 import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
 import {
   sendFailureEmail,
@@ -2058,31 +2062,9 @@ interface DriveFile {
   webContentLink?: string;
 }
 
-async function refreshDriveToken(
-  encryptedRefreshToken: string
-): Promise<{ accessToken: string; expiresAt: Date }> {
-  const refreshToken = decrypt(encryptedRefreshToken);
-  const res = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      client_id: process.env.GOOGLE_CLIENT_ID!,
-      client_secret: process.env.GOOGLE_CLIENT_SECRET!,
-      refresh_token: refreshToken,
-      grant_type: "refresh_token",
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(
-      `Google token refresh failed: ${data.error ?? res.status} — ${data.error_description ?? ""}`
-    );
-  }
-  return {
-    accessToken: data.access_token,
-    expiresAt: new Date(Date.now() + data.expires_in * 1000),
-  };
-}
+// Drive access-token refresh lives in lib/drive/access-token.ts
+// (getValidDriveAccessToken for the on-demand poll below; ensureDriveTokenFresh
+// for the proactive cron — both single-flight under one per-folder lock).
 
 // getNextScheduleTime + parseCustomTimes live in lib/drive/schedule-time.ts
 // (pure, unit-tested) and are imported at the top of this file.
@@ -2211,32 +2193,15 @@ async function processDriveWatchFolder(
 ): Promise<void> {
   const label = `[drive-watch] [${folder.folderName}]`;
 
-  // 1. Get a valid access token
+  // 1. Get a valid access token. Fast-skip folders that were never connected;
+  // getValidDriveAccessToken handles freshness + single-flight refresh (and
+  // throws DriveNotConnectedError if credentials vanished) for the rest.
   if (!folder.driveAccessToken || !folder.driveRefreshToken) {
     console.warn(`${label} Missing Drive tokens — skipping`);
     return;
   }
 
-  let accessToken: string;
-  const isExpired =
-    !folder.driveTokenExpiry || new Date() >= folder.driveTokenExpiry;
-
-  if (isExpired) {
-    console.log(`${label} Token expired — refreshing...`);
-    const refreshed = await refreshDriveToken(folder.driveRefreshToken);
-    accessToken = refreshed.accessToken;
-
-    // Persist the refreshed token
-    await prisma.driveWatchFolder.update({
-      where: { id: folder.id },
-      data: {
-        driveAccessToken: encrypt(refreshed.accessToken),
-        driveTokenExpiry: refreshed.expiresAt,
-      },
-    });
-  } else {
-    accessToken = decrypt(folder.driveAccessToken);
-  }
+  const accessToken = await getValidDriveAccessToken(folder.id);
 
   // 2. Query Google Drive for every video in the folder.
   //
@@ -2707,29 +2672,21 @@ cron.schedule("*/45 * * * *", () => {
     try {
       const folders = await prisma.driveWatchFolder.findMany({
         where: { isActive: true, driveRefreshToken: { not: null } },
+        select: { id: true, folderName: true },
       });
 
       for (const folder of folders) {
-        const expiresIn = folder.driveTokenExpiry
-          ? folder.driveTokenExpiry.getTime() - Date.now()
-          : -1;
-
-        // Refresh if expires in less than 20 minutes
-        if (expiresIn < 20 * 60 * 1000) {
-          try {
-            const refreshed = await refreshDriveToken(folder.driveRefreshToken!);
-            await prisma.driveWatchFolder.update({
-              where: { id: folder.id },
-              data: {
-                driveAccessToken: encrypt(refreshed.accessToken),
-                driveTokenExpiry: refreshed.expiresAt,
-              },
-            });
+        try {
+          // Refresh proactively when <20 min remain. ensureDriveTokenFresh runs
+          // under the SAME per-folder lock as the on-demand poll/route path, so
+          // a concurrent on-demand refresh and this cron never both hit Google.
+          const refreshed = await ensureDriveTokenFresh(folder.id, 20 * 60 * 1000);
+          if (refreshed) {
             console.log(`[drive-token-refresh] Refreshed token for folder "${folder.folderName}"`);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : "Unknown error";
-            console.error(`[drive-token-refresh] Failed for folder "${folder.folderName}": ${msg}`);
           }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Unknown error";
+          console.error(`[drive-token-refresh] Failed for folder "${folder.folderName}": ${msg}`);
         }
       }
     } catch (err) {
