@@ -42,6 +42,19 @@ let ytDlpBehavior: (
 ) => void;
 vi.mock("child_process", () => ({ execFile: execFileMock }));
 
+// ─── fs/promises mock — downloadViaYtDlp downloads to a temp dir, then reads
+// the produced file. `ytDlpFile` controls what the post-download readdir/
+// readFile see: a "media.mp4" with bytes (download succeeded) or nothing
+// (download failed). ──────────────────────────────────────────────────────
+let ytDlpFile: { name: string; bytes: Buffer } | null = null;
+const fsMock = vi.hoisted(() => ({
+  mkdtemp: vi.fn(),
+  readdir: vi.fn(),
+  readFile: vi.fn(),
+  rm: vi.fn(),
+}));
+vi.mock("fs/promises", () => fsMock);
+
 import {
   transcribeFromMedia,
   downloadMediaBytes,
@@ -138,6 +151,18 @@ beforeEach(() => {
   // Default: yt-dlp resolves nothing (binary missing). Tests that need a
   // resolved URL override this.
   ytDlpBehavior = (cb) => cb(new Error("not found"), "", "");
+
+  // fs/promises defaults for downloadViaYtDlp. ytDlpFile=null → no file
+  // produced (download failed). Tests set it to simulate a successful download.
+  ytDlpFile = null;
+  fsMock.mkdtemp.mockResolvedValue("/tmp/rt-transcribe-test");
+  fsMock.rm.mockResolvedValue(undefined);
+  fsMock.readdir.mockImplementation(async () =>
+    ytDlpFile ? [ytDlpFile.name] : [],
+  );
+  fsMock.readFile.mockImplementation(async () =>
+    ytDlpFile ? ytDlpFile.bytes : Buffer.alloc(0),
+  );
 });
 
 describe("transcribeFromMedia", () => {
@@ -181,31 +206,31 @@ describe("transcribeFromMedia", () => {
     });
   });
 
-  it("falls back to resolveVideoUrl (yt-dlp) when mediaUrl returns HTML, and caches the resolved URL", async () => {
+  it("falls back to a yt-dlp file download when the mediaUrl yields no bytes, and stores the transcript", async () => {
     prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
       mediaUrl: "https://cdn/expired.mp4",
       postUrl: "https://tiktok.com/@a/video/1",
       transcript: null,
     });
-    // yt-dlp resolves a fresh direct URL.
-    ytDlpBehavior = (cb) => cb(null, "https://cdn/fresh.mp4\n", "");
+    // yt-dlp -o "downloads" a file: execFile succeeds AND the temp dir has it.
+    ytDlpBehavior = (cb) => cb(null, "", "");
+    ytDlpFile = { name: "media.mp4", bytes: Buffer.from([1, 2, 3, 4]) };
 
     const fetchSpy = vi.fn(async (url: string) => {
-      if (url === GROQ_URL) return groqResponse("resolved transcript");
-      if (url === "https://cdn/expired.mp4") return htmlResponse(); // stored URL dead
-      if (url === "https://cdn/fresh.mp4") return mediaResponse(); // resolved URL works
+      if (url === GROQ_URL) return groqResponse("downloaded transcript");
+      if (url === "https://cdn/expired.mp4") return htmlResponse(); // stored mediaUrl dead → no bytes
       throw new Error(`unexpected url ${url}`);
     });
     vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
 
     const result = await transcribeFromMedia("v1");
 
-    expect(result).toBe("resolved transcript");
-    expect(execFileMock).toHaveBeenCalled();
-    // Stored transcript AND cached the freshly-resolved mediaUrl.
+    expect(result).toBe("downloaded transcript");
+    expect(execFileMock).toHaveBeenCalled(); // yt-dlp -o invoked
+    // Persist is transcript-only now (no resolved-URL caching).
     expect(prismaMock.publicCreatorVideo.update).toHaveBeenCalledWith({
       where: { id: "v1" },
-      data: { transcript: "resolved transcript", mediaUrl: "https://cdn/fresh.mp4" },
+      data: { transcript: "downloaded transcript" },
     });
   });
 
@@ -215,13 +240,15 @@ describe("transcribeFromMedia", () => {
     await expect(transcribeFromMedia("missing")).rejects.toThrow(/not found/i);
   });
 
-  it("throws when no media can be downloaded (no inline bytes, yt-dlp resolves nothing)", async () => {
+  it("throws when no media can be downloaded (no inline bytes, yt-dlp download fails)", async () => {
     prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
       mediaUrl: null,
       postUrl: "https://tiktok.com/@a/video/1",
       transcript: null,
     });
-    // ytDlpBehavior default: resolves nothing.
+    // execFile (yt-dlp -o) fails for every candidate → no file produced.
+    ytDlpBehavior = (cb) => cb(new Error("yt-dlp failed"), "", "");
+    ytDlpFile = null;
     vi.stubGlobal("fetch", vi.fn());
     await expect(transcribeFromMedia("v1")).rejects.toThrow(/could not download/i);
     expect(prismaMock.publicCreatorVideo.update).not.toHaveBeenCalled();
