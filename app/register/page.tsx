@@ -7,7 +7,7 @@ import Link from "next/link";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Mail, Lock, User, AlertCircle, ShieldCheck, Video } from "lucide-react";
+import { Mail, Lock, User, AlertCircle, ShieldCheck, Video, Building2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 export default function RegisterPage() {
@@ -30,8 +30,7 @@ export default function RegisterPage() {
       // noop
     }
   }, []);
-  // BRAND FEATURE — hardcoded to CREATOR for now
-  const role = "CREATOR";
+  const [role, setRole] = useState<"CREATOR" | "BRAND">("CREATOR");
   const [error, setError] = useState("");
   const [emailTaken, setEmailTaken] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -97,7 +96,17 @@ export default function RegisterPage() {
 
       if (result?.error) throw new Error("Sign in failed after verification");
 
-      router.push("/dashboard");
+      // Honor an internal ?callbackUrl=... (e.g. returning to an /invite/[code]
+      // landing page) for creators; brands always head to brand onboarding.
+      const cb =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("callbackUrl")
+          : null;
+      const safeCb =
+        cb && cb.startsWith("/") && !cb.startsWith("//") ? cb : null;
+      router.push(
+        role === "BRAND" ? "/onboarding/brand" : safeCb ?? "/dashboard",
+      );
     } catch (err: any) {
       setError(err.message || "An unexpected error occurred");
     } finally {
@@ -153,7 +162,6 @@ export default function RegisterPage() {
                     </motion.div>
                   )}
 
-                  {/* BRAND FEATURE — role selector commented out for now
                   <div className="grid grid-cols-2 gap-3 mb-2">
                     <button
                       type="button"
@@ -180,7 +188,6 @@ export default function RegisterPage() {
                       <span className="text-sm font-semibold">I&apos;m a Brand</span>
                     </button>
                   </div>
-                  */}
 
                   <div className="space-y-4">
                     <Input
@@ -261,13 +268,11 @@ export default function RegisterPage() {
                   </Link>
                 </div>
 
-                {/* BRAND FEATURE — commented out for now
                 <div className="mt-3 text-center text-xs text-themed-dim">
                   <Link href="/register/brand" className="hover:text-themed-muted transition-colors">
-                    Looking to sign up as a Brand?
+                    Want a managed brand account? Talk to sales
                   </Link>
                 </div>
-                */}
               </GlassCard>
             </motion.div>
           ) : (

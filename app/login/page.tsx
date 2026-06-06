@@ -187,13 +187,11 @@ export default function LoginPage() {
             </Link>
           </div>
 
-          {/* BRAND FEATURE — commented out for now
           <div className="mt-3 text-center text-xs text-themed-dim">
             <Link href="/login/brand" className="hover:text-themed-muted transition-colors">
               Looking for Brand login?
             </Link>
           </div>
-          */}
         </GlassCard>
       </div>
     </div>
