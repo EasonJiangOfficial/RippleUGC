@@ -21,6 +21,13 @@ interface CreateNotificationParams {
   title: string;
   body: string;
   linkUrl?: string;
+  /**
+   * Skip the email side-channel and only write the in-app inbox row. Use this
+   * for events ALREADY emailed elsewhere (the publish worker's outbox-backed
+   * post-success/failure + warm-up emails) so the inbox entry doesn't trigger
+   * a duplicate Resend email.
+   */
+  skipEmail?: boolean;
 }
 
 /**
@@ -45,7 +52,7 @@ export interface NotificationResult {
 export async function createNotification(
   params: CreateNotificationParams,
 ): Promise<NotificationResult> {
-  const { userId, type, title, body, linkUrl } = params;
+  const { userId, type, title, body, linkUrl, skipEmail } = params;
 
   let notificationId: string | undefined;
   try {
@@ -61,6 +68,11 @@ export async function createNotification(
       `[notification-service] DB write failed type=${type} userId=${userId} err=${message}`,
     );
     return { ok: false, error: message };
+  }
+
+  // Inbox-only events (already emailed via the outbox) skip the side-channel.
+  if (skipEmail) {
+    return { ok: true, notificationId };
   }
 
   // Send email notification (best-effort, never crash the caller).
@@ -141,6 +153,58 @@ export async function notifyPayoutFailed(
     title: "Payout failed",
     body: `Payout to ${creator} failed: ${reason}`,
     linkUrl: params.linkUrl ?? "/brand/payments",
+  });
+}
+
+// ─── Post / warm-up inbox notifications ───────────────────────────────────
+// These events already email the user via the publish worker's email-outbox,
+// so they create the in-app inbox row ONLY (skipEmail) — no duplicate email.
+
+interface PostNotifyParams {
+  userId: string;
+  postId: string;
+}
+
+export async function notifyPostPublished(
+  params: PostNotifyParams & { platforms?: readonly string[] },
+): Promise<NotificationResult> {
+  const list = params.platforms?.filter(Boolean) ?? [];
+  const where = list.length ? ` to ${list.join(", ")}` : "";
+  return createNotification({
+    userId: params.userId,
+    type: "POST_PUBLISHED",
+    title: "Post published",
+    body: `Your post just went live${where}.`,
+    linkUrl: `/posts/${params.postId}`,
+    skipEmail: true,
+  });
+}
+
+export async function notifyPostFailed(
+  params: PostNotifyParams & { reason?: string; partial?: boolean },
+): Promise<NotificationResult> {
+  const lead = params.partial ? "Your post only partially published" : "Your post failed to publish";
+  return createNotification({
+    userId: params.userId,
+    type: "POST_FAILED",
+    title: params.partial ? "Post partially published" : "Post failed to publish",
+    body: params.reason ? `${lead}: ${params.reason}` : `${lead}. Open it to retry.`,
+    linkUrl: `/posts/${params.postId}`,
+    skipEmail: true,
+  });
+}
+
+export async function notifyWarmupReminder(
+  params: PostNotifyParams & { accountCount: number },
+): Promise<NotificationResult> {
+  const n = params.accountCount;
+  return createNotification({
+    userId: params.userId,
+    type: "WARMUP_REMINDER",
+    title: "Warm up — your post goes live soon",
+    body: `Warm up ${n} account${n === 1 ? "" : "s"} now (scroll & engage for a few minutes) so your post performs better when it publishes.`,
+    linkUrl: `/posts/${params.postId}`,
+    skipEmail: true,
   });
 }
 
