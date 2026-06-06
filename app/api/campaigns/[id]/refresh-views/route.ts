@@ -48,7 +48,7 @@ async function getRefreshStatus(
       ? settings.maxMaxRefreshes
       : plan === "PRO"
         ? settings.maxProRefreshes
-        : settings.maxFreeRefreshes;
+        : 0; // Free: refresh is a paid feature → 0 (campaign button already disables at <=0)
   // UTC-anchored day boundary — matches /api/dashboard so a date rollover at
   // 00:00 UTC resets the counter consistently across both refresh entry
   // points. The previous `isSameDay` (date-fns) used the server's local TZ,
