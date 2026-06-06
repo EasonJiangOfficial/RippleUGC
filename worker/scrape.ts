@@ -22,26 +22,75 @@ import {
 } from "@/lib/alerts/wrappers";
 import { ALERT_SOURCES, ALERT_CODES } from "@/lib/alerts/registry";
 
-// Install yt-dlp binary if not already present (needed for TikTok scraping)
-try {
-  execSync("which yt-dlp", { stdio: "ignore" });
-  console.log("[scrape-worker] yt-dlp found");
-} catch {
-  console.log("[scrape-worker] Installing yt-dlp...");
+// yt-dlp resolves TikTok/Instagram direct media URLs — needed for TikTok
+// scraping AND reference-video transcription. Instagram/TikTok change their
+// web APIs often, so a months-stale binary silently STOPS extracting
+// Instagram (the resolve returns nothing → "Could not download the video").
+// The old code installed yt-dlp only when the binary was ABSENT, so a
+// long-running worker kept whatever version it first downloaded forever. Now
+// we keep it current: self-update an existing binary, install the latest if
+// missing, and refresh daily so a worker up for weeks isn't stuck on a stale
+// extractor.
+const YT_DLP_URL =
+  "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp";
+
+/** Resolve the yt-dlp binary path (PATH first, then the /tmp fallback). */
+function ytDlpBinary(): string | null {
   try {
-    execSync("curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && chmod +x /usr/local/bin/yt-dlp", { stdio: "inherit" });
-    console.log("[scrape-worker] yt-dlp installed ✓");
-  } catch (e) {
-    // Try alternate location if /usr/local/bin isn't writable
+    execSync("which yt-dlp", { stdio: "ignore" });
+    return "yt-dlp";
+  } catch {
+    return existsSync("/tmp/yt-dlp") ? "/tmp/yt-dlp" : null;
+  }
+}
+
+/** Download the latest yt-dlp — /usr/local/bin, falling back to /tmp. */
+function installLatestYtDlp(): void {
+  try {
+    execSync(
+      `curl -fL --max-time 120 ${YT_DLP_URL} -o /usr/local/bin/yt-dlp && chmod +x /usr/local/bin/yt-dlp`,
+      { stdio: "inherit" },
+    );
+    console.log("[scrape-worker] yt-dlp (latest) installed to /usr/local/bin ✓");
+  } catch {
     try {
-      execSync("curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp && chmod +x /tmp/yt-dlp", { stdio: "inherit" });
+      execSync(
+        `curl -fL --max-time 120 ${YT_DLP_URL} -o /tmp/yt-dlp && chmod +x /tmp/yt-dlp`,
+        { stdio: "inherit" },
+      );
       process.env.PATH = `/tmp:${process.env.PATH}`;
-      console.log("[scrape-worker] yt-dlp installed to /tmp ✓");
+      console.log("[scrape-worker] yt-dlp (latest) installed to /tmp ✓");
     } catch {
-      console.warn("[scrape-worker] Failed to install yt-dlp — TikTok scraping will use RapidAPI fallback");
+      console.warn(
+        "[scrape-worker] Failed to install yt-dlp — TikTok/Instagram resolution degraded",
+      );
     }
   }
 }
+
+/** Keep yt-dlp current: self-update if present, else install latest. */
+function ensureLatestYtDlp(): void {
+  const bin = ytDlpBinary();
+  if (!bin) {
+    installLatestYtDlp();
+    return;
+  }
+  try {
+    // `-U` self-replaces the standalone binary: a no-op when already current,
+    // and the actual fix for a stale one.
+    execSync(`${bin} -U`, { stdio: "inherit", timeout: 120_000 });
+    console.log("[scrape-worker] yt-dlp self-updated to latest ✓");
+  } catch {
+    // -U can fail (network blip / non-standalone build) — re-install latest.
+    console.warn("[scrape-worker] yt-dlp -U failed; re-installing latest");
+    installLatestYtDlp();
+  }
+}
+
+ensureLatestYtDlp();
+// Refresh daily so a long-running worker keeps a current extractor. unref so
+// this timer alone never keeps the process alive (BullMQ holds it open).
+setInterval(ensureLatestYtDlp, 24 * 60 * 60 * 1000).unref();
 
 // ─── Redis connection ────────────────────────────────────────────────────────
 
