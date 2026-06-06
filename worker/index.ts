@@ -344,6 +344,29 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
       return;
     }
 
+    // Idempotent early-return for already-finalized posts.
+    //
+    // publishJobId is NEVER cleared on the success/finalize path, so after a
+    // clean publish `post.publishJobId` still equals this `job.id`. If BullMQ
+    // re-delivers the job (stalled-job false positive, attempts retry, or a
+    // recently-completed job still in Redis), we re-enter the processor for a
+    // post that is already PUBLISHED / PARTIALLY_PUBLISHED / FAILED. Throwing
+    // the precondition below would record a spurious ERROR alert and burn all
+    // retry attempts on work that is already done. Since the stale-job guard
+    // above already confirmed this is OUR job (publishJobId === job.id), a
+    // terminal status here means "this job already finished" — log and return
+    // cleanly. Republishing would risk a double-post; doing nothing is correct.
+    if (
+      post.status === 'PUBLISHED' ||
+      post.status === 'PARTIALLY_PUBLISHED' ||
+      post.status === 'FAILED'
+    ) {
+      console.log(
+        `[worker] Post ${scheduledPostId} already finalized (${post.status}) for job ${job.id} — idempotent skip (stalled re-delivery or retry)`,
+      );
+      return;
+    }
+
     precondition(post.status === 'SCHEDULED' || post.status === 'PUBLISHING' || post.status === 'CANCELLED' || post.status === 'REJECTED',
       `Post ${scheduledPostId} has unexpected status: ${post.status}`);
     precondition(post.targets && post.targets.length > 0,
@@ -1099,38 +1122,52 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     // never reaches here. jobIds are postId-scoped so cancelWarmupJobs can
     // remove a not-yet-run post-post job.
     if (warmupAccounts.length > 0) {
-      await log("INFO", `Post-post warmup for ${warmupAccounts.length} account(s)...`);
-      const { warmupQueue } = await import("@/lib/queue");
-      for (const account of warmupAccounts) {
-        const withinWarmupCap = await canQueueWarmupForUser(account.userId, warmupPlan);
-        if (!withinWarmupCap) {
-          await log("WARN", `Daily auto-warmup limit reached for ${warmupPlan}; skipping remaining post-post warmups`);
-          break;
+      // The post is already finalized (PUBLISHED/PARTIALLY_PUBLISHED) at this
+      // point — post-post warmup is a best-effort, fire-and-forget follow-up.
+      // A transient DB/Redis error here (engagementSession.create,
+      // canQueueWarmupForUser, or warmupQueue.add) must NOT fail the publish
+      // job: a thrown error would let BullMQ retry the job, re-enter the
+      // processor on an already-PUBLISHED post, and surface a false
+      // PUBLISH_FAILED alert. Wrap the whole block like the email block above
+      // so the publish result is never poisoned by warmup-enqueue failures.
+      try {
+        await log("INFO", `Post-post warmup for ${warmupAccounts.length} account(s)...`);
+        const { warmupQueue } = await import("@/lib/queue");
+        for (const account of warmupAccounts) {
+          const withinWarmupCap = await canQueueWarmupForUser(account.userId, warmupPlan);
+          if (!withinWarmupCap) {
+            await log("WARN", `Daily auto-warmup limit reached for ${warmupPlan}; skipping remaining post-post warmups`);
+            break;
+          }
+          await prisma.engagementSession.create({
+            data: {
+              connectedAccountId: account.id,
+              scheduledPostId,
+              platform: account.platform,
+              sessionType: "post-post",
+              status: "PENDING",
+            },
+          });
+          await warmupQueue.add(
+            "warmup-session",
+            {
+              connectedAccountId: account.id,
+              platform: account.platform as "INSTAGRAM" | "TIKTOK",
+              username: account.username,
+              scheduledPostId,
+              sessionType: "post-post" as const,
+              // Honor the per-post recordWarmup toggle (set at creation time).
+              recordVideo: post.recordWarmup,
+            },
+            { jobId: `warmup-post-${scheduledPostId}-${account.id}` },
+          );
         }
-        await prisma.engagementSession.create({
-          data: {
-            connectedAccountId: account.id,
-            scheduledPostId,
-            platform: account.platform,
-            sessionType: "post-post",
-            status: "PENDING",
-          },
-        });
-        await warmupQueue.add(
-          "warmup-session",
-          {
-            connectedAccountId: account.id,
-            platform: account.platform as "INSTAGRAM" | "TIKTOK",
-            username: account.username,
-            scheduledPostId,
-            sessionType: "post-post" as const,
-            // Honor the per-post recordWarmup toggle (set at creation time).
-            recordVideo: post.recordWarmup,
-          },
-          { jobId: `warmup-post-${scheduledPostId}-${account.id}` },
-        );
+        // Fire-and-forget — don't wait for post-post warmup
+      } catch (e) {
+        // Best-effort: never let a warmup-enqueue failure fail an already
+        // published post. Log and move on — the post is committed.
+        console.error("[worker] Failed to enqueue post-post warmup:", e);
       }
-      // Fire-and-forget — don't wait for post-post warmup
     }
   },
   ),
@@ -2163,10 +2200,17 @@ async function processDriveWatchFolder(
     return;
   }
 
-  // Deduplicate: skip Drive files that have already been imported
+  // Deduplicate: skip Drive files that have already been imported.
+  //
+  // `driveFileId` is a PER-USER import marker, not a global one — the same
+  // Drive file (e.g. a video in a folder shared between two creators, or a
+  // file copied across folders) can legitimately be imported once by each
+  // user. The dedup read MUST therefore be scoped to this folder's owner;
+  // an unscoped query would let one user's import permanently mask the file
+  // for every other user (silent, unrecoverable data loss with no error).
   const driveFileIds = allFiles.map((f) => f.id);
   const alreadyImported = await prisma.video.findMany({
-    where: { driveFileId: { in: driveFileIds } },
+    where: { driveFileId: { in: driveFileIds }, userId: folder.userId },
     select: { driveFileId: true },
   });
   const importedSet = new Set(alreadyImported.map((v) => v.driveFileId));
@@ -2685,11 +2729,32 @@ cron.schedule("0 * * * *", () => {
 });
 
 // ─── Stale session cleanup on startup ───────────────────────────────────────
-// Mark any engagement sessions stuck in RUNNING/PENDING as FAILED on restart
+// Mark *genuinely stale* engagement sessions (RUNNING/PENDING) as FAILED on
+// restart.
+//
+// IMPORTANT: the warmup bot runs as a SEPARATE Railway service (worker/warmup.ts
+// — never imported here), and the publish worker creates a session and then
+// awaits it for up to 6 minutes. A restart / rolling deploy / ON_FAILURE retry
+// of THIS main worker must NOT force-fail a session that is actively in flight
+// on another process — doing so corrupts a live warmup and permanently
+// mislabels the row FAILED.
+//
+// We therefore only sweep sessions that have not been touched
+// (`updatedAt`) within the max plausible session runtime. The publish-side wait
+// loop is 6 min and the bot's own run adds more, so 15 min is a safe floor:
+// anything older than that cannot still be a healthy in-flight session, while
+// anything newer is left alone for its owning process to finish.
+const STALE_SESSION_MAX_RUNTIME_MS = 15 * 60 * 1000;
 (async () => {
   try {
+    const staleBefore = new Date(Date.now() - STALE_SESSION_MAX_RUNTIME_MS);
     const stale = await prisma.engagementSession.updateMany({
-      where: { status: { in: ["RUNNING", "PENDING"] } },
+      where: {
+        status: { in: ["RUNNING", "PENDING"] },
+        // Only reap sessions that haven't advanced in a long time — never
+        // touch one that another replica/service may still be running.
+        updatedAt: { lt: staleBefore },
+      },
       data: { status: "FAILED", error: "Worker restarted — session was stale" },
     });
     if (stale.count > 0) {

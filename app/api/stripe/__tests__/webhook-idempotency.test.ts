@@ -170,24 +170,25 @@ describe("Stripe webhook idempotency + per-event policy", () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_dup",
       type: "customer.subscription.deleted",
-      data: { object: { customer: "cus_1", status: "canceled" } },
+      data: { object: { id: "sub_1", customer: "cus_1", status: "canceled" } },
     });
     // deactivatePro now resolves the (unique) customer via findMany, then
-    // downgrades the single match with update.
+    // downgrades the single match with a guarded updateMany (only when the
+    // deleted sub is the user's current one).
     mockUserFindMany.mockResolvedValue([{ id: "user_1" }]);
-    mockUserUpdate.mockResolvedValue({});
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
 
     // First delivery
     const res1 = await POST(makeReq("sig"));
     expect(res1.status).toBe(200);
-    expect(mockUserUpdate).toHaveBeenCalledTimes(1);
+    expect(mockUserUpdateMany).toHaveBeenCalledTimes(1);
 
     // Second delivery — handler must NOT run again
     const res2 = await POST(makeReq("sig"));
     expect(res2.status).toBe(200);
     const body = await res2.json();
     expect(body.alreadyProcessed).toBe(true);
-    expect(mockUserUpdate).toHaveBeenCalledTimes(1); // unchanged
+    expect(mockUserUpdateMany).toHaveBeenCalledTimes(1); // unchanged
   });
 
   it("returns 500 when invoice.paid handler throws (retry-on-failure)", async () => {
@@ -379,8 +380,10 @@ describe("Stripe webhook idempotency + per-event policy", () => {
 
     // Attempt 2 — handler succeeds → 200, ledger marks succeeded.
     // activatePro now resolves the customer via findMany (exactly one match).
+    // status:"active" so the new invoice.paid guard re-grants the plan.
     mockSubRetrieve.mockResolvedValueOnce({
       id: "sub_xyz",
+      status: "active",
       items: { data: [{ price: { id: "price_1" } }] },
       cancel_at: null,
     });

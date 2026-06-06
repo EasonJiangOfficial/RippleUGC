@@ -109,6 +109,19 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
         select: {
           connectedAccountId: true,
           platformPostId: true,
+          // PlatformPost.viewCount is the source of truth for paid views —
+          // it is what /api/finances reads and what the PFM (Performance &
+          // Finance) sync keeps fresh. PostTarget.viewCount is only used as a
+          // legacy fallback for targets that never minted a PlatformPost row.
+          viewCount: true,
+          // postedAt lets us pick the bonus-tier table DETERMINISTICALLY (the
+          // chronologically-latest video's snapshot = the latest deal) instead
+          // of relying on the unordered Map iteration order, which made the
+          // bonus non-deterministic when tiers changed mid-cycle.
+          postedAt: true,
+          // excludeFromEarnings mirrors /api/finances: an excluded video earns
+          // $0 and its views must NOT count toward the creator's bonus aggregate.
+          excludeFromEarnings: true,
           paymentPerVideoSnapshot: true,
           basePayMinViewsSnapshot: true,
           viewBonusesSnapshot: true,
@@ -175,6 +188,14 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     viewCount: number;
     rate: ReturnType<typeof resolveRowRate>;
     override: Prisma.Decimal | null;
+    // True when the linked PlatformPost is flagged excludeFromEarnings — the
+    // whole video group is then skipped (no base pay, no override, no views in
+    // the bonus aggregate), matching /api/finances which reports it as $0.
+    excluded: boolean;
+    // Posting time of the linked PlatformPost (null for legacy targets without
+    // a snapshot). Used only to pick the cycle's bonus-tier table from the
+    // chronologically-latest video — the "latest deal" — deterministically.
+    postedAt: Date | null;
   }
   const creatorVideoGroups = new Map<string, Map<string, VideoRow[]>>();
   for (const post of posts) {
@@ -196,9 +217,16 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
         unifiedVideoId = row.unifiedVideoLink.unifiedVideoId;
       }
       postRows.push({
-        viewCount: target.viewCount ?? 0,
+        // Source of truth: PlatformPost.viewCount (kept fresh by the PFM sync
+        // and the value /api/finances pays on). It is a non-null `@default(0)`
+        // column in prod, so a linked row always carries a number. Fall back to
+        // the legacy PostTarget.viewCount only when there is no linked
+        // PlatformPost row (or, defensively, when the row carries no count).
+        viewCount: row?.viewCount ?? target.viewCount ?? 0,
         rate: resolveRowRate(row),
         override: row?.manualEarningsOverride ?? null,
+        excluded: row?.excludeFromEarnings ?? false,
+        postedAt: row?.postedAt ?? null,
       });
     }
     // Posts sharing a unifiedVideoId (the same video cross-posted as separate
@@ -233,10 +261,16 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     // per-video base pay (each video at its best platform's snapshot rate).
     let overrideSum = new Prisma.Decimal(0);
     let basePaySum = new Prisma.Decimal(0);
-    // The cycle's bonus tier table comes from the last video's snapshot (the
-    // latest deal); bonus is computed once per creator on aggregated views.
+    // The cycle's bonus tier table is snapshotted DETERMINISTICALLY from the
+    // chronologically-latest video's rate (the "latest deal"). Previously this
+    // was last-write-wins over the Map's insertion order, which is the DB-
+    // arbitrary order of the unordered scheduledPost.findMany — so a brand
+    // editing tiers mid-cycle could make two recomputes of identical data pay
+    // different bonuses. We track the latest-postedAt non-excluded group here.
     let bonusTiers: ViewBonus[] = [];
     let bonusMode = "REPLACE";
+    let bonusTierAt: Date | null = null;
+    let bonusTierSeen = false;
 
     for (const [, rows] of groups) {
       // The platform with the MOST views drives this video's pay structure
@@ -244,10 +278,34 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
       // the creator's aggregate) — never the sum across platforms.
       const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
       const bestViews = best.viewCount;
+
+      // A video the creator excluded from earnings is paid $0 and its views do
+      // NOT count toward the bonus aggregate — mirroring /api/finances, which
+      // zeroes totalEarned for excluded videos. We treat the group as excluded
+      // when ANY of its platform rows is flagged (same as finances'
+      // `posts.some(p => p.excludeFromEarnings)`). Skip it entirely: no
+      // videoCount, no views, no override pay, no base pay, no tier-table vote.
+      if (rows.some((r) => r.excluded)) {
+        continue;
+      }
+
       videoCount += 1;
       totalViews += bestViews;
-      bonusTiers = best.rate.viewBonuses;
-      bonusMode = best.rate.viewBonusMode;
+
+      // Vote this group's snapshot into the cycle's bonus-tier table only if it
+      // is the chronologically-latest one seen so far. Rows with a null
+      // postedAt (legacy, no snapshot) only win when nothing dated has been
+      // seen yet, so any dated deal deterministically beats them.
+      const at = best.postedAt;
+      const isLater =
+        !bonusTierSeen ||
+        (at !== null && (bonusTierAt === null || at.getTime() > bonusTierAt.getTime()));
+      if (isLater) {
+        bonusTiers = best.rate.viewBonuses;
+        bonusMode = best.rate.viewBonusMode;
+        bonusTierAt = at;
+        bonusTierSeen = true;
+      }
 
       // A manual override on ANY of the video's platform rows sets its pay.
       const override = rows.find((r) => r.override !== null)?.override ?? null;

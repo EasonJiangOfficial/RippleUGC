@@ -222,7 +222,11 @@ export default function BrandCreatorPaymentsPage() {
     paymentPerVideo: null,
     basePayMinViews: 0,
     viewBonuses: [],
-    viewBonusMode: "ADD",
+    // Default must match the schema/live DB default (REPLACE). Defaulting to
+    // "ADD" here means a failed GET /api/brand/campaign leaves the editable
+    // form seeded with the wrong mode; saving any unrelated field would then
+    // flip the campaign REPLACE->ADD for all creators and inflate payouts.
+    viewBonusMode: "REPLACE",
     payCycleFrequency: "NONE",
   });
   const [settingsLoading, setSettingsLoading] = useState(true);
@@ -279,7 +283,9 @@ export default function BrandCreatorPaymentsPage() {
         paymentPerVideo: data.paymentPerVideo ?? null,
         basePayMinViews: data.basePayMinViews ?? 0,
         viewBonuses: Array.isArray(data.viewBonuses) ? data.viewBonuses : [],
-        viewBonusMode: (data.viewBonusMode ?? "ADD") as ViewBonusMode,
+        // Fall back to the schema/live DB default (REPLACE), never "ADD", so a
+        // response missing viewBonusMode cannot silently inflate creator pay.
+        viewBonusMode: (data.viewBonusMode ?? "REPLACE") as ViewBonusMode,
         payCycleFrequency: (data.payCycleFrequency ?? "NONE") as PayCycleFrequency,
       });
     } catch {

@@ -146,12 +146,18 @@ async function scrapeViaYtDlp(
         for (const line of lines) {
           try {
             const item = JSON.parse(line);
+            // Skip rows with no usable platformVideoId — an empty id collides
+            // on the unique (creatorId, platformVideoId) DB constraint as an
+            // empty string, collapsing every empty-id item into one garbage
+            // row. Mirrors the IG mapper guard (instagram-inspiration.ts:747).
+            const platformVideoId = String(item.id ?? "");
+            if (!platformVideoId) continue;
             videos.push({
-              platformVideoId: String(item.id ?? ""),
+              platformVideoId,
               caption: item.title ?? item.description ?? null,
               thumbnailUrl: item.thumbnails?.[0]?.url ?? null,
               mediaUrl: item.url ?? null,
-              postUrl: item.webpage_url ?? item.url ?? `https://www.tiktok.com/@${username}/video/${item.id}`,
+              postUrl: item.webpage_url ?? item.url ?? `https://www.tiktok.com/@${username}/video/${platformVideoId}`,
               viewCount: Number(item.view_count ?? 0),
               likeCount: Number(item.like_count ?? 0),
               commentCount: Number(item.comment_count ?? 0),
@@ -227,7 +233,7 @@ async function scrapeFromRapidApi(
     `[TikTok Inspiration] RapidAPI returned ${items.length} videos for @${username}`
   );
 
-  return items.slice(0, limit).map((item) => mapTikTokItem(item, username));
+  return mapTikTokItems(items.slice(0, limit), username);
 }
 
 /**
@@ -263,7 +269,7 @@ async function scrapeFromProfilePage(
         console.log(
           `[TikTok Inspiration] Found ${itemList.length} videos from UNIVERSAL_DATA`
         );
-        return itemList.slice(0, limit).map((item) => mapTikTokItem(item, username));
+        return mapTikTokItems(itemList.slice(0, limit), username);
       }
     } catch (parseErr) {
       console.warn("[TikTok Inspiration] Failed to parse UNIVERSAL_DATA JSON");
@@ -284,7 +290,7 @@ async function scrapeFromProfilePage(
         console.log(
           `[TikTok Inspiration] Found ${items.length} videos from SIGI_STATE`
         );
-        return items.slice(0, limit).map((item) => mapTikTokItem(item, username));
+        return mapTikTokItems(items.slice(0, limit), username);
       }
     } catch (parseErr) {
       console.warn("[TikTok Inspiration] Failed to parse SIGI_STATE JSON");
@@ -306,7 +312,7 @@ async function scrapeFromProfilePage(
         console.log(
           `[TikTok Inspiration] Found ${items.length} videos from NEXT_DATA`
         );
-        return items.slice(0, limit).map((item) => mapTikTokItem(item, username));
+        return mapTikTokItems(items.slice(0, limit), username);
       }
     } catch (parseErr) {
       console.warn("[TikTok Inspiration] Failed to parse NEXT_DATA JSON");
@@ -394,14 +400,37 @@ async function scrapeFromWebApi(
     `[TikTok Inspiration] Web API returned ${items.length} videos`
   );
 
-  return items.slice(0, limit).map((item) => mapTikTokItem(item, username));
+  return mapTikTokItems(items.slice(0, limit), username);
 }
 
 /**
- * Map a raw TikTok item (from any source) to InspirationVideoData
+ * Map a list of raw TikTok items to InspirationVideoData, dropping any item
+ * that yields an empty platformVideoId (see `mapTikTokItem`). Centralizes the
+ * map+null-filter so every strategy (RapidAPI, profile page, web API) is
+ * guarded identically.
  */
-function mapTikTokItem(item: any, username: string): InspirationVideoData {
+function mapTikTokItems(items: any[], username: string): InspirationVideoData[] {
+  const mapped: InspirationVideoData[] = [];
+  for (const item of items) {
+    const video = mapTikTokItem(item, username);
+    if (video) mapped.push(video);
+  }
+  return mapped;
+}
+
+/**
+ * Map a raw TikTok item (from any source) to InspirationVideoData.
+ *
+ * Returns `null` when the item has no usable id — an empty platformVideoId
+ * collides on the unique (creatorId, platformVideoId) DB constraint as an
+ * empty string, collapsing every empty-id item into one garbage row. Callers
+ * filter the nulls out (mirrors the IG mapper guard at
+ * instagram-inspiration.ts:747). Filtering here at the source keeps empty-id
+ * items from ever entering the array regardless of which strategy produced it.
+ */
+function mapTikTokItem(item: any, username: string): InspirationVideoData | null {
   const videoId = String(item.id ?? item.video?.id ?? "");
+  if (!videoId) return null;
   const stats = item.stats ?? item.statsV2 ?? {};
 
   return {

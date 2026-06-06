@@ -258,6 +258,20 @@ export async function refreshPublicCreator(
     let upsertCount = 0;
     for (let i = 0; i < videosToUpsert.length; i++) {
       const video = videosToUpsert[i];
+      // Defense-in-depth guard (mirrors instagram-inspiration.ts:747): skip any
+      // video with an empty platformVideoId. PublicCreatorVideo.platformVideoId
+      // is a non-nullable String and the unique constraint is
+      // @@unique([creatorId, platformVideoId]), so '' is a legal value — every
+      // empty-id item would collide on (creatorId, '') and N videos would
+      // collapse into one garbage row (last-write-wins postUrl). The TikTok
+      // mappers now filter these at the source, but this guard ensures the
+      // shared table stays clean regardless of which scraper produced the data.
+      if (!video.platformVideoId) {
+        console.warn(
+          `[PublicCreator Refresh] Skipping video with empty platformVideoId for @${creator.username} (postUrl: ${video.postUrl})`,
+        );
+        continue;
+      }
       const thumbnailUrl = mirroredThumbnails[i];
       await prisma.publicCreatorVideo.upsert({
         where: {

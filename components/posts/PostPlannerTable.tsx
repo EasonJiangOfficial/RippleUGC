@@ -136,6 +136,7 @@ import {
   buildPlaceholderRows,
   isPlaceholderRow,
   makePlaceholderId,
+  placeholderScheduledAt,
 } from "@/lib/planner/placeholder-rows";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
 
@@ -257,6 +258,23 @@ export function PostPlannerTable({
   >(() => new Map());
   const pendingPhaseRef = useRef<ReadonlyMap<string, CreativePhase>>(new Map());
   const pendingRefVideoRef = useRef<Set<string>>(new Set());
+
+  /**
+   * MEDIUM fix — within-phase DnD reorder protection. patchSortOrder only
+   * guarded the poll race when a creativePhase change was also present
+   * (guardsPhase). A pure within-phase reorder (creativePhase=undefined)
+   * skipped the guard entirely, so a 15s poll (or a ripple:planner-refresh)
+   * issued just before the optimistic move could resolve with the server's
+   * PRE-PATCH sortOrder and visibly snap the row back until the next poll.
+   *
+   * This ref holds the ids of rows with an in-flight sortOrder PATCH. While
+   * an id is here, fetchData preserves the LOCAL sortOrder for that row
+   * (mergeWithPending/mergeReferenceVideoWithPending only ever preserve
+   * creativePhase / reference-video fields — never sortOrder), closing the
+   * snap-back window. Stored as a ref so the polling closure reads the
+   * LATEST value (same pattern as pendingRefVideoRef / pendingDraftRef).
+   */
+  const pendingSortOrderRef = useRef<Set<string>>(new Set());
 
   /**
    * Optimistic-draft temp ids currently waiting on POST /api/posts/draft.
@@ -389,16 +407,40 @@ export function PostPlannerTable({
           prev,
           pendingRefVideoRef.current,
         ) as ApiPost[];
+        // MEDIUM fix — preserve the LOCAL sortOrder for any row with an
+        // in-flight reorder PATCH. mergeWithPending / mergeReferenceVideo
+        // only preserve creativePhase / reference-video columns, so without
+        // this a poll resolving mid-drag would overwrite the optimistic
+        // sortOrder with the server's pre-PATCH value and snap the row back.
+        // Done inline (not in the shared mergeWithPending helper, which
+        // lives in another module) to keep the change scoped to this file.
+        const sortMerged =
+          pendingSortOrderRef.current.size === 0
+            ? refMerged
+            : (() => {
+                const localById = new Map<string, ApiPost>();
+                for (const p of prev) localById.set(p.id, p);
+                return refMerged.map((p) => {
+                  if (!pendingSortOrderRef.current.has(p.id)) return p;
+                  const localRow = localById.get(p.id);
+                  // Only override when the local copy actually carries a
+                  // numeric sortOrder (the optimistic value we just set).
+                  if (!localRow || typeof localRow.sortOrder !== "number") {
+                    return p;
+                  }
+                  return { ...p, sortOrder: localRow.sortOrder };
+                });
+              })();
         // Re-attach any optimistic temp drafts that are still in flight
         // (POST /api/posts/draft hasn't returned yet). Without this, a
         // poll resolving between the optimistic setPosts and the fetch
         // response would silently drop the placeholder. The reconcile
         // step still runs on the POST response, swapping temp → real id
         // (or appending if the poll already swept it in).
-        if (pendingDraftRef.current.size === 0) return refMerged;
+        if (pendingDraftRef.current.size === 0) return sortMerged;
         const tempRows = prev.filter((p) => pendingDraftRef.current.has(p.id));
-        if (tempRows.length === 0) return refMerged;
-        return [...refMerged, ...tempRows];
+        if (tempRows.length === 0) return sortMerged;
+        return [...sortMerged, ...tempRows];
       });
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -843,13 +885,21 @@ export function PostPlannerTable({
       // any pre-mutation poll — exactly what handlePhaseChange does. Without
       // this, dragging a posted card out would visibly snap back to Posted.
       const guardsPhase = Boolean(creativePhase);
+      // MEDIUM fix — ALWAYS guard the sortOrder against the poll race, even
+      // for a pure within-phase reorder (creativePhase=undefined). Previously
+      // only cross-phase drops (guardsPhase) bumped fetchSeq + held a pending
+      // entry, so a within-phase reorder left the optimistic sortOrder
+      // unprotected and a mid-drag poll could snap it back. Hold the id so
+      // fetchData preserves the local sortOrder, and bump fetchSeq to discard
+      // any poll started BEFORE this mutation.
+      pendingSortOrderRef.current.add(postId);
+      fetchSeq.current += 1;
       if (guardsPhase) {
         setPendingPhaseSafe((prev) => {
           const next = new Map(prev);
           next.set(postId, creativePhase as CreativePhase);
           return next;
         });
-        fetchSeq.current += 1;
       }
       try {
         const body: Record<string, unknown> = { sortOrder };
@@ -890,10 +940,13 @@ export function PostPlannerTable({
             next.delete(postId);
             return next;
           });
-          // Bump again so a poll in flight DURING the PATCH is also discarded,
-          // fully closing the race window (mirrors handlePhaseChange).
-          fetchSeq.current += 1;
         }
+        // MEDIUM fix — release the sortOrder guard and bump fetchSeq again so
+        // a poll in flight DURING the PATCH is also discarded, fully closing
+        // the race window (mirrors handlePhaseChange's enter/exit double-bump).
+        // Runs unconditionally now, matching the unconditional enter guard.
+        pendingSortOrderRef.current.delete(postId);
+        fetchSeq.current += 1;
       }
     },
     [toast, setPendingPhaseSafe],
@@ -1311,9 +1364,18 @@ export function PostPlannerTable({
         pendingPlaceholderClicksRef.current.add(post.id);
         const args = deriveSlideoutArgs(post as PlannerPost, today);
         placeholderClickCounterRef.current += 1;
+        // MEDIUM fix — build scheduledAt as 09:00 LOCAL (not 09:00 UTC).
+        // A `${date}T09:00:00.000Z` literal lands on the PRIOR local day
+        // for far-western timezones (UTC-9/-10), so the minted draft
+        // wouldn't count toward today's quota (placeholder reappears) and
+        // would show on yesterday's row. placeholderScheduledAt(date,0,1)
+        // returns the same 09:00-local ISO the placeholder generator uses
+        // (it constructs the Date in local time), so the real draft lands
+        // on exactly args.date in the user's timezone — matching the
+        // local-day counting in buildPlaceholderRows.
         void createDraftRef.current(
           args.campaignId,
-          `${args.date}T09:00:00.000Z`,
+          placeholderScheduledAt(args.date, 0, 1),
           -placeholderClickCounterRef.current,
           coerceCreativePhase(post.creativePhase),
         ).finally(() => {
@@ -1574,7 +1636,10 @@ export function PostPlannerTable({
   const handleAddToPhase = useCallback(
     (phase: CreativePhase) => {
       const args = deriveAddPostArgs(today);
-      const scheduledAtIso = `${args.date}T09:00:00.000Z`;
+      // MEDIUM fix — 09:00 LOCAL, not 09:00 UTC. See handleRowClick note:
+      // a UTC literal places the draft on the prior local day for
+      // far-western timezones, leaving the placeholder slot unconsumed.
+      const scheduledAtIso = placeholderScheduledAt(args.date, 0, 1);
       void createDraftRef.current(
         args.campaignId,
         scheduledAtIso,

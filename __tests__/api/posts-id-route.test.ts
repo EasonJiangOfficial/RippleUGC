@@ -51,8 +51,32 @@ vi.mock("@/lib/session", () => ({
   requireSession: () => requireSessionMock(),
 }));
 
+// The route now wraps the deleteMany + createMany target replacement in a
+// single interactive prisma.$transaction(async (tx) => ...). The mock invokes
+// the callback with a `tx` object that proxies postTarget operations to the
+// same per-operation mocks so the existing assertions keep working and the
+// all-or-nothing semantics can be exercised. When deleteMany or createMany
+// rejects, the awaited callback rejects and $transaction propagates it —
+// matching Prisma's rollback-then-throw behavior for the partial-target test.
+const prismaTransactionMock = vi.fn(async (arg: unknown) => {
+  if (typeof arg === "function") {
+    const tx = {
+      postTarget: {
+        create: (a: unknown) => postTargetCreateMock(a),
+        createMany: (a: unknown) => postTargetCreateManyMock(a),
+        deleteMany: (a: unknown) => postTargetDeleteManyMock(a),
+        updateMany: (a: unknown) => postTargetUpdateManyMock(a),
+        count: (a: unknown) => postTargetCountMock(a),
+      },
+    };
+    return (arg as (tx: unknown) => unknown)(tx);
+  }
+  return undefined;
+});
+
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    $transaction: (arg: unknown) => prismaTransactionMock(arg),
     scheduledPost: {
       findFirst: (args: unknown) => scheduledPostFindFirstMock(args),
       update: (args: unknown) => scheduledPostUpdateMock(args),
@@ -79,6 +103,10 @@ vi.mock("@/lib/prisma", () => ({
   },
 }));
 
+const cancelWarmupJobsMock = vi.fn();
+const cancelPostReminderJobMock = vi.fn();
+const enqueuePostReminderMock = vi.fn();
+
 vi.mock("@/lib/queue", () => ({
   postQueue: {
     getJob: (id: string) => postQueueGetJobMock(id),
@@ -87,6 +115,18 @@ vi.mock("@/lib/queue", () => ({
   engagementQueue: {
     getJob: (id: string) => engagementQueueGetJobMock(id),
   },
+  // Reschedule/cancel/delete side-effects — the route awaits these. Mock as
+  // resolved no-ops so the enqueue/cancel branches can run in tests.
+  cancelWarmupJobs: (...args: unknown[]) => cancelWarmupJobsMock(...args),
+  cancelPostReminderJob: (...args: unknown[]) => cancelPostReminderJobMock(...args),
+  enqueuePostReminder: (...args: unknown[]) => enqueuePostReminderMock(...args),
+}));
+
+// Plan gating — only invoked on the draft → real-post (null videoId →
+// non-null videoId) transition; default to allowed so unrelated paths pass.
+const canCreatePostMock = vi.fn();
+vi.mock("@/lib/plan", () => ({
+  canCreatePost: (...args: unknown[]) => canCreatePostMock(...args),
 }));
 
 vi.mock("@/lib/redis-pubsub", () => ({
@@ -132,6 +172,10 @@ const SCHEDULED_POST = {
   description: "",
   videoId: null,
   campaignId: "cmp-1",
+  // Versioned publish job id — every enqueue site stores `post-<id>-<ts>`.
+  // The cancel/reschedule/delete paths must look the job up by THIS id, not
+  // the un-versioned `post-<id>` (hardening MEDIUM).
+  publishJobId: "post-1-1690000000000",
   video: null,
   engagementSessions: [],
 };
@@ -159,10 +203,15 @@ beforeEach(() => {
   connectedAccountFindManyMock.mockResolvedValue([]);
   postTargetDeleteManyMock.mockResolvedValue({ count: 0 });
   postTargetCreateMock.mockResolvedValue({});
+  postTargetCreateManyMock.mockResolvedValue({ count: 0 });
   postTargetUpdateManyMock.mockResolvedValue({ count: 0 });
   postTargetCountMock.mockResolvedValue(0);
   engagementSessionFindManyMock.mockResolvedValue([]);
   engagementSessionUpdateManyMock.mockResolvedValue({ count: 0 });
+  cancelWarmupJobsMock.mockResolvedValue(undefined);
+  cancelPostReminderJobMock.mockResolvedValue(undefined);
+  enqueuePostReminderMock.mockResolvedValue(undefined);
+  canCreatePostMock.mockResolvedValue({ allowed: true });
 });
 
 // ─── PATCH — auth + ownership ──────────────────────────────────────────────
@@ -316,7 +365,7 @@ describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
     );
   });
 
-  it("replaces targets atomically when ownership passes (deleteMany then create-per-account)", async () => {
+  it("replaces targets atomically when ownership passes (deleteMany + bulk createMany inside one transaction)", async () => {
     connectedAccountFindManyMock.mockResolvedValueOnce([
       { id: "acct-1" },
       { id: "acct-2" },
@@ -328,13 +377,24 @@ describe("PATCH /api/posts/[id] — postToAccountIds ownership", () => {
     );
     expect(res.status).toBe(200);
 
+    // The replacement runs inside a single interactive transaction.
+    expect(prismaTransactionMock).toHaveBeenCalledTimes(1);
+
     // Old targets cleared.
     expect(postTargetDeleteManyMock).toHaveBeenCalledWith({
       where: { scheduledPostId: "post-1" },
     });
 
-    // New targets created — one per account.
-    expect(postTargetCreateMock).toHaveBeenCalledTimes(2);
+    // New targets bulk-inserted in ONE createMany — one row per account.
+    expect(postTargetCreateManyMock).toHaveBeenCalledTimes(1);
+    const createManyArgs = postTargetCreateManyMock.mock.calls[0][0];
+    expect(createManyArgs.data).toHaveLength(2);
+    expect(createManyArgs.data.map((r: { connectedAccountId: string }) => r.connectedAccountId)).toEqual([
+      "acct-1",
+      "acct-2",
+    ]);
+    // The legacy per-account create path is no longer used.
+    expect(postTargetCreateMock).not.toHaveBeenCalled();
   });
 });
 
@@ -395,6 +455,193 @@ describe("PATCH /api/posts/[id] — Codex review regressions", () => {
     const updateArgs = scheduledPostUpdateMock.mock.calls[0][0];
     expect(Object.prototype.hasOwnProperty.call(updateArgs.data, "description")).toBe(true);
     expect(updateArgs.data.description).toBe("new");
+  });
+});
+
+// ─── Hardening: transactional PostTarget re-create (HIGH) ──────────────────
+
+describe("PATCH /api/posts/[id] — transactional target re-create", () => {
+  it("does NOT commit a partial target set when an insert fails mid-replacement", async () => {
+    // A duplicate accountId hitting the @@unique([scheduledPostId,
+    // connectedAccountId]) constraint raises P2002 on createMany. The
+    // replacement must roll back as a unit: because deleteMany + createMany
+    // run inside ONE $transaction, a failed insert means the old targets are
+    // NOT wiped (the throw aborts the whole transaction before commit) and
+    // the route surfaces an error instead of stranding a partial/empty set.
+    connectedAccountFindManyMock.mockResolvedValueOnce([
+      { id: "acct-1" },
+      { id: "acct-2" },
+    ]);
+    // Simulate the unique-constraint failure on the bulk insert.
+    postTargetCreateManyMock.mockRejectedValueOnce(
+      new Error("Unique constraint failed (P2002)"),
+    );
+
+    await expect(
+      PATCH(
+        makePatch("post-1", { postToAccountIds: ["acct-1", "acct-2"] }),
+        { params: Promise.resolve({ id: "post-1" }) },
+      ),
+    ).rejects.toThrow(/P2002|Unique constraint/i);
+
+    // The replacement was attempted inside a single transaction…
+    expect(prismaTransactionMock).toHaveBeenCalledTimes(1);
+    // …and the publish job was NEVER enqueued off a half-written target set.
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("carries youtubeCategoryId through the target-recreate path", async () => {
+    connectedAccountFindManyMock.mockResolvedValueOnce([
+      { id: "yt-acct", platform: "YOUTUBE", username: "creator" },
+    ]);
+
+    const res = await PATCH(
+      makePatch("post-1", {
+        postToAccountIds: ["yt-acct"],
+        youtubeSettings: {
+          "yt-acct": {
+            title: "My video",
+            privacy: "public",
+            categoryId: "27",
+            madeForKids: false,
+          },
+        },
+      }),
+      { params: Promise.resolve({ id: "post-1" }) },
+    );
+    expect(res.status).toBe(200);
+
+    expect(postTargetCreateManyMock).toHaveBeenCalledTimes(1);
+    const rows = postTargetCreateManyMock.mock.calls[0][0].data;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].youtubeCategoryId).toBe("27");
+    expect(rows[0].youtubeTitle).toBe("My video");
+    expect(rows[0].youtubePrivacy).toBe("public");
+  });
+
+  it("omits youtubeCategoryId when the caller did not provide one", async () => {
+    connectedAccountFindManyMock.mockResolvedValueOnce([
+      { id: "yt-acct", platform: "YOUTUBE", username: "creator" },
+    ]);
+
+    const res = await PATCH(
+      makePatch("post-1", {
+        postToAccountIds: ["yt-acct"],
+        youtubeSettings: {
+          "yt-acct": {
+            title: "No category",
+            privacy: "unlisted",
+            madeForKids: false,
+          },
+        },
+      }),
+      { params: Promise.resolve({ id: "post-1" }) },
+    );
+    expect(res.status).toBe(200);
+
+    const rows = postTargetCreateManyMock.mock.calls[0][0].data;
+    // No category key written — the field stays undefined rather than null,
+    // so the DB default ("24" = Entertainment) applies downstream.
+    expect("youtubeCategoryId" in rows[0]).toBe(false);
+  });
+});
+
+// ─── Hardening: correct versioned publish-job lookup (MEDIUM) ──────────────
+
+describe("publish job lookup uses the versioned publishJobId", () => {
+  it("PATCH reschedule removes the job by the stored versioned id, not post-<id>", async () => {
+    const removeMock = vi.fn().mockResolvedValue(undefined);
+    postQueueGetJobMock.mockResolvedValue({ remove: removeMock });
+
+    // A SCHEDULED post WITH a real video + a stored versioned publishJobId,
+    // and one existing target so canEnqueue passes.
+    const versionedId = "post-1-1700000000000";
+    scheduledPostFindFirstMock.mockResolvedValueOnce({
+      ...SCHEDULED_POST,
+      videoId: "vid-1",
+      publishJobId: versionedId,
+    });
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({
+        ...SCHEDULED_POST,
+        videoId: "vid-1",
+        ...data,
+        id: where.id,
+      }),
+    );
+    postTargetCountMock.mockResolvedValue(1);
+
+    const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const res = await PATCH(makePatch("post-1", { scheduledAt: future }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(200);
+
+    // The lookup MUST use the versioned id; the old un-versioned `post-1`
+    // would never match the enqueued job.
+    expect(postQueueGetJobMock).toHaveBeenCalledWith(versionedId);
+    expect(postQueueGetJobMock).not.toHaveBeenCalledWith("post-1");
+    expect(removeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("PATCH reschedule skips removal cleanly when publishJobId is null (no un-versioned lookup)", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce({
+      ...SCHEDULED_POST,
+      videoId: "vid-1",
+      publishJobId: null,
+    });
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({
+        ...SCHEDULED_POST,
+        videoId: "vid-1",
+        ...data,
+        id: where.id,
+      }),
+    );
+    postTargetCountMock.mockResolvedValue(1);
+
+    const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const res = await PATCH(makePatch("post-1", { scheduledAt: future }), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(200);
+    // With no stored id there is nothing to remove — and crucially we never
+    // fall back to the bogus un-versioned `post-1` lookup.
+    expect(postQueueGetJobMock).not.toHaveBeenCalledWith("post-1");
+  });
+
+  it("DELETE removes the publish job by the stored versioned id", async () => {
+    const removeMock = vi.fn().mockResolvedValue(undefined);
+    postQueueGetJobMock.mockResolvedValue({ remove: removeMock });
+
+    const versionedId = "post-1-1700000000000";
+    scheduledPostFindFirstMock.mockResolvedValueOnce({
+      ...SCHEDULED_POST,
+      publishJobId: versionedId,
+    });
+
+    const res = await DELETE(makeDelete("post-1"), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(200);
+    expect(postQueueGetJobMock).toHaveBeenCalledWith(versionedId);
+    expect(postQueueGetJobMock).not.toHaveBeenCalledWith("post-1");
+    expect(removeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("DELETE skips the publish-job lookup entirely when publishJobId is null", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce({
+      ...SCHEDULED_POST,
+      publishJobId: null,
+    });
+
+    const res = await DELETE(makeDelete("post-1"), {
+      params: Promise.resolve({ id: "post-1" }),
+    });
+    expect(res.status).toBe(200);
+    // No publish-job lookup at all (engagement jobs are looked up via a
+    // different mock), so the publish queue getJob is never the bogus id.
+    expect(postQueueGetJobMock).not.toHaveBeenCalledWith("post-1");
   });
 });
 
