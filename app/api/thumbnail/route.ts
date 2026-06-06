@@ -13,7 +13,38 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rate-limit";
+import {
+  isDurableThumbnailUrl,
+  mirrorThumbnailBytes,
+} from "@/lib/inspiration/thumbnail-mirror";
 import axios from "axios";
+
+/**
+ * Best-effort: persist freshly-fetched thumbnail bytes to durable storage and
+ * repoint the row at the durable URL, so an ephemeral Instagram/TikTok CDN URL
+ * we just successfully fetched never expires into a blank again (self-healing).
+ * Never throws.
+ */
+async function persistDurable(
+  id: string,
+  data: ArrayBuffer | Buffer,
+  contentType: string,
+): Promise<void> {
+  try {
+    const durable = await mirrorThumbnailBytes(
+      id,
+      Buffer.from(data as ArrayBuffer),
+      contentType,
+    );
+    if (durable) {
+      await prisma.publicCreatorVideo
+        .update({ where: { id }, data: { thumbnailUrl: durable } })
+        .catch(() => {});
+    }
+  } catch {
+    /* best-effort — never block the image response */
+  }
+}
 
 const CACHE_SECONDS = 3600; // cache proxied images for 1 hour
 
@@ -57,6 +88,12 @@ export async function GET(req: NextRequest) {
       if (res.status === 200 && res.data) {
         const contentType =
           res.headers["content-type"] ?? "image/jpeg";
+        // Self-heal: if the stored URL is an ephemeral CDN URL (not yet
+        // mirrored), persist these bytes durably so the next expiry can't blank
+        // it. One-time per thumbnail — once durable, this branch is skipped.
+        if (!isDurableThumbnailUrl(video.thumbnailUrl)) {
+          await persistDurable(id, res.data, contentType);
+        }
         return new NextResponse(res.data, {
           headers: {
             "Content-Type": contentType,
@@ -82,7 +119,7 @@ export async function GET(req: NextRequest) {
 
       const freshUrl: string | undefined = oembedRes.data?.thumbnail_url;
       if (freshUrl) {
-        // Update stored URL
+        // Immediate improvement: store the fresh (still ephemeral) URL.
         await prisma.publicCreatorVideo.update({
           where: { id },
           data: { thumbnailUrl: freshUrl },
@@ -95,9 +132,13 @@ export async function GET(req: NextRequest) {
         });
 
         if (imgRes.status === 200 && imgRes.data) {
+          const ct = imgRes.headers["content-type"] ?? "image/jpeg";
+          // Upgrade to a durable mirror so the freshly-recovered thumbnail
+          // can't expire into a blank again.
+          await persistDurable(id, imgRes.data, ct);
           return new NextResponse(imgRes.data, {
             headers: {
-              "Content-Type": imgRes.headers["content-type"] ?? "image/jpeg",
+              "Content-Type": ct,
               "Cache-Control": `public, max-age=${CACHE_SECONDS}, stale-while-revalidate=86400`,
             },
           });

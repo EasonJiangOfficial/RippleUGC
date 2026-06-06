@@ -67,6 +67,35 @@ export async function mirrorThumbnailToStorage(
 }
 
 /**
+ * Mirror ALREADY-FETCHED thumbnail bytes to durable storage, returning the
+ * durable public URL (or null on any failure / invalid input). Use this when a
+ * caller already downloaded the image (e.g. the /api/thumbnail proxy) so the
+ * bytes aren't fetched twice. Mirrors `mirrorThumbnailToStorage`'s key/path
+ * convention and validation.
+ */
+export async function mirrorThumbnailBytes(
+  key: string,
+  buffer: Buffer,
+  contentType: string,
+): Promise<string | null> {
+  try {
+    const ct = (contentType || "").toLowerCase();
+    if (!ct.startsWith("image/")) return null;
+    if (buffer.length === 0 || buffer.length > MAX_THUMBNAIL_BYTES) return null;
+    const ext = ct.includes("png") ? "png" : "jpg";
+    const path = `inspiration/example-videos/${key}.${ext}`;
+    await uploadBuffer(path, buffer, contentType);
+    return getPublicUrl(path);
+  } catch (err) {
+    console.warn(
+      `[thumbnail-mirror] byte-mirror failed for ${key}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return null;
+  }
+}
+
+/**
  * True when `url` is already a durable, non-expiring storage URL — either the
  * Ripple media CDN (`media.rippleugc.com`) or a raw S3 bucket host
  * (`*.amazonaws.com`). These are exactly the hosts `getPublicUrl` can emit, so
