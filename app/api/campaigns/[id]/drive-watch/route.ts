@@ -142,8 +142,16 @@ const tiktokDefaultsSchema = z.object({
   tiktokIsBrandedContent: z.boolean().optional(),
 });
 
+// Google Drive file/folder ids are URL-safe base64-ish tokens: letters,
+// digits, `-` and `_` only. Pinning the charset stops anything else (spaces,
+// quotes, `'`/`)`) from being interpolated into the Drive `q=` list query.
+const DRIVE_FOLDER_ID = z
+  .string()
+  .min(1)
+  .regex(/^[a-zA-Z0-9_-]+$/, "Invalid Drive folder id");
+
 const createSchema = z.object({
-  folderId: z.string().min(1),
+  folderId: DRIVE_FOLDER_ID,
   folderName: z.string().min(1),
   scheduleInterval: z.number().int().positive().optional(),
   scheduleStartTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
@@ -243,7 +251,7 @@ export async function POST(
 // ─── PATCH ────────────────────────────────────────────────────────────────────
 
 const patchSchema = z.object({
-  folderId: z.string().min(1).optional(),
+  folderId: DRIVE_FOLDER_ID.optional(),
   folderName: z.string().min(1).optional(),
   scheduleInterval: z.number().int().positive().nullable().optional(),
   scheduleStartTime: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
