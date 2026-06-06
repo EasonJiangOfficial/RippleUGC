@@ -401,12 +401,10 @@ export default function CampaignsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {/* BRAND FEATURE — commented out
           <Button variant="secondary" onClick={() => setShowJoinBrand(true)}>
             <Link2 className="w-4 h-4 mr-2" />
             Join Brand
           </Button>
-          */}
           <Button data-tutorial="new-campaign-btn" variant="primary" onClick={() => setShowCreate(true)}>
             <Plus className="w-4 h-4 mr-2" />
             New Campaign

@@ -26,6 +26,13 @@ const patchSchema = z.object({
       secondary: z
         .string()
         .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color"),
+      // Optional page background for the brand portal. null = use the default
+      // theme background. Text/cards auto-adjust for contrast (BrandThemeInjector).
+      background: z
+        .string()
+        .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color")
+        .nullable()
+        .optional(),
     })
     .optional(),
   name: z.string().min(1).max(100).optional(),

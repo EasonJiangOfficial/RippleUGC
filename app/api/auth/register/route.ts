@@ -54,9 +54,25 @@ export async function POST(req: NextRequest) {
     const verificationExpiry = new Date(Date.now() + 15 * 60 * 1000); // 15 min
 
     if (existing && !existing.emailVerified) {
+      // Re-registration before verifying: keep role + brand fields in sync with
+      // the latest submission so the client redirect (creator vs brand) matches.
       await prisma.user.update({
         where: { email },
-        data: { passwordHash, name, verificationCode, verificationExpiry },
+        data: {
+          passwordHash,
+          name,
+          role,
+          verificationCode,
+          verificationExpiry,
+          ...(role === "BRAND"
+            ? {
+                brandName: brandName || name,
+                brandRole: brandRole,
+                brandCompanySize: brandCompanySize,
+                brandSeats: brandSeats ?? 1,
+              }
+            : {}),
+        },
       });
     } else {
       await prisma.user.create({

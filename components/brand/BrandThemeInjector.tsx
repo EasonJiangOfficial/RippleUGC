@@ -6,12 +6,74 @@ import { useSession } from "next-auth/react";
 interface BrandColors {
   primary?: string;
   secondary?: string;
+  /** Optional custom page background. null/undefined = default theme bg. */
+  background?: string | null;
 }
 
 function parseHex(hex: string): [number, number, number] | null {
   const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex.trim());
   if (!m) return null;
   return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+}
+
+function isValidHex(hex: string | null | undefined): hex is string {
+  return typeof hex === "string" && parseHex(hex) !== null;
+}
+
+/** WCAG relative luminance (0 = black … 1 = white). */
+function luminance(hex: string): number {
+  const rgb = parseHex(hex);
+  if (!rgb) return 1;
+  const [r, g, b] = rgb.map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/**
+ * Build CSS variable overrides for a custom page background that keep text and
+ * surfaces readable. Picks light text + translucent-white cards on dark
+ * backgrounds, dark text + light cards on light backgrounds.
+ */
+function backgroundCss(bg: string): string {
+  const dark = luminance(bg) < 0.45;
+  const fg = dark ? "#f4f4f5" : "#111111";
+  const textMuted = dark ? "#a1a1aa" : "#52525b";
+  const textDim = dark ? "#8a8a93" : "#71717a";
+  const surface = dark ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.85)";
+  const surfaceSecondary = dark
+    ? "rgba(255,255,255,0.04)"
+    : "rgba(255,255,255,0.6)";
+  const surfaceHover = dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.05)";
+  const border = dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.1)";
+  const glassBg = dark ? "rgba(255,255,255,0.05)" : "rgba(255,255,255,0.7)";
+  const glassHover = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.04)";
+  const inputBg = dark ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.9)";
+  const inputBorder = dark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.12)";
+  const inputText = dark ? "#f4f4f5" : "#111111";
+  const inputPlaceholder = dark ? "#71717a" : "#9ca3af";
+
+  return `
+    :root, .light, .dark {
+      --background: ${bg};
+      --foreground: ${fg};
+      --surface: ${surface};
+      --surface-secondary: ${surfaceSecondary};
+      --surface-hover: ${surfaceHover};
+      --glass-bg: ${glassBg};
+      --glass-border: ${border};
+      --glass-hover: ${glassHover};
+      --glass-text: ${fg};
+      --glass-text-muted: ${textMuted};
+      --glass-text-dim: ${textDim};
+      --input-bg: ${inputBg};
+      --input-border: ${inputBorder};
+      --input-text: ${inputText};
+      --input-placeholder: ${inputPlaceholder};
+    }
+    body { background-color: ${bg}; color: ${fg}; }
+  `;
 }
 
 function rgbString(hex: string): string {
@@ -73,14 +135,29 @@ export const BrandThemeInjector = () => {
     return () => window.removeEventListener("brand-colors-updated", handler);
   }, [isBrand]);
 
-  if (!isBrand || !colors?.primary) return null;
+  if (!isBrand || !colors) return null;
 
-  const primary = colors.primary;
+  const blocks: string[] = [];
+
+  if (colors.primary) {
+    blocks.push(primaryColorCss(colors.primary));
+  }
+  if (isValidHex(colors.background)) {
+    blocks.push(backgroundCss(colors.background));
+  }
+
+  if (blocks.length === 0) return null;
+
+  return <style dangerouslySetInnerHTML={{ __html: blocks.join("\n") }} />;
+};
+
+/** CSS overrides remapping the design system's blue accents to the brand color. */
+function primaryColorCss(primary: string): string {
   const primaryHover = darken(primary, 0.88);
   const primaryLight = lighten(primary, 1.15); // used for dark:text-blue-400 equivalent
   const rgb = rgbString(primary); // space-separated RGB for opacity modifiers
 
-  const css = `
+  return `
     /* Override design-system CSS variables */
     :root, .dark:root, .dark {
       --color-primary: ${primary};
@@ -151,6 +228,4 @@ export const BrandThemeInjector = () => {
       --tw-gradient-to: ${primary} var(--tw-gradient-to-position) !important;
     }
   `;
-
-  return <style dangerouslySetInnerHTML={{ __html: css }} />;
-};
+}

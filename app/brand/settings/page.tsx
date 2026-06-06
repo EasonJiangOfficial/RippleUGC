@@ -20,6 +20,17 @@ import {
   Hash,
 } from "lucide-react";
 
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+/** Pick readable preview text (light or dark) for a given hex background. */
+function readableText(hex: string): string {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!m) return "var(--foreground)";
+  const [r, g, b] = [1, 2, 3].map((i) => parseInt(m[i], 16) / 255);
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum < 0.5 ? "#f4f4f5" : "#111111";
+}
+
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 interface BrandSettings {
@@ -30,6 +41,7 @@ interface BrandSettings {
   brandColors: {
     primary: string;
     secondary: string;
+    background?: string | null;
   };
   programDescription: string;
   programHashtags: string;
@@ -69,7 +81,11 @@ export default function BrandSettingsPage() {
   });
 
   // Color editing (separate from profile to allow independent save)
-  const [colors, setColors] = useState({ primary: "#3B82F6", secondary: "#06B6D4" });
+  const [colors, setColors] = useState<{
+    primary: string;
+    secondary: string;
+    background: string | null;
+  }>({ primary: "#3B82F6", secondary: "#06B6D4", background: null });
 
   // Brand logo upload
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
@@ -103,7 +119,11 @@ export default function BrandSettingsPage() {
           typeof campaign.dailyVideos === "number" ? campaign.dailyVideos : 1,
       };
       setSettings(normalized);
-      setColors(normalized.brandColors);
+      setColors({
+        primary: normalized.brandColors.primary,
+        secondary: normalized.brandColors.secondary,
+        background: normalized.brandColors.background ?? null,
+      });
       if (normalized.brandLogo) {
         setLogoPreview(`/api/brand/logo?v=${Date.now()}`);
       } else {
@@ -279,7 +299,11 @@ export default function BrandSettingsPage() {
         throw new Error(data.error ?? "Failed to save");
       }
       const raw = (await res.json()) as Partial<BrandSettings>;
-      const nextColors = raw.brandColors ?? colors;
+      const nextColors = {
+        primary: raw.brandColors?.primary ?? colors.primary,
+        secondary: raw.brandColors?.secondary ?? colors.secondary,
+        background: raw.brandColors?.background ?? null,
+      };
       setSettings((prev) => ({ ...prev, brandColors: nextColors }));
       setColors(nextColors);
       // Notify theme injector to re-fetch colors immediately
@@ -596,26 +620,92 @@ export default function BrandSettingsPage() {
             </div>
           </div>
 
+          {/* Page Background */}
+          <div>
+            <label className="text-sm text-themed-muted mb-1.5 block">
+              Page Background
+            </label>
+            {colors.background ? (
+              <div className="flex items-center gap-3">
+                <input
+                  type="color"
+                  value={colors.background}
+                  onChange={(e) =>
+                    setColors({ ...colors, background: e.target.value })
+                  }
+                  className="h-12 w-12 cursor-pointer rounded-xl border border-themed bg-transparent p-1"
+                />
+                <Input
+                  value={colors.background}
+                  onChange={(e) =>
+                    setColors({ ...colors, background: e.target.value })
+                  }
+                  placeholder="#0B1020"
+                  className="font-mono text-sm"
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="shrink-0"
+                  onClick={() => setColors({ ...colors, background: null })}
+                >
+                  Reset
+                </Button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setColors({ ...colors, background: "#0B1020" })}
+                className="w-full rounded-xl border border-dashed border-themed px-4 py-3 text-sm text-themed-muted hover:text-themed hover:border-blue-500/50 transition-colors"
+              >
+                + Use a custom background
+              </button>
+            )}
+            <p className="mt-1.5 text-xs text-themed-dim">
+              Applies to every brand page. Text and cards automatically adjust
+              for contrast so everything stays readable.
+            </p>
+          </div>
+
           {/* Live Preview */}
           <div>
             <label className="text-sm text-themed-muted mb-2 block">
               Preview
             </label>
-            <div className="flex items-center gap-4 p-4 rounded-lg surface-card">
+            <div
+              className="rounded-lg p-4 border border-themed"
+              style={
+                colors.background
+                  ? { backgroundColor: colors.background }
+                  : undefined
+              }
+            >
               <div
-                className="h-10 w-10 rounded-lg shadow-md border border-white/20"
-                style={{ backgroundColor: colors.primary }}
-              />
-              <div
-                className="h-10 w-10 rounded-lg shadow-md border border-white/20"
-                style={{ backgroundColor: colors.secondary }}
-              />
-              <div
-                className="h-10 flex-1 rounded-lg shadow-md border border-white/20"
-                style={{
-                  background: `linear-gradient(135deg, ${colors.primary}, ${colors.secondary})`,
-                }}
-              />
+                className={`flex items-center gap-4 ${colors.background ? "" : "p-0"}`}
+              >
+                <div
+                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  style={{ backgroundColor: colors.primary }}
+                />
+                <div
+                  className="h-10 w-10 rounded-lg shadow-md border border-white/20"
+                  style={{ backgroundColor: colors.secondary }}
+                />
+                <div
+                  className="h-10 flex-1 rounded-lg shadow-md border border-white/20"
+                  style={{
+                    background: `linear-gradient(135deg, ${colors.primary}, ${colors.secondary})`,
+                  }}
+                />
+              </div>
+              {colors.background && (
+                <p
+                  className="mt-3 text-sm font-medium"
+                  style={{ color: readableText(colors.background) }}
+                >
+                  Sample heading and body text on your background.
+                </p>
+              )}
             </div>
           </div>
 

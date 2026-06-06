@@ -2378,7 +2378,7 @@ export default function LandingPage() {
         </motion.div>
       </section>
 
-      {/* ── BRAND FEATURES — COMMENTED OUT ─────────────────────────
+      {/* ── FOR BRANDS ─────────────────────────────────────────── */}
       <section id="brands" className="w-[90vw] max-w-[1400px] mx-auto py-[6vh] md:py-[10vh]">
         <div className="text-center mb-16">
           <div className="inline-flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1 rounded-full text-xs text-blue-600 uppercase tracking-widest mb-4">
@@ -2406,7 +2406,6 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
-      ── END BRAND FEATURES ──────────────────────────────────────── */}
 
       {/* ── Video Demo — HIDDEN FOR NOW ──────────────────────────
       <section className="py-[6vh] md:py-[10vh]">

@@ -17,12 +17,29 @@ export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
 
-  const body = await req.json();
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Invalid invite code" },
       { status: 400 }
+    );
+  }
+
+  // Only creator accounts can join a brand campaign (brands manage their own).
+  const me = await prisma.user.findUnique({
+    where: { id: userId! },
+    select: { role: true },
+  });
+  if (!me || me.role !== "CREATOR") {
+    return NextResponse.json(
+      { error: "Only creator accounts can join a brand campaign." },
+      { status: 403 }
     );
   }
 
@@ -51,6 +68,17 @@ export async function POST(req: NextRequest) {
   });
 
   if (existing) {
+    // Don't silently re-point a campaign that's already linked to a different
+    // brand — that would orphan the prior brand relationship.
+    if (existing.brandId && existing.brandId !== campaign.brandId) {
+      return NextResponse.json(
+        {
+          error:
+            "You already have a campaign with this name linked to another brand. Rename it first, then join.",
+        },
+        { status: 409 }
+      );
+    }
     // Link existing campaign to the brand
     const updated = await prisma.campaign.update({
       where: { id: existing.id },

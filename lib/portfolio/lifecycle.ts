@@ -118,10 +118,19 @@ export const LIVE_STATUSES: ReadonlySet<PortfolioStatus> = new Set<PortfolioStat
 export async function markLiveTrial(portfolioId: string): Promise<void> {
   const portfolio = await prisma.portfolio.findUnique({
     where: { id: portfolioId },
-    select: { status: true, trialStartedAt: true, trialEndsAt: true },
+    select: {
+      status: true,
+      paidAt: true,
+      trialStartedAt: true,
+      trialEndsAt: true,
+    },
   });
   if (!portfolio) return;
-  if (portfolio.status === "PAID") return; // never downgrade a paid portfolio
+  // Never downgrade a paid portfolio. Guard on the persistent `paidAt` as
+  // well as status: a regeneration flips status to GENERATING before this
+  // runs, so a status-only check would let a paid portfolio fall back to
+  // LIVE_TRIAL on every regen.
+  if (portfolio.status === "PAID" || portfolio.paidAt) return;
 
   // Preserve an existing trial window; only start a fresh one when there
   // isn't one yet (i.e. this is the first successful generation).
