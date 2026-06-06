@@ -99,6 +99,61 @@ export function resolveCliTimeoutMs(
   return ms;
 }
 
+/**
+ * Default model for the headless portfolio-generation CLI.
+ *
+ * Pinned to Opus 4.8 deliberately. The worker spawns a SEPARATE headless
+ * `claude` process per job; with no `--model` flag the CLI falls back to the
+ * subscription's default tier (Sonnet-class), so the entire generation AND
+ * the Step-7 design-review subagent panel (they inherit the parent model)
+ * ran a notch below the model the design work was tuned against. The design
+ * quality of a generated portfolio is the product's core value, and auth is
+ * subscription/OAuth (no metered per-token cost — only rate-limit/throughput
+ * pressure), so the quality tier is worth pinning explicitly. Override per
+ * deployment via `PORTFOLIO_MODEL` (e.g. drop to `sonnet` if Opus throughput
+ * becomes the bottleneck during a backlog).
+ */
+export const DEFAULT_PORTFOLIO_MODEL = "claude-opus-4-8";
+
+/**
+ * Accepted `PORTFOLIO_MODEL` shapes: a short alias (`opus` / `sonnet` /
+ * `haiku`) or a full Claude model id (`claude-opus-4-8`,
+ * `claude-sonnet-4-6`, `claude-haiku-4-5-20251001`, …). Anything else is
+ * treated as junk and falls back to the default with a WARN — the same
+ * fail-loud-but-keep-running contract as {@link resolveCliTimeoutMs}.
+ */
+const MODEL_ALIAS_RE = /^(opus|sonnet|haiku)$/;
+const FULL_MODEL_ID_RE = /^claude-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * Resolve the effective model for the headless portfolio CLI from the
+ * supplied env. Reads `PORTFOLIO_MODEL` and falls back to
+ * {@link DEFAULT_PORTFOLIO_MODEL} for missing / empty / malformed values,
+ * logging a WARN through `logger` on malformed input so the operator notices
+ * a typo in the live job feed.
+ *
+ * Sanitization rules (mirrors {@link resolveCliTimeoutMs}):
+ *   - missing / empty → default (no warn — common case)
+ *   - recognized alias or full claude-* id → that value, lower-cased
+ *   - anything else (spaces, junk text, other providers) → default + WARN
+ */
+export function resolvePortfolioModel(
+  env: Readonly<Record<string, string | undefined>>,
+  logger?: CliRuntimeLogger,
+): string {
+  const raw = env.PORTFOLIO_MODEL;
+  if (raw === undefined || raw === null) return DEFAULT_PORTFOLIO_MODEL;
+  const trimmed = String(raw).trim().toLowerCase();
+  if (trimmed.length === 0) return DEFAULT_PORTFOLIO_MODEL;
+  if (MODEL_ALIAS_RE.test(trimmed) || FULL_MODEL_ID_RE.test(trimmed)) {
+    return trimmed;
+  }
+  logger?.warn(
+    `PORTFOLIO_MODEL="${trimmed}" is not a recognized model alias or claude-* id — falling back to ${DEFAULT_PORTFOLIO_MODEL}`,
+  );
+  return DEFAULT_PORTFOLIO_MODEL;
+}
+
 /** Human-friendly compact duration like "25m" or "2m 30s". */
 export function formatTimeoutShort(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));

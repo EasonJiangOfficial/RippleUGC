@@ -15,13 +15,32 @@ import { createSignedUploadUrl } from "@/lib/storage";
 import { getClientIp } from "@/lib/rate-limit";
 import { limitUploadUrl } from "@/lib/portfolio/rate-limit";
 
-const ALLOWED_MIME = new Set([
+const IMAGE_MIME = new Set([
   "image/jpeg",
   "image/png",
   "image/webp",
   "image/gif",
 ]);
-const MAX_SIZE = 25 * 1024 * 1024; // 25 MB
+/**
+ * Video mimes allowed for the "best work" showcase clips. Self-hosted files
+ * only — played via a native <video> in the static site, never social embeds.
+ * MOV (quicktime) is included because iPhone screen-recordings export as MOV.
+ */
+const VIDEO_MIME = new Set([
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+]);
+const IMAGE_MAX_SIZE = 25 * 1024 * 1024; // 25 MB
+/**
+ * Video cap — higher than images because clips are heavier, but deliberately
+ * modest so the portfolio's static bundle stays fast-loading and cheap to
+ * serve, and the worker's per-job download/bundle stays bounded. 50 MB is
+ * ~45-60s of well-compressed 1080p; raw multi-hundred-MB clips would make the
+ * generated site slow AND costly on bandwidth, so creators are nudged to
+ * upload short, compressed clips. Kept in sync with EXAMPLE_VIDEO_MAX_BYTES.
+ */
+const VIDEO_MAX_SIZE = 50 * 1024 * 1024; // 50 MB
 
 const schema = z.object({
   filename: z.string().min(1).max(255),
@@ -33,6 +52,9 @@ function extFor(mime: string): string {
   if (mime.includes("png")) return "png";
   if (mime.includes("webp")) return "webp";
   if (mime.includes("gif")) return "gif";
+  if (mime.includes("mp4")) return "mp4";
+  if (mime.includes("quicktime")) return "mov";
+  if (mime.includes("webm")) return "webm";
   return "jpg";
 }
 
@@ -57,15 +79,25 @@ export async function POST(req: NextRequest) {
 
   const { contentType, sizeBytes } = parsed.data;
 
-  if (!ALLOWED_MIME.has(contentType)) {
+  const isImage = IMAGE_MIME.has(contentType);
+  const isVideo = VIDEO_MIME.has(contentType);
+  if (!isImage && !isVideo) {
     return NextResponse.json(
-      { error: "Only JPEG, PNG, WebP or GIF images are allowed" },
+      {
+        error:
+          "Only JPEG, PNG, WebP, GIF images or MP4, MOV, WebM videos are allowed",
+      },
       { status: 415 },
     );
   }
-  if (sizeBytes > MAX_SIZE) {
+  const maxSize = isVideo ? VIDEO_MAX_SIZE : IMAGE_MAX_SIZE;
+  if (sizeBytes > maxSize) {
     return NextResponse.json(
-      { error: "Image exceeds the 25 MB limit" },
+      {
+        error: isVideo
+          ? "Video exceeds the 50 MB limit"
+          : "Image exceeds the 25 MB limit",
+      },
       { status: 413 },
     );
   }

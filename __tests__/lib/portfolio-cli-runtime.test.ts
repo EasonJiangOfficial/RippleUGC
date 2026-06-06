@@ -16,11 +16,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   DEFAULT_CLI_TIMEOUT_MS,
   DEFAULT_HEARTBEAT_INTERVAL_MS,
+  DEFAULT_PORTFOLIO_MODEL,
   MAX_CLI_TIMEOUT_MS,
   MIN_CLI_TIMEOUT_MS,
   createCliHeartbeat,
   formatTimeoutShort,
   resolveCliTimeoutMs,
+  resolvePortfolioModel,
 } from "@/lib/portfolio/cli-runtime";
 
 /** Minimal logger spy used in every test. */
@@ -152,6 +154,77 @@ describe("resolveCliTimeoutMs", () => {
     expect(formatTimeoutShort(90 * 1000)).toBe("1m 30s");
     expect(formatTimeoutShort(45 * 1000)).toBe("45s");
     expect(formatTimeoutShort(60 * 60 * 1000)).toBe("60m");
+  });
+});
+
+describe("resolvePortfolioModel", () => {
+  it("defaults to Opus 4.8 when PORTFOLIO_MODEL is unset", () => {
+    const logger = makeLoggerSpy();
+    const out = resolvePortfolioModel({}, logger);
+    expect(out).toBe(DEFAULT_PORTFOLIO_MODEL);
+    expect(out).toBe("claude-opus-4-8");
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("defaults for an empty / whitespace value without warning", () => {
+    const logger = makeLoggerSpy();
+    expect(resolvePortfolioModel({ PORTFOLIO_MODEL: "" }, logger)).toBe(
+      DEFAULT_PORTFOLIO_MODEL,
+    );
+    expect(resolvePortfolioModel({ PORTFOLIO_MODEL: "   " }, logger)).toBe(
+      DEFAULT_PORTFOLIO_MODEL,
+    );
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("honours short aliases (opus / sonnet / haiku)", () => {
+    const logger = makeLoggerSpy();
+    for (const alias of ["opus", "sonnet", "haiku"]) {
+      expect(resolvePortfolioModel({ PORTFOLIO_MODEL: alias }, logger)).toBe(
+        alias,
+      );
+    }
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("honours full claude-* model ids", () => {
+    const logger = makeLoggerSpy();
+    for (const id of [
+      "claude-opus-4-8",
+      "claude-sonnet-4-6",
+      "claude-haiku-4-5-20251001",
+    ]) {
+      expect(resolvePortfolioModel({ PORTFOLIO_MODEL: id }, logger)).toBe(id);
+    }
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("lower-cases and trims a recognized value", () => {
+    const logger = makeLoggerSpy();
+    expect(
+      resolvePortfolioModel({ PORTFOLIO_MODEL: "  OPUS  " }, logger),
+    ).toBe("opus");
+    expect(
+      resolvePortfolioModel({ PORTFOLIO_MODEL: "Claude-Opus-4-8" }, logger),
+    ).toBe("claude-opus-4-8");
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the default + WARN for junk or another provider", () => {
+    for (const junk of ["gpt-4o", "gemini-pro", "opus 4.8", "claude opus"]) {
+      const logger = makeLoggerSpy();
+      const out = resolvePortfolioModel({ PORTFOLIO_MODEL: junk }, logger);
+      expect(out, `input=${junk}`).toBe(DEFAULT_PORTFOLIO_MODEL);
+      expect(logger.warn, `input=${junk}`).toHaveBeenCalledTimes(1);
+      expect(logger.warn.mock.calls[0][0]).toMatch(/not a recognized model/);
+    }
+  });
+
+  it("works without a logger (logger is optional)", () => {
+    expect(() => resolvePortfolioModel({ PORTFOLIO_MODEL: "junk" })).not.toThrow();
+    expect(resolvePortfolioModel({ PORTFOLIO_MODEL: "junk" })).toBe(
+      DEFAULT_PORTFOLIO_MODEL,
+    );
   });
 });
 

@@ -17,10 +17,22 @@ interface AssetUploaderProps {
   max: number;
   /** Single-image mode renders a compact tile. */
   single?: boolean;
+  /**
+   * `accept` attribute + client-side guard. Defaults to images; pass video
+   * mimes for the example-video uploader.
+   */
+  accept?: string;
+  /** Per-file size guard in bytes. Defaults to the 25 MB image cap. */
+  maxBytes?: number;
+  /** Helper text under the uploader. Defaults to the image hint. */
+  hint?: string;
+  /** Noun used in error / aria copy ("image" by default, "video", etc.). */
+  noun?: string;
 }
 
-const ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
-const MAX_BYTES = 25 * 1024 * 1024;
+const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif";
+const IMAGE_MAX_BYTES = 25 * 1024 * 1024;
+const IMAGE_HINT = "JPEG, PNG, WebP or GIF up to 25 MB";
 
 export function AssetUploader({
   label,
@@ -28,14 +40,19 @@ export function AssetUploader({
   onChange,
   max,
   single = false,
+  accept = IMAGE_ACCEPT,
+  maxBytes = IMAGE_MAX_BYTES,
+  hint = IMAGE_HINT,
+  noun = "image",
 }: AssetUploaderProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const maxMb = Math.round(maxBytes / (1024 * 1024));
 
   const uploadOne = useCallback(async (file: File): Promise<AssetRef | null> => {
-    if (file.size > MAX_BYTES) {
-      setError(`${file.name} exceeds the 25 MB limit`);
+    if (file.size > maxBytes) {
+      setError(`${file.name} exceeds the ${maxMb} MB limit`);
       return null;
     }
     const res = await fetch("/api/portfolio/upload-url", {
@@ -66,7 +83,7 @@ export function AssetUploader({
       return null;
     }
     return { storagePath, mimeType: file.type, sizeBytes: file.size };
-  }, []);
+  }, [maxBytes, maxMb]);
 
   const handleFiles = useCallback(
     async (files: FileList) => {
@@ -108,7 +125,7 @@ export function AssetUploader({
             <button
               type="button"
               onClick={() => remove(idx)}
-              aria-label="Remove image"
+              aria-label={`Remove ${noun}`}
               className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-white hover:bg-black/80"
             >
               <X className="h-3 w-3" />
@@ -135,7 +152,7 @@ export function AssetUploader({
       <input
         ref={inputRef}
         type="file"
-        accept={ACCEPT}
+        accept={accept}
         multiple={!single}
         className="hidden"
         onChange={(e) => {
@@ -146,7 +163,7 @@ export function AssetUploader({
 
       {error && <p className="mt-2 text-sm text-[var(--color-danger)]">{error}</p>}
       <p className="mt-1.5 text-xs text-[var(--glass-text-dim)]">
-        {value.length}/{max} · JPEG, PNG, WebP or GIF up to 25 MB
+        {value.length}/{max} · {hint}
       </p>
     </div>
   );

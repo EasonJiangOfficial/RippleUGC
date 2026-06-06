@@ -51,12 +51,29 @@ const heroBg = firstAsset(assets, "HERO_BG");
 const lifestylePhotos = assetsByKind(assets, "LIFESTYLE").map(publicAssetPath);
 
 const viralAssets = assetsByKind(assets, "VIRAL_SCREENSHOT");
-const exampleItems = viralAssets.map((a) => ({
-  src: publicAssetPath(a),
-  caption: a.caption,
-  brand: a.brand,
-  viewCount: a.viewCount,
-}));
+const videoAssets = assetsByKind(assets, "EXAMPLE_VIDEO");
+// One unified "best work" showcase: videos first (more engaging proof), then
+// screenshots. Each item carries a `type` so ExampleUGC renders a native
+// <video> (self-hosted clip) or an <img>.
+const exampleItems = [
+  ...videoAssets.map((a) => ({
+    type: "video" as const,
+    src: publicAssetPath(a),
+    caption: a.caption,
+    brand: a.brand,
+    viewCount: a.viewCount,
+  })),
+  ...viralAssets.map((a) => ({
+    type: "image" as const,
+    src: publicAssetPath(a),
+    caption: a.caption,
+    brand: a.brand,
+    viewCount: a.viewCount,
+  })),
+];
+// Brand breakdown derives per-brand result rows from every branded,
+// view-counted work asset — screenshots AND videos.
+const workAssets = [...viralAssets, ...videoAssets];
 
 const brandLogos = new Map(
   assetsByKind(assets, "BRAND_LOGO").map((a) => [a.caption ?? a.id, a]),
@@ -75,7 +92,7 @@ const logoPathByName = new Map(
   brandItems.filter((b) => b.logo).map((b) => [b.name, b.logo as string]),
 );
 const brandBreakdown = deriveBrandBreakdown(
-  viralAssets,
+  workAssets,
   form.brands,
   logoPathByName,
 );

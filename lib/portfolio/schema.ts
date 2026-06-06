@@ -39,11 +39,18 @@ export const PORTFOLIO_LIMITS = {
   maxHandles: 8,
   maxMetricScreenshots: 20,
   maxViralScreenshots: 20,
+  // Example videos share the "best work" showcase with viral screenshots.
+  // Capped lower than screenshots because each clip is a heavy self-hosted
+  // file baked into the static bundle + downloaded per job by the worker.
+  maxExampleVideos: 6,
   maxBrands: 30,
   maxLifestylePhotos: 12,
   maxTestimonials: 8,
   feedbackMaxChars: 2000,
 } as const;
+
+/** Max bytes for an uploaded example-video clip — mirrors the upload route. */
+export const EXAMPLE_VIDEO_MAX_BYTES = 50 * 1024 * 1024; // 50 MB
 
 // ─── Reserved slugs (never assignable as a subdomain label) ──────────────────
 
@@ -104,6 +111,32 @@ export const assetRefSchema = z.object({
   viewCount: z.string().trim().max(32).optional(),
 });
 export type AssetRef = z.infer<typeof assetRefSchema>;
+
+/**
+ * A reference to an uploaded EXAMPLE_VIDEO clip for the "best work" showcase.
+ *
+ * Same shape as {@link assetRefSchema} — the `brand` and `viewCount` tags are
+ * reused so a clip can be tagged with the brand it was made for and its
+ * organic reach — but with a video mime constraint and the larger
+ * {@link EXAMPLE_VIDEO_MAX_BYTES} ceiling. Self-hosted files only: the
+ * generated portfolio plays them with a native <video>, never a social embed.
+ */
+export const videoAssetRefSchema = assetRefSchema.extend({
+  mimeType: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(
+      /^video\/(mp4|quicktime|webm)$/,
+      "Must be an MP4, MOV or WebM video",
+    ),
+  sizeBytes: z
+    .number()
+    .int()
+    .positive()
+    .max(EXAMPLE_VIDEO_MAX_BYTES, "Video exceeds the 50 MB limit"),
+});
+export type VideoAssetRef = z.infer<typeof videoAssetRefSchema>;
 
 const socialHandleSchema = z.object({
   platform: z.enum(["TIKTOK", "INSTAGRAM", "YOUTUBE", "OTHER"]),
@@ -208,6 +241,16 @@ export const PortfolioFormSchema = z.object({
     .max(PORTFOLIO_LIMITS.maxViralScreenshots)
     .default([]),
 
+  // Step 6b — example videos (self-hosted clips, each with optional brand +
+  // view count). Shares the generated "best work" section with viral
+  // screenshots: the scaffold merges VIRAL_SCREENSHOT + EXAMPLE_VIDEO assets
+  // into one content-count-aware grid, rendering a native <video> for clips
+  // and an <img> for screenshots. No social embeds — uploaded files only.
+  exampleVideos: z
+    .array(videoAssetRefSchema)
+    .max(PORTFOLIO_LIMITS.maxExampleVideos)
+    .default([]),
+
   // Step 7 — brands
   brands: z.array(brandSchema).max(PORTFOLIO_LIMITS.maxBrands).default([]),
 
@@ -290,6 +333,7 @@ export function collectAssetRefs(form: PortfolioFormValues): {
     | "LIFESTYLE"
     | "METRIC_SCREENSHOT"
     | "VIRAL_SCREENSHOT"
+    | "EXAMPLE_VIDEO"
     | "BRAND_LOGO"
     | "HERO_BG";
   ref: AssetRef;
@@ -304,6 +348,8 @@ export function collectAssetRefs(form: PortfolioFormValues): {
     out.push({ kind: "METRIC_SCREENSHOT", ref });
   for (const ref of form.viralScreenshots)
     out.push({ kind: "VIRAL_SCREENSHOT", ref });
+  for (const ref of form.exampleVideos)
+    out.push({ kind: "EXAMPLE_VIDEO", ref });
   for (const brand of form.brands) {
     if (brand.customLogo)
       out.push({ kind: "BRAND_LOGO", ref: brand.customLogo });
