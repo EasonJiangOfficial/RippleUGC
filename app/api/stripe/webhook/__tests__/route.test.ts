@@ -96,12 +96,12 @@ describe("POST /api/stripe/webhook", () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_1",
       type: "customer.subscription.deleted",
-      data: { object: { customer: "cus_1", status: "canceled" } },
+      data: { object: { id: "sub_1", customer: "cus_1", status: "canceled" } },
     });
     // Handler path: deactivatePro resolves the single customer via findMany,
-    // then user.update throws (transient DB error).
+    // then the guarded user.updateMany throws (transient DB error).
     mockUserFindMany.mockResolvedValue([{ id: "user_1" }]);
-    mockUserUpdate.mockRejectedValue(new Error("db down"));
+    mockUserUpdateMany.mockRejectedValue(new Error("db down"));
 
     const res = await POST(makeReq("{}", "sig"));
 
@@ -115,10 +115,10 @@ describe("POST /api/stripe/webhook", () => {
     mockConstructEvent.mockReturnValue({
       id: "evt_2",
       type: "customer.subscription.deleted",
-      data: { object: { customer: "cus_1", status: "canceled" } },
+      data: { object: { id: "sub_1", customer: "cus_1", status: "canceled" } },
     });
     mockUserFindMany.mockResolvedValue([{ id: "user_1" }]);
-    mockUserUpdate.mockResolvedValue({});
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
 
     const res = await POST(makeReq("{}", "sig"));
 

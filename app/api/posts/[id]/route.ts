@@ -94,9 +94,13 @@ const patchSchema = z.object({
   // status (no transition matrix). The worker auto-syncs `POSTED` when
   // it flips status to PUBLISHED / PARTIALLY_PUBLISHED. The DB column is
   // non-null with default NOT_STARTED so we don't accept null here.
-  // FEEDBACK is a legacy phase (brand approval removed) — no longer settable.
+  // FEEDBACK is a legacy phase (brand approval removed) and renders folded into
+  // EDITING, but it MUST stay accepted here: legacy rows still carry it, and a
+  // planner drag onto/near such a row sends `creativePhase: "FEEDBACK"`.
+  // Omitting it made zod reject the whole PATCH, surfacing as the generic
+  // "Couldn't reorder post" toast when dragging a (posted) card.
   creativePhase: z
-    .enum(["NOT_STARTED", "FILMING", "EDITING", "POSTED"])
+    .enum(["NOT_STARTED", "FILMING", "EDITING", "FEEDBACK", "POSTED"])
     .optional(),
   // When the user manually flips stage to POSTED, they can attach the
   // live IG / TikTok URLs. We persist them on the ScheduledPost so the
@@ -927,39 +931,66 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       }
     }
 
-    await prisma.postTarget.deleteMany({
-      where: { scheduledPostId: id },
-    });
-    for (const account of ownedAccounts) {
+    // HARDENING (HIGH — transactional re-create): the replacement of the
+    // target set MUST be all-or-nothing. Previously this ran a committed
+    // `deleteMany` followed by a sequential loop of `create` calls with NO
+    // transaction. If any insert threw mid-loop — reachable when
+    // `postToAccountIds` contains a duplicate accountId (the
+    // @@unique([scheduledPostId, connectedAccountId]) raises P2002 on the
+    // second create) or on any transient DB hiccup — the deleteMany was
+    // already committed and the post was stranded with a PARTIAL target set.
+    // `canEnqueue` only checks count > 0, so a partial set would still
+    // enqueue a publish job posting to FEWER accounts than intended (silent
+    // target loss), and a full wipe leaves a target-less SCHEDULED post.
+    //
+    // Build every row up front (immutable map — no mutation of inputs), then
+    // delete + bulk-insert inside one interactive transaction so the prior
+    // targets are only removed if the new ones all persist. `createMany`
+    // collapses N round-trips into one and surfaces a duplicate-accountId
+    // P2002 before any destructive write commits, rolling the whole thing
+    // back. youtubeCategoryId is carried through here too (it was silently
+    // dropped on this path before — the settings-only path already persisted
+    // it), so direct-YouTube publishes keep the caller's category.
+    const targetRows = ownedAccounts.map((account) => {
       const tiktok =
         account.platform === "TIKTOK" ? tiktokSettingsMap[account.id] : null;
       const youtube =
         account.platform === "YOUTUBE" ? youtubeSettingsMap[account.id] : null;
-      await prisma.postTarget.create({
-        data: {
-          scheduledPostId: id,
-          connectedAccountId: account.id,
-          status: updated.status,
-          ...(tiktok
-            ? {
-                tiktokPrivacyLevel: tiktok.privacyLevel,
-                tiktokAllowComment: tiktok.allowComment,
-                tiktokAllowDuet: tiktok.allowDuet,
-                tiktokAllowStitch: tiktok.allowStitch,
-                tiktokIsBrandOrganic: tiktok.isBrandOrganic,
-                tiktokIsBrandedContent: tiktok.isBrandedContent,
-              }
-            : {}),
-          ...(youtube
-            ? {
-                youtubeTitle: youtube.title,
-                youtubePrivacy: youtube.privacy,
-                youtubeMadeForKids: youtube.madeForKids,
-              }
-            : {}),
-        },
+      return {
+        scheduledPostId: id,
+        connectedAccountId: account.id,
+        status: updated.status,
+        ...(tiktok
+          ? {
+              tiktokPrivacyLevel: tiktok.privacyLevel,
+              tiktokAllowComment: tiktok.allowComment,
+              tiktokAllowDuet: tiktok.allowDuet,
+              tiktokAllowStitch: tiktok.allowStitch,
+              tiktokIsBrandOrganic: tiktok.isBrandOrganic,
+              tiktokIsBrandedContent: tiktok.isBrandedContent,
+            }
+          : {}),
+        ...(youtube
+          ? {
+              youtubeTitle: youtube.title,
+              youtubePrivacy: youtube.privacy,
+              youtubeMadeForKids: youtube.madeForKids,
+              ...(youtube.categoryId
+                ? { youtubeCategoryId: youtube.categoryId }
+                : {}),
+            }
+          : {}),
+      };
+    });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.postTarget.deleteMany({
+        where: { scheduledPostId: id },
       });
-    }
+      await tx.postTarget.createMany({
+        data: targetRows,
+      });
+    });
   }
 
   // Settings-only update path. When the caller sends tiktokSettings /
@@ -1059,9 +1090,18 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
   if (canEnqueue && newDate) {
     try {
-      // Try removing existing job (may not exist or may be active)
-      const job = await postQueue.getJob(`post-${id}`);
-      if (job) await job.remove();
+      // HARDENING (MEDIUM — correct jobId lookup): every enqueue site uses a
+      // VERSIONED jobId `post-<id>-<Date.now()>` (see POST /api/posts, the
+      // re-enqueue just below, and the drive-watch worker). The old lookup
+      // used the un-versioned `post-${id}`, which can NEVER match, so the
+      // stale delayed/active job was never removed — it survived in Redis and
+      // only got neutralised later by the worker's publishJobId-mismatch guard
+      // (wasted job + alert churn on the hot reschedule path). Use the row's
+      // stored versioned id instead so the real job is removed here.
+      if (post.publishJobId) {
+        const job = await postQueue.getJob(post.publishJobId);
+        if (job) await job.remove();
+      }
     } catch {
       // Job may not exist or be active — that's fine, publishJobId mismatch will abort it
     }
@@ -1194,9 +1234,18 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   if (!post) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
   // Remove queued publish job (non-fatal if Redis is down)
+  //
+  // HARDENING (MEDIUM — correct jobId lookup): the publish job is always
+  // enqueued under the VERSIONED id `post-<id>-<Date.now()>` and the row
+  // stores it in `publishJobId`. The previous `getJob(`post-${id}`)` lookup
+  // used the un-versioned id, which never matches, so the delayed job was
+  // left in Redis to fire later (the worker then no-ops on the deleted post,
+  // but the job + any alerting still churn). Look it up by the stored id.
   try {
-    const publishJob = await postQueue.getJob(`post-${id}`);
-    if (publishJob) await publishJob.remove();
+    if (post.publishJobId) {
+      const publishJob = await postQueue.getJob(post.publishJobId);
+      if (publishJob) await publishJob.remove();
+    }
   } catch (err) {
     console.warn(`[posts] Failed to remove publish job for ${id}:`, err);
   }

@@ -1,0 +1,231 @@
+/**
+ * Tests for POST /api/videos/from-drive-batch — download-integrity gate.
+ *
+ * Focus: the [HIGH] hardening bug where Google's large-file virus-scan HTML
+ * interstitial (a 200 + HTML body from the public uc?export=download URL) was
+ * uploaded to storage and turned into a Video + ScheduledPost + publish job +
+ * reminder, consuming the plan cap, and only failing later at publish.
+ *
+ * These tests assert that:
+ *   - An HTML interstitial body is rejected per-file (status "error") and NONE
+ *     of the create/upload/enqueue side effects run.
+ *   - A truncated transfer (fewer bytes than Content-Length) is rejected the
+ *     same way.
+ *   - A genuine binary video body still succeeds end-to-end (no regression).
+ *
+ * External deps mocked: session, prisma, storage, queue, plan, rate-limit,
+ * youtube categories, and global fetch (the Drive download). No live DB/Redis.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const requireSessionMock = vi.fn();
+const checkRateLimitMock = vi.fn();
+const canCreatePostMock = vi.fn();
+const incrementPostUsageMock = vi.fn();
+const uploadBufferMock = vi.fn();
+const deleteStorageObjectMock = vi.fn();
+const connectedAccountFindManyMock = vi.fn();
+const campaignFindFirstMock = vi.fn();
+const videoCreateMock = vi.fn();
+const scheduledPostCreateMock = vi.fn();
+const scheduledPostUpdateMock = vi.fn();
+const postQueueAddMock = vi.fn();
+const enqueuePostReminderMock = vi.fn();
+
+vi.mock("@/lib/session", () => ({
+  requireSession: () => requireSessionMock(),
+}));
+
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: (...args: unknown[]) => checkRateLimitMock(...args),
+}));
+
+vi.mock("@/lib/plan", () => ({
+  canCreatePost: (...args: unknown[]) => canCreatePostMock(...args),
+  incrementPostUsage: (...args: unknown[]) => incrementPostUsageMock(...args),
+}));
+
+vi.mock("@/lib/storage", () => ({
+  uploadBuffer: (...args: unknown[]) => uploadBufferMock(...args),
+  deleteStorageObject: (...args: unknown[]) => deleteStorageObjectMock(...args),
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    connectedAccount: {
+      findMany: (args: unknown) => connectedAccountFindManyMock(args),
+    },
+    campaign: {
+      findFirst: (args: unknown) => campaignFindFirstMock(args),
+    },
+    video: {
+      create: (args: unknown) => videoCreateMock(args),
+    },
+    scheduledPost: {
+      create: (args: unknown) => scheduledPostCreateMock(args),
+      update: (args: unknown) => scheduledPostUpdateMock(args),
+    },
+  },
+}));
+
+vi.mock("@/lib/queue", () => ({
+  postQueue: {
+    add: (...args: unknown[]) => postQueueAddMock(...args),
+  },
+  enqueuePostReminder: (...args: unknown[]) => enqueuePostReminderMock(...args),
+}));
+
+vi.mock("@/lib/youtube/categories", () => ({
+  isValidYouTubeCategoryId: () => true,
+}));
+
+import { POST } from "../route";
+
+const USER_ID = "user-1";
+const ACCOUNT_ID = "acct-instagram-1";
+
+/** A minimal valid-looking MP4 buffer (box size + "ftyp" + brand + padding). */
+function fakeMp4(totalBytes = 2048): Buffer {
+  const head = Buffer.from([
+    0x00, 0x00, 0x00, 0x18, // box size
+    0x66, 0x74, 0x79, 0x70, // "ftyp"
+    0x6d, 0x70, 0x34, 0x32, // "mp42"
+  ]);
+  return Buffer.concat([head, Buffer.alloc(Math.max(0, totalBytes - head.length))]);
+}
+
+/** Build a Response-like object for the mocked global fetch. */
+function driveResponse(buffer: Buffer, headers: Record<string, string>): Response {
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: (k: string) => headers[k.toLowerCase()] ?? null },
+    arrayBuffer: async () =>
+      buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength),
+  } as unknown as Response;
+}
+
+function makeRequest(overrides: Record<string, unknown> = {}): NextRequest {
+  const body = {
+    files: [
+      {
+        driveFileId: "abcdef1234567890",
+        filename: "clip.mp4",
+        description: "",
+        scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        campaignId: "camp-1",
+        accountIds: [ACCOUNT_ID],
+        ...overrides,
+      },
+    ],
+  };
+  return new NextRequest("http://localhost/api/videos/from-drive-batch", {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** Asserts none of the persistence/enqueue side effects ran for a file. */
+function expectNoSideEffects() {
+  expect(uploadBufferMock).not.toHaveBeenCalled();
+  expect(videoCreateMock).not.toHaveBeenCalled();
+  expect(scheduledPostCreateMock).not.toHaveBeenCalled();
+  expect(postQueueAddMock).not.toHaveBeenCalled();
+  expect(enqueuePostReminderMock).not.toHaveBeenCalled();
+  expect(incrementPostUsageMock).not.toHaveBeenCalled();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  requireSessionMock.mockResolvedValue({ userId: USER_ID, error: null });
+  checkRateLimitMock.mockResolvedValue({ allowed: true });
+  canCreatePostMock.mockResolvedValue({ allowed: true });
+  incrementPostUsageMock.mockResolvedValue(undefined);
+  connectedAccountFindManyMock.mockResolvedValue([
+    { id: ACCOUNT_ID, userId: USER_ID, platform: "INSTAGRAM", username: "ig_user" },
+  ]);
+  campaignFindFirstMock.mockResolvedValue({ id: "camp-1", userId: USER_ID });
+  uploadBufferMock.mockResolvedValue(undefined);
+  deleteStorageObjectMock.mockResolvedValue(undefined);
+  videoCreateMock.mockResolvedValue({ id: "vid-1" });
+  scheduledPostCreateMock.mockResolvedValue({ id: "post-1" });
+  scheduledPostUpdateMock.mockResolvedValue({ id: "post-1" });
+  postQueueAddMock.mockResolvedValue(undefined);
+  enqueuePostReminderMock.mockResolvedValue(undefined);
+});
+
+describe("POST /api/videos/from-drive-batch — download-integrity gate", () => {
+  it("rejects Google's HTML virus-scan interstitial without creating a post", async () => {
+    const html = Buffer.from(
+      "<!DOCTYPE html><html><body>Google Drive can't scan this file for viruses.</body></html>",
+    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(driveResponse(html, { "content-type": "text/html", "content-length": String(html.length) }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(makeRequest());
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.results).toHaveLength(1);
+    expect(json.results[0].status).toBe("error");
+    expect(json.results[0].error).toMatch(/not a video|html/i);
+    expect(json.results[0].videoId).toBe("");
+    expect(json.results[0].postId).toBe("");
+    expectNoSideEffects();
+  });
+
+  it("rejects a truncated transfer (fewer bytes than Content-Length)", async () => {
+    const partial = fakeMp4(900);
+    const fetchMock = vi.fn().mockResolvedValue(
+      // Advertises far more bytes than the body actually contains.
+      driveResponse(partial, { "content-type": "video/mp4", "content-length": "500000" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(makeRequest());
+    const json = await res.json();
+
+    expect(json.results[0].status).toBe("error");
+    expect(json.results[0].error).toMatch(/truncated/i);
+    expectNoSideEffects();
+  });
+
+  it("succeeds for a genuine binary video body (no regression)", async () => {
+    const mp4 = fakeMp4(4096);
+    const fetchMock = vi.fn().mockResolvedValue(
+      driveResponse(mp4, { "content-type": "video/mp4", "content-length": String(mp4.length) }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(makeRequest());
+    const json = await res.json();
+
+    expect(json.results[0].status).toBe("success");
+    expect(uploadBufferMock).toHaveBeenCalledTimes(1);
+    expect(videoCreateMock).toHaveBeenCalledTimes(1);
+    expect(scheduledPostCreateMock).toHaveBeenCalledTimes(1);
+    expect(postQueueAddMock).toHaveBeenCalledTimes(1);
+    expect(enqueuePostReminderMock).toHaveBeenCalledTimes(1);
+    expect(incrementPostUsageMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not consume the plan cap or upload when integrity fails", async () => {
+    const json = Buffer.from('{"error":"File too large to scan"}');
+    const fetchMock = vi.fn().mockResolvedValue(
+      driveResponse(json, { "content-type": "application/json", "content-length": String(json.length) }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(makeRequest());
+    const body = await res.json();
+
+    expect(body.results[0].status).toBe("error");
+    // Storage cleanup must not fire either — we reject BEFORE uploadBuffer.
+    expect(deleteStorageObjectMock).not.toHaveBeenCalled();
+    expectNoSideEffects();
+  });
+});

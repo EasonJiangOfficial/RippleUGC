@@ -15,6 +15,7 @@ import type { PublishJobData } from "@/lib/queue";
 import { canCreatePost, incrementPostUsage } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
+import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -90,7 +91,9 @@ const EXT_MAP: Record<string, string> = {
  * Download a file from Google Drive by file ID.
  * Uses the direct download URL pattern for publicly shared files.
  */
-async function downloadFromDrive(fileId: string): Promise<{ buffer: Buffer; contentType: string }> {
+async function downloadFromDrive(
+  fileId: string,
+): Promise<{ buffer: Buffer; contentType: string; expectedBytes: number | null }> {
   const downloadUrl = `https://drive.google.com/uc?export=download&id=${fileId}`;
   const res = await fetch(downloadUrl, { redirect: "follow" });
 
@@ -99,6 +102,13 @@ async function downloadFromDrive(fileId: string): Promise<{ buffer: Buffer; cont
   }
 
   const contentType = res.headers.get("content-type") ?? "video/mp4";
+  // Bytes the source said it would send — used downstream by
+  // assertCompleteVideoDownload to detect a truncated/interrupted transfer.
+  // null when the header is missing or unparseable (truncation check skipped).
+  const contentLength = res.headers.get("content-length");
+  const parsedLength = contentLength != null ? Number.parseInt(contentLength, 10) : NaN;
+  const expectedBytes = Number.isFinite(parsedLength) ? parsedLength : null;
+
   const buffer = Buffer.from(await res.arrayBuffer());
 
   if (buffer.length === 0) {
@@ -109,7 +119,7 @@ async function downloadFromDrive(fileId: string): Promise<{ buffer: Buffer; cont
     throw new Error("File exceeds 500 MB limit.");
   }
 
-  return { buffer, contentType };
+  return { buffer, contentType, expectedBytes };
 }
 
 export async function POST(req: NextRequest) {
@@ -241,7 +251,22 @@ export async function POST(req: NextRequest) {
       }
 
       // Download from Google Drive
-      const { buffer, contentType } = await downloadFromDrive(file.driveFileId);
+      const { buffer, contentType, expectedBytes } = await downloadFromDrive(file.driveFileId);
+
+      // Download-integrity gate (mirrors app/api/videos/from-drive/route.ts):
+      // reject a truncated transfer or a non-video body — most importantly
+      // Google's large-file "can't scan for viruses" HTML interstitial that the
+      // public uc?export=download URL returns with a 200. Without this, that
+      // HTML page would be uploaded to storage, a Video + ScheduledPost + publish
+      // job + reminder would be created, and the plan cap consumed — only failing
+      // much later at publish with a cryptic ffprobe "moov atom not found" error.
+      // assertCompleteVideoDownload throws on an HTML/JSON head, an empty buffer,
+      // or a byte count short of expectedBytes; the surrounding try/catch turns
+      // that into a per-file error result and skips all the create steps below.
+      assertCompleteVideoDownload(buffer, {
+        expectedBytes,
+        filename: file.filename,
+      });
 
       const ext = EXT_MAP[contentType] ?? "mp4";
       const videoId = createId();

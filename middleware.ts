@@ -35,11 +35,13 @@ function checkLoginRate(ip: string): { allowed: boolean; retryAfterSec: number }
 }
 
 function getIp(req: NextRequest): string {
+  // Only trust `x-real-ip` (set by Vercel / the trusted proxy and overwritten
+  // on every request). The leftmost `x-forwarded-for` entry is client-supplied
+  // and trivially spoofed/rotated to defeat the login limiter, so we do NOT
+  // fall back to it — bucket as "unknown" instead. Mirrors lib/rate-limit.ts
+  // getClientIp.
   const realIp = req.headers.get("x-real-ip");
-  if (realIp) return realIp;
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  return "unknown";
+  return realIp ? realIp.trim() : "unknown";
 }
 
 export async function middleware(req: NextRequest) {

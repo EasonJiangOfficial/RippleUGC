@@ -196,6 +196,24 @@ describe("handleWiseWebhookEvent — transfers#state-change", () => {
     );
   });
 
+  it("refunded (FAILED) payment is NOT re-confirmed by a delayed outgoing_payment_sent", async () => {
+    // funds_refunded already marked this payment FAILED (terminal). An
+    // out-of-order outgoing_payment_sent must NOT credit money never sent.
+    mockPrisma.payment.findFirst.mockResolvedValue(
+      paymentFixture({ status: "FAILED" }),
+    );
+    await handleWiseWebhookEvent(
+      stateChangeEvent({ state: "outgoing_payment_sent" }),
+      { deliveryId: "d-refund-race" },
+    );
+    // The FAILED row stays FAILED (CONFIRMED predicate excludes FAILED) …
+    expect(store.payments.get("payment-1")?.status).toBe("FAILED");
+    // … and no PAYMENT_CONFIRMED notification fires.
+    expect(mockCreateNotification).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "PAYMENT_CONFIRMED" }),
+    );
+  });
+
   it("cancelled → FAILED", async () => {
     mockPrisma.payment.findFirst.mockResolvedValue(paymentFixture());
     await handleWiseWebhookEvent(

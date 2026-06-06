@@ -55,9 +55,10 @@ async function handlePortfolioPayment(
     return;
   }
 
-  // Bind the event to the checkout session our own /checkout route recorded
-  // for this portfolio. A webhook whose session id does not match the stored
-  // one is not trusted to flip payment state.
+  // Confirm the portfolio exists. The event itself is already
+  // signature-verified by Stripe and carries `metadata.portfolioId` (the only
+  // trusted linkage — set by our own /checkout route), so the session is
+  // authentic and bound to THIS portfolio.
   const existing = await prisma.portfolio.findUnique({
     where: { id: portfolioId },
     select: { id: true, stripeCheckoutSessionId: true, email: true },
@@ -66,14 +67,22 @@ async function handlePortfolioPayment(
     console.error(`[stripe/webhook] portfolio ${portfolioId} not found`);
     return;
   }
+
+  // A session-id mismatch with the stored `stripeCheckoutSessionId` is NOT a
+  // reason to drop a genuinely-paid session: the /checkout route overwrites
+  // that column on every new Checkout attempt (checkout/route.ts:84-87), so a
+  // user who opens a second Checkout and then pays the FIRST one would have the
+  // first (paid) session rejected — silently losing a real $50 payment with no
+  // reconciliation cron. We trust the signature-verified event + paid status +
+  // metadata.portfolioId binding (matched on the EVENT, not only the stored
+  // session id). Log the mismatch for audit, but still honor the payment.
   if (
     existing.stripeCheckoutSessionId &&
     existing.stripeCheckoutSessionId !== session.id
   ) {
-    console.error(
-      `[stripe/webhook] portfolio ${portfolioId} session mismatch — ignoring`,
+    console.warn(
+      `[stripe/webhook] portfolio ${portfolioId} session ${session.id} != stored ${existing.stripeCheckoutSessionId} — honoring paid session anyway (a second checkout superseded the stored id)`,
     );
-    return;
   }
 
   // Entitlement race: the owner upgraded to MAX/ADMIN AFTER opening this $50
@@ -193,7 +202,7 @@ async function activatePro(customerId: string, subscription: Stripe.Subscription
   });
 }
 
-async function deactivatePro(customerId: string) {
+async function deactivatePro(customerId: string, subscriptionId: string) {
   // Mirror activatePro's guard. A downgrade is destructive (drops plan to
   // FREE), so a multi-match here would mass-downgrade unrelated paying users.
   // stripeCustomerId is @unique so >1 should be impossible; if it ever
@@ -218,15 +227,40 @@ async function deactivatePro(customerId: string) {
     return;
   }
 
-  await prisma.user.update({
-    where: { id: users[0].id },
+  // Downgrade ONLY when the canceled/deleted subscription is the one the user
+  // is currently billed on. A customer can hold a second, still-active
+  // subscription (a fresh checkout / pricing-decision-pro flow creates a NEW
+  // sub id while a stale sub can later cancel). Keying off stripeCustomerId
+  // alone would wipe a paying user to FREE when an OLD sub cancels. The
+  // `stripeSubscriptionId: subscriptionId` guard in the WHERE makes this a
+  // single-winner write: if the event's sub id is NOT the user's current sub,
+  // updateMany matches 0 rows and we skip (the live sub survives).
+  //
+  // OWNER DECISION: a real cancellation/downgrade also clears trialEndsAt — a
+  // canceled subscriber drops to FREE immediately, with no trial-granted MAX
+  // lingering (effectivePlan in lib/plan.ts upgrades any user with a future
+  // trialEndsAt to MAX, so leaving it set would silently keep paid features).
+  const { count } = await prisma.user.updateMany({
+    where: {
+      id: users[0].id,
+      stripeSubscriptionId: subscriptionId,
+    },
     data: {
       plan: "FREE",
       stripeSubscriptionId: null,
       stripePriceId: null,
       planExpiresAt: null,
+      trialEndsAt: null,
     },
   });
+
+  if (count === 0) {
+    // The canceled subscription is not the user's current one (a different,
+    // still-active sub is live). Log and skip rather than downgrading.
+    console.warn(
+      `[stripe/webhook] deactivatePro skipped — sub ${subscriptionId} is not the current subscription for customer ${customerId} (a second active sub likely survives)`,
+    );
+  }
 }
 
 /**
@@ -256,6 +290,48 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       break;
     }
 
+    // Async payment methods (e.g. some bank-redirect flows) complete the
+    // checkout session BEFORE the funds settle, so `checkout.session.completed`
+    // arrives with payment_status !== "paid" and is correctly skipped. Stripe
+    // then fires `checkout.session.async_payment_succeeded` once the money
+    // lands — without this case a portfolio paid asynchronously would never
+    // flip to PAID (free site). Reuse the exact same paid-session handlers.
+    case "checkout.session.async_payment_succeeded": {
+      const session = event.data.object as Stripe.Checkout.Session;
+
+      if (
+        session.mode === "payment" &&
+        session.metadata?.kind === "portfolio"
+      ) {
+        await handlePortfolioPayment(session);
+        break;
+      }
+
+      if (session.mode !== "subscription" || !session.customer) break;
+      const subscription = await stripe.subscriptions.retrieve(
+        session.subscription as string,
+      );
+      await activatePro(session.customer as string, subscription);
+      break;
+    }
+
+    // `customer.subscription.created` is declared retry-on-failure in
+    // STRIPE_EVENT_POLICY but previously had NO switch case — it fell through
+    // to a no-op, the ledger was marked succeeded, and activation relied
+    // entirely on checkout.session.completed / invoice.paid landing. Activate
+    // here too (active/trialing only) so a paid subscription is honored even if
+    // those redundant events are dropped. activatePro is idempotent.
+    case "customer.subscription.created": {
+      const subscription = event.data.object as Stripe.Subscription;
+      if (
+        subscription.status === "active" ||
+        subscription.status === "trialing"
+      ) {
+        await activatePro(subscription.customer as string, subscription);
+      }
+      break;
+    }
+
     case "invoice.paid": {
       const invoice = event.data.object as Stripe.Invoice;
       if (!invoice.customer) break;
@@ -281,6 +357,20 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       const subscription = await stripe.subscriptions.retrieve(
         typeof subscriptionId === "string" ? subscriptionId : subscriptionId.id,
       );
+      // Only an active/trialing subscription should (re-)grant PRO/MAX. A
+      // stray invoice.paid tied to a canceled/unpaid/incomplete subscription
+      // (e.g. a late-settling final invoice after a cancellation) must NOT
+      // re-activate a user we already correctly downgraded — that would
+      // resurrect a paid plan for a customer who is no longer subscribed.
+      if (
+        subscription.status !== "active" &&
+        subscription.status !== "trialing"
+      ) {
+        console.warn(
+          `[stripe/webhook] invoice.paid for customer ${invoice.customer} on subscription ${subscription.id} status=${subscription.status} — not active/trialing, skipping re-activation`,
+        );
+        break;
+      }
       await activatePro(invoice.customer as string, subscription);
       break;
     }
@@ -294,7 +384,7 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
       // downgrade only once dunning is exhausted (`unpaid`/`canceled`) or
       // the subscription is deleted.
       if (["canceled", "unpaid"].includes(subscription.status)) {
-        await deactivatePro(subscription.customer as string);
+        await deactivatePro(subscription.customer as string, subscription.id);
       } else if (
         subscription.status === "active" ||
         subscription.status === "trialing"
@@ -309,7 +399,7 @@ async function dispatchStripeEvent(event: Stripe.Event): Promise<void> {
 
     case "customer.subscription.deleted": {
       const subscription = event.data.object as Stripe.Subscription;
-      await deactivatePro(subscription.customer as string);
+      await deactivatePro(subscription.customer as string, subscription.id);
       break;
     }
 

@@ -25,6 +25,7 @@ const { prismaMock } = vi.hoisted(() => ({
     },
     user: {
       findUnique: vi.fn(),
+      findFirst: vi.fn(),
     },
   },
 }));
@@ -71,6 +72,9 @@ function makeOutboxRow(overrides: Partial<Record<string, unknown>> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: the atomic PENDING → SENDING claim succeeds (this drainer wins
+  // the row). Individual tests override to simulate losing the claim race.
+  prismaMock.emailOutbox.updateMany.mockResolvedValue({ count: 1 });
 });
 
 describe("enqueueEmail — idempotency", () => {
@@ -110,7 +114,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
   it("marks SENT when Resend returns 'sent'", async () => {
     const row = makeOutboxRow();
     prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
-    prismaMock.user.findUnique.mockResolvedValueOnce(null); // no user row → not suppressed
+    prismaMock.user.findFirst.mockResolvedValueOnce(null); // no user row → not suppressed
 
     const resend = makeStubProvider("resend", {
       status: "sent",
@@ -123,7 +127,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     const result = await drainOutbox({ providers: [resend, ses] });
 
-    expect(result).toEqual({ sent: 1, failed: 0, unknown: 0, retried: 0 });
+    expect(result).toEqual({ sent: 1, failed: 0, unknown: 0, retried: 0, skipped: 0 });
     expect(resend.send).toHaveBeenCalledOnce();
     expect(ses.send).not.toHaveBeenCalled();
     expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(
@@ -141,7 +145,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
   it("falls back to SES on Resend definite-failure", async () => {
     const row = makeOutboxRow();
     prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
-    prismaMock.user.findUnique.mockResolvedValueOnce(null);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
 
     const resend = makeStubProvider("resend", {
       status: "definite-failure",
@@ -154,7 +158,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     const result = await drainOutbox({ providers: [resend, ses] });
 
-    expect(result).toEqual({ sent: 1, failed: 0, unknown: 0, retried: 0 });
+    expect(result).toEqual({ sent: 1, failed: 0, unknown: 0, retried: 0, skipped: 0 });
     expect(resend.send).toHaveBeenCalledOnce();
     expect(ses.send).toHaveBeenCalledOnce();
     expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(
@@ -175,7 +179,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
     // reconciles.
     const row = makeOutboxRow();
     prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
-    prismaMock.user.findUnique.mockResolvedValueOnce(null);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
 
     const resend = makeStubProvider("resend", {
       status: "ambiguous",
@@ -188,7 +192,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     const result = await drainOutbox({ providers: [resend, ses] });
 
-    expect(result).toEqual({ sent: 0, failed: 0, unknown: 1, retried: 0 });
+    expect(result).toEqual({ sent: 0, failed: 0, unknown: 1, retried: 0, skipped: 0 });
     expect(resend.send).toHaveBeenCalledOnce();
     // The non-negotiable assertion — SES must NOT be tried on ambiguous.
     expect(ses.send).not.toHaveBeenCalled();
@@ -205,7 +209,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
   it("marks FAILED with 'user-suppressed' when User.emailDeliveryStatus is bounced", async () => {
     const row = makeOutboxRow({ to: "bouncer@example.com" });
     prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
-    prismaMock.user.findUnique.mockResolvedValueOnce({
+    prismaMock.user.findFirst.mockResolvedValueOnce({
       emailDeliveryStatus: "bounced",
     });
 
@@ -220,7 +224,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     const result = await drainOutbox({ providers: [resend, ses] });
 
-    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0, retried: 0 });
+    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0, retried: 0, skipped: 0 });
     // Neither provider should have been invoked — the user is suppressed.
     expect(resend.send).not.toHaveBeenCalled();
     expect(ses.send).not.toHaveBeenCalled();
@@ -234,12 +238,15 @@ describe("drainOutbox — provider routing (codex revision)", () => {
     );
   });
 
-  it("lowercases the recipient before User suppression lookup (codex #13)", async () => {
-    // Mixed-case input on the outbox row. The lookup MUST be against
-    // the lowercased address because Postgres `=` is case-sensitive.
+  it("normalises BOTH sides of the suppression lookup — lowercased query + case-insensitive stored match (HIGH: mixed-case bypass)", async () => {
+    // Mixed-case input on the outbox row. The lookup query is lowercased AND
+    // the stored-side match is case-insensitive (`mode: 'insensitive'`), so a
+    // verbatim mixed-case registrant in User.email is still found. Without
+    // case-insensitive matching the whole suppression loop is a silent no-op
+    // for mixed-case users and the outbox keeps emailing a bouncing address.
     const row = makeOutboxRow({ to: "Mixed.Case@Example.COM" });
     prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
-    prismaMock.user.findUnique.mockResolvedValueOnce(null);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
 
     const resend = makeStubProvider("resend", {
       status: "sent",
@@ -248,16 +255,59 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     await drainOutbox({ providers: [resend] });
 
-    expect(prismaMock.user.findUnique).toHaveBeenCalledWith({
-      where: { email: "mixed.case@example.com" },
+    expect(prismaMock.user.findFirst).toHaveBeenCalledWith({
+      where: { email: { equals: "mixed.case@example.com", mode: "insensitive" } },
       select: { emailDeliveryStatus: true },
     });
+  });
+
+  it("suppresses a bouncing user whose stored email is mixed-case (HIGH bypass defeated)", async () => {
+    // The outbox row carries a lowercased recipient (the common producer
+    // path), but the matching User row was stored verbatim as mixed-case.
+    // The case-insensitive match must still find the bounced user and
+    // suppress the send — proving the read side no longer un-suppresses a
+    // mixed-case registrant.
+    const row = makeOutboxRow({ to: "foo@bar.com" });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    // findFirst with mode:'insensitive' resolves the mixed-case stored row.
+    prismaMock.user.findFirst.mockResolvedValueOnce({
+      emailDeliveryStatus: "bounced",
+    });
+
+    const resend = makeStubProvider("resend", {
+      status: "sent",
+      providerMessageId: "id",
+    });
+    const ses = makeStubProvider("ses", {
+      status: "sent",
+      providerMessageId: "id2",
+    });
+
+    const result = await drainOutbox({ providers: [resend, ses] });
+
+    expect(result).toEqual({
+      sent: 0,
+      failed: 1,
+      unknown: 0,
+      retried: 0,
+      skipped: 0,
+    });
+    expect(resend.send).not.toHaveBeenCalled();
+    expect(ses.send).not.toHaveBeenCalled();
+    expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "FAILED",
+          lastError: "user-suppressed",
+        }),
+      }),
+    );
   });
 
   it("marks FAILED when both providers return definite-failure", async () => {
     const row = makeOutboxRow();
     prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
-    prismaMock.user.findUnique.mockResolvedValueOnce(null);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
 
     const resend = makeStubProvider("resend", {
       status: "definite-failure",
@@ -270,7 +320,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     const result = await drainOutbox({ providers: [resend, ses] });
 
-    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0, retried: 0 });
+    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0, retried: 0, skipped: 0 });
     expect(prismaMock.emailOutbox.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ status: "FAILED" }),
@@ -281,7 +331,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
   it("keeps the row PENDING (retryable) when Resend is rate-limited and SES is unavailable — no terminal drop", async () => {
     const row = makeOutboxRow();
     prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
-    prismaMock.user.findUnique.mockResolvedValueOnce(null);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
 
     const resend = makeStubProvider("resend", {
       status: "retryable",
@@ -295,11 +345,13 @@ describe("drainOutbox — provider routing (codex revision)", () => {
     const result = await drainOutbox({ providers: [resend, ses] });
 
     // Rate-limited Resend + dead SES → the row is RETRIED, never dropped.
-    expect(result).toEqual({ sent: 0, failed: 0, unknown: 0, retried: 1 });
+    expect(result).toEqual({ sent: 0, failed: 0, unknown: 0, retried: 1, skipped: 0 });
     const updateData = prismaMock.emailOutbox.update.mock.calls[0]?.[0]?.data as
       | Record<string, unknown>
       | undefined;
-    expect(updateData?.status).toBeUndefined(); // status stays PENDING
+    // The atomic claim moved the row to SENDING; the retry path must reset it
+    // back to PENDING (and never set failedAt) so the next tick re-picks it.
+    expect(updateData?.status).toBe("PENDING");
     expect(updateData?.failedAt).toBeUndefined();
   });
 
@@ -312,7 +364,7 @@ describe("drainOutbox — provider routing (codex revision)", () => {
     }));
     const row = makeOutboxRow({ attempts: priorAttempts });
     prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
-    prismaMock.user.findUnique.mockResolvedValueOnce(null);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
 
     const resend = makeStubProvider("resend", { status: "retryable", error: "429" });
     const ses = makeStubProvider("ses", {
@@ -322,10 +374,99 @@ describe("drainOutbox — provider routing (codex revision)", () => {
 
     const result = await drainOutbox({ providers: [resend, ses] });
 
-    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0, retried: 0 });
+    expect(result).toEqual({ sent: 0, failed: 1, unknown: 0, retried: 0, skipped: 0 });
     const updateData = prismaMock.emailOutbox.update.mock.calls[0]?.[0]?.data as
       | Record<string, unknown>
       | undefined;
     expect(updateData?.status).toBe("FAILED");
+  });
+});
+
+describe("drainOutbox — atomic claim (MEDIUM: concurrent drainers double-send)", () => {
+  it("claims a row PENDING → SENDING before calling any provider", async () => {
+    const row = makeOutboxRow();
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+    prismaMock.emailOutbox.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    const resend = makeStubProvider("resend", {
+      status: "sent",
+      providerMessageId: "id",
+    });
+
+    await drainOutbox({ providers: [resend] });
+
+    // The claim must target this row's id, gate on PENDING/stale-SENDING, and
+    // flip it to SENDING — and it must happen BEFORE the provider is invoked.
+    expect(prismaMock.emailOutbox.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: row.id }),
+        data: { status: "SENDING" },
+      }),
+    );
+    expect(resend.send).toHaveBeenCalledOnce();
+  });
+
+  it("skips a row another drainer already claimed (claim count !== 1) — no provider call, no double-send", async () => {
+    const row = makeOutboxRow();
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([row]);
+    // Lost the claim race: a concurrent drainer flipped the row first.
+    prismaMock.emailOutbox.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    const resend = makeStubProvider("resend", {
+      status: "sent",
+      providerMessageId: "id",
+    });
+    const ses = makeStubProvider("ses", {
+      status: "sent",
+      providerMessageId: "id2",
+    });
+
+    const result = await drainOutbox({ providers: [resend, ses] });
+
+    // Row is counted as skipped; NO provider was called (the other drainer
+    // owns the send), so there is no double-send.
+    expect(result).toEqual({
+      sent: 0,
+      failed: 0,
+      unknown: 0,
+      retried: 0,
+      skipped: 1,
+    });
+    expect(resend.send).not.toHaveBeenCalled();
+    expect(ses.send).not.toHaveBeenCalled();
+    // Suppression lookup must not even run for a row we didn't claim.
+    expect(prismaMock.user.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.emailOutbox.update).not.toHaveBeenCalled();
+  });
+
+  it("re-picks crash-orphaned SENDING rows older than the stale window", async () => {
+    // A row left SENDING by a crashed drainer (createdAt well past the stale
+    // window) must be re-selectable AND re-claimable.
+    const staleRow = makeOutboxRow({
+      status: "SENDING",
+      createdAt: new Date(Date.now() - 60 * 60 * 1000), // 1h old
+    });
+    prismaMock.emailOutbox.findMany.mockResolvedValueOnce([staleRow]);
+    prismaMock.user.findFirst.mockResolvedValueOnce(null);
+    prismaMock.emailOutbox.updateMany.mockResolvedValueOnce({ count: 1 });
+
+    const resend = makeStubProvider("resend", {
+      status: "sent",
+      providerMessageId: "id",
+    });
+
+    const result = await drainOutbox({ providers: [resend] });
+
+    expect(result.sent).toBe(1);
+    // findMany must include a stale-SENDING branch in its OR filter.
+    const findManyArg = prismaMock.emailOutbox.findMany.mock.calls[0]?.[0] as
+      | { where?: { OR?: Array<Record<string, unknown>> } }
+      | undefined;
+    const orBranches = findManyArg?.where?.OR ?? [];
+    expect(
+      orBranches.some((b) => b.status === "SENDING"),
+    ).toBe(true);
+    expect(resend.send).toHaveBeenCalledOnce();
   });
 });
