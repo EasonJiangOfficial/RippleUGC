@@ -28,6 +28,7 @@ const buildStatusUrlMock = vi.fn(
 const portfolioFindUniqueMock = vi.fn();
 const portfolioUpdateMock = vi.fn();
 const createCheckoutMock = vi.fn();
+const isPortfolioFreeForEmailMock = vi.fn();
 
 vi.mock("@/lib/portfolio/magic-link", () => ({
   verifyManageLink: (t: string) => verifyManageLinkMock(t),
@@ -41,6 +42,13 @@ vi.mock("@/lib/prisma", () => ({
       update: (args: unknown) => portfolioUpdateMock(args),
     },
   },
+}));
+
+// Plan-entitlement gate (added post-mortem): MAX/ADMIN owners skip payment.
+// Default to false (the paying flow these tests exercise); a dedicated test
+// flips it to assert the free-portfolio short-circuit.
+vi.mock("@/lib/portfolio/entitlement", () => ({
+  isPortfolioFreeForEmail: (email: string) => isPortfolioFreeForEmailMock(email),
 }));
 
 vi.mock("@/lib/stripe", () => ({
@@ -79,6 +87,7 @@ describe("POST /api/portfolio/[id]/checkout", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.STRIPE_PORTFOLIO_PRICE_ID = "price_test_50";
+    isPortfolioFreeForEmailMock.mockResolvedValue(false);
   });
 
   it("returns 401 when the token is missing", async () => {

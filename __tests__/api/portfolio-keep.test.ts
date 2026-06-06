@@ -30,6 +30,7 @@ import { NextRequest } from "next/server";
 const portfolioFindUniqueMock = vi.fn();
 const portfolioUpdateMock = vi.fn();
 const createCheckoutMock = vi.fn();
+const isPortfolioFreeForEmailMock = vi.fn();
 const limitIpMock = vi.fn();
 const limitPortfolioMock = vi.fn();
 const createMagicLinkMock = vi.fn();
@@ -49,6 +50,13 @@ vi.mock("@/lib/prisma", () => ({
       update: (args: unknown) => portfolioUpdateMock(args),
     },
   },
+}));
+
+// Plan-entitlement gate (added post-mortem): MAX/ADMIN owners skip payment.
+// Default to false (the paying flow these tests exercise); a dedicated test
+// flips it to assert the free-portfolio short-circuit.
+vi.mock("@/lib/portfolio/entitlement", () => ({
+  isPortfolioFreeForEmail: (email: string) => isPortfolioFreeForEmailMock(email),
 }));
 
 vi.mock("@/lib/stripe", () => ({
@@ -108,6 +116,8 @@ describe("POST /api/portfolio/[id]/keep", () => {
     // Default: both limits allow.
     limitIpMock.mockResolvedValue({ allowed: true });
     limitPortfolioMock.mockResolvedValue({ allowed: true });
+    // Default: not a free-plan owner → the paying flow these tests exercise.
+    isPortfolioFreeForEmailMock.mockResolvedValue(false);
   });
 
   it("returns 401 (generic) when the id is malformed", async () => {

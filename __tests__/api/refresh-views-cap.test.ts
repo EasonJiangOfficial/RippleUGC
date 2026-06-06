@@ -323,7 +323,7 @@ describe("POST /api/dashboard — Pro daily refresh cap", () => {
 
     expect(res.status).toBe(429);
     expect(body.maxRefreshes).toBe(1);
-    expect(body.error).toMatch(/Upgrade to Pro/i);
+    expect(body.error).toMatch(/upgrade for more daily refreshes/i);
   });
 
   it("Admin (adminRole=ADMIN, plan=FREE) bypasses the precheck even when count exceeds the cap", async () => {

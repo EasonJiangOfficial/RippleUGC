@@ -118,17 +118,19 @@ describe("POST /api/posts/draft — auth + gating", () => {
     expect(body.error).toMatch(/too many requests/i);
   });
 
-  it("returns 403 when the user's plan blocks post creation", async () => {
+  it("does NOT plan-gate draft creation — the daily quota applies at publish, not draft", async () => {
+    // Drafts carry no video, and canCreatePost only counts rows with a video,
+    // so the route intentionally skips the post-quota gate here: a creator can
+    // line up drafts even at their daily cap, and the cap is enforced when a
+    // video is attached / the post is published. (Previously this asserted a
+    // 403; the gate was removed when optimistic drafts shipped video-less.)
     canCreatePostMock.mockResolvedValueOnce({
       allowed: false,
       reason: "Free plan limit reached",
     });
 
     const res = await POST(makeRequest({}));
-    expect(res.status).toBe(403);
-    const body = await res.json();
-    expect(body.error).toMatch(/free plan/i);
-    expect(body.upgradeRequired).toBe(true);
+    expect(res.status).toBe(201);
   });
 
   it("returns 400 when the body has an invalid campaignId (empty string)", async () => {
