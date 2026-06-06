@@ -117,15 +117,18 @@ export async function POST(req: NextRequest) {
                   mimeType: ref.mimeType,
                   sizeBytes: ref.sizeBytes,
                   caption: ref.caption ?? null,
-                  // brand/viewCount are only meaningful for VIRAL_SCREENSHOT —
-                  // strip them on every other kind so a misbehaving client
-                  // can't leak them onto, say, a profile photo. The form UI
-                  // only surfaces them on the viral step; this is defence in
+                  // brand/viewCount are only meaningful for the "best work"
+                  // showcase kinds (VIRAL_SCREENSHOT + EXAMPLE_VIDEO) — strip
+                  // them on every other kind so a misbehaving client can't
+                  // leak them onto, say, a profile photo. The form UI only
+                  // surfaces them on the best-work step; this is defence in
                   // depth at the persistence boundary.
                   brand:
-                    kind === "VIRAL_SCREENSHOT" ? ref.brand ?? null : null,
+                    kind === "VIRAL_SCREENSHOT" || kind === "EXAMPLE_VIDEO"
+                      ? ref.brand ?? null
+                      : null,
                   viewCount:
-                    kind === "VIRAL_SCREENSHOT"
+                    kind === "VIRAL_SCREENSHOT" || kind === "EXAMPLE_VIDEO"
                       ? ref.viewCount ?? null
                       : null,
                   sortOrder: idx,

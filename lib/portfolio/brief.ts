@@ -47,16 +47,17 @@ export interface BriefAsset {
   mimeType: string;
   caption: string | null;
   /**
-   * Brand/client this asset was created for, e.g. "TurboAI". Only meaningful
-   * for VIRAL_SCREENSHOT kind — the scaffold's BrandBreakdown groups viral
-   * assets by brand to derive per-brand result rows. Null on other kinds.
+   * Brand/client this asset was created for, e.g. "TurboAI". Meaningful for
+   * VIRAL_SCREENSHOT and EXAMPLE_VIDEO kinds — the scaffold's BrandBreakdown
+   * groups these assets by brand to derive per-brand result rows. Null on
+   * other kinds.
    */
   brand: string | null;
   /**
    * Organic view-count display string for this asset, kept verbatim
-   * (e.g. "880k+" or "1.2M"). Only meaningful for VIRAL_SCREENSHOT — the
-   * scaffold's ExampleUGC section renders it as a sub-caption. Null on
-   * other kinds.
+   * (e.g. "880k+" or "1.2M"). Meaningful for VIRAL_SCREENSHOT and
+   * EXAMPLE_VIDEO kinds — the scaffold's ExampleUGC section renders it as a
+   * sub-caption. Null on other kinds.
    */
   viewCount: string | null;
   sortOrder: number;
@@ -92,6 +93,11 @@ function fileExtFor(mimeType: string): string {
   if (mimeType.includes("webp")) return "webp";
   if (mimeType.includes("gif")) return "gif";
   if (mimeType.includes("svg")) return "svg";
+  // EXAMPLE_VIDEO clips — the localFile extension must match the real media
+  // type or the scaffold's <video src> would point at a mislabeled file.
+  if (mimeType.includes("mp4")) return "mp4";
+  if (mimeType.includes("quicktime")) return "mov";
+  if (mimeType.includes("webm")) return "webm";
   return "jpg";
 }
 

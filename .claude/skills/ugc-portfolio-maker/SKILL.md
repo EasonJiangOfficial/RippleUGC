@@ -356,23 +356,34 @@ About (`About.astro`) / Contact (`ContactCTA.astro`):
   | 1 | Hero | `Hero.astro` | Name, role eyebrow, tagline, location, portrait, CTA pair, scroll cue |
   | 2 | Niches | `NicheTags.astro` | Numbered content-niche pills (`form.niches`) |
   | 3 | Metrics | `MetricsBand.astro` | Animated stat counters in a divided grid (`form.metrics`) — column count is content-count-aware (2 stats render as a clean 2-col band, NOT a 4-col band with two empty cells) |
-  | 4 | Example UGC | `ExampleUGC.astro` | Best content as proof images (`VIRAL_SCREENSHOT` assets) — each tile shows the screenshot, an optional brand chip, and an optional verbatim view-count sub-caption. **MUST render as an always-capped content-count-aware grid (`repeat(auto-fit, minmax(min(100%, 240px), 320px))` with `justify-content: center` — wraps to 1 column ≤320px at 375px, fills 3–4 capped columns on desktop, NEVER lets a tile stretch beyond 320px regardless of item count). NEVER stack images full-width vertically. NO embedded social posts — proof images only.** **`eyebrow` MUST signal content created by you (examples: `"Example UGC"`, `"Portfolio Highlights"`, `"Top Performers"`) — DO NOT use `"Featured Work"` or `"Brand Campaigns"` (stale labels from removed sections).** |
-  | 5 | Brand breakdown | `BrandBreakdown.astro` | Per-brand partnership ledger — period + result stats; rows DERIVED by `deriveBrandBreakdown` from viral assets grouped by `brand` |
+  | 4 | Example UGC | `ExampleUGC.astro` | Best content as proof images AND/OR self-hosted video clips (`VIRAL_SCREENSHOT` + `EXAMPLE_VIDEO` assets, merged into one grid — `index.astro` already builds the merged `items` list, videos first). Each tile shows the screenshot (`<img>`) or the clip (native `<video controls preload="metadata">` — `items[].type === "video"`), an optional brand chip, and an optional verbatim view-count sub-caption. **MUST render as an always-capped content-count-aware grid (`repeat(auto-fit, minmax(min(100%, 240px), 320px))` with `justify-content: center` — wraps to 1 column ≤320px at 375px, fills 3–4 capped columns on desktop, NEVER lets a tile stretch beyond 320px regardless of item count). NEVER stack tiles full-width vertically. Video tiles are SELF-HOSTED `<video>` files only — NO embedded social posts / NO `<iframe>` to TikTok/IG/YT.** **`eyebrow` MUST signal content created by you (examples: `"Example UGC"`, `"Portfolio Highlights"`, `"Top Performers"`) — DO NOT use `"Featured Work"` or `"Brand Campaigns"` (stale labels from removed sections).** |
+  | 5 | Brand breakdown | `BrandBreakdown.astro` | Per-brand partnership ledger — period + result stats; rows DERIVED by `deriveBrandBreakdown` from branded, view-counted work assets (screenshots AND videos) grouped by `brand` |
   | 6 | Trusted by | `BrandsMarquee.astro` | Brand logo / name wall (`form.brands`) |
   | 7 | Testimonials | `Testimonials.astro` | Quote cards from brand contacts (`form.testimonials`) — column count is content-count-aware (1 quote → centered max-width card, 2 → 2-col, 3+ → 3-col) |
   | 8 | About | `About.astro` | Bio + lifestyle photo collage — **collage MUST use a STRICT `repeat(2, 1fr)` grid at every viewport (no auto-fit) with each tile capped at `max-w-[200px]` via `mx-auto`. Tiles are `aspect-[4/5]` portrait (200×250); the 3-photo case uses a `row-span-2` portrait spine (3:5). NEVER vertically stack full-width photos.** |
   | 9 | Contact | `ContactCTA.astro` | Full-bleed "Work with me" CTA, email, booking link, socials |
   | 10 | Footer | `Footer.astro` | Name, socials, attribution |
 
-**REMOVED sections** (do NOT re-introduce these — the scaffold has no
-component for them and re-adding their concepts is a layout regression):
+**Self-hosted video IS supported; social EMBEDS are NOT.** The Example UGC
+section now showcases proof images AND self-hosted video clips
+(`EXAMPLE_VIDEO` assets, played via a native `<video>`). What stays banned is
+**social-media embeds** — never `<iframe>` to TikTok/Instagram/YouTube, never
+reach back to a social embed endpoint, never use `featuredVideos[].url` (that
+field does not exist). The distinction is the whole point: an uploaded clip
+baked into the static bundle and played with `<video controls>` is allowed; a
+TikTok/IG/YT embed iframe is a layout + privacy regression and is forbidden.
 
-  - **Featured work / VideoGrid** — embedded TikTok/Instagram/YouTube iframes
-    are out. All "featured work" lives on the Example UGC section now, as
-    proof images with per-image brand + view count.
-  - **Any embed iframe (`<iframe src="…tiktok.com…">` etc.)** — the brief no
-    longer carries `featuredVideos[].url`; never reach back into a social-media
-    embed endpoint for any reason. Proof images only.
+**REMOVED sections** (do NOT re-introduce — the scaffold has no component for
+them and re-adding their concepts is a layout regression):
+
+  - **Featured work / VideoGrid as social EMBEDS** — embedded
+    TikTok/Instagram/YouTube iframes are out. Showcase work on the Example UGC
+    section: proof images and/or self-hosted `<video>` clips, each with an
+    optional brand + view count.
+  - **Any embed iframe (`<iframe src="…tiktok.com…">` etc.)** — never reach
+    back into a social-media embed endpoint for any reason. Self-hosted
+    `<video>` files (the `EXAMPLE_VIDEO` assets in `./assets/`) are the ONLY
+    way video appears.
 
 ## Section layout contract (MANDATORY)
 
@@ -810,9 +821,11 @@ loop-back:
     (4–5 cols desktop, 1 col at 375px), About lifestyle photos (1/2/2×2
     based on N), and any other 2+ image surface.
   - **No image renders at viewport width** outside the actual Hero.
-  - **No embedded social posts.** ExampleUGC tiles are proof IMAGES with
-    optional brand chips + view-count sub-captions — never `<iframe>` to
-    TikTok / Instagram / YouTube.
+  - **No embedded social posts.** ExampleUGC tiles are proof images
+    (`<img>`) or self-hosted clips (native `<video>` for `EXAMPLE_VIDEO`
+    assets) with optional brand chips + view-count sub-captions — never
+    `<iframe>` to TikTok / Instagram / YouTube, and never a remote social
+    video URL. Self-hosted `<video>` good; social embed bad.
   - **Execution matches `plan.md`.** `/critique` MUST read
     `<workdir>/out/_meta/plan.md` and confirm the composed page honors the design
     contract: content section list matches (or every dropped content
@@ -867,15 +880,17 @@ specific changes to a previously generated site.
       Example UGC → Brand breakdown → Trusted by → Testimonials → About →
       Contact → Footer (reordered only when the creator's strengths warrant
       it).
-- [ ] **Featured-work / VideoGrid section NOT re-introduced** — no
-      `<iframe>` embed appears anywhere in `index.astro`. All
-      "featured work" lives on the Example UGC section as proof images.
-- [ ] `ExampleUGC` fed viral screenshots with per-asset `brand` + `viewCount`
-      (read from `BriefAsset.brand` / `BriefAsset.viewCount` on VIRAL_SCREENSHOT
-      assets).
-- [ ] `BrandBreakdown` fed `deriveBrandBreakdown(viralAssets, …)` output (NOT
-      `form.featuredVideos` — that field no longer exists). Section
-      self-hides when no brand row carries real detail — no invented stats.
+- [ ] **No social-media EMBED re-introduced** — no `<iframe>` to
+      TikTok/IG/YT appears anywhere in `index.astro`. Video appears ONLY as
+      self-hosted `<video>` playing an `EXAMPLE_VIDEO` asset from `./assets/`.
+- [ ] `ExampleUGC` fed the merged work `items` (VIRAL_SCREENSHOT images +
+      EXAMPLE_VIDEO clips, each with per-asset `brand` + `viewCount` from
+      `BriefAsset`), with `items[].type` set so clips render as `<video>` and
+      screenshots as `<img>`.
+- [ ] `BrandBreakdown` fed `deriveBrandBreakdown(workAssets, …)` output —
+      branded, view-counted screenshots AND videos (NOT `form.featuredVideos`,
+      which does not exist). Section self-hides when no brand row carries real
+      detail — no invented stats.
 - [ ] `Testimonials` fed `form.testimonials`; section dropped when empty.
 - [ ] On-brand `eyebrow` / `heading` / `lead` copy passed to every section.
 - [ ] `tokens.css` values rewritten per the brief (palette, fonts, type scale,

@@ -39,6 +39,7 @@ import {
   existsSync,
   mkdirSync,
   writeFileSync,
+  createWriteStream,
   rmSync,
   cpSync,
   readdirSync,
@@ -49,6 +50,9 @@ import {
   fstatSync,
   constants as fsConstants,
 } from "fs";
+import { Readable, Transform } from "node:stream";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { pipeline } from "node:stream/promises";
 import { tmpdir } from "os";
 import path from "path";
 import { Worker, Job } from "bullmq";
@@ -99,6 +103,7 @@ import {
   formatTimeoutShort,
   resolveCliTimeoutMs,
   MAX_CLI_TIMEOUT_MS,
+  resolvePortfolioModel,
 } from "@/lib/portfolio/cli-runtime";
 import {
   seedWorkdirSkills,
@@ -224,13 +229,24 @@ const PORTFOLIO_SKILL_DIRS = PORTFOLIO_SKILL_NAMES.map((name) =>
   path.resolve(REPO_ROOT, ".claude/skills", name),
 );
 /** Per-asset download timeout. */
-const ASSET_DOWNLOAD_TIMEOUT_MS = 60 * 1000;
-/** Per-asset download size cap (matches the 25 MB upload cap, with slack). */
-const ASSET_MAX_BYTES = 30 * 1024 * 1024;
-/** Caps on the generated `dist/` so a runaway build can't OOM the worker. */
+const ASSET_DOWNLOAD_TIMEOUT_MS = 90 * 1000;
+/**
+ * Per-asset download size cap. Covers the 50 MB EXAMPLE_VIDEO upload cap with
+ * slack (images are far smaller). `downloadTo` streams to disk and enforces
+ * this with a running byte counter, so a large clip never buffers fully in
+ * memory — the cap bounds disk, not RAM.
+ */
+const ASSET_MAX_BYTES = 55 * 1024 * 1024;
+/**
+ * Caps on the generated `dist/` so a runaway (or video-heavy) build can't
+ * blow up the worker or the static bundle. Sized for the EXAMPLE_VIDEO
+ * showcase: per-file covers one 50 MB clip; the total covers the
+ * `maxExampleVideos` (6 × 50 MB = 300 MB) worst case plus image/JS/CSS
+ * headroom, so a valid form never trips the total cap on video alone.
+ */
 const DIST_MAX_FILES = 2000;
-const DIST_MAX_FILE_BYTES = 25 * 1024 * 1024;
-const DIST_MAX_TOTAL_BYTES = 150 * 1024 * 1024;
+const DIST_MAX_FILE_BYTES = 55 * 1024 * 1024;
+const DIST_MAX_TOTAL_BYTES = 400 * 1024 * 1024;
 
 /**
  * Redact anything that looks like a secret from untrusted child-process
@@ -625,11 +641,30 @@ async function downloadTo(
     if (declared > ASSET_MAX_BYTES) {
       throw new Error("asset exceeds the size limit");
     }
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > ASSET_MAX_BYTES) {
-      throw new Error("asset exceeds the size limit");
-    }
-    writeFileSync(resolvedDest, buf);
+    if (!res.body) throw new Error("asset download returned no body");
+
+    // Stream the body to disk instead of buffering it whole. EXAMPLE_VIDEO
+    // clips are tens of MB and all assets download concurrently
+    // (Promise.all), so an `arrayBuffer()` per asset could pile up hundreds
+    // of MB of live Buffers and OOM the worker. Streaming keeps memory at
+    // ~one chunk per download; a running counter still enforces
+    // ASSET_MAX_BYTES (covers servers that omit/understate content-length).
+    let received = 0;
+    const counter = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        received += chunk.byteLength;
+        if (received > ASSET_MAX_BYTES) {
+          cb(new Error("asset exceeds the size limit"));
+          return;
+        }
+        cb(null, chunk);
+      },
+    });
+    await pipeline(
+      Readable.fromWeb(res.body as WebReadableStream<Uint8Array>),
+      counter,
+      createWriteStream(resolvedDest),
+    );
   } finally {
     clearTimeout(timer);
   }
@@ -779,6 +814,13 @@ async function runClaudeCli(
   const prompt =
     "Run /ugc-portfolio-maker against ./brief.json and ./assets, " +
     "output the finished static site source into ./out";
+  // Pin the generation model explicitly. Without `--model` the headless CLI
+  // falls back to the subscription's default tier (Sonnet-class) and so does
+  // the Step-7 review subagent panel (subagents inherit the parent model),
+  // running the design work below the model it was tuned against. Defaults to
+  // Opus 4.8; override per deployment via PORTFOLIO_MODEL.
+  const model = resolvePortfolioModel(process.env, logger);
+  logger.info(`[portfolio-worker] generation model: ${model}`);
   return new Promise((resolve, reject) => {
     const startedAt = Date.now();
     let stdoutBuf = "";
@@ -789,7 +831,7 @@ async function runClaudeCli(
     try {
       child = spawn(
         "claude",
-        ["-p", prompt, "--permission-mode", "acceptEdits"],
+        ["-p", prompt, "--model", model, "--permission-mode", "acceptEdits"],
         {
           cwd: workdir,
           env: buildClaudeChildEnv(process.env, apiFallbackOn),
