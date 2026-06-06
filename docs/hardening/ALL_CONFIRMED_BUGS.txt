@@ -1,0 +1,108 @@
+[CRITICAL] Legacy accounts engagement route runs the bot ungated | app/api/accounts/[id]/engagement/route.ts:52-119 (POST); worker/index.ts:1359-1427 (engagementWorker); lib/engagement/instagram-bot.ts:106; lib/engagement/tiktok-bot.ts:130
+[HIGH] Boot-time stale-session cleanup force-fails in-flight sessions owned by another Railway service/replica | worker/index.ts
+[HIGH] Brand payments page defaults viewBonusMode to 'ADD' but schema/live default is 'REPLACE' — silently inflates creator pay on fetch failure | app/brand/payments/page.tsx
+[HIGH] Daily generation cap double-counted per retry, leaked on failure/cache-hit | lib/portfolio/rate-limit.ts:109-121 + worker/portfolio.ts:983
+[HIGH] Drive dedup query is global (no userId/folder scope) — one user's import permanently blocks every other user from importing the same Drive file | worker/index.ts
+[HIGH] Email suppression silently bypassed for mixed-case stored emails (one-sided normalization) | lib/email/outbox.ts
+[HIGH] Pay-cycle bonus tier table is non-deterministic when bonus tiers change mid-cycle | lib/pay-cycle-service.ts
+[HIGH] PostTarget re-create on PATCH is not transactional; mid-loop failure strands the post with partial targets | app/api/posts/[id]/route.ts
+[HIGH] Pre-post warmup wait loop never observes completion — always burns the full 6-minute timeout, delaying every warmup-enabled publish | worker/index.ts
+[HIGH] Real USD 50 payment ignored if a second checkout session was created | app/api/stripe/webhook/route.ts:68-76
+[HIGH] TikTok scraper emits empty platformVideoId rows that corrupt the shared (creatorId, platformVideoId) upsert | lib/scrape/tiktok-inspiration.ts:150,404,408 + lib/scrape/refresh-public-creator.ts:259-291
+[HIGH] Trial 24h-reminder email re-sent every hour up to 24h | worker/portfolio.ts:1879-1910 + lib/portfolio/lifecycle.ts:72-81
+[HIGH] closePayCycle pays videos the creator explicitly excluded (excludeFromEarnings ignored) | lib/pay-cycle-service.ts
+[HIGH] customer.subscription.deleted/updated downgrades by customer only — a still-active second subscription gets wiped | app/api/stripe/webhook/route.ts
+[HIGH] from-drive-batch has no download-integrity check — Google's large-file virus-scan HTML interstitial becomes a Video+ScheduledPost+publish job | app/api/videos/from-drive-batch/route.ts
+[LOW] BullMQ lockDuration 20min < default CLI timeout 40min | worker/portfolio.ts:1827 vs lib/portfolio/cli-runtime.ts:27
+[LOW] Campaign document upload does not guard malformed multipart bodies | app/api/brand/campaigns/[id]/documents/route.ts
+[LOW] Creator pages are not authenticated by middleware (only BRAND users are redirected) | middleware.ts
+[LOW] Cross-campaign row drop is silently swallowed when source and destination share the same phase | components/posts/PostPlannerTable.tsx
+[LOW] DELETE removes the ScheduledPost before its storage object; storage orphaned on partial failure | app/api/posts/[id]/route.ts
+[LOW] Daily post-quota gate is check-then-act with no lock — concurrent creates exceed the cap | app/api/posts/route.ts
+[LOW] Dead duplicate planner component with unguarded optimistic-vs-poll race (not bundled; trap/maintenance risk) | components/posts/PostPlanner.tsx
+[LOW] Direct providers ignore idempotencyKey — a retried direct publish double-posts | lib/providers/meta-direct.ts
+[LOW] Drive-watch repeatable registration removes ALL repeatables on every replica boot with no lock — deploy-time flap / transient zero-poll window | worker/index.ts
+[LOW] Email-preference toggle reads stale `profile` (non-functional setState) — concurrent toggles can clobber each other | app/settings/page.tsx
+[LOW] Feedback intake returns an unhandled 500 on a non-parseable timestamp | app/api/feedback/route.ts
+[LOW] Finances 'select all' can exceed MAX_BULK_SELECTION when prior out-of-view selections exist, making every bulk action fail (narrow race) | app/finances/page.tsx
+[LOW] Google OAuth signIn callback runs unguarded DB ops — any DB blip blocks login with no alert | lib/auth.ts
+[LOW] Heartbeat-staleness alert filed under the wrong source label (cron/alert-cleanup) | lib/alerts/heartbeat-staleness.ts
+[LOW] IG looter2 mapper stamps postedAt = now when taken_at is missing, defeating the 30d incremental cutoff for that post | lib/scrape/instagram-inspiration.ts:753-759
+[LOW] Instagram & TikTok callbacks attach campaignId without verifying campaign ownership | app/api/oauth/instagram/callback/route.ts
+[LOW] Invite-accept email-ownership check fails open when the session email is empty | app/api/invites/[token]/accept/route.ts
+[LOW] Leaderboard and performance export count posts from creators removed from the program | app/api/brand/leaderboard/route.ts
+[LOW] Meta signed_request verification has no timestamp/replay protection | lib/meta-signed-request.ts
+[LOW] Monthly pay-cycle rollover uses local-time constructor and overflows on long months | lib/pay-cycle-service.ts
+[LOW] OAuth callback stores tokens even when no refresh_token is returned, leaving a folder that can never refresh | app/api/oauth/google-drive/callback/route.ts
+[LOW] OAuth nonce store is a single per-user slot — concurrent OAuth starts clobber each other | lib/oauth-state.ts
+[LOW] Overlapping open pay-cycle check is a TOCTOU race; the unique index only catches identical periodStart | app/api/brand/pay-cycles/route.ts
+[LOW] PATCH /api/targets/[id] lets the owner set arbitrary viewCount that inflates displayed revenue | app/api/targets/[id]/route.ts
+[LOW] PATCH target-recreate path drops youtubeCategoryId — worker silently defaults to '24' | app/api/posts/[id]/route.ts
+[LOW] Per-asset download failures swallowed; site can publish missing images | worker/portfolio.ts:1093-1105
+[LOW] Stuck-PUBLISHING target with null providerPostId is never recovered | worker/index.ts
+[LOW] Three independent Drive-token refresh sites race and can clobber each other's access token | worker/index.ts; app/api/drive/folders/route.ts
+[LOW] TikTok callback destructures token/profile response with no validation — undefined open_id and expires_in reach the DB | app/api/oauth/tiktok/callback/route.ts
+[LOW] Token-expiry-alert cron has no disconnect/provider filter — emails users about disconnected or provider-managed accounts daily | worker/index.ts
+[LOW] Upgrade from FREE/trial to paid never re-enables auto-warmup that a prior downgrade disabled | lib/plan.ts
+[LOW] Video finance detail renders money from untrusted URL query params; malformed base/bonus → '$NaN' | app/finances/video/[campaignId]/[videoId]/page.tsx
+[LOW] Webhook ledger marks event succeeded even when the handler took a silent no-op early-return (missing portfolioId, session mismatch, unmapped price, portfolio not found) | app/api/stripe/webhook/route.ts
+[LOW] autoCreatePayCycles MONTHLY uses local-time Date constructor + day-overflow — wrong period boundaries (but function has NO production caller) | lib/pay-cycle-service.ts
+[LOW] creator brand-payout-info POST does not validate the brand accepts the chosen method | app/api/creator/brand-payout-info/route.ts
+[LOW] dashboard views-by-campaign fetch has no res.ok check — silent stale chart on 500 | app/dashboard/page.tsx
+[LOW] deactivatePro / portal cancellation does not clear trialDecisionMade, so a churned user keeps MAX-level effective access if trial still in future | app/api/stripe/webhook/route.ts
+[LOW] deactivatePro on customer.subscription.deleted does not guard that the user's sub matches before downgrading | app/api/stripe/webhook/route.ts
+[LOW] drive-watch folderId is interpolated unsanitized into the Drive list query 'q' string | app/api/campaigns/[id]/drive-watch/route.ts; worker/index.ts
+[LOW] finances GET attaches scheduledPostId with an O(earnings*targets*posts) scan | app/api/finances/route.ts
+[LOW] format-rankings route does not validate nicheId exists; unknown id silently returns empty rankings | app/api/inspiration/format-rankings/route.ts:10-24
+[LOW] from-drive single-link route has neither a rate limit nor a plan gate | app/api/videos/from-drive/route.ts
+[LOW] from-drive-batch trusts client scheduledAt with no past/future bound → instant publish or far-future parked job | app/api/videos/from-drive-batch/route.ts
+[LOW] from-drive-folder MAX_PAGES=20 cap silently truncates pathologically large folders | app/api/videos/from-drive-folder/route.ts
+[LOW] gamification POST has no body-parse guard, returning 500 on malformed body | app/api/gamification/route.ts
+[LOW] getClientIp collapses all proxy-less requests into one shared 'unknown' rate-limit bucket | lib/rate-limit.ts
+[LOW] inspiration-refresh cron gates on LOCAL hour while auto-refresh-views gates on UTC hour — same admin setting interpreted in two timezones | worker/index.ts
+[LOW] sendPaymentFailedEmail skips the producer-side suppression check | lib/notifications.ts
+[LOW] syncPlanFromStripe optimistic lock can't protect a FREE-with-customerId heal (expectedSubId=null) against a concurrent webhook | lib/plan.ts
+[LOW] trackPublishedPost find-then-upsert is racy — concurrent feed-sync create can throw P2002 on the hot publish path | lib/sync/track-published-post.ts
+[MEDIUM] CSV export: campaignName unquoted (comma breaks columns) + no formula-injection guard on user-controlled fields | app/finances/page.tsx
+[MEDIUM] Concurrent drainers can double-send: drainOutbox selects PENDING rows without atomically claiming them | lib/email/outbox.ts
+[MEDIUM] Concurrent regenerate both pass guard and double-enqueue | app/api/portfolio/[id]/regenerate/route.ts:73-140 + webhook:90-108
+[MEDIUM] Daily cap non-atomic; cancellation race; tmp leak; stat undercount; empty origin | worker/index.ts:94-108 & 398-431; lib/plan.ts:149-177; lib/engagement/warmup-bot.ts:236-313; worker/warmup.ts:272-301; app/api/engagement/sessions/route.ts:38-99; app/api/engagement/link-popup/route.ts:134
+[MEDIUM] Drive-watch auto-import is non-transactional → posts orphaned (SCHEDULED but never publishable / never queued) on a crash, with no recovery cron | worker/index.ts
+[MEDIUM] Duplicate storagePath in submit throws 500, burns slug-retry budget | app/api/portfolio/submit/route.ts:100-156 + lib/portfolio/schema.ts:287-312
+[MEDIUM] Email outbox drain has no atomic PENDING claim — overlapping/stalled-redelivered drains can double-send (mitigated for primary provider by Resend Idempotency-Key) | lib/email/outbox.ts
+[MEDIUM] GET /api/inspiration/ask ?before= with a non-date string throws an unhandled Prisma error (500) | app/api/inspiration/ask/route.ts:50-79
+[MEDIUM] GET /api/notifications throws 500 on non-numeric limit/offset (NaN reaches Prisma take/skip) | app/api/notifications/route.ts
+[MEDIUM] IDOR: scheduledPostId is not ownership-checked | app/api/engagement/session/route.ts:50-104; app/api/accounts/[id]/engagement/route.ts:61-95
+[MEDIUM] In-place upgrade in checkout route is not wrapped by the idempotency ledger and writes plan before Stripe confirms the proration | app/api/stripe/checkout/route.ts
+[MEDIUM] Inconsistent authorization: a MANAGER can trigger real payouts but cannot view or PATCH payments; no owner gate on money movement | app/api/brand/payments/[id]/payout/paypal/route.ts
+[MEDIUM] Login rate-limit + failClosed turns a Redis outage into a total auth outage and enables targeted account-lockout | lib/auth.ts
+[MEDIUM] No DB unique on (userId, creativePhase, campaignId, sortOrder); duplicate sortOrders make order non-deterministic | prisma/schema.prisma
+[MEDIUM] No React ErrorBoundary and only a single root error.tsx — interactive/async errors are never surfaced; one render throw blows away the page content | app/error.tsx
+[MEDIUM] No email normalization — duplicate accounts and inconsistent rate-limit/lookup keys | app/api/auth/register/route.ts
+[MEDIUM] Not-yet-paid session marks ledger succeeded; async_payment_succeeded unhandled | app/api/stripe/webhook/route.ts:50-55, 213-233, 459-475
+[MEDIUM] Override + exclude interaction: pay-cycle pays an overridden+excluded video that finances reports as $0 | lib/pay-cycle-service.ts
+[MEDIUM] Pay-cycle bonus tier table is taken from the last-iterated video group, not the latest deal | lib/pay-cycle-service.ts
+[MEDIUM] PayCycle & PayCycleEntry payout-history are Cascade-deleted on campaign delete while Payment rows survive (campaignId SetNull) — inconsistent financial retention | prisma/schema.prisma
+[MEDIUM] Per-user daily warmup cap is double-counted — effective cap is roughly halved | worker/index.ts
+[MEDIUM] Placeholder-minted draft uses a 09:00 UTC literal, contradicting the 09:00-LOCAL placeholder contract | components/posts/PostPlannerTable.tsx
+[MEDIUM] Plan daily-cap (UTC day) and drive-watch scheduler per-day cap (folder timezone) use different day boundaries → off-by-one near the date line | worker/index.ts; lib/plan.ts
+[MEDIUM] REPLACE bonus mode compares a single bonus against the SUM of all base pay, distorting multi-video payouts | lib/pay-cycle-service.ts
+[MEDIUM] Rebalance interactive transaction can exceed Prisma's 5s default timeout on large sections while holding row locks | app/api/posts/rebalance-sort-order/route.ts
+[MEDIUM] Reschedule/cancel/delete never remove the queued publish job — wrong jobId looked up | app/api/posts/[id]/route.ts
+[MEDIUM] Resend webhook claims replay-protection but never validates svix-timestamp freshness | app/api/resend/webhook/route.ts
+[MEDIUM] Same public creator scraped concurrently → duplicate paid RapidAPI calls (quota/money waste) and racing status writes | lib/scrape/refresh-public-creator.ts:51-329 + worker/scrape.ts:79 + worker/index.ts:1860-1863
+[MEDIUM] Stalled re-delivery of an already-finished publish job throws PreconditionError → records an alert + retries on an already-terminal post | worker/index.ts
+[MEDIUM] Status precondition throws on retry of an already-finalized post → exhausted BullMQ failures + false alerts | worker/index.ts
+[MEDIUM] Take-down email sent even when take-down did not apply (paid race) | worker/portfolio.ts:1851-1872
+[MEDIUM] Wise CONFIRMED transition can overwrite a FAILED Payment (terminal-state policy not enforced on CONFIRMED branch) | lib/payout/wise-webhook.ts
+[MEDIUM] Wise/PayPal payout: Payment flipped to SENT before provider confirms; a crash strands it as SENT with no providerPayoutId | app/api/brand/payments/[id]/payout/wise/route.ts
+[MEDIUM] Within-phase DnD reorder is unprotected from the 15s poll, drops snap back transiently | components/posts/PostPlannerTable.tsx
+[MEDIUM] calculatePayCycleEntries runs as un-transacted sequential statements — concurrent close drifts payCycle.totalAmount (but partial unique blocks duplicate Payments/money) | lib/pay-cycle-service.ts
+[MEDIUM] campaigns list page uses Promise.all with eager .json() — one endpoint failing blanks the whole page | app/campaigns/page.tsx
+[MEDIUM] closePayCycle final CLOSED transition has no status guard — TOCTOU lets two closers both run the entries loop (money still protected by partial unique) | lib/pay-cycle-service.ts
+[MEDIUM] closePayCycle is not atomic across entries; a mid-loop failure leaves a cycle partially paid but still OPEN | lib/pay-cycle-service.ts
+[MEDIUM] customer.subscription.created has a retry-on-failure policy but NO handler — paid activations rely entirely on a second event | app/api/stripe/webhook/route.ts
+[MEDIUM] driveFileId lacks a uniqueness constraint and the poll has no lock — a stalled/overlapping poll cycle can double-import (double upload, double live post, double plan spend) | prisma/schema.prisma; worker/index.ts
+[MEDIUM] register() lets anyone overwrite an unverified account's password/name and does not reset role/plan | app/api/auth/register/route.ts
+[MEDIUM] verificationCode/verificationExpiry columns are shared between email-verification and password-reset flows | app/api/auth/forgot-password/route.ts
+[MEDIUM] warmup worker consumes jobs while shelved | worker/warmup.ts:153 (new Worker); body 165-302
