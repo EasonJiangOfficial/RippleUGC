@@ -36,6 +36,11 @@ import { type TikTokPrivacyLevel } from "@/lib/posting/tiktok";
 import { decrypt } from "@/lib/encrypt";
 import { refreshExpiringTokens, refreshAccountToken } from "@/lib/token-refresh";
 import {
+  notifyPostPublished,
+  notifyPostFailed,
+  notifyWarmupReminder,
+} from "@/lib/notification-service";
+import {
   sendFailureEmail,
   sendPostSuccessEmail,
   sendWarmupReminderEmail,
@@ -1113,6 +1118,28 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
             console.error("[worker] Failed to send success email:", e),
           );
         }
+
+        // In-app Notification Center entries — independent of the email opt-ins
+        // above, so the bell + sound/OS alert always reflect published vs failed.
+        if (finalStatus === "PUBLISHED") {
+          await notifyPostPublished({
+            userId: post.userId,
+            postId: scheduledPostId,
+          }).catch((e) =>
+            console.error("[worker] published notification failed:", e),
+          );
+        } else if (
+          finalStatus === "FAILED" ||
+          finalStatus === "PARTIALLY_PUBLISHED"
+        ) {
+          await notifyPostFailed({
+            userId: post.userId,
+            postId: scheduledPostId,
+            partial: finalStatus === "PARTIALLY_PUBLISHED",
+          }).catch((e) =>
+            console.error("[worker] failure notification failed:", e),
+          );
+        }
       } catch (e) {
         // A bug in the breakdown query must not poison the publish job — log
         // and move on. The post is already committed at this point.
@@ -2130,6 +2157,7 @@ const postReminderWorker = new Worker<PostReminderJobData, void>(
         where: { id: scheduledPostId },
         select: {
           id: true,
+          userId: true,
           status: true,
           user: {
             select: { email: true, name: true, emailOnPostReminder: true },
@@ -2147,7 +2175,6 @@ const postReminderWorker = new Worker<PostReminderJobData, void>(
 
       // Only remind for a post that is still going to publish.
       if (!post || post.status !== "SCHEDULED") return;
-      if (!post.user?.email || !post.user.emailOnPostReminder) return;
 
       // Dedupe target accounts (platform+username) and drop any nulls.
       const seen = new Set<string>();
@@ -2165,16 +2192,30 @@ const postReminderWorker = new Worker<PostReminderJobData, void>(
         });
       if (accounts.length === 0) return;
 
-      await sendWarmupReminderEmail(
-        post.user.email,
-        post.id,
-        post.campaign?.name ?? "your campaign",
-        accounts,
-        { firstName: post.user.name ?? null },
+      // In-app Notification Center entry — fires whenever a warm-up reminder is
+      // due, independent of the EMAIL opt-out below (separate channel; powers
+      // the bell + sound/OS alert so people actually get reminded).
+      await notifyWarmupReminder({
+        userId: post.userId,
+        postId: post.id,
+        accountCount: accounts.length,
+      }).catch((e) =>
+        console.error("[post-reminder] warm-up notification failed:", e),
       );
-      console.log(
-        `[post-reminder] queued warm-up reminder for post ${post.id} (${accounts.length} account(s))`,
-      );
+
+      // Email reminder — only if the user kept email reminders on.
+      if (post.user?.email && post.user.emailOnPostReminder) {
+        await sendWarmupReminderEmail(
+          post.user.email,
+          post.id,
+          post.campaign?.name ?? "your campaign",
+          accounts,
+          { firstName: post.user.name ?? null },
+        );
+        console.log(
+          `[post-reminder] queued warm-up reminder for post ${post.id} (${accounts.length} account(s))`,
+        );
+      }
     },
   ),
   { connection: getRedisConnection(), concurrency: 5 },

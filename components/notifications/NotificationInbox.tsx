@@ -18,6 +18,69 @@ interface NotificationItem {
 
 const POLL_INTERVAL_MS = 30_000;
 
+/**
+ * Short two-tone chime via Web Audio (no asset). Best-effort: browsers may keep
+ * audio suspended until the user has interacted with the page.
+ */
+function playChime() {
+  try {
+    const w = window as unknown as {
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    const Ctx = w.AudioContext ?? w.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const beep = (freq: number, start: number, dur: number) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.value = freq;
+      o.connect(g);
+      g.connect(ctx.destination);
+      const t = ctx.currentTime + start;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.18, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.start(t);
+      o.stop(t + dur);
+    };
+    beep(784, 0, 0.18); // G5
+    beep(1047, 0.12, 0.22); // C6
+    setTimeout(() => void ctx.close().catch(() => {}), 600);
+  } catch {
+    /* audio unavailable — ignore */
+  }
+}
+
+/**
+ * Fire an OS/browser notification for the newest item (only if the user granted
+ * permission). Pulls the latest notification so the alert is specific — "Warm
+ * up…", "Post published", "Post failed…".
+ */
+async function fireOsNotification(delta: number) {
+  try {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    let title = delta > 1 ? `${delta} new notifications` : "New notification";
+    let body = "";
+    try {
+      const res = await fetch("/api/notifications?limit=1");
+      if (res.ok) {
+        const list = await res.json();
+        if (Array.isArray(list) && list[0]?.title) {
+          title = list[0].title as string;
+          body = (list[0].body as string) ?? "";
+        }
+      }
+    } catch {
+      /* keep the generic title */
+    }
+    new Notification(title, { body, icon: "/icon.png", tag: "rippleugc-notification" });
+  } catch {
+    /* ignore */
+  }
+}
+
 export function NotificationInbox() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -25,16 +88,40 @@ export function NotificationInbox() {
   const [notifications, setNotifications] = useState<readonly NotificationItem[]>([]);
   const [loading, setLoading] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  // Last seen unread count — a real INCREASE (new arrival) triggers the chime +
+  // OS notification; the initial load (prev === null) never does.
+  const prevUnreadRef = useRef<number | null>(null);
+  const notifPermAskedRef = useRef(false);
 
   const fetchUnreadCount = useCallback(async () => {
     try {
       const res = await fetch("/api/notifications/count");
       if (res.ok) {
         const data = await res.json();
-        setUnreadCount(data.unread);
+        const next: number = data.unread ?? 0;
+        const prev = prevUnreadRef.current;
+        if (prev !== null && next > prev) {
+          playChime();
+          void fireOsNotification(next - prev);
+        }
+        prevUnreadRef.current = next;
+        setUnreadCount(next);
       }
     } catch {
       // Silently fail polling
+    }
+  }, []);
+
+  // Ask for OS-notification permission on first interaction with the bell (a
+  // user gesture, which browsers require for the prompt).
+  const requestNotifPermission = useCallback(() => {
+    if (
+      typeof Notification !== "undefined" &&
+      Notification.permission === "default" &&
+      !notifPermAskedRef.current
+    ) {
+      notifPermAskedRef.current = true;
+      void Notification.requestPermission().catch(() => {});
     }
   }, []);
 
@@ -122,7 +209,10 @@ export function NotificationInbox() {
   return (
     <div className="relative" ref={dropdownRef}>
       <button
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          requestNotifPermission();
+          setOpen(!open);
+        }}
         className="relative flex items-center justify-center w-10 h-10 rounded-lg hover:bg-[var(--surface-hover)] transition-colors"
         aria-label="Notifications"
       >
