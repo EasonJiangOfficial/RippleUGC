@@ -70,6 +70,41 @@ function htmlResponse(): Response {
   } as unknown as Response;
 }
 
+/**
+ * A media response that exposes a streaming body via `body.getReader()`,
+ * yielding the given chunks one read() at a time. `contentLength` controls the
+ * declared `content-length` header (omit → header absent, exercising the
+ * mid-stream backstop). Mirrors how undici surfaces a real fetch response so
+ * downloadMediaBytes takes its streaming branch instead of arrayBuffer().
+ */
+function streamingMediaResponse(
+  chunks: Uint8Array[],
+  contentLength?: number,
+): Response {
+  let i = 0;
+  return {
+    ok: true,
+    status: 200,
+    headers: {
+      get: (k: string) => {
+        if (k === "content-type") return "video/mp4";
+        if (k === "content-length")
+          return contentLength != null ? String(contentLength) : null;
+        return null;
+      },
+    },
+    body: {
+      getReader: () => ({
+        read: async () =>
+          i < chunks.length
+            ? { done: false, value: chunks[i++] }
+            : { done: true, value: undefined },
+        cancel: async () => {},
+      }),
+    },
+  } as unknown as Response;
+}
+
 /** A successful Groq Whisper transcription response. */
 function groqResponse(text: string): Response {
   return {
@@ -191,6 +226,25 @@ describe("transcribeFromMedia", () => {
     await expect(transcribeFromMedia("v1")).rejects.toThrow(/could not download/i);
     expect(prismaMock.publicCreatorVideo.update).not.toHaveBeenCalled();
   });
+
+  it("throws (does NOT swallow) when persisting the transcript fails", async () => {
+    // A produced-but-unpersisted transcript is invisible to the polling client,
+    // so the worker job must fail (BullMQ retry + alert) rather than swallow it.
+    prismaMock.publicCreatorVideo.findUnique.mockResolvedValue({
+      mediaUrl: "https://cdn/clip.mp4",
+      postUrl: "https://tiktok.com/@a/video/1",
+      transcript: null,
+    });
+    prismaMock.publicCreatorVideo.update.mockRejectedValueOnce(
+      new Error("db write failed"),
+    );
+    const fetchSpy = vi.fn(async (url: string) =>
+      url === GROQ_URL ? groqResponse("hello world") : mediaResponse(),
+    );
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+
+    await expect(transcribeFromMedia("v1")).rejects.toThrow(/db write failed/i);
+  });
 });
 
 describe("downloadMediaBytes", () => {
@@ -214,6 +268,72 @@ describe("downloadMediaBytes", () => {
       }) as unknown as typeof fetch,
     );
     expect(await downloadMediaBytes("https://cdn/clip.mp4")).toBeNull();
+  });
+
+  it("streams real bytes when under the cap (content-length present)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        streamingMediaResponse(
+          [new Uint8Array([1, 2]), new Uint8Array([3, 4])],
+          4,
+        ),
+      ) as unknown as typeof fetch,
+    );
+    const bytes = await downloadMediaBytes("https://cdn/clip.mp4", 8);
+    expect(bytes).not.toBeNull();
+    expect(bytes!.byteLength).toBe(4);
+    expect(new Uint8Array(bytes!)).toEqual(new Uint8Array([1, 2, 3, 4]));
+  });
+
+  it("rejects (null) when content-length already exceeds the cap — no download", async () => {
+    // A reader that would throw if read — proves we bail on the header alone.
+    const fetchSpy = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (k: string) => {
+          if (k === "content-type") return "video/mp4";
+          if (k === "content-length") return "999";
+          return null;
+        },
+      },
+      body: {
+        getReader: () => ({
+          read: async () => {
+            throw new Error("should not read past the content-length pre-check");
+          },
+          cancel: async () => {},
+        }),
+      },
+    }));
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+    expect(await downloadMediaBytes("https://cdn/huge.mp4", 8)).toBeNull();
+  });
+
+  it("aborts mid-stream when the running total passes the cap (no content-length)", async () => {
+    // 3 × 4-byte chunks = 12 bytes streamed with NO declared length; the cap
+    // is 8, so it must abort once the running total crosses it.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        streamingMediaResponse([
+          new Uint8Array([1, 2, 3, 4]),
+          new Uint8Array([5, 6, 7, 8]),
+          new Uint8Array([9, 10, 11, 12]),
+        ]),
+      ) as unknown as typeof fetch,
+    );
+    expect(await downloadMediaBytes("https://cdn/chunked.mp4", 8)).toBeNull();
+  });
+
+  it("enforces the cap via arrayBuffer() when no readable stream is exposed", async () => {
+    // mediaResponse() has no `body`, so the post-download backstop runs.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => mediaResponse(new Uint8Array([1, 2, 3, 4]).buffer)) as unknown as typeof fetch,
+    );
+    expect(await downloadMediaBytes("https://cdn/clip.mp4", 2)).toBeNull();
   });
 });
 
