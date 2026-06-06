@@ -35,7 +35,7 @@
  *     webhook on `social.account.created` for instant binding.
  */
 import axios, { isAxiosError } from "axios";
-import type { ConnectedAccount, Platform } from "@prisma/client";
+import { Prisma, type ConnectedAccount, type Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 import {
@@ -499,9 +499,19 @@ export const postForMeProvider: PostingProvider = {
             }
           }
           if (bestPhantomId && bestDiff <= PROMOTE_WINDOW_MS) {
+            // Mark consumed locally regardless of outcome so this process never
+            // tries the same phantom for two different native ids.
+            consumedPhantomIds.add(bestPhantomId);
             try {
-              await prisma.platformPost.update({
-                where: { id: bestPhantomId },
+              // DB-level 1:1 claim: only promote if the row is STILL a v_pub_url
+              // phantom. A concurrent sync (the 3 worker services all run this)
+              // may have already promoted it — the `startsWith` guard makes the
+              // claim atomic, so updateMany's count tells us if WE won the race.
+              const claim = await prisma.platformPost.updateMany({
+                where: {
+                  id: bestPhantomId,
+                  platformPostId: { startsWith: "v_pub_url" },
+                },
                 data: {
                   // PFM ref (v_pub_url~…) → native id; future syncs now dedupe
                   // on the native key. scheduledPostTargetId + *Snapshot are
@@ -519,13 +529,26 @@ export const postForMeProvider: PostingProvider = {
                   viewsFrozen: false,
                 },
               });
-              consumedPhantomIds.add(bestPhantomId);
-              synced++;
-              continue;
-            } catch {
-              // A concurrent sync may have created the native row between the
-              // findUnique and this update (unique conflict). Fall through to
-              // the upsert, which handles the now-existing row.
+              if (claim.count > 0) {
+                synced++;
+                continue;
+              }
+              // count === 0: another process already promoted this phantom to
+              // the native id → the native row now exists. Fall through to the
+              // upsert, which updates it (no duplicate created).
+            } catch (err) {
+              // P2002 = the native row already exists (a concurrent sync created
+              // or promoted it). Safe to fall through to the upsert. Re-throw
+              // anything else so a real failure isn't silently turned into a
+              // duplicate row.
+              if (
+                !(
+                  err instanceof Prisma.PrismaClientKnownRequestError &&
+                  err.code === "P2002"
+                )
+              ) {
+                throw err;
+              }
             }
           }
         }

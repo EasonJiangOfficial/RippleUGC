@@ -99,11 +99,14 @@ export async function linkFromScheduledPosts(
       id: true,
       videoId: true,
       targets: {
+        // Only targets that actually published (have a platform post id). We
+        // resolve their PlatformPosts via PlatformPost.scheduledPostTargetId
+        // (the authoritative FK) — NOT the platformPostId string. The PFM
+        // phantom-promotion rewrites a row's platformPostId from the v_pub_url
+        // ref to the native id, so matching on the string would miss the
+        // promoted row and orphan it (the fuzzy matchers skip Ripple posts).
         where: { platformPostId: { not: null } },
-        select: {
-          connectedAccountId: true,
-          platformPostId: true,
-        },
+        select: { id: true },
       },
     },
   });
@@ -130,10 +133,7 @@ export async function linkFromScheduledPosts(
     // Find the PlatformPost records for each target
     const allPlatformPosts = await prisma.platformPost.findMany({
       where: {
-        OR: post.targets.map((t) => ({
-          connectedAccountId: t.connectedAccountId,
-          platformPostId: t.platformPostId!,
-        })),
+        scheduledPostTargetId: { in: post.targets.map((t) => t.id) },
       },
       select: {
         id: true,
