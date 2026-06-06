@@ -106,10 +106,6 @@ import {
   toggleShowAll,
   writeShowAllSet,
 } from "@/lib/planner/collapse-state";
-import {
-  readDismissedPlaceholders,
-  writeDismissedPlaceholders,
-} from "@/lib/planner/placeholder-dismissals";
 import { isOrphanDraft } from "@/lib/planner/orphan-filter";
 import {
   sliceBrandPosts,
@@ -133,12 +129,11 @@ import {
   type OptimisticPost,
 } from "@/lib/planner/draft-row";
 import {
-  buildPlaceholderRows,
   isPlaceholderRow,
-  makePlaceholderId,
   placeholderScheduledAt,
 } from "@/lib/planner/placeholder-rows";
 import { deleteActionFor } from "@/lib/planner/delete-decision";
+import { VideoThumbnail } from "./VideoThumbnail";
 
 export interface PostPlannerTableProps {
   onRowClick: (
@@ -300,40 +295,6 @@ export function PostPlannerTable({
   const [today, setToday] = useState<string>(() => format(new Date(), "yyyy-MM-dd"));
   const prevRefreshKey = useRef(refreshKey);
 
-  /**
-   * FIX 2 — placeholder rows the user dismissed (X icon). Persisted to
-   * localStorage keyed by today's local date so dismissals survive page
-   * refresh + parent remount. Auto-expires at midnight via the date key.
-   */
-  const [dismissedPlaceholders, setDismissedPlaceholders] = useState<Set<string>>(
-    () => readDismissedPlaceholders(format(new Date(), "yyyy-MM-dd")),
-  );
-
-  /**
-   * User-initiated placeholder rows. Created locally when the user clicks
-   * "+ New page" (per-brand) or "+ Add to status" (per-phase footer) so
-   * the planner shows a visible row immediately — slideout opens off to
-   * the side, and without this feedback users assume nothing happened
-   * and keep retrying.
-   *
-   * Pure client state. NO DB write (the /api/posts/draft endpoint is
-   * gated and we don't want orphan rows). Each entry is keyed by a
-   * monotonic id encoded with the `placeholder:` prefix so the existing
-   * `isPlaceholderRow` check picks it up and renders the dashed-border
-   * "Click to fill slot" affordance.
-   *
-   * Lifecycle = one slideout session: entries are cleared when the
-   * slideout closes (parent bumps `refreshKey`) and any newly-saved
-   * posts come back as real rows on the next fetch.
-   */
-  const [extraPlaceholders, setExtraPlaceholders] = useState<
-    ReadonlyArray<{
-      readonly id: string;
-      readonly campaignId: string;
-      readonly slotIndex: number;
-      readonly createdAt: number;
-    }>
-  >([]);
 
   /**
    * FIX 2 — confirm dialog for deleting SCHEDULED / PUBLISHING posts.
@@ -355,11 +316,6 @@ export function PostPlannerTable({
   const [activeOverPhase, setActiveOverPhase] = useState<CreativePhase | null>(
     null,
   );
-
-  /** Midnight rollover: load the dismissed-placeholder set for the new date. */
-  useEffect(() => {
-    setDismissedPlaceholders(readDismissedPlaceholders(today));
-  }, [today]);
 
   const setPendingPhaseSafe = useCallback(
     (
@@ -459,10 +415,8 @@ export function PostPlannerTable({
   useEffect(() => {
     if (prevRefreshKey.current !== refreshKey) {
       prevRefreshKey.current = refreshKey;
-      // Slideout closed (parent bumps refreshKey on close) — drop any
-      // user-initiated placeholder rows. The fetchData call below will
-      // replace them with real rows for any posts the user saved.
-      setExtraPlaceholders([]);
+      // Slideout closed (parent bumps refreshKey on close) — refetch so any
+      // posts the user just saved appear as real rows.
       fetchData();
     }
   }, [refreshKey, fetchData]);
@@ -497,58 +451,12 @@ export function PostPlannerTable({
     return visiblePostsForView(posts as PlannerPost[]);
   }, [posts]);
 
-  /**
-   * Augment the visible-posts list with synthetic placeholder rows that
-   * represent each campaign's `dailyVideos` quota for upcoming days. The
-   * placeholders only land in the NOT_STARTED section (where the helper
-   * always emits creativePhase=NOT_STARTED), so other phases see exactly
-   * the real rows.
-   *
-   * Skipped while a search query is active — placeholders aren't searchable
-   * content and would clutter the result list.
-   */
-  const postsWithPlaceholders: PlannerPost[] = useMemo(() => {
-    if (query.trim()) return visiblePosts;
-    // Count real posts toward each campaign's daily quota across EVERY
-    // phase — not just NOT_STARTED. Once a slot is filled it stays filled
-    // even after the post is published (moves to POSTED), so a placeholder
-    // never reappears after you post. The helper scopes to TODAY + campaign
-    // internally; we just hand it every real row.
-    const placeholders = buildPlaceholderRows({
-      today,
-      campaigns: campaigns
-        .filter((c) => typeof c.dailyVideos === "number" && c.dailyVideos > 0)
-        .map((c) => ({ id: c.id, dailyVideos: c.dailyVideos as number })),
-      existingPostsForDay: visiblePosts,
-    });
-    // FIX 2 — drop any placeholders the user dismissed via the hover-X.
-    const kept = placeholders.filter((p) => !dismissedPlaceholders.has(p.id));
-    // User-initiated placeholders from "+ New page" / "+ Add to status"
-    // clicks. They render the same dashed-border "Click to fill slot"
-    // affordance (the renderer keys off `isPlaceholderRow(id)`), giving
-    // the user instant visual feedback while the slideout opens.
-    const userRows: PlannerPost[] = extraPlaceholders.map((e) => ({
-      id: e.id,
-      status: "SCHEDULED",
-      creativePhase: "NOT_STARTED",
-      description: null,
-      scheduledAt: new Date(e.createdAt).toISOString(),
-      campaignId: e.campaignId || null,
-    }));
-    if (kept.length === 0 && userRows.length === 0) return visiblePosts;
-    return [...visiblePosts, ...kept, ...userRows];
-  }, [
-    visiblePosts,
-    campaigns,
-    today,
-    query,
-    dismissedPlaceholders,
-    extraPlaceholders,
-  ]);
-
+  // The planner shows only real, DB-backed rows. Videos added to a campaign
+  // (manually or via Google Drive auto-upload) land here as normal rows —
+  // there are no synthetic "Click to fill slot" template/placeholder slots.
   const grouped: PhaseGroup[] = useMemo(() => {
-    return groupPosts(postsWithPlaceholders, campaigns as PlannerCampaign[]);
-  }, [postsWithPlaceholders, campaigns]);
+    return groupPosts(visiblePosts, campaigns as PlannerCampaign[]);
+  }, [visiblePosts, campaigns]);
 
   const filtered: PhaseGroup[] = useMemo(() => {
     if (!query.trim()) return grouped;
@@ -612,25 +520,6 @@ export function PostPlannerTable({
       });
     },
     [],
-  );
-
-  /**
-   * FIX 2 — dismiss a placeholder row locally (no API hit; placeholders
-   * are synthetic). The id is encoded with today's date, so dismissals
-   * naturally reset at midnight when the placeholder generator picks a
-   * fresh date string.
-   */
-  const handleDismissPlaceholder = useCallback(
-    (placeholderId: string) => {
-      setDismissedPlaceholders((prev) => {
-        if (prev.has(placeholderId)) return prev;
-        const next = new Set(prev);
-        next.add(placeholderId);
-        writeDismissedPlaceholders(today, next); // persist across refresh
-        return next;
-      });
-    },
-    [today],
   );
 
   /**
@@ -736,7 +625,8 @@ export function PostPlannerTable({
       });
       switch (action) {
         case "dismiss":
-          handleDismissPlaceholder(post.id);
+          // Legacy placeholder-slot path — placeholders no longer exist, so
+          // this never fires. Kept as a defensive no-op to stay exhaustive.
           return;
         case "delete":
           // Real posts in any non-POSTED phase delete optimistically.
@@ -747,7 +637,7 @@ export function PostPlannerTable({
           return;
       }
     },
-    [handleDismissPlaceholder, handleDeletePost],
+    [handleDeletePost],
   );
 
   const confirmScheduledDelete = useCallback(() => {
@@ -2350,13 +2240,14 @@ function Row({
         </button>
       )}
       <div className="w-11 h-11 rounded-lg overflow-hidden bg-black/5 dark:bg-white/10 flex items-center justify-center shrink-0">
-        {thumb ? (
-          /* eslint-disable-next-line @next/next/no-img-element */
-          <img
-            src={thumb}
-            alt=""
-            className="w-full h-full object-cover"
-            loading="lazy"
+        {post.video?.id ? (
+          // Uses the stored JPEG when present; otherwise lazily captures the
+          // first frame from the video stream and caches it server-side.
+          // This is why Drive-imported videos (which skip the browser-upload
+          // thumbnail step) now show a thumbnail instead of a blank icon.
+          <VideoThumbnail
+            videoId={post.video.id}
+            preloadedUrl={thumb ?? undefined}
           />
         ) : (
           <ImageIcon className="w-4 h-4 text-themed-dim" />
