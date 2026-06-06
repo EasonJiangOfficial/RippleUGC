@@ -744,10 +744,17 @@ export default function AccountsPage() {
                     // gets the simple fallback for now.
                     const hasRichProfile =
                       platform === "INSTAGRAM" || platform === "TIKTOK";
+                    // Only POSTS (mediaCount) is reliably populated across
+                    // providers — POST_FOR_ME accounts never get follower/
+                    // following counts from upstream, so those cards were
+                    // removed. mediaCount falls back to the synced
+                    // PlatformPost count in /api/accounts. Also show the card
+                    // while a freshly-connected account is still syncing (its
+                    // mediaCount is null until the feed scrape lands) so the
+                    // "Syncing…" progress bar is visible.
                     const hasAnyStat =
-                      account.followersCount !== null ||
-                      account.followsCount !== null ||
-                      account.mediaCount !== null;
+                      account.mediaCount !== null ||
+                      syncingAccountIds.has(account.id);
                     const platformLabel =
                       platform.charAt(0) + platform.slice(1).toLowerCase();
                     const fallbackIcon =
@@ -830,23 +837,7 @@ export default function AccountsPage() {
                         </div>
 
                         {hasAnyStat && (
-                          <div className="grid grid-cols-3 gap-2 mb-3 text-center">
-                            <div className="p-2 rounded-lg surface-secondary border border-themed">
-                              <div className="text-sm font-bold text-themed">
-                                {formatCompactNumber(account.followersCount ?? 0)}
-                              </div>
-                              <div className="text-[10px] text-themed-dim uppercase tracking-wider">
-                                Followers
-                              </div>
-                            </div>
-                            <div className="p-2 rounded-lg surface-secondary border border-themed">
-                              <div className="text-sm font-bold text-themed">
-                                {formatCompactNumber(account.followsCount ?? 0)}
-                              </div>
-                              <div className="text-[10px] text-themed-dim uppercase tracking-wider">
-                                Following
-                              </div>
-                            </div>
+                          <div className="mb-3 text-center">
                             <div className="p-2 rounded-lg surface-secondary border border-themed">
                               {syncingAccountIds.has(account.id) ? (
                                 <div className="h-5 flex items-center justify-center">

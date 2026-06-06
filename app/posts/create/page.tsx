@@ -44,6 +44,7 @@ import {
   type YouTubePrivacy,
 } from "@/components/posts/YouTubePostSettings";
 import { openOAuthPopup } from "@/lib/oauth-popup";
+import { deriveCounterView, type UploadLimit } from "@/lib/planner/upload-counter";
 
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 
@@ -220,7 +221,7 @@ export default function CreatePostPage() {
   const [activeTab, setActiveTab] = useState<PlannerTab>("plan");
 
   // ─── Plan status state ─────────────────────────────────────────────────────
-  const [uploadLimit, setUploadLimit] = useState<{ today: number; limit: number } | null>(null);
+  const [uploadLimit, setUploadLimit] = useState<UploadLimit | null>(null);
   const [isPro, setIsPro] = useState(false);
 
   useEffect(() => {
@@ -720,26 +721,34 @@ export default function CreatePostPage() {
         </div>
 
         {/* Daily upload counter */}
-        {uploadLimit && (
-          <div className="shrink-0 flex items-center gap-4 bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-5 py-2">
-            <span className="text-xs text-themed-muted whitespace-nowrap">Videos today</span>
-            <div className="w-32 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${
-                  uploadLimit.today >= uploadLimit.limit
-                    ? "bg-red-500"
-                    : uploadLimit.today >= uploadLimit.limit * 0.8
-                      ? "bg-amber-500"
-                      : "bg-blue-500"
-                }`}
-                style={{ width: `${Math.min(100, (uploadLimit.today / uploadLimit.limit) * 100)}%` }}
-              />
+        {uploadLimit && (() => {
+          const counter = deriveCounterView(uploadLimit);
+          return (
+            <div className="shrink-0 flex items-center gap-4 bg-black/5 dark:bg-white/5 border border-themed rounded-xl px-5 py-2">
+              <span className="text-xs text-themed-muted whitespace-nowrap">Videos today</span>
+              {/* Proportional bar only renders for finite plans — an unlimited
+                  (ADMIN) plan has no cap, so there's nothing to fill and we must
+                  never show it as a maxed-out red bar (no divide-by-Infinity). */}
+              {!counter.unlimited && (
+                <div className="w-32 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      counter.barColor === "red"
+                        ? "bg-red-500"
+                        : counter.barColor === "amber"
+                          ? "bg-amber-500"
+                          : "bg-blue-500"
+                    }`}
+                    style={{ width: `${counter.barWidthPct ?? 0}%` }}
+                  />
+                </div>
+              )}
+              <span className={`text-xs font-semibold tabular-nums whitespace-nowrap ${counter.atOrOverLimit ? "text-red-500" : "text-themed"}`}>
+                {counter.label}
+              </span>
             </div>
-            <span className={`text-xs font-semibold tabular-nums ${uploadLimit.today >= uploadLimit.limit ? "text-red-500" : "text-themed"}`}>
-              {uploadLimit.today}/{uploadLimit.limit}
-            </span>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
       {/* ─── Tab Switcher (sticky) ────────────────────────────────────── */}
