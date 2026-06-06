@@ -12,15 +12,25 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const mockSend = vi.hoisted(() => vi.fn());
+// Post-mortem #12: the post-publish senders no longer call Resend directly —
+// they enqueue to the EmailOutbox via enqueueEmail() (a worker drains it). So
+// we capture the enqueued payload ({ to, subject, html }) instead of a Resend
+// send. normaliseEmail is the real lowercase-trim used by the suppression key.
+const enqueueEmailMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/email/outbox", () => ({
+  enqueueEmail: (...args: unknown[]) => enqueueEmailMock(...args),
+  normaliseEmail: (e: string) => e.trim().toLowerCase(),
+}));
 
-vi.mock("resend", () => ({
-  Resend: class MockResend {
-    emails = { send: mockSend };
+// isSuppressed() does a prisma.user lookup before enqueueing; default it to a
+// deliverable ("ok") recipient so the sender proceeds to enqueue.
+const userFindUniqueMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: { findUnique: (...args: unknown[]) => userFindUniqueMock(...args) },
   },
 }));
 
-process.env.RESEND_API_KEY = "re_test_123";
 process.env.NEXTAUTH_URL = "https://app.test.com";
 
 import {
@@ -94,26 +104,27 @@ describe("buildPostDeepLink", () => {
 describe("sendPostSuccessEmail", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockSend.mockResolvedValue({ id: "email-1" });
+    enqueueEmailMock.mockResolvedValue(undefined);
+    userFindUniqueMock.mockResolvedValue({ emailDeliveryStatus: "ok" });
   });
 
   it("subject uses 'platforms' (plural) when 2+ live", async () => {
     await sendPostSuccessEmail("u@test.com", "post-1", [igTarget, ttTarget]);
-    expect(mockSend).toHaveBeenCalledOnce();
-    const arg = mockSend.mock.calls[0][0];
+    expect(enqueueEmailMock).toHaveBeenCalledOnce();
+    const arg = enqueueEmailMock.mock.calls[0][0];
     expect(arg.subject).toBe("Your post is live on 2 platforms");
     expect(arg.to).toBe("u@test.com");
   });
 
   it("subject uses 'platform' (singular) when only 1 live", async () => {
     await sendPostSuccessEmail("u@test.com", "post-1", [igTarget]);
-    const arg = mockSend.mock.calls[0][0];
+    const arg = enqueueEmailMock.mock.calls[0][0];
     expect(arg.subject).toBe("Your post is live on 1 platform");
   });
 
   it("renders deep-link anchors for each PUBLISHED target", async () => {
     await sendPostSuccessEmail("u@test.com", "post-1", [igTarget, ttTarget]);
-    const html: string = mockSend.mock.calls[0][0].html;
+    const html: string = enqueueEmailMock.mock.calls[0][0].html;
     expect(html).toContain("https://www.instagram.com/p/CabcXYZ123/");
     expect(html).toContain(
       "https://www.tiktok.com/@creator_tt/video/7234567890",
@@ -126,7 +137,7 @@ describe("sendPostSuccessEmail", () => {
     await sendPostSuccessEmail("u@test.com", "post-1", [igTarget], {
       firstName: "Eason",
     });
-    const html: string = mockSend.mock.calls[0][0].html;
+    const html: string = enqueueEmailMock.mock.calls[0][0].html;
     expect(html).toContain("Hi Eason,");
     expect(html).toContain("Manage email preferences");
     expect(html).toContain("https://app.test.com/settings");
@@ -134,7 +145,7 @@ describe("sendPostSuccessEmail", () => {
 
   it("falls back to 'Hi,' when no firstName is provided", async () => {
     await sendPostSuccessEmail("u@test.com", "post-1", [igTarget]);
-    const html: string = mockSend.mock.calls[0][0].html;
+    const html: string = enqueueEmailMock.mock.calls[0][0].html;
     expect(html).toContain("Hi,");
     expect(html).not.toContain("Hi undefined");
   });
@@ -143,7 +154,7 @@ describe("sendPostSuccessEmail", () => {
     await sendPostSuccessEmail("u@test.com", "post-1", [igTarget, ttTarget], {
       firstName: "Eason",
     });
-    const html: string = mockSend.mock.calls[0][0].html;
+    const html: string = enqueueEmailMock.mock.calls[0][0].html;
     expect(html).toMatchSnapshot();
   });
 });
@@ -151,13 +162,14 @@ describe("sendPostSuccessEmail", () => {
 describe("sendFailureEmail", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockSend.mockResolvedValue({ id: "email-1" });
+    enqueueEmailMock.mockResolvedValue(undefined);
+    userFindUniqueMock.mockResolvedValue({ emailDeliveryStatus: "ok" });
   });
 
   it("legacy 2-arg call still works (backwards compat shim)", async () => {
     await sendFailureEmail("u@test.com", "post-1");
-    expect(mockSend).toHaveBeenCalledOnce();
-    const arg = mockSend.mock.calls[0][0];
+    expect(enqueueEmailMock).toHaveBeenCalledOnce();
+    const arg = enqueueEmailMock.mock.calls[0][0];
     // Subject falls back to the no-breakdown copy when targets is empty.
     expect(arg.subject).toBe(
       "Heads up — your scheduled post had an issue",
@@ -169,7 +181,7 @@ describe("sendFailureEmail", () => {
 
   it("subject reflects not-live count when targets are supplied", async () => {
     await sendFailureEmail("u@test.com", "post-1", [igTarget, ttFailed]);
-    const arg = mockSend.mock.calls[0][0];
+    const arg = enqueueEmailMock.mock.calls[0][0];
     // 1 of 2 not live → 1 platform.
     expect(arg.subject).toBe(
       "Heads up — your post had an issue on 1 platform",
@@ -180,7 +192,7 @@ describe("sendFailureEmail", () => {
     await sendFailureEmail("u@test.com", "post-1", [igTarget, ttFailed], {
       firstName: "Eason",
     });
-    const html: string = mockSend.mock.calls[0][0].html;
+    const html: string = enqueueEmailMock.mock.calls[0][0].html;
     // Live IG row has a deep-link.
     expect(html).toContain("https://www.instagram.com/p/CabcXYZ123/");
     // Failed TT row does NOT have a deep-link, just shows @username.
@@ -200,7 +212,7 @@ describe("sendFailureEmail", () => {
         platformPostId: null,
       },
     ]);
-    const html: string = mockSend.mock.calls[0][0].html;
+    const html: string = enqueueEmailMock.mock.calls[0][0].html;
     expect(html).not.toContain("<script>x</script>");
     expect(html).toContain("&lt;script&gt;");
   });
@@ -209,7 +221,7 @@ describe("sendFailureEmail", () => {
     await sendFailureEmail("u@test.com", "post-1", [igTarget, ttFailed], {
       firstName: "Eason",
     });
-    const html: string = mockSend.mock.calls[0][0].html;
+    const html: string = enqueueEmailMock.mock.calls[0][0].html;
     expect(html).toMatchSnapshot();
   });
 });
