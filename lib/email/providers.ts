@@ -77,6 +77,19 @@ function classifyThrownError(
     return { status: "retryable", message };
   }
 
+  // HTTP status code first — Resend / SES SDK errors expose it on `statusCode`
+  // or in the message text. Resolve 408/425 BEFORE the network-timeout regex
+  // below: the canonical 408 reason phrase ("Request Timeout") contains the
+  // word "Timeout" and would otherwise trip that regex and be mis-classified as
+  // ambiguous instead of the intended retryable.
+  const httpMatch = message.match(/\b(\d{3})\b/);
+  const code = httpMatch ? Number(httpMatch[1]) : null;
+
+  // 408 Request Timeout / 425 Too Early → request not processed; safe retry.
+  if (code === 408 || code === 425) {
+    return { status: "retryable", message };
+  }
+
   // Network resets / DNS / timeout signals — could have been accepted upstream.
   if (
     /ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|socket hang up|timeout|aborted/i.test(
@@ -86,15 +99,7 @@ function classifyThrownError(
     return { status: "ambiguous", message };
   }
 
-  // HTTP status text — Resend / SES SDK errors expose status codes on
-  // either `statusCode` or in the error message.
-  const httpMatch = message.match(/\b(\d{3})\b/);
-  if (httpMatch) {
-    const code = Number(httpMatch[1]);
-    // 408 Request Timeout / 425 Too Early → request not processed; safe retry.
-    if (code === 408 || code === 425) {
-      return { status: "retryable", message };
-    }
+  if (code !== null) {
     if (code >= 400 && code < 500) {
       return { status: "definite-failure", message };
     }
