@@ -10,6 +10,14 @@
  * producer's request thread — so a slow Resend call no longer blocks the
  * publish worker.
  *
+ * Atomic claim (hardening fix): before any provider call `drainOutbox`
+ * flips a row PENDING → SENDING with an optimistic `updateMany` keyed on the
+ * row id + status. Only the single drainer whose claim returns count===1
+ * proceeds, so two overlapping or stalled-redelivered drains can never both
+ * send the same row. A row stuck in SENDING (a drainer crashed mid-send) is
+ * re-claimed once it is older than `SENDING_STALE_MS`. (`status` is free-text
+ * in the schema, so SENDING needs no migration.)
+ *
  * Fallback policy (THE post-mortem #12 codex revision):
  *   - Resend returns `sent` → mark SENT, store providerMessageId
  *   - Resend returns `definite-failure` (4xx / pre-acceptance 5xx) → try SES
@@ -120,6 +128,8 @@ export interface DrainOutboxResult {
   unknown: number;
   /** Rows left PENDING after a transient (rate-limit) failure — retried next tick. */
   retried: number;
+  /** Rows another drainer had already claimed (lost the optimistic claim race). */
+  skipped: number;
 }
 
 /**
@@ -128,6 +138,26 @@ export interface DrainOutboxResult {
  * 60s drain cadence this is ~6 minutes of retrying before the row is FAILED.
  */
 const MAX_RETRYABLE_ATTEMPTS = 6;
+
+/**
+ * Transient claim state. Set atomically (PENDING → SENDING) before any
+ * provider call so two overlapping/stalled-redelivered drains cannot both
+ * call `provider.send` on the same row (FIX_TASKS MEDIUM: "Email outbox drain
+ * has no atomic PENDING claim"). `status` is a free-text column in the schema
+ * (`prisma/schema.prisma` model EmailOutbox) so this new value needs NO
+ * migration — only PENDING/SENT/FAILED/UNKNOWN were used before.
+ */
+const STATUS_SENDING = "SENDING";
+
+/**
+ * A row stuck in SENDING longer than this is a crash orphan (the drainer died
+ * mid-send) and is safe to re-claim. A healthy drain advances SENDING → a
+ * terminal/PENDING state within milliseconds-to-seconds (the per-row loop is
+ * fully awaited), so this window cannot collide with a live in-flight send in
+ * another replica. We key it off `createdAt` because the EmailOutbox model has
+ * no `updatedAt` column (and adding one would need a migration).
+ */
+const SENDING_STALE_MS = 10 * 60 * 1000;
 
 interface AttemptRecord {
   provider: string;
@@ -167,11 +197,21 @@ export async function drainOutbox(
     // the primary provider) would starve silently. Surface a throttled alert
     // only when there's a real aged backlog — benign skipping stays quiet.
     await maybeAlertOutboxStarvation();
-    return { sent: 0, failed: 0, unknown: 0, retried: 0 };
+    return { sent: 0, failed: 0, unknown: 0, retried: 0, skipped: 0 };
   }
 
+  // Pick up fresh PENDING rows AND crash-orphaned SENDING rows (a prior
+  // drainer claimed them then died before reaching a terminal/PENDING state).
+  // The atomic per-row claim below makes selecting SENDING rows safe even if a
+  // live drainer is still working one — only the claim winner proceeds.
+  const staleSendingBefore = new Date(Date.now() - SENDING_STALE_MS);
   const rows = await prisma.emailOutbox.findMany({
-    where: { status: "PENDING" },
+    where: {
+      OR: [
+        { status: "PENDING" },
+        { status: STATUS_SENDING, createdAt: { lt: staleSendingBefore } },
+      ],
+    },
     orderBy: { createdAt: "asc" },
     take: batchSize,
   });
@@ -180,8 +220,30 @@ export async function drainOutbox(
   let failed = 0;
   let unknown = 0;
   let retried = 0;
+  let skipped = 0;
 
   for (const row of rows) {
+    // Atomic claim: flip PENDING/stale-SENDING → SENDING for THIS row only.
+    // `updateMany` returns count===1 only for the single drainer that won the
+    // row; everyone else gets count===0 and must skip it — no provider call,
+    // no double-send. This is the migration-free equivalent of
+    // `SELECT … FOR UPDATE SKIP LOCKED`.
+    const claim = await prisma.emailOutbox.updateMany({
+      where: {
+        id: row.id,
+        OR: [
+          { status: "PENDING" },
+          { status: STATUS_SENDING, createdAt: { lt: staleSendingBefore } },
+        ],
+      },
+      data: { status: STATUS_SENDING },
+    });
+    if (claim.count !== 1) {
+      // Another drainer claimed this row first — leave it to them.
+      skipped++;
+      continue;
+    }
+
     try {
       const outcome = await processOutboxRow(row, providers);
       if (outcome === "sent") sent++;
@@ -204,7 +266,7 @@ export async function drainOutbox(
     }
   }
 
-  return { sent, failed, unknown, retried };
+  return { sent, failed, unknown, retried, skipped };
 }
 
 // Throttle so a keyless replica ticking every 60s can't flood alerts.
@@ -260,11 +322,19 @@ async function processOutboxRow(
     ? (row.attempts as AttemptRecord[])
     : [];
 
-  // 1. Suppression check — codex revision of #13: ALWAYS lowercase the
-  // address before hitting Postgres (which uses case-sensitive `=`).
+  // 1. Suppression check — normalise BOTH sides of the lookup (FIX_TASKS
+  // HIGH: "Email suppression silently bypassed for mixed-case stored emails").
+  // The query side is lowercased (`normalisedTo`); the stored side is matched
+  // case-insensitively via `mode: 'insensitive'` so a verbatim mixed-case
+  // registrant (`Foo@Bar.com` in User.email) still matches a lowercased
+  // lookup. Without this, a one-sided lowercase makes the whole
+  // suppression/bounce/complaint loop a silent no-op for mixed-case users and
+  // the outbox keeps emailing a bouncing address. `findFirst` (not
+  // `findUnique`) because `mode: 'insensitive'` is only valid on filterable
+  // where-clauses; `email` is unique so at most one row matches.
   const normalisedTo = normaliseEmail(row.to);
-  const user = await prisma.user.findUnique({
-    where: { email: normalisedTo },
+  const user = await prisma.user.findFirst({
+    where: { email: { equals: normalisedTo, mode: "insensitive" } },
     select: { emailDeliveryStatus: true },
   });
   if (user && user.emailDeliveryStatus !== "ok") {
@@ -376,8 +446,12 @@ async function processOutboxRow(
     if (retryableCount < MAX_RETRYABLE_ATTEMPTS) {
       await prisma.emailOutbox.update({
         where: { id: row.id },
-        // status stays PENDING (no failedAt) → re-picked by the next drain.
+        // Reset our SENDING claim back to PENDING (no failedAt) so the next
+        // 60s drain re-picks it immediately instead of waiting out the stale
+        // SENDING window. (Before the atomic claim this row was already
+        // PENDING; now we must restore it explicitly.)
         data: {
+          status: "PENDING",
           lastError: lastAttempt?.error ?? "retryable provider failure",
           attempts: toJsonValue(attempts),
         },

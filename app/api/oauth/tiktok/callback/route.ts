@@ -168,6 +168,18 @@ async function tiktokCallbackHandler(req: NextRequest) {
     const encryptedAccessToken = encrypt(access_token);
     const encryptedRefreshToken = refresh_token ? encrypt(refresh_token) : null;
 
+    // IDOR guard: `campaignId` rides in the OAuth `state` (user-influenced).
+    // Only honor it if the campaign belongs to THIS user, else drop it — an
+    // account must never be attachable to someone else's campaign.
+    const ownedCampaignId =
+      campaignId &&
+      (await prisma.campaign.findFirst({
+        where: { id: campaignId, userId: userId! },
+        select: { id: true },
+      }))
+        ? campaignId
+        : null;
+
     await prisma.connectedAccount.upsert({
       where: {
         userId_platform_platformUserId: {
@@ -192,7 +204,7 @@ async function tiktokCallbackHandler(req: NextRequest) {
         refreshToken: encryptedRefreshToken,
         tokenExpiresAt: addSeconds(new Date(), expires_in),
         provider: "TIKTOK_DIRECT",
-        ...(campaignId ? { campaignId } : {}),
+        ...(ownedCampaignId ? { campaignId: ownedCampaignId } : {}),
       },
       update: {
         username,
@@ -208,7 +220,7 @@ async function tiktokCallbackHandler(req: NextRequest) {
         tokenExpiresAt: addSeconds(new Date(), expires_in),
         disconnectedAt: null,
         provider: "TIKTOK_DIRECT",
-        campaignId: campaignId ?? undefined,
+        campaignId: ownedCampaignId ?? undefined,
       },
     });
 
@@ -285,8 +297,8 @@ async function tiktokCallbackHandler(req: NextRequest) {
       });
     }
 
-    const redirect = campaignId
-      ? `/campaigns/${campaignId}?success=tiktok`
+    const redirect = ownedCampaignId
+      ? `/campaigns/${ownedCampaignId}?success=tiktok`
       : `/accounts?success=tiktok`;
     return popupCloseOrRedirect(req, `${process.env.NEXTAUTH_URL}${redirect}`, "tiktok", true);
   } catch (err: unknown) {

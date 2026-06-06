@@ -82,7 +82,11 @@ import {
   shouldSendReminder,
   trialMsRemaining,
 } from "@/lib/portfolio/lifecycle";
-import { reserveDailyGenerationSlot } from "@/lib/portfolio/rate-limit";
+import {
+  reserveDailyGenerationSlot,
+  releaseDailyGenerationSlot,
+  claimTrialReminder,
+} from "@/lib/portfolio/rate-limit";
 import { getPortfolioSettings } from "@/lib/portfolio/settings";
 import { buildClaudeChildEnv } from "@/lib/claude/child-env";
 import {
@@ -979,9 +983,19 @@ async function generatePortfolio(
   // without burning the 2-attempt retry budget against a transient
   // operational limit, and the worker catch does NOT mark the portfolio
   // GENERATION_FAILED or email the creator.
+  //
+  // The reservation is keyed by `jobId` (the PortfolioJob row id) so it is
+  // IDEMPOTENT across the 2 BullMQ attempts — a retry of the same job reuses
+  // its already-held slot instead of double-counting against the daily cap.
+  // The slot is RELEASED below on any path that doesn't spend real Claude-CLI
+  // cost: a skill-output cache hit (no CLI run) or a failure before/at the CLI
+  // step. `cliConsumedSlot` flips true only once we've actually run the CLI to
+  // completion (the spend the cap exists to bound); the `finally` releases the
+  // slot whenever it was reserved but the CLI never really ran.
   const settings = await getPortfolioSettings().catch(() => null);
   const slotOk = await reserveDailyGenerationSlot(
     settings?.maxGenerationsPerDay,
+    jobId,
   );
   if (!slotOk) {
     throw new PortfolioJobSkip(
@@ -989,19 +1003,26 @@ async function generatePortfolio(
       "Daily generation cap reached — job deferred until the next UTC day",
     );
   }
+  // True once the reservation should be KEPT (a real CLI run happened). Until
+  // then, the `finally` releases the slot so cache hits / early failures don't
+  // leak daily-cap capacity.
+  let cliConsumedSlot = false;
 
-  await prisma.portfolioJob.update({
-    where: { id: jobId },
-    data: { status: "RUNNING", startedAt: new Date() },
-  });
-  await prisma.portfolio.update({
-    where: { id: portfolioId },
-    data: { status: "GENERATING" },
-  });
-
+  // Declared before the try so the `finally` (slot release + workdir cleanup)
+  // can see them. The two status-flip updates below live INSIDE the try so a
+  // DB error there also releases the reserved slot instead of leaking it.
   const workdir = path.join(tmpdir(), `portfolio-${portfolioId}-${Date.now()}`);
   let briefHash = "";
   try {
+    await prisma.portfolioJob.update({
+      where: { id: jobId },
+      data: { status: "RUNNING", startedAt: new Date() },
+    });
+    await prisma.portfolio.update({
+      where: { id: portfolioId },
+      data: { status: "GENERATING" },
+    });
+
     logger.phase("preparing workdir");
     // 3. Copy scaffold + write brief + assets.
     if (!existsSync(SCAFFOLD_DIR)) {
@@ -1266,6 +1287,11 @@ async function generatePortfolio(
         }
         throw e;
       }
+      // The CLI ran to completion — this is the real Claude-CLI spend the daily
+      // cap exists to bound, so KEEP the reserved slot (the `finally` will not
+      // release it). Cache hits skip this branch entirely, so their slot is
+      // released below.
+      cliConsumedSlot = true;
       logger.phase("claude CLI exited cleanly — checking ./out");
     }
 
@@ -1580,6 +1606,16 @@ async function generatePortfolio(
       subdomain,
     };
   } finally {
+    // Release the reserved daily-cap slot whenever this run did NOT spend real
+    // Claude-CLI cost — a skill-output cache hit (no CLI run) or a failure
+    // before/at the CLI step. The cap counts ACTUAL generations, not attempts
+    // that never ran the CLI; without this release a cache hit or an early
+    // failure would permanently leak a slot for the rest of the UTC day. The
+    // reservation is idempotent on `jobId`, so a BullMQ retry that re-reserves
+    // and then runs the CLI keeps exactly one slot.
+    if (!cliConsumedSlot) {
+      await releaseDailyGenerationSlot(jobId).catch(() => {});
+    }
     // Always clean the temp workdir.
     try {
       rmSync(workdir, { recursive: true, force: true });
@@ -1848,6 +1884,22 @@ async function runLifecycleSweep(): Promise<void> {
   for (const portfolio of expiring) {
     if (!shouldTakeDown(portfolio, now)) continue;
     try {
+      // Record the take-down FIRST. `recordTakeDown` is the atomic,
+      // paid-guarded write (status=LIVE_TRIAL AND paidAt=null) that decides
+      // whether the take-down actually applied. If a Stripe payment landed in
+      // the race window between the `findMany` above and this write, it returns
+      // `false` (0 rows) and the portfolio is now PAID — in which case we must
+      // NOT tear down the domain and must NOT email "your site was taken down"
+      // to a paying customer. Previously the return was ignored and the domain
+      // removal ran first, so a paid race both pulled the live site's domain
+      // and sent a wrong take-down email.
+      const tookDown = await recordTakeDown(portfolio.id);
+      if (!tookDown) {
+        console.log(
+          `[portfolio-worker] take-down skipped ${portfolio.id} — paid in race window or already taken down`,
+        );
+        continue;
+      }
       if (portfolio.vercelProjectId && portfolio.subdomain) {
         await removeProjectDomain(
           portfolio.vercelProjectId,
@@ -1856,7 +1908,6 @@ async function runLifecycleSweep(): Promise<void> {
           console.warn("[portfolio-worker] removeProjectDomain:", e),
         );
       }
-      await recordTakeDown(portfolio.id);
       const displayName =
         (portfolio.formData as { displayName?: string } | null)
           ?.displayName ?? "there";
@@ -1889,6 +1940,19 @@ async function runLifecycleSweep(): Promise<void> {
   });
   for (const portfolio of reminderWindow) {
     if (!shouldSendReminder(portfolio, now)) continue;
+    // De-dup: `shouldSendReminder` is true for the WHOLE final-24h window, and
+    // this cron runs hourly — so without a guard the reminder would be re-sent
+    // ~24 times per trial. There is no `reminderSentAt` column (schema
+    // migration deferred), so claim a Redis "send-once" marker keyed by
+    // (portfolioId, trialEndsAt). Only the first claimer of each trial window
+    // sends; every later tick collapses onto the same key and skips. Fails
+    // CLOSED on a Redis error (no send), which is the safe direction here.
+    if (!portfolio.trialEndsAt) continue;
+    const firstClaim = await claimTrialReminder(
+      portfolio.id,
+      portfolio.trialEndsAt,
+    );
+    if (!firstClaim) continue;
     try {
       const displayName =
         (portfolio.formData as { displayName?: string } | null)

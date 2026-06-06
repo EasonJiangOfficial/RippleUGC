@@ -50,10 +50,13 @@ vi.mock("@/lib/oauth-state", () => ({
 // ── Mock prisma ────────────────────────────────────────────────────────────
 const mockUpsert = vi.fn();
 const mockBrandFindMany = vi.fn();
+const mockCampaignFindFirst = vi.fn();
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     connectedAccount: { upsert: (...args: unknown[]) => mockUpsert(...args) },
     brandMembership: { findMany: (...args: unknown[]) => mockBrandFindMany(...args) },
+    // IDOR guard resolves campaignId ownership before honoring it.
+    campaign: { findFirst: (...args: unknown[]) => mockCampaignFindFirst(...args) },
   },
 }));
 
@@ -189,6 +192,8 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
     vi.clearAllMocks();
     mockBrandFindMany.mockResolvedValue([]);
     mockUpsert.mockResolvedValue({ id: "acc-1" });
+    // Default: the campaignId in state IS owned by the session user.
+    mockCampaignFindFirst.mockResolvedValue({ id: "camp-abc-123" });
   });
 
   // ── Session guard ─────────────────────────────────────────────────────
@@ -276,6 +281,38 @@ describe("GET /api/oauth/instagram/callback (IG Login flow)", () => {
 
     const body = await res.text();
     expect(body).toContain("campaigns/camp-abc-123");
+    // The owned campaign IS attached to the account.
+    const upsertArg = mockUpsert.mock.calls[0][0] as {
+      create: { campaignId?: string };
+    };
+    expect(upsertArg.create.campaignId).toBe("camp-abc-123");
+  });
+
+  it("IDOR guard: does NOT attach an UNOWNED campaignId and redirects to /accounts", async () => {
+    mockRequireSession.mockResolvedValueOnce(sessionOk());
+    mockVerifyOAuthNonce.mockResolvedValueOnce(true);
+    mockAxiosPost.mockResolvedValueOnce(shortTokenRes());
+    mockAxiosGet
+      .mockResolvedValueOnce(longTokenRes())
+      .mockResolvedValueOnce(usernameRes());
+    // Campaign is NOT owned by this user → ownership lookup returns null.
+    mockCampaignFindFirst.mockResolvedValue(null);
+
+    const res = await GET(
+      makeReq({ code: "c", state: "valid-nonce:victim-campaign-id" }),
+    );
+
+    // campaignId must be dropped from the upsert (no cross-user attach)…
+    const upsertArg = mockUpsert.mock.calls[0][0] as {
+      create: { campaignId?: string };
+      update: { campaignId?: string };
+    };
+    expect(upsertArg.create.campaignId).toBeUndefined();
+    expect(upsertArg.update.campaignId).toBeUndefined();
+    // …and the redirect falls back to /accounts, not the victim's campaign.
+    const body = await res.text();
+    expect(body).toContain("/accounts?success=instagram");
+    expect(body).not.toContain("victim-campaign-id");
   });
 
   // ── Token exchange failures ───────────────────────────────────────────

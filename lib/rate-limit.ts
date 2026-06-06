@@ -33,6 +33,33 @@ export interface RateLimitResult {
 }
 
 /**
+ * Atomic sliding-window check-and-add. The prior implementation read the count
+ * and added the request in two separate round-trips, so N concurrent requests
+ * could all observe a sub-limit count and all be admitted — a burst that blows
+ * past `maxRequests` (e.g. parallel password-spray on the login limiter). Doing
+ * prune → count → conditional add inside ONE Lua script makes it atomic: only
+ * requests that are strictly below the limit at evaluation time are recorded.
+ * Returns {allowed(1|0), count-after, oldestScoreMs}.
+ */
+const SLIDING_WINDOW_LUA = `
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local windowStart = tonumber(ARGV[2])
+local maxRequests = tonumber(ARGV[3])
+local windowSec = tonumber(ARGV[4])
+local member = ARGV[5]
+redis.call('ZREMRANGEBYSCORE', key, 0, windowStart)
+local count = redis.call('ZCARD', key)
+if count >= maxRequests then
+  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+  return {0, count, oldest[2] or tostring(now)}
+end
+redis.call('ZADD', key, now, member)
+redis.call('EXPIRE', key, windowSec)
+return {1, count + 1, tostring(now)}
+`;
+
+/**
  * Check if a request should be rate-limited.
  * Uses a Redis sorted set with timestamps as scores.
  * @param key Unique identifier (e.g., IP address, userId, or route+IP combo)
@@ -46,40 +73,32 @@ export async function checkRateLimit(
     const redisKey = `rl:${key}`;
     const now = Date.now();
     const windowStart = now - windowSec * 1000;
+    const member = `${now}:${Math.random()}`;
 
-    // Prune expired entries and read the live count FIRST (architecture
-    // P1-5). The old pipeline `zadd`'d the request before reading the
-    // count, so a DENIED request still added an entry — under a sustained
-    // flood the window never drained and a client stayed locked out far
-    // longer than `windowSec` (a self-DoS amplifier on the login path).
-    // Now: count first, only record the request when it is allowed.
-    const prune = client.pipeline();
-    prune.zremrangebyscore(redisKey, 0, windowStart);
-    prune.zcard(redisKey);
-    const pruneResults = await prune.exec();
-    const count = (pruneResults?.[1]?.[1] as number) ?? 0;
+    // Atomic prune → count → conditional-add (see SLIDING_WINDOW_LUA). This
+    // closes both the old self-DoS (denied requests no longer add an entry)
+    // AND the concurrent-burst bypass (the check and the add can't interleave).
+    const res = (await client.eval(
+      SLIDING_WINDOW_LUA,
+      1,
+      redisKey,
+      String(now),
+      String(windowStart),
+      String(maxRequests),
+      String(windowSec),
+      member,
+    )) as [number, number, string];
 
-    if (count >= maxRequests) {
-      // Get the oldest entry in the window to calculate retry time
-      const oldest = await client.zrange(redisKey, 0, 0, "WITHSCORES");
-      const oldestTime = oldest.length >= 2 ? Number(oldest[1]) : now;
+    const allowed = res[0] === 1;
+    const countAfter = res[1];
+    if (!allowed) {
+      const oldestTime = res[2] ? Number(res[2]) : now;
       const retryAfterSec = Math.ceil((oldestTime + windowSec * 1000 - now) / 1000);
-      return {
-        allowed: false,
-        remaining: 0,
-        retryAfterSec: Math.max(1, retryAfterSec),
-      };
+      return { allowed: false, remaining: 0, retryAfterSec: Math.max(1, retryAfterSec) };
     }
-
-    // Allowed — record this request and refresh the key TTL.
-    const record = client.pipeline();
-    record.zadd(redisKey, now, `${now}:${Math.random()}`);
-    record.expire(redisKey, windowSec);
-    await record.exec();
-
     return {
       allowed: true,
-      remaining: maxRequests - count - 1,
+      remaining: Math.max(0, maxRequests - countAfter),
       retryAfterSec: 0,
     };
   } catch (err) {

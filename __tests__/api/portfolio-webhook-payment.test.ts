@@ -21,7 +21,9 @@ import { NextRequest } from "next/server";
 // ── Mock stripe ────────────────────────────────────────────────────────────
 const mockConstructEvent = vi.fn();
 const mockSubRetrieve = vi.fn();
+const mockPlanForPriceId = vi.fn((..._args: unknown[]) => "PRO" as string | null);
 vi.mock("@/lib/stripe", () => ({
+  planForPriceId: (...args: unknown[]) => mockPlanForPriceId(...args),
   stripe: {
     webhooks: {
       constructEvent: (...args: unknown[]) => mockConstructEvent(...args),
@@ -37,8 +39,14 @@ const portfolioFindUniqueMock = vi.fn();
 const portfolioJobCreateMock = vi.fn();
 const portfolioJobUpdateMock = vi.fn();
 const userFindFirstMock = vi.fn();
+const userFindManyMock = vi.fn();
 const userUpdateMock = vi.fn();
 const userUpdateManyMock = vi.fn();
+const stripeEventUpsertMock = vi.fn(async (..._a: unknown[]) => ({
+  id: "ledger_1",
+  succeeded: false,
+}));
+const stripeEventUpdateMock = vi.fn(async (..._a: unknown[]) => ({}));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     portfolio: { findUnique: (a: unknown) => portfolioFindUniqueMock(a) },
@@ -48,8 +56,15 @@ vi.mock("@/lib/prisma", () => ({
     },
     user: {
       findFirst: (a: unknown) => userFindFirstMock(a),
+      // activatePro resolves the customer via findMany — needed by the
+      // subscription-checkout branch exercised below.
+      findMany: (a: unknown) => userFindManyMock(a),
       update: (a: unknown) => userUpdateMock(a),
       updateMany: (a: unknown) => userUpdateManyMock(a),
+    },
+    stripeEvent: {
+      upsert: (...a: unknown[]) => stripeEventUpsertMock(...a),
+      update: (...a: unknown[]) => stripeEventUpdateMock(...a),
     },
   },
 }));
@@ -103,6 +118,10 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
+    // Re-establish default mock implementations cleared by clearAllMocks.
+    mockPlanForPriceId.mockReturnValue("PRO");
+    stripeEventUpsertMock.mockResolvedValue({ id: "ledger_1", succeeded: false });
+    stripeEventUpdateMock.mockResolvedValue({});
   });
 
   it("preserves signature verification (no signature → 400)", async () => {
@@ -166,20 +185,29 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
     expect(markPaidMock).not.toHaveBeenCalled();
   });
 
-  it("rejects a session whose id does NOT match the portfolio's stored stripeCheckoutSessionId", async () => {
+  it("HONORS a paid session whose id was superseded by a later stored stripeCheckoutSessionId (no lost $50)", async () => {
+    // Scenario: user opened a second Checkout (stored id = cs_pf_second), then
+    // actually PAID the FIRST one (cs_pf_first). The signature-verified event +
+    // metadata.portfolioId binding must still flip the portfolio to PAID — the
+    // stale stored id must NOT cause us to drop a real payment.
     mockConstructEvent.mockReturnValue({
       id: "evt_pf_4",
       type: "checkout.session.completed",
-      data: { object: makePortfolioSession({ id: "cs_attacker" }) },
+      data: { object: makePortfolioSession({ id: "cs_pf_first" }) },
     });
     portfolioFindUniqueMock.mockResolvedValue({
       id: "pf_123",
-      stripeCheckoutSessionId: "cs_pf_real", // different
+      stripeCheckoutSessionId: "cs_pf_second", // later session overwrote the stored id
     });
+    markPaidMock.mockResolvedValue({ updated: true, wasTakenDown: false });
 
     const res = await POST(makeReq("{}", "sig"));
     expect(res.status).toBe(200);
-    expect(markPaidMock).not.toHaveBeenCalled();
+    expect(markPaidMock).toHaveBeenCalledWith({
+      portfolioId: "pf_123",
+      stripeCheckoutSessionId: "cs_pf_first",
+      stripePaymentIntentId: "pi_pf_1",
+    });
   });
 
   it("does not double-fire restore enqueue when markPaid says updated=false (already PAID)", async () => {
@@ -247,10 +275,11 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
     });
     mockSubRetrieve.mockResolvedValue({
       id: "sub_1",
+      status: "active",
       items: { data: [{ price: { id: "price_pro" } }] },
       cancel_at: null,
     });
-    userFindFirstMock.mockResolvedValue({ id: "u_1" });
+    userFindManyMock.mockResolvedValue([{ id: "u_1" }]);
     userUpdateMock.mockResolvedValue({});
 
     const res = await POST(makeReq("{}", "sig"));

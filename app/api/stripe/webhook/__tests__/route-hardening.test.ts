@@ -1,0 +1,325 @@
+/**
+ * Hardening tests for POST /api/stripe/webhook (pre-launch fixes).
+ *
+ * Covers four confirmed bugs in the Stripe webhook handler:
+ *
+ *  1. [HIGH] customer.subscription.deleted/updated downgraded by customer only.
+ *     A still-active SECOND subscription must survive when an OLD sub cancels.
+ *     deactivatePro now guards the downgrade on
+ *     `stripeSubscriptionId = event.subscription.id`.
+ *
+ *  2. OWNER DECISION: a real cancellation/downgrade clears trialEndsAt (so a
+ *     trial-granted MAX never lingers after the user drops to FREE).
+ *
+ *  3. [MEDIUM] customer.subscription.created had a policy but no handler — it
+ *     now activates the plan for active/trialing subscriptions.
+ *
+ *  4. [MEDIUM] invoice.paid must NOT re-grant PRO/MAX for a canceled/unpaid
+ *     subscription (a late-settling final invoice cannot resurrect a paid
+ *     plan we already correctly downgraded).
+ *
+ *  5. [MEDIUM] checkout.session.async_payment_succeeded had no case — an async
+ *     portfolio payment now flips the portfolio to PAID.
+ *
+ * All side-effect modules are mocked — no real DB / Stripe / queue.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+// ── Mock stripe ────────────────────────────────────────────────────────────
+const mockConstructEvent = vi.fn();
+const mockSubRetrieve = vi.fn();
+const mockPlanForPriceId = vi.fn();
+vi.mock("@/lib/stripe", () => ({
+  planForPriceId: (...args: unknown[]) => mockPlanForPriceId(...args),
+  stripe: {
+    webhooks: {
+      constructEvent: (...args: unknown[]) => mockConstructEvent(...args),
+    },
+    subscriptions: {
+      retrieve: (...args: unknown[]) => mockSubRetrieve(...args),
+    },
+  },
+}));
+
+// ── Mock prisma ────────────────────────────────────────────────────────────
+const mockUserFindMany = vi.fn();
+const mockUserUpdate = vi.fn();
+const mockUserUpdateMany = vi.fn();
+const mockPortfolioFindUnique = vi.fn();
+const mockStripeEventUpsert = vi.fn();
+const mockStripeEventUpdate = vi.fn();
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: {
+      findMany: (...args: unknown[]) => mockUserFindMany(...args),
+      update: (...args: unknown[]) => mockUserUpdate(...args),
+      updateMany: (...args: unknown[]) => mockUserUpdateMany(...args),
+    },
+    portfolio: { findUnique: (...args: unknown[]) => mockPortfolioFindUnique(...args) },
+    portfolioJob: { create: vi.fn(), update: vi.fn() },
+    stripeEvent: {
+      upsert: (...args: unknown[]) => mockStripeEventUpsert(...args),
+      update: (...args: unknown[]) => mockStripeEventUpdate(...args),
+    },
+  },
+}));
+
+// ── Mock downstream side-effects ───────────────────────────────────────────
+const mockMarkPaid = vi.fn();
+vi.mock("@/lib/portfolio/lifecycle", () => ({
+  markPaid: (...args: unknown[]) => mockMarkPaid(...args),
+}));
+vi.mock("@/lib/portfolio/queue", () => ({ enqueuePortfolioJob: vi.fn() }));
+vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
+
+import { POST } from "../route";
+
+function makeReq(): NextRequest {
+  const headers = new Headers();
+  headers.set("stripe-signature", "sig");
+  return new NextRequest("https://example.com/api/stripe/webhook", {
+    method: "POST",
+    headers,
+    body: "{}",
+  });
+}
+
+describe("POST /api/stripe/webhook — hardening", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.STRIPE_WEBHOOK_SECRET = "whsec_test";
+    mockStripeEventUpsert.mockResolvedValue({ id: "ledger_1", succeeded: false });
+    mockStripeEventUpdate.mockResolvedValue({});
+    mockPlanForPriceId.mockReturnValue("PRO");
+    mockUserFindMany.mockResolvedValue([{ id: "user_1" }]);
+  });
+
+  // ── Bug 1: downgrade by the SPECIFIC subscription, not the customer ────────
+
+  it("downgrades only when the deleted sub is the user's CURRENT subscription", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_del_match",
+      type: "customer.subscription.deleted",
+      data: { object: { id: "sub_A", customer: "cus_1", status: "canceled" } },
+    });
+    // updateMany matched 1 row — the deleted sub WAS the current one.
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+
+    // The downgrade is gated on the event's subscription id.
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "user_1", stripeSubscriptionId: "sub_A" },
+        data: expect.objectContaining({ plan: "FREE" }),
+      }),
+    );
+  });
+
+  it("does NOT wipe the user to FREE when a stale OLD sub cancels but a second sub is live", async () => {
+    // User's current sub is sub_B (still active); a stale sub_A now cancels.
+    mockConstructEvent.mockReturnValue({
+      id: "evt_del_stale",
+      type: "customer.subscription.deleted",
+      data: { object: { id: "sub_A", customer: "cus_1", status: "canceled" } },
+    });
+    // The guarded updateMany matches 0 rows because the user's
+    // stripeSubscriptionId is sub_B, not the deleted sub_A.
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+
+    // It attempted the guarded write (which no-op'd) — and crucially the WHERE
+    // pins the event's sub id, so a non-matching sub can never downgrade.
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "user_1", stripeSubscriptionId: "sub_A" },
+      }),
+    );
+    // No unguarded user.update wipe path exists anymore.
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  // ── Bug 2: cancellation clears trialEndsAt ────────────────────────────────
+
+  it("clears trialEndsAt on a real cancellation (drops to FREE immediately)", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_del_trial",
+      type: "customer.subscription.deleted",
+      data: { object: { id: "sub_A", customer: "cus_1", status: "canceled" } },
+    });
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+
+    await POST(makeReq());
+
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          plan: "FREE",
+          stripeSubscriptionId: null,
+          stripePriceId: null,
+          planExpiresAt: null,
+          trialEndsAt: null,
+        }),
+      }),
+    );
+  });
+
+  it("subscription.updated → canceled also routes through the guarded downgrade", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_upd_canceled",
+      type: "customer.subscription.updated",
+      data: { object: { id: "sub_A", customer: "cus_1", status: "canceled" } },
+    });
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "user_1", stripeSubscriptionId: "sub_A" },
+        data: expect.objectContaining({ plan: "FREE", trialEndsAt: null }),
+      }),
+    );
+  });
+
+  // ── Bug 3: customer.subscription.created activates ────────────────────────
+
+  it("activates the plan on customer.subscription.created (active)", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_created",
+      type: "customer.subscription.created",
+      data: {
+        object: {
+          id: "sub_new",
+          customer: "cus_1",
+          status: "active",
+          cancel_at: null,
+          items: { data: [{ price: { id: "price_pro" } }] },
+        },
+      },
+    });
+    mockPlanForPriceId.mockReturnValue("PRO");
+    mockUserUpdate.mockResolvedValue({});
+
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          plan: "PRO",
+          stripeSubscriptionId: "sub_new",
+        }),
+      }),
+    );
+  });
+
+  it("does NOT activate on customer.subscription.created when status is incomplete", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_created_incomplete",
+      type: "customer.subscription.created",
+      data: {
+        object: {
+          id: "sub_new",
+          customer: "cus_1",
+          status: "incomplete",
+          items: { data: [{ price: { id: "price_pro" } }] },
+        },
+      },
+    });
+
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  // ── Bug 4: invoice.paid does not re-grant a canceled subscription ─────────
+
+  it("ignores invoice.paid when the subscription is no longer active/trialing", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_invoice_canceled_sub",
+      type: "invoice.paid",
+      data: {
+        object: {
+          customer: "cus_1",
+          id: "in_1",
+          parent: { subscription_details: { subscription: "sub_dead" } },
+        },
+      },
+    });
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_dead",
+      status: "canceled",
+      cancel_at: null,
+      items: { data: [{ price: { id: "price_pro" } }] },
+    });
+
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+    // No re-activation for a canceled subscription.
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  it("still grants PRO on invoice.paid for an active subscription", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_invoice_active_sub",
+      type: "invoice.paid",
+      data: {
+        object: {
+          customer: "cus_1",
+          id: "in_2",
+          parent: { subscription_details: { subscription: "sub_live" } },
+        },
+      },
+    });
+    mockSubRetrieve.mockResolvedValue({
+      id: "sub_live",
+      status: "active",
+      cancel_at: null,
+      items: { data: [{ price: { id: "price_pro" } }] },
+    });
+    mockUserUpdate.mockResolvedValue({});
+
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+    expect(mockUserUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ plan: "PRO" }),
+      }),
+    );
+  });
+
+  // ── Bug 5: async portfolio payment flips to PAID ──────────────────────────
+
+  it("flips a portfolio to PAID on checkout.session.async_payment_succeeded", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_async_pf",
+      type: "checkout.session.async_payment_succeeded",
+      data: {
+        object: {
+          id: "cs_pf_1",
+          mode: "payment",
+          payment_status: "paid",
+          payment_intent: "pi_1",
+          metadata: { portfolioId: "pf_1", kind: "portfolio" },
+        },
+      },
+    });
+    mockPortfolioFindUnique.mockResolvedValue({
+      id: "pf_1",
+      stripeCheckoutSessionId: "cs_pf_1",
+    });
+    mockMarkPaid.mockResolvedValue({ updated: true, wasTakenDown: false });
+
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+    expect(mockMarkPaid).toHaveBeenCalledWith({
+      portfolioId: "pf_1",
+      stripeCheckoutSessionId: "cs_pf_1",
+      stripePaymentIntentId: "pi_1",
+    });
+  });
+});

@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { engagementQueue } from "@/lib/queue";
+import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 import { z } from "zod";
 
 const engagementBodySchema = z.object({
@@ -55,6 +56,16 @@ export async function POST(
 ) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // Warm-up / engagement bot is shelved (ban-risk). This legacy route started
+  // a session WITHOUT consulting the kill switch — a direct bypass of the
+  // feature flag that gates the bot everywhere else. Refuse while disabled.
+  if (!WARMUP_FEATURE_ENABLED) {
+    return NextResponse.json(
+      { error: "Engagement / warm-up is temporarily unavailable." },
+      { status: 403 },
+    );
+  }
 
   const { id } = await params;
 

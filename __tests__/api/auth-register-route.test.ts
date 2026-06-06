@@ -1,0 +1,217 @@
+/**
+ * Tests for POST /api/auth/register — handler-level integration test.
+ *
+ * Covers two pre-launch hardening fixes in app/api/auth/register/route.ts:
+ *
+ *   1. Email canonicalization on write — a mixed-case / padded address is
+ *      lowercased + trimmed before the Prisma lookup AND the create/update +
+ *      verification-email send, so case-variant duplicate User rows can no
+ *      longer be created and the suppression/login lookups stay aligned.
+ *
+ *   2. Re-registration consistency — re-registering over an UNVERIFIED account
+ *      fully re-applies role/plan/trial/brand fields (no role/plan desync),
+ *      instead of only rewriting passwordHash/name/verificationCode.
+ *
+ * The session is N/A (register is public). Rate-limit, Prisma, the
+ * verification-email send, bcrypt and the Stripe trial constant are mocked so
+ * the test is deterministic and needs no live DB / Redis / network.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+// ─── Mocks ──────────────────────────────────────────────────────────────────
+
+const userFindUniqueMock = vi.fn();
+const userCreateMock = vi.fn();
+const userUpdateMock = vi.fn();
+const checkRateLimitMock = vi.fn();
+const sendVerificationEmailMock = vi.fn();
+
+vi.mock("@/lib/prisma", () => ({
+  prisma: {
+    user: {
+      findUnique: (args: unknown) => userFindUniqueMock(args),
+      create: (args: unknown) => userCreateMock(args),
+      update: (args: unknown) => userUpdateMock(args),
+    },
+  },
+}));
+
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: (...args: unknown[]) => checkRateLimitMock(...args),
+  getClientIp: () => "203.0.113.7",
+}));
+
+vi.mock("@/lib/notifications", () => ({
+  sendVerificationEmail: (...args: unknown[]) => sendVerificationEmailMock(...args),
+}));
+
+vi.mock("@/lib/stripe", () => ({
+  TRIAL_DURATION_MS: 7 * 24 * 60 * 60 * 1000,
+}));
+
+// bcrypt.hash is async + CPU heavy; stub it to a deterministic value so the
+// test is fast and we can assert the stored hash without a real KDF run.
+vi.mock("bcryptjs", () => ({
+  default: { hash: vi.fn(async () => "hashed-pw") },
+}));
+
+// Import AFTER mocks are wired so the route picks up the mocked modules.
+import { POST } from "@/app/api/auth/register/route";
+
+function makeRequest(body: unknown): NextRequest {
+  return new NextRequest("http://localhost/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  checkRateLimitMock.mockResolvedValue({ allowed: true });
+  userFindUniqueMock.mockResolvedValue(null);
+  userCreateMock.mockResolvedValue({ id: "user-1" });
+  userUpdateMock.mockResolvedValue({ id: "user-1" });
+  sendVerificationEmailMock.mockResolvedValue(undefined);
+});
+
+describe("POST /api/auth/register — email canonicalization", () => {
+  it("lowercases + trims the email before the existence lookup", async () => {
+    const res = await POST(makeRequest({ email: "  Foo@Bar.COM ", password: "password123" }));
+    expect(res.status).toBe(200);
+
+    // The duplicate-check lookup must run on the canonical address, otherwise
+    // Foo@Bar.com and foo@bar.com become two distinct rows.
+    expect(userFindUniqueMock).toHaveBeenCalledWith({ where: { email: "foo@bar.com" } });
+  });
+
+  it("stores the canonical email on create", async () => {
+    await POST(makeRequest({ email: "MixedCase@Example.com", password: "password123" }));
+
+    expect(userCreateMock).toHaveBeenCalledTimes(1);
+    const createArg = userCreateMock.mock.calls[0][0] as { data: { email: string } };
+    expect(createArg.data.email).toBe("mixedcase@example.com");
+  });
+
+  it("sends the verification email to the canonical address", async () => {
+    await POST(makeRequest({ email: "Foo@Bar.com", password: "password123" }));
+
+    expect(sendVerificationEmailMock).toHaveBeenCalledTimes(1);
+    expect(sendVerificationEmailMock.mock.calls[0][0]).toBe("foo@bar.com");
+  });
+
+  it("matches an existing lowercase row even when the request is mixed-case (no duplicate row)", async () => {
+    // A row already exists under the canonical email and is unverified.
+    userFindUniqueMock.mockResolvedValue({
+      id: "user-1",
+      email: "foo@bar.com",
+      emailVerified: null,
+      role: "CREATOR",
+    });
+
+    const res = await POST(makeRequest({ email: "FOO@BAR.com", password: "newpassword123" }));
+    expect(res.status).toBe(200);
+
+    // Must UPDATE the canonical row, not CREATE a case-variant duplicate.
+    expect(userCreateMock).not.toHaveBeenCalled();
+    expect(userUpdateMock).toHaveBeenCalledTimes(1);
+    const updateArg = userUpdateMock.mock.calls[0][0] as { where: { email: string } };
+    expect(updateArg.where.email).toBe("foo@bar.com");
+  });
+
+  it("returns 409 for an already-verified canonical email regardless of input case", async () => {
+    userFindUniqueMock.mockResolvedValue({
+      id: "user-1",
+      email: "foo@bar.com",
+      emailVerified: new Date(),
+    });
+
+    const res = await POST(makeRequest({ email: "Foo@Bar.COM", password: "password123" }));
+    expect(res.status).toBe(409);
+    expect(userUpdateMock).not.toHaveBeenCalled();
+    expect(userCreateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/auth/register — re-registration consistency", () => {
+  it("re-applies role/plan/trial when re-registering CREATOR over an unverified BRAND", async () => {
+    // Pre-existing UNVERIFIED account that was a BRAND with seats=5.
+    userFindUniqueMock.mockResolvedValue({
+      id: "user-1",
+      email: "switcher@example.com",
+      emailVerified: null,
+      role: "BRAND",
+      plan: "FREE",
+      brandSeats: 5,
+    });
+
+    const res = await POST(
+      makeRequest({ email: "switcher@example.com", password: "password123", role: "CREATOR" }),
+    );
+    expect(res.status).toBe(200);
+    expect(userUpdateMock).toHaveBeenCalledTimes(1);
+
+    const data = (userUpdateMock.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    // Role/plan/trial must be reset — not left stale at BRAND/FREE.
+    expect(data.role).toBe("CREATOR");
+    expect(data.plan).toBe("MAX");
+    expect(data.trialEndsAt).toBeInstanceOf(Date);
+    // Brand fields cleared for a CREATOR; seats reset to the non-null default.
+    expect(data.brandName).toBeNull();
+    expect(data.brandRole).toBeNull();
+    expect(data.brandCompanySize).toBeNull();
+    expect(data.brandSeats).toBe(1);
+    // Credentials still rotated.
+    expect(data.passwordHash).toBe("hashed-pw");
+  });
+
+  it("populates brand fields when creating a fresh BRAND account", async () => {
+    await POST(
+      makeRequest({
+        email: "brand@example.com",
+        password: "password123",
+        role: "BRAND",
+        brandName: "Acme",
+        brandRole: "CMO",
+        brandCompanySize: "11-50",
+        brandSeats: 3,
+      }),
+    );
+
+    expect(userCreateMock).toHaveBeenCalledTimes(1);
+    const data = (userCreateMock.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data.role).toBe("BRAND");
+    expect(data.brandName).toBe("Acme");
+    expect(data.brandRole).toBe("CMO");
+    expect(data.brandCompanySize).toBe("11-50");
+    expect(data.brandSeats).toBe(3);
+  });
+
+  it("re-applies BRAND fields when re-registering BRAND over an unverified CREATOR", async () => {
+    userFindUniqueMock.mockResolvedValue({
+      id: "user-1",
+      email: "up@example.com",
+      emailVerified: null,
+      role: "CREATOR",
+      brandName: null,
+      brandSeats: 1,
+    });
+
+    await POST(
+      makeRequest({
+        email: "up@example.com",
+        password: "password123",
+        role: "BRAND",
+        brandName: "Beta",
+        brandSeats: 4,
+      }),
+    );
+
+    expect(userUpdateMock).toHaveBeenCalledTimes(1);
+    const data = (userUpdateMock.mock.calls[0][0] as { data: Record<string, unknown> }).data;
+    expect(data.role).toBe("BRAND");
+    expect(data.brandName).toBe("Beta");
+    expect(data.brandSeats).toBe(4);
+  });
+});

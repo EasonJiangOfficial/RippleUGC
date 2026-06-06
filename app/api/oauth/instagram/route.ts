@@ -17,6 +17,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
 import {
   getProvider,
   resolveProviderForNewConnection,
@@ -32,7 +33,18 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const email = session?.user?.email ?? null;
 
   const { searchParams } = new URL(req.url);
-  const campaignId = searchParams.get("campaignId") || null;
+  const rawCampaignId = searchParams.get("campaignId") || null;
+  // IDOR defense-in-depth: never embed an unowned campaignId into the OAuth
+  // state / return URL. The callback also re-validates ownership, but checking
+  // here means a flow can't even be started pre-loaded with a victim's campaign.
+  const campaignId =
+    rawCampaignId &&
+    (await prisma.campaign.findFirst({
+      where: { id: rawCampaignId, userId: userId! },
+      select: { id: true },
+    }))
+      ? rawCampaignId
+      : null;
 
   const providerName = resolveProviderForNewConnection({
     adminRole,

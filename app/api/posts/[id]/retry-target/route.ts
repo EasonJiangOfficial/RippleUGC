@@ -66,6 +66,29 @@ export async function POST(
     return NextResponse.json({ error: "Account is disconnected. Reconnect first." }, { status: 400 });
   }
 
+  // Provider-eligibility guard — mirror the worker publish loop (worker/index.ts
+  // ~L768). DIRECT providers publish through OUR platform apps and are only
+  // allowed for reviewer accounts during App Review. Without this, a user who
+  // connected as REVIEWER and was later demoted could publish through a direct
+  // app via the retry button, bypassing the worker's guard and risking the apps
+  // getting flagged.
+  const DIRECT_PROVIDERS = ["META_DIRECT", "TIKTOK_DIRECT", "YOUTUBE_DIRECT"];
+  if (DIRECT_PROVIDERS.includes(account.provider)) {
+    const owner = await prisma.user.findUnique({
+      where: { id: userId! },
+      select: { adminRole: true },
+    });
+    if (owner?.adminRole !== "REVIEWER") {
+      return NextResponse.json(
+        {
+          error:
+            "This account is on a direct provider but is no longer reviewer-eligible — disconnect and reconnect it to re-route through Post for Me.",
+        },
+        { status: 403 },
+      );
+    }
+  }
+
   // Platform-config validation runs BEFORE the atomic claim. If it ran
   // after, a FAILED target that fails validation would be stranded in
   // PUBLISHING (the worker treats PUBLISHING targets as in-flight and skips

@@ -8,7 +8,15 @@ import { randomInt } from "crypto";
 import { TRIAL_DURATION_MS } from "@/lib/stripe";
 
 const registerSchema = z.object({
-  email: z.string().email(),
+  // Canonicalize the email at the validation boundary: trim + lowercase BEFORE
+  // `.email()` so a padded/mixed-case address (`  Foo@Bar.COM `) is normalised
+  // to `foo@bar.com` rather than rejected for the stray whitespace, and so the
+  // unique-constraint/lookup key is always the canonical form. The column is
+  // plain `String @unique` (case-sensitive, not citext), so without this
+  // `Foo@x.com` and `foo@x.com` would create two distinct User rows and split
+  // the login/suppression/entitlement lookups. Zod applies `.trim()` /
+  // `.toLowerCase()` transforms before the `.email()` check.
+  email: z.string().trim().toLowerCase().email(),
   password: z.string().min(8, "Password must be at least 8 characters"),
   name: z.string().min(1).optional(),
   role: z.enum(["CREATOR", "BRAND"]).optional().default("CREATOR"),
@@ -39,6 +47,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // `email` is already trim+lowercased by the schema transform above, so it
+    // is the canonical form for the lookup, the create/update write and the
+    // verification-email send below. This keeps register's write boundary
+    // aligned with the lowercased suppression/login/entitlement lookups
+    // elsewhere (see lib/email/outbox.ts normaliseEmail and the
+    // email-suppression post-mortem) and prevents case-variant duplicate rows.
     const { email, password, name, role, brandName, brandRole, brandCompanySize, brandSeats } = parsed.data;
 
     const existing = await prisma.user.findUnique({ where: { email } });
@@ -53,10 +67,40 @@ export async function POST(req: NextRequest) {
     const verificationCode = randomInt(100000, 1000000).toString();
     const verificationExpiry = new Date(Date.now() + 15 * 60 * 1000); // 15 min
 
+    // Role/plan/trial + brand fields that define a fresh (re-)registration.
+    // Shared between the create and unverified-update branches so that
+    // re-registering over an UNVERIFIED account fully re-applies the chosen
+    // role/plan instead of leaving the original ones stale. Previously the
+    // update branch only rewrote passwordHash/name/verificationCode, so e.g.
+    // re-registering CREATOR over an unverified BRAND left role=BRAND and a
+    // stale trial — a deterministic desync independent of any attacker.
+    // (The account is still unverified, so no verified user is affected; the
+    // verification code is only emailed to the real address owner.)
+    const registrationDefaults = {
+      role,
+      plan: "MAX" as const,
+      trialEndsAt: new Date(Date.now() + TRIAL_DURATION_MS),
+      // Always (re)set brand fields so switching role away from BRAND clears
+      // them and switching to BRAND populates them consistently.
+      brandName: role === "BRAND" ? brandName || name : null,
+      brandRole: role === "BRAND" ? (brandRole ?? null) : null,
+      brandCompanySize: role === "BRAND" ? (brandCompanySize ?? null) : null,
+      // brandSeats is a non-nullable Int (@default(1)); reset to the default
+      // for non-BRAND so re-registration as CREATOR doesn't keep a stale seat
+      // count from a prior BRAND attempt.
+      brandSeats: role === "BRAND" ? (brandSeats ?? 1) : 1,
+    };
+
     if (existing && !existing.emailVerified) {
       await prisma.user.update({
         where: { email },
-        data: { passwordHash, name, verificationCode, verificationExpiry },
+        data: {
+          passwordHash,
+          name,
+          verificationCode,
+          verificationExpiry,
+          ...registrationDefaults,
+        },
       });
     } else {
       await prisma.user.create({
@@ -64,17 +108,9 @@ export async function POST(req: NextRequest) {
           email,
           passwordHash,
           name,
-          role,
           verificationCode,
           verificationExpiry,
-          plan: "MAX",
-          trialEndsAt: new Date(Date.now() + TRIAL_DURATION_MS),
-          ...(role === "BRAND" ? {
-            brandName: brandName || name,
-            brandRole: brandRole,
-            brandCompanySize: brandCompanySize,
-            brandSeats: brandSeats ?? 1,
-          } : {}),
+          ...registrationDefaults,
         },
       });
     }
