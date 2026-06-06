@@ -4,7 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, ImageOff, Link2Off, Plus, Search, Trash2 } from "lucide-react";
 import { AssetUploader } from "@/components/portfolio/AssetUploader";
 import { TextField, TextAreaField, TagInput } from "@/components/portfolio/FormFields";
-import { PORTFOLIO_LIMITS } from "@/lib/portfolio/schema";
+import {
+  PORTFOLIO_LIMITS,
+  EXAMPLE_VIDEO_MAX_BYTES,
+} from "@/lib/portfolio/schema";
 import {
   attachEntryToLibrary,
   convertEntryToCustom,
@@ -299,49 +302,64 @@ export function MetricsStep({ draft, update }: StepProps) {
 
 export function ViralStep({ draft, update }: StepProps) {
   const screenshots = draft.viralScreenshots ?? [];
+  const videos = draft.exampleVideos ?? [];
+
+  // Apply a brand/viewCount patch to one item in an asset list, normalising
+  // empty strings back to `undefined` so the brief never carries blanks.
+  // Shared by the screenshot and video detail rows.
+  const patchMeta = <T extends { brand?: string; viewCount?: string }>(
+    list: T[],
+    idx: number,
+    patch: { brand?: string; viewCount?: string },
+  ): T[] =>
+    list.map((item, i) =>
+      i === idx
+        ? {
+            ...item,
+            brand:
+              patch.brand !== undefined
+                ? patch.brand.trim()
+                  ? patch.brand
+                  : undefined
+                : item.brand,
+            viewCount:
+              patch.viewCount !== undefined
+                ? patch.viewCount.trim()
+                  ? patch.viewCount
+                  : undefined
+                : item.viewCount,
+          }
+        : item,
+    );
 
   const patchScreenshot = (
     idx: number,
     patch: { brand?: string; viewCount?: string },
   ): void => {
-    update({
-      viralScreenshots: screenshots.map((s, i) =>
-        i === idx
-          ? {
-              ...s,
-              // `undefined` keeps the field optional/cleared rather than
-              // persisting empty strings into the brief.
-              brand:
-                patch.brand !== undefined
-                  ? patch.brand.trim()
-                    ? patch.brand
-                    : undefined
-                  : s.brand,
-              viewCount:
-                patch.viewCount !== undefined
-                  ? patch.viewCount.trim()
-                    ? patch.viewCount
-                    : undefined
-                  : s.viewCount,
-            }
-          : s,
-      ),
-    });
+    update({ viralScreenshots: patchMeta(screenshots, idx, patch) });
+  };
+
+  const patchVideo = (
+    idx: number,
+    patch: { brand?: string; viewCount?: string },
+  ): void => {
+    update({ exampleVideos: patchMeta(videos, idx, patch) });
   };
 
   return (
     <div className="space-y-4">
       <div>
-        <p className="text-sm font-medium">Screenshots of your best content</p>
+        <p className="text-sm font-medium">Your best work</p>
         <p className="-mt-0.5 text-xs text-[var(--glass-text-muted)]">
-          Upload a screenshot per piece. Tag each one with the brand it was
-          made for (optional) and its organic view count (optional) — these
-          render as captions beneath the image on your portfolio.
+          Add screenshots and/or short video clips of your standout content.
+          Tag each one with the brand it was made for (optional) and its
+          organic view count (optional) — both render as captions on your
+          portfolio, mixed into one showcase grid.
         </p>
       </div>
 
       <AssetUploader
-        label="Viral / standout screenshots"
+        label="Screenshots"
         max={PORTFOLIO_LIMITS.maxViralScreenshots}
         value={screenshots}
         onChange={(next) => update({ viralScreenshots: next })}
@@ -385,6 +403,62 @@ export function ViralStep({ draft, update }: StepProps) {
                     }
                     placeholder="Views, e.g. 880k+"
                     aria-label={`View count for screenshot ${idx + 1}`}
+                    maxLength={32}
+                    className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm sm:w-36"
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <AssetUploader
+        label="Video clips"
+        max={PORTFOLIO_LIMITS.maxExampleVideos}
+        value={videos}
+        onChange={(next) => update({ exampleVideos: next })}
+        accept="video/mp4,video/quicktime,video/webm"
+        maxBytes={EXAMPLE_VIDEO_MAX_BYTES}
+        hint="MP4, MOV or WebM up to 50 MB — short, compressed clips load fastest"
+        noun="video"
+      />
+
+      {videos.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-[var(--glass-text-muted)]">
+            Per-video details (optional)
+          </p>
+          {videos.map((clip, idx) => {
+            const idTail =
+              clip.storagePath.split("/").pop()?.slice(0, 18) ??
+              `Video ${idx + 1}`;
+            return (
+              <div
+                key={clip.storagePath}
+                className="space-y-2 rounded-lg border border-[var(--input-border)] bg-[var(--surface)] p-3"
+              >
+                <p className="font-mono text-xs text-[var(--glass-text-dim)]">
+                  {idTail}
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    value={clip.brand ?? ""}
+                    onChange={(e) =>
+                      patchVideo(idx, { brand: e.target.value })
+                    }
+                    placeholder="Brand (optional)"
+                    aria-label={`Brand for video ${idx + 1}`}
+                    maxLength={80}
+                    className="flex-1 rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm"
+                  />
+                  <input
+                    value={clip.viewCount ?? ""}
+                    onChange={(e) =>
+                      patchVideo(idx, { viewCount: e.target.value })
+                    }
+                    placeholder="Views, e.g. 880k+"
+                    aria-label={`View count for video ${idx + 1}`}
                     maxLength={32}
                     className="w-full rounded-lg border border-[var(--input-border)] bg-[var(--input-bg)] px-3 py-2 text-sm sm:w-36"
                   />

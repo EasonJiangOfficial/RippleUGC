@@ -18,6 +18,7 @@ export type AssetKind =
   | "LIFESTYLE"
   | "METRIC_SCREENSHOT"
   | "VIRAL_SCREENSHOT"
+  | "EXAMPLE_VIDEO"
   | "BRAND_LOGO"
   | "HERO_BG";
 

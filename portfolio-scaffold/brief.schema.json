@@ -88,6 +88,12 @@
           "maxItems": 20,
           "items": { "$ref": "#/definitions/AssetRef" }
         },
+        "exampleVideos": {
+          "description": "Self-hosted video clips for the 'best work' showcase, each with an optional brand + view count. Rendered as native <video> in the generated site (never social embeds), merged with viralScreenshots into one ExampleUGC grid.",
+          "type": "array",
+          "maxItems": 6,
+          "items": { "$ref": "#/definitions/VideoAssetRef" }
+        },
         "brands": {
           "type": "array",
           "maxItems": 30,
@@ -129,6 +135,42 @@
         },
         "viewCount": {
           "description": "Organic view-count display string, kept verbatim. Only meaningful for VIRAL_SCREENSHOT slots.",
+          "type": "string",
+          "maxLength": 32
+        }
+      }
+    },
+    "VideoAssetRef": {
+      "description": "An uploaded EXAMPLE_VIDEO clip (form.exampleVideos[]). Same shape as AssetRef but with a video mimeType and a larger size ceiling (50 MB). The buildBrief step downloads each to assets/<localFile>; the scaffold plays it with a native <video>.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["storagePath", "mimeType", "sizeBytes"],
+      "properties": {
+        "storagePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^portfolio-assets/"
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^video/(mp4|quicktime|webm)$"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 52428800
+        },
+        "caption": { "type": "string", "maxLength": 280 },
+        "brand": {
+          "description": "Brand/client this clip was made for. Renders as a chip; grouped by BrandBreakdown.",
+          "type": "string",
+          "maxLength": 80
+        },
+        "viewCount": {
+          "description": "Organic view-count display string, kept verbatim (e.g. '880k+').",
           "type": "string",
           "maxLength": 32
         }
@@ -232,6 +274,7 @@
             "LIFESTYLE",
             "METRIC_SCREENSHOT",
             "VIRAL_SCREENSHOT",
+            "EXAMPLE_VIDEO",
             "BRAND_LOGO",
             "HERO_BG"
           ]
@@ -248,12 +291,12 @@
         "mimeType": { "type": "string", "minLength": 1, "maxLength": 128 },
         "caption": { "type": ["string", "null"], "maxLength": 280 },
         "brand": {
-          "description": "Brand/client this asset was created for. Only meaningful for VIRAL_SCREENSHOT; null on every other kind.",
+          "description": "Brand/client this asset was created for. Meaningful for VIRAL_SCREENSHOT and EXAMPLE_VIDEO; null on every other kind.",
           "type": ["string", "null"],
           "maxLength": 80
         },
         "viewCount": {
-          "description": "Organic view-count display string. Only meaningful for VIRAL_SCREENSHOT; null on every other kind.",
+          "description": "Organic view-count display string. Meaningful for VIRAL_SCREENSHOT and EXAMPLE_VIDEO; null on every other kind.",
           "type": ["string", "null"],
           "maxLength": 32
         },
