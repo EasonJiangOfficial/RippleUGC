@@ -29,6 +29,7 @@ import {
   Eye,
   AlertCircle,
   Building2,
+  Library,
 } from "lucide-react";
 import { useInView } from "framer-motion";
 import { Toggle } from "@/components/ui/Toggle";
@@ -819,7 +820,6 @@ const TIMELINE_STEPS = [
   { step: "Finding Inspiration", icon: Sparkles, automated: true },
   { step: "Filming", icon: Play, automated: false },
   { step: "Editing", icon: LayoutGrid, automated: false },
-  { step: "Getting Feedback", icon: MessageSquare, automated: true },
   // (hidden: auto-warmup feature disabled in UI)
   // { step: "Warming Up Account", icon: Zap, automated: true },
   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
@@ -1222,13 +1222,13 @@ const smallFeatures = [
     iconColor: "text-violet-600",
   },
   {
-    icon: MessageSquare,
-    title: "Automatic Feedback via Discord",
-    desc: "Get real-time post notifications and failure alerts sent directly to your Discord server. Stay in the loop without checking the dashboard.",
-    image: "/features/discord-feedback.webp",
-    placeholder: "Discord bot notifications showing real-time post success and failure alerts",
-    iconBg: "bg-indigo-50",
-    iconColor: "text-indigo-600",
+    icon: Library,
+    title: "Inspiration Library & Research Agent",
+    desc: "Save trending videos to your library and ask the AI research agent what's working — winning formats, hooks, and niches pulled from real creators.",
+    image: "/features/inspiration-scraper.webp",
+    placeholder: "Inspiration library of saved trending videos with an AI research agent answering what's working",
+    iconBg: "bg-fuchsia-50",
+    iconColor: "text-fuchsia-600",
   },
   // (hidden: auto-warmup feature disabled in UI — "Auto Engagement Warmup Bot"
   // landing feature removed.)
@@ -1652,7 +1652,6 @@ export default function LandingPage() {
                   { step: "Finding Inspiration", icon: Sparkles, automated: true },
                   { step: "Filming", icon: Play, automated: false },
                   { step: "Editing", icon: LayoutGrid, automated: false },
-                  { step: "Getting Feedback", icon: MessageSquare, automated: true },
                   // (hidden: auto-warmup feature disabled in UI)
                   // { step: "Warming Up Account", icon: Zap, automated: true },
                   { step: "Posting", icon: CloudUpload, automated: true, note: "Doesn't affect views" },
@@ -2312,25 +2311,26 @@ export default function LandingPage() {
                       </div>
                     </div>
                   )}
-                  {f.title === "Automatic Feedback via Discord" && (
+                  {f.title === "Inspiration Library & Research Agent" && (
                     <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-                      <div className="space-y-2">
-                        {[
-                          { platform: "TikTok", status: "Published", color: "text-emerald-500", account: "@creator1" },
-                          { platform: "Instagram", status: "Pending", color: "text-amber-500", account: "@creator2" },
-                        ].map((item, i) => (
-                          <div key={i} className="bg-white rounded-lg px-2.5 py-2 border border-gray-100">
-                            <div className="flex items-center justify-between mb-1">
-                              <span className="text-[10px] font-medium text-gray-700">{item.platform}</span>
-                              <span className={`text-[9px] font-medium ${item.color}`}>{item.status}</span>
-                            </div>
-                            <p className="text-[9px] text-gray-400">{item.account} · Sent to #approvals</p>
+                      <div className="grid grid-cols-3 gap-1.5 mb-2">
+                        {["2.4M", "890K", "1.1M"].map((v, i) => (
+                          <div
+                            key={i}
+                            className="aspect-[9/16] rounded-md bg-gradient-to-br from-fuchsia-100 to-violet-100 flex items-end p-1"
+                          >
+                            <span className="text-[8px] font-semibold text-gray-600">{v} views</span>
                           </div>
                         ))}
-                        <div className="flex items-center gap-1.5 text-[9px] text-gray-400 pt-1">
-                          <div className="w-3 h-3 rounded-full bg-indigo-100 flex items-center justify-center"><span className="text-[6px] text-indigo-600">D</span></div>
-                          Notifications via Discord
+                      </div>
+                      <div className="bg-white rounded-lg px-2.5 py-2 border border-gray-100">
+                        <div className="flex items-center gap-1.5 mb-1">
+                          <div className="w-3 h-3 rounded-full bg-fuchsia-100 flex items-center justify-center"><span className="text-[6px] font-semibold text-fuchsia-600">AI</span></div>
+                          <span className="text-[10px] font-medium text-gray-700">Research agent</span>
                         </div>
+                        <p className="text-[9px] text-gray-500 leading-snug">
+                          &ldquo;A hook in the first 2s plus a question caption is driving the most saves in your niche right now.&rdquo;
+                        </p>
                       </div>
                     </div>
                   )}
