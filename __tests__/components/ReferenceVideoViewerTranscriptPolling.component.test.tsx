@@ -1,0 +1,201 @@
+// @vitest-environment jsdom
+/**
+ * ReferenceVideoViewer — async (worker-based) transcript polling.
+ *
+ * The /api/transcribe route now answers one of three ways (shared contract):
+ *   200 { transcript }            → ready (cached or produced inline).
+ *   202 { status: "processing" }  → a worker job was enqueued; poll again.
+ *   4xx/5xx { error }             → hard failure; stop.
+ *
+ * This file covers the 202 → 200 happy path: the button must enter the
+ * "Transcribing…" state, show the "up to a minute" helper line, re-POST the
+ * same endpoint every 5s, and render the transcript once a 200 lands. We
+ * drive the 5s poll with vitest fake timers.
+ *
+ * NB: a fresh fetch mock + a unique videoId per test keeps each case isolated
+ * from the module-level transcriptCache (which persists across renders).
+ */
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import { ReferenceVideoViewer } from '@/components/posts/ReferenceVideoViewer';
+import { ToastProvider } from '@/lib/toast-context';
+import type { ReferenceVideoSnapshot } from '@/lib/planner/reference-video';
+import type { ReactNode } from 'react';
+
+function withToast(node: ReactNode) {
+  return <ToastProvider>{node}</ToastProvider>;
+}
+
+const snapshot: ReferenceVideoSnapshot = {
+  title: 'Creator skincare routine',
+  thumbnailUrl: 'https://example.com/thumb.jpg',
+  videoUrl: 'https://example.com/clip.mp4',
+  postUrl: 'https://example.com/p/abc',
+  platform: 'TIKTOK',
+  createdAt: '2026-05-01T00:00:00.000Z',
+};
+
+function renderViewer(videoId: string) {
+  return render(
+    withToast(
+      <ReferenceVideoViewer
+        open
+        onClose={() => {}}
+        snapshot={snapshot}
+        // Transcript is only enabled for PUBLIC_CREATOR_VIDEO.
+        referenceType="PUBLIC_CREATOR_VIDEO"
+        referenceVideoId={videoId}
+        onUnlink={async () => true}
+      />,
+    ),
+  );
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as Response;
+}
+
+describe('<ReferenceVideoViewer /> — async transcript polling', () => {
+  let fetchSpy: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('polls after a 202 {processing} and renders the transcript on the next 200', async () => {
+    // First POST → enqueued (202); second POST (after the 5s poll) → ready.
+    fetchSpy
+      .mockResolvedValueOnce(jsonResponse(202, { status: 'processing' }))
+      .mockResolvedValueOnce(jsonResponse(200, { transcript: 'hello' }));
+
+    renderViewer('creator-async-1');
+
+    const btn = screen.getByRole('button', { name: /generate transcript/i });
+
+    // Click → first POST fires and resolves to 202. Flush the microtasks so
+    // the component processes the response and schedules the poll.
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+
+    // Spinner state + the "up to a minute" helper line are visible, and the
+    // endpoint was hit exactly once so far. (The disabled button's accessible
+    // name flips to "Transcribing…" while the worker job is in flight.)
+    expect(
+      screen.getByRole('button', { name: /transcribing…/i }),
+    ).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /this can take up to a minute/i,
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][0]).toBe('/api/transcribe');
+    expect(JSON.parse(fetchSpy.mock.calls[0][1].body as string)).toEqual({
+      videoId: 'creator-async-1',
+    });
+
+    // No transcript yet.
+    expect(screen.queryByText('hello')).not.toBeInTheDocument();
+
+    // Advance past the 5s poll interval → second POST fires and returns 200.
+    // advanceTimersByTimeAsync flushes the chained microtasks too, so the
+    // transcript is committed by the time it resolves.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('hello')).toBeInTheDocument();
+
+    // Loop terminated: spinner gone, helper line cleared, button back to the
+    // "Show transcript" affordance.
+    expect(
+      screen.queryByRole('button', { name: /transcribing…/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /show transcript/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('stops polling and surfaces the error on a 4xx during polling', async () => {
+    fetchSpy
+      .mockResolvedValueOnce(jsonResponse(202, { status: 'processing' }))
+      .mockResolvedValueOnce(jsonResponse(415, { error: 'Unsupported media type.' }));
+
+    renderViewer('creator-async-2');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /generate transcript/i }));
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/unsupported media type/i)).toBeInTheDocument();
+    // Spinner off and no further polls happen even after more time passes.
+    expect(
+      screen.queryByRole('button', { name: /transcribing…/i }),
+    ).not.toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears the pending poll when the video changes (no leaked timer / stale write)', async () => {
+    // First video: 202 then a (never-reached) 200. The poll is scheduled but
+    // we swap the videoId before it fires.
+    fetchSpy
+      .mockResolvedValueOnce(jsonResponse(202, { status: 'processing' }))
+      .mockResolvedValue(jsonResponse(200, { transcript: 'stale-transcript' }));
+
+    const view = renderViewer('creator-async-3a');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /generate transcript/i }));
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Swap the underlying video — the reset effect must cancel the scheduled
+    // poll so the stale 200 never lands on the new video.
+    view.rerender(
+      withToast(
+        <ReferenceVideoViewer
+          open
+          onClose={() => {}}
+          snapshot={snapshot}
+          referenceType="PUBLIC_CREATOR_VIDEO"
+          referenceVideoId="creator-async-3b"
+          onUnlink={async () => true}
+        />,
+      ),
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+
+    // The cancelled poll never re-POSTed, and the stale transcript never shows.
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('stale-transcript')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /transcribing…/i }),
+    ).not.toBeInTheDocument();
+  });
+});

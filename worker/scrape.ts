@@ -13,7 +13,8 @@ import { existsSync } from "fs";
 import { Worker, Job } from "bullmq";
 import { prisma } from "@/lib/prisma";
 import { refreshPublicCreator } from "@/lib/scrape/refresh-public-creator";
-import type { ScrapeJobData } from "@/lib/queue";
+import { transcribeFromMedia } from "@/lib/transcription";
+import type { ScrapeJobData, TranscribeJobData } from "@/lib/queue";
 import { getWorkerConnection as getRedisConnection } from "@/lib/redis-connection";
 import {
   withWorkerAlerts,
@@ -90,3 +91,48 @@ scrapeWorker.on("completed", (job) => {
 });
 
 console.log("[scrape-worker] Ready — listening for scrape-creator jobs");
+
+// ─── Transcribe worker ─────────────────────────────────────────────────────
+//
+// Registered HERE (not worker/index.ts) because this file installs the yt-dlp
+// binary on boot — the heavy resolve+download+Whisper path needs it for
+// pasted-link refs whose mediaUrl is null (the case that 502'd on Vercel
+// serverless, which has no yt-dlp). It rides the SAME side-effect import as
+// the scrape worker (worker/index.ts → import "./scrape"), so every "main"
+// role replica that runs the scrape worker also runs this one.
+const transcribeWorker = new Worker<TranscribeJobData>(
+  "transcribe-video",
+  withWorkerAlerts<TranscribeJobData, void>(
+    {
+      source: ALERT_SOURCES.SCRAPE_CREATOR,
+      code: ALERT_CODES.WORKER_JOB_FAILED,
+      buildContext: (job) => ({ videoId: job.data.videoId }),
+    },
+    async (job: Job<TranscribeJobData>) => {
+      const { videoId } = job.data;
+      console.log(`[transcribe] Processing video ${videoId}`);
+      await transcribeFromMedia(videoId);
+      console.log(`[transcribe] Video ${videoId} transcribed`);
+    },
+  ),
+  {
+    connection: getRedisConnection(),
+    concurrency: 2,
+    stalledInterval: 5 * 60 * 1000,
+    maxStalledCount: 2,
+  },
+);
+
+attachWorkerEventAlerts(transcribeWorker, ALERT_SOURCES.SCRAPE_CREATOR);
+
+transcribeWorker.on("failed", (job, err) => {
+  console.error(`[transcribe] Job ${job?.id} failed:`, err.message);
+});
+
+transcribeWorker.on("completed", (job) => {
+  console.log(`[transcribe] Job ${job.id} completed`);
+});
+
+console.log("[transcribe-worker] Ready — listening for transcribe-video jobs");
+
+export { transcribeWorker };

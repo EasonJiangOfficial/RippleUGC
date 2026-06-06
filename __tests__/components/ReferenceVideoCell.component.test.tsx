@@ -36,6 +36,7 @@ const linkedSnapshot = {
   title: 'Cool dance trend showing the new transition',
   thumbnailUrl: 'https://example.com/thumb.jpg',
   videoUrl: 'https://tiktok.com/@x/video/12345',
+  postUrl: null,
   platform: 'TIKTOK',
   createdAt: '2026-05-01T00:00:00.000Z',
 };
