@@ -153,6 +153,29 @@ export async function markLiveTrial(portfolioId: string): Promise<void> {
 }
 
 /**
+ * Mark a portfolio permanently free (PAID, with no Stripe charge → paidAt left
+ * null) because its owner is entitled by plan (MAX/ADMIN). Modeled as PAID so
+ * the status page, lifecycle sweep, and checkout route all treat it as
+ * permanent with no extra branching.
+ *
+ * The entitlement DECISION lives in lib/portfolio/entitlement.ts and is made by
+ * the worker / API routes — NOT here — so this module stays free of the
+ * prisma+plan import chain that would otherwise leak into the client bundle via
+ * the pure trial-format helpers StatusView imports from this file.
+ */
+export async function markPortfolioPaidFree(portfolioId: string): Promise<void> {
+  await prisma.portfolio.update({
+    where: { id: portfolioId },
+    data: {
+      status: "PAID",
+      generationError: null,
+      takenDownAt: null,
+      purgeAfter: null,
+    },
+  });
+}
+
+/**
  * Take a portfolio down after an unpaid trial expiry. Records the take-down
  * time + the 30-day purge deadline. The Vercel alias removal is performed by
  * the caller (worker) which has the deployment env.

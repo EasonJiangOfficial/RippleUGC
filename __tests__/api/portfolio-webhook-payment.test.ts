@@ -122,6 +122,11 @@ describe("POST /api/stripe/webhook — portfolio payment branch", () => {
     mockPlanForPriceId.mockReturnValue("PRO");
     stripeEventUpsertMock.mockResolvedValue({ id: "ledger_1", succeeded: false });
     stripeEventUpdateMock.mockResolvedValue({});
+    // The portfolio-payment branch now consults plan entitlement
+    // (isPortfolioFreeForEmail → prisma.user.findMany). Default to "no matching
+    // user" so the owner is NOT entitled and the normal markPaid path runs;
+    // entitlement-specific cases override this.
+    userFindManyMock.mockResolvedValue([]);
   });
 
   it("preserves signature verification (no signature → 400)", async () => {

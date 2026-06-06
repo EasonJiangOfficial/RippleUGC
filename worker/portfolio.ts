@@ -81,7 +81,12 @@ import {
   shouldPurge,
   shouldSendReminder,
   trialMsRemaining,
+  markPortfolioPaidFree,
 } from "@/lib/portfolio/lifecycle";
+import {
+  isPortfolioFreeForEmail,
+  isPortfolioFreeForId,
+} from "@/lib/portfolio/entitlement";
 import {
   reserveDailyGenerationSlot,
   releaseDailyGenerationSlot,
@@ -1648,7 +1653,15 @@ const portfolioWorker = new Worker<PortfolioJobData>(
           subdomain: outcome.subdomain,
         },
       });
-      await markLiveTrial(portfolioId);
+      // Entitled owner (MAX/ADMIN) → permanently free (PAID, no trial). The
+      // entitlement decision lives here in the worker (not in lifecycle.ts), so
+      // lifecycle.ts stays out of the prisma+plan import chain that would leak
+      // into the client bundle via the trial-format helpers StatusView imports.
+      if (await isPortfolioFreeForId(portfolioId)) {
+        await markPortfolioPaidFree(portfolioId);
+      } else {
+        await markLiveTrial(portfolioId);
+      }
       // Flush pending log rows BEFORE marking the job terminal — the client
       // polling the logs endpoint stops as soon as it sees status=SUCCEEDED.
       // Without this drain, a poll landing between job-status-update and the
@@ -1883,6 +1896,16 @@ async function runLifecycleSweep(): Promise<void> {
   });
   for (const portfolio of expiring) {
     if (!shouldTakeDown(portfolio, now)) continue;
+    // Entitled owner (MAX/ADMIN) → keep the site live for free. Promote to
+    // PAID so this LIVE_TRIAL sweep stops re-selecting it. Covers portfolios
+    // created before the entitlement check and owners who upgraded mid-trial.
+    if (await isPortfolioFreeForEmail(portfolio.email)) {
+      await prisma.portfolio.update({
+        where: { id: portfolio.id },
+        data: { status: "PAID", takenDownAt: null, purgeAfter: null },
+      });
+      continue;
+    }
     try {
       // Record the take-down FIRST. `recordTakeDown` is the atomic,
       // paid-guarded write (status=LIVE_TRIAL AND paidAt=null) that decides

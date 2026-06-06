@@ -101,4 +101,13 @@ export const PLAN_FEATURES: readonly PlanFeature[] = [
     pro: true,
     max: true,
   },
+  {
+    // Portfolio Maker is a standalone $50 one-time product for Free/Pro, but
+    // it's included free for Max (and Admin) — see lib/portfolio/entitlement.ts.
+    feature: "Creator portfolio website",
+    name: "Creator portfolio website",
+    free: "$50 one-time",
+    pro: "$50 one-time",
+    max: "Included free",
+  },
 ] as const;

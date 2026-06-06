@@ -57,7 +57,7 @@ function isTrialActive(trialEndsAt: Date | null): boolean {
   return trialEndsAt.getTime() > Date.now();
 }
 
-function effectivePlan(user: { plan: Plan; trialEndsAt: Date | null }): Plan {
+export function effectivePlan(user: { plan: Plan; trialEndsAt: Date | null }): Plan {
   if (user.plan === "ADMIN") return "ADMIN";
   return isTrialActive(user.trialEndsAt) ? "MAX" : user.plan;
 }
