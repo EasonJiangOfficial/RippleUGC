@@ -94,8 +94,11 @@ async function tiktokCallbackHandler(req: NextRequest) {
   requireDefined(userId, 'authenticated session');
 
   try {
-    // Retrieve the PKCE code_verifier stored during OAuth initiation
-    const codeVerifier = await consumePkceVerifier(userId!);
+    // Retrieve the PKCE code_verifier stored during OAuth initiation, keyed by
+    // the per-flow nonce (segment 0 of state — the same value verifyOAuthNonce
+    // checked above, so state is non-null here).
+    const flowNonce = (state ?? "").split(":")[0];
+    const codeVerifier = await consumePkceVerifier(userId!, flowNonce);
 
     const tokenParams: Record<string, string> = {
       client_key: process.env.TIKTOK_CLIENT_KEY!,
