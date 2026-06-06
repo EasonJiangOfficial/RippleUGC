@@ -56,8 +56,8 @@ beforeEach(() => {
 // ─── PHASE_ORDER ─────────────────────────────────────────────────────────────
 
 describe("PHASE_ORDER", () => {
-  it("has exactly 5 entries", () => {
-    expect(PHASE_ORDER).toHaveLength(6);
+  it("has exactly 7 entries", () => {
+    expect(PHASE_ORDER).toHaveLength(7);
   });
 
   it("starts with dashboard", () => {
@@ -73,6 +73,7 @@ describe("PHASE_ORDER", () => {
       "dashboard",
       "campaigns",
       "campaign-detail",
+      "inspiration",
       "create-post",
       "finances",
       "engagement",
@@ -217,18 +218,23 @@ describe("getCurrentPhase()", () => {
     expect(getCurrentPhase()).toBe("campaign-detail");
   });
 
-  it("maps index 3 to 'create-post'", () => {
+  it("maps index 3 to 'inspiration'", () => {
     store["tutorial-current-phase"] = "3";
+    expect(getCurrentPhase()).toBe("inspiration");
+  });
+
+  it("maps index 4 to 'create-post'", () => {
+    store["tutorial-current-phase"] = "4";
     expect(getCurrentPhase()).toBe("create-post");
   });
 
-  it("maps index 4 to 'finances'", () => {
-    store["tutorial-current-phase"] = "4";
+  it("maps index 5 to 'finances'", () => {
+    store["tutorial-current-phase"] = "5";
     expect(getCurrentPhase()).toBe("finances");
   });
 
-  it("maps index 5 to 'engagement' (last phase)", () => {
-    store["tutorial-current-phase"] = "5";
+  it("maps index 6 to 'engagement' (last phase)", () => {
+    store["tutorial-current-phase"] = "6";
     expect(getCurrentPhase()).toBe("engagement");
   });
 
@@ -295,11 +301,11 @@ describe("setPhase()", () => {
 
   it("getCurrentPhase returns the expected phase after setPhase", () => {
     setPhase(4);
-    expect(getCurrentPhase()).toBe("finances");
+    expect(getCurrentPhase()).toBe("create-post");
   });
 
-  it("setPhase(5) maps to 'engagement'", () => {
-    setPhase(5);
+  it("setPhase(6) maps to 'engagement'", () => {
+    setPhase(6);
     expect(getCurrentPhase()).toBe("engagement");
   });
 });

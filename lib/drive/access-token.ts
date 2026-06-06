@@ -1,0 +1,309 @@
+/**
+ * Single source of truth for obtaining a valid Google Drive access token for a
+ * DriveWatchFolder.
+ *
+ * Previously three sites refreshed the token independently — the drive-watch
+ * poll (worker), the folder-list route (Next.js), and a proactive cron — each
+ * with its own copy of the Google exchange + persist. Concurrent refreshes
+ * raced: two callers would both POST to Google and both write back, and a
+ * future refresh-token rotation could let the loser persist a stale token.
+ *
+ * All three now go through `getValidDriveAccessToken` / `ensureDriveTokenFresh`,
+ * which single-flight per folder behind a short Redis lock: one caller
+ * refreshes, the rest wait and read the freshly-persisted token. It FAILS OPEN —
+ * any Redis problem falls back to a direct refresh, so it is never worse than
+ * refreshing inline. The persist is also guarded so a refresh that started
+ * before a Drive reconnect can never clobber the newer credentials.
+ */
+import { randomUUID } from "crypto";
+import IORedis from "ioredis";
+import { prisma } from "@/lib/prisma";
+import { encrypt, decrypt } from "@/lib/encrypt";
+
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+
+/** Refresh when the token expires within this skew (or is already expired). */
+const EXPIRY_SKEW_MS = 60_000;
+/** Single-flight lock lifetime — comfortably longer than one Google refresh. */
+const LOCK_TTL_MS = 30_000;
+/** How often a waiting caller re-reads for the leader's fresh token. */
+const LOCK_POLL_MS = 300;
+/** Max time a waiter blocks before giving up and refreshing itself (fail-open). */
+const LOCK_MAX_WAIT_MS = 9_000;
+
+/** Thrown when a folder has no usable Drive credentials (caller → reconnect). */
+export class DriveNotConnectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DriveNotConnectedError";
+  }
+}
+
+let redis: IORedis | null = null;
+function getRedis(): IORedis | null {
+  if (redis) return redis;
+  try {
+    const url = process.env.REDIS_URL ?? "redis://localhost:6379";
+    redis = new IORedis(url, { maxRetriesPerRequest: 2, lazyConnect: true });
+    // Swallow connection-level errors — an unhandled 'error' would crash the
+    // process; callers fail open on a rejected command instead.
+    redis.on("error", (err: Error) => {
+      console.error("[drive-token] Redis connection error:", err.message);
+    });
+    return redis;
+  } catch {
+    return null;
+  }
+}
+
+interface FolderTokens {
+  readonly driveAccessToken: string | null;
+  readonly driveTokenExpiry: Date | null;
+  readonly driveRefreshToken: string | null;
+}
+
+/** Exported for unit tests; true when the stored token is safely non-expired. */
+export function tokenIsFresh(f: FolderTokens, now: number): boolean {
+  return (
+    !!f.driveAccessToken &&
+    !!f.driveTokenExpiry &&
+    f.driveTokenExpiry.getTime() - now > EXPIRY_SKEW_MS
+  );
+}
+
+async function readFolderTokens(folderId: string): Promise<FolderTokens | null> {
+  return prisma.driveWatchFolder.findUnique({
+    where: { id: folderId },
+    select: {
+      driveAccessToken: true,
+      driveTokenExpiry: true,
+      driveRefreshToken: true,
+    },
+  });
+}
+
+/**
+ * Raw Google refresh — exchanges an encrypted refresh token for a new access
+ * token. Does NOT persist. Exported for tests and any future direct caller.
+ */
+export async function refreshDriveTokenFromGoogle(
+  encryptedRefreshToken: string,
+): Promise<{ accessToken: string; expiresAt: Date }> {
+  const refreshToken = decrypt(encryptedRefreshToken);
+  const res = await fetch(GOOGLE_TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: process.env.GOOGLE_CLIENT_ID!,
+      client_secret: process.env.GOOGLE_CLIENT_SECRET!,
+      refresh_token: refreshToken,
+      grant_type: "refresh_token",
+    }),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | { access_token?: unknown; expires_in?: unknown; error?: string; error_description?: string }
+    | null;
+  if (!res.ok) {
+    throw new Error(
+      `Google token refresh failed: ${data?.error ?? res.status} — ${data?.error_description ?? ""}`,
+    );
+  }
+  if (
+    !data ||
+    typeof data.access_token !== "string" ||
+    typeof data.expires_in !== "number"
+  ) {
+    throw new Error("Google token refresh failed: malformed success response");
+  }
+  return {
+    accessToken: data.access_token,
+    expiresAt: new Date(Date.now() + data.expires_in * 1000),
+  };
+}
+
+/**
+ * Refresh + persist for one folder; returns the plaintext access token.
+ *
+ * The persist is CONDITIONAL on the folder's refresh token still matching the
+ * one we exchanged (`updateMany ... where driveRefreshToken = <enc>`). If a
+ * Drive reconnect rotated the credentials while we were talking to Google, the
+ * write matches 0 rows and we re-resolve against the latest stored token rather
+ * than clobbering the newer access token. `attempt` bounds the rotation retry.
+ */
+async function refreshAndPersist(
+  folderId: string,
+  encryptedRefreshToken: string,
+  attempt = 0,
+): Promise<string> {
+  const { accessToken, expiresAt } =
+    await refreshDriveTokenFromGoogle(encryptedRefreshToken);
+
+  const updated = await prisma.driveWatchFolder.updateMany({
+    where: { id: folderId, driveRefreshToken: encryptedRefreshToken },
+    data: { driveAccessToken: encrypt(accessToken), driveTokenExpiry: expiresAt },
+  });
+  if (updated.count === 1) return accessToken;
+
+  // 0 rows updated → the refresh token changed under us (reconnect/rotation).
+  // Don't persist over the newer credentials. Re-resolve from what's on disk.
+  const latest = await readFolderTokens(folderId);
+  if (!latest) {
+    throw new DriveNotConnectedError(`Drive watch folder ${folderId} not found`);
+  }
+  if (tokenIsFresh(latest, Date.now())) return decrypt(latest.driveAccessToken!);
+  if (!latest.driveRefreshToken) {
+    throw new DriveNotConnectedError(
+      "Google Drive not connected for this folder (no refresh token)",
+    );
+  }
+  // The access token we just minted is still valid for this request even though
+  // we couldn't persist it; after one retry, return it rather than loop under
+  // pathological churn.
+  if (attempt >= 1) return accessToken;
+  return refreshAndPersist(folderId, latest.driveRefreshToken, attempt + 1);
+}
+
+// Token-checked release: only delete the lock if we still own it (mirrors
+// lib/cron-lock.ts). Prevents a slow caller whose lock already expired from
+// deleting a lock since re-acquired by another flight.
+const RELEASE_SCRIPT =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+
+function lockKey(folderId: string): string {
+  return `lock:drive-token:${folderId}`;
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * Run `fn` under the per-folder single-flight lock.
+ * - `{ ran: true, result }`  — we held the lock (or Redis was unavailable and we
+ *   ran fail-open) and `fn` executed.
+ * - `{ ran: false }`         — another flight holds the lock; `fn` did NOT run.
+ * FAILS OPEN: any Redis error runs `fn` unlocked rather than failing.
+ */
+async function tryWithFolderLock<T>(
+  folderId: string,
+  fn: () => Promise<T>,
+): Promise<{ ran: true; result: T } | { ran: false }> {
+  const client = getRedis();
+  if (!client) return { ran: true, result: await fn() }; // no Redis → fail open
+
+  const key = lockKey(folderId);
+  const token = `${process.pid}:${randomUUID()}`;
+
+  let acquired = false;
+  try {
+    acquired = (await client.set(key, token, "PX", LOCK_TTL_MS, "NX")) === "OK";
+  } catch {
+    return { ran: true, result: await fn() }; // Redis blip → fail open
+  }
+
+  if (!acquired) return { ran: false };
+
+  try {
+    return { ran: true, result: await fn() };
+  } finally {
+    try {
+      await client.eval(RELEASE_SCRIPT, 1, key, token);
+    } catch {
+      // Lock auto-expires via its TTL; ignore release errors.
+    }
+  }
+}
+
+/** Lock-wait timing. Overridable mainly so tests don't wait real seconds. */
+export interface DriveTokenWaitTiming {
+  readonly pollMs?: number;
+  readonly maxWaitMs?: number;
+}
+
+async function waitForFreshToken(
+  folderId: string,
+  timing?: DriveTokenWaitTiming,
+): Promise<string | null> {
+  const pollMs = timing?.pollMs ?? LOCK_POLL_MS;
+  const maxWaitMs = timing?.maxWaitMs ?? LOCK_MAX_WAIT_MS;
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    await sleep(pollMs);
+    const f = await readFolderTokens(folderId);
+    if (f && tokenIsFresh(f, Date.now())) return decrypt(f.driveAccessToken!);
+  }
+  return null;
+}
+
+/**
+ * Return a valid (non-expired) Google Drive access token for a watch folder,
+ * refreshing via the refresh token when stale. Refreshes are single-flighted
+ * per folder so concurrent callers don't each hit Google. FAILS OPEN.
+ */
+export async function getValidDriveAccessToken(
+  folderId: string,
+  timing?: DriveTokenWaitTiming,
+): Promise<string> {
+  const folder = await readFolderTokens(folderId);
+  if (!folder) {
+    throw new DriveNotConnectedError(`Drive watch folder ${folderId} not found`);
+  }
+
+  if (tokenIsFresh(folder, Date.now())) return decrypt(folder.driveAccessToken!);
+  if (!folder.driveRefreshToken) {
+    throw new DriveNotConnectedError(
+      "Google Drive not connected for this folder (no refresh token)",
+    );
+  }
+  const refreshTokenEnc = folder.driveRefreshToken;
+
+  const outcome = await tryWithFolderLock(folderId, async () => {
+    // Re-read inside the lock: a flight that finished between our first read and
+    // acquiring the lock may have already written a fresh token.
+    const latest = await readFolderTokens(folderId);
+    if (latest && tokenIsFresh(latest, Date.now())) {
+      return decrypt(latest.driveAccessToken!);
+    }
+    const enc = latest?.driveRefreshToken ?? refreshTokenEnc;
+    return refreshAndPersist(folderId, enc);
+  });
+  if (outcome.ran) return outcome.result;
+
+  // Another flight holds the lock — wait for it to publish a fresh token.
+  const waited = await waitForFreshToken(folderId, timing);
+  if (waited) return waited;
+  // Leader didn't publish in time (maybe died) → refresh ourselves.
+  return refreshAndPersist(folderId, refreshTokenEnc);
+}
+
+/**
+ * Proactively refresh a folder's Drive token if it expires within
+ * `minRemainingMs`, under the SAME per-folder single-flight lock as the
+ * on-demand path (so the proactive cron and a concurrent poll/route call never
+ * both hit Google). No-op when the token is still fresh enough, the folder has
+ * no refresh token, or another flight already holds the lock.
+ *
+ * Returns true iff this call performed the refresh.
+ */
+export async function ensureDriveTokenFresh(
+  folderId: string,
+  minRemainingMs: number,
+): Promise<boolean> {
+  const f = await readFolderTokens(folderId);
+  if (!f?.driveRefreshToken) return false;
+  const remaining = f.driveTokenExpiry
+    ? f.driveTokenExpiry.getTime() - Date.now()
+    : -1;
+  if (remaining > minRemainingMs) return false;
+
+  const outcome = await tryWithFolderLock(folderId, async () => {
+    const latest = await readFolderTokens(folderId);
+    if (!latest?.driveRefreshToken) return false;
+    const rem = latest.driveTokenExpiry
+      ? latest.driveTokenExpiry.getTime() - Date.now()
+      : -1;
+    if (rem > minRemainingMs) return false; // another flight already refreshed
+    await refreshAndPersist(folderId, latest.driveRefreshToken);
+    return true;
+  });
+  // ran:false → another flight is refreshing; skip (next tick recovers).
+  return outcome.ran ? outcome.result : false;
+}
