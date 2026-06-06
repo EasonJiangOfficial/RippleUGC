@@ -11,6 +11,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { prisma } from "@/lib/prisma";
 import {
   getProvider,
   resolveProviderForNewConnection,
@@ -26,7 +27,17 @@ export async function GET(req: NextRequest) {
   const email = session?.user?.email ?? null;
 
   const { searchParams } = new URL(req.url);
-  const campaignId = searchParams.get("campaignId") || null;
+  const rawCampaignId = searchParams.get("campaignId") || null;
+  // IDOR defense-in-depth: never embed an unowned campaignId into OAuth state /
+  // the return URL (the callback also re-validates ownership).
+  const campaignId =
+    rawCampaignId &&
+    (await prisma.campaign.findFirst({
+      where: { id: rawCampaignId, userId: userId! },
+      select: { id: true },
+    }))
+      ? rawCampaignId
+      : null;
 
   const providerName = resolveProviderForNewConnection({
     adminRole,
