@@ -12,6 +12,9 @@
  * calls transcribeFromMedia(videoId) here.
  */
 import { execFile } from "child_process";
+import { mkdtemp, readdir, readFile, rm } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -237,22 +240,22 @@ export async function transcribeFromMedia(videoId: string): Promise<string> {
   }
 
   let videoBuffer: ArrayBuffer | null = null;
-  let resolvedMediaUrl: string | null = null;
 
-  // 1) Try the stored mediaUrl directly — only accept real media bytes.
+  // 1) Try the stored mediaUrl directly — only accept real media bytes. Works
+  //    when the stored CDN URL is fresh AND servable with a bare fetch (e.g.
+  //    Instagram's CDN). Often null/expired, so it's just a fast-path attempt.
   if (video.mediaUrl) {
     videoBuffer = await downloadMediaBytes(video.mediaUrl);
   }
 
-  // 2) Fall back to resolving the direct URL from the post page via yt-dlp.
+  // 2) Fall back to letting yt-dlp DOWNLOAD the video from the post page.
+  //    NOT `--get-url` + a manual fetch: a bare fetch of TikTok's resolved CDN
+  //    link 403s (the CDN requires the Referer/headers yt-dlp itself sends), so
+  //    that old path silently failed EVERY TikTok transcription regardless of
+  //    IP. Having yt-dlp download the file applies the correct per-platform
+  //    headers/cookies + ffmpeg merge — the robust path for TikTok/IG/YouTube.
   if (!videoBuffer && video.postUrl) {
-    const resolvedUrl = await resolveVideoUrl(video.postUrl);
-    if (resolvedUrl) {
-      videoBuffer = await downloadMediaBytes(resolvedUrl);
-      if (videoBuffer) {
-        resolvedMediaUrl = resolvedUrl;
-      }
-    }
+    videoBuffer = await downloadViaYtDlp(video.postUrl);
   }
 
   if (!videoBuffer) {
@@ -271,11 +274,78 @@ export async function transcribeFromMedia(videoId: string): Promise<string> {
   // one can see. The transcript is returned only after a successful write.
   await prisma.publicCreatorVideo.update({
     where: { id: videoId },
-    data: {
-      transcript,
-      ...(resolvedMediaUrl ? { mediaUrl: resolvedMediaUrl } : {}),
-    },
+    data: { transcript },
   });
 
   return transcript;
+}
+
+/**
+ * Download a post's media by having yt-dlp fetch the FILE directly (not
+ * `--get-url` + a manual fetch). yt-dlp applies the platform-specific
+ * Referer/headers/cookies and ffmpeg-merges separate audio/video — all of
+ * which a bare `fetch()` of a resolved CDN link does NOT, which is why TikTok
+ * CDN links 403'd and broke transcription. Downloads to a temp dir, reads the
+ * single output file, then cleans up. Honors the {@link MAX_MEDIA_BYTES} cap
+ * (yt-dlp `--max-filesize`). Returns null on any failure (treated as "no
+ * bytes" by the caller). Tries the bare `yt-dlp` then the `/tmp/yt-dlp`
+ * fallback, mirroring resolveVideoUrl.
+ */
+async function downloadViaYtDlp(
+  postUrl: string,
+  maxBytes: number = MAX_MEDIA_BYTES,
+): Promise<ArrayBuffer | null> {
+  const candidates = ["yt-dlp", "/tmp/yt-dlp"];
+
+  for (const binary of candidates) {
+    let dir: string | null = null;
+    try {
+      dir = await mkdtemp(join(tmpdir(), "rt-transcribe-"));
+      const outTemplate = join(dir, "media.%(ext)s");
+
+      const ran = await new Promise<boolean>((resolve) => {
+        execFile(
+          binary,
+          [
+            "-o",
+            outTemplate,
+            "--no-playlist",
+            "--no-warnings",
+            "--no-progress",
+            "-f",
+            "mp4/bestvideo*+bestaudio/best",
+            "--merge-output-format",
+            "mp4",
+            "--max-filesize",
+            String(maxBytes),
+            postUrl,
+          ],
+          { timeout: 120_000, maxBuffer: 8 * 1024 * 1024 },
+          (err) => resolve(!err),
+        );
+      });
+
+      if (ran) {
+        const files = await readdir(dir);
+        const media = files.find((f) => f.startsWith("media."));
+        if (media) {
+          const buf = await readFile(join(dir, media));
+          if (buf.byteLength > 0 && buf.byteLength <= maxBytes) {
+            // Copy into a standalone ArrayBuffer — the Node Buffer may be a
+            // view into a larger shared pool, which Blob/FormData would
+            // mis-slice.
+            return buf.buffer.slice(
+              buf.byteOffset,
+              buf.byteOffset + buf.byteLength,
+            );
+          }
+        }
+      }
+    } catch {
+      // try the next candidate / give up
+    } finally {
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  return null;
 }
