@@ -1429,7 +1429,7 @@ export default function LandingPage() {
         }`}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo-black.webp" alt="RippleUGC logo" className="h-10" width={130} height={40} />
+        <img src="/logo-black.webp" alt="RippleUGC logo" className="h-10 w-auto" width={1353} height={341} />
 
         <div className="hidden md:flex items-center gap-8 text-sm text-gray-500 absolute left-1/2 -translate-x-1/2">
           <a href="#features" className="hover:text-gray-900 transition-colors">
@@ -2821,7 +2821,7 @@ export default function LandingPage() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6 md:gap-12">
             <div className="col-span-2 md:col-span-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/logo-black.webp" alt="RippleUGC logo" className="h-8 mb-4" width={104} height={32} />
+              <img src="/logo-black.webp" alt="RippleUGC logo" className="h-8 mb-4 w-auto" width={1353} height={341} />
               <p className="text-sm text-gray-500 max-w-xs">
                 Automate your UGC content workflow.
               </p>
