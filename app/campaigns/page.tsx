@@ -280,15 +280,37 @@ export default function CampaignsPage() {
   const [createError, setCreateError] = useState("");
 
   useEffect(() => {
-    Promise.all([
+    Promise.allSettled([
       fetch("/api/campaigns").then((r) => r.json()),
       fetch("/api/posts").then((r) => r.json()),
       fetch("/api/posts/graph-data").then((r) => r.json()),
     ])
-      .then(([c, p, g]) => {
-        if (Array.isArray(c)) setCampaigns(c);
-        if (Array.isArray(p)) setPosts(p);
-        if (Array.isArray(g)) setGraphEntries(g);
+      .then(([campaignsResult, postsResult, graphResult]) => {
+        if (
+          campaignsResult.status === "fulfilled" &&
+          Array.isArray(campaignsResult.value)
+        ) {
+          setCampaigns(campaignsResult.value);
+        }
+        if (
+          postsResult.status === "fulfilled" &&
+          Array.isArray(postsResult.value)
+        ) {
+          setPosts(postsResult.value);
+        }
+        if (
+          graphResult.status === "fulfilled" &&
+          Array.isArray(graphResult.value)
+        ) {
+          setGraphEntries(graphResult.value);
+        }
+        if (
+          campaignsResult.status === "rejected" ||
+          postsResult.status === "rejected" ||
+          graphResult.status === "rejected"
+        ) {
+          toast.error("Some data failed to load");
+        }
       })
       .catch(() => {
         toast.error("Failed to load campaigns");

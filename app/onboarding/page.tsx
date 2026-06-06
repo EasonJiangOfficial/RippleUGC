@@ -60,6 +60,8 @@ import {
   Legend,
 } from "recharts";
 import { completeTutorialWithCleanup, PHASE_ORDER, TOTAL_PHASES, PHASE_LABELS } from "@/lib/tutorial-state";
+import { formatNumber, formatCurrency, chartTooltipStyle } from "@/lib/format";
+import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { Spinner } from "@/components/ui/Spinner";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
@@ -79,14 +81,6 @@ const PHASE_DISPLAY_NAMES: Record<DemoPhase, string> = {
   finances: "Finances",
   engagement: "Engagement",
 };
-
-// ─── TikTok icon ─────────────────────────────────────────────────────────
-
-const TikTokIcon = ({ className }: { className?: string }) => (
-  <svg className={className} viewBox="0 0 448 512" fill="currentColor">
-    <path d="M448,209.91a210.06,210.06,0,0,1-122.77-39.25V349.38A162.55,162.55,0,1,1,185,188.31V278.2a74.62,74.62,0,1,0,52.23,71.18V0l88,0a121.18,121.18,0,0,0,1.86,22.17h0A122.18,122.18,0,0,0,381,102.39a121.43,121.43,0,0,0,67,20.14Z" />
-  </svg>
-);
 
 // ─── Demo data ────────────────────────────────────────────────────────────
 
@@ -165,18 +159,6 @@ const demoCampaignPostActivityData = Array.from({ length: 30 }, (_, i) => ({
   tiktok: Math.max(0, Math.round(Math.cos(i * 0.4) * 1.5 + 2)),
 }));
 
-// ─── Format helpers ───────────────────────────────────────────────────────
-
-function formatNumber(n: number): string {
-  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M";
-  if (n >= 1_000) return (n / 1_000).toFixed(1) + "K";
-  return n.toString();
-}
-
-function formatCurrency(n: number): string {
-  return "$" + n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
-}
-
 // ─── Demo chart data ────────────────────────────────────────────────────────
 
 const demoViewsData = Array.from({ length: 30 }, (_, i) => ({
@@ -207,14 +189,6 @@ const demoPostActivityData = Array.from({ length: 14 }, (_, i) => ({
   date: `Mar ${i + 1}`,
   posts: Math.floor(Math.random() * 5) + (i > 4 ? 1 : 0),
 }));
-
-const chartTooltipStyle = {
-  background: "var(--glass-bg)",
-  border: "1px solid var(--glass-border)",
-  borderRadius: "0.75rem",
-  backdropFilter: "blur(12px)",
-  color: "var(--glass-text)",
-};
 
 // ─── Driver.js step definitions per phase ─────────────────────────────────
 
@@ -2077,16 +2051,20 @@ export default function OnboardingPage() {
     }
   }, [status, router]);
 
-  const handleSkip = useCallback(async () => {
-    setIsSkipping(true);
-    // Destroy any active driver
+  const destroyDriver = useCallback(() => {
     if (driverRef.current) {
       try { driverRef.current.destroy(); } catch { /* noop */ }
       driverRef.current = null;
     }
+  }, []);
+
+  // Shared teardown for both skip and finish: destroy the active driver, mark
+  // the tutorial complete, then route. If the user arrived via a brand invite
+  // link, auto-accept it and route to /campaigns; otherwise go to /dashboard.
+  const finishTutorialAndRoute = useCallback(async () => {
+    destroyDriver();
     await completeTutorialWithCleanup();
 
-    // If the user arrived via a brand invite link, auto-accept and route to /campaigns
     let pendingInviteToken: string | null = null;
     try {
       pendingInviteToken = window.localStorage.getItem(
@@ -2113,44 +2091,17 @@ export default function OnboardingPage() {
     }
 
     router.push("/dashboard");
-  }, [router]);
+  }, [destroyDriver, router]);
+
+  const handleSkip = useCallback(async () => {
+    setIsSkipping(true);
+    await finishTutorialAndRoute();
+  }, [finishTutorialAndRoute]);
 
   const handleFinish = useCallback(async () => {
     setIsFinishing(true);
-    if (driverRef.current) {
-      try { driverRef.current.destroy(); } catch { /* noop */ }
-      driverRef.current = null;
-    }
-    await completeTutorialWithCleanup();
-
-    // If the user arrived via a brand invite link, auto-accept and route to /campaigns
-    let pendingInviteToken: string | null = null;
-    try {
-      pendingInviteToken = window.localStorage.getItem(
-        "pendingBrandInviteToken",
-      );
-    } catch {
-      pendingInviteToken = null;
-    }
-    if (pendingInviteToken) {
-      try {
-        window.localStorage.removeItem("pendingBrandInviteToken");
-      } catch {
-        /* noop */
-      }
-      try {
-        await fetch(`/api/invites/${pendingInviteToken}/accept`, {
-          method: "POST",
-        });
-      } catch {
-        /* best effort — still route to /campaigns */
-      }
-      router.push("/campaigns");
-      return;
-    }
-
-    router.push("/dashboard");
-  }, [router]);
+    await finishTutorialAndRoute();
+  }, [finishTutorialAndRoute]);
 
   const advanceToNextPhase = useCallback(() => {
     const nextIndex = currentPhaseIndex + 1;

@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
+import { useToast } from "@/lib/toast-context";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Upload,
@@ -73,6 +74,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
   const [dragOver, setDragOver] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const toast = useToast();
 
   const fetchDocuments = useCallback(async () => {
     const res = await fetch(`/api/brand/campaigns/${campaignId}/documents`);
@@ -89,6 +91,7 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
 
   const handleUpload = async (file: File) => {
     if (file.size > 524288000) {
+      toast.error("File is too large (max 500MB)");
       return;
     }
 
@@ -104,35 +107,48 @@ export function DocumentUpload({ campaignId }: DocumentUploadProps) {
       setUploadProgress((prev) => Math.min(prev + 10, 90));
     }, 200);
 
-    const res = await fetch(`/api/brand/campaigns/${campaignId}/documents`, {
-      method: "POST",
-      body: formData,
-    });
+    try {
+      const res = await fetch(`/api/brand/campaigns/${campaignId}/documents`, {
+        method: "POST",
+        body: formData,
+      });
 
-    clearInterval(progressInterval);
-    setUploadProgress(100);
+      setUploadProgress(100);
 
-    if (res.ok) {
-      const newDoc = await res.json();
-      setDocuments((prev) => [newDoc, ...prev]);
+      if (res.ok) {
+        const newDoc = await res.json();
+        setDocuments((prev) => [newDoc, ...prev]);
+      } else {
+        toast.error("Failed to upload document");
+      }
+    } catch {
+      toast.error("Failed to upload document");
+    } finally {
+      clearInterval(progressInterval);
+      setTimeout(() => {
+        setUploading(false);
+        setUploadProgress(0);
+      }, 500);
     }
-
-    setTimeout(() => {
-      setUploading(false);
-      setUploadProgress(0);
-    }, 500);
   };
 
   const handleDelete = async (docId: string) => {
     setDeletingId(docId);
-    const res = await fetch(
-      `/api/brand/campaigns/${campaignId}/documents/${docId}`,
-      { method: "DELETE" }
-    );
-    if (res.ok) {
-      setDocuments((prev) => prev.filter((d) => d.id !== docId));
+    try {
+      const res = await fetch(
+        `/api/brand/campaigns/${campaignId}/documents/${docId}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        setDocuments((prev) => prev.filter((d) => d.id !== docId));
+      } else {
+        toast.error("Failed to delete document");
+      }
+    } catch {
+      toast.error("Failed to delete document");
+    } finally {
+      setDeletingId(null);
     }
-    setDeletingId(null);
   };
 
   const handleDrop = useCallback(
