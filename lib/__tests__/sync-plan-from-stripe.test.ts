@@ -78,9 +78,10 @@ describe("syncPlanFromStripe — optimistic lock (no-clobber)", () => {
     const result = await syncPlanFromStripe("u1");
 
     expect(result).toEqual({ success: true });
-    // The WHERE clause must pin the expected subscription id (sub_old).
+    // The WHERE clause must pin the expected subscription id (sub_old) AND the
+    // observed plan (so a concurrent same-customer sync can't clobber).
     expect(mockUserUpdateMany).toHaveBeenCalledWith({
-      where: { id: "u1", stripeSubscriptionId: "sub_old" },
+      where: { id: "u1", stripeSubscriptionId: "sub_old", plan: "PRO" },
       data: expect.objectContaining({ plan: "PRO", stripeSubscriptionId: "sub_new" }),
     });
   });
@@ -212,9 +213,11 @@ describe("syncPlanFromStripe — FREE user heal (dropped checkout webhook)", () 
 
     expect(result).toEqual({ success: true });
     // The guard pins the observed (null) subscription id → compiles to IS NULL,
-    // so a concurrent webhook that already set a sub id can't be clobbered.
+    // so a concurrent webhook that already set a sub id can't be clobbered. It
+    // ALSO pins plan=FREE so a second concurrent heal (which also reads FREE)
+    // can't both write — the first flips off FREE and the second's guard misses.
     expect(mockUserUpdateMany).toHaveBeenCalledWith({
-      where: { id: "u1", stripeSubscriptionId: null },
+      where: { id: "u1", stripeSubscriptionId: null, plan: "FREE" },
       data: expect.objectContaining({ plan: "PRO", stripeSubscriptionId: "sub_real" }),
     });
   });
@@ -251,6 +254,69 @@ describe("syncPlanFromStripe — FREE user heal (dropped checkout webhook)", () 
     // exactly one Stripe lookup, no write.
     expect(mockSubscriptionsList).toHaveBeenCalledTimes(1);
     expect(mockUserUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("syncPlanFromStripe — heal-path plan guard (concurrent heal)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("pins the observed plan in the heal write so a second concurrent heal can't double-write", async () => {
+    // Two /api/user/plan syncs run for the same FREE-with-customerId user. The
+    // sub-id guard alone is `IS NULL` for both. The plan guard (plan=FREE) makes
+    // the write single-winner: the first flips off FREE (count=1) and the second
+    // matches 0 rows (the row is no longer FREE).
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(subList("sub_real", "price_pro"));
+    mockPlanForPriceId.mockReturnValue("PRO");
+    // Simulate the LOSER: the row is no longer FREE (a concurrent heal won).
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    // The WHERE pins both the null sub id AND the observed plan.
+    expect(mockUserUpdateMany).toHaveBeenCalledWith({
+      where: { id: "u1", stripeSubscriptionId: null, plan: "FREE" },
+      data: expect.objectContaining({ plan: "PRO", stripeSubscriptionId: "sub_real" }),
+    });
+  });
+});
+
+describe("syncPlanFromStripe — auto-warmup not auto-restored on re-activation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("does NOT re-enable autoWarmup when a FREE user heals back to PRO", async () => {
+    // A prior downgrade set autoWarmup=false. Re-activation (heal to PRO) must
+    // leave it off — auto-warmup is opt-in and the user re-enables per account.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(subList("sub_real", "price_pro"));
+    mockPlanForPriceId.mockReturnValue("PRO");
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    // The connectedAccount table is only touched to DISABLE on downgrade —
+    // re-activation never writes autoWarmup at all.
+    expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
   });
 });
 

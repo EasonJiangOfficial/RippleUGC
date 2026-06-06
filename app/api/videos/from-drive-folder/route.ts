@@ -119,11 +119,18 @@ export async function POST(req: NextRequest) {
 
     const files: readonly DriveFile[] = collected.filter((f) => isVideoFile(f.name, f.mimeType));
 
+    // The pagination loop bails out at MAX_PAGES even if Drive still has a
+    // nextPageToken (a pathologically large folder, >20k files). When that
+    // happens the returned list is PARTIAL — without a signal the UI would
+    // present an incomplete folder as if it were the whole thing. Surface
+    // `truncated: true` so the client can warn the user the list is incomplete.
+    const truncated = pageToken != null && pages >= MAX_PAGES;
+
     console.log(
-      `[from-drive-folder] Scanned ${collected.length} file(s) across ${pages} page(s), matched ${files.length} video(s)`
+      `[from-drive-folder] Scanned ${collected.length} file(s) across ${pages} page(s), matched ${files.length} video(s)${truncated ? " (TRUNCATED — folder exceeds scan limit)" : ""}`
     );
 
-    return NextResponse.json({ files });
+    return NextResponse.json({ files, truncated });
   } catch (err) {
     console.error("[from-drive-folder] Unexpected error:", err);
     return NextResponse.json(

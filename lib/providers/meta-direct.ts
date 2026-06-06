@@ -64,6 +64,22 @@ export const metaDirectProvider: PostingProvider = {
     return `${IG_AUTH_URL}?${params.toString()}`;
   },
 
+  /**
+   * Publish a video to Instagram via our own Meta app.
+   *
+   * Single-attempt, reviewer-only by design. META_DIRECT is routed ONLY to
+   * REVIEWER accounts during Meta App Review (see lib/providers/registry.ts)
+   * — everyone else publishes through POST_FOR_ME, which DOES support an
+   * idempotency token. The IG Graph publish call (lib/posting/instagram.ts)
+   * exposes no client idempotency token, so `options.idempotencyKey` is
+   * intentionally not threaded here: a retry after a crash between the
+   * platform POST and the PUBLISHED DB write could double-post. That risk is
+   * accepted because the only callers are manual reviewer screencasts (a
+   * single human-driven attempt), never the unattended retrying worker path
+   * used for real users. If META_DIRECT is ever promoted to general traffic,
+   * thread a client idempotency token (or a pre-publish existence check)
+   * through publishToInstagram before doing so.
+   */
   async publish(
     account: ConnectedAccount,
     options: PublishOptions,

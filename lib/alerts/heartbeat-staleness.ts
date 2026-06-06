@@ -43,7 +43,11 @@ export async function checkHeartbeatStaleness(): Promise<StaleHeartbeatReport> {
     );
     await recordAlert({
       severity: "CRITICAL",
-      source: ALERT_SOURCES.CRON_ALERT_CLEANUP,
+      // A stale heartbeat means the worker is down — file it under the
+      // internal-alerts source, NOT cron/alert-cleanup (a copy-paste that
+      // mislabelled dead-worker alerts as cleanup-cron alerts and hid them
+      // from the heartbeat view in the System Health tab).
+      source: ALERT_SOURCES.INTERNAL_ALERTS,
       code: ALERT_CODES.WORKER_STALLED,
       message: `Service ${serviceName} heartbeat is stale by ${ageMin} min — worker may be down or Redis-disconnected`,
       context: {

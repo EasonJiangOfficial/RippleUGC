@@ -109,10 +109,15 @@ describe("POST /api/stripe/webhook — hardening", () => {
     const res = await POST(makeReq());
     expect(res.status).toBe(200);
 
-    // The downgrade is gated on the event's subscription id.
+    // The downgrade is gated on the event's subscription id AND that the user
+    // is currently PRO/MAX (a downgrade for an already-FREE user is a no-op).
     expect(mockUserUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "user_1", stripeSubscriptionId: "sub_A" },
+        where: {
+          id: "user_1",
+          stripeSubscriptionId: "sub_A",
+          plan: { in: ["PRO", "MAX"] },
+        },
         data: expect.objectContaining({ plan: "FREE" }),
       }),
     );
@@ -136,7 +141,11 @@ describe("POST /api/stripe/webhook — hardening", () => {
     // pins the event's sub id, so a non-matching sub can never downgrade.
     expect(mockUserUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "user_1", stripeSubscriptionId: "sub_A" },
+        where: {
+          id: "user_1",
+          stripeSubscriptionId: "sub_A",
+          plan: { in: ["PRO", "MAX"] },
+        },
       }),
     );
     // No unguarded user.update wipe path exists anymore.
@@ -180,7 +189,11 @@ describe("POST /api/stripe/webhook — hardening", () => {
     expect(res.status).toBe(200);
     expect(mockUserUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "user_1", stripeSubscriptionId: "sub_A" },
+        where: {
+          id: "user_1",
+          stripeSubscriptionId: "sub_A",
+          plan: { in: ["PRO", "MAX"] },
+        },
         data: expect.objectContaining({ plan: "FREE", trialEndsAt: null }),
       }),
     );
@@ -321,5 +334,65 @@ describe("POST /api/stripe/webhook — hardening", () => {
       stripeCheckoutSessionId: "cs_pf_1",
       stripePaymentIntentId: "pi_1",
     });
+  });
+
+  // ── Task: subscription.deleted is a no-op for an already-FREE user ────────
+
+  it("subscription.deleted for an already-FREE user is a guarded no-op (count 0, no error)", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_del_already_free",
+      type: "customer.subscription.deleted",
+      data: { object: { id: "sub_A", customer: "cus_1", status: "canceled" } },
+    });
+    // The user is already FREE → the `plan IN (PRO,MAX)` guard matches 0 rows.
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+
+    const res = await POST(makeReq());
+    expect(res.status).toBe(200);
+    // The downgrade WHERE pins the sub id AND plan IN (PRO,MAX) so a redundant
+    // re-null of an already-FREE user never happens.
+    expect(mockUserUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "user_1",
+          stripeSubscriptionId: "sub_A",
+          plan: { in: ["PRO", "MAX"] },
+        },
+      }),
+    );
+    expect(mockUserUpdate).not.toHaveBeenCalled();
+  });
+
+  // ── Task: transient portfolio-not-found retries (retry-on-failure) ────────
+
+  it("retries (500) when a paid portfolio session's portfolio row is not found", async () => {
+    mockConstructEvent.mockReturnValue({
+      id: "evt_pf_missing",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_pf_x",
+          mode: "payment",
+          payment_status: "paid",
+          payment_intent: "pi_x",
+          metadata: { portfolioId: "pf_missing", kind: "portfolio" },
+        },
+      },
+    });
+    // Portfolio row not yet committed (transient read-your-write race).
+    mockPortfolioFindUnique.mockResolvedValue(null);
+
+    const res = await POST(makeReq());
+
+    // checkout.session.completed is retry-on-failure → 500 so Stripe redelivers
+    // rather than the ledger marking succeeded and never retrying.
+    expect(res.status).toBe(500);
+    expect(mockMarkPaid).not.toHaveBeenCalled();
+    // The ledger must NOT be marked succeeded on a thrown handler.
+    expect(mockStripeEventUpdate).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ succeeded: true }),
+      }),
+    );
   });
 });

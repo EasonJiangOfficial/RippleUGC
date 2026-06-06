@@ -1173,7 +1173,13 @@ export function PostPlannerTable({
       if (isCrossCampaign) {
         // Fall back to "drop at top of (fromCampaign, overPhase)" —
         // same behaviour as dropping on the phase header.
-        if (overPhase === fromPhase) return; // no-op (same section)
+        if (overPhase === fromPhase) {
+          // Same phase, different campaign: there is no move to make (DnD
+          // never changes a post's campaign), so the row just snaps back.
+          // Tell the user why rather than reading as a broken drop.
+          toast.info("Drag-and-drop can't move posts between campaigns.");
+          return;
+        }
         const destRows = sectionRowsFor(overPhase, fromCampaign);
         const top = destRows[0]?.sortOrder ?? 0;
         const { sortOrder, needsRebalance } = computeSortOrder(

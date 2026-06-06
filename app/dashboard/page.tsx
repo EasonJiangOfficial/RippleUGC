@@ -368,7 +368,10 @@ export default function DashboardPage() {
 
   useEffect(() => {
     fetch(`/api/dashboard/views-by-campaign?range=${viewRange}`)
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error(`views-by-campaign failed: ${res.status}`);
+        return res.json();
+      })
       .then(setCampaignViewData)
       .catch(console.error);
   }, [viewRange]);

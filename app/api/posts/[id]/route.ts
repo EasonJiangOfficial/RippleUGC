@@ -1270,16 +1270,31 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     console.warn(`[posts] Failed to cancel warmup/reminder jobs for ${id}:`, err);
   }
 
-  // Delete the post — cascades to targets, logs, approval records
-  await prisma.scheduledPost.delete({ where: { id } });
-
-  // Then delete the video from storage and database
+  // HARDENING (LOW — storage-before-DB ordering): delete the Supabase object
+  // BEFORE removing the DB rows. The previous order deleted the ScheduledPost
+  // first and only then best-effort (catch + log) deleted storage, so a
+  // storage failure (Supabase down / network) left the post row gone but the
+  // object orphaned forever with no record of its path to reconcile. S3/Supabase
+  // DeleteObject is idempotent (deleting a missing key succeeds), so doing it
+  // first is safe: on success we proceed to the DB delete; on failure we abort
+  // with the post row still intact, so the user can retry and nothing leaks.
   if (post.video) {
     try {
       await deleteStorageObject(post.video.storagePath);
     } catch (err) {
-      console.error(`[posts] Failed to delete storage object ${post.video.storagePath}:`, err);
+      console.error(`[posts] Failed to delete storage object ${post.video.storagePath}, aborting delete:`, err);
+      return NextResponse.json(
+        { error: "Could not delete the video file from storage. Please try again." },
+        { status: 502 },
+      );
     }
+  }
+
+  // Storage is gone (or there was no video) — now remove the DB rows.
+  // Delete the post — cascades to targets, logs, approval records.
+  await prisma.scheduledPost.delete({ where: { id } });
+
+  if (post.video) {
     await prisma.video.delete({ where: { id: post.video.id } }).catch(() => {
       // Video may already be gone if cascade fired
     });

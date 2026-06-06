@@ -750,8 +750,18 @@ export async function scrapeInstagramViaRapidApiWithCutoff(
     //   - taken_at (seconds), or
     //   - taken_at_timestamp (seconds, GraphQL shape), or
     //   - millisecond-scale values (>10^12) from some endpoints.
+    //
+    // When the timestamp is genuinely unknown (both fields absent / 0 /
+    // garbage) we MUST NOT default to `new Date()` (now): a synthetic
+    // "now" makes a genuinely-old post look fresh, which (1) defeats the
+    // incremental cutoff for that post — shouldStopAtPost computes
+    // `now < cutoff = false` so a known-old item is re-upserted forever —
+    // and (2) feeds recency/trending ranking (viral-velocity, trends) as
+    // if the post just dropped. Default to the epoch sentinel instead: a
+    // valid Date (safe for the non-null DB column) that reads as clearly
+    // old, so the cutoff can fire and ranking treats it as stale.
     const rawTakenAt = Number(media.taken_at ?? media.taken_at_timestamp ?? 0);
-    let postedAt = new Date();
+    let postedAt = new Date(0);
     if (Number.isFinite(rawTakenAt) && rawTakenAt > 0) {
       const ms = rawTakenAt > 1e12 ? rawTakenAt : rawTakenAt * 1000;
       const d = new Date(ms);

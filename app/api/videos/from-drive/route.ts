@@ -10,6 +10,7 @@ import { createId } from "@paralleldrive/cuid2";
 import { requireSession } from "@/lib/session";
 import { uploadBuffer } from "@/lib/storage";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
@@ -51,6 +52,19 @@ function toDirectDownloadUrl(url: string): string | null {
 export async function POST(req: NextRequest) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // Rate-limit the single-link importer. Each call does an unbounded
+  // up-to-500MB server-side download + Supabase upload, so without a cap a
+  // user could loop it to drive storage/egress cost. Keyed on the user (not
+  // the plan) and sized like the sibling reference-video/from-url importer
+  // (10/min) — the batch route gates separately at 5/hour.
+  const rl = await checkRateLimit(`drive-import:${userId}`, { maxRequests: 10, windowSec: 60 });
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "You're importing from Drive too quickly. Please try again in a minute." },
+      { status: 429 },
+    );
+  }
 
   const body = await req.json();
   const parsed = schema.safeParse(body);

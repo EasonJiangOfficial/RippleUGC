@@ -40,7 +40,10 @@ function fmtCount(n: number): string {
 }
 
 function fmtMoney(n: number): string {
-  return `$${n.toFixed(2)}`;
+  // Values originate from untrusted URL query params (parseFloat can yield
+  // NaN). Clamp non-finite input to 0 so the card never renders "$NaN".
+  const safe = Number.isFinite(n) ? n : 0;
+  return `$${safe.toFixed(2)}`;
 }
 
 function buildPlatformUrl(platform: string, username: string, platformPostId: string): string {

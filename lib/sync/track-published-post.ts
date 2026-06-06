@@ -19,7 +19,7 @@
  * runs it finds this row and takes the UPDATE branch instead of creating a
  * duplicate, so the post is never double-counted.
  */
-import type { Platform } from "@prisma/client";
+import { Prisma, type Platform } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { loadCampaignPaySnapshot } from "@/lib/sync/campaign-pay-snapshot";
 
@@ -101,40 +101,84 @@ export async function trackPublishedPost(
     viewBonusModeSnapshot: paySnapshot.viewBonusModeSnapshot,
   };
 
-  const row = await prisma.platformPost.upsert({
-    where: {
-      connectedAccountId_platformPostId: {
+  // The update payload is shared between the upsert below and the P2002
+  // recovery path: backfill the originating target link, and — only when the
+  // existing row has NO snapshot — backfill the publish-time pay snapshot.
+  // Never touch metrics / caption / mediaUrl (owned by the feed sync) and
+  // never overwrite an existing snapshot.
+  const updatePayload = {
+    scheduledPostTargetId: postTargetId,
+    ...(existingHasSnapshot ? {} : snapshotFields),
+  };
+
+  try {
+    const row = await prisma.platformPost.upsert({
+      where: {
+        connectedAccountId_platformPostId: {
+          connectedAccountId,
+          platformPostId,
+        },
+      },
+      create: {
         connectedAccountId,
         platformPostId,
+        platform,
+        caption: caption ?? null,
+        mediaUrl: mediaUrl ?? null,
+        mediaType,
+        viewCount: 0,
+        likeCount: 0,
+        commentCount: 0,
+        shareCount: 0,
+        savedCount: 0,
+        postedAt: postedAt ?? new Date(),
+        scheduledPostTargetId: postTargetId,
+        // Pay-rate snapshot — CREATE only, locked at publish time.
+        ...snapshotFields,
       },
-    },
-    create: {
-      connectedAccountId,
-      platformPostId,
-      platform,
-      caption: caption ?? null,
-      mediaUrl: mediaUrl ?? null,
-      mediaType,
-      viewCount: 0,
-      likeCount: 0,
-      commentCount: 0,
-      shareCount: 0,
-      savedCount: 0,
-      postedAt: postedAt ?? new Date(),
-      scheduledPostTargetId: postTargetId,
-      // Pay-rate snapshot — CREATE only, locked at publish time.
-      ...snapshotFields,
-    },
-    update: {
-      // The row already exists (an earlier feed sync beat us, or this is a
-      // retry). Backfill the originating target link, and — only when the
-      // existing row has NO snapshot — backfill the publish-time pay
-      // snapshot. Never touch metrics / caption / mediaUrl (owned by the
-      // feed sync) and never overwrite an existing snapshot.
-      scheduledPostTargetId: postTargetId,
-      ...(existingHasSnapshot ? {} : snapshotFields),
-    },
-  });
+      update: updatePayload,
+    });
 
-  return { platformPostRowId: row.id };
+    return { platformPostRowId: row.id };
+  } catch (err) {
+    // P2002: a concurrent feed sync inserted the same
+    // (connectedAccountId, platformPostId) row between our findUnique above
+    // and the upsert's create branch. Prisma's upsert is not atomic against
+    // a racing insert, so the create branch can still trip the unique
+    // constraint on this hot publish path. Recover by re-reading the row the
+    // racer created and applying the same conditional backfill via a plain
+    // update — the row now exists, so the create branch can't fire again.
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === "P2002"
+    ) {
+      const racer = await prisma.platformPost.findUnique({
+        where: {
+          connectedAccountId_platformPostId: {
+            connectedAccountId,
+            platformPostId,
+          },
+        },
+        select: {
+          id: true,
+          paymentPerVideoSnapshot: true,
+          viewBonusesSnapshot: true,
+        },
+      });
+      if (racer) {
+        const racerHasSnapshot =
+          racer.paymentPerVideoSnapshot !== null ||
+          racer.viewBonusesSnapshot !== null;
+        const row = await prisma.platformPost.update({
+          where: { id: racer.id },
+          data: {
+            scheduledPostTargetId: postTargetId,
+            ...(racerHasSnapshot ? {} : snapshotFields),
+          },
+        });
+        return { platformPostRowId: row.id };
+      }
+    }
+    throw err;
+  }
 }

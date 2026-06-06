@@ -17,6 +17,7 @@ import { Prisma } from "@prisma/client";
 
 const mockPlatformPostUpsert = vi.fn();
 const mockPlatformPostFindUnique = vi.fn();
+const mockPlatformPostUpdate = vi.fn();
 const mockConnectedAccountFindUnique = vi.fn();
 
 vi.mock("@/lib/prisma", () => ({
@@ -25,6 +26,7 @@ vi.mock("@/lib/prisma", () => ({
       upsert: (...args: unknown[]) => mockPlatformPostUpsert(...args),
       findUnique: (...args: unknown[]) =>
         mockPlatformPostFindUnique(...args),
+      update: (...args: unknown[]) => mockPlatformPostUpdate(...args),
     },
     connectedAccount: {
       findUnique: (...args: unknown[]) =>
@@ -217,5 +219,93 @@ describe("trackPublishedPost", () => {
     const { create } = mockPlatformPostUpsert.mock.calls[0][0];
     expect(create.paymentPerVideoSnapshot).toBeNull();
     expect(create.basePayMinViewsSnapshot).toBe(0);
+  });
+
+  // ─── P2002 race recovery ──────────────────────────────────────────────────
+  //
+  // A concurrent feed sync can insert the same (connectedAccountId,
+  // platformPostId) row between our findUnique and the upsert's create
+  // branch. Prisma's upsert is not atomic against that racing insert, so the
+  // create branch can still throw P2002 on this hot publish path. The helper
+  // must recover by re-reading the racer's row and applying the conditional
+  // backfill via a plain update — not let the P2002 escape.
+  it("recovers from a concurrent-create P2002 by updating the racer's row (no snapshot → backfill)", async () => {
+    const p2002 = new Prisma.PrismaClientKnownRequestError(
+      "Unique constraint failed",
+      { code: "P2002", clientVersion: "test" },
+    );
+    // findUnique #1 (snapshot decision): we won the read, so no row yet.
+    mockPlatformPostFindUnique.mockResolvedValueOnce(null);
+    // upsert's create branch loses the race → P2002.
+    mockPlatformPostUpsert.mockRejectedValueOnce(p2002);
+    // findUnique #2 (recovery re-read): the racer's row, snapshot still null.
+    mockPlatformPostFindUnique.mockResolvedValueOnce({
+      id: "pp-racer",
+      paymentPerVideoSnapshot: null,
+      viewBonusesSnapshot: null,
+    });
+    mockPlatformPostUpdate.mockResolvedValueOnce({ id: "pp-racer" });
+
+    const result = await trackPublishedPost({
+      postTargetId: "tgt-1",
+      connectedAccountId: "acc-1",
+      platform: "YOUTUBE",
+      platformPostId: "yt-1",
+      caption: "x",
+    });
+
+    expect(result.platformPostRowId).toBe("pp-racer");
+    const updateArg = mockPlatformPostUpdate.mock.calls[0][0];
+    expect(updateArg.where).toEqual({ id: "pp-racer" });
+    expect(updateArg.data.scheduledPostTargetId).toBe("tgt-1");
+    // Racer had no snapshot → publish-time snapshot is backfilled.
+    expect(updateArg.data.paymentPerVideoSnapshot.toString()).toBe("35");
+    // Never touches metrics.
+    expect(updateArg.data).not.toHaveProperty("viewCount");
+  });
+
+  it("recovers from P2002 and does NOT overwrite the racer's existing snapshot", async () => {
+    const p2002 = new Prisma.PrismaClientKnownRequestError(
+      "Unique constraint failed",
+      { code: "P2002", clientVersion: "test" },
+    );
+    mockPlatformPostFindUnique.mockResolvedValueOnce(null);
+    mockPlatformPostUpsert.mockRejectedValueOnce(p2002);
+    // Racer row already carries a snapshot.
+    mockPlatformPostFindUnique.mockResolvedValueOnce({
+      id: "pp-racer",
+      paymentPerVideoSnapshot: new Prisma.Decimal("20.00"),
+      viewBonusesSnapshot: null,
+    });
+    mockPlatformPostUpdate.mockResolvedValueOnce({ id: "pp-racer" });
+
+    await trackPublishedPost({
+      postTargetId: "tgt-1",
+      connectedAccountId: "acc-1",
+      platform: "INSTAGRAM",
+      platformPostId: "ig-1",
+      caption: "x",
+    });
+
+    const updateArg = mockPlatformPostUpdate.mock.calls[0][0];
+    expect(updateArg.data).toEqual({ scheduledPostTargetId: "tgt-1" });
+    expect(updateArg.data).not.toHaveProperty("paymentPerVideoSnapshot");
+  });
+
+  it("re-throws a non-P2002 error untouched", async () => {
+    const boom = new Error("connection lost");
+    mockPlatformPostFindUnique.mockResolvedValueOnce(null);
+    mockPlatformPostUpsert.mockRejectedValueOnce(boom);
+
+    await expect(
+      trackPublishedPost({
+        postTargetId: "tgt-1",
+        connectedAccountId: "acc-1",
+        platform: "INSTAGRAM",
+        platformPostId: "ig-1",
+        caption: "x",
+      }),
+    ).rejects.toThrow("connection lost");
+    expect(mockPlatformPostUpdate).not.toHaveBeenCalled();
   });
 });

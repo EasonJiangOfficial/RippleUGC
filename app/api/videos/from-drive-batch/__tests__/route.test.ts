@@ -229,3 +229,67 @@ describe("POST /api/videos/from-drive-batch — download-integrity gate", () => 
     expectNoSideEffects();
   });
 });
+
+describe("POST /api/videos/from-drive-batch — scheduledAt bounds (LOW)", () => {
+  it("rejects a past scheduledAt before any download or fetch", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1 hour in the PAST — would otherwise clamp delayMs to 0 and publish now.
+    const past = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const res = await POST(makeRequest({ scheduledAt: past }));
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.results[0].status).toBe("error");
+    expect(json.results[0].error).toMatch(/5 minutes in the future/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expectNoSideEffects();
+  });
+
+  it("rejects a scheduledAt within the 5-minute publish buffer", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1 minute out — inside the worker's 5-min buffer.
+    const soon = new Date(Date.now() + 60 * 1000).toISOString();
+    const res = await POST(makeRequest({ scheduledAt: soon }));
+    const json = await res.json();
+
+    expect(json.results[0].status).toBe("error");
+    expect(json.results[0].error).toMatch(/5 minutes in the future/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expectNoSideEffects();
+  });
+
+  it("rejects a far-future scheduledAt beyond the max horizon", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 2 years out — would park a delayed BullMQ job in Redis indefinitely.
+    const farFuture = new Date(Date.now() + 2 * 365 * 24 * 60 * 60 * 1000).toISOString();
+    const res = await POST(makeRequest({ scheduledAt: farFuture }));
+    const json = await res.json();
+
+    expect(json.results[0].status).toBe("error");
+    expect(json.results[0].error).toMatch(/too far in the future/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expectNoSideEffects();
+  });
+
+  it("accepts a scheduledAt comfortably past the buffer (no regression)", async () => {
+    const mp4 = fakeMp4(4096);
+    const fetchMock = vi.fn().mockResolvedValue(
+      driveResponse(mp4, { "content-type": "video/mp4", "content-length": String(mp4.length) }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1 hour out — the default makeRequest time; explicit here for clarity.
+    const ok = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const res = await POST(makeRequest({ scheduledAt: ok }));
+    const json = await res.json();
+
+    expect(json.results[0].status).toBe("success");
+    expect(postQueueAddMock).toHaveBeenCalledTimes(1);
+  });
+});

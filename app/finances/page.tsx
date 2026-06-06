@@ -877,7 +877,19 @@ export default function FinancesPage() {
                               `Max ${MAX_BULK_SELECTION} at a time — selected first ${MAX_BULK_SELECTION}`,
                             );
                           }
-                          setSelectedIds((prev) => selectAll(prev, cap));
+                          setSelectedIds((prev) => {
+                            const merged = selectAll(prev, cap);
+                            // selectAll preserves out-of-view selections, so
+                            // the merged set can exceed the cap when prior
+                            // selections aren't in the current window. Clamp
+                            // the merged total so a later bulk action can't be
+                            // rejected wholesale by the MAX_BULK_SELECTION guard.
+                            return merged.size > MAX_BULK_SELECTION
+                              ? new Set(
+                                  Array.from(merged).slice(0, MAX_BULK_SELECTION),
+                                )
+                              : merged;
+                          });
                         } else {
                           setSelectedIds((prev) => deselectAll(prev, visibleIds));
                         }
