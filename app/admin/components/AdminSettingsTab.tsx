@@ -97,37 +97,17 @@ export default function AdminSettingsTab({
                 Site-wide <em>settings</em>
               </>
             }
-            description="Tunable knobs for the engagement bot, dashboard refresh limits, view tracking, the inspiration scraper, and the daily auto-refresh job."
+            description="Tunable knobs for dashboard refresh limits, view tracking, the inspiration scraper, and the daily auto-refresh job."
             icon={Settings}
             accent="blue"
           />
 
           <div className="grid gap-6 lg:grid-cols-2">
-            <SettingsGroup
-              icon={Bot}
-              iconBg="bg-blue-500/10"
-              iconColor="text-blue-600 dark:text-blue-400"
-              title="Engagement bot"
-              hint="Pre / post scroll windows in minutes"
-            >
-              <div className="grid grid-cols-2 gap-4">
-                <SettingField
-                  label="Pre-post scroll (min)"
-                  value={settingsForm.prePostScrollMin}
-                  onChange={(v) =>
-                    onSetSettingsForm({ ...settingsForm, prePostScrollMin: v })
-                  }
-                />
-                <SettingField
-                  label="Post-post scroll (min)"
-                  value={settingsForm.postPostScrollMin}
-                  onChange={(v) =>
-                    onSetSettingsForm({ ...settingsForm, postPostScrollMin: v })
-                  }
-                />
-              </div>
-            </SettingsGroup>
-
+            {/* Engagement bot (pre/post scroll windows) card removed — the
+                engagement/warm-up bot feature is disabled, so exposing its
+                knobs in the admin panel was misleading. The prePostScrollMin /
+                postPostScrollMin settings remain in the form state/schema but
+                are no longer surfaced. */}
             <SettingsGroup
               icon={RefreshCw}
               iconBg="bg-amber-500/10"
