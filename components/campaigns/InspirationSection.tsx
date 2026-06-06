@@ -74,6 +74,13 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
   const PAGE_SIZE = 5;
 
   const fetchSources = useCallback(async () => {
+    // Defensive: never fetch /api/campaigns//inspiration with an empty id (e.g.
+    // the planner slideout before a campaign is picked) — it 404s and surfaces
+    // a misleading "Failed to load inspiration sources" / "Network error".
+    if (!campaignId) {
+      setLoading(false);
+      return;
+    }
     try {
       const res = await fetch(`/api/campaigns/${campaignId}/inspiration`);
       if (!res.ok) throw new Error("Failed to load inspiration sources");
@@ -137,6 +144,10 @@ export function InspirationSection({ campaignId, compact = false, onUseTranscrip
   const handleAddSource = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUsername.trim()) return;
+    if (!campaignId) {
+      setAddError("Select a campaign first.");
+      return;
+    }
 
     setAdding(true);
     setAddError(null);
