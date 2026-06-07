@@ -30,8 +30,8 @@ export const PLAN_LIMITS = {
     warmupsPerDay: 10,
   },
   max: {
-    campaigns: 7,
-    postsPerDay: 25,
+    campaigns: 10,
+    postsPerDay: 30,
     refreshesPerDay: 5,
     warmupsPerDay: 25,
   },
