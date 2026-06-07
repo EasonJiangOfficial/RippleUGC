@@ -35,24 +35,20 @@ vi.mock("@/lib/resolve-image", () => ({
 
 import { GET } from "@/app/api/community/creators/route";
 
-/** A PlatformPost pay-snapshot row as aggregateMemberEarnings selects it. */
+/**
+ * A PlatformPost row as the earnings/view-stats lanes select it. Earnings now
+ * come from the account's CURRENT campaign rate (no snapshot). `_pay` is kept
+ * for call-site compatibility but unused — the rate lives on the campaign.
+ */
 function pp(
   userId: string,
   viewCount: number,
-  pay: number,
-  opts: {
-    uvId?: string | null;
-    minViews?: number;
-    bonuses?: { views: number; bonus: number }[] | null;
-    mode?: string;
-  } = {},
+  _pay: number,
+  opts: { uvId?: string | null; accountId?: string } = {},
 ) {
   return {
     viewCount,
-    paymentPerVideoSnapshot: pay,
-    basePayMinViewsSnapshot: opts.minViews ?? 0,
-    viewBonusesSnapshot: opts.bonuses ?? null,
-    viewBonusModeSnapshot: opts.mode ?? "MAX",
+    connectedAccountId: opts.accountId ?? `acc-${userId}`,
     connectedAccount: { userId },
     unifiedVideoLink: opts.uvId ? { unifiedVideoId: opts.uvId } : null,
   };
@@ -132,17 +128,27 @@ describe("GET /api/community/creators · aggregation", () => {
         name: "Summer Drop",
         brandId: "brand-x",
         brand: { brandName: "BrandX", name: null },
+        paymentPerVideo: 25,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: "acc-creator-a" }],
       },
       {
         userId: "creator-a",
         name: "Holiday Push",
         brandId: "brand-y",
         brand: { brandName: "BrandY", name: null },
+        paymentPerVideo: null,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [],
       },
     ]);
-    // Views/videos + accrued earnings BOTH come from all-posts PlatformPost.
-    // creator-a: two standalone paid videos (1000 + 500 = 1500 views) @ $25 = $50;
-    // creator-b: one unpaid 25-view post.
+    // Views/videos + earnings BOTH come from all-posts PlatformPost. Earnings use
+    // the account's CURRENT campaign rate: creator-a has 2 videos on acc-creator-a
+    // @ $25 = $50; creator-b has no paying campaign → $0.
     mockPrisma.platformPost.findMany.mockResolvedValue([
       pp("creator-a", 1000, 25),
       pp("creator-a", 500, 25),
@@ -196,21 +202,38 @@ describe("GET /api/community/creators · aggregation", () => {
     }
   });
 
-  it("earnings reads PlatformPost pay snapshots for member accounts (accrued, not payouts)", async () => {
+  it("earnings uses each account's CURRENT campaign rate over ALL posts (no snapshot filter)", async () => {
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      {
+        userId: "creator-a",
+        name: "C",
+        brandId: null,
+        brand: null,
+        paymentPerVideo: 10,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: "acc-creator-a" }],
+      },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
     await GET();
-    expect(mockPrisma.platformPost.findMany).toHaveBeenCalled();
-    // The earnings lane is the PlatformPost query filtered to paid posts.
+
+    // Campaign config query: paying campaigns owned by the members.
+    const campWhere = mockPrisma.campaign.findMany.mock.calls.find(
+      (c) => c[0]?.where?.paymentPerVideo,
+    )?.[0].where;
+    expect(campWhere?.paymentPerVideo).toEqual({ not: null });
+
+    // Earnings posts query: scoped by connected account, currently-connected,
+    // not earnings-excluded — and NO snapshot filter (that was the undercount bug).
     const earningsCall = mockPrisma.platformPost.findMany.mock.calls.find(
-      (c) => c[0]?.where?.paymentPerVideoSnapshot,
+      (c) => c[0]?.where?.connectedAccountId,
     );
     expect(earningsCall).toBeTruthy();
-    expect(earningsCall![0].where.connectedAccount.userId.in).toEqual([
-      "creator-a",
-      "creator-b",
-    ]);
-    expect(earningsCall![0].where.paymentPerVideoSnapshot).toEqual({
-      not: null,
-    });
+    expect(earningsCall![0].where.connectedAccount.disconnectedAt).toBeNull();
+    expect(earningsCall![0].where.excludeFromEarnings).toBe(false);
+    expect(earningsCall![0].where.paymentPerVideoSnapshot).toBeUndefined();
   });
 
   it("only counts live connected accounts (disconnectedAt: null)", async () => {
