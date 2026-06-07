@@ -3,9 +3,12 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
 import { GlassCard } from "@/components/ui/GlassCard";
+import { Badge } from "@/components/ui/Badge";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import {
   Users,
   Building2,
+  Users2,
   Plus,
   Trash2,
   Loader2,
@@ -16,6 +19,8 @@ import {
   EyeOff,
 } from "lucide-react";
 import type { AdminStats } from "./AdminUI";
+
+type OrgTypeOption = "BRAND" | "COMMUNITY";
 
 // ─── Props ──────────────────────────────────────────────────────────────────
 
@@ -40,6 +45,7 @@ interface AdminManageTabProps {
     brandLogo: string;
     primaryColor: string;
     secondaryColor: string;
+    orgType: OrgTypeOption;
   }) => Promise<{ success: boolean; error?: string; brandName?: string }>;
   onLoadStats: () => void;
 }
@@ -64,7 +70,16 @@ export default function AdminManageTab({
 }: AdminManageTabProps) {
   // Brand creation local state
   const [showCreateBrand, setShowCreateBrand] = useState(false);
-  const [brandForm, setBrandForm] = useState({
+  const [brandForm, setBrandForm] = useState<{
+    email: string;
+    password: string;
+    brandName: string;
+    brandWebsite: string;
+    brandLogo: string;
+    primaryColor: string;
+    secondaryColor: string;
+    orgType: OrgTypeOption;
+  }>({
     email: "",
     password: "",
     brandName: "",
@@ -72,14 +87,18 @@ export default function AdminManageTab({
     brandLogo: "",
     primaryColor: "#3B82F6",
     secondaryColor: "#06B6D4",
+    orgType: "BRAND",
   });
   const [creatingBrand, setCreatingBrand] = useState(false);
   const [brandCreateMsg, setBrandCreateMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [showBrandPassword, setShowBrandPassword] = useState(false);
 
+  const isCommunity = brandForm.orgType === COMMUNITY_ORG_TYPE;
+  const accountNoun = isCommunity ? "Community" : "Brand";
+
   const handleCreateBrand = async () => {
     if (!brandForm.email || !brandForm.password || !brandForm.brandName) {
-      setBrandCreateMsg({ type: "error", text: "Email, password, and brand name are required." });
+      setBrandCreateMsg({ type: "error", text: `Email, password, and ${accountNoun.toLowerCase()} name are required.` });
       return;
     }
     setCreatingBrand(true);
@@ -87,15 +106,17 @@ export default function AdminManageTab({
     try {
       const result = await onCreateBrand(brandForm);
       if (!result.success) {
-        setBrandCreateMsg({ type: "error", text: result.error ?? "Failed to create brand" });
+        setBrandCreateMsg({ type: "error", text: result.error ?? `Failed to create ${accountNoun.toLowerCase()}` });
       } else {
-        setBrandCreateMsg({ type: "success", text: `Brand "${result.brandName}" created successfully.` });
-        setBrandForm({ email: "", password: "", brandName: "", brandWebsite: "", brandLogo: "", primaryColor: "#3B82F6", secondaryColor: "#06B6D4" });
+        setBrandCreateMsg({ type: "success", text: `${accountNoun} "${result.brandName}" created successfully.` });
+        // Keep the chosen org type so creating several of the same kind in a
+        // row doesn't reset the toggle back to Brand each time.
+        setBrandForm({ email: "", password: "", brandName: "", brandWebsite: "", brandLogo: "", primaryColor: "#3B82F6", secondaryColor: "#06B6D4", orgType: brandForm.orgType });
         setShowBrandPassword(false);
         onLoadStats();
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to create brand";
+      const msg = err instanceof Error ? err.message : `Failed to create ${accountNoun.toLowerCase()}`;
       setBrandCreateMsg({ type: "error", text: msg });
     } finally {
       setCreatingBrand(false);
@@ -110,32 +131,68 @@ export default function AdminManageTab({
       exit={{ opacity: 0, y: -10 }}
       className="space-y-6"
     >
-      {/* ── Create Brand ──────────────────────────────────────── */}
+      {/* ── Create Brand / Community ──────────────────────────── */}
       <GlassCard className="max-w-2xl">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-themed flex items-center gap-2">
-            <Building2 className="w-5 h-5 text-blue-400" />
-            Create Brand Account
+            {isCommunity ? (
+              <Users2 className="w-5 h-5 text-violet-400" />
+            ) : (
+              <Building2 className="w-5 h-5 text-blue-400" />
+            )}
+            Create {accountNoun} Account
           </h2>
           <button
             onClick={() => { setShowCreateBrand(!showCreateBrand); setBrandCreateMsg(null); }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 text-xs font-medium transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
-            {showCreateBrand ? "Cancel" : "New Brand"}
+            {showCreateBrand ? "Cancel" : `New ${accountNoun}`}
           </button>
         </div>
 
         {showCreateBrand && (
           <div className="space-y-4">
+            {/* Account type toggle — Brand vs Community. A Community is still a
+                BRAND-role user flagged metrics-only via orgType=COMMUNITY. */}
+            <div>
+              <label className="block text-xs text-themed-muted mb-1.5">Account Type</label>
+              <div className="inline-flex rounded-lg border border-themed p-0.5">
+                {(["BRAND", "COMMUNITY"] as const).map((opt) => {
+                  const active = brandForm.orgType === opt;
+                  const Icon = opt === "COMMUNITY" ? Users2 : Building2;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => { setBrandForm({ ...brandForm, orgType: opt }); setBrandCreateMsg(null); }}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                        active
+                          ? "bg-blue-600/20 text-blue-400"
+                          : "text-themed-muted hover:text-themed"
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {opt === "COMMUNITY" ? "Community" : "Brand"}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[11px] text-themed-dim">
+                {isCommunity
+                  ? "Metrics-only leader org (no posting, payouts, or pay-cycles)."
+                  : "Full brand suite — campaigns, posting, and creator payouts."}
+              </p>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs text-themed-muted mb-1.5">Brand Name *</label>
+                <label className="block text-xs text-themed-muted mb-1.5">{accountNoun} Name *</label>
                 <input
                   value={brandForm.brandName}
                   onChange={(e) => setBrandForm({ ...brandForm, brandName: e.target.value })}
                   className="glass-input w-full h-10 px-3 text-sm"
-                  placeholder="Acme Corp"
+                  placeholder={isCommunity ? "Creator Catalyst" : "Acme Corp"}
                 />
               </div>
               <div>
@@ -244,54 +301,81 @@ export default function AdminManageTab({
               className="px-6 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-600 text-white text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2"
             >
               {creatingBrand ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              {creatingBrand ? "Creating..." : "Create Brand Account"}
+              {creatingBrand ? "Creating..." : `Create ${accountNoun} Account`}
             </button>
           </div>
         )}
       </GlassCard>
 
-      {/* ── Brand List ────────────────────────────────────────── */}
-      {stats && stats.brands.brandList.length > 0 && (
-        <GlassCard>
-          <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
-            <Building2 className="w-5 h-5 text-blue-400" />
-            Brands ({stats.brands.total})
-          </h2>
-          <div className="space-y-3">
-            {stats.brands.brandList.map((b) => (
-              <div key={b.id} className="flex items-center justify-between p-3 rounded-lg border border-themed hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-themed">{b.brandName || "Unnamed"}</span>
-                    <span className="text-xs text-themed-dim">{b.campaignCount} campaign{b.campaignCount !== 1 ? "s" : ""}</span>
-                  </div>
-                  <span className="text-xs text-themed-dim">{b.email}</span>
+      {/* ── Brand / Community Lists ───────────────────────────── */}
+      {stats && stats.brands.brandList.length > 0 && (() => {
+        // Split the single list into Communities (orgType=COMMUNITY) and
+        // Brands (everything else) so each type gets its own labelled section.
+        const communities = stats.brands.brandList.filter((b) => b.orgType === COMMUNITY_ORG_TYPE);
+        const brandsOnly = stats.brands.brandList.filter((b) => b.orgType !== COMMUNITY_ORG_TYPE);
+
+        const renderRow = (b: AdminStats["brands"]["brandList"][number]) => {
+          const community = b.orgType === COMMUNITY_ORG_TYPE;
+          return (
+            <div key={b.id} className="flex items-center justify-between p-3 rounded-lg border border-themed hover:bg-black/[0.03] dark:hover:bg-white/[0.03] transition-colors">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-medium text-themed">{b.brandName || "Unnamed"}</span>
+                  <Badge variant={community ? "default" : "glass"} className={community ? "bg-violet-500/20 text-violet-600 dark:text-violet-300 border-violet-500/30" : undefined}>
+                    {community ? "Community" : "Brand"}
+                  </Badge>
+                  <span className="text-xs text-themed-dim">{b.campaignCount} campaign{b.campaignCount !== 1 ? "s" : ""}</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => onToggleOnboarding(b.id, b.onboardingCompleted)}
-                    disabled={togglingOnboardingId === b.id}
-                    className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                      b.onboardingCompleted ? "bg-green-500/20 text-green-400" : "bg-orange-500/20 text-orange-400"
-                    }`}
-                    title={`Onboarding ${b.onboardingCompleted ? "completed" : "not completed"} — click to ${b.onboardingCompleted ? "reset" : "mark complete"}`}
-                  >
-                    {togglingOnboardingId === b.id ? "..." : b.onboardingCompleted ? "Onboarded" : "Onboarding"}
-                  </button>
-                  <button
-                    onClick={() => onDeleteBrand(b.id)}
-                    disabled={deletingId === b.id}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-red-400/70 hover:text-red-400 hover:bg-red-500/10 text-xs font-medium transition-colors disabled:opacity-50"
-                  >
-                    {deletingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                    Delete
-                  </button>
-                </div>
+                <span className="text-xs text-themed-dim">{b.email}</span>
               </div>
-            ))}
-          </div>
-        </GlassCard>
-      )}
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => onToggleOnboarding(b.id, b.onboardingCompleted)}
+                  disabled={togglingOnboardingId === b.id}
+                  className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
+                    b.onboardingCompleted ? "bg-green-500/20 text-green-400" : "bg-orange-500/20 text-orange-400"
+                  }`}
+                  title={`Onboarding ${b.onboardingCompleted ? "completed" : "not completed"} — click to ${b.onboardingCompleted ? "reset" : "mark complete"}`}
+                >
+                  {togglingOnboardingId === b.id ? "..." : b.onboardingCompleted ? "Onboarded" : "Onboarding"}
+                </button>
+                <button
+                  onClick={() => onDeleteBrand(b.id)}
+                  disabled={deletingId === b.id}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-red-400/70 hover:text-red-400 hover:bg-red-500/10 text-xs font-medium transition-colors disabled:opacity-50"
+                >
+                  {deletingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  Delete
+                </button>
+              </div>
+            </div>
+          );
+        };
+
+        return (
+          <>
+            {brandsOnly.length > 0 && (
+              <GlassCard>
+                <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
+                  <Building2 className="w-5 h-5 text-blue-400" />
+                  Brands ({brandsOnly.length})
+                </h2>
+                <div className="space-y-3">{brandsOnly.map(renderRow)}</div>
+              </GlassCard>
+            )}
+
+            {communities.length > 0 && (
+              <GlassCard>
+                <h2 className="text-lg font-semibold text-themed mb-4 flex items-center gap-2">
+                  <Users2 className="w-5 h-5 text-violet-400" />
+                  Communities ({communities.length})
+                </h2>
+                <div className="space-y-3">{communities.map(renderRow)}</div>
+              </GlassCard>
+            )}
+          </>
+        );
+      })()}
 
       {/* ── Creator List ──────────────────────────────────────── */}
       {stats && stats.posts.topUsers.length > 0 && (

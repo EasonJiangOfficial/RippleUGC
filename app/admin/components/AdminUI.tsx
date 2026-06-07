@@ -64,6 +64,8 @@ export interface AdminStats {
       id: string;
       email: string;
       brandName: string | null;
+      /** Org sub-type — "COMMUNITY" for metrics-only orgs, otherwise "BRAND". */
+      orgType: string;
       createdAt: string;
       onboardingCompleted: boolean;
       campaignCount: number;
