@@ -129,7 +129,10 @@ describe("linkReferenceVideo", () => {
     expect(updated.referenceVideoId).toBe("t1");
     const snap = updated.referenceVideoSnapshot as Record<string, unknown>;
     expect(snap.title).toBe("Top 10 hooks");
-    expect(snap.thumbnailUrl).toBe("https://cdn/t1.jpg");
+    // thumbnailUrl is persisted as the self-healing `/api/thumbnail` proxy URL
+    // (keyed by source row id), NOT the raw signed CDN URL — the raw URL expires
+    // within hours and would render a broken image in the viewer.
+    expect(snap.thumbnailUrl).toBe("/api/thumbnail?id=t1&type=TREND_VIDEO");
     expect(snap.videoUrl).toBe("https://cdn/t1.mp4");
     // codex MEDIUM-3: postUrl is persisted in the snapshot.
     expect(snap.postUrl).toBe("https://www.tiktok.com/@a/video/1");

@@ -1,13 +1,21 @@
 /**
- * GET /api/thumbnail?id=<PublicCreatorVideo ID>
+ * GET /api/thumbnail?id=<row id>&type=<TREND_VIDEO|PUBLIC_CREATOR_VIDEO>
  *
- * Proxies inspiration video thumbnails. Instagram/TikTok CDN URLs expire
- * after a few hours, so this endpoint:
- * 1. Tries the stored thumbnailUrl first (fast if still valid)
- * 2. Falls back to fetching a fresh URL via the platform API
- * 3. Updates the stored URL on success so next request is fast
+ * Self-healing proxy for inspiration video thumbnails. Instagram/TikTok CDN
+ * URLs are SIGNED and EXPIRE within hours, so this endpoint:
+ *   1. Tries the stored thumbnailUrl first (fast if still valid).
+ *   2. (Instagram) falls back to fetching a fresh URL via Instagram oEmbed.
+ *   3. Mirrors freshly-fetched bytes to durable storage (media.rippleugc.com)
+ *      and repoints the row at the durable URL, so a once-expiring CDN URL we
+ *      successfully fetched never blanks out again.
  *
- * Returns the image bytes with appropriate content-type headers + caching.
+ * `type` selects the source model. It is OPTIONAL and defaults to
+ * PUBLIC_CREATOR_VIDEO for backwards compatibility with existing callers that
+ * only pass `id` (e.g. components/campaigns/InspirationCard.tsx).
+ *
+ * Returns the image bytes with content-type headers + caching, or a transparent
+ * 1x1 pixel when every recovery strategy fails (so the UI shows an empty frame
+ * rather than a browser broken-image glyph).
  */
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -20,6 +28,81 @@ import {
 import axios from "axios";
 
 /**
+ * Which source model a thumbnail id belongs to. Mirrors
+ * `InspirationVideoType` in lib/inspiration/videos-list.ts so the wire shapes
+ * stay in lockstep.
+ */
+type ThumbnailSource = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
+
+/** Resolved thumbnail row — common shape across both source models. */
+interface ThumbnailRow {
+  readonly thumbnailUrl: string | null;
+  readonly postUrl: string | null;
+  readonly platform: string;
+}
+
+function parseSource(raw: string | null): ThumbnailSource {
+  return raw === "TREND_VIDEO" ? "TREND_VIDEO" : "PUBLIC_CREATOR_VIDEO";
+}
+
+/** Load the thumbnail row for an id from the requested source model. */
+async function loadRow(
+  id: string,
+  source: ThumbnailSource,
+): Promise<ThumbnailRow | null> {
+  if (source === "TREND_VIDEO") {
+    const row = await prisma.trendVideo.findUnique({
+      where: { id },
+      select: { thumbnailUrl: true, postUrl: true, platform: true },
+    });
+    if (!row) return null;
+    return {
+      thumbnailUrl: row.thumbnailUrl,
+      postUrl: row.postUrl,
+      platform: row.platform,
+    };
+  }
+  const row = await prisma.publicCreatorVideo.findUnique({
+    where: { id },
+    select: {
+      thumbnailUrl: true,
+      postUrl: true,
+      creator: { select: { platform: true } },
+    },
+  });
+  if (!row) return null;
+  return {
+    thumbnailUrl: row.thumbnailUrl,
+    postUrl: row.postUrl,
+    platform: row.creator.platform,
+  };
+}
+
+/**
+ * Repoint a row at a (durable) thumbnail URL. Best-effort — a write failure
+ * must never block the image response. Routes to the correct model by source.
+ */
+async function updateRowThumbnail(
+  id: string,
+  source: ThumbnailSource,
+  url: string,
+): Promise<void> {
+  try {
+    if (source === "TREND_VIDEO") {
+      await prisma.trendVideo
+        .update({ where: { id }, data: { thumbnailUrl: url } })
+        .catch(() => {});
+    } else {
+      await prisma.publicCreatorVideo
+        .update({ where: { id }, data: { thumbnailUrl: url } })
+        .catch(() => {});
+    }
+  } catch {
+    /* best-effort */
+  }
+}
+
+/**
  * Best-effort: persist freshly-fetched thumbnail bytes to durable storage and
  * repoint the row at the durable URL, so an ephemeral Instagram/TikTok CDN URL
  * we just successfully fetched never expires into a blank again (self-healing).
@@ -27,6 +110,7 @@ import axios from "axios";
  */
 async function persistDurable(
   id: string,
+  source: ThumbnailSource,
   data: ArrayBuffer | Buffer,
   contentType: string,
 ): Promise<void> {
@@ -37,9 +121,7 @@ async function persistDurable(
       contentType,
     );
     if (durable) {
-      await prisma.publicCreatorVideo
-        .update({ where: { id }, data: { thumbnailUrl: durable } })
-        .catch(() => {});
+      await updateRowThumbnail(id, source, durable);
     }
   } catch {
     /* best-effort — never block the image response */
@@ -59,15 +141,9 @@ export async function GET(req: NextRequest) {
   if (!id) {
     return NextResponse.json({ error: "Missing id" }, { status: 400 });
   }
+  const source = parseSource(req.nextUrl.searchParams.get("type"));
 
-  const video = await prisma.publicCreatorVideo.findUnique({
-    where: { id },
-    select: {
-      thumbnailUrl: true,
-      postUrl: true,
-      creator: { select: { platform: true } },
-    },
-  });
+  const video = await loadRow(id, source);
 
   if (!video) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
@@ -92,7 +168,7 @@ export async function GET(req: NextRequest) {
         // mirrored), persist these bytes durably so the next expiry can't blank
         // it. One-time per thumbnail — once durable, this branch is skipped.
         if (!isDurableThumbnailUrl(video.thumbnailUrl)) {
-          await persistDurable(id, res.data, contentType);
+          await persistDurable(id, source, res.data, contentType);
         }
         return new NextResponse(res.data, {
           headers: {
@@ -107,7 +183,7 @@ export async function GET(req: NextRequest) {
   }
 
   // Fallback: try Instagram oEmbed to get a fresh thumbnail
-  if (video.creator.platform === "INSTAGRAM" && video.postUrl) {
+  if (video.platform === "INSTAGRAM" && video.postUrl) {
     try {
       const oembedRes = await axios.get("https://graph.facebook.com/v25.0/instagram_oembed", {
         params: {
@@ -120,10 +196,7 @@ export async function GET(req: NextRequest) {
       const freshUrl: string | undefined = oembedRes.data?.thumbnail_url;
       if (freshUrl) {
         // Immediate improvement: store the fresh (still ephemeral) URL.
-        await prisma.publicCreatorVideo.update({
-          where: { id },
-          data: { thumbnailUrl: freshUrl },
-        }).catch(() => {});
+        await updateRowThumbnail(id, source, freshUrl);
 
         // Fetch the fresh image
         const imgRes = await axios.get(freshUrl, {
@@ -135,7 +208,7 @@ export async function GET(req: NextRequest) {
           const ct = imgRes.headers["content-type"] ?? "image/jpeg";
           // Upgrade to a durable mirror so the freshly-recovered thumbnail
           // can't expire into a blank again.
-          await persistDurable(id, imgRes.data, ct);
+          await persistDurable(id, source, imgRes.data, ct);
           return new NextResponse(imgRes.data, {
             headers: {
               "Content-Type": ct,

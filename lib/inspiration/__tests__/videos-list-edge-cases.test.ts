@@ -412,6 +412,40 @@ describe("empty states", () => {
   });
 });
 
+describe("self-healing thumbnails (broken-image fix)", () => {
+  it("routes a TrendVideo's raw expiring CDN thumbnail through the id-keyed proxy", async () => {
+    prismaMock.trendVideo.findMany.mockResolvedValue([
+      trendRow("t1", iso("2026-05-03T00:00:00.000Z"), {
+        // A raw, soon-to-expire Instagram CDN URL — served raw it 404s.
+        thumbnailUrl:
+          "https://scontent.cdninstagram.com/v/t51/expired.jpg?_nc_ht=foo",
+      }),
+    ]);
+    const page = await listInspirationVideos({ limit: 10, type: "trend" });
+    // The raw CDN URL must NOT leak to the wire — it is replaced by the
+    // self-healing proxy keyed by (id, type).
+    expect(page.items[0].thumbnailUrl).toBe(
+      "/api/thumbnail?id=t1&type=TREND_VIDEO",
+    );
+  });
+
+  it("routes a PublicCreatorVideo thumbnail through the id-keyed proxy", async () => {
+    prismaMock.publicCreatorVideo.findMany.mockResolvedValue([
+      {
+        ...pcvRow("p1", iso("2026-05-03T00:00:00.000Z")),
+        thumbnailUrl: "https://media.rippleugc.com/durable.jpg",
+      },
+    ]);
+    const page = await listInspirationVideos({
+      limit: 10,
+      type: "public_creator",
+    });
+    expect(page.items[0].thumbnailUrl).toBe(
+      "/api/thumbnail?id=p1&type=PUBLIC_CREATOR_VIDEO",
+    );
+  });
+});
+
 // Type-level sanity: the exported union is what we assume below.
 const _typeCheck: InspirationVideoType[] = ["TREND_VIDEO", "PUBLIC_CREATOR_VIDEO"];
 void _typeCheck;
