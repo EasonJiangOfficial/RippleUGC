@@ -73,6 +73,40 @@ export function isAllowlistedThumbnailHost(urlHost: string): boolean {
  * allowlist check is still the source of truth; this helper just avoids
  * sending it requests it will reject.
  */
+/**
+ * Source model an inspiration thumbnail id belongs to. Kept here (rather than
+ * importing from videos-list) so this server-safe, dependency-free helper file
+ * has no Prisma/import side effects. Must stay in lockstep with
+ * `InspirationVideoType` in lib/inspiration/videos-list.ts.
+ */
+export type SelfHealingThumbSource = "TREND_VIDEO" | "PUBLIC_CREATOR_VIDEO";
+
+/**
+ * Build the SELF-HEALING thumbnail URL for an inspiration row:
+ * `/api/thumbnail?id=<id>&type=<type>`.
+ *
+ * Unlike `proxiedThumbUrl` (which points at the `/api/proxy/thumbnail` byte
+ * forwarder that does NOT re-sign or mirror — so an already-expired stored URL
+ * stays broken through it), the `/api/thumbnail` route fetches the stored URL,
+ * recovers a fresh one via Instagram oEmbed when it has expired, and mirrors
+ * the bytes to durable storage (media.rippleugc.com), repointing the row so it
+ * never blanks again. That makes it the correct path for Instagram/TikTok CDN
+ * thumbnails whose signed URLs expire within hours.
+ *
+ * Returns null when `rawThumbnailUrl` is null/empty so callers can render a
+ * "no preview" placeholder instead of an endpoint that only ever returns a 1x1
+ * pixel.
+ */
+export function selfHealingThumbUrl(
+  id: string,
+  type: SelfHealingThumbSource,
+  rawThumbnailUrl: string | null | undefined,
+): string | null {
+  if (!rawThumbnailUrl) return null;
+  if (!rawThumbnailUrl.trim()) return null;
+  return `/api/thumbnail?id=${encodeURIComponent(id)}&type=${type}`;
+}
+
 export function proxiedThumbUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   const trimmed = url.trim();
