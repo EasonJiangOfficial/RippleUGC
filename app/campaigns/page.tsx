@@ -279,13 +279,28 @@ export default function CampaignsPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
+  // Plan campaign cap (null = unlimited). Drives the "{used}/{limit}" label and
+  // disables the create button at the limit. Fetched from /api/campaigns/limit
+  // so it reflects the user's actual plan (Free 1, Pro 3, Max 7) — never a
+  // hardcoded number.
+  const [campaignLimit, setCampaignLimit] = useState<number | null>(null);
+
   useEffect(() => {
     Promise.allSettled([
       fetch("/api/campaigns").then((r) => r.json()),
       fetch("/api/posts").then((r) => r.json()),
       fetch("/api/posts/graph-data").then((r) => r.json()),
+      fetch("/api/campaigns/limit").then((r) => r.json()),
     ])
-      .then(([campaignsResult, postsResult, graphResult]) => {
+      .then(([campaignsResult, postsResult, graphResult, limitResult]) => {
+        if (
+          limitResult.status === "fulfilled" &&
+          limitResult.value &&
+          (typeof limitResult.value.limit === "number" ||
+            limitResult.value.limit === null)
+        ) {
+          setCampaignLimit(limitResult.value.limit);
+        }
         if (
           campaignsResult.status === "fulfilled" &&
           Array.isArray(campaignsResult.value)
@@ -410,6 +425,12 @@ export default function CampaignsPage() {
     );
   }
 
+  // Plan cap reached? (null limit = unlimited, never at limit.)
+  const atCampaignLimit =
+    campaignLimit !== null && campaigns.length >= campaignLimit;
+  const campaignsRemaining =
+    campaignLimit === null ? null : Math.max(0, campaignLimit - campaigns.length);
+
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
       {/* Header */}
@@ -427,7 +448,17 @@ export default function CampaignsPage() {
             <Link2 className="w-4 h-4 mr-2" />
             Join Brand
           </Button>
-          <Button data-tutorial="new-campaign-btn" variant="primary" onClick={() => setShowCreate(true)}>
+          <Button
+            data-tutorial="new-campaign-btn"
+            variant="primary"
+            onClick={() => setShowCreate(true)}
+            disabled={atCampaignLimit}
+            title={
+              atCampaignLimit
+                ? "Campaign limit reached — upgrade your plan to add more"
+                : undefined
+            }
+          >
             <Plus className="w-4 h-4 mr-2" />
             New Campaign
           </Button>
@@ -436,13 +467,13 @@ export default function CampaignsPage() {
 
       {/* Campaign count */}
       <div className="flex items-center gap-2 text-xs text-themed-muted">
-        <span className={`font-medium ${campaigns.length >= 5 ? "text-red-500" : ""}`}>
-          {campaigns.length}/5 campaigns used
+        <span className={`font-medium ${atCampaignLimit ? "text-red-500" : ""}`}>
+          {campaigns.length}/{campaignLimit ?? "∞"} campaigns used
         </span>
-        {campaigns.length >= 4 && campaigns.length < 5 && (
+        {campaignsRemaining === 1 && (
           <span className="text-amber-500">(1 remaining)</span>
         )}
-        {campaigns.length >= 5 && (
+        {atCampaignLimit && (
           <span className="text-red-500">(limit reached)</span>
         )}
       </div>
