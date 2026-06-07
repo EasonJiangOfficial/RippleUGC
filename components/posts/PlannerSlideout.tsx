@@ -1156,14 +1156,6 @@ export function PlannerSlideout({
     }
   };
 
-  // hasVideo accepts EITHER an actively-attached File object OR a
-  // previously-uploaded videoId that was rehydrated from a saved draft.
-  // The submit handler reuses the persisted id without re-uploading.
-  const hasVideo =
-    uploadMode === "file"
-      ? !!file || !!persistedVideoId
-      : !!driveUrl.trim();
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -1208,6 +1200,13 @@ export function PlannerSlideout({
       if (!s || !isTikTokSettingsValid(s)) {
         return toast.error(
           `TikTok @${acc?.username ?? id}: please pick a privacy level for this account.`,
+        );
+      }
+      // CSG Point 1: a video longer than the creator's
+      // max_video_post_duration_sec can't be posted to that TikTok account.
+      if (tiktokTooLongByAccount[id]) {
+        return toast.error(
+          `TikTok @${acc?.username ?? id}: this video is longer than the account allows — trim it or deselect this account.`,
         );
       }
     }
@@ -3049,23 +3048,14 @@ export function PlannerSlideout({
             size="lg"
             className="w-full"
             isLoading={isUploading || isSubmitting}
-            disabled={
-              !hasVideo ||
-              !campaignId ||
-              selectedAccounts.size === 0 ||
-              !scheduledAt ||
-              Array.from(selectedAccounts).some((id) => {
-                const acc = validAccounts.find((a) => a.id === id);
-                if (acc?.platform !== "TIKTOK") return false;
-                const s = tiktokSettingsByAccount[id];
-                if (!s || !isTikTokSettingsValid(s)) return true;
-                // CSG Point 1: block submit when video exceeds the
-                // creator's max_video_post_duration_sec on any selected
-                // TikTok account.
-                if (tiktokTooLongByAccount[id]) return true;
-                return false;
-              })
-            }
+            // Keep the button CLICKABLE — only block while a submit is already
+            // in flight. handleSubmit() is the single source of truth for
+            // validation and surfaces a specific toast for whatever's missing
+            // (video, accounts, schedule time, TikTok/YouTube settings, etc.).
+            // A silently-disabled button with no explanation was leaving users
+            // stuck "after entering all their info" — especially because it
+            // required a campaign, which the API treats as OPTIONAL.
+            disabled={isUploading || isSubmitting}
           >
             Schedule Post
           </Button>
