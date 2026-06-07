@@ -30,6 +30,9 @@ const mocks = vi.hoisted(() => ({
       findUnique: vi.fn(),
       updateMany: vi.fn(),
     },
+    // resolveImpersonation resolves the controlled community via $queryRaw on
+    // BrandTeamMember for non-BRAND (team manager) sessions. Default: empty.
+    $queryRaw: vi.fn(async () => [] as Array<{ brandId: string }>),
   },
   getToken: vi.fn(),
   cookieStore: { get: vi.fn() },
@@ -167,7 +170,7 @@ describe("lib/community/impersonation", () => {
 
     it("returns the impersonated creator id for a valid live session", async () => {
       const cookie = await signedCookie();
-      mocks.getToken.mockResolvedValue({ id: LEADER });
+      mocks.getToken.mockResolvedValue({ id: LEADER, role: "BRAND" });
       // Resolve-path authority checks (the signedCookie() Once-mocks above were
       // consumed by startImpersonation): leader is still a COMMUNITY org and the
       // creator is still a member.
@@ -191,8 +194,57 @@ describe("lib/community/impersonation", () => {
       });
     });
 
+    it("resolves a team manager's controlled community (userId != communityId)", async () => {
+      // The cookie is minted for the COMMUNITY id, but the live session is a
+      // team manager whose userId differs. resolveControlledCommunityId looks up
+      // BrandTeamMember to find the brand they manage and matches the claim.
+      const COMMUNITY = "community-1";
+      const MANAGER = "manager-9";
+      const cookie = await signedCookie({
+        leaderId: COMMUNITY,
+        creatorId: CREATOR,
+        sessionId: SESSION_ID,
+      });
+      mocks.getToken.mockResolvedValue({ id: MANAGER, role: "MANAGER" });
+      // Team-member lookup returns the community they manage.
+      mocks.prisma.$queryRaw.mockResolvedValue([{ brandId: COMMUNITY }]);
+      mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "COMMUNITY" });
+      mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+      mocks.prisma.impersonationSession.findUnique.mockResolvedValue({
+        endedAt: null,
+        leaderId: COMMUNITY,
+        creatorId: CREATOR,
+      });
+
+      const state = await resolveImpersonation(buildReq({ cookie }));
+
+      expect(state.isImpersonating).toBe(true);
+      expect(state.effectiveUserId).toBe(CREATOR);
+      expect(state.claim?.leaderId).toBe(COMMUNITY);
+    });
+
+    it("rejects a team manager whose community != the cookie's community", async () => {
+      const cookie = await signedCookie({
+        leaderId: "community-1",
+        creatorId: CREATOR,
+        sessionId: SESSION_ID,
+      });
+      mocks.getToken.mockResolvedValue({ id: "manager-9", role: "MANAGER" });
+      // Manager controls a DIFFERENT community → claim must be rejected.
+      mocks.prisma.$queryRaw.mockResolvedValue([{ brandId: "community-2" }]);
+
+      const state = await resolveImpersonation(buildReq({ cookie }));
+
+      expect(state.isImpersonating).toBe(false);
+      expect(state.effectiveUserId).toBe("manager-9");
+      // Never hits the audit row when the community check fails.
+      expect(
+        mocks.prisma.impersonationSession.findUnique,
+      ).not.toHaveBeenCalled();
+    });
+
     it("acts as self (no impersonation) when no cookie is present", async () => {
-      mocks.getToken.mockResolvedValue({ id: LEADER });
+      mocks.getToken.mockResolvedValue({ id: LEADER, role: "BRAND" });
 
       const state = await resolveImpersonation(buildReq({}));
 
@@ -209,7 +261,7 @@ describe("lib/community/impersonation", () => {
     it("stolen-cookie guard: rejects when cookie leaderId != session id", async () => {
       const cookie = await signedCookie();
       // A different live user holds the cookie.
-      mocks.getToken.mockResolvedValue({ id: "someone-else" });
+      mocks.getToken.mockResolvedValue({ id: "someone-else", role: "BRAND" });
 
       const state = await resolveImpersonation(buildReq({ cookie }));
 
@@ -224,7 +276,7 @@ describe("lib/community/impersonation", () => {
 
     it("rejects when the audit row has been ended (endedAt set)", async () => {
       const cookie = await signedCookie();
-      mocks.getToken.mockResolvedValue({ id: LEADER });
+      mocks.getToken.mockResolvedValue({ id: LEADER, role: "BRAND" });
       mocks.prisma.impersonationSession.findUnique.mockResolvedValue({
         endedAt: new Date(),
         leaderId: LEADER,
@@ -239,7 +291,7 @@ describe("lib/community/impersonation", () => {
 
     it("rejects when the audit row is missing", async () => {
       const cookie = await signedCookie();
-      mocks.getToken.mockResolvedValue({ id: LEADER });
+      mocks.getToken.mockResolvedValue({ id: LEADER, role: "BRAND" });
       mocks.prisma.impersonationSession.findUnique.mockResolvedValue(null);
 
       const state = await resolveImpersonation(buildReq({ cookie }));

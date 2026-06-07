@@ -10,9 +10,15 @@
  *
  * Security model:
  *  - The cookie is signed (jose / NEXTAUTH_SECRET) so it cannot be forged.
- *  - `resolveImpersonation` cross-checks the cookie's `leaderId` against the
- *    live NextAuth JWT, so a stolen cookie cannot act for another leader, and
- *    that the audit row's `endedAt` is still null (session live).
+ *  - The cookie's `leaderId` is the COMMUNITY id (the brand/community entity that
+ *    owns the BrandMembership rows), NOT the session user id. For a role=BRAND
+ *    owner login the two coincide (userId === communityId); for a team setup
+ *    (BrandTeamMember) they differ, so keying on the community id is what makes
+ *    "View as" work for managers, not just owners.
+ *  - `validateImpersonationClaimForSession` cross-checks the cookie's `leaderId`
+ *    against the community the live session legitimately controls (resolved by
+ *    the caller), so a stolen cookie cannot act for another community, and the
+ *    audit row's `endedAt` must still be null (session live).
  *  - `assertNotImpersonatingMutation` is the hard read-only boundary; it lives
  *    in middleware and rejects every non-GET while impersonating.
  *
@@ -62,22 +68,29 @@ function buildCookie(value: string, maxAge: number): ResponseCookie {
 /**
  * Start a read-only impersonation session.
  *
- * Validates that the leader's org is COMMUNITY and that the target creator is a
- * member (BrandMembership). Inserts an audit row and returns a signed cookie
- * directive for the caller to set on its NextResponse.
+ * `communityId` is the brand/community entity that owns the BrandMembership rows
+ * (i.e. `requireCommunityLeader().communityId`), NOT the session user id. The
+ * audit row's `leaderId` column and the cookie's `leaderId` claim both carry the
+ * community id so the read path can re-validate against the community the
+ * session controls — making "View as" work for team managers, not just owners.
+ *
+ * Validates that the community's org is COMMUNITY and that the target creator is
+ * a member (BrandMembership keyed on `brandId=communityId`). Inserts an audit
+ * row and returns a signed cookie directive for the caller to set on its
+ * NextResponse.
  */
 export async function startImpersonation(
-  leaderId: string,
+  communityId: string,
   creatorId: string,
 ): Promise<
   | { session: ImpersonationClaim; cookie: ResponseCookie; error: null }
   | { session: null; cookie: null; error: NextResponse }
 > {
-  const leader = await prisma.user.findUnique({
-    where: { id: leaderId },
+  const community = await prisma.user.findUnique({
+    where: { id: communityId },
     select: { orgType: true },
   });
-  if (leader?.orgType !== COMMUNITY_ORG_TYPE) {
+  if (community?.orgType !== COMMUNITY_ORG_TYPE) {
     return {
       session: null,
       cookie: null,
@@ -90,7 +103,7 @@ export async function startImpersonation(
 
   // Automatic access — any creator with a BrandMembership to this community.
   const membership = await prisma.brandMembership.findUnique({
-    where: { brandId_creatorId: { brandId: leaderId, creatorId } },
+    where: { brandId_creatorId: { brandId: communityId, creatorId } },
     select: { id: true },
   });
   if (!membership) {
@@ -102,11 +115,15 @@ export async function startImpersonation(
   }
 
   const row = await prisma.impersonationSession.create({
-    data: { leaderId, creatorId },
+    data: { leaderId: communityId, creatorId },
     select: { id: true },
   });
 
-  const claim: ImpersonationClaim = { sessionId: row.id, leaderId, creatorId };
+  const claim: ImpersonationClaim = {
+    sessionId: row.id,
+    leaderId: communityId,
+    creatorId,
+  };
   const token = await signImpersonationToken(claim);
   return {
     session: claim,
@@ -116,19 +133,30 @@ export async function startImpersonation(
 }
 
 /**
- * Validate a signed impersonation claim against the live authenticated user and
- * current database authority. Returns the claim only when the read may safely
- * act as the creator; otherwise returns null and callers serve the real user.
+ * Validate a signed impersonation claim against the community the live session
+ * controls and current database authority. Returns the claim only when the read
+ * may safely act as the creator; otherwise returns null and callers serve the
+ * real user.
+ *
+ * `controlledCommunityId` is the community id the caller has independently
+ * resolved that the live session legitimately controls (e.g. via
+ * `requireBrandSession().brandId` after asserting orgType=COMMUNITY). The
+ * cookie's `leaderId` MUST equal it — so a stolen cookie minted for another
+ * community cannot act here, even though it is signed.
  */
 export async function validateImpersonationClaimForSession(
-  sessionUserId: string | null,
+  controlledCommunityId: string | null,
   claim: ImpersonationClaim | null,
 ): Promise<ImpersonationClaim | null> {
-  if (!sessionUserId || !claim || claim.leaderId !== sessionUserId) {
+  if (
+    !controlledCommunityId ||
+    !claim ||
+    claim.leaderId !== controlledCommunityId
+  ) {
     return null;
   }
 
-  const [leader, membership, row] = await Promise.all([
+  const [community, membership, row] = await Promise.all([
     prisma.user.findUnique({
       where: { id: claim.leaderId },
       select: { orgType: true },
@@ -149,7 +177,7 @@ export async function validateImpersonationClaimForSession(
   ]);
 
   const valid =
-    leader?.orgType === COMMUNITY_ORG_TYPE &&
+    community?.orgType === COMMUNITY_ORG_TYPE &&
     membership !== null &&
     row !== null &&
     row.endedAt === null &&
@@ -159,14 +187,46 @@ export async function validateImpersonationClaimForSession(
   return valid ? claim : null;
 }
 
+interface BrandTeamRow {
+  brandId: string;
+}
+
+/**
+ * Resolve the community id the given session user legitimately controls.
+ *
+ * - A role=BRAND login controls its own org → communityId === userId.
+ * - A BrandTeamMember controls the brand they belong to → communityId =
+ *   the membership's brandId.
+ *
+ * Returns null when the user controls no brand org. Mirrors the brandId
+ * resolution in `lib/brand-auth.ts requireBrandSession` (kept local so this
+ * Edge-callable module doesn't pull in `getServerSession`).
+ */
+async function resolveControlledCommunityId(
+  sessionUserId: string,
+  sessionRole: string | undefined,
+): Promise<string | null> {
+  if (sessionRole === "BRAND") return sessionUserId;
+
+  const rows = await prisma.$queryRaw<BrandTeamRow[]>`
+    SELECT "brandId"
+    FROM "BrandTeamMember"
+    WHERE "userId" = ${sessionUserId}
+    LIMIT 1
+  `.catch(() => [] as BrandTeamRow[]);
+
+  return rows.length > 0 ? rows[0].brandId : null;
+}
+
 /**
  * Resolve the impersonation state for a request.
  *
  * Returns `isImpersonating: false` (and `effectiveUserId` = the session user)
  * unless ALL of the following hold:
  *  1. A valid signed `rc_impersonate` cookie is present.
- *  2. The cookie's `leaderId` matches the live NextAuth JWT subject (no stolen
- *     cookie acting for another leader).
+ *  2. The cookie's `leaderId` matches the COMMUNITY the live NextAuth session
+ *     controls (its own org for a BRAND login, or the brand it belongs to for a
+ *     team member) — no stolen cookie acting for another community.
  *  3. The audit row exists and is still live (`endedAt` is null).
  *
  * `readOnly` is always true while impersonating (the surface is view-only).
@@ -180,6 +240,8 @@ export async function resolveImpersonation(
   });
   const sessionUserId =
     typeof token?.id === "string" ? (token.id as string) : null;
+  const sessionRole =
+    typeof token?.role === "string" ? (token.role as string) : undefined;
 
   const raw = req.cookies.get(IMPERSONATION_COOKIE)?.value;
   const claim = await verifyImpersonationToken(raw);
@@ -194,8 +256,14 @@ export async function resolveImpersonation(
     };
   }
 
+  // Resolve the community the session controls and key the claim on it (not the
+  // raw session user id) so team managers work, not just owners.
+  const communityId = sessionUserId
+    ? await resolveControlledCommunityId(sessionUserId, sessionRole)
+    : null;
+
   const validClaim = await validateImpersonationClaimForSession(
-    sessionUserId,
+    communityId,
     claim,
   );
   if (!validClaim) {

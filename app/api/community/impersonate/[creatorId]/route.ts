@@ -6,7 +6,11 @@
  *  1. Caller must be a COMMUNITY leader (`requireCommunityLeader`).
  *  2. The target creator must be a member of this community — enforced inside
  *     `startImpersonation`, which checks for a live BrandMembership(brandId=
- *     leaderId, creatorId) and returns 404 if absent.
+ *     communityId, creatorId) and returns 404 if absent.
+ *
+ * The session is keyed on `communityId` (the brand/community entity that owns
+ * the BrandMembership rows), NOT the session user id, so "View as" works for
+ * team managers, not just the owner login (where userId === communityId).
  *
  * On success: an ImpersonationSession audit row is created and a signed,
  * httpOnly cookie is set on the response. The hard read-only boundary
@@ -29,15 +33,17 @@ export async function POST(_req: NextRequest, { params }: Params) {
     return NextResponse.json({ error: "Missing creatorId" }, { status: 400 });
   }
 
-  // A leader may never "view as" themselves.
-  if (creatorId === leader.userId) {
+  // A leader may never "view as" their own community entity (the community is
+  // not a member of itself; keyed on communityId so a team manager can't target
+  // the community org either).
+  if (creatorId === leader.communityId || creatorId === leader.userId) {
     return NextResponse.json(
       { error: "Cannot view as yourself" },
       { status: 400 },
     );
   }
 
-  const result = await startImpersonation(leader.userId, creatorId);
+  const result = await startImpersonation(leader.communityId, creatorId);
   if (result.error) return result.error;
 
   const res = NextResponse.json({
