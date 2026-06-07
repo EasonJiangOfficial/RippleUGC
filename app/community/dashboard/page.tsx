@@ -15,7 +15,7 @@
  * payload is the foundation `CommunityDashboardData` shape (hero + 4 bundles).
  * See docs/plans/community-dashboard.md.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
@@ -98,8 +98,12 @@ export default function CommunityDashboardPage() {
   const [sortKey, setSortKey] = useState<SortKey>("totalViews");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [viewingAs, setViewingAs] = useState<string | null>(null);
+  // Monotonic request id so a slow earlier window fetch can't overwrite a newer
+  // one (rapid 30d↔90d toggling): only the latest request applies its result.
+  const requestIdRef = useRef(0);
 
   const fetchData = useCallback(async (w: DashboardWindow) => {
+    const reqId = ++requestIdRef.current;
     setIsLoading(true);
     try {
       const res = await fetch(`/api/community/dashboard?window=${w}`);
@@ -110,12 +114,14 @@ export default function CommunityDashboardPage() {
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
       const json: DashboardData = await res.json();
+      if (reqId !== requestIdRef.current) return; // superseded by a newer toggle
       setData(json);
       setError("");
     } catch (err: unknown) {
+      if (reqId !== requestIdRef.current) return; // stale failure — ignore
       setError(err instanceof Error ? err.message : "Failed to load dashboard");
     } finally {
-      setIsLoading(false);
+      if (reqId === requestIdRef.current) setIsLoading(false);
     }
   }, []);
 
