@@ -139,7 +139,11 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   // (shared client-safe hook — no server/barrel imports). Reads resolve to the
   // impersonated creator server-side; the middleware non-GET block keeps it
   // read-only regardless of what nav we show.
-  const { impersonating } = useImpersonationStatus();
+  const {
+    impersonating,
+    name: impersonatedName,
+    image: impersonatedImage,
+  } = useImpersonationStatus();
 
   // Fetch brand logo (only for brand users) — re-fetches on "brand-logo-updated"
   useEffect(() => {
@@ -186,10 +190,24 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
           ? creatorNavigation
           : creatorNavigation.filter((n) => !PRO_ONLY_HREFS.has(n.href));
 
-  const brandName = (session?.user as { brandName?: string | null })?.brandName ?? null;
-  const userName = (isBrand && brandName) || session?.user?.name || session?.user?.email || "User";
-  const userEmail = session?.user?.email ?? "";
-  const userImage = avatarUrl ?? session?.user?.image ?? null;
+  // While impersonating, the brand logo/name must NOT render (it would show the
+  // leader's "Creator Catalyst" branding over the creator's app). Suppress it so
+  // the default RippleUGC logo shows instead.
+  const brandName = impersonating
+    ? null
+    : (session?.user as { brandName?: string | null })?.brandName ?? null;
+
+  // Profile identity: while impersonating, the sidebar profile shows the
+  // IMPERSONATED CREATOR (name + avatar from the status hook), not the leader.
+  // The status route only returns name + image (no email — don't leak the
+  // member's email into the leader's UI), so the email line is blank then.
+  const userName = impersonating
+    ? impersonatedName || "Creator"
+    : (isBrand && brandName) || session?.user?.name || session?.user?.email || "User";
+  const userEmail = impersonating ? "" : session?.user?.email ?? "";
+  const userImage = impersonating
+    ? impersonatedImage
+    : avatarUrl ?? session?.user?.image ?? null;
   const initials = userName
     .split(" ")
     .map((w) => w[0])
@@ -232,7 +250,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     <>
       <div className="flex h-16 shrink-0 items-center gap-2 px-5">
         <Link href={impersonating ? "/dashboard" : isCommunity ? "/community/dashboard" : isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
-          {isBrand && brandLogoUrl ? (
+          {isBrand && brandLogoUrl && !impersonating ? (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img

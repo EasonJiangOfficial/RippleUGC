@@ -217,6 +217,7 @@ export async function GET(_req: NextRequest) {
         id: true,
         email: true,
         brandName: true,
+        orgType: true,
         createdAt: true,
         onboardingCompleted: true,
         _count: {
@@ -297,6 +298,7 @@ export async function GET(_req: NextRequest) {
         id: b.id,
         email: b.email,
         brandName: b.brandName,
+        orgType: b.orgType,
         createdAt: b.createdAt,
         onboardingCompleted: b.onboardingCompleted,
         campaignCount: b._count.brandCampaigns,

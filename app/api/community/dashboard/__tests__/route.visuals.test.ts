@@ -159,6 +159,21 @@ describe("GET /api/community/dashboard · single member · visual bundles", () =
         targets: [{ platformPost: { viewCount: 1000 } }],
       },
     ]);
+    // Solo's paying campaign — $200/video on account acc-solo (read by
+    // aggregateMemberEarnings; earnings now use the current rate × all posts).
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      {
+        userId: "solo",
+        name: "Solo Campaign",
+        brandId: null,
+        brand: null,
+        paymentPerVideo: 200,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: "acc-solo" }],
+      },
+    ]);
     // PlatformPost set powers hero/trends/creators/content + earnings.
     mockPrisma.platformPost.findMany.mockResolvedValue([
       {
@@ -170,10 +185,8 @@ describe("GET /api/community/dashboard · single member · visual bundles", () =
         likeCount: 80,
         commentCount: 20,
         postedAt: daysAgo(3),
-        paymentPerVideoSnapshot: 200,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "MAX",
+        excludeFromEarnings: false,
+        connectedAccountId: "acc-solo",
         connectedAccount: { userId: "solo" },
         unifiedVideoLink: null,
       },

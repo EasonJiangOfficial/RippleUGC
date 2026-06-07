@@ -37,6 +37,9 @@ function req(): NextRequest {
   });
 }
 
+// A team manager: session userId differs from the community id they manage.
+// This is the case the communityId keying must handle — startImpersonation must
+// be called with `communityId`, not `userId`.
 const leaderOk = {
   userId: "leader-1",
   communityId: "community-1",
@@ -89,8 +92,16 @@ describe("POST /api/community/impersonate/[creatorId] · validation", () => {
     expect(mockStartImpersonation).not.toHaveBeenCalled();
   });
 
-  it("returns 400 when a leader tries to view as themselves", async () => {
+  it("returns 400 when a leader tries to view as their session user id", async () => {
     const res = await POST(req(), ctx("leader-1"));
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.error).toMatch(/yourself/i);
+    expect(mockStartImpersonation).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when a leader tries to view as their community entity", async () => {
+    const res = await POST(req(), ctx("community-1"));
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.error).toMatch(/yourself/i);
@@ -114,7 +125,11 @@ describe("POST /api/community/impersonate/[creatorId] · start delegation", () =
 
     const res = await POST(req(), ctx("creator-a"));
     expect(res.status).toBe(404);
-    expect(mockStartImpersonation).toHaveBeenCalledWith("leader-1", "creator-a");
+    // Keyed on communityId (not the session userId) so team managers work.
+    expect(mockStartImpersonation).toHaveBeenCalledWith(
+      "community-1",
+      "creator-a",
+    );
   });
 
   it("returns 200 + cookie + redirect when the target is a member", async () => {
@@ -142,6 +157,10 @@ describe("POST /api/community/impersonate/[creatorId] · start delegation", () =
     expect(setCookie?.value).toBe("signed.jwt.token");
     expect(setCookie?.httpOnly).toBe(true);
 
-    expect(mockStartImpersonation).toHaveBeenCalledWith("leader-1", "creator-a");
+    // Keyed on communityId (not the session userId) so team managers work.
+    expect(mockStartImpersonation).toHaveBeenCalledWith(
+      "community-1",
+      "creator-a",
+    );
   });
 });

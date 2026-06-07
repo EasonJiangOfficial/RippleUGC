@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 import bcrypt from "bcryptjs";
 
 export async function POST(req: NextRequest) {
@@ -12,13 +13,14 @@ export async function POST(req: NextRequest) {
   if (error) return error;
 
   const body = await req.json().catch(() => ({}));
-  const { email, password, brandName, brandWebsite, brandLogo, brandColors } = body as {
+  const { email, password, brandName, brandWebsite, brandLogo, brandColors, orgType } = body as {
     email?: string;
     password?: string;
     brandName?: string;
     brandWebsite?: string;
     brandLogo?: string;
     brandColors?: { primary: string; secondary: string };
+    orgType?: string;
   };
 
   if (!email || !password || !brandName) {
@@ -34,6 +36,17 @@ export async function POST(req: NextRequest) {
       { status: 400 },
     );
   }
+
+  // Org sub-type. A COMMUNITY is still role=BRAND but flagged metrics-only via
+  // orgType; anything else (including omitted) is a normal BRAND. Reject any
+  // value we don't recognise so a typo can't silently create the wrong type.
+  if (orgType !== undefined && orgType !== "BRAND" && orgType !== COMMUNITY_ORG_TYPE) {
+    return NextResponse.json(
+      { error: `orgType must be "BRAND" or "${COMMUNITY_ORG_TYPE}".` },
+      { status: 400 },
+    );
+  }
+  const resolvedOrgType = orgType === COMMUNITY_ORG_TYPE ? COMMUNITY_ORG_TYPE : "BRAND";
 
   // Check if email already exists
   const existing = await prisma.user.findUnique({ where: { email } });
@@ -52,6 +65,7 @@ export async function POST(req: NextRequest) {
       passwordHash,
       name: brandName,
       role: "BRAND",
+      orgType: resolvedOrgType,
       brandName,
       brandWebsite: brandWebsite ?? null,
       brandLogo: brandLogo ?? null,
@@ -65,6 +79,7 @@ export async function POST(req: NextRequest) {
       brandWebsite: true,
       brandLogo: true,
       brandColors: true,
+      orgType: true,
       createdAt: true,
     },
   });

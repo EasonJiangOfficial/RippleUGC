@@ -3,12 +3,18 @@
  *
  * The request-less bridge (Route Handlers) that lets creator GET reads serve an
  * IMPERSONATED creator's data. Returns the impersonated creator id only when:
- * the session is valid, a valid cookie's leaderId matches the session id, the
- * leader is still a COMMUNITY org, and the audit row is live. Otherwise acts as
- * the session user (or 401s).
+ * the session is valid, a valid cookie's leaderId matches the COMMUNITY the
+ * session controls (resolved via requireBrandSession), that community is still a
+ * COMMUNITY org, and the audit row is live. Otherwise acts as the session user
+ * (or 401s).
  *
  * verifyImpersonationToken is mocked so we drive the claim directly without
- * signing. prisma, session, and next/headers cookies are mocked.
+ * signing. prisma, session, brand-auth, and next/headers cookies are mocked.
+ *
+ * Keying is on the controlled COMMUNITY id, not the raw session user id, so a
+ * team manager (userId != communityId) works, not only the owner login. For the
+ * owner case requireBrandSession returns brandId === userId, so the existing
+ * tests still hold by setting the controlled community to LEADER.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextResponse } from "next/server";
@@ -20,12 +26,16 @@ const mocks = vi.hoisted(() => ({
     impersonationSession: { findUnique: vi.fn() },
   },
   requireSession: vi.fn(),
+  requireBrandSession: vi.fn(),
   cookieStore: { get: vi.fn() },
   verifyImpersonationToken: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/session", () => ({ requireSession: mocks.requireSession }));
+vi.mock("@/lib/brand-auth", () => ({
+  requireBrandSession: mocks.requireBrandSession,
+}));
 vi.mock("next/headers", () => ({
   cookies: vi.fn(async () => mocks.cookieStore),
 }));
@@ -39,6 +49,25 @@ import { resolveActingUserId } from "@/lib/community/acting-user";
 const LEADER = "leader-1";
 const CREATOR = "creator-1";
 const SESSION_ID = "sess-1";
+
+/** Seed requireBrandSession to resolve a controlled community id (or error). */
+function seedControlledCommunity(communityId: string | null) {
+  if (communityId === null) {
+    mocks.requireBrandSession.mockResolvedValue({
+      userId: null,
+      brandId: null,
+      teamRole: null,
+      error: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
+    });
+  } else {
+    mocks.requireBrandSession.mockResolvedValue({
+      userId: communityId,
+      brandId: communityId,
+      teamRole: "OWNER",
+      error: null,
+    });
+  }
+}
 
 function seedSession(userId: string | null) {
   if (userId === null) {
@@ -65,6 +94,10 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     // checks brandMembership in a Promise.all). Tests of other failure modes
     // (org-type, ended, missing/mismatched row) still fail on their condition.
     mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+    // Default owner case: the session controls a community whose id === LEADER
+    // (role=BRAND owner login, where userId === communityId). Team-manager tests
+    // override this to a distinct community id.
+    seedControlledCommunity(LEADER);
   });
 
   it("401s (propagates requireSession error) when unauthenticated", async () => {
@@ -91,8 +124,10 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
-  it("acts as self when the cookie's leaderId != session id (stolen cookie)", async () => {
+  it("acts as self when the cookie's leaderId != controlled community (stolen cookie)", async () => {
     seedSession("someone-else");
+    // This session controls a different community than the cookie was minted for.
+    seedControlledCommunity("someone-else");
     mocks.verifyImpersonationToken.mockResolvedValue({
       sessionId: SESSION_ID,
       leaderId: LEADER,
@@ -103,7 +138,51 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
 
     expect(result.impersonating).toBe(false);
     expect(result.actingUserId).toBe("someone-else");
+    // Rejected before any authority DB read (the community-id mismatch short
+    // circuits before validateImpersonationClaimForSession).
     expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("acts as self when the session controls no brand org (requireBrandSession error)", async () => {
+    seedSession(LEADER);
+    seedControlledCommunity(null);
+    mocks.verifyImpersonationToken.mockResolvedValue({
+      sessionId: SESSION_ID,
+      leaderId: LEADER,
+      creatorId: CREATOR,
+    });
+
+    const result = await resolveActingUserId();
+
+    expect(result.impersonating).toBe(false);
+    expect(result.actingUserId).toBe(LEADER);
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("acts as the creator for a team manager whose community matches the cookie", async () => {
+    // Session user id (manager) differs from the controlled community id — the
+    // case the communityId keying fixes. requireBrandSession resolves the brand
+    // they manage; the cookie was minted for that same community.
+    const COMMUNITY = "community-x";
+    seedSession("manager-9");
+    seedControlledCommunity(COMMUNITY);
+    mocks.verifyImpersonationToken.mockResolvedValue({
+      sessionId: SESSION_ID,
+      leaderId: COMMUNITY,
+      creatorId: CREATOR,
+    });
+    mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "COMMUNITY" });
+    mocks.prisma.impersonationSession.findUnique.mockResolvedValue({
+      endedAt: null,
+      leaderId: COMMUNITY,
+      creatorId: CREATOR,
+    });
+
+    const result = await resolveActingUserId();
+
+    expect(result.error).toBeNull();
+    expect(result.impersonating).toBe(true);
+    expect(result.actingUserId).toBe(CREATOR);
   });
 
   it("returns the impersonated creator id for a valid live COMMUNITY session", async () => {

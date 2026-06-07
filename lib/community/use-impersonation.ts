@@ -18,6 +18,7 @@
  * See docs/plans/navigable-impersonation.md.
  */
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 
 const STATUS_PATH = "/api/community/impersonate/status";
 
@@ -28,6 +29,8 @@ export interface ImpersonationStatusState {
   creatorId: string | null;
   /** Impersonated creator's display name, or null. */
   name: string | null;
+  /** Impersonated creator's avatar URL, or null. */
+  image: string | null;
   /** True until the first status fetch resolves (avoids guard flicker). */
   loading: boolean;
 }
@@ -36,19 +39,28 @@ const INITIAL: ImpersonationStatusState = {
   impersonating: false,
   creatorId: null,
   name: null,
+  image: null,
   loading: true,
 };
 
 /**
  * Fetch the read-only impersonation status once on mount.
  *
- * Returns `{ impersonating, creatorId, name, loading }`. On network/parse
+ * Returns `{ impersonating, creatorId, name, image, loading }`. On network/parse
  * failure it resolves to "not impersonating" (the backend still enforces
  * read-only regardless of this hook — failing open here only affects nav/UX,
  * never the security boundary).
  */
 export function useImpersonationStatus(): ImpersonationStatusState {
   const [state, setState] = useState<ImpersonationStatusState>(INITIAL);
+  // Re-fetch on client navigation. "View as" is entered via a soft
+  // `router.push("/dashboard")` AFTER the POST sets the httpOnly cookie, but the
+  // root AppLayout (and its Sidebar) stay mounted across that navigation — a
+  // mount-only fetch would have read the pre-cookie state ("not impersonating")
+  // and never refresh, leaving the leader's nav + profile stuck. Keying the
+  // effect on the pathname re-reads the status after the cookie lands. Likewise
+  // it clears the impersonated identity after the leader exits and navigates.
+  const pathname = usePathname();
 
   useEffect(() => {
     let cancelled = false;
@@ -64,12 +76,14 @@ export function useImpersonationStatus(): ImpersonationStatusState {
           impersonating?: unknown;
           creatorId?: unknown;
           name?: unknown;
+          image?: unknown;
         };
         if (cancelled) return;
         setState({
           impersonating: data.impersonating === true,
           creatorId: typeof data.creatorId === "string" ? data.creatorId : null,
           name: typeof data.name === "string" ? data.name : null,
+          image: typeof data.image === "string" ? data.image : null,
           loading: false,
         });
       } catch {
@@ -81,7 +95,7 @@ export function useImpersonationStatus(): ImpersonationStatusState {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [pathname]);
 
   return state;
 }

@@ -9,12 +9,16 @@
  *
  * Security mirrors `resolveImpersonation` but in a request-less server context
  * (Route Handlers using `requireSession`): the cookie's `leaderId` must equal
- * the live NextAuth session id, and the audit row must still be live.
+ * the COMMUNITY the live session controls (resolved via `requireBrandSession`),
+ * and the audit row must still be live. Keying on the controlled community id —
+ * rather than the raw session user id — is what lets a team manager "View as",
+ * not only the role=BRAND owner login (where userId === communityId).
  *
  * See docs/plans/community-feature.md.
  */
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { requireBrandSession } from "@/lib/brand-auth";
 import {
   IMPERSONATION_COOKIE,
   verifyImpersonationToken,
@@ -40,8 +44,9 @@ export interface ActingUserError {
  *
  * - Unauthenticated → 401 error (from requireSession).
  * - No valid live impersonation cookie → acts as the session user.
- * - Valid cookie whose leaderId matches the session AND the leader's org is
- *   COMMUNITY AND the audit row is live → acts as the impersonated creator.
+ * - Valid cookie whose leaderId matches the COMMUNITY the session controls AND
+ *   that community's org is COMMUNITY AND the audit row is live → acts as the
+ *   impersonated creator.
  */
 export async function resolveActingUserId(sessionUserId?: string): Promise<
   ActingUserResult | ActingUserError
@@ -75,12 +80,31 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
   }
   const claim = await verifyImpersonationToken(raw);
 
-  // No (valid) cookie, or it belongs to a different leader → act as self.
-  if (!claim || claim.leaderId !== userId) {
+  // No (valid) cookie → act as self. (Cheap exit before any extra DB work — the
+  // community-id resolution below only runs when a signed claim is present.)
+  if (!claim) {
     return { actingUserId: userId, impersonating: false, error: null };
   }
 
-  const validClaim = await validateImpersonationClaimForSession(userId, claim);
+  // Resolve the community the live session controls (its own org for a BRAND
+  // login, or the brand it belongs to for a team member) and require the
+  // cookie's leaderId to equal it. For a role=BRAND owner login this is just the
+  // session user id (userId === communityId); for a team manager it is the
+  // brand they manage. This keeps the read-only security model intact: a stolen
+  // cookie minted for another community cannot act here, even though it is
+  // signed. `requireBrandSession` re-reads the session — acceptable since we
+  // only reach this branch when an impersonation cookie is actually present.
+  const brand = await requireBrandSession();
+  const communityId = brand.error ? null : brand.brandId;
+
+  if (!communityId || claim.leaderId !== communityId) {
+    return { actingUserId: userId, impersonating: false, error: null };
+  }
+
+  const validClaim = await validateImpersonationClaimForSession(
+    communityId,
+    claim,
+  );
   if (!validClaim) {
     return { actingUserId: userId, impersonating: false, error: null };
   }

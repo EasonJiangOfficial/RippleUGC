@@ -102,6 +102,8 @@ function platformPost(opts: {
   mediaUrl?: string | null;
   caption?: string | null;
   postId?: string;
+  /** Owning connected account (earnings map posts→account→campaign). */
+  accountId?: string;
 }) {
   return {
     platformPostId: opts.postId ?? `pp-${Math.random().toString(36).slice(2)}`,
@@ -116,6 +118,8 @@ function platformPost(opts: {
     basePayMinViewsSnapshot: 0,
     viewBonusesSnapshot: null,
     viewBonusModeSnapshot: "MAX",
+    excludeFromEarnings: false,
+    connectedAccountId: opts.accountId ?? `acc-${opts.userId}`,
     connectedAccount: { userId: opts.userId },
     unifiedVideoLink: opts.uvId ? { unifiedVideoId: opts.uvId } : null,
   };
@@ -387,19 +391,31 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
       ]);
     });
 
-    // Brands/campaign names per member (./aggregate.aggregateMembers reads this).
+    // Campaigns per member — read by aggregateMembers (name/brand) AND by
+    // aggregateMemberEarnings (current pay rate + connected accounts). Earnings
+    // now apply the CURRENT campaign rate to ALL posts on the account.
     mockPrisma.campaign.findMany.mockResolvedValue([
       {
         userId: "alice",
         name: "Summer Drop",
         brandId: "brand-x",
         brand: { brandName: "BrandX", name: null },
+        paymentPerVideo: 200,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: "acc-alice" }],
       },
       {
         userId: "bob",
         name: "Summer Drop",
         brandId: "brand-x",
         brand: { brandName: "BrandX", name: null },
+        paymentPerVideo: 50,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: "acc-bob" }],
       },
     ]);
   });
@@ -409,10 +425,10 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
     const body = await res.json();
     expect(res.status).toBe(200);
 
-    // All-time, de-duped: Alice uv1 (paid once on the 10k IG winner) + her 2k YT
-    // standalone + Bob's 500 IG = 3 videos. Views sum the de-duped winners:
-    // 10_000 (uv1 winner) + 2_000 + 500 = 12_500. Earnings: 300 (uv1) + 150
-    // (YT) + 0 (Bob) = 450.
+    // All-time, de-duped: Alice uv1 (one video) + her 2k YT standalone + Bob's
+    // 500 IG = 3 videos. Earnings now use the CURRENT campaign rate across ALL
+    // posts (no snapshot): Alice 2 videos × $200 = $400; Bob 1 video × $50 = $50
+    // → $450 total. (Same headline, but now counts every synced post.)
     expect(body.hero.totalMembers).toBe(2);
     expect(body.hero.totalVideos).toBe(3);
     // Total cross-platform reach (sum of every post): 10k IG + 4k TT (uv1) +

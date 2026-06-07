@@ -452,6 +452,7 @@ export default function AdminPage() {
     brandLogo: string;
     primaryColor: string;
     secondaryColor: string;
+    orgType: "BRAND" | "COMMUNITY";
   }): Promise<{ success: boolean; error?: string; brandName?: string }> => {
     try {
       const res = await fetch("/api/admin/brands", {
@@ -464,6 +465,7 @@ export default function AdminPage() {
           brandWebsite: form.brandWebsite || undefined,
           brandLogo: form.brandLogo || undefined,
           brandColors: { primary: form.primaryColor, secondary: form.secondaryColor },
+          orgType: form.orgType,
         }),
       });
       const data = await res.json();

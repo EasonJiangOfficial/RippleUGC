@@ -128,53 +128,62 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
     // (all-posts, not just Ripple), creator-b one. Brand attribution comes from
     // the member's campaigns. This is the BUG A (group-by-userId) regression guard.
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      // creator-a: 2 standalone videos (1000 + 2500 = 3500 views), one paid @ $300.
+      // creator-a: 2 standalone videos on account acc-a (1000 + 2500 = 3500 views).
       {
         viewCount: 1000,
-        paymentPerVideoSnapshot: 300,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "MAX",
+        connectedAccountId: "acc-a",
         connectedAccount: { userId: "creator-a" },
         unifiedVideoLink: null,
       },
       {
         viewCount: 2500,
-        paymentPerVideoSnapshot: 0,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "MAX",
+        connectedAccountId: "acc-a",
         connectedAccount: { userId: "creator-a" },
         unifiedVideoLink: null,
       },
       {
         viewCount: 100,
-        paymentPerVideoSnapshot: 0,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "MAX",
+        connectedAccountId: "acc-b",
         connectedAccount: { userId: "creator-b" },
         unifiedVideoLink: null,
       },
     ]);
+    // Campaigns: read by aggregateMembers (brands) AND aggregateMemberEarnings
+    // (current rate × accounts). creator-a's paying campaign pays $150/video on
+    // acc-a → 2 videos = $300; creator-b's campaign pays $0.
     mockPrisma.campaign.findMany.mockResolvedValue([
       {
         userId: "creator-a",
         name: "Summer Drop",
         brandId: "brand-x",
         brand: { brandName: "BrandX", name: null },
+        paymentPerVideo: 150,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: "acc-a" }],
       },
       {
         userId: "creator-a",
         name: "Holiday Push",
         brandId: "brand-y",
         brand: { brandName: "BrandY", name: null },
+        paymentPerVideo: null,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [],
       },
       {
         userId: "creator-b",
         name: "Summer Drop",
         brandId: "brand-x",
         brand: { brandName: "BrandX", name: null },
+        paymentPerVideo: 0,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: "acc-b" }],
       },
     ]);
 

@@ -171,6 +171,16 @@ export async function GET(req: NextRequest) {
     totalEarnings: earningsByMember.get(row.creatorId) ?? 0,
   }));
 
+  // Reconcile the hero "Earnings" KPI with the members table: both must report
+  // the SAME all-posts/current-campaign-rate total (aggregateMemberEarnings), so
+  // the headline never disagrees with the column beneath it. (The hero earnings
+  // DELTA stays a trailing-window momentum signal.)
+  const communityEarningsTotal = [...earningsByMember.values()].reduce(
+    (sum, v) => sum + v,
+    0,
+  );
+  const heroReconciled = { ...hero, totalEarnings: communityEarningsTotal };
+
   // Legacy flat totals from the ScheduledPost rollup (back-compat with the page
   // + the existing route tests). The PlatformPost-backed totals live in `hero`.
   const totalVideos = allTimeRows.reduce((sum, r) => sum + r.videoCount, 0);
@@ -181,7 +191,7 @@ export async function GET(req: NextRequest) {
   const response: CommunityDashboardApiResponse = {
     communityName,
     window,
-    hero,
+    hero: heroReconciled,
     trends,
     creators,
     campaigns,

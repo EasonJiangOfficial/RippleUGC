@@ -76,23 +76,38 @@ function campaign(opts: {
   };
 }
 
-/** A PlatformPost pay-snapshot row as aggregateMemberEarnings selects it. */
-function payRow(opts: {
+/**
+ * A Campaign row as aggregateMemberEarnings selects it: the member's CURRENT pay
+ * config + the connected accounts it owns. Earnings now apply the current
+ * campaign rate to ALL posts on those accounts (no snapshot).
+ */
+function earnCampaign(opts: {
   userId: string;
-  views: number | null;
+  accountIds: string[];
   pay: number;
   minViews?: number;
   bonuses?: { views: number; bonus: number }[] | null;
   mode?: string;
+}) {
+  return {
+    userId: opts.userId,
+    paymentPerVideo: opts.pay,
+    basePayMinViews: opts.minViews ?? 0,
+    viewBonuses: opts.bonuses ?? null,
+    viewBonusMode: opts.mode ?? "MAX",
+    connectedAccounts: opts.accountIds.map((id) => ({ id })),
+  };
+}
+
+/** A PlatformPost row as aggregateMemberEarnings selects it (no snapshot). */
+function earnPost(opts: {
+  accountId: string;
+  views: number | null;
   uvId?: string | null;
 }) {
   return {
     viewCount: opts.views,
-    paymentPerVideoSnapshot: opts.pay,
-    basePayMinViewsSnapshot: opts.minViews ?? 0,
-    viewBonusesSnapshot: opts.bonuses ?? null,
-    viewBonusModeSnapshot: opts.mode ?? "MAX",
-    connectedAccount: { userId: opts.userId },
+    connectedAccountId: opts.accountId,
     unifiedVideoLink: opts.uvId ? { unifiedVideoId: opts.uvId } : null,
   };
 }
@@ -292,33 +307,65 @@ describe("aggregateMembers · campaigns-per-member (FIX 2) + brands", () => {
 
 // ────────────────────────── aggregateMemberEarnings ─────────────────────────
 
-describe("aggregateMemberEarnings · all-posts pay snapshots", () => {
+describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
   it("returns an empty map and does not query for no members", async () => {
     const out = await aggregateMemberEarnings([]);
+    expect(out.size).toBe(0);
+    expect(mocks.prisma.campaign.findMany).not.toHaveBeenCalled();
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("scopes the campaign config query to paying campaigns owned by the members", async () => {
+    await aggregateMemberEarnings(["A", "B"]);
+    const where = mocks.prisma.campaign.findMany.mock.calls[0][0].where;
+    expect(where.userId.in).toEqual(["A", "B"]);
+    expect(where.paymentPerVideo).toEqual({ not: null });
+  });
+
+  it("short-circuits (no PlatformPost query) when the members have no paying campaigns", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([]);
+    const out = await aggregateMemberEarnings(["A"]);
     expect(out.size).toBe(0);
     expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
-  it("reads PlatformPost pay snapshots over members' connected accounts (accrued, not payouts)", async () => {
-    await aggregateMemberEarnings(["A", "B"]);
-    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
-    expect(where.connectedAccount.userId.in).toEqual(["A", "B"]);
-    expect(where.paymentPerVideoSnapshot).toEqual({ not: null });
-    // Grouped by member userId, never a campaignId (community = layer above brands).
-    expect(JSON.stringify(where)).not.toContain("campaign\"");
-  });
-
-  it("scopes earnings to currently-connected accounts (disconnectedAt: null) so the member rows reconcile with the hero total", async () => {
+  it("pulls ALL posts on the accounts — currently-connected, not earnings-excluded — with NO snapshot filter", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a1"], pay: 10 }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
     await aggregateMemberEarnings(["A"]);
     const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.connectedAccountId.in).toEqual(["a1"]);
     expect(where.connectedAccount.disconnectedAt).toBeNull();
+    expect(where.excludeFromEarnings).toBe(false);
+    // The OLD snapshot-only gate must be GONE — that was the undercount bug.
+    expect(where.paymentPerVideoSnapshot).toBeUndefined();
   });
 
-  it("sums standalone videos per member and coalesces null views to 0", async () => {
+  it("counts EVERY post at the current campaign rate (not just Ripple-posted / snapshot rows)", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a1"], pay: 10 }),
+    ]);
+    // Three plain synced posts — none would have carried a pay snapshot before.
     mocks.prisma.platformPost.findMany.mockResolvedValue([
-      payRow({ userId: "A", views: 1000, pay: 25 }),
-      payRow({ userId: "A", views: null, pay: 25 }), // null views → still pays base
-      payRow({ userId: "B", views: 500, pay: 40 }),
+      earnPost({ accountId: "a1", views: 5000 }),
+      earnPost({ accountId: "a1", views: 1200 }),
+      earnPost({ accountId: "a1", views: 90 }),
+    ]);
+    const out = await aggregateMemberEarnings(["A"]);
+    expect(out.get("A")).toBe(30); // 3 videos × $10
+  });
+
+  it("sums standalone videos per member across all their campaigns and coalesces null views to 0", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a1"], pay: 25 }),
+      earnCampaign({ userId: "B", accountIds: ["b1"], pay: 40 }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      earnPost({ accountId: "a1", views: 1000 }),
+      earnPost({ accountId: "a1", views: null }), // null views → still base pay
+      earnPost({ accountId: "b1", views: 500 }),
     ]);
     const out = await aggregateMemberEarnings(["A", "B"]);
     expect(out.get("A")).toBe(50);
@@ -326,39 +373,37 @@ describe("aggregateMemberEarnings · all-posts pay snapshots", () => {
   });
 
   it("pays a cross-platform UnifiedVideo ONCE, on the max-views post", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a1"], pay: 30 }),
+    ]);
     mocks.prisma.platformPost.findMany.mockResolvedValue([
-      payRow({ userId: "A", views: 1000, pay: 30, uvId: "uv1" }),
-      payRow({ userId: "A", views: 400, pay: 30, uvId: "uv1" }), // same video → not paid again
+      earnPost({ accountId: "a1", views: 1000, uvId: "uv1" }),
+      earnPost({ accountId: "a1", views: 400, uvId: "uv1" }), // same video → not paid again
     ]);
     const out = await aggregateMemberEarnings(["A"]);
     expect(out.get("A")).toBe(30);
   });
 
   it("applies base-pay min-views gating", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a1"], pay: 100, minViews: 100 }),
+    ]);
     mocks.prisma.platformPost.findMany.mockResolvedValue([
-      payRow({ userId: "A", views: 50, pay: 100, minViews: 100 }), // below floor → 0
-      payRow({ userId: "A", views: 150, pay: 100, minViews: 100 }), // above floor → 100
+      earnPost({ accountId: "a1", views: 50 }), // below floor → 0
+      earnPost({ accountId: "a1", views: 150 }), // above floor → 100
     ]);
     const out = await aggregateMemberEarnings(["A"]);
     expect(out.get("A")).toBe(100);
   });
 
   it("stacks an ADD bonus on top of base pay; takes MAX otherwise", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a1"], pay: 50, bonuses: [{ views: 1000, bonus: 30 }], mode: "ADD" }),
+      earnCampaign({ userId: "B", accountIds: ["b1"], pay: 50, bonuses: [{ views: 1000, bonus: 30 }], mode: "MAX" }),
+    ]);
     mocks.prisma.platformPost.findMany.mockResolvedValue([
-      payRow({
-        userId: "A",
-        views: 2000,
-        pay: 50,
-        bonuses: [{ views: 1000, bonus: 30 }],
-        mode: "ADD",
-      }), // 50 + 30 = 80
-      payRow({
-        userId: "B",
-        views: 2000,
-        pay: 50,
-        bonuses: [{ views: 1000, bonus: 30 }],
-        mode: "MAX",
-      }), // max(50, 30) = 50
+      earnPost({ accountId: "a1", views: 2000 }), // 50 + 30 = 80
+      earnPost({ accountId: "b1", views: 2000 }), // max(50, 30) = 50
     ]);
     const out = await aggregateMemberEarnings(["A", "B"]);
     expect(out.get("A")).toBe(80);
