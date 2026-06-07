@@ -2,6 +2,9 @@
  * Tests for GET /api/brand/creators.
  * Validates brand gating, creator aggregation (views, videoCount, platforms,
  * totalPaid) and empty-state handling.
+ *
+ * Views/videoCount are sourced from PlatformPost (the real metrics store) via
+ * lib/brand-view-stats — NOT PostTarget.viewCount, which is empty/vestigial.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -11,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     campaign: { findFirst: vi.fn(), create: vi.fn() },
     brandMembership: { findMany: vi.fn() },
     connectedAccount: { findMany: vi.fn() },
-    scheduledPost: { findMany: vi.fn() },
+    platformPost: { findMany: vi.fn() },
     postTarget: { groupBy: vi.fn() },
     payment: { groupBy: vi.fn() },
   },
@@ -31,6 +34,19 @@ function req(): NextRequest {
   return new NextRequest("http://localhost/api/brand/creators");
 }
 
+/** A PlatformPost row shaped as lib/brand-view-stats selects it. */
+function pp(
+  userId: string,
+  viewCount: number | null,
+  unifiedVideoId: string | null = null,
+) {
+  return {
+    viewCount,
+    connectedAccount: { userId },
+    unifiedVideoLink: unifiedVideoId ? { unifiedVideoId } : null,
+  };
+}
+
 function seedBrand(brandId = "brand-1") {
   mocks.getServerSession.mockResolvedValue({
     user: { id: brandId, role: "BRAND" },
@@ -46,6 +62,10 @@ function seedBrand(brandId = "brand-1") {
 describe("GET /api/brand/creators", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Default: no platform posts unless a test overrides.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    mocks.prisma.postTarget.groupBy.mockResolvedValue([]);
+    mocks.prisma.payment.groupBy.mockResolvedValue([]);
   });
 
   it("returns 401 for unauthenticated", async () => {
@@ -73,63 +93,33 @@ describe("GET /api/brand/creators", () => {
     expect(body.creators).toEqual([]);
   });
 
-  it("aggregates per-creator stats: views, platforms, totalPaid, videoCount", async () => {
+  it("aggregates per-creator stats from PlatformPost: views, platforms, totalPaid, videoCount", async () => {
     seedBrand("brand-1");
     const joinedAt = new Date("2024-01-01T00:00:00Z");
     mocks.prisma.brandMembership.findMany.mockResolvedValue([
       {
         creatorId: "creator-A",
         joinedAt,
-        creator: {
-          id: "creator-A",
-          name: "Alice",
-          email: "a@ex.com",
-          image: null,
-        },
+        creator: { id: "creator-A", name: "Alice", email: "a@ex.com", image: null },
       },
       {
         creatorId: "creator-B",
         joinedAt,
-        creator: {
-          id: "creator-B",
-          name: "Bob",
-          email: "b@ex.com",
-          image: null,
-        },
+        creator: { id: "creator-B", name: "Bob", email: "b@ex.com", image: null },
       },
     ]);
     mocks.prisma.connectedAccount.findMany.mockResolvedValue([
-      {
-        userId: "creator-A",
-        platform: "INSTAGRAM",
-        username: "alice_ig",
-      },
-      {
-        userId: "creator-A",
-        platform: "TIKTOK",
-        username: "alice_tt",
-      },
-      {
-        userId: "creator-B",
-        platform: "INSTAGRAM",
-        username: "bob_ig",
-      },
+      { userId: "creator-A", platform: "INSTAGRAM", username: "alice_ig" },
+      { userId: "creator-A", platform: "TIKTOK", username: "alice_tt" },
+      { userId: "creator-B", platform: "INSTAGRAM", username: "bob_ig" },
     ]);
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
-      {
-        userId: "creator-A",
-        targets: [{ viewCount: 500 }, { viewCount: 200 }],
-      },
-      {
-        userId: "creator-A",
-        targets: [{ viewCount: 100 }],
-      },
-      {
-        userId: "creator-B",
-        targets: [{ viewCount: 50 }],
-      },
+    // creator-A: two standalone videos (700 + 100 = 800, count 2)
+    // creator-B: one standalone video (50, count 1)
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp("creator-A", 700),
+      pp("creator-A", 100),
+      pp("creator-B", 50),
     ]);
-    mocks.prisma.postTarget.groupBy.mockResolvedValue([]);
     mocks.prisma.payment.groupBy.mockResolvedValue([
       { creatorId: "creator-A", _sum: { amount: 300 } },
       { creatorId: "creator-B", _sum: { amount: 0 } },
@@ -144,10 +134,7 @@ describe("GET /api/brand/creators", () => {
     );
     expect(byId["creator-A"].totalViews).toBe(800);
     expect(byId["creator-A"].videoCount).toBe(2);
-    expect(byId["creator-A"].platforms.sort()).toEqual([
-      "INSTAGRAM",
-      "TIKTOK",
-    ]);
+    expect(byId["creator-A"].platforms.sort()).toEqual(["INSTAGRAM", "TIKTOK"]);
     expect(byId["creator-A"].totalPaid).toBe(300);
 
     expect(byId["creator-B"].totalViews).toBe(50);
@@ -156,7 +143,7 @@ describe("GET /api/brand/creators", () => {
     expect(byId["creator-B"].totalPaid).toBe(0);
   });
 
-  it("only counts published posts inside the brand's campaign (scheduledPost filter)", async () => {
+  it("counts a cross-platform video once (UnifiedVideo de-dup) while summing all platform views", async () => {
     seedBrand("brand-1");
     mocks.prisma.brandMembership.findMany.mockResolvedValue([
       {
@@ -166,19 +153,42 @@ describe("GET /api/brand/creators", () => {
       },
     ]);
     mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
-      { userId: "creator-A", targets: [{ viewCount: 42 }] },
+    // Same video on IG+TikTok (unified "uv1") + one standalone.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp("creator-A", 1000, "uv1"),
+      pp("creator-A", 400, "uv1"),
+      pp("creator-A", 50),
     ]);
-    mocks.prisma.postTarget.groupBy.mockResolvedValue([]);
-    mocks.prisma.payment.groupBy.mockResolvedValue([]);
+
+    const res = await GET(req());
+    const body = await res.json();
+    const a = body.creators.find((c: { id: string }) => c.id === "creator-A");
+    // views = raw sum across platforms (1000+400+50); videos = 2 (uv1 once + 1 standalone)
+    expect(a.totalViews).toBe(1450);
+    expect(a.videoCount).toBe(2);
+  });
+
+  it("aggregates from PlatformPost across ALL member content (member accounts, not a single campaign)", async () => {
+    seedBrand("brand-1");
+    mocks.prisma.brandMembership.findMany.mockResolvedValue([
+      {
+        creatorId: "creator-A",
+        joinedAt: new Date(),
+        creator: { id: "creator-A", name: "A", email: "a@x", image: null },
+      },
+    ]);
+    mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([pp("creator-A", 42)]);
 
     await GET(req());
 
-    // Verify scheduledPost.findMany is scoped to campaign.id and status PUBLISHED
-    const call = mocks.prisma.scheduledPost.findMany.mock.calls[0][0];
-    expect(call.where.campaignId).toBe("camp-1");
-    expect(call.where.status).toBe("PUBLISHED");
-    expect(call.where.userId.in).toContain("creator-A");
+    // The view source is PlatformPost scoped to the members' connected accounts,
+    // NOT scheduledPost scoped to one campaign (the old, always-zero behavior).
+    const call = mocks.prisma.platformPost.findMany.mock.calls[0][0];
+    expect(call.where.connectedAccount.userId.in).toContain("creator-A");
+    expect(call.where.connectedAccount.disconnectedAt).toBeNull();
+    // No campaignId scoping on the metrics query.
+    expect(JSON.stringify(call.where)).not.toContain("campaignId");
   });
 
   it("payment query filters to status SENT/CONFIRMED only", async () => {
@@ -191,9 +201,6 @@ describe("GET /api/brand/creators", () => {
       },
     ]);
     mocks.prisma.connectedAccount.findMany.mockResolvedValue([]);
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
-    mocks.prisma.postTarget.groupBy.mockResolvedValue([]);
-    mocks.prisma.payment.groupBy.mockResolvedValue([]);
 
     await GET(req());
 
@@ -218,9 +225,6 @@ describe("GET /api/brand/creators", () => {
       { userId: "creator-A", platform: "INSTAGRAM", username: "ig2" },
       { userId: "creator-A", platform: "TIKTOK", username: "tt1" },
     ]);
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([]);
-    mocks.prisma.postTarget.groupBy.mockResolvedValue([]);
-    mocks.prisma.payment.groupBy.mockResolvedValue([]);
 
     const res = await GET(req());
     const body = await res.json();

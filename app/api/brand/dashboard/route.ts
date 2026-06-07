@@ -9,6 +9,10 @@ import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
+import {
+  aggregateMemberViewStats,
+  memberViewsByDay,
+} from "@/lib/brand-view-stats";
 
 interface ViewBonusRule {
   views: number;
@@ -244,6 +248,21 @@ export async function GET(_req: NextRequest) {
     }),
   ]);
 
+  // View/video metrics come from PlatformPost (the real metrics store), not
+  // PostTarget.viewCount (vestigial/empty). Aggregate across each member's
+  // connected accounts — see lib/brand-view-stats.ts.
+  const memberCreatorIds = brandMembers.map((m) => m.creatorId);
+  const [viewStats, viewsByDay] = await Promise.all([
+    aggregateMemberViewStats(memberCreatorIds),
+    memberViewsByDay(memberCreatorIds, ninetyDaysAgo),
+  ]);
+  // Superseded by PlatformPost-sourced aggregates above (kept queries are now
+  // unused for view/video totals; payments + cadence still use their sources).
+  void viewAggregation;
+  void creatorPostStats;
+  void publishedPostCount;
+  void publishedTargetsForSeries;
+
   // Build recent activity list
   const recentActivity: CreatorActivity[] = recentPublishedPosts.map((post) => {
     const totalPostViews = post.targets.reduce(
@@ -267,27 +286,11 @@ export async function GET(_req: NextRequest) {
   >();
 
   for (const m of brandMembers) {
+    const s = viewStats.byCreator.get(m.creatorId);
     creatorMap.set(m.creatorId, {
       name: m.creator.name ?? m.creator.email ?? "Unknown Creator",
-      videosPosted: 0,
-      totalViews: 0,
-    });
-  }
-
-  for (const post of creatorPostStats) {
-    const existing = creatorMap.get(post.userId) ?? {
-      name: post.user.name ?? "Unknown Creator",
-      videosPosted: 0,
-      totalViews: 0,
-    };
-    const postViews = post.targets.reduce(
-      (sum, t) => sum + (t.viewCount ?? 0),
-      0
-    );
-    creatorMap.set(post.userId, {
-      name: existing.name,
-      videosPosted: existing.videosPosted + 1,
-      totalViews: existing.totalViews + postViews,
+      videosPosted: s?.videosPosted ?? 0,
+      totalViews: s?.totalViews ?? 0,
     });
   }
 
@@ -369,12 +372,10 @@ export async function GET(_req: NextRequest) {
     if (point) point.videos += 1;
   }
 
-  // Bucket views from platform targets
-  for (const t of publishedTargetsForSeries) {
-    if (!t.publishedAt) continue;
-    const key = toDateKey(t.publishedAt);
+  // Bucket views from PlatformPost (the real metrics store), keyed by post day.
+  for (const [key, views] of viewsByDay) {
     const point = seriesMap.get(key);
-    if (point) point.views += t.viewCount ?? 0;
+    if (point) point.views += views;
   }
 
   // Bucket payments. p.amount is a Decimal money column (audit P1-8) —
@@ -410,8 +411,8 @@ export async function GET(_req: NextRequest) {
   return NextResponse.json({
     brandName: user.brandName ?? user.name ?? "Brand",
     totalCreators: brandMembers.length,
-    totalVideosPosted: publishedPostCount,
-    totalViews: viewAggregation._sum.viewCount ?? 0,
+    totalVideosPosted: viewStats.totalVideos,
+    totalViews: viewStats.totalViews,
     totalSpent: toNum(spentPayments._sum.amount),
     pendingPayments: toNum(pendingPaymentAgg._sum.amount),
     campaignCount: brandCampaigns.length,
