@@ -165,15 +165,63 @@ export async function aggregateMembers(
   });
 }
 
+/** A single view-bonus tier: at >= `views`, the video earns `bonus`. */
+interface ViewBonusTier {
+  views: number;
+  bonus: number;
+}
+
+/** Parse a JSON view-bonus snapshot into a typed tier list (defensive). */
+function parseViewBonuses(raw: unknown): ViewBonusTier[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (t): t is { views: number; bonus: number } =>
+        !!t &&
+        typeof (t as { views?: unknown }).views === "number" &&
+        typeof (t as { bonus?: unknown }).bonus === "number",
+    )
+    .map((t) => ({ views: t.views, bonus: t.bonus }));
+}
+
 /**
- * Per-member read-only earnings METRICS for the LEADER path only. Sums
- * `Payment.amount` (SENT/CONFIRMED) across every campaign the member earned on
- * within this community's brands is NOT the model — community is a layer above
- * brands, so we sum the member's confirmed earnings across ALL their brands
- * (decision 5: leaders see per-creator + aggregate earnings metrics).
+ * Pay one video earned at its locked-in snapshot rate. Mirrors the creator
+ * dashboard's `_applyConfig` (lib/dashboard-earnings.ts) so a leader sees the
+ * same earnings a creator sees: base pay (gated by a min-views floor) plus the
+ * highest matching view-bonus tier (ADD = stack on base, otherwise MAX).
+ */
+function payForVideo(
+  views: number,
+  paymentPerVideo: number,
+  basePayMinViews: number,
+  viewBonuses: ViewBonusTier[],
+  viewBonusMode: string,
+): number {
+  const basePay =
+    basePayMinViews > 0 && views < basePayMinViews ? 0 : paymentPerVideo;
+  let bonus = 0;
+  if (views > 0 && viewBonuses.length > 0) {
+    const sorted = [...viewBonuses].sort((a, b) => a.views - b.views);
+    for (const tier of sorted) if (views >= tier.views) bonus = tier.bonus;
+  }
+  return bonus > 0
+    ? viewBonusMode === "ADD"
+      ? basePay + bonus
+      : Math.max(basePay, bonus)
+    : basePay;
+}
+
+/**
+ * Per-member read-only **accrued** earnings METRICS for the LEADER path only.
  *
- * Decimal money column (audit P1-8) — accumulate with Decimal arithmetic,
- * serialize once with `toNum`. NEVER call this on the member-facing path.
+ * This is what each creator has EARNED from their content — views × the pay
+ * rate locked onto each post at publish time — mirroring the creator's own
+ * dashboard/finances. It is NOT confirmed payouts (`Payment` SENT/CONFIRMED),
+ * which are typically $0 because no money has been sent through Ripple yet.
+ * Sourced from `PlatformPost` pay-rate snapshots across ALL the member's brands
+ * (community is a layer above brands). Cross-platform posts (one `UnifiedVideo`)
+ * pay ONCE, on the MAX views in the group. NEVER call this on the member-facing
+ * path.
  */
 export async function aggregateMemberEarnings(
   memberIds: string[],
@@ -181,18 +229,58 @@ export async function aggregateMemberEarnings(
   const result = new Map<string, number>();
   if (memberIds.length === 0) return result;
 
-  const grouped = await prisma.payment.groupBy({
-    by: ["creatorId"],
-    _sum: { amount: true },
+  const posts = await prisma.platformPost.findMany({
     where: {
-      creatorId: { in: memberIds },
-      status: { in: ["SENT", "CONFIRMED"] },
+      connectedAccount: { userId: { in: memberIds } },
+      paymentPerVideoSnapshot: { not: null },
+    },
+    select: {
+      viewCount: true,
+      paymentPerVideoSnapshot: true,
+      basePayMinViewsSnapshot: true,
+      viewBonusesSnapshot: true,
+      viewBonusModeSnapshot: true,
+      connectedAccount: { select: { userId: true } },
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
   });
 
-  for (const row of grouped) {
-    result.set(row.creatorId, toNum(row._sum.amount));
+  interface Vid {
+    userId: string;
+    views: number;
+    pay: number;
   }
+  // Dedup cross-platform posts: per member, group by unifiedVideoId and keep the
+  // single highest-view post (pay once, on the best-performing platform). Posts
+  // with no unified link are standalone videos.
+  const bestByGroup = new Map<string, Vid>(); // key: `${userId}::${unifiedVideoId}`
+  const standalone: Vid[] = [];
+
+  for (const p of posts) {
+    const userId = p.connectedAccount.userId;
+    const views = p.viewCount ?? 0;
+    const pay = payForVideo(
+      views,
+      toNum(p.paymentPerVideoSnapshot),
+      p.basePayMinViewsSnapshot ?? 0,
+      parseViewBonuses(p.viewBonusesSnapshot),
+      p.viewBonusModeSnapshot ?? "MAX",
+    );
+    const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
+    if (uvId) {
+      const key = `${userId}::${uvId}`;
+      const prev = bestByGroup.get(key);
+      if (!prev || views > prev.views) bestByGroup.set(key, { userId, views, pay });
+    } else {
+      standalone.push({ userId, views, pay });
+    }
+  }
+
+  const add = (userId: string, pay: number) =>
+    result.set(userId, (result.get(userId) ?? 0) + pay);
+  for (const v of bestByGroup.values()) add(v.userId, v.pay);
+  for (const v of standalone) add(v.userId, v.pay);
+
   return result;
 }
 

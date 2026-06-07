@@ -28,6 +28,7 @@ const mockPrisma = vi.hoisted(() => ({
   scheduledPost: { findMany: vi.fn() },
   campaign: { findMany: vi.fn() },
   payment: { groupBy: vi.fn() },
+  platformPost: { findMany: vi.fn() },
   postTarget: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -64,6 +65,7 @@ beforeEach(() => {
   mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
   mockPrisma.campaign.findMany.mockResolvedValue([]);
   mockPrisma.payment.groupBy.mockResolvedValue([]);
+  mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.postTarget.findMany.mockResolvedValue([]);
 });
 
@@ -150,8 +152,18 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
       { userId: "creator-a", brand: { brandName: "BrandY", name: null } },
       { userId: "creator-b", brand: { brandName: "BrandX", name: null } },
     ]);
-    mockPrisma.payment.groupBy.mockResolvedValue([
-      { creatorId: "creator-a", _sum: { amount: 300 } },
+    // Accrued earnings from PlatformPost pay snapshots: creator-a one paid
+    // video @ $300 (no min, no bonus).
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      {
+        viewCount: 1000,
+        paymentPerVideoSnapshot: 300,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
+      },
     ]);
 
     const res = await GET(req());

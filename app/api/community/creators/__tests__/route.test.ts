@@ -24,6 +24,7 @@ const mockPrisma = vi.hoisted(() => ({
   scheduledPost: { findMany: vi.fn() },
   campaign: { findMany: vi.fn() },
   payment: { groupBy: vi.fn() },
+  platformPost: { findMany: vi.fn() },
   connectedAccount: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
@@ -33,6 +34,29 @@ vi.mock("@/lib/resolve-image", () => ({
 }));
 
 import { GET } from "@/app/api/community/creators/route";
+
+/** A PlatformPost pay-snapshot row as aggregateMemberEarnings selects it. */
+function pp(
+  userId: string,
+  viewCount: number,
+  pay: number,
+  opts: {
+    uvId?: string | null;
+    minViews?: number;
+    bonuses?: { views: number; bonus: number }[] | null;
+    mode?: string;
+  } = {},
+) {
+  return {
+    viewCount,
+    paymentPerVideoSnapshot: pay,
+    basePayMinViewsSnapshot: opts.minViews ?? 0,
+    viewBonusesSnapshot: opts.bonuses ?? null,
+    viewBonusModeSnapshot: opts.mode ?? "MAX",
+    connectedAccount: { userId },
+    unifiedVideoLink: opts.uvId ? { unifiedVideoId: opts.uvId } : null,
+  };
+}
 
 const leaderOk = {
   userId: "leader-1",
@@ -53,6 +77,7 @@ beforeEach(() => {
   mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
   mockPrisma.campaign.findMany.mockResolvedValue([]);
   mockPrisma.payment.groupBy.mockResolvedValue([]);
+  mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
 });
 
@@ -116,8 +141,11 @@ describe("GET /api/community/creators · aggregation", () => {
       { userId: "creator-a", brand: { brandName: "BrandX", name: null } },
       { userId: "creator-a", brand: { brandName: "BrandY", name: null } },
     ]);
-    mockPrisma.payment.groupBy.mockResolvedValue([
-      { creatorId: "creator-a", _sum: { amount: 750 } },
+    // Accrued earnings now come from PlatformPost pay snapshots, not payouts.
+    // creator-a: two standalone paid videos @ $25 (no min, no bonus) = $50.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      pp("creator-a", 1000, 25),
+      pp("creator-a", 400, 25),
     ]);
     mockPrisma.connectedAccount.findMany.mockResolvedValue([
       { userId: "creator-a", platform: "INSTAGRAM" },
@@ -137,7 +165,7 @@ describe("GET /api/community/creators · aggregation", () => {
     expect(byId["creator-a"].totalViews).toBe(1500);
     expect(byId["creator-a"].videoCount).toBe(2);
     expect(byId["creator-a"].brands.sort()).toEqual(["BrandX", "BrandY"]);
-    expect(byId["creator-a"].totalEarnings).toBe(750);
+    expect(byId["creator-a"].totalEarnings).toBe(50);
     expect(byId["creator-a"].platforms).toEqual(["INSTAGRAM", "TIKTOK"]);
     expect(byId["creator-a"].connectedAccountCount).toBe(3);
 
@@ -155,12 +183,15 @@ describe("GET /api/community/creators · aggregation", () => {
     expect(where.status).toBe("PUBLISHED");
   });
 
-  it("earnings query filters to SENT/CONFIRMED payments for member ids only", async () => {
+  it("earnings reads PlatformPost pay snapshots for member accounts (accrued, not payouts)", async () => {
     await GET();
-    expect(mockPrisma.payment.groupBy).toHaveBeenCalled();
-    const arg = mockPrisma.payment.groupBy.mock.calls[0][0];
-    expect(arg.where.creatorId.in).toEqual(["creator-a", "creator-b"]);
-    expect(arg.where.status.in.sort()).toEqual(["CONFIRMED", "SENT"]);
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalled();
+    const arg = mockPrisma.platformPost.findMany.mock.calls[0][0];
+    expect(arg.where.connectedAccount.userId.in).toEqual([
+      "creator-a",
+      "creator-b",
+    ]);
+    expect(arg.where.paymentPerVideoSnapshot).toEqual({ not: null });
   });
 
   it("only counts live connected accounts (disconnectedAt: null)", async () => {
