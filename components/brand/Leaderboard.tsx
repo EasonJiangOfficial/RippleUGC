@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { motion } from "framer-motion";
 import { Trophy, Eye, Video, Users } from "lucide-react";
 
@@ -55,7 +54,7 @@ export function Leaderboard({ campaignId, apiPath }: LeaderboardProps) {
 
   if (isLoading) {
     return (
-      <GlassCard className="p-6">
+      <div className="chart-card p-6">
         <div className="space-y-3">
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="flex items-center gap-3 animate-pulse">
@@ -66,24 +65,36 @@ export function Leaderboard({ campaignId, apiPath }: LeaderboardProps) {
             </div>
           ))}
         </div>
-      </GlassCard>
+      </div>
     );
   }
 
   if (entries.length === 0) {
     return (
-      <GlassCard className="p-8 text-center">
+      <div className="chart-card p-8 text-center">
         <Users className="w-10 h-10 mx-auto mb-3 text-themed-dim" />
         <p className="text-themed-muted">No published videos yet</p>
-      </GlassCard>
+      </div>
     );
   }
 
   return (
-    <GlassCard className="p-0 overflow-hidden">
-      <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
-        <Trophy className="w-4 h-4 text-amber-500" />
-        <h3 className="text-sm font-semibold text-themed">Leaderboard</h3>
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+      className="chart-card overflow-hidden"
+    >
+      <div className="px-5 py-4 border-b border-themed flex items-center gap-3">
+        <span
+          aria-hidden
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-500"
+        >
+          <Trophy className="w-[18px] h-[18px]" />
+        </span>
+        <h3 className="text-[15px] font-semibold tracking-tight text-themed">
+          Leaderboard
+        </h3>
       </div>
       <div className="divide-y divide-themed">
         {entries.map((entry, i) => (
@@ -124,6 +135,6 @@ export function Leaderboard({ campaignId, apiPath }: LeaderboardProps) {
           </motion.div>
         ))}
       </div>
-    </GlassCard>
+    </motion.div>
   );
 }

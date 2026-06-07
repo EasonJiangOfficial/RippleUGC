@@ -69,8 +69,17 @@ export const InviteCreatorsCard = ({
           className="flex items-center gap-3 w-full text-left"
           aria-expanded={expanded}
         >
-          <Mail className="h-5 w-5 text-cyan-500 dark:text-cyan-400" />
-          <h2 className="text-base font-semibold text-themed flex-1">
+          <span
+            aria-hidden
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+            style={{
+              background: "color-mix(in srgb, var(--chart-views) 14%, transparent)",
+              color: "var(--chart-views)",
+            }}
+          >
+            <Mail className="h-[18px] w-[18px]" />
+          </span>
+          <h2 className="text-[15px] font-semibold tracking-tight text-themed flex-1">
             Invite Creators
           </h2>
           <ChevronDown
