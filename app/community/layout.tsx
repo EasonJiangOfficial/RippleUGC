@@ -13,7 +13,7 @@
  */
 import { useEffect } from "react";
 import { useSession } from "next-auth/react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
 import { BrandThemeInjector } from "@/components/brand/BrandThemeInjector";
 
@@ -33,8 +33,16 @@ export default function CommunityLayout({
 }) {
   const { data: session, status } = useSession();
   const router = useRouter();
+  const pathname = usePathname();
+
+  // /community/login is a PUBLIC sign-in entry point — it MUST render for
+  // unauthenticated visitors, so it is exempt from the leader guard below
+  // (which otherwise redirects unauthenticated users to /login and renders
+  // null, making the branded community login page unreachable). Bugbot #211.
+  const isPublicRoute = pathname === "/community/login";
 
   useEffect(() => {
+    if (isPublicRoute) return;
     if (status === "unauthenticated") {
       router.push("/login");
       return;
@@ -45,7 +53,11 @@ export default function CommunityLayout({
         router.push("/dashboard");
       }
     }
-  }, [status, session, router]);
+  }, [status, session, router, isPublicRoute]);
+
+  if (isPublicRoute) {
+    return <>{children}</>;
+  }
 
   if (status === "loading") {
     return (
