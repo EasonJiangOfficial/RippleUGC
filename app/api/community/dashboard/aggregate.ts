@@ -75,6 +75,14 @@ interface MemberAccumulator {
 export async function aggregateMembers(
   memberIds: string[],
   window: LeaderboardWindow = "all",
+  /**
+   * The community org's user id. Campaigns whose `brandId` IS the community are
+   * excluded from each member's brand set (a community is itself a BRAND-role
+   * user, but it is not one of the member's external brand partners). Mirrors
+   * the member-facing aggregator (app/api/communities/aggregate.ts). Omit only
+   * in tests that don't exercise the community-as-brand case.
+   */
+  communityId?: string,
 ): Promise<CommunityMemberRow[]> {
   if (memberIds.length === 0) return [];
 
@@ -143,7 +151,9 @@ export async function aggregateMembers(
   const brandsByMember = new Map<string, Set<string>>();
   const campaignsByMember = new Map<string, Set<string>>();
   for (const c of campaigns) {
-    if (c.brandId) {
+    // Count campaigns attached to a real external brand, excluding the community
+    // org itself (it's a BRAND-role user but not one of the member's partners).
+    if (c.brandId && c.brandId !== communityId) {
       const label = c.brand?.brandName ?? c.brand?.name;
       if (label) {
         const set = brandsByMember.get(c.userId) ?? new Set<string>();
@@ -246,7 +256,11 @@ export async function aggregateMemberEarnings(
 
   const posts = await prisma.platformPost.findMany({
     where: {
-      connectedAccount: { userId: { in: memberIds } },
+      // Match the hero/trend earnings scope (currently-connected accounts only)
+      // so the members table's Earnings column reconciles with the hero total —
+      // otherwise a disconnected account's pay would inflate the per-member rows
+      // but not the hero KPI.
+      connectedAccount: { userId: { in: memberIds }, disconnectedAt: null },
       paymentPerVideoSnapshot: { not: null },
     },
     select: {

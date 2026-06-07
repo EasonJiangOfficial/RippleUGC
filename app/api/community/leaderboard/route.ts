@@ -40,6 +40,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json([]);
   }
 
-  const rows = await aggregateMembers(memberIds, parsed.data);
+  const rows = await aggregateMembers(memberIds, parsed.data, leader.communityId);
   return NextResponse.json(rankLeaderboard(rows));
 }

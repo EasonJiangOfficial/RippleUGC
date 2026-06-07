@@ -244,6 +244,29 @@ describe("aggregateMembers · campaigns-per-member (FIX 2) + brands", () => {
     expect(where.userId.in).toEqual(["A", "B"]);
     expect(where.campaignId).toBeUndefined();
   });
+
+  it("excludes the community org itself from each member's brand set (when communityId is passed)", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      campaign({ userId: "A", name: "Real Campaign", brandId: "brand-1", brandName: "Real Brand" }),
+      // A campaign whose brand IS the community org — must not count as a brand.
+      campaign({ userId: "A", name: "Community Campaign", brandId: "community-1", brandName: "Creator Catalyst" }),
+    ]);
+    const out = await aggregateMembers(["A"], "all", "community-1");
+    const a = out.find((m) => m.creatorId === "A")!;
+    expect(a.brands).toEqual(["Real Brand"]);
+    expect(a.brandCount).toBe(1);
+    // The community campaign's NAME still appears (campaign list isn't brand-gated).
+    expect(a.campaigns).toContain("Community Campaign");
+  });
+
+  it("counts a community-org-linked campaign as a brand when NO communityId is passed (back-compat)", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      campaign({ userId: "A", name: "Community Campaign", brandId: "community-1", brandName: "Creator Catalyst" }),
+    ]);
+    const out = await aggregateMembers(["A"], "all");
+    const a = out.find((m) => m.creatorId === "A")!;
+    expect(a.brands).toEqual(["Creator Catalyst"]);
+  });
 });
 
 // ────────────────────────── aggregateMemberEarnings ─────────────────────────
@@ -262,6 +285,12 @@ describe("aggregateMemberEarnings · all-posts pay snapshots", () => {
     expect(where.paymentPerVideoSnapshot).toEqual({ not: null });
     // Grouped by member userId, never a campaignId (community = layer above brands).
     expect(JSON.stringify(where)).not.toContain("campaign\"");
+  });
+
+  it("scopes earnings to currently-connected accounts (disconnectedAt: null) so the member rows reconcile with the hero total", async () => {
+    await aggregateMemberEarnings(["A"]);
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.connectedAccount.disconnectedAt).toBeNull();
   });
 
   it("sums standalone videos per member and coalesces null views to 0", async () => {

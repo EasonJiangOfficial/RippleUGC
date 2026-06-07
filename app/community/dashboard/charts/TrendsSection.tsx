@@ -87,7 +87,13 @@ export function TrendsSection({ trends, windowControl }: TrendsSectionProps) {
   const viewsEmpty = allZero(viewsData.map((p) => p.total));
   const cadenceEmpty = allZero(cadenceData.map((p) => p.posts));
   const earningsEmpty = allZero(earningsData.map((p) => p.earnings));
-  const membersEmpty = allZero(membersData.map((p) => p.joined));
+  // Empty ONLY when there are no joins AND no standing roster. An established
+  // community with no joins in the window still has a meaningful flat cumulative
+  // line (seeded from members who joined before the window) — show it, don't
+  // collapse to the empty state.
+  const membersEmpty =
+    allZero(membersData.map((p) => p.joined)) &&
+    allZero(membersData.map((p) => p.cumulative));
 
   return (
     <section className="space-y-5">

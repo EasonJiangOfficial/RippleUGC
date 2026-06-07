@@ -141,7 +141,7 @@ export async function GET(req: NextRequest) {
     hero,
     campaigns,
   ] = await Promise.all([
-    aggregateMembers(memberIds, "all"),
+    aggregateMembers(memberIds, "all", leader.communityId),
     aggregateMemberEarnings(memberIds),
     aggregateTimeSeries(memberIds),
     aggregateTrends(memberIds, window, leader.communityId),
