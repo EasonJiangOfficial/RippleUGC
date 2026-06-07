@@ -405,8 +405,9 @@ describe("aggregateHeroKpis · creator on multiple platforms (dedup videos)", ()
 
     // 3 platform rows, ONE de-duped video.
     expect(hero.totalVideos).toBe(1);
-    // views are the max-views row in the de-duped group (700).
-    expect(hero.totalViews).toBe(700);
+    // views are TOTAL REACH — every platform's views sum (100+700+300=1100) —
+    // matching the views-by-platform charts and the members table.
+    expect(hero.totalViews).toBe(1100);
     expect(hero.deltas.videos.current).toBe(1);
   });
 });

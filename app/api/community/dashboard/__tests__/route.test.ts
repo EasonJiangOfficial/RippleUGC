@@ -124,27 +124,37 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
   });
 
   it("groups views/videos by member userId across MULTIPLE campaigns, not one campaignId", async () => {
-    // creator-a has two PUBLISHED posts that live under DIFFERENT campaigns
-    // (their own campaign copy + a brand campaign). Both must roll up to A —
-    // this is the BUG A regression guard.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    // creator-a has two PlatformPost videos across their connected accounts
+    // (all-posts, not just Ripple), creator-b one. Brand attribution comes from
+    // the member's campaigns. This is the BUG A (group-by-userId) regression guard.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      // creator-a: 2 standalone videos (1000 + 2500 = 3500 views), one paid @ $300.
       {
-        userId: "creator-a",
-        updatedAt: new Date(),
-        targets: [
-          { platformPost: { viewCount: 1000 } },
-          { platformPost: { viewCount: 500 } },
-        ],
+        viewCount: 1000,
+        paymentPerVideoSnapshot: 300,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
       },
       {
-        userId: "creator-a",
-        updatedAt: new Date(),
-        targets: [{ platformPost: { viewCount: 2000 } }],
+        viewCount: 2500,
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
       },
       {
-        userId: "creator-b",
-        updatedAt: new Date(),
-        targets: [{ platformPost: { viewCount: 100 } }],
+        viewCount: 100,
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-b" },
+        unifiedVideoLink: null,
       },
     ]);
     mockPrisma.campaign.findMany.mockResolvedValue([
@@ -165,19 +175,6 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
         name: "Summer Drop",
         brandId: "brand-x",
         brand: { brandName: "BrandX", name: null },
-      },
-    ]);
-    // Accrued earnings from PlatformPost pay snapshots: creator-a one paid
-    // video @ $300 (no min, no bonus).
-    mockPrisma.platformPost.findMany.mockResolvedValue([
-      {
-        viewCount: 1000,
-        paymentPerVideoSnapshot: 300,
-        basePayMinViewsSnapshot: 0,
-        viewBonusesSnapshot: null,
-        viewBonusModeSnapshot: "MAX",
-        connectedAccount: { userId: "creator-a" },
-        unifiedVideoLink: null,
       },
     ]);
 
@@ -229,11 +226,15 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
   });
 
   it("coalesces null viewCount to 0 (BUG B — viewCounts are all 0 today)", async () => {
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       {
-        userId: "creator-a",
-        updatedAt: new Date(),
-        targets: [{ platformPost: null }, { platformPost: { viewCount: 0 } }],
+        viewCount: null,
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
       },
     ]);
     const res = await GET(req());
@@ -247,16 +248,24 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
   });
 
   it("ranks the leaderboard by total views desc", async () => {
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       {
-        userId: "creator-a",
-        updatedAt: new Date(),
-        targets: [{ platformPost: { viewCount: 50 } }],
+        viewCount: 50,
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
       },
       {
-        userId: "creator-b",
-        updatedAt: new Date(),
-        targets: [{ platformPost: { viewCount: 9000 } }],
+        viewCount: 9000,
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-b" },
+        unifiedVideoLink: null,
       },
     ]);
     const res = await GET(req());

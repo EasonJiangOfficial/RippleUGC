@@ -41,13 +41,20 @@ import {
 
 // ── Builders ────────────────────────────────────────────────────────────────
 
-/** A PUBLISHED scheduledPost with its windowed published targets. */
-function post(userId: string, viewCounts: (number | null)[]) {
+/**
+ * A PlatformPost row as `aggregateMemberViewStats` (the all-posts view/video
+ * source for the members table) selects it: viewCount + owning userId + optional
+ * UnifiedVideo link for cross-platform de-dup.
+ */
+function ppost(opts: {
+  userId: string;
+  views: number | null;
+  uvId?: string | null;
+}) {
   return {
-    userId,
-    targets: viewCounts.map((v) => ({
-      platformPost: v === null ? null : { viewCount: v },
-    })),
+    viewCount: opts.views,
+    connectedAccount: { userId: opts.userId },
+    unifiedVideoLink: opts.uvId ? { unifiedVideoId: opts.uvId } : null,
   };
 }
 
@@ -109,28 +116,28 @@ describe("aggregateMembers · empty", () => {
   });
 });
 
-describe("aggregateMembers · query scoping (BUG A)", () => {
-  it("groups posts by member userId across ALL campaigns — no campaignId filter", async () => {
+describe("aggregateMembers · all-posts query scoping", () => {
+  it("scopes the PlatformPost view/video source to members' connected accounts — not a campaignId", async () => {
     mocks.prisma.user.findMany.mockResolvedValue([
       { id: "A", name: "Alice", image: null },
     ]);
     await aggregateMembers(["A"], "all");
-    const where = mocks.prisma.scheduledPost.findMany.mock.calls[0][0].where;
-    expect(where.userId.in).toEqual(["A"]);
-    expect(where.status).toBe("PUBLISHED");
-    expect(where.campaignId).toBeUndefined();
+    // Views/videos come from PlatformPost via aggregateMemberViewStats (all posts
+    // on connected accounts), never the Ripple-only ScheduledPost rollup.
+    expect(mocks.prisma.scheduledPost.findMany).not.toHaveBeenCalled();
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.connectedAccount.userId.in).toEqual(["A"]);
+    expect(where.connectedAccount.disconnectedAt).toBeNull();
+    expect(JSON.stringify(where)).not.toContain("campaign");
   });
 
-  it("applies a window bound on the target's publishedAt for a windowed call", async () => {
+  it("applies a postedAt window bound for a windowed call", async () => {
     mocks.prisma.user.findMany.mockResolvedValue([
       { id: "A", name: "Alice", image: null },
     ]);
     await aggregateMembers(["A"], "30d");
-    const targetWhere =
-      mocks.prisma.scheduledPost.findMany.mock.calls[0][0].select.targets.where;
-    expect(targetWhere.status).toBe("PUBLISHED");
-    expect(targetWhere.publishedAt).toMatchObject({ not: null });
-    expect(targetWhere.publishedAt.gte).toBeInstanceOf(Date);
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt.gte).toBeInstanceOf(Date);
   });
 
   it("applies NO time filter for the 'all' window", async () => {
@@ -138,13 +145,12 @@ describe("aggregateMembers · query scoping (BUG A)", () => {
       { id: "A", name: "Alice", image: null },
     ]);
     await aggregateMembers(["A"], "all");
-    const targetWhere =
-      mocks.prisma.scheduledPost.findMany.mock.calls[0][0].select.targets.where;
-    expect(targetWhere.publishedAt).toBeUndefined();
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt).toBeUndefined();
   });
 });
 
-describe("aggregateMembers · view/video rollup", () => {
+describe("aggregateMembers · all-posts view/video rollup", () => {
   beforeEach(() => {
     mocks.prisma.user.findMany.mockResolvedValue([
       { id: "A", name: "Alice", image: "a.png" },
@@ -152,33 +158,48 @@ describe("aggregateMembers · view/video rollup", () => {
     ]);
   });
 
-  it("sums target views per member and counts each post as a video", async () => {
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
-      post("A", [1000, 500]), // one post, two targets → 1 video, 1500 views
-      post("A", [2000]), // second post → +1 video, +2000 views
-      post("B", [100]),
+  it("sums total cross-platform reach per member and counts each post as a video", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      ppost({ userId: "A", views: 1000 }),
+      ppost({ userId: "A", views: 500 }),
+      ppost({ userId: "A", views: 2000 }),
+      ppost({ userId: "B", views: 100 }),
     ]);
     const out = await aggregateMembers(["A", "B"], "all");
     const byId = Object.fromEntries(out.map((m) => [m.creatorId, m]));
     expect(byId.A.totalViews).toBe(3500);
-    expect(byId.A.videoCount).toBe(2);
+    expect(byId.A.videoCount).toBe(3);
     expect(byId.B.totalViews).toBe(100);
     expect(byId.B.videoCount).toBe(1);
   });
 
-  it("coalesces null target views to 0 (never NaN) and counts unlinked targets' post", async () => {
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([
-      post("A", [null, 0]), // both contribute 0 views, the post is still 1 video
+  it("counts a cross-posted UnifiedVideo once but sums all platforms' views (total reach)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      ppost({ userId: "A", views: 700, uvId: "uv-1" }),
+      ppost({ userId: "A", views: 300, uvId: "uv-1" }), // same video, other platform
+    ]);
+    const out = await aggregateMembers(["A", "B"], "all");
+    const a = out.find((m) => m.creatorId === "A")!;
+    expect(a.videoCount).toBe(1); // de-duped video count
+    expect(a.totalViews).toBe(1000); // total reach across both platforms
+  });
+
+  it("coalesces null views to 0 (never NaN) and still counts the post as a video", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      ppost({ userId: "A", views: null }),
+      ppost({ userId: "A", views: 0 }),
     ]);
     const out = await aggregateMembers(["A", "B"], "all");
     const a = out.find((m) => m.creatorId === "A")!;
     expect(a.totalViews).toBe(0);
-    expect(a.videoCount).toBe(1);
+    expect(a.videoCount).toBe(2);
     expect(Number.isNaN(a.totalViews)).toBe(false);
   });
 
   it("includes zero-activity members so freshly joined creators still appear", async () => {
-    mocks.prisma.scheduledPost.findMany.mockResolvedValue([post("A", [10])]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      ppost({ userId: "A", views: 10 }),
+    ]);
     const out = await aggregateMembers(["A", "B"], "all");
     const b = out.find((m) => m.creatorId === "B")!;
     expect(b).toBeTruthy();

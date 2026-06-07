@@ -25,6 +25,7 @@ const mockPrisma = vi.hoisted(() => ({
   user: { findMany: vi.fn() },
   scheduledPost: { findMany: vi.fn() },
   campaign: { findMany: vi.fn() },
+  platformPost: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -33,6 +34,15 @@ vi.mock("@/lib/resolve-image", () => ({
 }));
 
 import { GET } from "@/app/api/community/leaderboard/route";
+
+/** A PlatformPost row as the all-posts view/video source selects it. */
+function pp(userId: string, views: number, uvId?: string) {
+  return {
+    viewCount: views,
+    connectedAccount: { userId },
+    unifiedVideoLink: uvId ? { unifiedVideoId: uvId } : null,
+  };
+}
 
 function req(window?: string): NextRequest {
   const qs = window !== undefined ? `?window=${window}` : "";
@@ -68,6 +78,7 @@ beforeEach(() => {
   mockPrisma.user.findMany.mockResolvedValue([]);
   mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
   mockPrisma.campaign.findMany.mockResolvedValue([]);
+  mockPrisma.platformPost.findMany.mockResolvedValue([]);
 });
 
 describe("GET /api/community/leaderboard · auth", () => {
@@ -129,35 +140,33 @@ describe("GET /api/community/leaderboard · window filtering", () => {
     seedTwoMembers();
   });
 
-  it("applies NO time filter on PostTarget for window=all", async () => {
+  it("applies NO postedAt filter on the all-posts query for window=all", async () => {
     await GET(req("all"));
-    const call = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
-    // All-time still counts only published platform targets.
-    expect(call.select.targets.where).toEqual({ status: "PUBLISHED" });
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt).toBeUndefined();
+    expect(where.connectedAccount.userId.in).toEqual([
+      "creator-a",
+      "creator-b",
+    ]);
   });
 
-  it("applies a publishedAt lower-bound on PostTarget for a 7d window", async () => {
+  it("applies a postedAt lower-bound on the all-posts query for a 7d window", async () => {
     await GET(req("7d"));
-    const call = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
-    const targetWhere = call.select.targets.where;
-    expect(targetWhere).toBeDefined();
-    expect(targetWhere.status).toBe("PUBLISHED");
-    expect(targetWhere.publishedAt.gte).toBeInstanceOf(Date);
-    expect(targetWhere.publishedAt.not).toBeNull();
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.postedAt.gte).toBeInstanceOf(Date);
   });
 
   it("uses an EARLIER lower-bound for 30d than for 7d", async () => {
     await GET(req("7d"));
     const sevenStart: Date =
-      mockPrisma.scheduledPost.findMany.mock.calls[0][0].select.targets.where
-        .publishedAt.gte;
+      mockPrisma.platformPost.findMany.mock.calls[0][0].where.postedAt.gte;
 
     vi.clearAllMocks();
     seedTwoMembers();
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
     await GET(req("30d"));
     const thirtyStart: Date =
-      mockPrisma.scheduledPost.findMany.mock.calls[0][0].select.targets.where
-        .publishedAt.gte;
+      mockPrisma.platformPost.findMany.mock.calls[0][0].where.postedAt.gte;
 
     expect(thirtyStart.getTime()).toBeLessThan(sevenStart.getTime());
   });
@@ -170,15 +179,12 @@ describe("GET /api/community/leaderboard · ranking", () => {
   });
 
   it("ranks members by total views descending and is money-free", async () => {
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      { userId: "creator-a", targets: [{ platformPost: { viewCount: 10 } }] },
-      {
-        userId: "creator-b",
-        targets: [
-          { platformPost: { viewCount: 5000 } },
-          { platformPost: { viewCount: 5 } },
-        ],
-      },
+    // creator-b cross-posted one video (5000 + 5 = 5005 total reach, ONE video);
+    // creator-a one 10-view video.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      pp("creator-a", 10),
+      pp("creator-b", 5000, "uv-b"),
+      pp("creator-b", 5, "uv-b"),
     ]);
 
     const res = await GET(req("all"));

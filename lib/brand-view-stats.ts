@@ -33,6 +33,12 @@ export interface MemberViewAggregate {
 
 export async function aggregateMemberViewStats(
   creatorIds: readonly string[],
+  /**
+   * Optional lower bound on `postedAt` (inclusive) to scope the stats to a time
+   * window. Omit for all-time (which also includes posts with a null
+   * `postedAt`). When provided, only dated posts on/after `since` are counted.
+   */
+  since?: Date,
 ): Promise<MemberViewAggregate> {
   const byCreator = new Map<string, MemberViewStats>();
   if (creatorIds.length === 0) {
@@ -45,6 +51,7 @@ export async function aggregateMemberViewStats(
         userId: { in: [...creatorIds] },
         disconnectedAt: null,
       },
+      ...(since ? { postedAt: { gte: since } } : {}),
     },
     select: {
       viewCount: true,

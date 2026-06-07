@@ -19,6 +19,7 @@
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
+import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import type {
   CommunityMemberRow,
   CommunityLeaderboardEntry,
@@ -53,21 +54,18 @@ export async function getCommunityMemberIds(
   return memberships.map((m) => m.creatorId);
 }
 
-interface MemberAccumulator {
-  videoCount: number;
-  totalViews: number;
-}
-
 /**
- * Aggregate each member's PUBLISHED activity across ALL their campaigns/brands.
+ * Aggregate each member's activity across ALL their campaigns/brands.
  *
- * - Groups by `ScheduledPost.userId` (NOT campaignId) — the BUG A fix.
- * - Sums `PostTarget.viewCount` (null → 0).
- * - When `window` is provided, only targets whose `publishedAt` falls inside the
- *   window contribute views/videos (mirrors the brand dashboard's
- *   `publishedTargetsForSeries` windowing). "all" applies no time filter.
+ * - Views/videos come from ALL synced `PlatformPost` content across the member's
+ *   connected accounts (via the shared `aggregateMemberViewStats`), NOT just
+ *   Ripple-scheduled posts — so the members table reconciles with the hero KPIs
+ *   and the trend/content charts. `totalViews` is total cross-platform reach;
+ *   `videoCount` de-dupes cross-posted videos by UnifiedVideo.
+ * - When `window` is "30d"/"90d", only posts with `postedAt` inside the window
+ *   count; "all" applies no time filter.
  * - "Brands they're working with" = distinct brand names across each member's
- *   `Campaign` rows where `brandId != null`.
+ *   `Campaign` rows where `brandId != null`, excluding the community org itself.
  *
  * Returns one money-free {@link CommunityMemberRow} per member id, including
  * members with zero activity (so freshly joined creators still appear).
@@ -88,31 +86,18 @@ export async function aggregateMembers(
 
   const start = windowStart(window);
 
-  // Pull member identities, their published posts (with windowed targets), and
-  // the brands across all their campaigns — all keyed on member userId.
-  const [members, posts, campaigns] = await Promise.all([
+  // Pull member identities, their ALL-POSTS view/video stats (every synced
+  // PlatformPost across their connected accounts — NOT just Ripple-scheduled
+  // posts), and the brands across all their campaigns. Using the shared
+  // `aggregateMemberViewStats` keeps the members table reconciled with the hero
+  // KPIs and the trend/content charts, which all read PlatformPost. A window
+  // bounds on `postedAt`; "all" counts every post.
+  const [members, viewStats, campaigns] = await Promise.all([
     prisma.user.findMany({
       where: { id: { in: memberIds } },
       select: { id: true, name: true, image: true },
     }),
-    prisma.scheduledPost.findMany({
-      where: {
-        userId: { in: memberIds },
-        status: "PUBLISHED",
-      },
-      select: {
-        userId: true,
-        targets: {
-          // Window filters on the target's own publishedAt so a post only
-          // counts in the window where its platform targets actually published.
-          where: {
-            status: "PUBLISHED",
-            ...(start ? { publishedAt: { gte: start, not: null } } : {}),
-          },
-          select: { platformPost: { select: { viewCount: true } } },
-        },
-      },
-    }),
+    aggregateMemberViewStats(memberIds, start ?? undefined),
     prisma.campaign.findMany({
       where: {
         userId: { in: memberIds },
@@ -126,24 +111,9 @@ export async function aggregateMembers(
     }),
   ]);
 
-  // Video + view rollup per member. When windowed, a post with no in-window
-  // targets contributes 0 videos (it didn't publish in the window).
-  const statsByMember = new Map<string, MemberAccumulator>();
-  for (const post of posts) {
-    if (start && post.targets.length === 0) continue;
-    const acc = statsByMember.get(post.userId) ?? {
-      videoCount: 0,
-      totalViews: 0,
-    };
-    const postViews = post.targets.reduce(
-      (sum, t) => sum + (t.platformPost?.viewCount ?? 0),
-      0,
-    );
-    statsByMember.set(post.userId, {
-      videoCount: acc.videoCount + 1,
-      totalViews: acc.totalViews + postViews,
-    });
-  }
+  // Per-member views (total reach) + de-duped video count, sourced from
+  // PlatformPost via the shared helper above.
+  const statsByMember = viewStats.byCreator;
 
   // Distinct brand names + distinct campaign names per member across all their
   // campaigns. Brands only count campaigns attached to a brand (brandId != null);
@@ -181,7 +151,7 @@ export async function aggregateMembers(
       name: m.name,
       image: resolvedImages[i],
       totalViews: stats?.totalViews ?? 0,
-      videoCount: stats?.videoCount ?? 0,
+      videoCount: stats?.videosPosted ?? 0,
       brandCount: brands.length,
       brands,
       campaigns: campaignNames,

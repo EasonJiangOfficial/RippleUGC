@@ -415,7 +415,9 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
     // (YT) + 0 (Bob) = 450.
     expect(body.hero.totalMembers).toBe(2);
     expect(body.hero.totalVideos).toBe(3);
-    expect(body.hero.totalViews).toBe(12_500);
+    // Total cross-platform reach (sum of every post): 10k IG + 4k TT (uv1) +
+    // 2k YT + 500 Bob = 16,500. De-duped video COUNT stays 3; pay stays once.
+    expect(body.hero.totalViews).toBe(16_500);
     expect(body.hero.totalEarnings).toBe(450);
 
     // Members delta: Alice joined in the last 30d, Bob long ago.

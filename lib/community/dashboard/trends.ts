@@ -383,27 +383,34 @@ interface PeriodTotals {
 }
 
 /**
- * Roll up de-duped videos, views and accrued earnings for posts whose
- * `postedAt` falls in [start, end). De-dup mirrors aggregateMemberEarnings:
- * one UnifiedVideo counts once (best-performing post wins for views + pay),
- * standalone posts count individually.
+ * Roll up de-duped videos, total-reach views and accrued earnings for posts
+ * whose `postedAt` falls in [start, end).
+ *
+ * - `views` is TOTAL REACH: the raw sum of every in-window post's views (a video
+ *   cross-posted to 3 platforms contributes all 3 platforms' views). This
+ *   matches the views-by-platform charts, the content donut, and the shared
+ *   `aggregateMemberViewStats` helper so the hero KPI reconciles with the rest
+ *   of the dashboard and the members table.
+ * - `videos` and `earnings` are de-duped by UnifiedVideo: one cross-posted video
+ *   counts once and pays once (on the best-performing platform), mirroring
+ *   aggregateMemberEarnings. Standalone posts count individually.
  */
 function periodTotals(
   posts: readonly PlatformPostRow[],
   start: Date,
   end: Date,
 ): PeriodTotals {
-  interface Vid {
-    views: number;
-    pay: number;
-  }
-  const bestByGroup = new Map<string, Vid>(); // `${userId}::${uvId}`
-  const standalone: Vid[] = [];
+  const bestPayByGroup = new Map<string, number>(); // `${userId}::${uvId}` → best-views pay
+  const bestViewsByGroup = new Map<string, number>(); // tracks the max views seen per group
+  let standalonePay = 0;
+  let standaloneCount = 0;
+  let totalViews = 0; // TOTAL REACH — every in-window post counts.
 
   for (const p of posts) {
     if (!p.postedAt) continue;
     if (p.postedAt < start || p.postedAt >= end) continue;
     const views = p.viewCount ?? 0;
+    totalViews += views;
     const pay =
       p.paymentPerVideoSnapshot == null
         ? 0
@@ -417,27 +424,24 @@ function periodTotals(
     const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
     if (uvId) {
       const key = `${p.connectedAccount.userId}::${uvId}`;
-      const prev = bestByGroup.get(key);
-      if (!prev || views > prev.views) bestByGroup.set(key, { views, pay });
+      const prevViews = bestViewsByGroup.get(key);
+      if (prevViews === undefined || views > prevViews) {
+        bestViewsByGroup.set(key, views);
+        bestPayByGroup.set(key, pay);
+      }
     } else {
-      standalone.push({ views, pay });
+      standalonePay += pay;
+      standaloneCount += 1;
     }
   }
 
-  let videos = 0;
-  let views = 0;
-  let earnings = 0;
-  for (const v of bestByGroup.values()) {
+  let videos = standaloneCount;
+  let earnings = standalonePay;
+  for (const pay of bestPayByGroup.values()) {
     videos += 1;
-    views += v.views;
-    earnings += v.pay;
+    earnings += pay;
   }
-  for (const v of standalone) {
-    videos += 1;
-    views += v.views;
-    earnings += v.pay;
-  }
-  return { videos, views, earnings };
+  return { videos, views: totalViews, earnings };
 }
 
 /**
