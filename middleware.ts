@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
 import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
+import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 
 /**
  * In-memory sliding window rate limiter for Edge runtime.
@@ -195,7 +196,17 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(loginUrl);
     }
 
-    if ((token.role as string | undefined) === "BRAND") {
+    // Read-only "View as" exemption: a community leader is role=BRAND. When an
+    // active impersonation session is present (rc_impersonate cookie), do NOT
+    // eject them off the creator pages — let the page render so they can browse
+    // the impersonated creator's app. Reads swap to the creator via
+    // resolveActingUserId; the non-GET block above already prevents writes.
+    // Cookie presence is sufficient here (Edge-safe); the full signature/leader/
+    // liveness checks run server-side on each read.
+    if (
+      (token.role as string | undefined) === "BRAND" &&
+      !req.cookies.has(IMPERSONATION_COOKIE)
+    ) {
       return NextResponse.redirect(new URL("/brand/dashboard", req.url));
     }
   }

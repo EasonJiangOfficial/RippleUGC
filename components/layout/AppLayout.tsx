@@ -14,11 +14,20 @@ import Link from "next/link";
 import { HelpWidget } from "@/components/help/HelpWidget";
 import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
+import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 
 export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   const { data: session, status } = useSession();
   const router = useRouter();
   const pathname = usePathname();
+
+  // Read-only "View as" status. A community leader is role=BRAND; while a live
+  // impersonation session is in effect they browse the creator's pages, so the
+  // brand-onboarding redirect below must NOT fire (it would eject them off the
+  // creator dashboard). The httpOnly cookie can't be read client-side, so this
+  // hook consults the status endpoint. Fails open to "not impersonating".
+  const { impersonating, loading: impersonationLoading } =
+    useImpersonationStatus();
 
   // Mobile sidebar state — must be declared before early returns (React hooks rules)
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -67,6 +76,11 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
       return;
     }
 
+    // While impersonating, the BRAND-role leader is browsing the creator's app
+    // read-only — never push them into brand onboarding. Wait for the status to
+    // resolve before deciding (avoids a redirect flicker on first paint).
+    if (impersonationLoading || impersonating) return;
+
     if (status === "authenticated" && !isPublicPage && !isOnboarding) {
       // Check onboarding from DB — redirect to /onboarding if not completed
       fetch("/api/user/profile")
@@ -79,7 +93,16 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
         })
         .catch(() => {});
     }
-  }, [status, isPublicPage, isOnboarding, router, pathname, session]);
+  }, [
+    status,
+    isPublicPage,
+    isOnboarding,
+    router,
+    pathname,
+    session,
+    impersonating,
+    impersonationLoading,
+  ]);
 
   // Close mobile sidebar on route change
   useEffect(() => {

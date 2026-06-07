@@ -8,9 +8,15 @@
  * users. These tests pin: anonymous creator-page requests now redirect to
  * /login (with callbackUrl), brand users still go to /brand/dashboard, and a
  * normal creator token is allowed through.
+ *
+ * Also pins the read-only "View as" exemption: a community leader is role=BRAND,
+ * so the bare BRAND guard would eject them off creator pages. While an active
+ * impersonation session is present (rc_impersonate cookie), the guard must let
+ * them through so they can browse the impersonated creator's app.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
+import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
 
 const mockGetToken = vi.hoisted(() => vi.fn());
 
@@ -20,8 +26,9 @@ vi.mock("next-auth/jwt", () => ({
 
 import { middleware } from "@/middleware";
 
-function reqFor(path: string): NextRequest {
-  return new NextRequest(new Request(`https://app.test${path}`));
+function reqFor(path: string, cookie?: string): NextRequest {
+  const headers = cookie ? { cookie } : undefined;
+  return new NextRequest(new Request(`https://app.test${path}`, { headers }));
 }
 
 describe("middleware — creator route auth", () => {
@@ -49,6 +56,16 @@ describe("middleware — creator route auth", () => {
     mockGetToken.mockResolvedValue({ role: "CREATOR" });
     const res = await middleware(reqFor("/dashboard"));
     // Passes through to NextResponse.next() → not a redirect.
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBe(200);
+  });
+
+  it("lets a BRAND user (community leader) through a creator page while impersonating", async () => {
+    mockGetToken.mockResolvedValue({ role: "BRAND" });
+    const res = await middleware(
+      reqFor("/dashboard", `${IMPERSONATION_COOKIE}=signed.jwt.token`),
+    );
+    // The rc_impersonate cookie exempts the BRAND guard — no eject to /brand.
     expect(res.headers.get("location")).toBeNull();
     expect(res.status).toBe(200);
   });
