@@ -13,13 +13,14 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
-/** Org sub-type discriminator value for a metrics-only community org. */
-export const COMMUNITY_ORG_TYPE = "COMMUNITY" as const;
-
-/** Brand nav prefixes hidden for COMMUNITY orgs (pay-cycles + payments). */
-export const COMMUNITY_HIDDEN_BRAND_NAV: ReadonlySet<string> = new Set([
-  "/brand/payments",
-]);
+// Constants live in the client-safe `constants` module (no server imports) so
+// client components can import them without pulling Prisma into the browser
+// bundle. Re-exported here for server consumers + the barrel.
+export {
+  COMMUNITY_ORG_TYPE,
+  COMMUNITY_HIDDEN_BRAND_NAV,
+} from "@/lib/community/constants";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 /**
  * True when the given user's org is a metrics-only COMMUNITY. Reads `orgType`

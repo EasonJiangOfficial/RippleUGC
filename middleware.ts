@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
-import { assertNotImpersonatingMutation } from "@/lib/community/impersonation";
+import { assertNotImpersonatingMutation } from "@/lib/community/mutation-guard";
 
 /**
  * In-memory sliding window rate limiter for Edge runtime.

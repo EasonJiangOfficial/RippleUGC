@@ -29,7 +29,7 @@ import {
 import { signOut, useSession } from "next-auth/react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
-import { COMMUNITY_ORG_TYPE } from "@/lib/community";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 const creatorNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },

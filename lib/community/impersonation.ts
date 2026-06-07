@@ -47,9 +47,6 @@ export interface ImpersonationState {
   claim: ImpersonationClaim | null;
 }
 
-/** Routes that must remain reachable WHILE impersonating (the exit handler). */
-const IMPERSONATION_EXIT_PATH = "/api/community/impersonate/exit";
-
 function buildCookie(value: string, maxAge: number): ResponseCookie {
   return {
     name: IMPERSONATION_COOKIE,
@@ -249,30 +246,11 @@ export async function endImpersonation(): Promise<{ cookie: ResponseCookie } | n
   return { cookie: clearCookie };
 }
 
-/**
- * Hard read-only boundary for the impersonation surface.
- *
- * If an impersonation cookie is present AND the request method is non-GET
- * (and the path is not the exit handler), returns a 403 NextResponse; else
- * `null`. Cookie *presence* is sufficient here (cheap, middleware-safe) — the
- * full signature/leader checks happen in `resolveImpersonation` on reads. The
- * exit route is exempt so a leader can always end the session.
- */
-export function assertNotImpersonatingMutation(
-  req: NextRequest,
-): NextResponse | null {
-  const method = req.method.toUpperCase();
-  if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
-    return null;
-  }
-  const hasCookie = req.cookies.has(IMPERSONATION_COOKIE);
-  if (!hasCookie) return null;
-
-  const path = req.nextUrl.pathname;
-  if (path === IMPERSONATION_EXIT_PATH) return null;
-
-  return NextResponse.json(
-    { error: "Read-only session — action blocked while viewing as a member" },
-    { status: 403 },
-  );
-}
+// The read-only mutation guard lives in the Edge-safe `mutation-guard` module
+// (middleware imports it directly, and middleware runs in the Edge runtime where
+// this Prisma-importing module cannot be bundled). Re-exported here for the
+// barrel + existing callers/tests.
+export {
+  assertNotImpersonatingMutation,
+  IMPERSONATION_EXIT_PATH,
+} from "@/lib/community/mutation-guard";

@@ -20,7 +20,7 @@ import type {
   CommunityMemberFacingResponse,
   CommunityMemberRow,
   LeaderboardWindow,
-} from "@/lib/community";
+} from "@/lib/community/types";
 
 const WINDOW_OPTIONS: ReadonlyArray<{ value: LeaderboardWindow; label: string }> =
   [
