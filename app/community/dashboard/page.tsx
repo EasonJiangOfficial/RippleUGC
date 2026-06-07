@@ -1,73 +1,83 @@
 "use client";
 
 /**
- * Community LEADER dashboard. Metrics-only (no payments / pay-cycles / posting /
- * approval UI). Mirrors `app/brand/dashboard/page.tsx` visual style:
- *  - compact stat strip (members, videos, views, aggregate earnings)
- *  - money-free views-over-time + videos-posted charts (lazy-loaded recharts)
- *  - leaderboard with 7d/30d/all window toggle
- *  - sortable members table with click-through to each member's "View as"
+ * Community LEADER dashboard — the redesigned, design-forward layout. Metrics
+ * only (no payments / pay-cycles / posting / approval UI). Strong top-to-bottom
+ * hierarchy rather than a flat grid of identical cards:
  *
- * Earnings shown here are read-only METRICS. See docs/plans/community-feature.md.
+ *   Header (name · members · 30d/90d window · refresh)
+ *   → Hero KPI row (visual 16, eager, recharts-free)
+ *   → Trends · Creators · Campaigns · Content (the 16 visuals, lazy recharts)
+ *   → existing CommunityLeaderboard
+ *   → members table (now with a Campaigns column — FIX 2)
+ *
+ * Earnings shown here are read-only METRICS (leader path only). The 16-visual
+ * payload is the foundation `CommunityDashboardData` shape (hero + 4 bundles).
+ * See docs/plans/community-dashboard.md.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Users,
-  Video,
-  Eye,
-  DollarSign,
   ArrowUpDown,
   RefreshCw,
   AlertOctagon,
   Building2,
+  Megaphone,
   Eye as EyeIcon,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { CommunityLeaderboard } from "../CommunityLeaderboard";
 import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
+import type {
+  HeroKpis,
+  TrendsData,
+  CreatorsHealthData,
+  CampaignsData,
+  ContentData,
+  DashboardWindow,
+} from "@/lib/community/dashboard-types";
+import { HeroKpiRow } from "./charts/HeroKpiRow";
 
-const CommunityCharts = dynamic(() => import("./CommunityCharts"), {
+/** Full dashboard payload (the foundation shape + retained legacy table keys). */
+interface DashboardData {
+  communityName: string;
+  window: DashboardWindow;
+  hero: HeroKpis;
+  trends: TrendsData;
+  creators: CreatorsHealthData;
+  campaigns: CampaignsData;
+  content: ContentData;
+  members: CommunityMemberRowWithEarnings[];
+}
+
+const DashboardCharts = dynamic(() => import("./charts/DashboardCharts"), {
   ssr: false,
   loading: () => (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      {Array.from({ length: 2 }).map((_, i) => (
-        <div
-          key={i}
-          className="surface-card h-[300px] animate-pulse rounded-xl"
-        />
-      ))}
+    <div className="space-y-5">
+      <div className="chart-card skeleton-shimmer h-[372px]" />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+        ))}
+      </div>
     </div>
   ),
 });
 
-interface CommunityTimeSeriesPoint {
-  date: string;
-  views: number;
-  videos: number;
-}
-
-interface DashboardData {
-  communityName: string;
-  totalMembers: number;
-  totalVideos: number;
-  totalViews: number;
-  members: CommunityMemberRowWithEarnings[];
-  timeSeries: CommunityTimeSeriesPoint[];
-}
-
-type SortKey = "name" | "videoCount" | "totalViews" | "brandCount" | "totalEarnings";
+type SortKey =
+  | "name"
+  | "videoCount"
+  | "totalViews"
+  | "brandCount"
+  | "campaignCount"
+  | "totalEarnings";
 type SortDir = "asc" | "desc";
-
-function formatNumber(n: number): string {
-  return n.toLocaleString();
-}
 
 function formatCurrency(n: number): string {
   return new Intl.NumberFormat("en-US", {
@@ -84,14 +94,19 @@ export default function CommunityDashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  const [window, setWindow] = useState<DashboardWindow>("30d");
   const [sortKey, setSortKey] = useState<SortKey>("totalViews");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [viewingAs, setViewingAs] = useState<string | null>(null);
+  // Monotonic request id so a slow earlier window fetch can't overwrite a newer
+  // one (rapid 30d↔90d toggling): only the latest request applies its result.
+  const requestIdRef = useRef(0);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (w: DashboardWindow) => {
+    const reqId = ++requestIdRef.current;
     setIsLoading(true);
     try {
-      const res = await fetch("/api/community/dashboard");
+      const res = await fetch(`/api/community/dashboard?window=${w}`);
       if (!res.ok) {
         const body = await res
           .json()
@@ -99,27 +114,28 @@ export default function CommunityDashboardPage() {
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
       const json: DashboardData = await res.json();
+      if (reqId !== requestIdRef.current) return; // superseded by a newer toggle
       setData(json);
       setError("");
     } catch (err: unknown) {
+      if (reqId !== requestIdRef.current) return; // stale failure — ignore
       setError(err instanceof Error ? err.message : "Failed to load dashboard");
     } finally {
-      setIsLoading(false);
+      if (reqId === requestIdRef.current) setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    fetchData(window);
+  }, [fetchData, window]);
 
   const viewAs = useCallback(
     async (creatorId: string) => {
       setViewingAs(creatorId);
       try {
-        const res = await fetch(
-          `/api/community/impersonate/${creatorId}`,
-          { method: "POST" },
-        );
+        const res = await fetch(`/api/community/impersonate/${creatorId}`, {
+          method: "POST",
+        });
         if (!res.ok) {
           const body = await res
             .json()
@@ -130,7 +146,9 @@ export default function CommunityDashboardPage() {
         router.push(body.redirect ?? "/dashboard");
       } catch (err: unknown) {
         toast.error(
-          err instanceof Error ? err.message : "Could not start view-as session",
+          err instanceof Error
+            ? err.message
+            : "Could not start view-as session",
         );
         setViewingAs(null);
       }
@@ -164,6 +182,9 @@ export default function CommunityDashboardPage() {
         case "brandCount":
           cmp = a.brandCount - b.brandCount;
           break;
+        case "campaignCount":
+          cmp = a.campaignCount - b.campaignCount;
+          break;
         case "totalEarnings":
           cmp = a.totalEarnings - b.totalEarnings;
           break;
@@ -181,7 +202,12 @@ export default function CommunityDashboardPage() {
             Could not load dashboard
           </h2>
           <p className="text-themed-muted text-sm">{error}</p>
-          <Button variant="primary" size="sm" className="mt-4" onClick={fetchData}>
+          <Button
+            variant="primary"
+            size="sm"
+            className="mt-4"
+            onClick={() => fetchData(window)}
+          >
             <RefreshCw className="h-4 w-4 mr-2" />
             Retry
           </Button>
@@ -190,91 +216,69 @@ export default function CommunityDashboardPage() {
     );
   }
 
-  if (isLoading || !data) {
-    return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+  // Only blank to the skeleton on the FIRST load (no data yet). A window-toggle
+  // or Refresh refetch keeps the current dashboard on screen (Refresh button
+  // spins, trend toggle dims) so the page doesn't flash to skeleton each time.
+  if (!data) {
+    return <DashboardSkeleton />;
   }
 
-  const totalEarnings = data.members.reduce(
-    (sum, m) => sum + m.totalEarnings,
-    0,
-  );
-
-  const stats = [
-    { label: "Members", value: formatNumber(data.totalMembers), icon: Users, color: "text-blue-500" },
-    { label: "Videos", value: formatNumber(data.totalVideos), icon: Video, color: "text-violet-500" },
-    { label: "Views", value: formatNumber(data.totalViews), icon: Eye, color: "text-cyan-500" },
-    { label: "Earnings", value: formatCurrency(totalEarnings), icon: DollarSign, color: "text-emerald-500" },
-  ];
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-10">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-themed">
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+            Community analytics
+          </p>
+          <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
             {data.communityName}{" "}
             <span className="font-display italic text-blue-600 dark:text-blue-400">
               community
             </span>
           </h1>
-          <p className="mt-1 text-sm text-themed-muted">
-            {data.totalMembers} member{data.totalMembers !== 1 ? "s" : ""} across
-            all their brands and campaigns
+          <p className="mt-1.5 text-sm text-themed-muted">
+            {data.hero.totalMembers} member
+            {data.hero.totalMembers !== 1 ? "s" : ""} across all their brands and
+            campaigns
           </p>
         </div>
         <Button
           variant="ghost"
           size="sm"
           className="border border-themed"
-          onClick={fetchData}
+          onClick={() => fetchData(window)}
+          disabled={isLoading}
         >
-          <RefreshCw className="h-4 w-4 mr-2" />
-          Refresh
+          <RefreshCw
+            className={`h-4 w-4 mr-2 ${isLoading ? "animate-spin" : ""}`}
+          />
+          {isLoading ? "Refreshing…" : "Refresh"}
         </Button>
       </div>
 
-      {/* Stat strip */}
-      <div className="surface-card p-0 overflow-hidden">
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
-          {stats.map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
-                <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
-                  </p>
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
-      </div>
+      {/* Hero KPI row (visual 16) — eager, recharts-free. */}
+      <HeroKpiRow hero={data.hero} />
 
-      {/* Charts */}
-      {data.timeSeries.length > 0 && (
-        <CommunityCharts series={data.timeSeries} />
-      )}
+      {/* The 16 visuals — lazy recharts bundle. The 30d/90d toggle lives on the
+          Trends heading inside this module (it scopes the trend series only). */}
+      <DashboardCharts
+        trends={data.trends}
+        creators={data.creators}
+        campaigns={data.campaigns}
+        content={data.content}
+        window={window}
+        onWindowChange={setWindow}
+        isRefreshing={isLoading}
+      />
 
-      {/* Leaderboard with window toggle */}
+      {/* Existing leaderboard with its own window toggle. */}
       <CommunityLeaderboard
         apiPath="/api/community/leaderboard"
         onSelect={viewAs}
       />
 
-      {/* Members table */}
+      {/* Members table (now with a Campaigns column — FIX 2). */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
@@ -285,7 +289,8 @@ export default function CommunityDashboardPage() {
             <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Members</h2>
             <Badge variant="glass" className="ml-auto">
-              {data.members.length} member{data.members.length !== 1 ? "s" : ""}
+              {data.members.length} member
+              {data.members.length !== 1 ? "s" : ""}
             </Badge>
           </div>
 
@@ -299,14 +304,51 @@ export default function CommunityDashboardPage() {
             </div>
           ) : (
             <div className="overflow-x-auto -mx-6">
-              <table className="w-full min-w-[760px]">
+              <table className="w-full min-w-[860px]">
                 <thead>
                   <tr className="border-b border-themed">
-                    <SortableHeader label="Member" sortKey="name" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                    <SortableHeader label="Videos" sortKey="videoCount" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                    <SortableHeader label="Views" sortKey="totalViews" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                    <SortableHeader label="Brands" sortKey="brandCount" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                    <SortableHeader label="Earnings" sortKey="totalEarnings" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
+                    <SortableHeader
+                      label="Member"
+                      sortKey="name"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Videos"
+                      sortKey="videoCount"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Views"
+                      sortKey="totalViews"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Campaigns"
+                      sortKey="campaignCount"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Brands"
+                      sortKey="brandCount"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Earnings"
+                      sortKey="totalEarnings"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
                     <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
                       Actions
                     </th>
@@ -337,11 +379,20 @@ export default function CommunityDashboardPage() {
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                      <td className="px-4 py-3 text-sm text-themed-muted nums">
                         {m.videoCount.toLocaleString()}
                       </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                      <td className="px-4 py-3 text-sm text-themed-muted nums">
                         {m.totalViews.toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-themed-muted">
+                        <span
+                          className="inline-flex items-center gap-1.5"
+                          title={m.campaigns.join(", ")}
+                        >
+                          <Megaphone className="h-3.5 w-3.5 text-themed-dim" />
+                          {m.campaignCount}
+                        </span>
                       </td>
                       <td className="px-4 py-3 text-sm text-themed-muted">
                         <span
@@ -352,7 +403,7 @@ export default function CommunityDashboardPage() {
                           {m.brandCount}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-sm font-medium text-themed tabular-nums">
+                      <td className="px-4 py-3 text-sm font-medium text-themed nums">
                         {formatCurrency(m.totalEarnings)}
                       </td>
                       <td className="px-4 py-3 text-right">
@@ -414,5 +465,46 @@ function SortableHeader({
         />
       </button>
     </th>
+  );
+}
+
+/**
+ * On-brand loading state: a structural skeleton that mirrors the real layout
+ * (header → hero KPI row → lead chart → 3-up grid → table) so the page doesn't
+ * jump on hydrate. Uses the shared `.skeleton-shimmer` sweep + `.chart-card`
+ * elevation for consistency with the loaded view.
+ */
+function DashboardSkeleton() {
+  return (
+    <div className="space-y-10" aria-busy="true" aria-label="Loading dashboard">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="space-y-2">
+          <div className="skeleton-shimmer h-7 w-64 rounded-lg bg-[var(--surface-secondary)]" />
+          <div className="skeleton-shimmer h-4 w-44 rounded bg-[var(--surface-secondary)]" />
+        </div>
+        <div className="skeleton-shimmer h-9 w-40 rounded-lg bg-[var(--surface-secondary)]" />
+      </div>
+
+      {/* Hero KPI row */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="chart-card skeleton-shimmer h-[148px]" />
+        ))}
+      </div>
+
+      {/* Lead chart + 3-up */}
+      <div className="space-y-5">
+        <div className="chart-card skeleton-shimmer h-[372px]" />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+          ))}
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="chart-card skeleton-shimmer h-[320px]" />
+    </div>
   );
 }

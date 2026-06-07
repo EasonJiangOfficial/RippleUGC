@@ -49,7 +49,7 @@ export async function GET() {
   }
 
   const [rows, earningsByMember, connectedAccounts] = await Promise.all([
-    aggregateMembers(memberIds, "all"),
+    aggregateMembers(memberIds, "all", leader.communityId),
     aggregateMemberEarnings(memberIds),
     prisma.connectedAccount.findMany({
       where: { userId: { in: memberIds }, disconnectedAt: null },

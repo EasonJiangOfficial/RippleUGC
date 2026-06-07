@@ -1,0 +1,592 @@
+"use client";
+
+/**
+ * Shared chart primitives + theme tokens for the community-leader dashboard
+ * visuals. Pure client-safe module: imports ONLY recharts/lucide/framer-motion +
+ * client-safe types from `@/lib/community/dashboard-types` (NEVER the
+ * `@/lib/community` barrel, which drags Prisma/ioredis into the browser bundle
+ * and breaks `next build`).
+ *
+ * Every visual reuses these so the 16 charts stay visually consistent:
+ *  - `PLATFORM_COLORS` / `PLATFORM_LABELS` — brand palette for IG/TikTok/YouTube
+ *  - `SEQUENTIAL` — categorical palette for campaign/brand bars
+ *  - `fmtCompact` / `fmtCurrency` / `fmtPct` — readable axis + tooltip labels
+ *  - `chartTooltipStyle` / `axisTick` — themed recharts props (CSS-var driven)
+ *  - `ChartCard` — the titled `.chart-card` shell (tinted icon + header + body)
+ *  - `ChartEmpty` — tasteful empty state inside a chart body
+ *  - `Avatar` / `DeltaPill` / `RankedRow` — list-visual building blocks
+ */
+import type { ReactNode, ComponentType } from "react";
+import { motion } from "framer-motion";
+import {
+  PieChart,
+  Pie,
+  Cell,
+  Tooltip,
+  ResponsiveContainer,
+} from "recharts";
+import type {
+  DashboardPlatform,
+  DashboardWindow,
+  KpiDelta,
+  MomentumRow,
+} from "@/lib/community/dashboard-types";
+
+// ───────────────────────────── palette ──────────────────────────────────
+//
+// One harmonized data-viz palette, defined ONCE in app/globals.css as
+// `--chart-*` CSS variables and referenced here via `var()`. recharts accepts
+// `var(...)` for SVG `fill`/`stroke`, so every visual is automatically
+// theme-aware (light/dark) without per-chart color logic. Keeping the source of
+// truth in CSS means the whole dashboard re-themes from one place.
+
+/** Brand colors for the per-platform splits (visuals 1, 14). */
+export const PLATFORM_COLORS: Record<DashboardPlatform, string> = {
+  INSTAGRAM: "var(--chart-instagram)",
+  TIKTOK: "var(--chart-tiktok)",
+  YOUTUBE: "var(--chart-youtube)",
+} as const;
+
+/** Human labels for the platform discriminator. */
+export const PLATFORM_LABELS: Record<DashboardPlatform, string> = {
+  INSTAGRAM: "Instagram",
+  TIKTOK: "TikTok",
+  YOUTUBE: "YouTube",
+} as const;
+
+/** Stable platform render order (legends, stacks, donuts). */
+export const PLATFORM_ORDER: readonly DashboardPlatform[] = [
+  "INSTAGRAM",
+  "TIKTOK",
+  "YOUTUBE",
+];
+
+/**
+ * Categorical sequential palette for non-platform bars (campaigns, brands,
+ * histogram buckets). The single `--chart-1..8` ramp — cool → warm — so
+ * adjacent series stay distinct and the set re-themes for light/dark.
+ */
+export const SEQUENTIAL: readonly string[] = [
+  "var(--chart-1)",
+  "var(--chart-2)",
+  "var(--chart-3)",
+  "var(--chart-4)",
+  "var(--chart-5)",
+  "var(--chart-6)",
+  "var(--chart-7)",
+  "var(--chart-8)",
+];
+
+/** Semantic accent colors reused across single-series charts. */
+export const ACCENT = {
+  views: "var(--chart-views)",
+  videos: "var(--chart-videos)",
+  earnings: "var(--chart-earnings)",
+  members: "var(--chart-members)",
+  positive: "var(--chart-positive)",
+  negative: "var(--chart-negative)",
+} as const;
+
+/** Pick a sequential color by index (wraps). */
+export function seqColor(i: number): string {
+  return SEQUENTIAL[i % SEQUENTIAL.length];
+}
+
+// ──────────────────────────── formatters ────────────────────────────────
+
+/** Compact integer formatter (12345 → "12.3K"). */
+export function fmtCompact(n: number): string {
+  const v = Number(n ?? 0);
+  if (!Number.isFinite(v)) return "0";
+  const abs = Math.abs(v);
+  if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
+  return String(Math.round(v));
+}
+
+/** Whole-dollar currency ($1,234). */
+export function fmtCurrency(n: number): string {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  }).format(Number(n ?? 0));
+}
+
+/** Compact currency for axes ($12.3K). */
+export function fmtCurrencyCompact(n: number): string {
+  const v = Number(n ?? 0);
+  const abs = Math.abs(v);
+  if (abs >= 1_000_000) return `$${(v / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `$${(v / 1_000).toFixed(1)}K`;
+  return `$${Math.round(v)}`;
+}
+
+/** Fraction (0–1+) → percent string with one decimal ("4.2%"). */
+export function fmtRatePct(rate: number): string {
+  return `${(Number(rate ?? 0) * 100).toFixed(1)}%`;
+}
+
+/** Already-percent value (0–100) → "12%" (no decimals). */
+export function fmtPct(pct: number): string {
+  return `${Math.round(Number(pct ?? 0))}%`;
+}
+
+/** "YYYY-MM-DD" (UTC) → "Mon D" short label without timezone drift. */
+export function fmtDayShort(iso: string): string {
+  const [y, m, d] = iso.split("-").map((s) => Number(s));
+  if (!y || !m || !d) return iso;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** ISO datetime → "Mon D" short label. */
+export function fmtIsoDayShort(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  return dt.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+/** Sensible x-axis label density for a series of `len` points. */
+export function axisInterval(len: number): number {
+  return Math.max(0, Math.floor(len / 6));
+}
+
+// ──────────────────────────── recharts theme ────────────────────────────
+
+/** Themed tooltip surface shared by every chart. */
+export const chartTooltipStyle = {
+  background: "var(--surface)",
+  border: "1px solid var(--glass-border)",
+  borderRadius: 12,
+  padding: "8px 12px",
+  fontSize: 12,
+  color: "var(--glass-text)",
+  boxShadow: "0 12px 32px -12px rgba(0,0,0,0.28)",
+} as const;
+
+/** Themed label style inside tooltips (the bold heading line). */
+export const chartTooltipLabelStyle = {
+  color: "var(--glass-text)",
+  fontWeight: 600,
+  marginBottom: 2,
+} as const;
+
+/** Themed item style inside tooltips (the per-series rows). */
+export const chartTooltipItemStyle = {
+  color: "var(--glass-text-muted)",
+  fontSize: 12,
+  padding: 0,
+} as const;
+
+/** Themed tick style for axes — quiet, tabular, low-contrast chrome. */
+export const axisTick = {
+  fill: "var(--chart-axis)",
+  fontSize: 11,
+  fontVariantNumeric: "tabular-nums",
+} as const;
+
+/** Shared grid stroke — a dedicated, fainter token than the card border. */
+export const GRID_STROKE = "var(--chart-grid)";
+
+// ───────────────────────────── ChartCard ────────────────────────────────
+
+interface ChartCardProps {
+  title: string;
+  subtitle?: string;
+  icon: ComponentType<{ className?: string }>;
+  /** CSS color for the icon chip tint — pass a `--chart-*` var for consistency. */
+  accent?: string;
+  /** Optional right-aligned slot (e.g. a metric toggle). */
+  action?: ReactNode;
+  /** Chart body height. Default 240px. `"auto"` lets content size itself. */
+  height?: number | "auto";
+  delay?: number;
+  className?: string;
+  children: ReactNode;
+}
+
+/**
+ * The titled card shell every visual sits in. A tinted icon chip (driven by the
+ * shared `--chart-*` palette), title + subtitle, then a fixed- or auto-height
+ * body. Uses the elevated `.chart-card` surface so the analytics grid reads as
+ * deliberate. Staggered fade/slide-in on mount via `delay`.
+ */
+export function ChartCard({
+  title,
+  subtitle,
+  icon: Icon,
+  accent = "var(--chart-1)",
+  action,
+  height = 240,
+  delay = 0,
+  className,
+  children,
+}: ChartCardProps) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay }}
+      className={className}
+    >
+      <div className="chart-card h-full p-5 sm:p-6">
+        <div className="mb-5 flex items-center gap-3">
+          <span
+            aria-hidden
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+            style={{
+              background: `color-mix(in srgb, ${accent} 14%, transparent)`,
+              color: accent,
+            }}
+          >
+            <Icon className="h-[18px] w-[18px]" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="truncate text-[15px] font-semibold tracking-tight text-themed">
+              {title}
+            </h3>
+            {subtitle && (
+              <p className="mt-0.5 truncate text-xs text-themed-dim">
+                {subtitle}
+              </p>
+            )}
+          </div>
+          {action && <div className="ml-auto shrink-0">{action}</div>}
+        </div>
+        {height === "auto" ? (
+          <div>{children}</div>
+        ) : (
+          <div style={{ height }}>{children}</div>
+        )}
+      </div>
+    </motion.div>
+  );
+}
+
+// ─────────────────────────────── empty state ────────────────────────────
+
+interface ChartEmptyProps {
+  icon: ComponentType<{ className?: string }>;
+  message: string;
+  hint?: string;
+}
+
+/** Centered empty state used inside a chart body when there's no data yet. */
+export function ChartEmpty({ icon: Icon, message, hint }: ChartEmptyProps) {
+  return (
+    <div className="flex h-full min-h-[160px] flex-col items-center justify-center px-6 text-center">
+      <span
+        aria-hidden
+        className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-full"
+        style={{
+          background: "var(--surface-secondary)",
+          border: "1px solid var(--glass-border)",
+        }}
+      >
+        <Icon className="h-5 w-5 text-themed-dim" />
+      </span>
+      <p className="text-sm font-medium text-themed-muted">{message}</p>
+      {hint && (
+        <p className="mt-1 max-w-[26ch] text-xs leading-relaxed text-themed-dim">
+          {hint}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// ──────────────────────────────── Avatar ────────────────────────────────
+
+interface AvatarProps {
+  name: string | null;
+  image: string | null;
+  size?: number;
+}
+
+/** Member avatar with letter fallback — mirrors the table/leaderboard style. */
+export function Avatar({ name, image, size = 32 }: AvatarProps) {
+  const dim = { width: size, height: size };
+  if (image) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={image}
+        alt={name ?? "Member"}
+        className="rounded-full object-cover shrink-0"
+        style={dim}
+      />
+    );
+  }
+  return (
+    <div
+      className="rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted shrink-0"
+      style={dim}
+    >
+      {(name ?? "?")[0]?.toUpperCase()}
+    </div>
+  );
+}
+
+// ─────────────────────────────── DeltaPill ──────────────────────────────
+
+interface DeltaPillProps {
+  direction: KpiDelta["direction"] | MomentumRow["direction"];
+  /** Rounded percent change; null → "New" (no prior baseline). */
+  deltaPct: number | null;
+  size?: "sm" | "md";
+}
+
+/**
+ * ▲/▼/— pill for period-over-period deltas (hero KPIs, momentum). Green up, red
+ * down, neutral flat; `null` deltaPct renders a "New" badge (no prior baseline).
+ */
+export function DeltaPill({ direction, deltaPct, size = "sm" }: DeltaPillProps) {
+  const pad = size === "md" ? "px-2.5 py-1 text-sm" : "px-2 py-0.5 text-xs";
+
+  if (deltaPct === null) {
+    return (
+      <span
+        className={`inline-flex items-center gap-1 rounded-full font-medium ${pad} bg-blue-500/10 text-blue-600 dark:text-blue-400`}
+      >
+        New
+      </span>
+    );
+  }
+
+  const isUp = direction === "up";
+  const isDown = direction === "down";
+  const tone = isUp
+    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+    : isDown
+      ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
+      : "bg-[var(--surface-secondary)] text-themed-muted";
+  const arrow = isUp ? "▲" : isDown ? "▼" : "—";
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full font-medium tabular-nums ${pad} ${tone}`}
+    >
+      <span aria-hidden>{arrow}</span>
+      {Math.abs(deltaPct)}%
+    </span>
+  );
+}
+
+// ──────────────────────────────── Donut ─────────────────────────────────
+
+export interface DonutSlice {
+  /** Stable key for the slice. */
+  id: string;
+  label: string;
+  value: number;
+  color: string;
+}
+
+interface DonutProps {
+  slices: DonutSlice[];
+  /** Big number rendered in the donut hole. */
+  centerValue: string;
+  /** Caption under the center value. */
+  centerLabel: string;
+  /** Tooltip value formatter. Defaults to compact integer. */
+  valueFormatter?: (n: number) => string;
+}
+
+/**
+ * Reusable donut with a labelled center + a side legend. Used by the
+ * active-vs-dormant split (5) and views-by-platform (14). Renders nothing
+ * meaningful when every slice is zero — callers show a `ChartEmpty` instead.
+ */
+export function Donut({
+  slices,
+  centerValue,
+  centerLabel,
+  valueFormatter = fmtCompact,
+}: DonutProps) {
+  const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
+
+  return (
+    <div className="flex h-full items-center gap-4">
+      <div className="relative h-full min-h-[160px] flex-1">
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie
+              data={slices}
+              dataKey="value"
+              nameKey="label"
+              innerRadius="62%"
+              outerRadius="92%"
+              paddingAngle={slices.length > 1 ? 2 : 0}
+              stroke="var(--surface)"
+              strokeWidth={2}
+              isAnimationActive
+            >
+              {slices.map((s) => (
+                <Cell key={s.id} fill={s.color} />
+              ))}
+            </Pie>
+            <Tooltip
+              contentStyle={chartTooltipStyle}
+              itemStyle={chartTooltipItemStyle}
+              labelStyle={chartTooltipLabelStyle}
+              formatter={(v, name) => [valueFormatter(Number(v ?? 0)), name]}
+            />
+          </PieChart>
+        </ResponsiveContainer>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+          <span className="nums text-[28px] font-bold leading-none tracking-tight text-themed">
+            {centerValue}
+          </span>
+          <span className="mt-1 text-[10px] font-medium uppercase tracking-[0.12em] text-themed-dim">
+            {centerLabel}
+          </span>
+        </div>
+      </div>
+      <ul className="w-[42%] max-w-[180px] space-y-2.5">
+        {slices.map((s) => {
+          const pct = total > 0 ? Math.round((s.value / total) * 100) : 0;
+          return (
+            <li key={s.id} className="flex items-center gap-2 text-sm">
+              <span
+                aria-hidden
+                className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                style={{ background: s.color }}
+              />
+              <span className="min-w-0 flex-1 truncate text-themed-muted">
+                {s.label}
+              </span>
+              <span className="nums font-semibold text-themed">
+                {valueFormatter(s.value)}
+              </span>
+              <span className="nums w-9 text-right text-xs text-themed-dim">
+                {pct}%
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+// ─────────────────────────────── RankedBarList ──────────────────────────
+
+export interface RankedBarItem {
+  id: string;
+  /** Leading label node (name, avatar+name, campaign chip…). */
+  label: ReactNode;
+  /** Numeric value driving the bar width + the trailing readout. */
+  value: number;
+  /** Pre-formatted trailing value (e.g. "12.3K", "4.2%"). */
+  display: string;
+  color: string;
+}
+
+interface RankedBarListProps {
+  items: RankedBarItem[];
+  /** Max rows to render. */
+  limit?: number;
+}
+
+/**
+ * Horizontal proportional-bar list — a compact, scannable ranking used for
+ * engagement (6), avg-views (8), creators-per-campaign (10) and brand
+ * breakdown (11). Bar widths are normalized to the max value in the set.
+ */
+export function RankedBarList({ items, limit = 8 }: RankedBarListProps) {
+  const rows = items.slice(0, limit);
+  const max = rows.reduce((m, r) => Math.max(m, r.value), 0) || 1;
+
+  return (
+    <ul className="space-y-3.5 overflow-y-auto pr-1" style={{ maxHeight: "100%" }}>
+      {rows.map((row, i) => {
+        const pct = Math.max(2, Math.round((row.value / max) * 100));
+        return (
+          <motion.li
+            key={row.id}
+            initial={{ opacity: 0, x: -6 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ delay: i * 0.04, ease: "easeOut" }}
+            className="space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-sm">
+              <div className="min-w-0 flex-1 truncate text-themed-muted">
+                {row.label}
+              </div>
+              <span className="nums shrink-0 font-semibold text-themed">
+                {row.display}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-secondary)]">
+              <motion.div
+                className="h-full rounded-full"
+                style={{ background: row.color }}
+                initial={{ width: 0 }}
+                animate={{ width: `${pct}%` }}
+                transition={{
+                  duration: 0.6,
+                  delay: i * 0.04 + 0.1,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
+              />
+            </div>
+          </motion.li>
+        );
+      })}
+    </ul>
+  );
+}
+
+// ─────────────────────────────── WindowToggle ───────────────────────────
+
+const WINDOW_OPTIONS: { value: DashboardWindow; label: string }[] = [
+  { value: "30d", label: "30d" },
+  { value: "90d", label: "90d" },
+];
+
+interface WindowToggleProps {
+  value: DashboardWindow;
+  onChange: (w: DashboardWindow) => void;
+  /** Dim + ignore clicks while a refetch is in flight. */
+  disabled?: boolean;
+}
+
+/**
+ * Segmented 30d/90d control that scopes the TIME-SERIES trend range. Lives on the
+ * Trends section heading (not the page header) so its scope is self-evident — the
+ * all-time hero KPIs and the all-time creators/campaigns/content bands are
+ * intentionally NOT affected by it.
+ */
+export function WindowToggle({ value, onChange, disabled }: WindowToggleProps) {
+  return (
+    <div
+      role="group"
+      aria-label="Trend range"
+      className={`flex items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity ${
+        disabled ? "pointer-events-none opacity-60" : ""
+      }`}
+    >
+      {WINDOW_OPTIONS.map((w) => (
+        <button
+          key={w.value}
+          type="button"
+          aria-pressed={value === w.value}
+          onClick={() => onChange(w.value)}
+          className={`nums rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            value === w.value
+              ? "bg-[var(--surface)] text-themed shadow-sm"
+              : "text-themed-muted hover:text-themed"
+          }`}
+        >
+          {w.label}
+        </button>
+      ))}
+    </div>
+  );
+}

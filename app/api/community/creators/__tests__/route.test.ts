@@ -126,26 +126,27 @@ describe("GET /api/community/creators · aggregation", () => {
   });
 
   it("aggregates each member across ALL campaigns with earnings + platforms", async () => {
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.campaign.findMany.mockResolvedValue([
       {
         userId: "creator-a",
-        targets: [
-          { platformPost: { viewCount: 400 } },
-          { platformPost: { viewCount: 100 } },
-        ],
+        name: "Summer Drop",
+        brandId: "brand-x",
+        brand: { brandName: "BrandX", name: null },
       },
-      { userId: "creator-a", targets: [{ platformPost: { viewCount: 1000 } }] },
-      { userId: "creator-b", targets: [{ platformPost: { viewCount: 25 } }] },
+      {
+        userId: "creator-a",
+        name: "Holiday Push",
+        brandId: "brand-y",
+        brand: { brandName: "BrandY", name: null },
+      },
     ]);
-    mockPrisma.campaign.findMany.mockResolvedValue([
-      { userId: "creator-a", brand: { brandName: "BrandX", name: null } },
-      { userId: "creator-a", brand: { brandName: "BrandY", name: null } },
-    ]);
-    // Accrued earnings now come from PlatformPost pay snapshots, not payouts.
-    // creator-a: two standalone paid videos @ $25 (no min, no bonus) = $50.
+    // Views/videos + accrued earnings BOTH come from all-posts PlatformPost.
+    // creator-a: two standalone paid videos (1000 + 500 = 1500 views) @ $25 = $50;
+    // creator-b: one unpaid 25-view post.
     mockPrisma.platformPost.findMany.mockResolvedValue([
       pp("creator-a", 1000, 25),
-      pp("creator-a", 400, 25),
+      pp("creator-a", 500, 25),
+      pp("creator-b", 25, 0),
     ]);
     mockPrisma.connectedAccount.findMany.mockResolvedValue([
       { userId: "creator-a", platform: "INSTAGRAM" },
@@ -165,6 +166,12 @@ describe("GET /api/community/creators · aggregation", () => {
     expect(byId["creator-a"].totalViews).toBe(1500);
     expect(byId["creator-a"].videoCount).toBe(2);
     expect(byId["creator-a"].brands.sort()).toEqual(["BrandX", "BrandY"]);
+    // Distinct campaign names the member is placed into (FIX 2).
+    expect(byId["creator-a"].campaigns.sort()).toEqual([
+      "Holiday Push",
+      "Summer Drop",
+    ]);
+    expect(byId["creator-a"].campaignCount).toBe(2);
     expect(byId["creator-a"].totalEarnings).toBe(50);
     expect(byId["creator-a"].platforms).toEqual(["INSTAGRAM", "TIKTOK"]);
     expect(byId["creator-a"].connectedAccountCount).toBe(3);
@@ -174,24 +181,36 @@ describe("GET /api/community/creators · aggregation", () => {
     expect(byId["creator-b"].platforms).toEqual(["TIKTOK"]);
   });
 
-  it("scopes the post query to member userIds with no campaignId filter (BUG A)", async () => {
+  it("scopes the all-posts query to member userIds with no campaignId filter (BUG A)", async () => {
     await GET();
-    expect(mockPrisma.scheduledPost.findMany).toHaveBeenCalled();
-    const where = mockPrisma.scheduledPost.findMany.mock.calls[0][0].where;
-    expect(where.userId.in).toEqual(["creator-a", "creator-b"]);
-    expect(where.campaignId).toBeUndefined();
-    expect(where.status).toBe("PUBLISHED");
+    // Views/videos + earnings both read PlatformPost scoped by the member's
+    // connected accounts — group by member, never pin a single campaignId.
+    expect(mockPrisma.platformPost.findMany).toHaveBeenCalled();
+    for (const call of mockPrisma.platformPost.findMany.mock.calls) {
+      const where = call[0].where;
+      expect(where.connectedAccount.userId.in).toEqual([
+        "creator-a",
+        "creator-b",
+      ]);
+      expect(JSON.stringify(where)).not.toContain("campaign");
+    }
   });
 
   it("earnings reads PlatformPost pay snapshots for member accounts (accrued, not payouts)", async () => {
     await GET();
     expect(mockPrisma.platformPost.findMany).toHaveBeenCalled();
-    const arg = mockPrisma.platformPost.findMany.mock.calls[0][0];
-    expect(arg.where.connectedAccount.userId.in).toEqual([
+    // The earnings lane is the PlatformPost query filtered to paid posts.
+    const earningsCall = mockPrisma.platformPost.findMany.mock.calls.find(
+      (c) => c[0]?.where?.paymentPerVideoSnapshot,
+    );
+    expect(earningsCall).toBeTruthy();
+    expect(earningsCall![0].where.connectedAccount.userId.in).toEqual([
       "creator-a",
       "creator-b",
     ]);
-    expect(arg.where.paymentPerVideoSnapshot).toEqual({ not: null });
+    expect(earningsCall![0].where.paymentPerVideoSnapshot).toEqual({
+      not: null,
+    });
   });
 
   it("only counts live connected accounts (disconnectedAt: null)", async () => {

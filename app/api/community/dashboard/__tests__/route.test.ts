@@ -114,8 +114,8 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
   beforeEach(() => {
     stubLeader();
     mockPrisma.brandMembership.findMany.mockResolvedValue([
-      { creatorId: "creator-a" },
-      { creatorId: "creator-b" },
+      { creatorId: "creator-a", joinedAt: new Date() },
+      { creatorId: "creator-b", joinedAt: new Date() },
     ]);
     mockPrisma.user.findMany.mockResolvedValue([
       { id: "creator-a", name: "Alice", image: null },
@@ -124,37 +124,11 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
   });
 
   it("groups views/videos by member userId across MULTIPLE campaigns, not one campaignId", async () => {
-    // creator-a has two PUBLISHED posts that live under DIFFERENT campaigns
-    // (their own campaign copy + a brand campaign). Both must roll up to A —
-    // this is the BUG A regression guard.
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      {
-        userId: "creator-a",
-        updatedAt: new Date(),
-        targets: [
-          { platformPost: { viewCount: 1000 } },
-          { platformPost: { viewCount: 500 } },
-        ],
-      },
-      {
-        userId: "creator-a",
-        updatedAt: new Date(),
-        targets: [{ platformPost: { viewCount: 2000 } }],
-      },
-      {
-        userId: "creator-b",
-        updatedAt: new Date(),
-        targets: [{ platformPost: { viewCount: 100 } }],
-      },
-    ]);
-    mockPrisma.campaign.findMany.mockResolvedValue([
-      { userId: "creator-a", brand: { brandName: "BrandX", name: null } },
-      { userId: "creator-a", brand: { brandName: "BrandY", name: null } },
-      { userId: "creator-b", brand: { brandName: "BrandX", name: null } },
-    ]);
-    // Accrued earnings from PlatformPost pay snapshots: creator-a one paid
-    // video @ $300 (no min, no bonus).
+    // creator-a has two PlatformPost videos across their connected accounts
+    // (all-posts, not just Ripple), creator-b one. Brand attribution comes from
+    // the member's campaigns. This is the BUG A (group-by-userId) regression guard.
     mockPrisma.platformPost.findMany.mockResolvedValue([
+      // creator-a: 2 standalone videos (1000 + 2500 = 3500 views), one paid @ $300.
       {
         viewCount: 1000,
         paymentPerVideoSnapshot: 300,
@@ -163,6 +137,44 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
         viewBonusModeSnapshot: "MAX",
         connectedAccount: { userId: "creator-a" },
         unifiedVideoLink: null,
+      },
+      {
+        viewCount: 2500,
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
+      },
+      {
+        viewCount: 100,
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-b" },
+        unifiedVideoLink: null,
+      },
+    ]);
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      {
+        userId: "creator-a",
+        name: "Summer Drop",
+        brandId: "brand-x",
+        brand: { brandName: "BrandX", name: null },
+      },
+      {
+        userId: "creator-a",
+        name: "Holiday Push",
+        brandId: "brand-y",
+        brand: { brandName: "BrandY", name: null },
+      },
+      {
+        userId: "creator-b",
+        name: "Summer Drop",
+        brandId: "brand-x",
+        brand: { brandName: "BrandX", name: null },
       },
     ]);
 
@@ -184,30 +196,45 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
     // Distinct brands across the member's campaigns.
     expect(byId["creator-a"].brands.sort()).toEqual(["BrandX", "BrandY"]);
     expect(byId["creator-a"].brandCount).toBe(2);
+    // Distinct campaign names the member is placed into (FIX 2).
+    expect(byId["creator-a"].campaigns.sort()).toEqual([
+      "Holiday Push",
+      "Summer Drop",
+    ]);
+    expect(byId["creator-a"].campaignCount).toBe(2);
     // Leader-only earnings metric.
     expect(byId["creator-a"].totalEarnings).toBe(300);
     expect(byId["creator-b"].totalEarnings).toBe(0);
   });
 
-  it("the post aggregation query has NO campaignId filter (groups by userId)", async () => {
+  it("never pins a single campaignId (groups by userId across ALL campaigns)", async () => {
     mockPrisma.scheduledPost.findMany.mockResolvedValue([]);
     await GET(req());
 
     expect(mockPrisma.scheduledPost.findMany).toHaveBeenCalled();
     for (const call of mockPrisma.scheduledPost.findMany.mock.calls) {
       const where = call[0].where;
-      expect(where.campaignId).toBeUndefined();
+      // BUG A guard: every scheduledPost query groups by member userId across
+      // ALL their campaigns and is scoped to PUBLISHED. It must NEVER pin a
+      // concrete campaignId value — that would re-introduce the single-campaign
+      // BUG A. The campaign-attribution lane's `campaignId: { not: null }`
+      // ("any attributed campaign") is allowed; a string campaignId is not.
       expect(where.userId.in).toEqual(["creator-a", "creator-b"]);
       expect(where.status).toBe("PUBLISHED");
+      expect(typeof where.campaignId).not.toBe("string");
     }
   });
 
   it("coalesces null viewCount to 0 (BUG B — viewCounts are all 0 today)", async () => {
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       {
-        userId: "creator-a",
-        updatedAt: new Date(),
-        targets: [{ platformPost: null }, { platformPost: { viewCount: 0 } }],
+        viewCount: null,
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
       },
     ]);
     const res = await GET(req());
@@ -221,16 +248,24 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
   });
 
   it("ranks the leaderboard by total views desc", async () => {
-    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+    mockPrisma.platformPost.findMany.mockResolvedValue([
       {
-        userId: "creator-a",
-        updatedAt: new Date(),
-        targets: [{ platformPost: { viewCount: 50 } }],
+        viewCount: 50,
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-a" },
+        unifiedVideoLink: null,
       },
       {
-        userId: "creator-b",
-        updatedAt: new Date(),
-        targets: [{ platformPost: { viewCount: 9000 } }],
+        viewCount: 9000,
+        paymentPerVideoSnapshot: 0,
+        basePayMinViewsSnapshot: 0,
+        viewBonusesSnapshot: null,
+        viewBonusModeSnapshot: "MAX",
+        connectedAccount: { userId: "creator-b" },
+        unifiedVideoLink: null,
       },
     ]);
     const res = await GET(req());

@@ -1,0 +1,443 @@
+"use client";
+
+/**
+ * Trends — visuals 1–4. Lead chart is the full-width stacked
+ * views-by-platform area (Instagram / TikTok / YouTube), then a 3-up row of
+ * posting cadence (bars), earnings over time (area), and new-members growth
+ * (area + cumulative line).
+ *
+ * Client-safe: types from `@/lib/community/dashboard-types`, primitives from
+ * `./chart-kit`. Every chart is `ResponsiveContainer`-wrapped with themed axes,
+ * tooltips, and empty states. Earnings are read-only METRICS (leader path).
+ */
+import type { ReactNode } from "react";
+import {
+  AreaChart,
+  Area,
+  BarChart,
+  Bar,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer,
+} from "recharts";
+import {
+  Layers,
+  CalendarDays,
+  DollarSign,
+  UserPlus,
+} from "lucide-react";
+import type { TrendsData } from "@/lib/community/dashboard-types";
+import {
+  ChartCard,
+  ChartEmpty,
+  PLATFORM_COLORS,
+  PLATFORM_LABELS,
+  PLATFORM_ORDER,
+  ACCENT,
+  axisTick,
+  axisInterval,
+  chartTooltipStyle,
+  chartTooltipItemStyle,
+  chartTooltipLabelStyle,
+  fmtCompact,
+  fmtCurrency,
+  fmtCurrencyCompact,
+  fmtDayShort,
+  GRID_STROKE,
+} from "./chart-kit";
+
+interface TrendsSectionProps {
+  trends: TrendsData;
+  /** Section-scoped control rendered on the heading (the 30d/90d window toggle). */
+  windowControl?: ReactNode;
+}
+
+function windowLabel(window: TrendsData["window"]): string {
+  return window === "90d" ? "last 90 days" : "last 30 days";
+}
+
+/** True when every numeric field across the series is zero (empty community). */
+function allZero(values: number[]): boolean {
+  return values.every((v) => !v);
+}
+
+export function TrendsSection({ trends, windowControl }: TrendsSectionProps) {
+  const { window, viewsByPlatform, cadence, earnings, newMembers } = trends;
+  const span = windowLabel(window);
+
+  const viewsData = viewsByPlatform.map((p) => ({
+    ...p,
+    label: fmtDayShort(p.date),
+  }));
+  const cadenceData = cadence.map((p) => ({ ...p, label: fmtDayShort(p.date) }));
+  const earningsData = earnings.map((p) => ({
+    ...p,
+    label: fmtDayShort(p.date),
+  }));
+  const membersData = newMembers.map((p) => ({
+    ...p,
+    label: fmtDayShort(p.date),
+  }));
+
+  const viewsEmpty = allZero(viewsData.map((p) => p.total));
+  const cadenceEmpty = allZero(cadenceData.map((p) => p.posts));
+  const earningsEmpty = allZero(earningsData.map((p) => p.earnings));
+  // Empty ONLY when there are no joins AND no standing roster. An established
+  // community with no joins in the window still has a meaningful flat cumulative
+  // line (seeded from members who joined before the window) — show it, don't
+  // collapse to the empty state.
+  const membersEmpty =
+    allZero(membersData.map((p) => p.joined)) &&
+    allZero(membersData.map((p) => p.cumulative));
+
+  return (
+    <section className="space-y-5">
+      <SectionHeading
+        eyebrow="Trends"
+        title="Reach & growth over time"
+        action={windowControl}
+      />
+
+      {/* (1) Views over time, stacked by platform — full-width lead chart. */}
+      <ChartCard
+        title="Views by platform"
+        subtitle={`Daily views, stacked by platform · ${span}`}
+        icon={Layers}
+        accent="var(--chart-views)"
+        height={300}
+        delay={0.05}
+      >
+        {viewsEmpty ? (
+          <ChartEmpty
+            icon={Layers}
+            message="No views recorded in this window"
+            hint="Once members' connected accounts sync posts, views appear here."
+          />
+        ) : (
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart
+              data={viewsData}
+              margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
+            >
+              <defs>
+                {PLATFORM_ORDER.map((p) => (
+                  <linearGradient
+                    key={p}
+                    id={`fill-${p}`}
+                    x1="0"
+                    y1="0"
+                    x2="0"
+                    y2="1"
+                  >
+                    <stop
+                      offset="5%"
+                      stopColor={PLATFORM_COLORS[p]}
+                      stopOpacity={0.5}
+                    />
+                    <stop
+                      offset="95%"
+                      stopColor={PLATFORM_COLORS[p]}
+                      stopOpacity={0.05}
+                    />
+                  </linearGradient>
+                ))}
+              </defs>
+              <CartesianGrid
+                stroke={GRID_STROKE}
+                strokeDasharray="3 3"
+                vertical={false}
+              />
+              <XAxis
+                dataKey="label"
+                tick={axisTick}
+                axisLine={false}
+                tickLine={false}
+                interval={axisInterval(viewsData.length)}
+                minTickGap={16}
+              />
+              <YAxis
+                tick={axisTick}
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={fmtCompact}
+                width={48}
+              />
+              <Tooltip
+                contentStyle={chartTooltipStyle}
+                itemStyle={chartTooltipItemStyle}
+                labelStyle={chartTooltipLabelStyle}
+                formatter={(v, name) => [
+                  Number(v ?? 0).toLocaleString(),
+                  PLATFORM_LABELS[name as keyof typeof PLATFORM_LABELS] ??
+                    String(name),
+                ]}
+              />
+              <Legend
+                iconType="circle"
+                iconSize={8}
+                wrapperStyle={{
+                  fontSize: 12,
+                  color: "var(--glass-text-muted)",
+                  paddingTop: 8,
+                }}
+                formatter={(value) => (
+                  <span style={{ color: "var(--glass-text-muted)" }}>
+                    {PLATFORM_LABELS[value as keyof typeof PLATFORM_LABELS] ??
+                      value}
+                  </span>
+                )}
+              />
+              {PLATFORM_ORDER.map((p) => (
+                <Area
+                  key={p}
+                  type="monotone"
+                  dataKey={p}
+                  stackId="views"
+                  stroke={PLATFORM_COLORS[p]}
+                  strokeWidth={1.5}
+                  fill={`url(#fill-${p})`}
+                />
+              ))}
+            </AreaChart>
+          </ResponsiveContainer>
+        )}
+      </ChartCard>
+
+      {/* 3-up: cadence · earnings · new members. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {/* (2) Posting cadence. */}
+        <ChartCard
+          title="Posting cadence"
+          subtitle={`Posts per day · ${span}`}
+          icon={CalendarDays}
+          accent="var(--chart-videos)"
+          height={220}
+          delay={0.1}
+        >
+          {cadenceEmpty ? (
+            <ChartEmpty icon={CalendarDays} message="No posts in this window" />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={cadenceData}
+                margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
+              >
+                <CartesianGrid
+                  stroke={GRID_STROKE}
+                  strokeDasharray="3 3"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="label"
+                  tick={axisTick}
+                  axisLine={false}
+                  tickLine={false}
+                  interval={axisInterval(cadenceData.length)}
+                  minTickGap={16}
+                />
+                <YAxis
+                  tick={axisTick}
+                  axisLine={false}
+                  tickLine={false}
+                  allowDecimals={false}
+                  width={30}
+                />
+                <Tooltip
+                  contentStyle={chartTooltipStyle}
+                  itemStyle={chartTooltipItemStyle}
+                  labelStyle={chartTooltipLabelStyle}
+                  cursor={{ fill: "var(--surface-hover)", radius: 4 }}
+                  formatter={(v) => [Number(v ?? 0), "Posts"]}
+                />
+                <Bar
+                  dataKey="posts"
+                  fill={ACCENT.videos}
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={28}
+                />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </ChartCard>
+
+        {/* (3) Earnings over time (leader-only). */}
+        <ChartCard
+          title="Earnings over time"
+          subtitle={`Accrued per day · ${span}`}
+          icon={DollarSign}
+          accent="var(--chart-earnings)"
+          height={220}
+          delay={0.15}
+        >
+          {earningsEmpty ? (
+            <ChartEmpty
+              icon={DollarSign}
+              message="No earnings in this window"
+            />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart
+                data={earningsData}
+                margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
+              >
+                <defs>
+                  <linearGradient id="fill-earnings" x1="0" y1="0" x2="0" y2="1">
+                    <stop
+                      offset="5%"
+                      stopColor={ACCENT.earnings}
+                      stopOpacity={0.4}
+                    />
+                    <stop
+                      offset="95%"
+                      stopColor={ACCENT.earnings}
+                      stopOpacity={0}
+                    />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid
+                  stroke={GRID_STROKE}
+                  strokeDasharray="3 3"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="label"
+                  tick={axisTick}
+                  axisLine={false}
+                  tickLine={false}
+                  interval={axisInterval(earningsData.length)}
+                  minTickGap={16}
+                />
+                <YAxis
+                  tick={axisTick}
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={fmtCurrencyCompact}
+                  width={48}
+                />
+                <Tooltip
+                  contentStyle={chartTooltipStyle}
+                  itemStyle={chartTooltipItemStyle}
+                  labelStyle={chartTooltipLabelStyle}
+                  formatter={(v) => [fmtCurrency(Number(v ?? 0)), "Earnings"]}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="earnings"
+                  stroke={ACCENT.earnings}
+                  strokeWidth={2}
+                  fill="url(#fill-earnings)"
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          )}
+        </ChartCard>
+
+        {/* (4) New members over time. */}
+        <ChartCard
+          title="New members"
+          subtitle={`Joins per day + cumulative · ${span}`}
+          icon={UserPlus}
+          accent="var(--chart-members)"
+          height={220}
+          delay={0.2}
+        >
+          {membersEmpty ? (
+            <ChartEmpty icon={UserPlus} message="No new members in this window" />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart
+                data={membersData}
+                margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
+              >
+                <CartesianGrid
+                  stroke={GRID_STROKE}
+                  strokeDasharray="3 3"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="label"
+                  tick={axisTick}
+                  axisLine={false}
+                  tickLine={false}
+                  interval={axisInterval(membersData.length)}
+                  minTickGap={16}
+                />
+                <YAxis
+                  tick={axisTick}
+                  axisLine={false}
+                  tickLine={false}
+                  allowDecimals={false}
+                  width={30}
+                />
+                <Tooltip
+                  contentStyle={chartTooltipStyle}
+                  itemStyle={chartTooltipItemStyle}
+                  labelStyle={chartTooltipLabelStyle}
+                  formatter={(v, name) => [
+                    Number(v ?? 0),
+                    name === "cumulative" ? "Total members" : "Joined",
+                  ]}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="cumulative"
+                  stroke={ACCENT.members}
+                  strokeWidth={2}
+                  dot={false}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="joined"
+                  stroke={ACCENT.members}
+                  strokeOpacity={0.35}
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                  dot={false}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+        </ChartCard>
+      </div>
+    </section>
+  );
+}
+
+interface SectionHeadingProps {
+  eyebrow: string;
+  title: string;
+  /** Optional right-aligned control (e.g. the Trends window toggle). */
+  action?: ReactNode;
+}
+
+/**
+ * Section band header: a small uppercase kicker stacked above a confident
+ * title, with a short accent rule. Breaks the long dashboard into scannable,
+ * editorial bands and sets the strong-weight type hierarchy for the section.
+ * An optional `action` slot sits opposite the title for a section-scoped control.
+ */
+export function SectionHeading({ eyebrow, title, action }: SectionHeadingProps) {
+  return (
+    <div className="flex items-center gap-3">
+      <span
+        aria-hidden
+        className="h-8 w-1 rounded-full"
+        style={{ background: "var(--color-primary)" }}
+      />
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+          {eyebrow}
+        </p>
+        <h2 className="text-xl font-bold leading-tight tracking-tight text-themed">
+          {title}
+        </h2>
+      </div>
+      {action && <div className="ml-auto shrink-0">{action}</div>}
+    </div>
+  );
+}

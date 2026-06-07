@@ -1,0 +1,251 @@
+"use client";
+
+/**
+ * Content / Platform — visuals 13–15: top-videos thumbnail grid (13, the hero
+ * visual of this band), views-by-platform donut (14), and the view-distribution
+ * histogram (15). Thumbnails arrive already routed through the self-heal proxy
+ * by the data module (`thumbnailUrl`); null → a themed placeholder.
+ *
+ * Client-safe: types from `@/lib/community/dashboard-types`, primitives from
+ * `./chart-kit`.
+ */
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  Cell,
+} from "recharts";
+import {
+  Film,
+  PieChart as PieIcon,
+  BarChart3,
+  Eye,
+  Heart,
+  ImageOff,
+} from "lucide-react";
+import type {
+  ContentData,
+  TopVideo,
+  DashboardPlatform,
+} from "@/lib/community/dashboard-types";
+import { SectionHeading } from "./TrendsSection";
+import {
+  ChartCard,
+  ChartEmpty,
+  Donut,
+  PLATFORM_COLORS,
+  PLATFORM_LABELS,
+  axisTick,
+  chartTooltipStyle,
+  chartTooltipItemStyle,
+  chartTooltipLabelStyle,
+  fmtCompact,
+  fmtIsoDayShort,
+  seqColor,
+  GRID_STROKE,
+} from "./chart-kit";
+import type { DonutSlice } from "./chart-kit";
+
+interface ContentSectionProps {
+  content: ContentData;
+}
+
+export function ContentSection({ content }: ContentSectionProps) {
+  const { topVideos, platformViews, viewDistribution } = content;
+
+  const totalPlatformViews = platformViews.reduce((s, p) => s + p.views, 0);
+  const platformSlices: DonutSlice[] = platformViews
+    .filter((p) => p.views > 0)
+    .map((p) => ({
+      id: p.platform,
+      label: PLATFORM_LABELS[p.platform],
+      value: p.views,
+      color: PLATFORM_COLORS[p.platform],
+    }));
+
+  const histData = viewDistribution.map((b, i) => ({ ...b, i }));
+  const histEmpty = viewDistribution.every((b) => b.count === 0);
+
+  return (
+    <section className="space-y-5">
+      <SectionHeading eyebrow="Content" title="Top performers & platform mix" />
+
+      {/* (13) Top videos thumbnail grid — hero of this band. */}
+      <ChartCard
+        title="Top videos"
+        subtitle="Most-viewed posts across the community"
+        icon={Film}
+        accent="var(--chart-8)"
+        height="auto"
+        delay={0.05}
+      >
+        {topVideos.length === 0 ? (
+          <ChartEmpty
+            icon={Film}
+            message="No videos yet"
+            hint="Top posts surface here as members' content syncs."
+          />
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+            {topVideos.map((v) => (
+              <TopVideoCard key={v.platformPostId} video={v} />
+            ))}
+          </div>
+        )}
+      </ChartCard>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {/* (14) Views by platform donut. */}
+        <ChartCard
+          title="Views by platform"
+          subtitle="Share of total views"
+          icon={PieIcon}
+          accent="var(--chart-views)"
+          height={240}
+          delay={0.1}
+        >
+          {platformSlices.length === 0 ? (
+            <ChartEmpty icon={PieIcon} message="No views to split yet" />
+          ) : (
+            <Donut
+              slices={platformSlices}
+              centerValue={fmtCompact(totalPlatformViews)}
+              centerLabel="total views"
+            />
+          )}
+        </ChartCard>
+
+        {/* (15) View-distribution histogram. */}
+        <ChartCard
+          title="View distribution"
+          subtitle="Posts grouped by view count"
+          icon={BarChart3}
+          accent="var(--chart-videos)"
+          height={240}
+          delay={0.15}
+        >
+          {histEmpty ? (
+            <ChartEmpty icon={BarChart3} message="No posts to bucket yet" />
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={histData}
+                margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
+              >
+                <CartesianGrid
+                  stroke={GRID_STROKE}
+                  strokeDasharray="3 3"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="label"
+                  tick={axisTick}
+                  axisLine={false}
+                  tickLine={false}
+                  interval={0}
+                  angle={-20}
+                  textAnchor="end"
+                  height={48}
+                />
+                <YAxis
+                  tick={axisTick}
+                  axisLine={false}
+                  tickLine={false}
+                  allowDecimals={false}
+                  width={34}
+                />
+                <Tooltip
+                  cursor={{ fill: "var(--surface-hover)", radius: 4 }}
+                  contentStyle={chartTooltipStyle}
+                  itemStyle={chartTooltipItemStyle}
+                  labelStyle={chartTooltipLabelStyle}
+                  formatter={(val) => [Number(val ?? 0), "Posts"]}
+                  labelFormatter={(l) => `${l} views`}
+                />
+                <Bar dataKey="count" radius={[4, 4, 0, 0]} maxBarSize={48}>
+                  {histData.map((b) => (
+                    <Cell key={b.label} fill={seqColor(b.i)} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </ChartCard>
+      </div>
+    </section>
+  );
+}
+
+interface TopVideoCardProps {
+  video: TopVideo;
+}
+
+function platformDot(platform: DashboardPlatform): string {
+  return PLATFORM_COLORS[platform];
+}
+
+/** One vertical (9:16) thumbnail tile with a views overlay + caption. */
+function TopVideoCard({ video }: TopVideoCardProps) {
+  return (
+    <div className="group overflow-hidden rounded-xl surface-secondary">
+      <div className="relative aspect-[9/16] w-full overflow-hidden bg-[var(--surface-secondary)]">
+        {video.thumbnailUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={video.thumbnailUrl}
+            alt={video.caption ?? "Top video"}
+            loading="lazy"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center">
+            <ImageOff className="h-6 w-6 text-themed-dim" />
+          </div>
+        )}
+
+        {/* Gradient scrim for legibility. */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/70 to-transparent" />
+
+        {/* Platform chip. */}
+        <span
+          className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur"
+          title={PLATFORM_LABELS[video.platform]}
+        >
+          <span
+            aria-hidden
+            className="h-1.5 w-1.5 rounded-full"
+            style={{ background: platformDot(video.platform) }}
+          />
+          {PLATFORM_LABELS[video.platform]}
+        </span>
+
+        {/* Views + engagement readout. */}
+        <div className="absolute inset-x-0 bottom-0 p-2 text-white">
+          <div className="flex items-center gap-2 text-xs font-semibold tabular-nums">
+            <span className="inline-flex items-center gap-1">
+              <Eye className="h-3 w-3" />
+              {fmtCompact(video.views)}
+            </span>
+            <span className="inline-flex items-center gap-1 opacity-90">
+              <Heart className="h-3 w-3" />
+              {fmtCompact(video.likes)}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="p-2">
+        <p className="truncate text-xs font-medium text-themed">
+          {video.creatorName ?? "Unknown Member"}
+        </p>
+        <p className="truncate text-[11px] text-themed-dim">
+          {video.caption?.trim() || "No caption"} · {fmtIsoDayShort(video.postedAt)}
+        </p>
+      </div>
+    </div>
+  );
+}

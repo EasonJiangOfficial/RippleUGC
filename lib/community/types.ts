@@ -30,6 +30,14 @@ export interface CommunityMemberRow {
   brandCount: number;
   /** Distinct brand names across the member's campaigns (brandId != null). */
   brands: string[];
+  /**
+   * Distinct campaign names across the member's own Campaign rows (the campaigns
+   * the leader has placed them into). Surfaced on the creators page + available
+   * to the dashboard. Money-free.
+   */
+  campaigns: string[];
+  /** Count of {@link campaigns} (convenience for sortable table columns). */
+  campaignCount: number;
 }
 
 /**

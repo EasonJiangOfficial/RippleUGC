@@ -1,0 +1,68 @@
+"use client";
+
+/**
+ * Lazy-loaded chart barrel for the community-leader dashboard. Composes the four
+ * recharts-heavy visual sections (Trends · Creators · Campaigns · Content). The
+ * page `dynamic({ ssr: false })`-imports THIS module so recharts stays out of
+ * the server bundle and the initial paint (header + hero KPIs + members table
+ * render immediately while the charts hydrate).
+ *
+ * The hero KPI row renders eagerly in the page (it's lightweight, no recharts),
+ * so it is intentionally NOT included here.
+ *
+ * Client-safe: every import is browser-safe — types from
+ * `@/lib/community/dashboard-types`, never the `@/lib/community` barrel.
+ */
+import type {
+  TrendsData,
+  CreatorsHealthData,
+  CampaignsData,
+  ContentData,
+  DashboardWindow,
+} from "@/lib/community/dashboard-types";
+import { TrendsSection } from "./TrendsSection";
+import { CreatorsSection } from "./CreatorsSection";
+import { CampaignsSection } from "./CampaignsSection";
+import { ContentSection } from "./ContentSection";
+import { WindowToggle } from "./chart-kit";
+
+interface DashboardChartsProps {
+  trends: TrendsData;
+  creators: CreatorsHealthData;
+  campaigns: CampaignsData;
+  content: ContentData;
+  /** Selected trend window (scopes the Trends band only). */
+  window: DashboardWindow;
+  /** Change the trend window — triggers a refetch in the parent page. */
+  onWindowChange: (w: DashboardWindow) => void;
+  /** A refetch is in flight (dims the toggle so rapid double-clicks no-op). */
+  isRefreshing?: boolean;
+}
+
+export default function DashboardCharts({
+  trends,
+  creators,
+  campaigns,
+  content,
+  window,
+  onWindowChange,
+  isRefreshing,
+}: DashboardChartsProps) {
+  return (
+    <div className="space-y-10">
+      <TrendsSection
+        trends={trends}
+        windowControl={
+          <WindowToggle
+            value={window}
+            onChange={onWindowChange}
+            disabled={isRefreshing}
+          />
+        }
+      />
+      <CreatorsSection creators={creators} />
+      <CampaignsSection campaigns={campaigns} />
+      <ContentSection content={content} />
+    </div>
+  );
+}
