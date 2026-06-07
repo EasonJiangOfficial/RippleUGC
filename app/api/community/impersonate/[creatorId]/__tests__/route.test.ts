@@ -134,7 +134,7 @@ describe("POST /api/community/impersonate/[creatorId] · start delegation", () =
     const body = await res.json();
     expect(body).toEqual({
       ok: true,
-      redirect: "/community/view/creator-a",
+      redirect: "/dashboard",
     });
 
     // The signed impersonation cookie is set on the response.

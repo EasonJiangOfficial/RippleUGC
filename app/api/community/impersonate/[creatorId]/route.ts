@@ -42,7 +42,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
 
   const res = NextResponse.json({
     ok: true,
-    redirect: `/community/view/${creatorId}`,
+    redirect: "/dashboard",
   });
   res.cookies.set(result.cookie);
   return res;

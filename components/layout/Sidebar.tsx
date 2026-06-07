@@ -30,6 +30,7 @@ import { signOut, useSession } from "next-auth/react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { useImpersonationStatus } from "@/lib/community/use-impersonation";
 
 const creatorNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -132,6 +133,14 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   const orgType = (session?.user as { orgType?: string })?.orgType;
   const isCommunity = isBrand && orgType === COMMUNITY_ORG_TYPE;
 
+  // Read-only "View as": while a community leader impersonates a creator, swap
+  // the sidebar to the creator nav so they can browse the creator's pages. The
+  // rc_impersonate cookie is httpOnly, so we detect it via the status endpoint
+  // (shared client-safe hook — no server/barrel imports). Reads resolve to the
+  // impersonated creator server-side; the middleware non-GET block keeps it
+  // read-only regardless of what nav we show.
+  const { impersonating } = useImpersonationStatus();
+
   // Fetch brand logo (only for brand users) — re-fetches on "brand-logo-updated"
   useEffect(() => {
     if (!isBrand) return;
@@ -163,13 +172,19 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
   const PRO_ONLY_HREFS = new Set(["/inspiration", "/tools"]);
-  const navigation = isCommunity
-    ? communityNavigation
-    : isBrand
-      ? brandNavigation
-      : hasProAccess
-        ? creatorNavigation
-        : creatorNavigation.filter((n) => !PRO_ONLY_HREFS.has(n.href));
+  // Impersonation wins over the leader's BRAND/community nav: show the full
+  // creator nav. The Pro-only filter keys off the leader's own plan, which is
+  // irrelevant here — the impersonated creator's plan gates the pages
+  // server-side, so we render the complete creator nav while impersonating.
+  const navigation = impersonating
+    ? creatorNavigation
+    : isCommunity
+      ? communityNavigation
+      : isBrand
+        ? brandNavigation
+        : hasProAccess
+          ? creatorNavigation
+          : creatorNavigation.filter((n) => !PRO_ONLY_HREFS.has(n.href));
 
   const brandName = (session?.user as { brandName?: string | null })?.brandName ?? null;
   const userName = (isBrand && brandName) || session?.user?.name || session?.user?.email || "User";
@@ -216,7 +231,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   return (
     <>
       <div className="flex h-16 shrink-0 items-center gap-2 px-5">
-        <Link href={isCommunity ? "/community/dashboard" : isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
+        <Link href={impersonating ? "/dashboard" : isCommunity ? "/community/dashboard" : isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
           {isBrand && brandLogoUrl ? (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
