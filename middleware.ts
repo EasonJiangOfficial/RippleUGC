@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getToken } from "next-auth/jwt";
+import { assertNotImpersonatingMutation } from "@/lib/community/impersonation";
 
 /**
  * In-memory sliding window rate limiter for Edge runtime.
@@ -65,6 +66,23 @@ export async function middleware(req: NextRequest) {
   }
 
   const { pathname } = req.nextUrl;
+
+  // ── Read-only impersonation: hard mutation block ────────────────────────────
+  // While a community leader is "viewing as" a member (rc_impersonate cookie
+  // present), every mutating (non-GET) /api/ request is rejected 403. This is
+  // the security boundary for read-only "View as" — it runs on every request
+  // and cannot be bypassed by a route that forgot to guard itself.
+  //
+  // Exemptions:
+  //  - /api/auth/* — NextAuth (sign-out / session refresh must keep working).
+  //  - /api/community/impersonate/exit — the exit handler (handled inside
+  //    assertNotImpersonatingMutation) so a leader can always end the session.
+  // Cookie *presence* is sufficient here (cheap, Edge-safe); the full
+  // signature/leader/liveness checks happen in resolveActingUserId on reads.
+  if (pathname.startsWith("/api/") && !pathname.startsWith("/api/auth/")) {
+    const blocked = assertNotImpersonatingMutation(req);
+    if (blocked) return blocked;
+  }
 
   // ── Feature B (Portfolio Maker) gate ────────────────────────────────────────
   // Portfolio Maker ships dark until its infrastructure is provisioned

@@ -23,6 +23,7 @@ import { toNum } from "@/lib/money";
 import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
 import { sendPayPalPayout } from "@/lib/payout/paypal-payouts";
+import { blockIfCommunityOrg } from "@/lib/community";
 
 interface CreatorPayoutDetails {
   paypalEmail?: string;
@@ -36,6 +37,10 @@ export async function POST(
 ) {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  // COMMUNITY orgs are metrics-only — no payouts.
+  const communityBlocked = await blockIfCommunityOrg(brandId!);
+  if (communityBlocked) return communityBlocked;
 
   const { id: paymentId } = await params;
 

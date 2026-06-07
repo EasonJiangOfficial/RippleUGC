@@ -106,6 +106,11 @@ vi.mock("@/lib/prisma", () => {
         return rec;
       }),
     },
+    // Consumed by the community gating guard (blockIfCommunityOrg). The brand
+    // under test is a normal BRAND org, so the guard always passes through.
+    user: {
+      findUnique: vi.fn(async () => ({ orgType: "BRAND" })),
+    },
   };
   return { prisma };
 });

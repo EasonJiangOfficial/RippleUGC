@@ -20,6 +20,7 @@ import { toNum } from "@/lib/money";
 import { decrypt } from "@/lib/encrypt";
 import { createNotification } from "@/lib/notification-service";
 import { sendWisePayout } from "@/lib/payout/wise-payouts";
+import { blockIfCommunityOrg } from "@/lib/community";
 
 interface WisePayoutDetails {
   wiseEmail?: string;
@@ -43,6 +44,10 @@ export async function POST(
 ): Promise<NextResponse> {
   const { brandId, error } = await requireBrandSession();
   if (error) return error;
+
+  // COMMUNITY orgs are metrics-only — no payouts.
+  const communityBlocked = await blockIfCommunityOrg(brandId!);
+  if (communityBlocked) return communityBlocked;
 
   const { id: paymentId } = await params;
 

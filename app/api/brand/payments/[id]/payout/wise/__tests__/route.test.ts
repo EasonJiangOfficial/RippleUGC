@@ -23,6 +23,9 @@ const mockPrisma = vi.hoisted(() => {
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
     creatorPayoutInfo: { findUnique: vi.fn() },
+    // Consumed by the community gating guard (blockIfCommunityOrg). Default to
+    // a normal BRAND org so the guard passes through.
+    user: { findUnique: vi.fn(async () => ({ orgType: "BRAND" })) },
     $transaction: vi.fn(async (fn: (db: typeof tx) => Promise<void>) => {
       await fn(tx);
     }),

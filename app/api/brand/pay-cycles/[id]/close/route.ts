@@ -3,6 +3,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { closePayCycle } from "@/lib/pay-cycle-service";
 import { toNum } from "@/lib/money";
+import { blockIfCommunityOrg } from "@/lib/community";
 
 export async function POST(
   _req: NextRequest,
@@ -10,6 +11,10 @@ export async function POST(
 ) {
   const { userId, error } = await requireSession();
   if (error) return error;
+
+  // COMMUNITY orgs are metrics-only — no pay-cycle closing.
+  const communityBlocked = await blockIfCommunityOrg(userId!);
+  if (communityBlocked) return communityBlocked;
 
   const { id } = await params;
 

@@ -29,6 +29,14 @@ enum AccountRole {
   BRAND
 }
 
+// Org sub-type for BRAND-role accounts. BRAND = pays creators (full brand
+// suite). COMMUNITY = metrics-only leader org (no posting/payouts/pay-cycles).
+// Only meaningful when role == BRAND. See docs/plans/community-feature.md.
+enum OrgType {
+  BRAND
+  COMMUNITY
+}
+
 model User {
   id            String    @id @default(cuid())
   email         String    @unique
@@ -101,6 +109,9 @@ model User {
   brandCompanySize String? // e.g. "1-10", "11-50", "51-200", "201-500", "500+"
   brandSlug      String?   @unique     // e.g. "acme" -> acme.rippleugc.com
   brandSeats     Int       @default(1) // number of seats for brand pricing
+  // Org sub-type. Only meaningful when role == BRAND. COMMUNITY orgs are
+  // metrics-only (no posting/payouts/pay-cycles). See community-feature.md.
+  orgType        OrgType   @default(BRAND)
 
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
@@ -134,6 +145,10 @@ model User {
   paymentIntegrations   PaymentIntegration[]  @relation("BrandIntegrations")
   creatorPayoutInfos    CreatorPayoutInfo[]   @relation("CreatorPayoutInfos")
   brandPayoutInfos      CreatorPayoutInfo[]   @relation("BrandPayoutInfos")
+
+  // Impersonation ("View as") audit — community leaders only.
+  impersonationsAsLeader  ImpersonationSession[] @relation("ImpersonationLeader")
+  impersonationsAsCreator ImpersonationSession[] @relation("ImpersonationCreator")
 
 }
 
@@ -1248,6 +1263,25 @@ model BrandMembership {
   @@unique([brandId, creatorId])
   @@index([brandId])
   @@index([creatorId])
+}
+
+// ─── Community impersonation audit ──────────────────────────────────────────
+
+// Audit trail for a community leader's read-only "View as" session.
+// One row per session; endedAt is null while the session is live.
+model ImpersonationSession {
+  id        String    @id @default(cuid())
+  leaderId  String
+  creatorId String
+  startedAt DateTime  @default(now())
+  endedAt   DateTime?
+
+  leader  User @relation("ImpersonationLeader", fields: [leaderId], references: [id], onDelete: Cascade)
+  creator User @relation("ImpersonationCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@index([leaderId])
+  @@index([creatorId])
+  @@index([leaderId, endedAt]) // fast "is there a live session for this leader?"
 }
 
 // ─── Brand Team Members (multi-user brand accounts) ─────────────────────────

@@ -4,6 +4,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { createPayCycle } from "@/lib/pay-cycle-service";
 import { toNum } from "@/lib/money";
+import { blockIfCommunityOrg } from "@/lib/community";
 
 /**
  * Serialize a PayCycle (optionally with entries) — Decimal money columns
@@ -83,6 +84,10 @@ export async function POST(req: NextRequest) {
   if (!isBrand) {
     return NextResponse.json({ error: "Brand access required" }, { status: 403 });
   }
+
+  // COMMUNITY orgs are metrics-only — no pay-cycle creation.
+  const communityBlocked = await blockIfCommunityOrg(userId!);
+  if (communityBlocked) return communityBlocked;
 
   let body: unknown;
   try {
