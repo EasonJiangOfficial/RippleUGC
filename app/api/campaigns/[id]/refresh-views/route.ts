@@ -12,6 +12,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { getSiteSettings } from "@/lib/site-settings";
 import { syncPostsForAccount } from "@/lib/providers";
@@ -231,7 +232,7 @@ export async function POST(_req: NextRequest, { params }: Params) {
 }
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;

@@ -16,7 +16,7 @@
  *   - campaigns: list of campaigns with payment info (for filters)
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { toNum, toNumOrNull, roundCents } from "@/lib/money";
 import { startOfMonth } from "date-fns";
@@ -73,7 +73,7 @@ function calculateEarnings(
 }
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
   const { searchParams } = new URL(req.url);

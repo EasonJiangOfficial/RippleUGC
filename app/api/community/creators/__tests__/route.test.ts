@@ -102,9 +102,15 @@ describe("GET /api/community/creators · aggregation", () => {
 
   it("aggregates each member across ALL campaigns with earnings + platforms", async () => {
     mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      { userId: "creator-a", targets: [{ viewCount: 400 }, { viewCount: 100 }] },
-      { userId: "creator-a", targets: [{ viewCount: 1000 }] },
-      { userId: "creator-b", targets: [{ viewCount: 25 }] },
+      {
+        userId: "creator-a",
+        targets: [
+          { platformPost: { viewCount: 400 } },
+          { platformPost: { viewCount: 100 } },
+        ],
+      },
+      { userId: "creator-a", targets: [{ platformPost: { viewCount: 1000 } }] },
+      { userId: "creator-b", targets: [{ platformPost: { viewCount: 25 } }] },
     ]);
     mockPrisma.campaign.findMany.mockResolvedValue([
       { userId: "creator-a", brand: { brandName: "BrandX", name: null } },

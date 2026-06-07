@@ -15,7 +15,7 @@
  */
 import { NextResponse } from "next/server";
 
-import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import {
@@ -31,7 +31,7 @@ interface InsightsResponse {
 }
 
 export async function GET(_req: Request, { params }: Params): Promise<NextResponse<InsightsResponse>> {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error as NextResponse<InsightsResponse>;
 
   const { id } = await params;

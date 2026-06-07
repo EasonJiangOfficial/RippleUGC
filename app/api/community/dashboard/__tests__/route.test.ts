@@ -129,10 +129,21 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
       {
         userId: "creator-a",
         updatedAt: new Date(),
-        targets: [{ viewCount: 1000 }, { viewCount: 500 }],
+        targets: [
+          { platformPost: { viewCount: 1000 } },
+          { platformPost: { viewCount: 500 } },
+        ],
       },
-      { userId: "creator-a", updatedAt: new Date(), targets: [{ viewCount: 2000 }] },
-      { userId: "creator-b", updatedAt: new Date(), targets: [{ viewCount: 100 }] },
+      {
+        userId: "creator-a",
+        updatedAt: new Date(),
+        targets: [{ platformPost: { viewCount: 2000 } }],
+      },
+      {
+        userId: "creator-b",
+        updatedAt: new Date(),
+        targets: [{ platformPost: { viewCount: 100 } }],
+      },
     ]);
     mockPrisma.campaign.findMany.mockResolvedValue([
       { userId: "creator-a", brand: { brandName: "BrandX", name: null } },
@@ -184,7 +195,7 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
       {
         userId: "creator-a",
         updatedAt: new Date(),
-        targets: [{ viewCount: null }, { viewCount: null }],
+        targets: [{ platformPost: null }, { platformPost: { viewCount: 0 } }],
       },
     ]);
     const res = await GET(req());
@@ -199,8 +210,16 @@ describe("GET /api/community/dashboard · cross-campaign aggregation (BUG A)", (
 
   it("ranks the leaderboard by total views desc", async () => {
     mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      { userId: "creator-a", updatedAt: new Date(), targets: [{ viewCount: 50 }] },
-      { userId: "creator-b", updatedAt: new Date(), targets: [{ viewCount: 9000 }] },
+      {
+        userId: "creator-a",
+        updatedAt: new Date(),
+        targets: [{ platformPost: { viewCount: 50 } }],
+      },
+      {
+        userId: "creator-b",
+        updatedAt: new Date(),
+        targets: [{ platformPost: { viewCount: 9000 } }],
+      },
     ]);
     const res = await GET(req());
     const body = await res.json();

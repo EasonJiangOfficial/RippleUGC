@@ -10,9 +10,8 @@
  * ({@link CommunityMemberRow}, {@link CommunityLeaderboardEntry}) carry no
  * earnings field by design, and no Payment/Decimal read happens here.
  *
- * View-sync is dead repo-wide (KNOWN BUG B — 0/344 PostTargets have viewCount);
- * we just read `viewCount` and coalesce null → 0 so totals never NaN. It
- * populates once sync is fixed.
+ * Views come from the synced `PlatformPost.viewCount` row linked from each
+ * published target. Missing platform posts coalesce to 0 so totals never NaN.
  *
  * Scoped to this lane (app/api/communities/*). See docs/plans/community-feature.md.
  */
@@ -57,9 +56,8 @@ interface MemberSeed {
  * Aggregate each member's PUBLISHED activity across ALL their campaigns/brands.
  *
  * - videos: PUBLISHED ScheduledPost grouped by `userId` (NO campaignId filter).
- * - views: sum of `PostTarget.viewCount` (null → 0). When `window` is set, only
- *   targets with `publishedAt` inside the window count (mirrors the brand
- *   dashboard's `publishedTargetsForSeries`).
+ * - views: sum of linked `PlatformPost.viewCount` (missing → 0). When `window`
+ *   is set, only published targets inside the window count.
  * - brands: distinct brand names across the member's campaigns (brandId != null,
  *   excluding the community org itself so the community isn't listed as a brand).
  * - NEVER reads money.
@@ -87,10 +85,11 @@ export async function aggregateMembers(
       select: {
         userId: true,
         targets: {
-          where: start
-            ? { publishedAt: { gte: start, not: null } }
-            : undefined,
-          select: { viewCount: true },
+          where: {
+            status: "PUBLISHED",
+            ...(start ? { publishedAt: { gte: start, not: null } } : {}),
+          },
+          select: { platformPost: { select: { viewCount: true } } },
         },
       },
     }),
@@ -116,11 +115,12 @@ export async function aggregateMembers(
   }
 
   for (const post of posts) {
+    if (start && post.targets.length === 0) continue;
     const entry = stats.get(post.userId);
     if (!entry) continue;
     entry.videoCount += 1;
     for (const target of post.targets) {
-      entry.totalViews += target.viewCount ?? 0;
+      entry.totalViews += target.platformPost?.viewCount ?? 0;
     }
   }
 

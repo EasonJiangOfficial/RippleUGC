@@ -168,6 +168,11 @@ describe("lib/community/impersonation", () => {
     it("returns the impersonated creator id for a valid live session", async () => {
       const cookie = await signedCookie();
       mocks.getToken.mockResolvedValue({ id: LEADER });
+      // Resolve-path authority checks (the signedCookie() Once-mocks above were
+      // consumed by startImpersonation): leader is still a COMMUNITY org and the
+      // creator is still a member.
+      mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "COMMUNITY" });
+      mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
       mocks.prisma.impersonationSession.findUnique.mockResolvedValue({
         endedAt: null,
         leaderId: LEADER,

@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import {
   postQueue,
@@ -249,7 +250,7 @@ function computePayout(
 // ─── GET ──────────────────────────────────────────────────────────────────────
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;

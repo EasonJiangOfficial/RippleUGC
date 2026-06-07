@@ -30,7 +30,7 @@
  * client doesn't have to fill gaps.
  */
 import { NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 
 const WINDOW_DAYS = 365;
@@ -145,7 +145,7 @@ export function buildConsistencyResponse(
 }
 
 export async function GET(): Promise<NextResponse<ConsistencyResponse | { error: string }>> {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error as NextResponse<ConsistencyResponse | { error: string }>;
 
   const since = new Date();

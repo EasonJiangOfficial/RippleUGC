@@ -132,8 +132,8 @@ describe("GET /api/community/leaderboard · window filtering", () => {
   it("applies NO time filter on PostTarget for window=all", async () => {
     await GET(req("all"));
     const call = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
-    // The nested target `where` is undefined for the all-time window.
-    expect(call.select.targets.where).toBeUndefined();
+    // All-time still counts only published platform targets.
+    expect(call.select.targets.where).toEqual({ status: "PUBLISHED" });
   });
 
   it("applies a publishedAt lower-bound on PostTarget for a 7d window", async () => {
@@ -141,6 +141,7 @@ describe("GET /api/community/leaderboard · window filtering", () => {
     const call = mockPrisma.scheduledPost.findMany.mock.calls[0][0];
     const targetWhere = call.select.targets.where;
     expect(targetWhere).toBeDefined();
+    expect(targetWhere.status).toBe("PUBLISHED");
     expect(targetWhere.publishedAt.gte).toBeInstanceOf(Date);
     expect(targetWhere.publishedAt.not).toBeNull();
   });
@@ -170,8 +171,14 @@ describe("GET /api/community/leaderboard · ranking", () => {
 
   it("ranks members by total views descending and is money-free", async () => {
     mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      { userId: "creator-a", targets: [{ viewCount: 10 }] },
-      { userId: "creator-b", targets: [{ viewCount: 5000 }, { viewCount: 5 }] },
+      { userId: "creator-a", targets: [{ platformPost: { viewCount: 10 } }] },
+      {
+        userId: "creator-b",
+        targets: [
+          { platformPost: { viewCount: 5000 } },
+          { platformPost: { viewCount: 5 } },
+        ],
+      },
     ]);
 
     const res = await GET(req("all"));

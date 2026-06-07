@@ -23,7 +23,6 @@ import type { NextRequest } from "next/server";
 import { getToken } from "next-auth/jwt";
 import type { ResponseCookie } from "next/dist/compiled/@edge-runtime/cookies";
 import { prisma } from "@/lib/prisma";
-import { requireBrandSession } from "@/lib/brand-auth";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import type { ImpersonationClaim } from "@/lib/community/types";
 import {
@@ -120,6 +119,50 @@ export async function startImpersonation(
 }
 
 /**
+ * Validate a signed impersonation claim against the live authenticated user and
+ * current database authority. Returns the claim only when the read may safely
+ * act as the creator; otherwise returns null and callers serve the real user.
+ */
+export async function validateImpersonationClaimForSession(
+  sessionUserId: string | null,
+  claim: ImpersonationClaim | null,
+): Promise<ImpersonationClaim | null> {
+  if (!sessionUserId || !claim || claim.leaderId !== sessionUserId) {
+    return null;
+  }
+
+  const [leader, membership, row] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: claim.leaderId },
+      select: { orgType: true },
+    }),
+    prisma.brandMembership.findUnique({
+      where: {
+        brandId_creatorId: {
+          brandId: claim.leaderId,
+          creatorId: claim.creatorId,
+        },
+      },
+      select: { id: true },
+    }),
+    prisma.impersonationSession.findUnique({
+      where: { id: claim.sessionId },
+      select: { endedAt: true, leaderId: true, creatorId: true },
+    }),
+  ]);
+
+  const valid =
+    leader?.orgType === COMMUNITY_ORG_TYPE &&
+    membership !== null &&
+    row !== null &&
+    row.endedAt === null &&
+    row.leaderId === claim.leaderId &&
+    row.creatorId === claim.creatorId;
+
+  return valid ? claim : null;
+}
+
+/**
  * Resolve the impersonation state for a request.
  *
  * Returns `isImpersonating: false` (and `effectiveUserId` = the session user)
@@ -154,27 +197,11 @@ export async function resolveImpersonation(
     };
   }
 
-  // Stolen-cookie guard: the cookie's leader must be the live session user.
-  if (!sessionUserId || claim.leaderId !== sessionUserId) {
-    return {
-      effectiveUserId: sessionUserId,
-      isImpersonating: false,
-      readOnly: false,
-      claim: null,
-    };
-  }
-
-  // Session must still be live (not ended).
-  const row = await prisma.impersonationSession.findUnique({
-    where: { id: claim.sessionId },
-    select: { endedAt: true, leaderId: true, creatorId: true },
-  });
-  if (
-    !row ||
-    row.endedAt !== null ||
-    row.leaderId !== claim.leaderId ||
-    row.creatorId !== claim.creatorId
-  ) {
+  const validClaim = await validateImpersonationClaimForSession(
+    sessionUserId,
+    claim,
+  );
+  if (!validClaim) {
     return {
       effectiveUserId: sessionUserId,
       isImpersonating: false,
@@ -184,10 +211,10 @@ export async function resolveImpersonation(
   }
 
   return {
-    effectiveUserId: claim.creatorId,
+    effectiveUserId: validClaim.creatorId,
     isImpersonating: true,
     readOnly: true,
-    claim,
+    claim: validClaim,
   };
 }
 

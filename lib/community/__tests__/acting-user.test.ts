@@ -16,6 +16,7 @@ import { NextResponse } from "next/server";
 const mocks = vi.hoisted(() => ({
   prisma: {
     user: { findUnique: vi.fn() },
+    brandMembership: { findUnique: vi.fn() },
     impersonationSession: { findUnique: vi.fn() },
   },
   requireSession: vi.fn(),
@@ -60,6 +61,10 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     vi.clearAllMocks();
     // Default: a cookie value exists; individual tests set the decoded claim.
     mocks.cookieStore.get.mockReturnValue({ value: "cookie-token" });
+    // Default: the creator IS a current member (validateImpersonationClaimForSession
+    // checks brandMembership in a Promise.all). Tests of other failure modes
+    // (org-type, ended, missing/mismatched row) still fail on their condition.
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
   });
 
   it("401s (propagates requireSession error) when unauthenticated", async () => {

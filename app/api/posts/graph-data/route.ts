@@ -10,11 +10,11 @@
  * Avoids double-counting ScheduledPosts that also appear as PlatformPosts.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
   const campaignId = req.nextUrl.searchParams.get("campaignId");

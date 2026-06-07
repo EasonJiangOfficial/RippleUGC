@@ -5,7 +5,7 @@
  * a standalone PlatformPost). Includes per-platform metrics breakdown.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 
 type Params = { params: Promise<{ id: string; videoId: string }> };
@@ -57,7 +57,7 @@ const postSelect = {
 } as const;
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
   const { id: campaignId, videoId } = await params;

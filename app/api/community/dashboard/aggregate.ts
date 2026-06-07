@@ -8,9 +8,9 @@
  * `campaignId`, so members' own-campaign posts roll up to 0).
  *
  * Mirrors the aggregation style of `app/api/brand/dashboard/route.ts` but keyed
- * on `ScheduledPost.userId` instead of `campaignId`. View-sync is dead system-
- * wide (KNOWN BUG B) — we just read `PostTarget.viewCount`; it populates once
- * sync is fixed. `viewCount` is nullable and coalesced to 0 everywhere.
+ * on `ScheduledPost.userId` instead of `campaignId`. Views come from the
+ * synced `PlatformPost.viewCount` row linked from each published target;
+ * missing platform posts coalesce to 0.
  *
  * Money MUST NEVER reach the member-facing path. Earnings live in a separate
  * helper (`aggregateMemberEarnings`) the leader-only routes layer on top of the
@@ -97,10 +97,11 @@ export async function aggregateMembers(
         targets: {
           // Window filters on the target's own publishedAt so a post only
           // counts in the window where its platform targets actually published.
-          where: start
-            ? { status: "PUBLISHED", publishedAt: { gte: start, not: null } }
-            : undefined,
-          select: { viewCount: true },
+          where: {
+            status: "PUBLISHED",
+            ...(start ? { publishedAt: { gte: start, not: null } } : {}),
+          },
+          select: { platformPost: { select: { viewCount: true } } },
         },
       },
     }),
@@ -126,7 +127,7 @@ export async function aggregateMembers(
       totalViews: 0,
     };
     const postViews = post.targets.reduce(
-      (sum, t) => sum + (t.viewCount ?? 0),
+      (sum, t) => sum + (t.platformPost?.viewCount ?? 0),
       0,
     );
     statsByMember.set(post.userId, {
@@ -275,7 +276,10 @@ export async function aggregateTimeSeries(
         status: "PUBLISHED",
         publishedAt: { gte: start, not: null },
       },
-      select: { publishedAt: true, viewCount: true },
+      select: {
+        publishedAt: true,
+        platformPost: { select: { viewCount: true } },
+      },
     }),
   ]);
 
@@ -286,7 +290,7 @@ export async function aggregateTimeSeries(
   for (const t of targetsForSeries) {
     if (!t.publishedAt) continue;
     const point = seriesMap.get(toDateKey(t.publishedAt));
-    if (point) point.views += t.viewCount ?? 0;
+    if (point) point.views += t.platformPost?.viewCount ?? 0;
   }
 
   return Array.from(seriesMap.values());

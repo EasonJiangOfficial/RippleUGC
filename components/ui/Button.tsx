@@ -1,16 +1,23 @@
+"use client";
+
 import React from "react";
 import { cn } from "@/lib/utils";
 import { motion, HTMLMotionProps } from "framer-motion";
 import { Loader2 } from "lucide-react";
+import { useImpersonation } from "@/components/ImpersonationBanner";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "primary" | "secondary" | "ghost" | "danger";
   size?: "sm" | "md" | "lg" | "icon";
   isLoading?: boolean;
+  /** Opt out only for controls that are explicitly safe in read-only view. */
+  allowDuringImpersonation?: boolean;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = "primary", size = "md", isLoading, children, disabled, ...props }, ref) => {
+  ({ className, variant = "primary", size = "md", isLoading, children, disabled, allowDuringImpersonation = false, title, ...props }, ref) => {
+    const { readOnly } = useImpersonation();
+    const readOnlyDisabled = readOnly && !allowDuringImpersonation;
     const isPrimary = variant === "primary";
     const isSecondary = variant === "secondary";
     const isGhost = variant === "ghost";
@@ -36,7 +43,12 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       <button
         ref={ref}
         className={cn(baseStyles, variants[variant], sizes[size], className)}
-        disabled={disabled || isLoading}
+        disabled={disabled || isLoading || readOnlyDisabled}
+        title={
+          readOnlyDisabled
+            ? "Disabled while viewing as a member"
+            : title
+        }
         {...props}
       >
         {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin text-current" />}

@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { resolveActingUserId } from "@/lib/community";
 import { toNum } from "@/lib/money";
 import { calcDashboardEarnings } from "@/lib/dashboard-earnings";
 import { syncPostsForAccount } from "@/lib/providers";
@@ -28,7 +29,7 @@ import {
 import { claimDailyRefresh } from "@/lib/refresh-cap";
 
 export async function GET(_req: NextRequest) {
-  const { userId, error } = await requireSession();
+  const { userId: sessionUserId, error } = await requireSession();
   if (error) return error;
 
   // Demo mode: return fake data for screenshots (add ?demo=true to URL)
@@ -65,6 +66,10 @@ export async function GET(_req: NextRequest) {
       ],
     });
   }
+
+  const acting = await resolveActingUserId(sessionUserId!);
+  if (acting.error) return acting.error;
+  const userId = acting.actingUserId;
 
   try {
   const todayStart = utcStartOfDay();

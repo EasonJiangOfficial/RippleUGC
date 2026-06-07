@@ -13,7 +13,7 @@
  */
 import { NextResponse } from "next/server";
 
-import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { decrypt } from "@/lib/encrypt";
 import {
@@ -43,7 +43,7 @@ interface DashboardInstagramResponse {
 }
 
 export async function GET(): Promise<NextResponse<DashboardInstagramResponse>> {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error as NextResponse<DashboardInstagramResponse>;
 
   // Pick the user's first non-disconnected Instagram account whose

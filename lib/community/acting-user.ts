@@ -15,12 +15,11 @@
  */
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
-import { prisma } from "@/lib/prisma";
-import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import {
   IMPERSONATION_COOKIE,
   verifyImpersonationToken,
 } from "@/lib/community/cookie";
+import { validateImpersonationClaimForSession } from "@/lib/community/impersonation";
 
 export interface ActingUserResult {
   /** The user whose data to serve: impersonated creator, or the session user. */
@@ -44,21 +43,36 @@ export interface ActingUserError {
  * - Valid cookie whose leaderId matches the session AND the leader's org is
  *   COMMUNITY AND the audit row is live → acts as the impersonated creator.
  */
-export async function resolveActingUserId(): Promise<
+export async function resolveActingUserId(sessionUserId?: string): Promise<
   ActingUserResult | ActingUserError
 > {
-  const { userId, error } = await requireSession();
-  if (error || !userId) {
-    return {
-      actingUserId: null,
-      impersonating: false,
-      error: error ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
-    };
+  let userId = sessionUserId ?? null;
+  if (!userId) {
+    const sessionResult = await requireSession();
+    if (sessionResult.error || !sessionResult.userId) {
+      return {
+        actingUserId: null,
+        impersonating: false,
+        error:
+          sessionResult.error ??
+          NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+      };
+    }
+    userId = sessionResult.userId;
   }
 
-  const { cookies } = await import("next/headers");
-  const store = await cookies();
-  const raw = store.get(IMPERSONATION_COOKIE)?.value;
+  // Read the impersonation cookie from the request scope. `cookies()` throws
+  // "called outside a request scope" in contexts without one (unit tests, or
+  // non-request server code) — in that case there is no impersonation and we
+  // act as the session user. At runtime, route handlers always have the scope.
+  let raw: string | undefined;
+  try {
+    const { cookies } = await import("next/headers");
+    const store = await cookies();
+    raw = store.get(IMPERSONATION_COOKIE)?.value;
+  } catch {
+    raw = undefined;
+  }
   const claim = await verifyImpersonationToken(raw);
 
   // No (valid) cookie, or it belongs to a different leader → act as self.
@@ -66,28 +80,14 @@ export async function resolveActingUserId(): Promise<
     return { actingUserId: userId, impersonating: false, error: null };
   }
 
-  // Confirm the leader is still a COMMUNITY org and the session row is live.
-  const [leader, row] = await Promise.all([
-    prisma.user.findUnique({
-      where: { id: claim.leaderId },
-      select: { orgType: true },
-    }),
-    prisma.impersonationSession.findUnique({
-      where: { id: claim.sessionId },
-      select: { endedAt: true, leaderId: true, creatorId: true },
-    }),
-  ]);
-
-  const live =
-    leader?.orgType === COMMUNITY_ORG_TYPE &&
-    row !== null &&
-    row.endedAt === null &&
-    row.leaderId === claim.leaderId &&
-    row.creatorId === claim.creatorId;
-
-  if (!live) {
+  const validClaim = await validateImpersonationClaimForSession(userId, claim);
+  if (!validClaim) {
     return { actingUserId: userId, impersonating: false, error: null };
   }
 
-  return { actingUserId: claim.creatorId, impersonating: true, error: null };
+  return {
+    actingUserId: validClaim.creatorId,
+    impersonating: true,
+    error: null,
+  };
 }
