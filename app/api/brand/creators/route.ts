@@ -9,6 +9,7 @@ import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
 import { resolveDisplayImage } from "@/lib/resolve-image";
+import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 
 interface CreatorSummary {
   id: string;
@@ -59,7 +60,7 @@ export async function GET(_req: NextRequest) {
   const creatorIds = memberships.map((m) => m.creatorId);
 
   // Fetch per-creator aggregates in parallel
-  const [connectedAccounts, publishedPosts, viewAggs, paidAggs] =
+  const [connectedAccounts, viewStats, viewAggs, paidAggs] =
     await Promise.all([
       prisma.connectedAccount.findMany({
         where: {
@@ -68,17 +69,11 @@ export async function GET(_req: NextRequest) {
         },
         select: { userId: true, platform: true, username: true },
       }),
-      prisma.scheduledPost.findMany({
-        where: {
-          campaignId: campaign.id,
-          status: "PUBLISHED",
-          userId: { in: creatorIds },
-        },
-        select: {
-          userId: true,
-          targets: { select: { viewCount: true } },
-        },
-      }),
+      // Per-creator views/videos from PlatformPost (the real metrics store),
+      // across each member's connected accounts — replaces the old
+      // scheduledPost.targets.viewCount sum, which read the empty/vestigial
+      // PostTarget.viewCount and always produced 0.
+      aggregateMemberViewStats(creatorIds),
       prisma.postTarget.groupBy({
         by: ["connectedAccountId"],
         _sum: { viewCount: true },
@@ -126,18 +121,10 @@ export async function GET(_req: NextRequest) {
     string,
     { videoCount: number; totalViews: number }
   >();
-  for (const post of publishedPosts) {
-    const stats = videoStatsByCreator.get(post.userId) ?? {
-      videoCount: 0,
-      totalViews: 0,
-    };
-    const postViews = post.targets.reduce(
-      (sum, t) => sum + (t.viewCount ?? 0),
-      0,
-    );
-    videoStatsByCreator.set(post.userId, {
-      videoCount: stats.videoCount + 1,
-      totalViews: stats.totalViews + postViews,
+  for (const [creatorId, s] of viewStats.byCreator) {
+    videoStatsByCreator.set(creatorId, {
+      videoCount: s.videosPosted,
+      totalViews: s.totalViews,
     });
   }
 

@@ -1,0 +1,121 @@
+/**
+ * Per-creator view/video aggregation for the brand + community dashboards.
+ *
+ * IMPORTANT: the canonical engagement-metrics store is **PlatformPost**
+ * (`PlatformPost.viewCount`), populated by the sync paths. `PostTarget.viewCount`
+ * is a vestigial, near-always-null column — reading it (as the brand dashboard
+ * and creators routes used to) makes every brand/community view total render 0
+ * even though the data exists. Mirror the creator dashboard, which already reads
+ * PlatformPost via `connectedAccount.userId`.
+ *
+ * Metrics are aggregated across each member's connected accounts (i.e. ALL their
+ * posted content), matching the community model where a brand/community sees a
+ * member's total reach rather than a single campaign's slice.
+ *
+ * - `totalViews` is the raw sum of PlatformPost.viewCount = total cross-platform
+ *   reach (a video posted to 3 platforms contributes all 3 platforms' views).
+ * - `videosPosted` is a de-duplicated VIDEO count: posts grouped into one
+ *   UnifiedVideo (cross-platform) count once; standalone posts count individually.
+ */
+import { prisma } from "@/lib/prisma";
+
+export interface MemberViewStats {
+  videosPosted: number;
+  totalViews: number;
+}
+
+export interface MemberViewAggregate {
+  /** creatorId → their stats (only creators with ≥1 PlatformPost appear). */
+  byCreator: Map<string, MemberViewStats>;
+  totalViews: number;
+  totalVideos: number;
+}
+
+export async function aggregateMemberViewStats(
+  creatorIds: readonly string[],
+): Promise<MemberViewAggregate> {
+  const byCreator = new Map<string, MemberViewStats>();
+  if (creatorIds.length === 0) {
+    return { byCreator, totalViews: 0, totalVideos: 0 };
+  }
+
+  const posts = await prisma.platformPost.findMany({
+    where: {
+      connectedAccount: {
+        userId: { in: [...creatorIds] },
+        disconnectedAt: null,
+      },
+    },
+    select: {
+      viewCount: true,
+      connectedAccount: { select: { userId: true } },
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
+    },
+  });
+
+  const seenUnifiedByCreator = new Map<string, Set<string>>();
+  const globalUnified = new Set<string>();
+  let totalViews = 0;
+  let globalStandalone = 0;
+
+  for (const p of posts) {
+    const creatorId = p.connectedAccount.userId;
+    const views = p.viewCount ?? 0;
+    totalViews += views;
+
+    const cur = byCreator.get(creatorId) ?? { videosPosted: 0, totalViews: 0 };
+    cur.totalViews += views;
+
+    const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
+    if (uvId) {
+      const seen = seenUnifiedByCreator.get(creatorId) ?? new Set<string>();
+      if (!seen.has(uvId)) {
+        seen.add(uvId);
+        cur.videosPosted += 1;
+        seenUnifiedByCreator.set(creatorId, seen);
+      }
+      globalUnified.add(uvId);
+    } else {
+      cur.videosPosted += 1;
+      globalStandalone += 1;
+    }
+    byCreator.set(creatorId, cur);
+  }
+
+  return {
+    byCreator,
+    totalViews,
+    totalVideos: globalUnified.size + globalStandalone,
+  };
+}
+
+/**
+ * Daily view buckets (YYYY-MM-DD → summed views) from PlatformPost.postedAt, for
+ * the views-over-time chart. Raw per-post views (no cross-platform de-dup) since
+ * this is a reach-over-time trend. `sinceInclusive` bounds the window.
+ */
+export async function memberViewsByDay(
+  creatorIds: readonly string[],
+  sinceInclusive: Date,
+): Promise<Map<string, number>> {
+  const byDay = new Map<string, number>();
+  if (creatorIds.length === 0) return byDay;
+
+  const posts = await prisma.platformPost.findMany({
+    where: {
+      connectedAccount: {
+        userId: { in: [...creatorIds] },
+        disconnectedAt: null,
+      },
+      postedAt: { gte: sinceInclusive },
+    },
+    select: { postedAt: true, viewCount: true },
+  });
+
+  for (const p of posts) {
+    if (!p.postedAt) continue;
+    const key = p.postedAt.toISOString().slice(0, 10);
+    byDay.set(key, (byDay.get(key) ?? 0) + (p.viewCount ?? 0));
+  }
+  return byDay;
+}
