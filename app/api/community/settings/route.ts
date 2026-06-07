@@ -1,0 +1,112 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { requireCommunityLeader } from "@/lib/community/auth";
+
+/**
+ * Community settings API.
+ *
+ * Scoped to a community org's name + branding ONLY (no payout/posting/program
+ * settings, no brandSlug). Guarded by `requireCommunityLeader()` which asserts
+ * the acting org is `orgType === "COMMUNITY"` (a plain role-BRAND check, as used
+ * by /api/brand/settings, is NOT sufficient — a non-community brand would pass).
+ * `communityId` resolves to the community org's `User.id`.
+ *
+ * Logo upload/delete stays on /api/brand/logo (already role-BRAND gated; a
+ * community org passes) — no dedicated community logo route needed.
+ */
+
+const communityFields = {
+  id: true,
+  name: true,
+  email: true,
+  brandName: true,
+  brandLogo: true,
+  brandWebsite: true,
+  brandColors: true,
+} as const;
+
+const hexColor = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/, "Must be a valid hex color");
+
+const patchSchema = z.object({
+  brandName: z.string().min(1).max(200).optional(),
+  name: z.string().min(1).max(100).optional(),
+  brandWebsite: z.string().url().max(2048).optional(),
+  brandColors: z
+    .object({
+      primary: hexColor,
+      secondary: hexColor,
+      // Optional page background. null = use the default theme background.
+      // Text/cards auto-adjust for contrast (BrandThemeInjector).
+      background: hexColor.nullable().optional(),
+    })
+    .optional(),
+});
+
+/**
+ * GET /api/community/settings
+ * Return the current community org's profile + branding settings.
+ */
+export async function GET() {
+  const { communityId, error } = await requireCommunityLeader();
+  if (error) return error;
+
+  const profile = await prisma.user.findUnique({
+    where: { id: communityId },
+    select: communityFields,
+  });
+
+  if (!profile) {
+    return NextResponse.json({ error: "Community not found" }, { status: 404 });
+  }
+
+  return NextResponse.json(profile);
+}
+
+/**
+ * PATCH /api/community/settings
+ * Update the current community org's name + branding.
+ */
+export async function PATCH(req: NextRequest) {
+  const { communityId, error } = await requireCommunityLeader();
+  if (error) return error;
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  const parsed = patchSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid input" },
+      { status: 400 },
+    );
+  }
+
+  const { brandColors, ...rest } = parsed.data;
+
+  const data: Record<string, unknown> = { ...rest };
+  if (brandColors !== undefined) {
+    data.brandColors = brandColors;
+  }
+
+  if (Object.keys(data).length === 0) {
+    return NextResponse.json(
+      { error: "No fields to update" },
+      { status: 400 },
+    );
+  }
+
+  const updated = await prisma.user.update({
+    where: { id: communityId },
+    data,
+    select: communityFields,
+  });
+
+  return NextResponse.json(updated);
+}

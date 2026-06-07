@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { Spinner } from "@/components/ui/Spinner";
 import { BrandThemeInjector } from "@/components/brand/BrandThemeInjector";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 export default function BrandLayout({
   children,
@@ -21,7 +22,15 @@ export default function BrandLayout({
     }
 
     if (status === "authenticated") {
-      const user = session?.user as { role?: string } | undefined;
+      const user = session?.user as
+        | { role?: string; orgType?: string }
+        | undefined;
+      // COMMUNITY orgs are BRAND-role but metrics-only — bounce any /brand/*
+      // hit into the community app before the brand UI can render.
+      if (user?.role === "BRAND" && user?.orgType === COMMUNITY_ORG_TYPE) {
+        router.push("/community/dashboard");
+        return;
+      }
       if (user?.role !== "BRAND") {
         router.push("/dashboard");
       }
@@ -36,8 +45,12 @@ export default function BrandLayout({
     );
   }
 
-  const user = session?.user as { role?: string } | undefined;
-  if (status === "unauthenticated" || user?.role !== "BRAND") {
+  const user = session?.user as
+    | { role?: string; orgType?: string }
+    | undefined;
+  const isCommunity =
+    user?.role === "BRAND" && user?.orgType === COMMUNITY_ORG_TYPE;
+  if (status === "unauthenticated" || user?.role !== "BRAND" || isCommunity) {
     return null;
   }
 
