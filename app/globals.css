@@ -171,7 +171,10 @@
     background-image: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    color: #ffffff;
+    /* Contrast-aware: dark ink on a light brand color (e.g. cream), white on a
+       dark one. Set by BrandThemeInjector; falls back to white when no brand
+       color is injected (the default blue primary). */
+    color: var(--color-primary-foreground, #ffffff);
     border-color: rgba(255, 255, 255, 0.15);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08);
   }
