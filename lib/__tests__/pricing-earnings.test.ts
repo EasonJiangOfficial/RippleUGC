@@ -38,13 +38,13 @@ describe("computePlanEarnings", () => {
     expect(e.monthlyEarnings).toBe(3000); // 75 × $40
   });
 
-  it("computes Max: 7 brands → 21 videos/day → $7,000/mo", () => {
+  it("computes Max: 10 brands → 30 videos/day → $10,000/mo", () => {
     const e = computePlanEarnings("max");
-    expect(e.brands).toBe(7);
-    expect(e.videosPerDay).toBe(21); // min(21, 25)
-    expect(e.hoursSavedPerMonth).toBe(158); // round(9450/60)
-    expect(e.extraVideosPerMonth).toBe(175); // round(9450/54)
-    expect(e.monthlyEarnings).toBe(7000); // 175 × $40
+    expect(e.brands).toBe(10);
+    expect(e.videosPerDay).toBe(30); // min(30, 30)
+    expect(e.hoursSavedPerMonth).toBe(225); // round(13500/60)
+    expect(e.extraVideosPerMonth).toBe(250); // round(13500/54)
+    expect(e.monthlyEarnings).toBe(10000); // 250 × $40
   });
 
   it("formats USD with thousands separators and no cents", () => {

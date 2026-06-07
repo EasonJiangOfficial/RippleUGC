@@ -34,7 +34,7 @@ export type LimitCheckResult =
 export const PLAN_LIMITS = {
   FREE: { campaigns: 1, postsPerDay: 3, refreshesPerDay: 1, warmupsPerDay: 0 },
   PRO: { campaigns: 3, postsPerDay: 10, refreshesPerDay: 3, warmupsPerDay: 10 },
-  MAX: { campaigns: 7, postsPerDay: 25, refreshesPerDay: 5, warmupsPerDay: 25 },
+  MAX: { campaigns: 10, postsPerDay: 30, refreshesPerDay: 5, warmupsPerDay: 25 },
   ADMIN: {
     campaigns: Infinity,
     postsPerDay: Infinity,
