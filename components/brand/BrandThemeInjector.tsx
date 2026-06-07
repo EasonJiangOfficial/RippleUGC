@@ -156,12 +156,18 @@ function primaryColorCss(primary: string): string {
   const primaryHover = darken(primary, 0.88);
   const primaryLight = lighten(primary, 1.15); // used for dark:text-blue-400 equivalent
   const rgb = rgbString(primary); // space-separated RGB for opacity modifiers
+  // Readable text ON the primary color: dark ink on light brand colors (e.g. a
+  // cream/beige primary), white on dark ones. Buttons that fill with
+  // --color-primary use this instead of hardcoded white (which is unreadable
+  // on a light brand color). WCAG ~0.6 luminance is the cream/white threshold.
+  const primaryFg = luminance(primary) > 0.6 ? "#1a1a1a" : "#ffffff";
 
   return `
     /* Override design-system CSS variables */
     :root, .dark:root, .dark {
       --color-primary: ${primary};
       --color-primary-hover: ${primaryHover};
+      --color-primary-foreground: ${primaryFg};
     }
 
     /* Override Tailwind blue utilities — brand portal only, so safe to apply globally */
