@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   isAllowlistedThumbnailHost,
   proxiedThumbUrl,
+  selfHealingThumbUrl,
 } from "@/lib/inspiration/thumbnail-proxy";
 
 describe("isAllowlistedThumbnailHost", () => {
@@ -64,5 +65,38 @@ describe("proxiedThumbUrl", () => {
   it("does not double-wrap an already-proxied URL", () => {
     const already = "/api/proxy/thumbnail?url=https%3A%2F%2Ffoo.com";
     expect(proxiedThumbUrl(already)).toBe(already);
+  });
+});
+
+describe("selfHealingThumbUrl", () => {
+  it("returns null when the row has no thumbnail", () => {
+    expect(selfHealingThumbUrl("abc", "TREND_VIDEO", null)).toBeNull();
+    expect(selfHealingThumbUrl("abc", "TREND_VIDEO", undefined)).toBeNull();
+    expect(selfHealingThumbUrl("abc", "TREND_VIDEO", "")).toBeNull();
+    expect(selfHealingThumbUrl("abc", "TREND_VIDEO", "   ")).toBeNull();
+  });
+
+  it("routes a TrendVideo thumbnail through the self-healing id-keyed proxy", () => {
+    const raw =
+      "https://scontent.cdninstagram.com/v/t51/expired.jpg?_nc_ht=foo";
+    expect(selfHealingThumbUrl("trend-1", "TREND_VIDEO", raw)).toBe(
+      "/api/thumbnail?id=trend-1&type=TREND_VIDEO",
+    );
+  });
+
+  it("routes a PublicCreatorVideo thumbnail through the self-healing id-keyed proxy", () => {
+    expect(
+      selfHealingThumbUrl(
+        "pcv-9",
+        "PUBLIC_CREATOR_VIDEO",
+        "https://media.rippleugc.com/x.jpg",
+      ),
+    ).toBe("/api/thumbnail?id=pcv-9&type=PUBLIC_CREATOR_VIDEO");
+  });
+
+  it("url-encodes the id segment", () => {
+    expect(
+      selfHealingThumbUrl("a/b c", "TREND_VIDEO", "https://x.cdninstagram.com/y.jpg"),
+    ).toBe("/api/thumbnail?id=a%2Fb%20c&type=TREND_VIDEO");
   });
 });

@@ -1,0 +1,99 @@
+/**
+ * Tests for lib/brand-view-stats — PlatformPost-sourced view/video aggregation
+ * used by the brand + community dashboards.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  prisma: { platformPost: { findMany: vi.fn() } },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
+
+import {
+  aggregateMemberViewStats,
+  memberViewsByDay,
+} from "@/lib/brand-view-stats";
+
+function pp(
+  userId: string,
+  viewCount: number | null,
+  unifiedVideoId: string | null = null,
+  postedAt: Date | null = null,
+) {
+  return {
+    viewCount,
+    postedAt,
+    connectedAccount: { userId },
+    unifiedVideoLink: unifiedVideoId ? { unifiedVideoId } : null,
+  };
+}
+
+describe("aggregateMemberViewStats", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("returns zeros and does NOT query for an empty creator list", async () => {
+    const out = await aggregateMemberViewStats([]);
+    expect(out.totalViews).toBe(0);
+    expect(out.totalVideos).toBe(0);
+    expect(out.byCreator.size).toBe(0);
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+
+  it("sums views and counts standalone videos per creator", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp("A", 700),
+      pp("A", 100),
+      pp("B", 50),
+      pp("B", null), // null views coalesce to 0, still a video
+    ]);
+    const out = await aggregateMemberViewStats(["A", "B"]);
+    expect(out.byCreator.get("A")).toEqual({ videosPosted: 2, totalViews: 800 });
+    expect(out.byCreator.get("B")).toEqual({ videosPosted: 2, totalViews: 50 });
+    expect(out.totalViews).toBe(850);
+    expect(out.totalVideos).toBe(4);
+  });
+
+  it("counts a cross-platform UnifiedVideo once but sums all its platform views", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp("A", 1000, "uv1"),
+      pp("A", 400, "uv1"),
+      pp("A", 50), // standalone
+    ]);
+    const out = await aggregateMemberViewStats(["A"]);
+    expect(out.byCreator.get("A")).toEqual({ videosPosted: 2, totalViews: 1450 });
+    expect(out.totalVideos).toBe(2);
+    expect(out.totalViews).toBe(1450);
+  });
+
+  it("scopes the query to members' active connected accounts (no campaign filter)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    await aggregateMemberViewStats(["A", "B"]);
+    const where = mocks.prisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.connectedAccount.userId.in).toEqual(["A", "B"]);
+    expect(where.connectedAccount.disconnectedAt).toBeNull();
+    expect(JSON.stringify(where)).not.toContain("campaign");
+  });
+});
+
+describe("memberViewsByDay", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("buckets raw views by postedAt day (UTC)", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp("A", 100, null, new Date("2026-06-01T10:00:00Z")),
+      pp("A", 50, null, new Date("2026-06-01T23:00:00Z")),
+      pp("B", 200, null, new Date("2026-06-02T01:00:00Z")),
+      pp("B", 5, null, null), // no postedAt → skipped
+    ]);
+    const byDay = await memberViewsByDay(["A", "B"], new Date("2026-05-01"));
+    expect(byDay.get("2026-06-01")).toBe(150);
+    expect(byDay.get("2026-06-02")).toBe(200);
+    expect(byDay.size).toBe(2);
+  });
+
+  it("returns an empty map for no creators", async () => {
+    const byDay = await memberViewsByDay([], new Date("2026-05-01"));
+    expect(byDay.size).toBe(0);
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
+  });
+});

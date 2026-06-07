@@ -26,6 +26,7 @@
  * The cursor is opaque to the client — encoded as base64url JSON.
  */
 import { prisma } from "@/lib/prisma";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -262,7 +263,7 @@ export async function listInspirationVideos(
       id: v.id,
       type: "TREND_VIDEO",
       title: v.caption,
-      thumbnailUrl: v.thumbnailUrl,
+      thumbnailUrl: selfHealingThumbUrl(v.id, "TREND_VIDEO", v.thumbnailUrl),
       videoUrl: v.mediaUrl,
       platform: v.platform,
       createdAt: v.createdAt.toISOString(),
@@ -272,7 +273,11 @@ export async function listInspirationVideos(
       id: v.id,
       type: "PUBLIC_CREATOR_VIDEO",
       title: v.caption,
-      thumbnailUrl: v.thumbnailUrl,
+      thumbnailUrl: selfHealingThumbUrl(
+        v.id,
+        "PUBLIC_CREATOR_VIDEO",
+        v.thumbnailUrl,
+      ),
       videoUrl: v.mediaUrl,
       platform: v.creator.platform,
       createdAt: v.createdAt.toISOString(),

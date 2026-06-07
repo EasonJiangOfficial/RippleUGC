@@ -37,7 +37,7 @@ export const metadata: Metadata = {
     siteName: "RippleUGC",
     images: [
       {
-        url: "/og-image.png",
+        url: "/og-image-v2.png",
         width: 1200,
         height: 630,
         alt: "RippleUGC — Automate your UGC content workflow",
@@ -49,7 +49,7 @@ export const metadata: Metadata = {
     title: "RippleUGC — Schedule & Auto-Post Videos to Instagram & TikTok",
     description:
       "Schedule videos, auto-post to Instagram Reels & TikTok, track views & earnings, and manage campaigns — all from one dashboard.",
-    images: ["/og-image.png"],
+    images: ["/og-image-v2.png"],
   },
 };
 

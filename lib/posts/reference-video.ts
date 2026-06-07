@@ -16,6 +16,7 @@
  */
 import { Prisma, ReferenceVideoType, type ScheduledPost } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { selfHealingThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 
@@ -59,18 +60,28 @@ export interface ReferenceVideoSnapshot {
 /**
  * Build the snapshot for a TrendVideo. `caption` is treated as the
  * display title (we don't have a separate title column).
+ *
+ * `thumbnailUrl` is stored as the self-healing `/api/thumbnail` proxy URL
+ * (keyed by the source row id) rather than the raw signed CDN URL: the raw URL
+ * expires within hours, so a persisted snapshot built from it would render a
+ * broken image in the viewer. The proxy route fetches/recovers/mirrors on
+ * access. Matches the optimistic value the picker produces via
+ * lib/inspiration/videos-list, so optimistic and persisted snapshots agree.
  */
-function snapshotFromTrendVideo(v: {
-  caption: string | null;
-  thumbnailUrl: string | null;
-  mediaUrl: string | null;
-  postUrl: string | null;
-  platform: string;
-  createdAt: Date;
-}): ReferenceVideoSnapshot {
+function snapshotFromTrendVideo(
+  id: string,
+  v: {
+    caption: string | null;
+    thumbnailUrl: string | null;
+    mediaUrl: string | null;
+    postUrl: string | null;
+    platform: string;
+    createdAt: Date;
+  },
+): ReferenceVideoSnapshot {
   return {
     title: v.caption,
-    thumbnailUrl: v.thumbnailUrl,
+    thumbnailUrl: selfHealingThumbUrl(id, "TREND_VIDEO", v.thumbnailUrl),
     videoUrl: v.mediaUrl,
     postUrl: v.postUrl,
     platform: v.platform,
@@ -81,18 +92,24 @@ function snapshotFromTrendVideo(v: {
 /**
  * Build the snapshot for a PublicCreatorVideo. The platform comes from
  * the parent PublicCreator row — callers must include it.
+ *
+ * See `snapshotFromTrendVideo` for why `thumbnailUrl` is stored as the
+ * self-healing `/api/thumbnail` proxy URL rather than the raw CDN URL.
  */
-function snapshotFromPublicCreatorVideo(v: {
-  caption: string | null;
-  thumbnailUrl: string | null;
-  mediaUrl: string | null;
-  postUrl: string | null;
-  platform: string;
-  createdAt: Date;
-}): ReferenceVideoSnapshot {
+function snapshotFromPublicCreatorVideo(
+  id: string,
+  v: {
+    caption: string | null;
+    thumbnailUrl: string | null;
+    mediaUrl: string | null;
+    postUrl: string | null;
+    platform: string;
+    createdAt: Date;
+  },
+): ReferenceVideoSnapshot {
   return {
     title: v.caption,
-    thumbnailUrl: v.thumbnailUrl,
+    thumbnailUrl: selfHealingThumbUrl(id, "PUBLIC_CREATOR_VIDEO", v.thumbnailUrl),
     videoUrl: v.mediaUrl,
     postUrl: v.postUrl,
     platform: v.platform,
@@ -147,7 +164,7 @@ export async function linkReferenceVideo(
       await assertPostOwned(postId, userId);
       throw new ReferenceVideoNotFoundError();
     }
-    snapshot = snapshotFromTrendVideo(trend);
+    snapshot = snapshotFromTrendVideo(refId, trend);
   } else {
     const pcv = await prisma.publicCreatorVideo.findUnique({
       where: { id: refId },
@@ -164,7 +181,7 @@ export async function linkReferenceVideo(
       await assertPostOwned(postId, userId);
       throw new ReferenceVideoNotFoundError();
     }
-    snapshot = snapshotFromPublicCreatorVideo({
+    snapshot = snapshotFromPublicCreatorVideo(refId, {
       caption: pcv.caption,
       thumbnailUrl: pcv.thumbnailUrl,
       mediaUrl: pcv.mediaUrl,

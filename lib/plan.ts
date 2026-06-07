@@ -34,7 +34,7 @@ export type LimitCheckResult =
 export const PLAN_LIMITS = {
   FREE: { campaigns: 1, postsPerDay: 3, refreshesPerDay: 1, warmupsPerDay: 0 },
   PRO: { campaigns: 3, postsPerDay: 10, refreshesPerDay: 3, warmupsPerDay: 10 },
-  MAX: { campaigns: 7, postsPerDay: 25, refreshesPerDay: 5, warmupsPerDay: 25 },
+  MAX: { campaigns: 10, postsPerDay: 30, refreshesPerDay: 5, warmupsPerDay: 25 },
   ADMIN: {
     campaigns: Infinity,
     postsPerDay: Infinity,
@@ -181,6 +181,27 @@ export async function incrementPostUsage(_userId: string): Promise<void> {}
 
 /** Legacy no-op: campaign limits are counted from Campaign rows. */
 export async function incrementCampaignUsage(_userId: string): Promise<void> {}
+
+/**
+ * Returns the user's current campaign usage + their plan's campaign cap, so the
+ * UI can render an accurate "{used}/{limit}" and disable the create button at
+ * the limit. `limit` is null for unlimited (ADMIN). Honors active trials (which
+ * grant MAX limits) via the same effectivePlan() the backend gate uses.
+ */
+export async function getCampaignLimit(
+  userId: string,
+): Promise<{ used: number; limit: number | null }> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { plan: true, trialEndsAt: true },
+  });
+  if (!user) return { used: 0, limit: 0 };
+
+  const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
+  const rawLimit = PLAN_LIMITS[plan].campaigns;
+  const used = await prisma.campaign.count({ where: { userId } });
+  return { used, limit: rawLimit === Infinity ? null : rawLimit };
+}
 
 /**
  * Raw upload gate. Uploads no longer have a separate plan quota, but creating
