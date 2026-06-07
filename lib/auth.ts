@@ -101,7 +101,7 @@ export const authOptions: NextAuthOptions = {
         );
         if (!valid) return null;
 
-        return { id: user.id, email: user.email, name: user.name, image: user.image, role: user.role, adminRole: (user as { adminRole?: string }).adminRole ?? "USER", onboardingCompleted: user.onboardingCompleted };
+        return { id: user.id, email: user.email, name: user.name, image: user.image, role: user.role, adminRole: (user as { adminRole?: string }).adminRole ?? "USER", onboardingCompleted: user.onboardingCompleted, orgType: (user as { orgType?: string }).orgType ?? "BRAND" };
       },
     }),
   ],
@@ -224,6 +224,7 @@ export const authOptions: NextAuthOptions = {
         token.role = (user as { role?: string }).role ?? "CREATOR";
         token.adminRole = (user as { adminRole?: string }).adminRole ?? "USER";
         token.onboardingCompleted = (user as { onboardingCompleted?: boolean }).onboardingCompleted ?? false;
+        token.orgType = (user as { orgType?: string }).orgType ?? "BRAND";
         token.roleCheckedAt = Date.now();
       }
       if (account && user) token.id = user.id;
@@ -240,11 +241,12 @@ export const authOptions: NextAuthOptions = {
           try {
             const fresh = await prisma.user.findUnique({
               where: { id: token.id as string },
-              select: { role: true, adminRole: true },
+              select: { role: true, adminRole: true, orgType: true },
             });
             if (fresh) {
               token.role = fresh.role;
               token.adminRole = fresh.adminRole ?? "USER";
+              token.orgType = fresh.orgType;
             } else {
               // The user no longer exists (deleted as part of access
               // revocation). The JWT can't be force-invalidated here, but we
@@ -270,13 +272,14 @@ export const authOptions: NextAuthOptions = {
         const refreshId = token.id as string;
         const dbUser = await prisma.user.findUnique({
           where: { id: refreshId },
-          select: { image: true, role: true, adminRole: true, onboardingCompleted: true, brandName: true },
+          select: { image: true, role: true, adminRole: true, onboardingCompleted: true, brandName: true, orgType: true },
         });
         if (dbUser) {
           token.picture = dbUser.image;
           token.role = dbUser.role;
           token.adminRole = dbUser.adminRole ?? "USER";
           token.onboardingCompleted = dbUser.onboardingCompleted;
+          token.orgType = dbUser.orgType;
           token.roleCheckedAt = Date.now();
 
           if (dbUser.role === "BRAND") {
@@ -305,8 +308,9 @@ export const authOptions: NextAuthOptions = {
         if (userRole === "BRAND") {
           const brandUser = await prisma.user.findUnique({
             where: { id: user.id },
-            select: { brandName: true },
+            select: { brandName: true, orgType: true },
           });
+          token.orgType = brandUser?.orgType ?? "BRAND";
           token.teamMemberships = [
             { brandId: user.id, role: "OWNER", brandName: brandUser?.brandName ?? null },
           ];
@@ -332,12 +336,14 @@ export const authOptions: NextAuthOptions = {
           id?: string;
           role?: string;
           adminRole?: string;
+          orgType?: string;
           onboardingCompleted?: boolean;
           teamMemberships?: { brandId: string; role: string; brandName: string | null }[];
         };
         u.id = token.id as string;
         u.role = (token.role as string) ?? "CREATOR";
         u.adminRole = (token.adminRole as string) ?? "USER";
+        u.orgType = (token.orgType as string) ?? "BRAND";
         u.onboardingCompleted = (token.onboardingCompleted as boolean) ?? false;
         if (token.name) session.user.name = token.name as string;
         session.user.image = (token.picture as string | null) ?? null;
