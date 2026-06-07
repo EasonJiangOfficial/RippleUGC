@@ -35,6 +35,11 @@ export interface RouteClassification {
 export function classifyRoute(pathname: string): RouteClassification {
   const isAuthPage =
     pathname.startsWith("/login") ||
+    // The branded community sign-in page is a public auth entry point, but it
+    // does NOT start with "/login" (it's "/community/login"), so it must be
+    // listed explicitly — otherwise AppLayout treats it as a protected route
+    // and redirects unauthenticated visitors to /login (making it unreachable).
+    pathname === "/community/login" ||
     pathname.startsWith("/register") ||
     pathname === "/forgot-password";
   const isPreviewPage = pathname.startsWith("/preview");
