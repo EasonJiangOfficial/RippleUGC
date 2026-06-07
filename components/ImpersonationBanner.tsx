@@ -1,0 +1,152 @@
+"use client";
+
+/**
+ * Persistent read-only "View as" banner.
+ *
+ * Mounted once in the authenticated app shell (components/layout/AppLayout.tsx).
+ * The impersonation cookie is httpOnly, so this client component cannot read it
+ * directly — it fetches GET /api/community/impersonate/status to learn whether a
+ * live session is in effect and the impersonated creator's display name.
+ *
+ * While impersonating, the middleware blocks every non-GET /api/ request (the
+ * security boundary). This banner is the visible affordance: it shows
+ * "Viewing as <name> — read-only — Exit" and exposes the read-only state to the
+ * rest of the UI via `useImpersonation()` so action buttons can disable
+ * themselves. The Exit button POSTs /api/community/impersonate/exit (the one
+ * mutation allowed while impersonating) and returns the leader to their
+ * community dashboard.
+ *
+ * See docs/plans/community-feature.md.
+ */
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from "react";
+import { usePathname } from "next/navigation";
+import { Eye, LogOut } from "lucide-react";
+
+interface ImpersonationStatus {
+  impersonating: boolean;
+  name: string | null;
+}
+
+interface ImpersonationContextValue {
+  /** True while a live read-only "View as" session is in effect. */
+  readOnly: boolean;
+  /** Display name of the member being viewed, when impersonating. */
+  viewingName: string | null;
+}
+
+const ImpersonationContext = createContext<ImpersonationContextValue>({
+  readOnly: false,
+  viewingName: null,
+});
+
+/**
+ * Read the read-only impersonation state. Mutating action buttons across the
+ * creator UI can call this and disable themselves when `readOnly` is true.
+ * Returns `{ readOnly: false }` outside the provider (safe default).
+ */
+export function useImpersonation(): ImpersonationContextValue {
+  return useContext(ImpersonationContext);
+}
+
+const STATUS_PATH = "/api/community/impersonate/status";
+const EXIT_PATH = "/api/community/impersonate/exit";
+const LEADER_HOME = "/community/dashboard";
+
+/**
+ * Provider + banner. Wraps the app shell children so descendants can consult
+ * `useImpersonation()`, and renders the fixed banner when a session is live.
+ */
+export function ImpersonationBanner({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const pathname = usePathname();
+  const [status, setStatus] = useState<ImpersonationStatus>({
+    impersonating: false,
+    name: null,
+  });
+  const [exiting, setExiting] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch(STATUS_PATH, { cache: "no-store" });
+      if (!res.ok) {
+        setStatus({ impersonating: false, name: null });
+        return;
+      }
+      const data = (await res.json()) as Partial<ImpersonationStatus>;
+      setStatus({
+        impersonating: data.impersonating === true,
+        name: typeof data.name === "string" ? data.name : null,
+      });
+    } catch {
+      // Network/parse failure → assume not impersonating (fail closed for UX;
+      // the backend still enforces read-only regardless of this banner).
+      setStatus({ impersonating: false, name: null });
+    }
+  }, []);
+
+  // Re-check on mount and on every route change (entering /community/view/...
+  // sets the cookie before navigating into the creator dashboard).
+  useEffect(() => {
+    void refresh();
+  }, [refresh, pathname]);
+
+  const handleExit = useCallback(async () => {
+    if (exiting) return;
+    setExiting(true);
+    try {
+      await fetch(EXIT_PATH, { method: "POST" });
+    } catch {
+      // Even on failure, navigate away; the cookie is cleared server-side and
+      // a stale cookie simply yields no impersonation on the next read.
+    } finally {
+      // Full navigation so the now-cleared cookie is re-read by the server and
+      // the leader lands back on their own dashboard.
+      window.location.assign(LEADER_HOME);
+    }
+  }, [exiting]);
+
+  const value: ImpersonationContextValue = {
+    readOnly: status.impersonating,
+    viewingName: status.name,
+  };
+
+  return (
+    <ImpersonationContext.Provider value={value}>
+      {status.impersonating && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-x-0 top-0 z-[60] flex items-center justify-center gap-3 border-b border-amber-500/40 bg-amber-500 px-4 py-2 text-sm font-medium text-amber-950 shadow-md"
+        >
+          <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="truncate">
+            Viewing as{" "}
+            <span className="font-semibold">
+              {status.name ?? "member"}
+            </span>{" "}
+            — read-only
+          </span>
+          <button
+            type="button"
+            onClick={handleExit}
+            disabled={exiting}
+            className="ml-2 inline-flex items-center gap-1.5 rounded-md bg-amber-950/90 px-3 py-1 text-xs font-semibold text-amber-50 transition-colors hover:bg-amber-950 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            {exiting ? "Exiting…" : "Exit"}
+          </button>
+        </div>
+      )}
+      {children}
+    </ImpersonationContext.Provider>
+  );
+}

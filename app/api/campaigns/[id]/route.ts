@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { addHours, differenceInDays, isBefore } from "date-fns";
 import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { getPublicUrl } from "@/lib/storage";
 import { toNumOrNull } from "@/lib/money";
@@ -40,7 +41,7 @@ const patchSchema = z.object({
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;

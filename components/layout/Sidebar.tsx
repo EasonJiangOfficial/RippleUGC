@@ -23,11 +23,13 @@ import {
   Users,
   UserCog,
   Wrench,
+  Trophy,
   PanelLeftClose,
 } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 const creatorNavigation = [
   { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -45,6 +47,16 @@ const brandNavigation = [
   { name: "Dashboard", href: "/brand/dashboard", icon: LayoutDashboard },
   { name: "Creators", href: "/brand/creators", icon: Users },
   { name: "Creator Payments", href: "/brand/payments", icon: DollarSign },
+  { name: "Team", href: "/brand/team", icon: UserCog },
+  { name: "Settings", href: "/brand/settings", icon: Settings },
+];
+
+// COMMUNITY orgs are metrics-only: drops "Creator Payments" (no payouts /
+// pay-cycles) and surfaces the community dashboard + leaderboard instead.
+const communityNavigation = [
+  { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard },
+  { name: "Members", href: "/community/creators", icon: Users },
+  { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy },
   { name: "Team", href: "/brand/team", icon: UserCog },
   { name: "Settings", href: "/brand/settings", icon: Settings },
 ];
@@ -113,6 +125,12 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
 
   const userRole = (session?.user as { role?: string })?.role ?? "CREATOR";
   const isBrand = userRole === "BRAND";
+  // COMMUNITY orgs are BRAND-role accounts with orgType === "COMMUNITY". The
+  // orgType is propagated onto the session by the auth layer; until a session
+  // refresh lands it, nav falls back to the standard brand layout (documented
+  // acceptable lag, mirrors the existing role-refresh behavior in lib/auth.ts).
+  const orgType = (session?.user as { orgType?: string })?.orgType;
+  const isCommunity = isBrand && orgType === COMMUNITY_ORG_TYPE;
 
   // Fetch brand logo (only for brand users) — re-fetches on "brand-logo-updated"
   useEffect(() => {
@@ -145,11 +163,13 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
     planData.plan === "ADMIN" ||
     Boolean(planData.trial?.isTrialing);
   const PRO_ONLY_HREFS = new Set(["/inspiration", "/tools"]);
-  const navigation = isBrand
-    ? brandNavigation
-    : hasProAccess
-      ? creatorNavigation
-      : creatorNavigation.filter((n) => !PRO_ONLY_HREFS.has(n.href));
+  const navigation = isCommunity
+    ? communityNavigation
+    : isBrand
+      ? brandNavigation
+      : hasProAccess
+        ? creatorNavigation
+        : creatorNavigation.filter((n) => !PRO_ONLY_HREFS.has(n.href));
 
   const brandName = (session?.user as { brandName?: string | null })?.brandName ?? null;
   const userName = (isBrand && brandName) || session?.user?.name || session?.user?.email || "User";
@@ -196,7 +216,7 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
   return (
     <>
       <div className="flex h-16 shrink-0 items-center gap-2 px-5">
-        <Link href={isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
+        <Link href={isCommunity ? "/community/dashboard" : isBrand ? "/brand/dashboard" : "/dashboard"} className="flex items-center min-w-0 flex-1">
           {isBrand && brandLogoUrl ? (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -243,9 +263,12 @@ export const SidebarContent = ({ onNavigate, onCollapse }: SidebarContentProps) 
       <nav data-tutorial="sidebar-nav" className="flex flex-1 flex-col px-4 pt-4 pb-8 space-y-2 relative">
         <LayoutGroup>
           {navigation.map((item) => {
-            const isActive = item.href === "/dashboard" || item.href === "/brand/dashboard"
-              ? pathname === item.href
-              : pathname.startsWith(item.href);
+            const isActive =
+              item.href === "/dashboard" ||
+              item.href === "/brand/dashboard" ||
+              item.href === "/community/dashboard"
+                ? pathname === item.href
+                : pathname.startsWith(item.href);
             return (
               <Link
                 key={item.href}

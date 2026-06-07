@@ -8,6 +8,7 @@ import { Prisma } from "@prisma/client";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
+import { blockIfCommunityOrg } from "@/lib/community";
 
 const PAYMENT_METHODS = ["PAYPAL", "WISE", "GUSTO", "WIRE"] as const;
 
@@ -100,6 +101,10 @@ export async function POST(req: NextRequest) {
       { status: 403 }
     );
   }
+
+  // COMMUNITY orgs are metrics-only — no payment creation.
+  const communityBlocked = await blockIfCommunityOrg(userId!);
+  if (communityBlocked) return communityBlocked;
 
   let body: unknown;
   try {

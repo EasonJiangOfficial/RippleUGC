@@ -19,6 +19,7 @@ import {
   createPartnerReferral,
   isPartnerConfigured,
 } from "@/lib/payout/paypal-partner";
+import { blockIfCommunityOrg } from "@/lib/community";
 
 /**
  * Sign a CSRF state token binding brandId + timestamp with HMAC-SHA256.
@@ -76,6 +77,10 @@ export async function POST(req: NextRequest) {
       { status: 403 },
     );
   }
+
+  // COMMUNITY orgs are metrics-only — no payment integrations.
+  const communityBlocked = await blockIfCommunityOrg(brandId!);
+  if (communityBlocked) return communityBlocked;
 
   if (!isPartnerConfigured()) {
     return NextResponse.json(

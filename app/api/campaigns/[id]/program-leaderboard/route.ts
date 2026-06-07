@@ -9,7 +9,7 @@
  * brand program (BrandMembership) tied to the underlying brand.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNum } from "@/lib/money";
@@ -71,7 +71,7 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
   const { id: campaignId } = await params;

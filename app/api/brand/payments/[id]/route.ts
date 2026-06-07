@@ -6,6 +6,7 @@ import { z } from "zod";
 import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
+import { blockIfCommunityOrg } from "@/lib/community";
 
 const PAYMENT_STATUSES = [
   "PENDING",
@@ -41,6 +42,10 @@ export async function PATCH(
       { status: 403 },
     );
   }
+
+  // COMMUNITY orgs are metrics-only — no payment status mutations.
+  const communityBlocked = await blockIfCommunityOrg(userId!);
+  if (communityBlocked) return communityBlocked;
 
   const { id } = await params;
 

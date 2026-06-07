@@ -120,10 +120,17 @@ vi.mock("@/lib/prisma", () => {
     }),
   };
 
+  // Consumed by the community gating guard (blockIfCommunityOrg). The brand
+  // under test is a normal BRAND org, so the guard always passes through.
+  const user = {
+    findUnique: vi.fn(async () => ({ orgType: "BRAND" })),
+  };
+
   const prisma = {
     payment,
     creatorPayoutInfo,
     paymentTransaction,
+    user,
     $transaction: vi.fn(async (fnOrArr: unknown) => {
       if (typeof fnOrArr === "function") {
         return serialize(() => (fnOrArr as (p: unknown) => Promise<unknown>)(prisma));

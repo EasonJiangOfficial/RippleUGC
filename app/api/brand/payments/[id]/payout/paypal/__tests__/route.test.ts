@@ -28,6 +28,11 @@ const mockPrisma = vi.hoisted(() => ({
   paymentTransaction: {
     upsert: vi.fn(),
   },
+  // Consumed by the community gating guard (blockIfCommunityOrg). Default to a
+  // normal BRAND org so the guard passes through.
+  user: {
+    findUnique: vi.fn(async () => ({ orgType: "BRAND" })),
+  },
 }));
 
 vi.mock("@/lib/prisma", () => ({

@@ -5,7 +5,7 @@
  * to the client as a Server-Sent Event.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { createSubscriber } from "@/lib/redis-pubsub";
 import { prisma } from "@/lib/prisma";
 
@@ -16,7 +16,7 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;

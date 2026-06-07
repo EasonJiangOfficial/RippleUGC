@@ -7,7 +7,7 @@
  * even when disconnected so the UI can render them as inactive.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 
 type Params = { params: Promise<{ id: string }> };
@@ -72,7 +72,7 @@ function buildDateBuckets(rangeDays: number): Map<
 }
 
 export async function GET(req: NextRequest, { params }: Params) {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
   const { id } = await params;

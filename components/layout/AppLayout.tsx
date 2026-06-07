@@ -12,6 +12,7 @@ import { Menu, X, PanelLeft } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { HelpWidget } from "@/components/help/HelpWidget";
+import { ImpersonationBanner } from "@/components/ImpersonationBanner";
 import { classifyRoute, isShellLessRoute } from "@/lib/route-classification";
 
 export const AppLayout = ({ children }: { children: React.ReactNode }) => {
@@ -116,6 +117,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
   return (
     <ToastProvider>
       <ToastWrapper />
+      <ImpersonationBanner>
       <div className="flex h-screen overflow-hidden flex-col">
         {/* Mobile top bar — visible below lg */}
         <div className="flex items-center gap-3 px-4 h-14 shrink-0 glass-panel border-b border-themed lg:hidden">
@@ -217,6 +219,7 @@ export const AppLayout = ({ children }: { children: React.ReactNode }) => {
         )}
         <HelpWidget />
       </div>
+      </ImpersonationBanner>
     </ToastProvider>
   );
 };

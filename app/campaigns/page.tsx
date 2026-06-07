@@ -76,6 +76,11 @@ interface Campaign {
     brandName: string | null;
     brandLogo: string | null;
     brandColors: { primary?: string; secondary?: string } | null;
+    // Org sub-type. When "COMMUNITY", clicking the card opens the member-facing
+    // community view instead of the campaign detail. Optional because the
+    // /api/campaigns payload only carries it once that route includes it; until
+    // then the field is undefined and click-through behaves normally.
+    orgType?: "BRAND" | "COMMUNITY" | null;
   } | null;
   connectedAccounts: ConnectedAccount[];
   _count: {
@@ -157,6 +162,14 @@ function CampaignCard({
   const router = useRouter();
   const [hovered, setHovered] = useState(false);
 
+  // Community campaigns (brand org is COMMUNITY) open the member-facing
+  // community view; everything else opens the normal campaign detail.
+  const isCommunity = campaign.brand?.orgType === "COMMUNITY";
+  const destination = isCommunity
+    ? `/communities/${campaign.id}`
+    : `/campaigns/${campaign.id}`;
+  const openCampaign = () => router.push(destination);
+
   return (
     <div
       className="relative z-0"
@@ -194,10 +207,10 @@ function CampaignCard({
         onKeyDown={(e: React.KeyboardEvent) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            router.push(`/campaigns/${campaign.id}`);
+            openCampaign();
           }
         }}
-        onClick={() => router.push(`/campaigns/${campaign.id}`)}
+        onClick={openCampaign}
       >
         <div
           className="w-full h-1 rounded-full mb-5 opacity-80"

@@ -1,0 +1,44 @@
+/**
+ * Edge-safe read-only mutation guard for the impersonation surface.
+ *
+ * This lives in its OWN module — separate from `impersonation.ts` — because it
+ * is imported by `middleware.ts`, which runs in the **Edge runtime**.
+ * `impersonation.ts` imports Prisma (and next-auth/jwt), neither of which can be
+ * bundled into Edge; importing the guard from there fails `next build`. This
+ * module imports only `next/server` + the (jose-only) cookie constant, so it is
+ * Edge-safe.
+ */
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+import { IMPERSONATION_COOKIE } from "@/lib/community/cookie";
+
+/** Route that must remain reachable WHILE impersonating (the exit handler). */
+export const IMPERSONATION_EXIT_PATH = "/api/community/impersonate/exit";
+
+/**
+ * Hard read-only boundary for the impersonation surface.
+ *
+ * If an impersonation cookie is present AND the request method is non-GET (and
+ * the path is not the exit handler), returns a 403 NextResponse; else `null`.
+ * Cookie *presence* is sufficient here (cheap, Edge-safe) — the full
+ * signature/leader checks happen in `resolveImpersonation` on reads. The exit
+ * route is exempt so a leader can always end the session.
+ */
+export function assertNotImpersonatingMutation(
+  req: NextRequest,
+): NextResponse | null {
+  const method = req.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+    return null;
+  }
+  const hasCookie = req.cookies.has(IMPERSONATION_COOKIE);
+  if (!hasCookie) return null;
+
+  const path = req.nextUrl.pathname;
+  if (path === IMPERSONATION_EXIT_PATH) return null;
+
+  return NextResponse.json(
+    { error: "Read-only session — action blocked while viewing as a member" },
+    { status: 403 },
+  );
+}

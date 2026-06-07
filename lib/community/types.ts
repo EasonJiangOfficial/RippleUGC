@@ -1,0 +1,79 @@
+/**
+ * Shared named TS types for the Community feature.
+ *
+ * A Community is a `User` with `role = BRAND` and `orgType = COMMUNITY`.
+ * Community is a LAYER ABOVE BRANDS: every aggregation groups by member
+ * `userId` across ALL their campaigns/brands, never a single `campaignId`.
+ *
+ * Money MUST NEVER reach the member-facing path — that is enforced here by
+ * type (the member-facing `CommunityMemberRow` has no earnings field) and by
+ * test. Leader-facing earnings live in a separate `*WithEarnings` shape.
+ *
+ * See docs/plans/community-feature.md.
+ */
+
+/** Leaderboard / aggregation time window. */
+export type LeaderboardWindow = "7d" | "30d" | "all";
+
+/**
+ * One member's cross-brand activity rollup. NO earnings field by design —
+ * this is the shape both the leader and the member-facing paths render.
+ * Leader-facing earnings are layered on separately (see
+ * `CommunityMemberRowWithEarnings`) so money can never leak to members.
+ */
+export interface CommunityMemberRow {
+  creatorId: string;
+  name: string | null;
+  image: string | null;
+  totalViews: number;
+  videoCount: number;
+  brandCount: number;
+  /** Distinct brand names across the member's campaigns (brandId != null). */
+  brands: string[];
+}
+
+/**
+ * Leader-only extension of {@link CommunityMemberRow} carrying read-only
+ * earnings METRICS (no payout processing). `totalEarnings` is a plain number
+ * already serialized from Prisma.Decimal via `toNum` at the boundary.
+ */
+export interface CommunityMemberRowWithEarnings extends CommunityMemberRow {
+  totalEarnings: number;
+}
+
+/** A single ranked leaderboard entry (no money). */
+export interface CommunityLeaderboardEntry {
+  rank: number;
+  creatorId: string;
+  name: string | null;
+  image: string | null;
+  totalViews: number;
+  videoCount: number;
+}
+
+/** Leader dashboard response. Members array MAY carry earnings (leader only). */
+export interface CommunityDashboardResponse {
+  communityName: string;
+  totalMembers: number;
+  totalVideos: number;
+  totalViews: number;
+  members: CommunityMemberRowWithEarnings[];
+  leaderboard: CommunityLeaderboardEntry[];
+}
+
+/** Member-facing community response. NO money anywhere. */
+export interface CommunityMemberFacingResponse {
+  communityName: string;
+  totalMembers: number;
+  totalVideos: number;
+  totalViews: number;
+  members: CommunityMemberRow[];
+  leaderboard: CommunityLeaderboardEntry[];
+}
+
+/** Signed payload carried in the `rc_impersonate` httpOnly cookie. */
+export interface ImpersonationClaim {
+  sessionId: string;
+  leaderId: string;
+  creatorId: string;
+}

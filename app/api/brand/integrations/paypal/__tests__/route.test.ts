@@ -15,6 +15,10 @@ const mocks = vi.hoisted(() => ({
       upsert: vi.fn(),
       updateMany: vi.fn(),
     },
+    // Consumed by the community gating guard (blockIfCommunityOrg).
+    user: {
+      findUnique: vi.fn(),
+    },
   },
   requireBrandSession: vi.fn(),
   encrypt: vi.fn(),
@@ -70,6 +74,8 @@ describe("POST /api/brand/integrations/paypal", () => {
     vi.clearAllMocks();
     mocks.encrypt.mockImplementation((value: string) => `enc(${value})`);
     mocks.prisma.paymentIntegration.upsert.mockResolvedValue({});
+    // Default: acting org is a normal BRAND (gating guard passes through).
+    mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -283,6 +289,8 @@ describe("DELETE /api/brand/integrations/paypal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.prisma.paymentIntegration.updateMany.mockResolvedValue({ count: 1 });
+    // Default: acting org is a normal BRAND (gating guard passes through).
+    mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
   });
 
   it("returns 403 for MANAGER", async () => {

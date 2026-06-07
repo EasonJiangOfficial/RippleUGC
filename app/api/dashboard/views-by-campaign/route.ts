@@ -6,7 +6,7 @@
  *   range - 7 | 30 | 90 (days, default 30)
  */
 import { NextRequest, NextResponse } from "next/server";
-import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community";
 import { prisma } from "@/lib/prisma";
 import {
   utcDateKey,
@@ -23,7 +23,7 @@ const UNCATEGORIZED_CAMPAIGN = {
 } as const;
 
 export async function GET(req: NextRequest) {
-  const { userId, error } = await requireSession();
+  const { actingUserId: userId, error } = await resolveActingUserId();
   if (error) return error;
 
   const rangeParam = Number(req.nextUrl.searchParams.get("range") ?? "30");

@@ -11,6 +11,7 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encrypt";
 import { paypalTestConnection } from "@/lib/payout/paypal-client";
+import { blockIfCommunityOrg } from "@/lib/community";
 
 const paypalSaveSchema = z.object({
   clientId: z.string().trim().min(1, "Client ID is required"),
@@ -28,6 +29,10 @@ export async function POST(req: NextRequest) {
       { status: 403 },
     );
   }
+
+  // COMMUNITY orgs are metrics-only — no payment integrations.
+  const communityBlocked = await blockIfCommunityOrg(brandId!);
+  if (communityBlocked) return communityBlocked;
 
   let raw: unknown;
   try {
@@ -116,6 +121,10 @@ export async function DELETE() {
       { status: 403 },
     );
   }
+
+  // COMMUNITY orgs are metrics-only — no payment integrations.
+  const communityBlocked = await blockIfCommunityOrg(brandId!);
+  if (communityBlocked) return communityBlocked;
 
   // Soft-disconnect: flip status to DISCONNECTED but RETAIN the encrypted
   // credentials so we can still verify delayed PayPal webhook signatures for

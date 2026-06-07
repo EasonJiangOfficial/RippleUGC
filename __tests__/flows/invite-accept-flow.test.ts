@@ -212,6 +212,10 @@ vi.mock("@/lib/prisma", () => {
     scheduledPost: {
       findMany: vi.fn(async () => []),
     },
+    // brand/creators now sources views from PlatformPost (lib/brand-view-stats).
+    platformPost: {
+      findMany: vi.fn(async () => []),
+    },
     postTarget: {
       groupBy: vi.fn(async () => []),
       aggregate: vi.fn(async () => ({ _sum: { viewCount: 0 } })),
