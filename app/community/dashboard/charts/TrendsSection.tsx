@@ -10,6 +10,7 @@
  * `./chart-kit`. Every chart is `ResponsiveContainer`-wrapped with themed axes,
  * tooltips, and empty states. Earnings are read-only METRICS (leader path).
  */
+import type { ReactNode } from "react";
 import {
   AreaChart,
   Area,
@@ -52,6 +53,8 @@ import {
 
 interface TrendsSectionProps {
   trends: TrendsData;
+  /** Section-scoped control rendered on the heading (the 30d/90d window toggle). */
+  windowControl?: ReactNode;
 }
 
 function windowLabel(window: TrendsData["window"]): string {
@@ -63,7 +66,7 @@ function allZero(values: number[]): boolean {
   return values.every((v) => !v);
 }
 
-export function TrendsSection({ trends }: TrendsSectionProps) {
+export function TrendsSection({ trends, windowControl }: TrendsSectionProps) {
   const { window, viewsByPlatform, cadence, earnings, newMembers } = trends;
   const span = windowLabel(window);
 
@@ -88,7 +91,11 @@ export function TrendsSection({ trends }: TrendsSectionProps) {
 
   return (
     <section className="space-y-5">
-      <SectionHeading eyebrow="Trends" title="Reach & growth over time" />
+      <SectionHeading
+        eyebrow="Trends"
+        title="Reach & growth over time"
+        action={windowControl}
+      />
 
       {/* (1) Views over time, stacked by platform — full-width lead chart. */}
       <ChartCard
@@ -398,14 +405,17 @@ export function TrendsSection({ trends }: TrendsSectionProps) {
 interface SectionHeadingProps {
   eyebrow: string;
   title: string;
+  /** Optional right-aligned control (e.g. the Trends window toggle). */
+  action?: ReactNode;
 }
 
 /**
  * Section band header: a small uppercase kicker stacked above a confident
  * title, with a short accent rule. Breaks the long dashboard into scannable,
  * editorial bands and sets the strong-weight type hierarchy for the section.
+ * An optional `action` slot sits opposite the title for a section-scoped control.
  */
-export function SectionHeading({ eyebrow, title }: SectionHeadingProps) {
+export function SectionHeading({ eyebrow, title, action }: SectionHeadingProps) {
   return (
     <div className="flex items-center gap-3">
       <span
@@ -421,6 +431,7 @@ export function SectionHeading({ eyebrow, title }: SectionHeadingProps) {
           {title}
         </h2>
       </div>
+      {action && <div className="ml-auto shrink-0">{action}</div>}
     </div>
   );
 }

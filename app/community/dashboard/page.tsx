@@ -79,11 +79,6 @@ type SortKey =
   | "totalEarnings";
 type SortDir = "asc" | "desc";
 
-const WINDOWS: { value: DashboardWindow; label: string }[] = [
-  { value: "30d", label: "30 days" },
-  { value: "90d", label: "90 days" },
-];
-
 function formatCurrency(n: number): string {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -215,7 +210,10 @@ export default function CommunityDashboardPage() {
     );
   }
 
-  if (isLoading || !data) {
+  // Only blank to the skeleton on the FIRST load (no data yet). A window-toggle
+  // or Refresh refetch keeps the current dashboard on screen (Refresh button
+  // spins, trend toggle dims) so the page doesn't flash to skeleton each time.
+  if (!data) {
     return <DashboardSkeleton />;
   }
 
@@ -227,7 +225,7 @@ export default function CommunityDashboardPage() {
           <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
             Community analytics
           </p>
-          <h1 className="text-3xl font-bold tracking-tight text-themed">
+          <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
             {data.communityName}{" "}
             <span className="font-display italic text-blue-600 dark:text-blue-400">
               community
@@ -239,44 +237,33 @@ export default function CommunityDashboardPage() {
             campaigns
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg surface-secondary p-0.5">
-            {WINDOWS.map((w) => (
-              <button
-                key={w.value}
-                type="button"
-                onClick={() => setWindow(w.value)}
-                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  window === w.value
-                    ? "bg-[var(--surface)] text-themed shadow-sm"
-                    : "text-themed-muted hover:text-themed"
-                }`}
-              >
-                {w.label}
-              </button>
-            ))}
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="border border-themed"
-            onClick={() => fetchData(window)}
-          >
-            <RefreshCw className="h-4 w-4 mr-2" />
-            Refresh
-          </Button>
-        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="border border-themed"
+          onClick={() => fetchData(window)}
+          disabled={isLoading}
+        >
+          <RefreshCw
+            className={`h-4 w-4 mr-2 ${isLoading ? "animate-spin" : ""}`}
+          />
+          {isLoading ? "Refreshing…" : "Refresh"}
+        </Button>
       </div>
 
       {/* Hero KPI row (visual 16) — eager, recharts-free. */}
       <HeroKpiRow hero={data.hero} />
 
-      {/* The 16 visuals — lazy recharts bundle. */}
+      {/* The 16 visuals — lazy recharts bundle. The 30d/90d toggle lives on the
+          Trends heading inside this module (it scopes the trend series only). */}
       <DashboardCharts
         trends={data.trends}
         creators={data.creators}
         campaigns={data.campaigns}
         content={data.content}
+        window={window}
+        onWindowChange={setWindow}
+        isRefreshing={isLoading}
       />
 
       {/* Existing leaderboard with its own window toggle. */}

@@ -27,6 +27,7 @@ import {
 } from "recharts";
 import type {
   DashboardPlatform,
+  DashboardWindow,
   KpiDelta,
   MomentumRow,
 } from "@/lib/community/dashboard-types";
@@ -539,5 +540,53 @@ export function RankedBarList({ items, limit = 8 }: RankedBarListProps) {
         );
       })}
     </ul>
+  );
+}
+
+// ─────────────────────────────── WindowToggle ───────────────────────────
+
+const WINDOW_OPTIONS: { value: DashboardWindow; label: string }[] = [
+  { value: "30d", label: "30d" },
+  { value: "90d", label: "90d" },
+];
+
+interface WindowToggleProps {
+  value: DashboardWindow;
+  onChange: (w: DashboardWindow) => void;
+  /** Dim + ignore clicks while a refetch is in flight. */
+  disabled?: boolean;
+}
+
+/**
+ * Segmented 30d/90d control that scopes the TIME-SERIES trend range. Lives on the
+ * Trends section heading (not the page header) so its scope is self-evident — the
+ * all-time hero KPIs and the all-time creators/campaigns/content bands are
+ * intentionally NOT affected by it.
+ */
+export function WindowToggle({ value, onChange, disabled }: WindowToggleProps) {
+  return (
+    <div
+      role="group"
+      aria-label="Trend range"
+      className={`flex items-center gap-1 rounded-lg surface-secondary p-0.5 transition-opacity ${
+        disabled ? "pointer-events-none opacity-60" : ""
+      }`}
+    >
+      {WINDOW_OPTIONS.map((w) => (
+        <button
+          key={w.value}
+          type="button"
+          aria-pressed={value === w.value}
+          onClick={() => onChange(w.value)}
+          className={`nums rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+            value === w.value
+              ? "bg-[var(--surface)] text-themed shadow-sm"
+              : "text-themed-muted hover:text-themed"
+          }`}
+        >
+          {w.label}
+        </button>
+      ))}
+    </div>
   );
 }

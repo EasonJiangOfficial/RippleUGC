@@ -18,17 +18,25 @@ import type {
   CreatorsHealthData,
   CampaignsData,
   ContentData,
+  DashboardWindow,
 } from "@/lib/community/dashboard-types";
 import { TrendsSection } from "./TrendsSection";
 import { CreatorsSection } from "./CreatorsSection";
 import { CampaignsSection } from "./CampaignsSection";
 import { ContentSection } from "./ContentSection";
+import { WindowToggle } from "./chart-kit";
 
 interface DashboardChartsProps {
   trends: TrendsData;
   creators: CreatorsHealthData;
   campaigns: CampaignsData;
   content: ContentData;
+  /** Selected trend window (scopes the Trends band only). */
+  window: DashboardWindow;
+  /** Change the trend window — triggers a refetch in the parent page. */
+  onWindowChange: (w: DashboardWindow) => void;
+  /** A refetch is in flight (dims the toggle so rapid double-clicks no-op). */
+  isRefreshing?: boolean;
 }
 
 export default function DashboardCharts({
@@ -36,10 +44,22 @@ export default function DashboardCharts({
   creators,
   campaigns,
   content,
+  window,
+  onWindowChange,
+  isRefreshing,
 }: DashboardChartsProps) {
   return (
     <div className="space-y-10">
-      <TrendsSection trends={trends} />
+      <TrendsSection
+        trends={trends}
+        windowControl={
+          <WindowToggle
+            value={window}
+            onChange={onWindowChange}
+            disabled={isRefreshing}
+          />
+        }
+      />
       <CreatorsSection creators={creators} />
       <CampaignsSection campaigns={campaigns} />
       <ContentSection content={content} />
