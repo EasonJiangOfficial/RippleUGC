@@ -41,6 +41,8 @@ import {
   axisTick,
   axisInterval,
   chartTooltipStyle,
+  chartTooltipItemStyle,
+  chartTooltipLabelStyle,
   fmtCompact,
   fmtCurrency,
   fmtCurrencyCompact,
@@ -85,15 +87,15 @@ export function TrendsSection({ trends }: TrendsSectionProps) {
   const membersEmpty = allZero(membersData.map((p) => p.joined));
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-5">
       <SectionHeading eyebrow="Trends" title="Reach & growth over time" />
 
       {/* (1) Views over time, stacked by platform — full-width lead chart. */}
       <ChartCard
         title="Views by platform"
-        subtitle={`Daily PlatformPost views, stacked by platform · ${span}`}
+        subtitle={`Daily views, stacked by platform · ${span}`}
         icon={Layers}
-        iconColor="text-cyan-500 dark:text-cyan-400"
+        accent="var(--chart-views)"
         height={300}
         delay={0.05}
       >
@@ -154,6 +156,8 @@ export function TrendsSection({ trends }: TrendsSectionProps) {
               />
               <Tooltip
                 contentStyle={chartTooltipStyle}
+                itemStyle={chartTooltipItemStyle}
+                labelStyle={chartTooltipLabelStyle}
                 formatter={(v, name) => [
                   Number(v ?? 0).toLocaleString(),
                   PLATFORM_LABELS[name as keyof typeof PLATFORM_LABELS] ??
@@ -162,11 +166,18 @@ export function TrendsSection({ trends }: TrendsSectionProps) {
               />
               <Legend
                 iconType="circle"
-                wrapperStyle={{ fontSize: 12, color: "var(--glass-text-dim)" }}
-                formatter={(value) =>
-                  PLATFORM_LABELS[value as keyof typeof PLATFORM_LABELS] ??
-                  value
-                }
+                iconSize={8}
+                wrapperStyle={{
+                  fontSize: 12,
+                  color: "var(--glass-text-muted)",
+                  paddingTop: 8,
+                }}
+                formatter={(value) => (
+                  <span style={{ color: "var(--glass-text-muted)" }}>
+                    {PLATFORM_LABELS[value as keyof typeof PLATFORM_LABELS] ??
+                      value}
+                  </span>
+                )}
               />
               {PLATFORM_ORDER.map((p) => (
                 <Area
@@ -185,13 +196,13 @@ export function TrendsSection({ trends }: TrendsSectionProps) {
       </ChartCard>
 
       {/* 3-up: cadence · earnings · new members. */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* (2) Posting cadence. */}
         <ChartCard
           title="Posting cadence"
           subtitle={`Posts per day · ${span}`}
           icon={CalendarDays}
-          iconColor="text-violet-500 dark:text-violet-400"
+          accent="var(--chart-videos)"
           height={220}
           delay={0.1}
         >
@@ -225,6 +236,9 @@ export function TrendsSection({ trends }: TrendsSectionProps) {
                 />
                 <Tooltip
                   contentStyle={chartTooltipStyle}
+                  itemStyle={chartTooltipItemStyle}
+                  labelStyle={chartTooltipLabelStyle}
+                  cursor={{ fill: "var(--surface-hover)", radius: 4 }}
                   formatter={(v) => [Number(v ?? 0), "Posts"]}
                 />
                 <Bar
@@ -243,7 +257,7 @@ export function TrendsSection({ trends }: TrendsSectionProps) {
           title="Earnings over time"
           subtitle={`Accrued per day · ${span}`}
           icon={DollarSign}
-          iconColor="text-emerald-500 dark:text-emerald-400"
+          accent="var(--chart-earnings)"
           height={220}
           delay={0.15}
         >
@@ -294,6 +308,8 @@ export function TrendsSection({ trends }: TrendsSectionProps) {
                 />
                 <Tooltip
                   contentStyle={chartTooltipStyle}
+                  itemStyle={chartTooltipItemStyle}
+                  labelStyle={chartTooltipLabelStyle}
                   formatter={(v) => [fmtCurrency(Number(v ?? 0)), "Earnings"]}
                 />
                 <Area
@@ -313,7 +329,7 @@ export function TrendsSection({ trends }: TrendsSectionProps) {
           title="New members"
           subtitle={`Joins per day + cumulative · ${span}`}
           icon={UserPlus}
-          iconColor="text-indigo-500 dark:text-indigo-400"
+          accent="var(--chart-members)"
           height={220}
           delay={0.2}
         >
@@ -347,6 +363,8 @@ export function TrendsSection({ trends }: TrendsSectionProps) {
                 />
                 <Tooltip
                   contentStyle={chartTooltipStyle}
+                  itemStyle={chartTooltipItemStyle}
+                  labelStyle={chartTooltipLabelStyle}
                   formatter={(v, name) => [
                     Number(v ?? 0),
                     name === "cumulative" ? "Total members" : "Joined",
@@ -382,14 +400,27 @@ interface SectionHeadingProps {
   title: string;
 }
 
-/** Small section label used to break the dashboard into scannable bands. */
+/**
+ * Section band header: a small uppercase kicker stacked above a confident
+ * title, with a short accent rule. Breaks the long dashboard into scannable,
+ * editorial bands and sets the strong-weight type hierarchy for the section.
+ */
 export function SectionHeading({ eyebrow, title }: SectionHeadingProps) {
   return (
-    <div className="flex items-baseline gap-3">
-      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-600 dark:text-blue-400">
-        {eyebrow}
-      </span>
-      <h2 className="text-lg font-bold tracking-tight text-themed">{title}</h2>
+    <div className="flex items-center gap-3">
+      <span
+        aria-hidden
+        className="h-8 w-1 rounded-full"
+        style={{ background: "var(--color-primary)" }}
+      />
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+          {eyebrow}
+        </p>
+        <h2 className="text-xl font-bold leading-tight tracking-tight text-themed">
+          {title}
+        </h2>
+      </div>
     </div>
   );
 }

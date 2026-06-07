@@ -29,9 +29,8 @@ interface KpiSpec {
   value: string;
   delta: KpiDelta;
   icon: ComponentType<{ className?: string }>;
-  /** Accent hue for the icon chip + top hairline. */
+  /** Accent hue (a `--chart-*` var) for the icon chip + top hairline. */
   accent: string;
-  iconClass: string;
 }
 
 export function HeroKpiRow({ hero }: HeroKpiRowProps) {
@@ -42,7 +41,6 @@ export function HeroKpiRow({ hero }: HeroKpiRowProps) {
       delta: hero.deltas.members,
       icon: Users,
       accent: ACCENT.members,
-      iconClass: "text-indigo-500 dark:text-indigo-400",
     },
     {
       label: "Videos",
@@ -50,7 +48,6 @@ export function HeroKpiRow({ hero }: HeroKpiRowProps) {
       delta: hero.deltas.videos,
       icon: Video,
       accent: ACCENT.videos,
-      iconClass: "text-violet-500 dark:text-violet-400",
     },
     {
       label: "Views",
@@ -58,7 +55,6 @@ export function HeroKpiRow({ hero }: HeroKpiRowProps) {
       delta: hero.deltas.views,
       icon: Eye,
       accent: ACCENT.views,
-      iconClass: "text-cyan-500 dark:text-cyan-400",
     },
     {
       label: "Earnings",
@@ -66,21 +62,35 @@ export function HeroKpiRow({ hero }: HeroKpiRowProps) {
       delta: hero.deltas.earnings,
       icon: DollarSign,
       accent: ACCENT.earnings,
-      iconClass: "text-emerald-500 dark:text-emerald-400",
     },
   ];
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
       {cards.map((card, i) => {
         const Icon = card.icon;
+        const isUp = card.delta.direction === "up";
+        const isDown = card.delta.direction === "down";
+        const deltaTone =
+          card.delta.deltaPct === null
+            ? "text-themed-dim"
+            : isUp
+              ? "text-emerald-600 dark:text-emerald-400"
+              : isDown
+                ? "text-rose-600 dark:text-rose-400"
+                : "text-themed-dim";
+
         return (
           <motion.div
             key={card.label}
-            initial={{ opacity: 0, y: 14 }}
+            initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: "easeOut", delay: i * 0.06 }}
-            className="surface-card relative overflow-hidden p-5"
+            transition={{
+              duration: 0.45,
+              ease: [0.16, 1, 0.3, 1],
+              delay: i * 0.07,
+            }}
+            className="chart-card relative flex flex-col overflow-hidden p-5 sm:p-6"
           >
             {/* Accent hairline + soft corner glow for hierarchy. */}
             <span
@@ -90,36 +100,44 @@ export function HeroKpiRow({ hero }: HeroKpiRowProps) {
             />
             <span
               aria-hidden
-              className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full opacity-[0.12] blur-2xl"
+              className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full opacity-[0.10] blur-2xl"
               style={{ background: card.accent }}
             />
 
-            <div className="flex items-center justify-between">
+            <div className="flex items-start justify-between">
+              {/* Eyebrow label */}
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-themed-dim">
+                {card.label}
+              </p>
               <span
-                className="inline-flex h-9 w-9 items-center justify-center rounded-xl"
-                style={{ background: `${card.accent}1A` }}
+                aria-hidden
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                style={{
+                  background: `color-mix(in srgb, ${card.accent} 14%, transparent)`,
+                  color: card.accent,
+                }}
               >
-                <Icon className={`h-5 w-5 ${card.iconClass}`} />
+                <Icon className="h-[18px] w-[18px]" />
               </span>
+            </div>
+
+            {/* The focal number — large, heavy, tabular. */}
+            <p className="nums mt-3 text-[40px] font-bold leading-none tracking-tight text-themed">
+              {card.value}
+            </p>
+
+            {/* Delta + comparison period on one quiet line. */}
+            <div className="mt-3 flex items-center gap-2">
               <DeltaPill
                 direction={card.delta.direction}
                 deltaPct={card.delta.deltaPct}
               />
+              <span className={`text-[11px] font-medium ${deltaTone}`}>
+                {card.delta.deltaPct === null
+                  ? "new this period"
+                  : "vs. prior 30 days"}
+              </span>
             </div>
-
-            <p className="mt-4 text-xs font-medium uppercase tracking-wide text-themed-dim">
-              {card.label}
-            </p>
-            <p className="mt-1 text-3xl font-bold tracking-tight text-themed tabular-nums">
-              {card.value}
-            </p>
-            <p className="mt-1 text-[11px] text-themed-dim">
-              {card.delta.deltaPct === null
-                ? "vs. prior 30 days"
-                : `${fmtCompact(card.delta.current)} this 30d vs ${fmtCompact(
-                    card.delta.previous,
-                  )} prior`}
-            </p>
           </motion.div>
         );
       })}

@@ -32,6 +32,8 @@ import {
   RankedBarList,
   axisTick,
   chartTooltipStyle,
+  chartTooltipItemStyle,
+  chartTooltipLabelStyle,
   fmtCompact,
   fmtCurrency,
   seqColor,
@@ -86,7 +88,7 @@ export function CampaignsSection({ campaigns }: CampaignsSectionProps) {
   }));
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-5">
       <SectionHeading eyebrow="Campaigns" title="Program performance" />
 
       {/* (9) Per-campaign performance — lead chart, horizontal bars by views. */}
@@ -94,7 +96,7 @@ export function CampaignsSection({ campaigns }: CampaignsSectionProps) {
         title="Campaign performance"
         subtitle="Views per campaign across all members (top 8)"
         icon={Megaphone}
-        iconColor="text-indigo-500 dark:text-indigo-400"
+        accent="var(--chart-1)"
         height={Math.max(220, perfData.length * 44 + 24)}
         delay={0.05}
       >
@@ -132,8 +134,10 @@ export function CampaignsSection({ campaigns }: CampaignsSectionProps) {
                 width={120}
               />
               <Tooltip
-                cursor={{ fill: "var(--surface-hover)" }}
+                cursor={{ fill: "var(--surface-hover)", radius: 4 }}
                 contentStyle={chartTooltipStyle}
+                itemStyle={chartTooltipItemStyle}
+                labelStyle={chartTooltipLabelStyle}
                 formatter={(v, _name, entry) => {
                   const row = entry?.payload as
                     | { videos?: number; earnings?: number; creatorCount?: number }
@@ -158,13 +162,13 @@ export function CampaignsSection({ campaigns }: CampaignsSectionProps) {
         )}
       </ChartCard>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* (10) Creators per campaign. */}
         <ChartCard
           title="Creators per campaign"
           subtitle="Distinct creators placed in each"
           icon={Users}
-          iconColor="text-cyan-500 dark:text-cyan-400"
+          accent="var(--chart-views)"
           height={260}
           delay={0.1}
         >
@@ -180,7 +184,7 @@ export function CampaignsSection({ campaigns }: CampaignsSectionProps) {
           title="Brand breakdown"
           subtitle="Views by brand members work with"
           icon={Building2}
-          iconColor="text-violet-500 dark:text-violet-400"
+          accent="var(--chart-videos)"
           height={260}
           delay={0.15}
         >
@@ -196,7 +200,7 @@ export function CampaignsSection({ campaigns }: CampaignsSectionProps) {
           title="Campaign leaderboard"
           subtitle="Ranked, re-sortable"
           icon={Trophy}
-          iconColor="text-amber-500 dark:text-amber-400"
+          accent="var(--chart-5)"
           height={260}
           delay={0.2}
         >
@@ -246,25 +250,34 @@ function CampaignLeaderboard({ entries }: CampaignLeaderboardProps) {
           ))}
         </div>
       </div>
-      <ul className="flex-1 space-y-2 overflow-y-auto pr-1">
-        {ranked.map((e) => (
-          <li
-            key={e.campaign}
-            className="flex items-center gap-3 rounded-lg px-1.5 py-1.5 hover:bg-[var(--surface-hover)]"
-          >
-            <span className="w-6 shrink-0 text-center text-xs font-bold text-themed-dim tabular-nums">
-              {e.displayRank}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-themed">
-              {e.campaign}
-            </span>
-            <span className="shrink-0 text-sm font-semibold text-themed tabular-nums">
-              {metric === "views"
-                ? `${fmtCompact(e.views)} views`
-                : fmtCurrency(e.earnings)}
-            </span>
-          </li>
-        ))}
+      <ul className="flex-1 space-y-1 overflow-y-auto pr-1">
+        {ranked.map((e) => {
+          const isPodium = e.displayRank <= 3;
+          return (
+            <li
+              key={e.campaign}
+              className="flex items-center gap-3 rounded-lg px-1.5 py-1.5 transition-colors hover:bg-[var(--surface-hover)]"
+            >
+              <span
+                className={`nums inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold ${
+                  isPodium
+                    ? "bg-[color-mix(in_srgb,var(--chart-5)_16%,transparent)] text-amber-600 dark:text-amber-400"
+                    : "bg-[var(--surface-secondary)] text-themed-dim"
+                }`}
+              >
+                {e.displayRank}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-themed">
+                {e.campaign}
+              </span>
+              <span className="nums shrink-0 text-sm font-semibold text-themed">
+                {metric === "views"
+                  ? `${fmtCompact(e.views)} views`
+                  : fmtCurrency(e.earnings)}
+              </span>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

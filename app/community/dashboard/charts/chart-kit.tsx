@@ -12,7 +12,7 @@
  *  - `SEQUENTIAL` — categorical palette for campaign/brand bars
  *  - `fmtCompact` / `fmtCurrency` / `fmtPct` — readable axis + tooltip labels
  *  - `chartTooltipStyle` / `axisTick` — themed recharts props (CSS-var driven)
- *  - `ChartCard` — the titled GlassCard shell (mirrors CommunityCharts.tsx)
+ *  - `ChartCard` — the titled `.chart-card` shell (tinted icon + header + body)
  *  - `ChartEmpty` — tasteful empty state inside a chart body
  *  - `Avatar` / `DeltaPill` / `RankedRow` — list-visual building blocks
  */
@@ -25,7 +25,6 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { GlassCard } from "@/components/ui/GlassCard";
 import type {
   DashboardPlatform,
   KpiDelta,
@@ -33,12 +32,18 @@ import type {
 } from "@/lib/community/dashboard-types";
 
 // ───────────────────────────── palette ──────────────────────────────────
+//
+// One harmonized data-viz palette, defined ONCE in app/globals.css as
+// `--chart-*` CSS variables and referenced here via `var()`. recharts accepts
+// `var(...)` for SVG `fill`/`stroke`, so every visual is automatically
+// theme-aware (light/dark) without per-chart color logic. Keeping the source of
+// truth in CSS means the whole dashboard re-themes from one place.
 
 /** Brand colors for the per-platform splits (visuals 1, 14). */
 export const PLATFORM_COLORS: Record<DashboardPlatform, string> = {
-  INSTAGRAM: "#E1306C",
-  TIKTOK: "#25F4EE",
-  YOUTUBE: "#FF0000",
+  INSTAGRAM: "var(--chart-instagram)",
+  TIKTOK: "var(--chart-tiktok)",
+  YOUTUBE: "var(--chart-youtube)",
 } as const;
 
 /** Human labels for the platform discriminator. */
@@ -57,27 +62,28 @@ export const PLATFORM_ORDER: readonly DashboardPlatform[] = [
 
 /**
  * Categorical sequential palette for non-platform bars (campaigns, brands,
- * histogram buckets). Themed-neutral hues that read in both light + dark mode.
+ * histogram buckets). The single `--chart-1..8` ramp — cool → warm — so
+ * adjacent series stay distinct and the set re-themes for light/dark.
  */
 export const SEQUENTIAL: readonly string[] = [
-  "#6366F1", // indigo
-  "#06B6D4", // cyan
-  "#8B5CF6", // violet
-  "#10B981", // emerald
-  "#F59E0B", // amber
-  "#EC4899", // pink
-  "#14B8A6", // teal
-  "#F43F5E", // rose
+  "var(--chart-1)",
+  "var(--chart-2)",
+  "var(--chart-3)",
+  "var(--chart-4)",
+  "var(--chart-5)",
+  "var(--chart-6)",
+  "var(--chart-7)",
+  "var(--chart-8)",
 ];
 
 /** Semantic accent colors reused across single-series charts. */
 export const ACCENT = {
-  views: "#06B6D4",
-  videos: "#8B5CF6",
-  earnings: "#10B981",
-  members: "#6366F1",
-  positive: "#10B981",
-  negative: "#F43F5E",
+  views: "var(--chart-views)",
+  videos: "var(--chart-videos)",
+  earnings: "var(--chart-earnings)",
+  members: "var(--chart-members)",
+  positive: "var(--chart-positive)",
+  negative: "var(--chart-negative)",
 } as const;
 
 /** Pick a sequential color by index (wraps). */
@@ -156,17 +162,36 @@ export function axisInterval(len: number): number {
 export const chartTooltipStyle = {
   background: "var(--surface)",
   border: "1px solid var(--glass-border)",
-  borderRadius: 10,
+  borderRadius: 12,
+  padding: "8px 12px",
   fontSize: 12,
   color: "var(--glass-text)",
-  boxShadow: "0 8px 24px rgba(0,0,0,0.12)",
+  boxShadow: "0 12px 32px -12px rgba(0,0,0,0.28)",
 } as const;
 
-/** Themed tick style for axes. */
-export const axisTick = { fill: "var(--glass-text-dim)", fontSize: 11 } as const;
+/** Themed label style inside tooltips (the bold heading line). */
+export const chartTooltipLabelStyle = {
+  color: "var(--glass-text)",
+  fontWeight: 600,
+  marginBottom: 2,
+} as const;
 
-/** Shared grid stroke. */
-export const GRID_STROKE = "var(--glass-border)";
+/** Themed item style inside tooltips (the per-series rows). */
+export const chartTooltipItemStyle = {
+  color: "var(--glass-text-muted)",
+  fontSize: 12,
+  padding: 0,
+} as const;
+
+/** Themed tick style for axes — quiet, tabular, low-contrast chrome. */
+export const axisTick = {
+  fill: "var(--chart-axis)",
+  fontSize: 11,
+  fontVariantNumeric: "tabular-nums",
+} as const;
+
+/** Shared grid stroke — a dedicated, fainter token than the card border. */
+export const GRID_STROKE = "var(--chart-grid)";
 
 // ───────────────────────────── ChartCard ────────────────────────────────
 
@@ -174,7 +199,8 @@ interface ChartCardProps {
   title: string;
   subtitle?: string;
   icon: ComponentType<{ className?: string }>;
-  iconColor?: string;
+  /** CSS color for the icon chip tint — pass a `--chart-*` var for consistency. */
+  accent?: string;
   /** Optional right-aligned slot (e.g. a metric toggle). */
   action?: ReactNode;
   /** Chart body height. Default 240px. `"auto"` lets content size itself. */
@@ -185,15 +211,16 @@ interface ChartCardProps {
 }
 
 /**
- * The titled card shell every visual sits in — mirrors the `ChartCard` in
- * `CommunityCharts.tsx` (icon + title + subtitle header, fixed-height body) with
- * an optional `action` slot and flexible body height for list-style visuals.
+ * The titled card shell every visual sits in. A tinted icon chip (driven by the
+ * shared `--chart-*` palette), title + subtitle, then a fixed- or auto-height
+ * body. Uses the elevated `.chart-card` surface so the analytics grid reads as
+ * deliberate. Staggered fade/slide-in on mount via `delay`.
  */
 export function ChartCard({
   title,
   subtitle,
   icon: Icon,
-  iconColor = "text-blue-500 dark:text-blue-400",
+  accent = "var(--chart-1)",
   action,
   height = 240,
   delay = 0,
@@ -202,20 +229,29 @@ export function ChartCard({
 }: ChartCardProps) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 12 }}
+      initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: "easeOut", delay }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay }}
       className={className}
     >
-      <GlassCard className="h-full">
-        <div className="flex items-center gap-3 mb-4 pb-4 border-b border-themed">
-          <Icon className={`h-5 w-5 shrink-0 ${iconColor}`} />
+      <div className="chart-card h-full p-5 sm:p-6">
+        <div className="mb-5 flex items-center gap-3">
+          <span
+            aria-hidden
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+            style={{
+              background: `color-mix(in srgb, ${accent} 14%, transparent)`,
+              color: accent,
+            }}
+          >
+            <Icon className="h-[18px] w-[18px]" />
+          </span>
           <div className="min-w-0">
-            <h2 className="text-base font-semibold text-themed truncate">
+            <h3 className="truncate text-[15px] font-semibold tracking-tight text-themed">
               {title}
-            </h2>
+            </h3>
             {subtitle && (
-              <p className="text-xs text-themed-dim mt-0.5 truncate">
+              <p className="mt-0.5 truncate text-xs text-themed-dim">
                 {subtitle}
               </p>
             )}
@@ -227,7 +263,7 @@ export function ChartCard({
         ) : (
           <div style={{ height }}>{children}</div>
         )}
-      </GlassCard>
+      </div>
     </motion.div>
   );
 }
@@ -243,10 +279,23 @@ interface ChartEmptyProps {
 /** Centered empty state used inside a chart body when there's no data yet. */
 export function ChartEmpty({ icon: Icon, message, hint }: ChartEmptyProps) {
   return (
-    <div className="flex h-full min-h-[160px] flex-col items-center justify-center text-center px-4">
-      <Icon className="h-9 w-9 text-themed-dim mb-3" />
-      <p className="text-sm text-themed-muted">{message}</p>
-      {hint && <p className="text-xs text-themed-dim mt-1">{hint}</p>}
+    <div className="flex h-full min-h-[160px] flex-col items-center justify-center px-6 text-center">
+      <span
+        aria-hidden
+        className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-full"
+        style={{
+          background: "var(--surface-secondary)",
+          border: "1px solid var(--glass-border)",
+        }}
+      >
+        <Icon className="h-5 w-5 text-themed-dim" />
+      </span>
+      <p className="text-sm font-medium text-themed-muted">{message}</p>
+      {hint && (
+        <p className="mt-1 max-w-[26ch] text-xs leading-relaxed text-themed-dim">
+          {hint}
+        </p>
+      )}
     </div>
   );
 }
@@ -383,34 +432,38 @@ export function Donut({
             </Pie>
             <Tooltip
               contentStyle={chartTooltipStyle}
+              itemStyle={chartTooltipItemStyle}
+              labelStyle={chartTooltipLabelStyle}
               formatter={(v, name) => [valueFormatter(Number(v ?? 0)), name]}
             />
           </PieChart>
         </ResponsiveContainer>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-2xl font-bold text-themed tabular-nums">
+          <span className="nums text-[28px] font-bold leading-none tracking-tight text-themed">
             {centerValue}
           </span>
-          <span className="text-[11px] text-themed-dim">{centerLabel}</span>
+          <span className="mt-1 text-[10px] font-medium uppercase tracking-[0.12em] text-themed-dim">
+            {centerLabel}
+          </span>
         </div>
       </div>
-      <ul className="w-[42%] max-w-[180px] space-y-2">
+      <ul className="w-[42%] max-w-[180px] space-y-2.5">
         {slices.map((s) => {
           const pct = total > 0 ? Math.round((s.value / total) * 100) : 0;
           return (
             <li key={s.id} className="flex items-center gap-2 text-sm">
               <span
                 aria-hidden
-                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                className="h-2.5 w-2.5 shrink-0 rounded-sm"
                 style={{ background: s.color }}
               />
               <span className="min-w-0 flex-1 truncate text-themed-muted">
                 {s.label}
               </span>
-              <span className="tabular-nums font-medium text-themed">
+              <span className="nums font-semibold text-themed">
                 {valueFormatter(s.value)}
               </span>
-              <span className="w-9 text-right tabular-nums text-xs text-themed-dim">
+              <span className="nums w-9 text-right text-xs text-themed-dim">
                 {pct}%
               </span>
             </li>
@@ -450,7 +503,7 @@ export function RankedBarList({ items, limit = 8 }: RankedBarListProps) {
   const max = rows.reduce((m, r) => Math.max(m, r.value), 0) || 1;
 
   return (
-    <ul className="space-y-3 overflow-y-auto pr-1" style={{ maxHeight: "100%" }}>
+    <ul className="space-y-3.5 overflow-y-auto pr-1" style={{ maxHeight: "100%" }}>
       {rows.map((row, i) => {
         const pct = Math.max(2, Math.round((row.value / max) * 100));
         return (
@@ -458,21 +511,28 @@ export function RankedBarList({ items, limit = 8 }: RankedBarListProps) {
             key={row.id}
             initial={{ opacity: 0, x: -6 }}
             animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: i * 0.03 }}
-            className="space-y-1"
+            transition={{ delay: i * 0.04, ease: "easeOut" }}
+            className="space-y-1.5"
           >
             <div className="flex items-center justify-between gap-2 text-sm">
               <div className="min-w-0 flex-1 truncate text-themed-muted">
                 {row.label}
               </div>
-              <span className="shrink-0 tabular-nums font-semibold text-themed">
+              <span className="nums shrink-0 font-semibold text-themed">
                 {row.display}
               </span>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-secondary)]">
-              <div
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-secondary)]">
+              <motion.div
                 className="h-full rounded-full"
-                style={{ width: `${pct}%`, background: row.color }}
+                style={{ background: row.color }}
+                initial={{ width: 0 }}
+                animate={{ width: `${pct}%` }}
+                transition={{
+                  duration: 0.6,
+                  delay: i * 0.04 + 0.1,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
               />
             </div>
           </motion.li>

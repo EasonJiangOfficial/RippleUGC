@@ -31,7 +31,6 @@ import {
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { CommunityLeaderboard } from "../CommunityLeaderboard";
 import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
@@ -60,14 +59,11 @@ interface DashboardData {
 const DashboardCharts = dynamic(() => import("./charts/DashboardCharts"), {
   ssr: false,
   loading: () => (
-    <div className="space-y-4">
-      <div className="surface-card h-[300px] animate-pulse rounded-xl" />
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div className="space-y-5">
+      <div className="chart-card skeleton-shimmer h-[372px]" />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {Array.from({ length: 3 }).map((_, i) => (
-          <div
-            key={i}
-            className="surface-card h-[220px] animate-pulse rounded-xl"
-          />
+          <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
         ))}
       </div>
     </div>
@@ -220,11 +216,7 @@ export default function CommunityDashboardPage() {
   }
 
   if (isLoading || !data) {
-    return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+    return <DashboardSkeleton />;
   }
 
   return (
@@ -232,13 +224,16 @@ export default function CommunityDashboardPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-themed">
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-600 dark:text-blue-400">
+            Community analytics
+          </p>
+          <h1 className="text-3xl font-bold tracking-tight text-themed">
             {data.communityName}{" "}
             <span className="font-display italic text-blue-600 dark:text-blue-400">
               community
             </span>
           </h1>
-          <p className="mt-1 text-sm text-themed-muted">
+          <p className="mt-1.5 text-sm text-themed-muted">
             {data.hero.totalMembers} member
             {data.hero.totalMembers !== 1 ? "s" : ""} across all their brands and
             campaigns
@@ -391,10 +386,10 @@ export default function CommunityDashboardPage() {
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                      <td className="px-4 py-3 text-sm text-themed-muted nums">
                         {m.videoCount.toLocaleString()}
                       </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
+                      <td className="px-4 py-3 text-sm text-themed-muted nums">
                         {m.totalViews.toLocaleString()}
                       </td>
                       <td className="px-4 py-3 text-sm text-themed-muted">
@@ -415,7 +410,7 @@ export default function CommunityDashboardPage() {
                           {m.brandCount}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-sm font-medium text-themed tabular-nums">
+                      <td className="px-4 py-3 text-sm font-medium text-themed nums">
                         {formatCurrency(m.totalEarnings)}
                       </td>
                       <td className="px-4 py-3 text-right">
@@ -477,5 +472,46 @@ function SortableHeader({
         />
       </button>
     </th>
+  );
+}
+
+/**
+ * On-brand loading state: a structural skeleton that mirrors the real layout
+ * (header → hero KPI row → lead chart → 3-up grid → table) so the page doesn't
+ * jump on hydrate. Uses the shared `.skeleton-shimmer` sweep + `.chart-card`
+ * elevation for consistency with the loaded view.
+ */
+function DashboardSkeleton() {
+  return (
+    <div className="space-y-10" aria-busy="true" aria-label="Loading dashboard">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="space-y-2">
+          <div className="skeleton-shimmer h-7 w-64 rounded-lg bg-[var(--surface-secondary)]" />
+          <div className="skeleton-shimmer h-4 w-44 rounded bg-[var(--surface-secondary)]" />
+        </div>
+        <div className="skeleton-shimmer h-9 w-40 rounded-lg bg-[var(--surface-secondary)]" />
+      </div>
+
+      {/* Hero KPI row */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="chart-card skeleton-shimmer h-[148px]" />
+        ))}
+      </div>
+
+      {/* Lead chart + 3-up */}
+      <div className="space-y-5">
+        <div className="chart-card skeleton-shimmer h-[372px]" />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+          ))}
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="chart-card skeleton-shimmer h-[320px]" />
+    </div>
   );
 }

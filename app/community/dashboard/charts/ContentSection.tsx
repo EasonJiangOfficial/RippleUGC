@@ -41,6 +41,8 @@ import {
   PLATFORM_LABELS,
   axisTick,
   chartTooltipStyle,
+  chartTooltipItemStyle,
+  chartTooltipLabelStyle,
   fmtCompact,
   fmtIsoDayShort,
   seqColor,
@@ -69,7 +71,7 @@ export function ContentSection({ content }: ContentSectionProps) {
   const histEmpty = viewDistribution.every((b) => b.count === 0);
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-5">
       <SectionHeading eyebrow="Content" title="Top performers & platform mix" />
 
       {/* (13) Top videos thumbnail grid — hero of this band. */}
@@ -77,7 +79,7 @@ export function ContentSection({ content }: ContentSectionProps) {
         title="Top videos"
         subtitle="Most-viewed posts across the community"
         icon={Film}
-        iconColor="text-rose-500 dark:text-rose-400"
+        accent="var(--chart-8)"
         height="auto"
         delay={0.05}
       >
@@ -96,13 +98,13 @@ export function ContentSection({ content }: ContentSectionProps) {
         )}
       </ChartCard>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* (14) Views by platform donut. */}
         <ChartCard
           title="Views by platform"
           subtitle="Share of total views"
           icon={PieIcon}
-          iconColor="text-cyan-500 dark:text-cyan-400"
+          accent="var(--chart-views)"
           height={240}
           delay={0.1}
         >
@@ -122,7 +124,7 @@ export function ContentSection({ content }: ContentSectionProps) {
           title="View distribution"
           subtitle="Posts grouped by view count"
           icon={BarChart3}
-          iconColor="text-violet-500 dark:text-violet-400"
+          accent="var(--chart-videos)"
           height={240}
           delay={0.15}
         >
@@ -157,8 +159,10 @@ export function ContentSection({ content }: ContentSectionProps) {
                   width={34}
                 />
                 <Tooltip
-                  cursor={{ fill: "var(--surface-hover)" }}
+                  cursor={{ fill: "var(--surface-hover)", radius: 4 }}
                   contentStyle={chartTooltipStyle}
+                  itemStyle={chartTooltipItemStyle}
+                  labelStyle={chartTooltipLabelStyle}
                   formatter={(val) => [Number(val ?? 0), "Posts"]}
                   labelFormatter={(l) => `${l} views`}
                 />

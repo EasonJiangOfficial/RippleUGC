@@ -77,22 +77,22 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
       id: "dormant",
       label: "Dormant",
       value: activity.dormant,
-      color: "#94A3B8",
+      color: "var(--chart-neutral)",
     },
   ];
   const activityEmpty = activity.total === 0;
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-5">
       <SectionHeading eyebrow="Creators" title="Roster health" />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* (5) Active vs dormant donut. */}
         <ChartCard
           title="Active vs. dormant"
           subtitle={`Posted within ${activity.activeWindowDays} days`}
           icon={Activity}
-          iconColor="text-emerald-500 dark:text-emerald-400"
+          accent="var(--chart-earnings)"
           height={240}
           delay={0.05}
         >
@@ -113,7 +113,7 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
           title="Avg. views per video"
           subtitle="Total views ÷ video count, per member"
           icon={Gauge}
-          iconColor="text-cyan-500 dark:text-cyan-400"
+          accent="var(--chart-views)"
           height={240}
           delay={0.1}
         >
@@ -129,7 +129,7 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
           title="Engagement rate"
           subtitle="(Likes + comments) ÷ views, per member"
           icon={Heart}
-          iconColor="text-pink-500 dark:text-pink-400"
+          accent="var(--chart-6)"
           height={260}
           delay={0.15}
         >
@@ -145,7 +145,7 @@ export function CreatorsSection({ creators }: CreatorsSectionProps) {
           title="Momentum"
           subtitle="Last 7 days vs. the 7 before, by views"
           icon={TrendingUp}
-          iconColor="text-violet-500 dark:text-violet-400"
+          accent="var(--chart-videos)"
           height={260}
           delay={0.2}
         >
@@ -175,7 +175,7 @@ function MomentumList({ rows }: MomentumListProps) {
             <p className="truncate text-sm font-medium text-themed">
               {r.name ?? "Unknown Member"}
             </p>
-            <p className="text-xs text-themed-dim tabular-nums">
+            <p className="nums text-xs text-themed-dim">
               {fmtCompact(r.recentViews)} views ·{" "}
               {r.delta >= 0 ? "+" : "−"}
               {fmtCompact(Math.abs(r.delta))} vs prior
