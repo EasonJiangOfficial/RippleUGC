@@ -57,8 +57,8 @@ const communityNavigation = [
   { name: "Dashboard", href: "/community/dashboard", icon: LayoutDashboard },
   { name: "Members", href: "/community/creators", icon: Users },
   { name: "Leaderboard", href: "/community/leaderboard", icon: Trophy },
-  { name: "Team", href: "/brand/team", icon: UserCog },
-  { name: "Settings", href: "/brand/settings", icon: Settings },
+  { name: "Team", href: "/community/team", icon: UserCog },
+  { name: "Settings", href: "/community/settings", icon: Settings },
 ];
 
 interface PlanData {
