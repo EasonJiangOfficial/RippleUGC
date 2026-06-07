@@ -138,8 +138,18 @@ describe("GET /api/community/creators · aggregation", () => {
       { userId: "creator-b", targets: [{ platformPost: { viewCount: 25 } }] },
     ]);
     mockPrisma.campaign.findMany.mockResolvedValue([
-      { userId: "creator-a", brand: { brandName: "BrandX", name: null } },
-      { userId: "creator-a", brand: { brandName: "BrandY", name: null } },
+      {
+        userId: "creator-a",
+        name: "Summer Drop",
+        brandId: "brand-x",
+        brand: { brandName: "BrandX", name: null },
+      },
+      {
+        userId: "creator-a",
+        name: "Holiday Push",
+        brandId: "brand-y",
+        brand: { brandName: "BrandY", name: null },
+      },
     ]);
     // Accrued earnings now come from PlatformPost pay snapshots, not payouts.
     // creator-a: two standalone paid videos @ $25 (no min, no bonus) = $50.
@@ -165,6 +175,12 @@ describe("GET /api/community/creators · aggregation", () => {
     expect(byId["creator-a"].totalViews).toBe(1500);
     expect(byId["creator-a"].videoCount).toBe(2);
     expect(byId["creator-a"].brands.sort()).toEqual(["BrandX", "BrandY"]);
+    // Distinct campaign names the member is placed into (FIX 2).
+    expect(byId["creator-a"].campaigns.sort()).toEqual([
+      "Holiday Push",
+      "Summer Drop",
+    ]);
+    expect(byId["creator-a"].campaignCount).toBe(2);
     expect(byId["creator-a"].totalEarnings).toBe(50);
     expect(byId["creator-a"].platforms).toEqual(["INSTAGRAM", "TIKTOK"]);
     expect(byId["creator-a"].connectedAccountCount).toBe(3);

@@ -108,10 +108,11 @@ export async function aggregateMembers(
     prisma.campaign.findMany({
       where: {
         userId: { in: memberIds },
-        brandId: { not: null },
       },
       select: {
         userId: true,
+        name: true,
+        brandId: true,
         brand: { select: { brandName: true, name: true } },
       },
     }),
@@ -136,14 +137,25 @@ export async function aggregateMembers(
     });
   }
 
-  // Distinct brand names per member across all their campaigns.
+  // Distinct brand names + distinct campaign names per member across all their
+  // campaigns. Brands only count campaigns attached to a brand (brandId != null);
+  // campaign names cover every campaign the member owns (FIX 2).
   const brandsByMember = new Map<string, Set<string>>();
+  const campaignsByMember = new Map<string, Set<string>>();
   for (const c of campaigns) {
-    const label = c.brand?.brandName ?? c.brand?.name;
-    if (!label) continue;
-    const set = brandsByMember.get(c.userId) ?? new Set<string>();
-    set.add(label);
-    brandsByMember.set(c.userId, set);
+    if (c.brandId) {
+      const label = c.brand?.brandName ?? c.brand?.name;
+      if (label) {
+        const set = brandsByMember.get(c.userId) ?? new Set<string>();
+        set.add(label);
+        brandsByMember.set(c.userId, set);
+      }
+    }
+    if (c.name) {
+      const set = campaignsByMember.get(c.userId) ?? new Set<string>();
+      set.add(c.name);
+      campaignsByMember.set(c.userId, set);
+    }
   }
 
   const resolvedImages = await Promise.all(
@@ -153,6 +165,7 @@ export async function aggregateMembers(
   return members.map((m, i) => {
     const stats = statsByMember.get(m.id);
     const brands = Array.from(brandsByMember.get(m.id) ?? []).sort();
+    const campaignNames = Array.from(campaignsByMember.get(m.id) ?? []).sort();
     return {
       creatorId: m.id,
       name: m.name,
@@ -161,6 +174,8 @@ export async function aggregateMembers(
       videoCount: stats?.videoCount ?? 0,
       brandCount: brands.length,
       brands,
+      campaigns: campaignNames,
+      campaignCount: campaignNames.length,
     };
   });
 }

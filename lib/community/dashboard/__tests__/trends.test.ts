@@ -1,0 +1,412 @@
+/**
+ * Edge-case unit tests for the TRENDS aggregations (visuals 1–4) + the hero
+ * period-over-period KPIs (visual 16) in `lib/community/dashboard/trends.ts`.
+ *
+ * These pin the data-correctness invariants the leader dashboard depends on:
+ *  - Views/cadence/earnings source from `PlatformPost` across each member's
+ *    CONNECTED ACCOUNTS (never a single campaignId), grouped by member userId.
+ *  - Series are zero-seeded for every UTC day in the window (continuous x-axis)
+ *    and every number coalesces null views/earnings to 0 — NEVER NaN.
+ *  - Cross-platform posts (one UnifiedVideo) pay ONCE and count as one video.
+ *
+ * Edge cases asserted: empty community (no members), members with zero posts,
+ * all-null viewCounts, a single member, posts with no postedAt, a creator on
+ * multiple platforms (dedup), and a window with no in-window data.
+ *
+ * Only prisma is mocked (real aggregation logic runs through it). Money paths
+ * here are leader-only metrics — the tests assert correct accrual, never that a
+ * member-facing path receives them.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+// ── Mock Prisma — the real trends helpers read through this. ─────────────────
+const mockPrisma = vi.hoisted(() => ({
+  platformPost: { findMany: vi.fn() },
+  brandMembership: { findMany: vi.fn() },
+}));
+vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
+
+import {
+  aggregateTrends,
+  aggregateHeroKpis,
+} from "@/lib/community/dashboard/trends";
+import type { DashboardPlatform } from "@/lib/community/dashboard-types";
+
+// ── Date helpers — build fixtures relative to "now" so windows stay valid. ───
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A Date `daysAgo` days before now (defaults to noon UTC to dodge boundary). */
+function daysAgo(days: number): Date {
+  const d = new Date();
+  d.setUTCHours(12, 0, 0, 0);
+  return new Date(d.getTime() - days * DAY_MS);
+}
+
+/** YYYY-MM-DD (UTC) for a date — mirrors the module's bucket key. */
+function dayKey(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+interface PostStub {
+  viewCount?: number | null;
+  platform?: DashboardPlatform;
+  postedAt?: Date | null;
+  paymentPerVideoSnapshot?: number | null;
+  basePayMinViewsSnapshot?: number | null;
+  viewBonusesSnapshot?: unknown;
+  viewBonusModeSnapshot?: string | null;
+  userId?: string;
+  unifiedVideoId?: string | null;
+}
+
+/** Build a PlatformPost row shaped like the trends select. */
+function post(stub: PostStub) {
+  return {
+    viewCount: stub.viewCount ?? null,
+    platform: stub.platform ?? "INSTAGRAM",
+    postedAt: stub.postedAt ?? null,
+    paymentPerVideoSnapshot: stub.paymentPerVideoSnapshot ?? null,
+    basePayMinViewsSnapshot: stub.basePayMinViewsSnapshot ?? null,
+    viewBonusesSnapshot: stub.viewBonusesSnapshot ?? null,
+    viewBonusModeSnapshot: stub.viewBonusModeSnapshot ?? null,
+    connectedAccount: { userId: stub.userId ?? "creator-a" },
+    unifiedVideoLink: stub.unifiedVideoId
+      ? { unifiedVideoId: stub.unifiedVideoId }
+      : null,
+  };
+}
+
+/** Assert no field in a numeric series is NaN. */
+function expectNoNaN(values: readonly number[]): void {
+  for (const v of values) expect(Number.isNaN(v)).toBe(false);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+});
+
+describe("aggregateTrends · empty community (no members)", () => {
+  it("never queries PlatformPost and returns zero-seeded series", async () => {
+    const trends = await aggregateTrends([], "30d", "community-1");
+
+    // No members → no PlatformPost scan at all.
+    expect(mockPrisma.platformPost.findMany).not.toHaveBeenCalled();
+
+    expect(trends.window).toBe("30d");
+    // 30d window is zero-seeded for a continuous x-axis (≈30 days).
+    expect(trends.viewsByPlatform.length).toBeGreaterThanOrEqual(30);
+    expect(trends.cadence.length).toBe(trends.viewsByPlatform.length);
+    expect(trends.earnings.length).toBe(trends.viewsByPlatform.length);
+    expect(trends.newMembers.length).toBe(trends.viewsByPlatform.length);
+
+    // Every seeded point is a real zero, not NaN/undefined.
+    for (const p of trends.viewsByPlatform) {
+      expect(p.total).toBe(0);
+      expect(p.INSTAGRAM + p.TIKTOK + p.YOUTUBE).toBe(0);
+    }
+    expectNoNaN(trends.cadence.map((c) => c.posts));
+    expectNoNaN(trends.earnings.map((e) => e.earnings));
+    expectNoNaN(trends.newMembers.map((m) => m.cumulative));
+  });
+
+  it("90d window seeds ~90 continuous days", async () => {
+    const trends = await aggregateTrends([], "90d", "community-1");
+    expect(trends.window).toBe("90d");
+    expect(trends.viewsByPlatform.length).toBeGreaterThanOrEqual(90);
+    // Days are strictly ascending and unique.
+    const dates = trends.viewsByPlatform.map((p) => p.date);
+    expect(new Set(dates).size).toBe(dates.length);
+    expect([...dates].sort()).toEqual(dates);
+  });
+});
+
+describe("aggregateTrends · member with zero posts", () => {
+  it("returns zeroed series (no throw) when a member has no PlatformPosts", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+
+    const trends = await aggregateTrends(["creator-a"], "30d", "community-1");
+    const totalViews = trends.viewsByPlatform.reduce((s, p) => s + p.total, 0);
+    const totalPosts = trends.cadence.reduce((s, c) => s + c.posts, 0);
+    const totalEarn = trends.earnings.reduce((s, e) => s + e.earnings, 0);
+    expect(totalViews).toBe(0);
+    expect(totalPosts).toBe(0);
+    expect(totalEarn).toBe(0);
+  });
+});
+
+describe("aggregateTrends · all-null viewCounts", () => {
+  it("coalesces null views to 0 across views/cadence/earnings (no NaN)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ viewCount: null, postedAt: daysAgo(2), platform: "TIKTOK" }),
+      post({ viewCount: null, postedAt: daysAgo(5), platform: "YOUTUBE" }),
+    ]);
+
+    const trends = await aggregateTrends(["creator-a"], "30d", "community-1");
+
+    const totalViews = trends.viewsByPlatform.reduce((s, p) => s + p.total, 0);
+    expect(totalViews).toBe(0);
+    expectNoNaN(trends.viewsByPlatform.map((p) => p.total));
+    // The two posts still register on the cadence (a post with 0 views is still
+    // a post).
+    const totalPosts = trends.cadence.reduce((s, c) => s + c.posts, 0);
+    expect(totalPosts).toBe(2);
+    expectNoNaN(trends.cadence.map((c) => c.posts));
+    expectNoNaN(trends.earnings.map((e) => e.earnings));
+  });
+});
+
+describe("aggregateTrends · single member, real data", () => {
+  it("buckets views by platform + day and counts cadence", async () => {
+    const d2 = daysAgo(2);
+    const d5 = daysAgo(5);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ viewCount: 1000, postedAt: d2, platform: "INSTAGRAM", userId: "solo" }),
+      post({ viewCount: 250, postedAt: d2, platform: "TIKTOK", userId: "solo" }),
+      post({ viewCount: 4000, postedAt: d5, platform: "YOUTUBE", userId: "solo" }),
+    ]);
+
+    const trends = await aggregateTrends(["solo"], "30d", "community-1");
+
+    const day2 = trends.viewsByPlatform.find((p) => p.date === dayKey(d2))!;
+    expect(day2.INSTAGRAM).toBe(1000);
+    expect(day2.TIKTOK).toBe(250);
+    expect(day2.YOUTUBE).toBe(0);
+    expect(day2.total).toBe(1250);
+
+    const day5 = trends.viewsByPlatform.find((p) => p.date === dayKey(d5))!;
+    expect(day5.YOUTUBE).toBe(4000);
+    expect(day5.total).toBe(4000);
+
+    expect(trends.cadence.find((c) => c.date === dayKey(d2))!.posts).toBe(2);
+    expect(trends.cadence.find((c) => c.date === dayKey(d5))!.posts).toBe(1);
+
+    // Scans PlatformPost via connected accounts, never a campaignId.
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    expect(where.connectedAccount.userId.in).toEqual(["solo"]);
+    expect(where.connectedAccount.disconnectedAt).toBeNull();
+    expect(where).not.toHaveProperty("campaignId");
+  });
+});
+
+describe("aggregateTrends · posts with no postedAt", () => {
+  it("drops null-postedAt posts from every dated series (no crash)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ viewCount: 9999, postedAt: null, platform: "INSTAGRAM" }),
+      post({
+        viewCount: 9999,
+        postedAt: null,
+        paymentPerVideoSnapshot: 500,
+        viewBonusModeSnapshot: "MAX",
+      }),
+    ]);
+
+    const trends = await aggregateTrends(["creator-a"], "30d", "community-1");
+
+    expect(trends.viewsByPlatform.reduce((s, p) => s + p.total, 0)).toBe(0);
+    expect(trends.cadence.reduce((s, c) => s + c.posts, 0)).toBe(0);
+    expect(trends.earnings.reduce((s, e) => s + e.earnings, 0)).toBe(0);
+  });
+});
+
+describe("aggregateTrends · creator on multiple platforms (dedup earnings)", () => {
+  it("pays a cross-platform UnifiedVideo ONCE on the max-views post", async () => {
+    const day = daysAgo(3);
+    // Same UnifiedVideo posted to 3 platforms; max views = 5000 (YouTube).
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({
+        viewCount: 1000,
+        postedAt: day,
+        platform: "INSTAGRAM",
+        userId: "m1",
+        unifiedVideoId: "uv-1",
+        paymentPerVideoSnapshot: 200,
+        viewBonusModeSnapshot: "MAX",
+      }),
+      post({
+        viewCount: 3000,
+        postedAt: day,
+        platform: "TIKTOK",
+        userId: "m1",
+        unifiedVideoId: "uv-1",
+        paymentPerVideoSnapshot: 200,
+        viewBonusModeSnapshot: "MAX",
+      }),
+      post({
+        viewCount: 5000,
+        postedAt: day,
+        platform: "YOUTUBE",
+        userId: "m1",
+        unifiedVideoId: "uv-1",
+        paymentPerVideoSnapshot: 200,
+        viewBonusModeSnapshot: "MAX",
+      }),
+    ]);
+
+    const trends = await aggregateTrends(["m1"], "30d", "community-1");
+
+    // Views are RAW reach: all three platforms' views are stacked.
+    const dayPoint = trends.viewsByPlatform.find((p) => p.date === dayKey(day))!;
+    expect(dayPoint.total).toBe(9000);
+    expect(dayPoint.INSTAGRAM).toBe(1000);
+    expect(dayPoint.TIKTOK).toBe(3000);
+    expect(dayPoint.YOUTUBE).toBe(5000);
+    // Cadence counts every post (reach), 3 posts on that day.
+    expect(trends.cadence.find((c) => c.date === dayKey(day))!.posts).toBe(3);
+    // Earnings pay ONCE for the unified video: $200 on that day, not $600.
+    expect(trends.earnings.find((e) => e.date === dayKey(day))!.earnings).toBe(200);
+    expect(trends.earnings.reduce((s, e) => s + e.earnings, 0)).toBe(200);
+  });
+});
+
+describe("aggregateTrends · window with no in-window data", () => {
+  it("queries with a windowed postedAt floor and returns zeroed series", async () => {
+    // findMany is the windowed query — the route would already have filtered, so
+    // simulate an empty result (all real posts predate the window).
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+
+    const trends = await aggregateTrends(["creator-a"], "30d", "community-1");
+
+    const where = mockPrisma.platformPost.findMany.mock.calls[0][0].where;
+    // The window applies a postedAt >= start floor.
+    expect(where.postedAt).toBeDefined();
+    expect(where.postedAt.gte).toBeInstanceOf(Date);
+
+    expect(trends.viewsByPlatform.reduce((s, p) => s + p.total, 0)).toBe(0);
+    expect(trends.earnings.reduce((s, e) => s + e.earnings, 0)).toBe(0);
+  });
+});
+
+describe("aggregateTrends · new-members series", () => {
+  it("seeds cumulative from members who joined BEFORE the window", async () => {
+    // 2 joined long before the window, 1 joined inside it.
+    const inWindow = daysAgo(3);
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(400) },
+      { joinedAt: daysAgo(380) },
+      { joinedAt: inWindow },
+    ]);
+
+    const trends = await aggregateTrends(["creator-a"], "30d", "community-1");
+
+    // First day starts at the prior count (2).
+    expect(trends.newMembers[0].cumulative).toBe(2);
+    // The join inside the window bumps cumulative to 3 on its day.
+    const joinPoint = trends.newMembers.find((m) => m.date === dayKey(inWindow))!;
+    expect(joinPoint.joined).toBe(1);
+    // The last point reflects all 3 members.
+    expect(trends.newMembers[trends.newMembers.length - 1].cumulative).toBe(3);
+    expectNoNaN(trends.newMembers.map((m) => m.cumulative));
+    expectNoNaN(trends.newMembers.map((m) => m.joined));
+  });
+});
+
+// ────────────────────────────── hero KPIs (16) ─────────────────────────────
+
+describe("aggregateHeroKpis · empty community", () => {
+  it("returns fully zeroed totals + flat deltas (no NaN) with no member posts", async () => {
+    const hero = await aggregateHeroKpis([], "community-1");
+
+    expect(hero.totalMembers).toBe(0);
+    expect(hero.totalVideos).toBe(0);
+    expect(hero.totalViews).toBe(0);
+    expect(hero.totalEarnings).toBe(0);
+    for (const key of ["members", "videos", "views", "earnings"] as const) {
+      const d = hero.deltas[key];
+      expect(d.current).toBe(0);
+      expect(d.previous).toBe(0);
+      // previous === 0 → deltaPct null (no divide-by-zero), direction flat.
+      expect(d.deltaPct).toBeNull();
+      expect(d.direction).toBe("flat");
+    }
+  });
+});
+
+describe("aggregateHeroKpis · all-null viewCounts", () => {
+  it("coalesces null views to 0 and never produces NaN deltas", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(2) },
+    ]);
+    // Same set returned for the all-time and the 60d windowed query.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ viewCount: null, postedAt: daysAgo(2), paymentPerVideoSnapshot: null }),
+      post({ viewCount: null, postedAt: daysAgo(40), paymentPerVideoSnapshot: null }),
+    ]);
+
+    const hero = await aggregateHeroKpis(["creator-a"], "community-1");
+
+    expect(hero.totalViews).toBe(0);
+    expect(Number.isNaN(hero.totalViews)).toBe(false);
+    expect(Number.isNaN(hero.totalEarnings)).toBe(false);
+    expect(hero.totalMembers).toBe(1);
+    // 2 posts (de-duped: both standalone) → totalVideos 2.
+    expect(hero.totalVideos).toBe(2);
+    for (const key of ["videos", "views", "earnings"] as const) {
+      expect(Number.isNaN(hero.deltas[key].current)).toBe(false);
+      expect(Number.isNaN(hero.deltas[key].previous)).toBe(false);
+    }
+  });
+});
+
+describe("aggregateHeroKpis · single member, period-over-period delta", () => {
+  it("computes an UP views delta for current vs prior 30d", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(10) },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      // current window (<30d): 1000 views
+      post({ viewCount: 1000, postedAt: daysAgo(5), userId: "solo" }),
+      // prior window (30–60d): 400 views
+      post({ viewCount: 400, postedAt: daysAgo(45), userId: "solo" }),
+    ]);
+
+    const hero = await aggregateHeroKpis(["solo"], "community-1");
+
+    expect(hero.totalViews).toBe(1400);
+    expect(hero.deltas.views.current).toBe(1000);
+    expect(hero.deltas.views.previous).toBe(400);
+    expect(hero.deltas.views.direction).toBe("up");
+    // (1000-400)/400 = 150%
+    expect(hero.deltas.views.deltaPct).toBe(150);
+  });
+
+  it("returns null deltaPct (not NaN/Infinity) when prior period is 0", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(3) },
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ viewCount: 800, postedAt: daysAgo(4), userId: "solo" }),
+    ]);
+
+    const hero = await aggregateHeroKpis(["solo"], "community-1");
+
+    expect(hero.deltas.views.previous).toBe(0);
+    expect(hero.deltas.views.deltaPct).toBeNull();
+    expect(hero.deltas.views.direction).toBe("up");
+    expect(Number.isFinite(hero.deltas.views.current)).toBe(true);
+  });
+});
+
+describe("aggregateHeroKpis · creator on multiple platforms (dedup videos)", () => {
+  it("counts one UnifiedVideo across platforms as a single video", async () => {
+    mockPrisma.brandMembership.findMany.mockResolvedValue([
+      { joinedAt: daysAgo(2) },
+    ]);
+    const day = daysAgo(5);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ viewCount: 100, postedAt: day, userId: "m1", unifiedVideoId: "uv-9" }),
+      post({ viewCount: 700, postedAt: day, userId: "m1", unifiedVideoId: "uv-9" }),
+      post({ viewCount: 300, postedAt: day, userId: "m1", unifiedVideoId: "uv-9" }),
+    ]);
+
+    const hero = await aggregateHeroKpis(["m1"], "community-1");
+
+    // 3 platform rows, ONE de-duped video.
+    expect(hero.totalVideos).toBe(1);
+    // views are the max-views row in the de-duped group (700).
+    expect(hero.totalViews).toBe(700);
+    expect(hero.deltas.videos.current).toBe(1);
+  });
+});

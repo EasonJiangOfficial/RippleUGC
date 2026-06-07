@@ -1,14 +1,19 @@
 "use client";
 
 /**
- * Community LEADER dashboard. Metrics-only (no payments / pay-cycles / posting /
- * approval UI). Mirrors `app/brand/dashboard/page.tsx` visual style:
- *  - compact stat strip (members, videos, views, aggregate earnings)
- *  - money-free views-over-time + videos-posted charts (lazy-loaded recharts)
- *  - leaderboard with 7d/30d/all window toggle
- *  - sortable members table with click-through to each member's "View as"
+ * Community LEADER dashboard — the redesigned, design-forward layout. Metrics
+ * only (no payments / pay-cycles / posting / approval UI). Strong top-to-bottom
+ * hierarchy rather than a flat grid of identical cards:
  *
- * Earnings shown here are read-only METRICS. See docs/plans/community-feature.md.
+ *   Header (name · members · 30d/90d window · refresh)
+ *   → Hero KPI row (visual 16, eager, recharts-free)
+ *   → Trends · Creators · Campaigns · Content (the 16 visuals, lazy recharts)
+ *   → existing CommunityLeaderboard
+ *   → members table (now with a Campaigns column — FIX 2)
+ *
+ * Earnings shown here are read-only METRICS (leader path only). The 16-visual
+ * payload is the foundation `CommunityDashboardData` shape (hero + 4 bundles).
+ * See docs/plans/community-dashboard.md.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
@@ -16,13 +21,11 @@ import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   Users,
-  Video,
-  Eye,
-  DollarSign,
   ArrowUpDown,
   RefreshCw,
   AlertOctagon,
   Building2,
+  Megaphone,
   Eye as EyeIcon,
 } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -32,42 +35,58 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import { CommunityLeaderboard } from "../CommunityLeaderboard";
 import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
+import type {
+  HeroKpis,
+  TrendsData,
+  CreatorsHealthData,
+  CampaignsData,
+  ContentData,
+  DashboardWindow,
+} from "@/lib/community/dashboard-types";
+import { HeroKpiRow } from "./charts/HeroKpiRow";
 
-const CommunityCharts = dynamic(() => import("./CommunityCharts"), {
+/** Full dashboard payload (the foundation shape + retained legacy table keys). */
+interface DashboardData {
+  communityName: string;
+  window: DashboardWindow;
+  hero: HeroKpis;
+  trends: TrendsData;
+  creators: CreatorsHealthData;
+  campaigns: CampaignsData;
+  content: ContentData;
+  members: CommunityMemberRowWithEarnings[];
+}
+
+const DashboardCharts = dynamic(() => import("./charts/DashboardCharts"), {
   ssr: false,
   loading: () => (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      {Array.from({ length: 2 }).map((_, i) => (
-        <div
-          key={i}
-          className="surface-card h-[300px] animate-pulse rounded-xl"
-        />
-      ))}
+    <div className="space-y-4">
+      <div className="surface-card h-[300px] animate-pulse rounded-xl" />
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <div
+            key={i}
+            className="surface-card h-[220px] animate-pulse rounded-xl"
+          />
+        ))}
+      </div>
     </div>
   ),
 });
 
-interface CommunityTimeSeriesPoint {
-  date: string;
-  views: number;
-  videos: number;
-}
-
-interface DashboardData {
-  communityName: string;
-  totalMembers: number;
-  totalVideos: number;
-  totalViews: number;
-  members: CommunityMemberRowWithEarnings[];
-  timeSeries: CommunityTimeSeriesPoint[];
-}
-
-type SortKey = "name" | "videoCount" | "totalViews" | "brandCount" | "totalEarnings";
+type SortKey =
+  | "name"
+  | "videoCount"
+  | "totalViews"
+  | "brandCount"
+  | "campaignCount"
+  | "totalEarnings";
 type SortDir = "asc" | "desc";
 
-function formatNumber(n: number): string {
-  return n.toLocaleString();
-}
+const WINDOWS: { value: DashboardWindow; label: string }[] = [
+  { value: "30d", label: "30 days" },
+  { value: "90d", label: "90 days" },
+];
 
 function formatCurrency(n: number): string {
   return new Intl.NumberFormat("en-US", {
@@ -84,14 +103,15 @@ export default function CommunityDashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  const [window, setWindow] = useState<DashboardWindow>("30d");
   const [sortKey, setSortKey] = useState<SortKey>("totalViews");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [viewingAs, setViewingAs] = useState<string | null>(null);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (w: DashboardWindow) => {
     setIsLoading(true);
     try {
-      const res = await fetch("/api/community/dashboard");
+      const res = await fetch(`/api/community/dashboard?window=${w}`);
       if (!res.ok) {
         const body = await res
           .json()
@@ -109,17 +129,16 @@ export default function CommunityDashboardPage() {
   }, []);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    fetchData(window);
+  }, [fetchData, window]);
 
   const viewAs = useCallback(
     async (creatorId: string) => {
       setViewingAs(creatorId);
       try {
-        const res = await fetch(
-          `/api/community/impersonate/${creatorId}`,
-          { method: "POST" },
-        );
+        const res = await fetch(`/api/community/impersonate/${creatorId}`, {
+          method: "POST",
+        });
         if (!res.ok) {
           const body = await res
             .json()
@@ -130,7 +149,9 @@ export default function CommunityDashboardPage() {
         router.push(body.redirect ?? "/dashboard");
       } catch (err: unknown) {
         toast.error(
-          err instanceof Error ? err.message : "Could not start view-as session",
+          err instanceof Error
+            ? err.message
+            : "Could not start view-as session",
         );
         setViewingAs(null);
       }
@@ -164,6 +185,9 @@ export default function CommunityDashboardPage() {
         case "brandCount":
           cmp = a.brandCount - b.brandCount;
           break;
+        case "campaignCount":
+          cmp = a.campaignCount - b.campaignCount;
+          break;
         case "totalEarnings":
           cmp = a.totalEarnings - b.totalEarnings;
           break;
@@ -181,7 +205,12 @@ export default function CommunityDashboardPage() {
             Could not load dashboard
           </h2>
           <p className="text-themed-muted text-sm">{error}</p>
-          <Button variant="primary" size="sm" className="mt-4" onClick={fetchData}>
+          <Button
+            variant="primary"
+            size="sm"
+            className="mt-4"
+            onClick={() => fetchData(window)}
+          >
             <RefreshCw className="h-4 w-4 mr-2" />
             Retry
           </Button>
@@ -198,20 +227,8 @@ export default function CommunityDashboardPage() {
     );
   }
 
-  const totalEarnings = data.members.reduce(
-    (sum, m) => sum + m.totalEarnings,
-    0,
-  );
-
-  const stats = [
-    { label: "Members", value: formatNumber(data.totalMembers), icon: Users, color: "text-blue-500" },
-    { label: "Videos", value: formatNumber(data.totalVideos), icon: Video, color: "text-violet-500" },
-    { label: "Views", value: formatNumber(data.totalViews), icon: Eye, color: "text-cyan-500" },
-    { label: "Earnings", value: formatCurrency(totalEarnings), icon: DollarSign, color: "text-emerald-500" },
-  ];
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-10">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
@@ -222,59 +239,58 @@ export default function CommunityDashboardPage() {
             </span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
-            {data.totalMembers} member{data.totalMembers !== 1 ? "s" : ""} across
-            all their brands and campaigns
+            {data.hero.totalMembers} member
+            {data.hero.totalMembers !== 1 ? "s" : ""} across all their brands and
+            campaigns
           </p>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="border border-themed"
-          onClick={fetchData}
-        >
-          <RefreshCw className="h-4 w-4 mr-2" />
-          Refresh
-        </Button>
-      </div>
-
-      {/* Stat strip */}
-      <div className="surface-card p-0 overflow-hidden">
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-[var(--glass-border)]">
-          {stats.map((stat, i) => {
-            const Icon = stat.icon;
-            return (
-              <motion.div
-                key={stat.label}
-                className="flex items-center gap-3 p-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ delay: i * 0.04 }}
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 rounded-lg surface-secondary p-0.5">
+            {WINDOWS.map((w) => (
+              <button
+                key={w.value}
+                type="button"
+                onClick={() => setWindow(w.value)}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  window === w.value
+                    ? "bg-[var(--surface)] text-themed shadow-sm"
+                    : "text-themed-muted hover:text-themed"
+                }`}
               >
-                <Icon className={`h-4 w-4 shrink-0 ${stat.color}`} />
-                <div className="min-w-0">
-                  <p className="text-xs text-themed-dim truncate">{stat.label}</p>
-                  <p className="text-lg font-semibold text-themed tabular-nums">
-                    {stat.value}
-                  </p>
-                </div>
-              </motion.div>
-            );
-          })}
+                {w.label}
+              </button>
+            ))}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="border border-themed"
+            onClick={() => fetchData(window)}
+          >
+            <RefreshCw className="h-4 w-4 mr-2" />
+            Refresh
+          </Button>
         </div>
       </div>
 
-      {/* Charts */}
-      {data.timeSeries.length > 0 && (
-        <CommunityCharts series={data.timeSeries} />
-      )}
+      {/* Hero KPI row (visual 16) — eager, recharts-free. */}
+      <HeroKpiRow hero={data.hero} />
 
-      {/* Leaderboard with window toggle */}
+      {/* The 16 visuals — lazy recharts bundle. */}
+      <DashboardCharts
+        trends={data.trends}
+        creators={data.creators}
+        campaigns={data.campaigns}
+        content={data.content}
+      />
+
+      {/* Existing leaderboard with its own window toggle. */}
       <CommunityLeaderboard
         apiPath="/api/community/leaderboard"
         onSelect={viewAs}
       />
 
-      {/* Members table */}
+      {/* Members table (now with a Campaigns column — FIX 2). */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
@@ -285,7 +301,8 @@ export default function CommunityDashboardPage() {
             <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
             <h2 className="text-base font-semibold text-themed">Members</h2>
             <Badge variant="glass" className="ml-auto">
-              {data.members.length} member{data.members.length !== 1 ? "s" : ""}
+              {data.members.length} member
+              {data.members.length !== 1 ? "s" : ""}
             </Badge>
           </div>
 
@@ -299,14 +316,51 @@ export default function CommunityDashboardPage() {
             </div>
           ) : (
             <div className="overflow-x-auto -mx-6">
-              <table className="w-full min-w-[760px]">
+              <table className="w-full min-w-[860px]">
                 <thead>
                   <tr className="border-b border-themed">
-                    <SortableHeader label="Member" sortKey="name" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                    <SortableHeader label="Videos" sortKey="videoCount" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                    <SortableHeader label="Views" sortKey="totalViews" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                    <SortableHeader label="Brands" sortKey="brandCount" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
-                    <SortableHeader label="Earnings" sortKey="totalEarnings" currentKey={sortKey} currentDir={sortDir} onClick={toggleSort} />
+                    <SortableHeader
+                      label="Member"
+                      sortKey="name"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Videos"
+                      sortKey="videoCount"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Views"
+                      sortKey="totalViews"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Campaigns"
+                      sortKey="campaignCount"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Brands"
+                      sortKey="brandCount"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Earnings"
+                      sortKey="totalEarnings"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
                     <th className="px-4 py-3 text-right text-xs font-medium text-themed-dim uppercase tracking-wide">
                       Actions
                     </th>
@@ -342,6 +396,15 @@ export default function CommunityDashboardPage() {
                       </td>
                       <td className="px-4 py-3 text-sm text-themed-muted tabular-nums">
                         {m.totalViews.toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-themed-muted">
+                        <span
+                          className="inline-flex items-center gap-1.5"
+                          title={m.campaigns.join(", ")}
+                        >
+                          <Megaphone className="h-3.5 w-3.5 text-themed-dim" />
+                          {m.campaignCount}
+                        </span>
                       </td>
                       <td className="px-4 py-3 text-sm text-themed-muted">
                         <span

@@ -94,24 +94,37 @@ export async function aggregateMembers(
       },
     }),
 
-    // Distinct brands each member works with, across every campaign they own
-    // that is attached to a brand (brandId != null). Exclude the community org
-    // itself — it's a leader org, not a "brand they're working with".
+    // Distinct brands + distinct campaign names each member works with. Brands
+    // only count campaigns attached to a brand (brandId != null), excluding the
+    // community org itself (a leader org, not a "brand they're working with").
+    // Campaign names cover every campaign the member owns (FIX 2).
     prisma.campaign.findMany({
-      where: {
-        userId: { in: memberIds },
-        brandId: { not: null, notIn: [communityId] },
+      where: { userId: { in: memberIds } },
+      select: {
+        userId: true,
+        name: true,
+        brandId: true,
+        brand: { select: { brandName: true } },
       },
-      select: { userId: true, brand: { select: { brandName: true } } },
     }),
   ]);
 
   const stats = new Map<
     string,
-    { totalViews: number; videoCount: number; brands: Set<string> }
+    {
+      totalViews: number;
+      videoCount: number;
+      brands: Set<string>;
+      campaigns: Set<string>;
+    }
   >();
   for (const id of memberIds) {
-    stats.set(id, { totalViews: 0, videoCount: 0, brands: new Set<string>() });
+    stats.set(id, {
+      totalViews: 0,
+      videoCount: 0,
+      brands: new Set<string>(),
+      campaigns: new Set<string>(),
+    });
   }
 
   for (const post of posts) {
@@ -126,9 +139,13 @@ export async function aggregateMembers(
 
   for (const campaign of brandCampaigns) {
     const entry = stats.get(campaign.userId);
-    const brandName = campaign.brand?.brandName;
-    if (!entry || !brandName) continue;
-    entry.brands.add(brandName);
+    if (!entry) continue;
+    const brandName =
+      campaign.brandId && campaign.brandId !== communityId
+        ? campaign.brand?.brandName
+        : undefined;
+    if (brandName) entry.brands.add(brandName);
+    if (campaign.name) entry.campaigns.add(campaign.name);
   }
 
   return seeds.map((seed) => {
@@ -136,8 +153,12 @@ export async function aggregateMembers(
       totalViews: 0,
       videoCount: 0,
       brands: new Set<string>(),
+      campaigns: new Set<string>(),
     };
     const brands = Array.from(entry.brands).sort((a, b) => a.localeCompare(b));
+    const campaignNames = Array.from(entry.campaigns).sort((a, b) =>
+      a.localeCompare(b),
+    );
     return {
       creatorId: seed.creatorId,
       name: seed.name,
@@ -146,6 +167,8 @@ export async function aggregateMembers(
       videoCount: entry.videoCount,
       brandCount: brands.length,
       brands,
+      campaigns: campaignNames,
+      campaignCount: campaignNames.length,
     };
   });
 }
