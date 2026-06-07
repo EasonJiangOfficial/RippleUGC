@@ -183,6 +183,27 @@ export async function incrementPostUsage(_userId: string): Promise<void> {}
 export async function incrementCampaignUsage(_userId: string): Promise<void> {}
 
 /**
+ * Returns the user's current campaign usage + their plan's campaign cap, so the
+ * UI can render an accurate "{used}/{limit}" and disable the create button at
+ * the limit. `limit` is null for unlimited (ADMIN). Honors active trials (which
+ * grant MAX limits) via the same effectivePlan() the backend gate uses.
+ */
+export async function getCampaignLimit(
+  userId: string,
+): Promise<{ used: number; limit: number | null }> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { plan: true, trialEndsAt: true },
+  });
+  if (!user) return { used: 0, limit: 0 };
+
+  const plan = effectivePlan(user as { plan: Plan; trialEndsAt: Date | null });
+  const rawLimit = PLAN_LIMITS[plan].campaigns;
+  const used = await prisma.campaign.count({ where: { userId } });
+  return { used, limit: rawLimit === Infinity ? null : rawLimit };
+}
+
+/**
  * Raw upload gate. Uploads no longer have a separate plan quota, but creating
  * an upload should not let a user bypass the posts/day cap.
  */
