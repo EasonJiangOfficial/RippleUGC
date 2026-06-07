@@ -43,6 +43,8 @@ interface PostStub {
   commentCount?: number | null;
   postedAt?: Date | null;
   userId?: string;
+  /** UnifiedVideo id; omit/undefined → no link (standalone), null → no link. */
+  unifiedVideoId?: string | null;
 }
 function post(stub: PostStub) {
   return {
@@ -55,6 +57,9 @@ function post(stub: PostStub) {
     commentCount: stub.commentCount ?? null,
     postedAt: stub.postedAt ?? null,
     connectedAccount: { userId: stub.userId ?? "creator-a" },
+    unifiedVideoLink: stub.unifiedVideoId
+      ? { unifiedVideoId: stub.unifiedVideoId }
+      : null,
   };
 }
 
@@ -180,6 +185,58 @@ describe("aggregateContent · single member, real data", () => {
     // identity list does NOT contain "ghost".
     const data = await aggregateContent(["ghost"], [{ creatorId: "other", name: "Other" }]);
     expect(data.topVideos[0].creatorName).toBeNull();
+  });
+});
+
+describe("aggregateContent · cross-platform de-dup (top videos)", () => {
+  it("collapses one UnifiedVideo's cross-platform copies into a single top-video slot (highest views kept)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "tt", platform: "TIKTOK", viewCount: 9000, userId: "solo", unifiedVideoId: "uv-1" }),
+      post({ id: "ig", platform: "INSTAGRAM", viewCount: 3000, userId: "solo", unifiedVideoId: "uv-1" }),
+      post({ id: "yt", platform: "YOUTUBE", viewCount: 1000, userId: "solo", unifiedVideoId: "uv-1" }),
+      post({ id: "other", platform: "TIKTOK", viewCount: 500, userId: "solo", unifiedVideoId: "uv-2" }),
+    ]);
+
+    const data = await aggregateContent(["solo"], [{ creatorId: "solo", name: "Solo" }]);
+
+    // uv-1's three copies collapse to its highest-view instance (tt, 9000);
+    // uv-2 stands alone — so two top-video slots, not four.
+    expect(data.topVideos.map((v) => v.platformPostId)).toEqual(["tt", "other"]);
+    expect(data.topVideos[0].views).toBe(9000);
+
+    // platformViews still counts EVERY post per-platform (no de-dup there).
+    const byPlatform = Object.fromEntries(data.platformViews.map((s) => [s.platform, s]));
+    expect(byPlatform["TIKTOK"].videos).toBe(2); // tt + other
+    expect(byPlatform["INSTAGRAM"].videos).toBe(1); // ig
+    expect(byPlatform["YOUTUBE"].videos).toBe(1); // yt
+  });
+
+  it("keeps posts with no UnifiedVideo link as separate top-video entries", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "a", viewCount: 50, userId: "solo", unifiedVideoId: null }),
+      post({ id: "b", viewCount: 40, userId: "solo", unifiedVideoId: null }),
+    ]);
+    const data = await aggregateContent(["solo"], [{ creatorId: "solo", name: "Solo" }]);
+    expect(data.topVideos.map((v) => v.platformPostId)).toEqual(["a", "b"]);
+  });
+
+  it("does NOT merge the same UnifiedVideo id across different creators", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ id: "p-alice", viewCount: 100, userId: "alice", unifiedVideoId: "uv-x" }),
+      post({ id: "p-bob", viewCount: 80, userId: "bob", unifiedVideoId: "uv-x" }),
+    ]);
+    const data = await aggregateContent(
+      ["alice", "bob"],
+      [
+        { creatorId: "alice", name: "Alice" },
+        { creatorId: "bob", name: "Bob" },
+      ],
+    );
+    // Same uvId but different creators → key includes creatorId → NOT merged.
+    expect(data.topVideos.map((v) => v.platformPostId).sort()).toEqual([
+      "p-alice",
+      "p-bob",
+    ]);
   });
 });
 

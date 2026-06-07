@@ -93,6 +93,8 @@ interface ContentPostRow {
   commentCount: number;
   postedAt: Date | null;
   creatorId: string;
+  /** UnifiedVideo this post belongs to (cross-platform copies share one). */
+  unifiedVideoId: string | null;
 }
 
 /**
@@ -141,6 +143,7 @@ export async function aggregateContent(
               commentCount: true,
               postedAt: true,
               connectedAccount: { select: { userId: true } },
+              unifiedVideoLink: { select: { unifiedVideoId: true } },
             },
           })
         ).map((p) => ({
@@ -153,6 +156,7 @@ export async function aggregateContent(
           commentCount: p.commentCount ?? 0,
           postedAt: p.postedAt,
           creatorId: p.connectedAccount.userId,
+          unifiedVideoId: p.unifiedVideoLink?.unifiedVideoId ?? null,
         }));
 
   return {
@@ -162,13 +166,29 @@ export async function aggregateContent(
   };
 }
 
-/** (13) Order by views desc and project the top `topN` into {@link TopVideo}. */
+/**
+ * (13) Top videos by views. Cross-platform copies of one video share a single
+ * UnifiedVideo, so we first collapse each `creator::unifiedVideo` group down to
+ * its highest-view instance — otherwise a video posted to TikTok + IG + YouTube
+ * would occupy up to three "Top videos" slots and the grid would show the same
+ * thumbnail repeatedly. Posts with no UnifiedVideo link stay standalone (keyed
+ * by their own id). This mirrors the de-dup the hero/trend totals already do.
+ */
 function buildTopVideos(
   rows: readonly ContentPostRow[],
   nameByCreator: ReadonlyMap<string, string | null>,
   topN: number,
 ): TopVideo[] {
-  return [...rows]
+  const bestByVideo = new Map<string, ContentPostRow>();
+  for (const r of rows) {
+    const key = r.unifiedVideoId
+      ? `${r.creatorId}::${r.unifiedVideoId}`
+      : `post::${r.platformPostId}`;
+    const prev = bestByVideo.get(key);
+    if (!prev || r.viewCount > prev.viewCount) bestByVideo.set(key, r);
+  }
+
+  return [...bestByVideo.values()]
     .sort((a, b) => b.viewCount - a.viewCount)
     .slice(0, Math.max(0, topN))
     .map((r) => ({
