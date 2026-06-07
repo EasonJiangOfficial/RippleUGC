@@ -26,6 +26,7 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/admin", "admin login landing"],
       ["/login", "login page"],
       ["/login/magic-link", "nested login route"],
+      ["/community/login", "branded community sign-in (does NOT start with /login)"],
       ["/register", "register page"],
       ["/register/brand", "nested register route"],
       ["/forgot-password", "forgot password"],
@@ -57,6 +58,7 @@ describe("classifyRoute — public + shell-less rules", () => {
       ["/settings", "settings"],
       ["/account", "account"],
       ["/portfolios", "creator portfolios list (NOT the public relay)"],
+      ["/community/dashboard", "community leader dashboard (protected, only /community/login is public)"],
       ["/admin/users", "admin sub-route"],
     ];
     for (const [pathname, label] of cases) {
