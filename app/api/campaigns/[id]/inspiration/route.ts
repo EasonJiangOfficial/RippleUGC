@@ -167,6 +167,9 @@ export async function POST(req: NextRequest, { params }: Params) {
   // would no-op. Including scrapeError lets a re-add re-trigger the scrape.
   const needsScrape = isNewCreator || !creator.lastScrapedAt || !!creator.scrapeError;
 
+  // NOTE: YouTube can never reach this enqueue — `addSourceSchema` restricts
+  // `platform` to INSTAGRAM | TIKTOK, so the campaign-add flow never queues a
+  // YouTube scrape (the per-account scraper is not implemented for YouTube).
   if (needsScrape) {
     // Clear previous scrape error before retrying
     if (!isNewCreator && creator.scrapeError) {

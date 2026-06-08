@@ -221,12 +221,25 @@ export async function refreshPublicCreator(
       // TikTok — public profile scraping, no auth needed
       scrapedVideos = await scrapeTikTokInspiration(creator.username);
     } else {
-      // YOUTUBE (or any future platform) — the worker doesn't have a
-      // YouTube branch yet, so refuse rather than silently fall through to
-      // a different platform's scraper (codex-review-P1-v3).
-      throw new Error(
-        `Scraping for platform "${creator.platform}" is not yet implemented at the worker level — refusing to fall through to a different platform's scraper.`,
+      // YOUTUBE (or any future platform) — the per-account scraper is not
+      // implemented for YouTube. Skip gracefully instead of throwing: a thrown
+      // error here bubbles up to the worker (job marked failed) and to the
+      // synchronous API routes (500 surfaced to the user). YouTube view counts
+      // are kept current via the official API view-sync path
+      // (PlatformPost.viewCount), NOT via this scraper — so skipping here loses
+      // nothing. We intentionally do NOT fall through to another platform's
+      // scraper. Returns a clean success-shaped result (no `error`, no
+      // scrapeError write) so already-queued YOUTUBE jobs drain silently and no
+      // red error surfaces in the UI.
+      console.log(
+        `[PublicCreator Refresh] Skipping ${creator.platform} @${creator.username} — per-account scraping is not implemented for this platform`,
       );
+      return {
+        creatorId: creator.id,
+        username: creator.username,
+        platform: creator.platform,
+        videosFound: 0,
+      };
     }
 
     // Upsert videos into the shared PublicCreatorVideo table.
