@@ -1,0 +1,91 @@
+/**
+ * Brand-side post-ownership guard.
+ *
+ * A brand may only mutate a PlatformPost when that post's ConnectedAccount
+ * belongs to the brand's single UGC campaign AND the owning creator is a
+ * current BrandMembership member of the brand. This prevents IDOR — a brand
+ * editing a post that lives on another brand's campaign or a removed creator.
+ *
+ * Resolves a single PlatformPost id to the set of PlatformPost ids that the
+ * mutation should touch:
+ *   - cross-platform matched → ALL linked rows in the same UnifiedVideo group
+ *   - standalone → just that one row
+ * (mirrors the creator-side /api/finances/post-payment propagation).
+ */
+import { prisma } from "@/lib/prisma";
+import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
+
+export interface GuardOk {
+  ok: true;
+  /** The PlatformPost that was looked up. */
+  postId: string;
+  /** Owning creator's user id. */
+  creatorId: string;
+  /** This post's UnifiedVideo group id, if matched. */
+  unifiedVideoId: string | null;
+  /** All PlatformPost ids in the group (incl. this one). */
+  groupPostIds: string[];
+}
+
+export interface GuardFail {
+  ok: false;
+  status: 403 | 404;
+  message: string;
+}
+
+export async function guardBrandPost(
+  brandId: string,
+  postId: string,
+): Promise<GuardOk | GuardFail> {
+  const post = await prisma.platformPost.findUnique({
+    where: { id: postId },
+    select: {
+      id: true,
+      connectedAccount: {
+        select: { userId: true, campaignId: true },
+      },
+      unifiedVideoLink: { select: { unifiedVideoId: true } },
+    },
+  });
+
+  if (!post) {
+    return { ok: false, status: 404, message: "Post not found" };
+  }
+
+  const creatorId = post.connectedAccount.userId;
+
+  // The creator must still be a member of this brand's program.
+  const membership = await prisma.brandMembership.findUnique({
+    where: { brandId_creatorId: { brandId, creatorId } },
+    select: { id: true },
+  });
+  if (!membership) {
+    return { ok: false, status: 404, message: "Post not found" };
+  }
+
+  // The post's account must live on THIS brand's campaign.
+  const campaign = await getOrCreateBrandCampaign(brandId);
+  if (post.connectedAccount.campaignId !== campaign.id) {
+    return { ok: false, status: 404, message: "Post not found" };
+  }
+
+  const unifiedVideoId = post.unifiedVideoLink?.unifiedVideoId ?? null;
+
+  let groupPostIds = [post.id];
+  if (unifiedVideoId) {
+    const links = await prisma.unifiedVideoLink.findMany({
+      where: { unifiedVideoId },
+      select: { platformPostId: true },
+    });
+    groupPostIds = links.map((l) => l.platformPostId);
+    if (!groupPostIds.includes(post.id)) groupPostIds.push(post.id);
+  }
+
+  return {
+    ok: true,
+    postId: post.id,
+    creatorId,
+    unifiedVideoId,
+    groupPostIds,
+  };
+}
