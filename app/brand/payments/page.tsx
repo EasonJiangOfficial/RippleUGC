@@ -74,6 +74,8 @@ interface PaymentsResponse {
   summary: PaymentSummary;
 }
 
+type PayoutStatus = "PAID" | "PENDING" | "APPROVED" | "FAILED" | "UNPAID";
+
 interface PayCycleEntry {
   id: string;
   creatorId: string;
@@ -82,6 +84,7 @@ interface PayCycleEntry {
   basePay: number;
   bonusPay: number;
   totalPay: number;
+  payoutStatus: PayoutStatus;
   creator: { name: string | null; image: string | null };
 }
 
@@ -93,6 +96,7 @@ interface PayCycleData {
   periodEnd: string;
   status: string;
   totalAmount: number;
+  totalOwed: number;
   closedAt: string | null;
   campaign: { name: string; color: string };
   entries: PayCycleEntry[];
@@ -164,6 +168,22 @@ function cycleStatusBadge(status: string) {
       return <Badge variant="success">Paid</Badge>;
     default:
       return <Badge>{status}</Badge>;
+  }
+}
+
+/** Render a creator's per-cycle payout status as a small badge. */
+function payoutStatusBadge(status: PayoutStatus) {
+  switch (status) {
+    case "PAID":
+      return <Badge variant="success">Paid</Badge>;
+    case "PENDING":
+      return <Badge variant="warning">Pending</Badge>;
+    case "APPROVED":
+      return <Badge variant="default">Approved</Badge>;
+    case "FAILED":
+      return <Badge variant="error">Failed</Badge>;
+    default:
+      return <Badge variant="glass">Unpaid</Badge>;
   }
 }
 
@@ -494,7 +514,19 @@ export default function BrandCreatorPaymentsPage() {
   // ── Derived stat strip values ───────────────────────────────────────────
 
   const openCyclesCount = payCycles.filter((c) => c.status === "OPEN").length;
+  // "Total owed" = sum of unsettled obligations across every non-PAID cycle.
+  // The API's per-cycle `totalOwed` already excludes creators whose payout has
+  // SENT/CONFIRMED, so this is the money the brand still has to pay out.
+  const totalOwed = payCycles
+    .filter((c) => c.status !== "PAID")
+    .reduce((sum, c) => sum + (c.totalOwed ?? 0), 0);
   const stats = [
+    {
+      label: "Total Owed",
+      value: formatCurrency(totalOwed),
+      icon: Banknote,
+      color: totalOwed > 0 ? "text-amber-500" : "text-themed-dim",
+    },
     {
       label: "Total Paid",
       value: formatCurrency(summary.totalPaid),
@@ -506,12 +538,6 @@ export default function BrandCreatorPaymentsPage() {
       value: formatCurrency(summary.totalPending),
       icon: Clock,
       color: summary.totalPending > 0 ? "text-amber-500" : "text-themed-dim",
-    },
-    {
-      label: "Total Failed",
-      value: formatCurrency(summary.totalFailed),
-      icon: AlertOctagon,
-      color: summary.totalFailed > 0 ? "text-red-500" : "text-themed-dim",
     },
     {
       label: "Open Cycles",
@@ -899,9 +925,17 @@ export default function BrandCreatorPaymentsPage() {
                     </div>
                     <div className="flex items-center gap-3">
                       {cycleStatusBadge(cycle.status)}
-                      <span className="text-sm font-semibold text-themed">
-                        {fmtMoneyShort(cycle.totalAmount)}
-                      </span>
+                      <div className="text-right">
+                        <span className="text-sm font-semibold text-themed">
+                          {fmtMoneyShort(cycle.totalAmount)}
+                        </span>
+                        {cycle.totalOwed > 0 &&
+                          cycle.totalOwed < cycle.totalAmount && (
+                            <p className="text-[11px] text-amber-500 leading-tight">
+                              {fmtMoneyShort(cycle.totalOwed)} owed
+                            </p>
+                          )}
+                      </div>
                       <span className="flex items-center gap-1 text-xs text-themed-muted">
                         <Users className="w-3 h-3" />
                         {cycle.entries.length}
@@ -934,6 +968,7 @@ export default function BrandCreatorPaymentsPage() {
                                   <th className="text-right px-4 py-3">Base</th>
                                   <th className="text-right px-4 py-3">Bonus</th>
                                   <th className="text-right px-4 py-3">Total</th>
+                                  <th className="text-right px-4 py-3">Payout</th>
                                 </tr>
                               </thead>
                               <tbody>
@@ -975,6 +1010,11 @@ export default function BrandCreatorPaymentsPage() {
                                     </td>
                                     <td className="px-4 py-3 text-right font-semibold text-themed">
                                       {fmtMoneyShort(entry.totalPay)}
+                                    </td>
+                                    <td className="px-4 py-3 text-right">
+                                      <span className="inline-flex">
+                                        {payoutStatusBadge(entry.payoutStatus)}
+                                      </span>
                                     </td>
                                   </tr>
                                 ))}
