@@ -2,10 +2,10 @@ import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import { prisma } from "@/lib/prisma";
-import bcrypt from "bcryptjs";
-import { checkRateLimit } from "@/lib/rate-limit";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+import { verifyCredentials, type VerifiedUser } from "@/lib/auth/credentials";
+import { passesTwoFactorGate } from "@/lib/auth/authorize-gate";
 
 /**
  * Redirect target returned from the `signIn` callback when the Google-linking
@@ -43,6 +43,44 @@ export function shouldRefreshRole(
   return now - (roleCheckedAt ?? 0) > ROLE_REFRESH_INTERVAL_MS;
 }
 
+/** Minimal shape of the request NextAuth hands `authorize` (headers only). */
+interface AuthorizeRequest {
+  headers?: Record<string, unknown>;
+}
+
+/**
+ * The Credentials-provider `authorize` logic, extracted + exported so it can be
+ * unit-tested directly (NextAuth's CredentialsProvider does not expose the
+ * user-supplied authorize on the returned provider object).
+ *
+ * Two gates, in order:
+ *   1. `verifyCredentials` — shared password check (rate limit + email-verified
+ *      + bcrypt). Identical to the check /api/auth/2fa/start runs.
+ *   2. `passesTwoFactorGate` — the device MUST be trusted (TrustedDevice row +
+ *      matching IP) OR carry a fresh "2fa-passed" flag from /api/auth/2fa/verify.
+ *      Without this, a caller could skip the email-code step by invoking
+ *      signIn("credentials") directly. Scoped to this provider only — Google
+ *      OAuth flows through the `signIn` callback and is never gated.
+ *
+ * Returns the session user on success, or null (NextAuth renders a generic
+ * "invalid" error and re-shows the login page) on any failure.
+ */
+export async function authorizeCredentials(
+  credentials: Record<"email" | "password", string> | undefined,
+  req: AuthorizeRequest | undefined,
+): Promise<VerifiedUser | null> {
+  const result = await verifyCredentials(
+    credentials?.email,
+    credentials?.password,
+  );
+  if (!result.ok) return null;
+
+  const passed = await passesTwoFactorGate(result.user.id, req?.headers);
+  if (!passed) return null;
+
+  return result.user;
+}
+
 export const authOptions: NextAuthOptions = {
   // No adapter — we handle Google OAuth user creation/linking manually in signIn callback
   // to support merging with existing email+password accounts
@@ -76,32 +114,12 @@ export const authOptions: NextAuthOptions = {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) return null;
-
-        // Redis-backed rate limit (works across all instances, unlike middleware in-memory check)
-        const rl = await checkRateLimit(`login:${credentials.email}`, {
-          maxRequests: 10,
-          windowSec: 900,
-          failClosed: true,
-        });
-        if (!rl.allowed) return null;
-
-        const user = await prisma.user.findUnique({
-          where: { email: credentials.email },
-        });
-
-        if (!user || !user.passwordHash) return null;
-
-        if (!user.emailVerified) return null;
-
-        const valid = await bcrypt.compare(
-          credentials.password,
-          user.passwordHash
-        );
-        if (!valid) return null;
-
-        return { id: user.id, email: user.email, name: user.name, image: user.image, role: user.role, adminRole: (user as { adminRole?: string }).adminRole ?? "USER", onboardingCompleted: user.onboardingCompleted, orgType: (user as { orgType?: string }).orgType ?? "BRAND" };
+      // Delegates to the exported `authorizeCredentials` (verifyCredentials +
+      // the 2FA device gate). Kept as a thin wrapper so the gate logic is
+      // unit-testable directly — NextAuth does not expose this inner authorize
+      // on the constructed provider object.
+      authorize(credentials, req) {
+        return authorizeCredentials(credentials, req);
       },
     }),
   ],

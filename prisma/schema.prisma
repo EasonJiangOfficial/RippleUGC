@@ -150,6 +150,37 @@ model User {
   impersonationsAsLeader  ImpersonationSession[] @relation("ImpersonationLeader")
   impersonationsAsCreator ImpersonationSession[] @relation("ImpersonationCreator")
 
+  // Email-code 2FA: devices/browsers this user has verified via an emailed code.
+  trustedDevices    TrustedDevice[]
+
+}
+
+/// Email-code 2FA trusted device.
+///
+/// A credential login from a recognized (userId, deviceId) pair AND a matching
+/// IP skips the 2FA code; anything else (no `rc_device` cookie, an unknown
+/// deviceId, or a known device seen from a new IP) triggers an emailed 6-digit
+/// code. After the user enters the code, the device is upserted here and its
+/// signed `rc_device` cookie is (re)issued.
+///
+/// `deviceId` is stored HASHED (SHA-256) — the raw deviceId only ever lives in
+/// the signed httpOnly cookie, never in the DB, so a DB leak can't be replayed
+/// as a trusted-device bypass.
+model TrustedDevice {
+  id         String   @id @default(cuid())
+  userId     String
+  /// SHA-256 hash of the raw deviceId carried in the signed `rc_device` cookie.
+  deviceId   String
+  /// Last IP this device was seen from (x-real-ip). Used to flag a known
+  /// device arriving from a new IP as needing a fresh code.
+  lastIp     String?
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId])
+  @@index([userId])
 }
 
 // ─── NextAuth ─────────────────────────────────────────────────────────────────
