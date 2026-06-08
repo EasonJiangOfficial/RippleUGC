@@ -230,6 +230,8 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     );
 
     fireEvent.click(screen.getByText("Connect Instagram"));
+    // A warmed-up-account warning modal now interposes before OAuth — confirm it.
+    fireEvent.click(screen.getByText(/I understand/i));
 
     // Synchronous: the placeholder card appears with no signal yet.
     expect(
@@ -249,6 +251,8 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     );
 
     fireEvent.click(screen.getByText("Connect Instagram"));
+    // A warmed-up-account warning modal now interposes before OAuth — confirm it.
+    fireEvent.click(screen.getByText(/I understand/i));
     expect(
       screen.getByText(/Connecting Instagram account/i),
     ).toBeInTheDocument();
@@ -275,6 +279,8 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     );
 
     fireEvent.click(screen.getByText("Connect Instagram"));
+    // A warmed-up-account warning modal now interposes before OAuth — confirm it.
+    fireEvent.click(screen.getByText(/I understand/i));
     expect(
       screen.getByText(/Connecting Instagram account/i),
     ).toBeInTheDocument();
