@@ -37,13 +37,30 @@ import {
 
 // --- Mocks ---------------------------------------------------------------
 
+// `openOAuthPopupMock` returns the fake popup window (or null); the page now
+// calls `startOAuthFlow`, which we mock to take the DESKTOP path (popup) so
+// these existing watchdog/lifecycle tests keep exercising the popup flow.
+// `forceRedirectMobile` flips it to the mobile redirect path for the mobile
+// test below.
 const openOAuthPopupMock = vi.fn();
+let forceRedirectMobile = false;
+const navigateMock = vi.fn();
 vi.mock("@/lib/oauth-popup", () => ({
   openOAuthPopup: (url: string) => openOAuthPopupMock(url),
+  startOAuthFlow: (url: string) => {
+    if (forceRedirectMobile) {
+      navigateMock(url);
+      return { mode: "redirect" as const };
+    }
+    return { mode: "popup" as const, window: openOAuthPopupMock(url) };
+  },
 }));
 
+// Mutable so a test can simulate landing on /accounts?success=<platform>
+// after the mobile full-page OAuth redirect returns.
+let searchParamsString = "";
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(""),
+  useSearchParams: () => new URLSearchParams(searchParamsString),
 }));
 
 const toastSuccess = vi.fn();
@@ -209,6 +226,8 @@ function installFetch(accountsRef: { current: AccountFixture[] }) {
 describe("Accounts page — connect-flow loading lifecycle", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    forceRedirectMobile = false;
+    searchParamsString = "";
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
@@ -327,5 +346,50 @@ describe("Accounts page — connect-flow loading lifecycle", () => {
     );
     expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBefore);
     expect(screen.getByText("@creator")).toBeInTheDocument();
+  });
+
+  it("MOBILE: full-page redirects to the OAuth route and never opens a popup", async () => {
+    // The mobile breakage: window.open is blocked / its postMessage is severed
+    // by COOP on iOS Safari, so the popup connect silently never completes. On
+    // mobile the flow must navigate the whole page to the OAuth route instead.
+    const accountsRef = { current: [] as AccountFixture[] };
+    installFetch(accountsRef);
+    forceRedirectMobile = true;
+
+    render(<AccountsPage />);
+    await waitFor(() =>
+      expect(screen.getByText("Connect Instagram")).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByText("Connect Instagram"));
+
+    // It navigated the page to the OAuth route — no popup was opened.
+    expect(navigateMock).toHaveBeenCalledWith("/api/oauth/instagram");
+    expect(openOAuthPopupMock).not.toHaveBeenCalled();
+  });
+
+  it("MOBILE return: detects ?success=<platform> on mount and surfaces the account without a refresh", async () => {
+    // After the mobile full-page redirect, the OAuth callback lands the
+    // browser back on /accounts?success=instagram. With no popup, the
+    // postMessage/storage/focus signals never fired — the mount effect must
+    // read the query param, toast success, and run the post-connect poll so
+    // the freshly-connected account appears with no manual refresh.
+    const accountsRef = { current: [makeAccount({ mediaCount: 7 })] };
+    installFetch(accountsRef);
+    searchParamsString = "success=instagram";
+
+    render(<AccountsPage />);
+
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "Instagram connected successfully!",
+      ),
+    );
+    // The poll surfaces the account row from the fetch response.
+    await waitFor(() =>
+      expect(screen.getByText("@creator")).toBeInTheDocument(),
+    );
+    // No popup is involved on the return leg.
+    expect(openOAuthPopupMock).not.toHaveBeenCalled();
   });
 });
