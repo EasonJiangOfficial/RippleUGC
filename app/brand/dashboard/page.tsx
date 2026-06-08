@@ -1,200 +1,170 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { GlassCard } from "@/components/ui/GlassCard";
-import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
-import { Spinner } from "@/components/ui/Spinner";
+/**
+ * Brand ANALYTICS dashboard — the full, design-forward analytics surface, ported
+ * from the community-leader dashboard (app/community/dashboard/page.tsx) and
+ * scoped to THIS brand's creators, WITH money.
+ *
+ *   Header (brand name · creators · 30d/90d window · refresh · Payouts link)
+ *   → Hero KPI row (Creators · Videos · Views · Spent — visual 16, eager)
+ *   → Trends · Creators · Campaigns · Content (the 16 visuals, lazy recharts)
+ *   → Creators table (videos · views · campaigns · brands · earnings)
+ *
+ * The chart sections are the SAME data-driven components the community dashboard
+ * renders — imported directly from `app/community/dashboard/charts` (no chart
+ * code duplicated). The payload comes from `/api/brand/dashboard`, which shares
+ * the org-agnostic aggregation core with the community route. Earnings here are
+ * the brand's accrued SPEND on its creators (brands pay creators) — they link
+ * out to the existing payouts surface at `/brand/payments`.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import {
   Users,
-  Video,
-  Eye,
-  DollarSign,
-  Clock,
-  AlertOctagon,
   ArrowUpDown,
-  Activity,
-  ChevronUp,
-  ChevronDown,
   RefreshCw,
-  MessageSquare,
-  TrendingUp,
+  AlertOctagon,
+  Building2,
+  Megaphone,
+  DollarSign,
 } from "lucide-react";
-import {
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-} from "recharts";
-import { format } from "date-fns";
-import { timeAgo } from "@/lib/relative-time";
-import {
-  ChartCard,
-  ACCENT,
-  axisTick,
-  axisInterval,
-  GRID_STROKE,
-  chartTooltipStyle,
-  chartTooltipLabelStyle,
-  chartTooltipItemStyle,
-  fmtCompact,
-  fmtCurrency,
-  fmtCurrencyCompact,
-} from "@/app/community/dashboard/charts/chart-kit";
-import { BrandSectionHeading, BrandKpiRow } from "@/components/brand/BrandSection";
-import type { BrandKpi } from "@/components/brand/BrandSection";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import type { CommunityMemberRowWithEarnings } from "@/lib/community/types";
+import type {
+  HeroKpis,
+  TrendsData,
+  CreatorsHealthData,
+  CampaignsData,
+  ContentData,
+  DashboardWindow,
+} from "@/lib/community/dashboard-types";
+import { HeroKpiRow } from "@/app/community/dashboard/charts/HeroKpiRow";
 
-// ─── Types ──────────────────────────────────────────────────────────────────
-
-interface CreatorPerformance {
-  creatorId: string;
-  creatorName: string;
-  videosPosted: number;
-  totalViews: number;
-  avgViews: number;
-  totalEarnings: number;
-  pendingPayment: number;
-  paidAmount: number;
+/** Full brand dashboard payload (same shape as the community dashboard). */
+interface DashboardData {
+  communityName: string; // the brand's display name (shared payload key)
+  window: DashboardWindow;
+  hero: HeroKpis;
+  trends: TrendsData;
+  creators: CreatorsHealthData;
+  campaigns: CampaignsData;
+  content: ContentData;
+  members: CommunityMemberRowWithEarnings[]; // the brand's creators
 }
 
-interface CreatorActivity {
-  postId: string;
-  creatorName: string;
-  campaignName: string;
-  views: number;
-  publishedAt: string;
-}
+const DashboardCharts = dynamic(
+  () => import("@/app/community/dashboard/charts/DashboardCharts"),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="space-y-5">
+        <div className="chart-card skeleton-shimmer h-[372px]" />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+          ))}
+        </div>
+      </div>
+    ),
+  },
+);
 
-interface TimeSeriesPoint {
-  date: string;
-  views: number;
-  videos: number;
-  engagements: number;
-  paymentCount: number;
-  paymentAmount: number;
-}
-
-interface BrandDashboardData {
-  brandName: string;
-  totalCreators: number;
-  totalVideosPosted: number;
-  totalViews: number;
-  totalSpent: number;
-  pendingPayments: number;
-  campaignCount: number;
-  creatorPerformance: CreatorPerformance[];
-  recentActivity: CreatorActivity[];
-  timeSeries?: TimeSeriesPoint[];
-}
-
-type SortField =
-  | "creatorName"
-  | "videosPosted"
+type SortKey =
+  | "name"
+  | "videoCount"
   | "totalViews"
-  | "avgViews"
-  | "totalEarnings"
-  | "pendingPayment";
+  | "brandCount"
+  | "campaignCount"
+  | "totalEarnings";
+type SortDir = "asc" | "desc";
 
-type SortDirection = "asc" | "desc";
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-function formatCurrency(amount: number): string {
+function formatCurrency(n: number): string {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
-  }).format(amount);
+  }).format(n);
 }
-
-// ─── Sort Icon ──────────────────────────────────────────────────────────────
-
-function SortIcon({
-  field,
-  activeField,
-  direction,
-}: {
-  field: SortField;
-  activeField: SortField;
-  direction: SortDirection;
-}) {
-  if (field !== activeField) {
-    return <ArrowUpDown className="h-3 w-3 opacity-40" />;
-  }
-  return direction === "asc" ? (
-    <ChevronUp className="h-3 w-3" />
-  ) : (
-    <ChevronDown className="h-3 w-3" />
-  );
-}
-
-// ─── Main Component ─────────────────────────────────────────────────────────
 
 export default function BrandDashboardPage() {
-  const [data, setData] = useState<BrandDashboardData | null>(null);
+  const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
-  const [sortField, setSortField] = useState<SortField>("totalViews");
-  const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
+  const [window, setWindow] = useState<DashboardWindow>("30d");
+  const [sortKey, setSortKey] = useState<SortKey>("totalViews");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  // Monotonic request id so a slow earlier window fetch can't overwrite a newer
+  // one (rapid 30d↔90d toggling): only the latest request applies its result.
+  const requestIdRef = useRef(0);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (w: DashboardWindow) => {
+    const reqId = ++requestIdRef.current;
     setIsLoading(true);
     try {
-      const res = await fetch("/api/brand/dashboard");
+      const res = await fetch(`/api/brand/dashboard?window=${w}`);
       if (!res.ok) {
-        const body = await res.json().catch(() => ({ error: "Request failed" }));
+        const body = await res
+          .json()
+          .catch(() => ({ error: "Request failed" }));
         throw new Error(body.error ?? `HTTP ${res.status}`);
       }
-      const json: BrandDashboardData = await res.json();
+      const json: DashboardData = await res.json();
+      if (reqId !== requestIdRef.current) return; // superseded by a newer toggle
       setData(json);
       setError("");
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "Failed to load dashboard";
-      setError(message);
+      if (reqId !== requestIdRef.current) return; // stale failure — ignore
+      setError(err instanceof Error ? err.message : "Failed to load dashboard");
     } finally {
-      setIsLoading(false);
+      if (reqId === requestIdRef.current) setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    fetchData(window);
+  }, [fetchData, window]);
 
-  // Sort handler
-  const handleSort = (field: SortField) => {
-    if (sortField === field) {
-      setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
+  const toggleSort = (key: SortKey) => {
+    if (key === sortKey) {
+      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
     } else {
-      setSortField(field);
-      setSortDirection("desc");
+      setSortKey(key);
+      setSortDir("desc");
     }
   };
 
-  // Sort creators
-  const sortedCreators = data
-    ? [...data.creatorPerformance].sort((a, b) => {
-        const aVal = a[sortField];
-        const bVal = b[sortField];
-        if (typeof aVal === "string" && typeof bVal === "string") {
-          return sortDirection === "asc"
-            ? aVal.localeCompare(bVal)
-            : bVal.localeCompare(aVal);
-        }
-        const numA = aVal as number;
-        const numB = bVal as number;
-        return sortDirection === "asc" ? numA - numB : numB - numA;
-      })
-    : [];
-
-  // ── Error State ─────────────────────────────────────────────────────────
+  const sortedCreators = useMemo(() => {
+    if (!data) return [];
+    return [...data.members].sort((a, b) => {
+      let cmp = 0;
+      switch (sortKey) {
+        case "name":
+          cmp = (a.name ?? "").localeCompare(b.name ?? "");
+          break;
+        case "videoCount":
+          cmp = a.videoCount - b.videoCount;
+          break;
+        case "totalViews":
+          cmp = a.totalViews - b.totalViews;
+          break;
+        case "brandCount":
+          cmp = a.brandCount - b.brandCount;
+          break;
+        case "campaignCount":
+          cmp = a.campaignCount - b.campaignCount;
+          break;
+        case "totalEarnings":
+          cmp = a.totalEarnings - b.totalEarnings;
+          break;
+      }
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+  }, [data, sortKey, sortDir]);
 
   if (error) {
     return (
@@ -205,7 +175,12 @@ export default function BrandDashboardPage() {
             Could not load dashboard
           </h2>
           <p className="text-themed-muted text-sm">{error}</p>
-          <Button variant="primary" size="sm" className="mt-4" onClick={fetchData}>
+          <Button
+            variant="primary"
+            size="sm"
+            className="mt-4"
+            onClick={() => fetchData(window)}
+          >
             <RefreshCw className="h-4 w-4 mr-2" />
             Retry
           </Button>
@@ -214,50 +189,11 @@ export default function BrandDashboardPage() {
     );
   }
 
-  // ── Loading State ───────────────────────────────────────────────────────
-
-  if (isLoading || !data) {
-    return (
-      <div className="flex h-[50vh] items-center justify-center">
-        <Spinner size="lg" />
-      </div>
-    );
+  // Only blank to the skeleton on the FIRST load (no data yet). A window-toggle
+  // or Refresh refetch keeps the current dashboard on screen.
+  if (!data) {
+    return <DashboardSkeleton />;
   }
-
-  // Hero KPIs — same metric-card vocabulary as the community HeroKpiRow,
-  // routed through the shared --chart-* accent palette.
-  const kpis: BrandKpi[] = [
-    {
-      label: "Creators",
-      value: fmtCompact(data.totalCreators),
-      icon: Users,
-      accent: ACCENT.members,
-    },
-    {
-      label: "Videos",
-      value: fmtCompact(data.totalVideosPosted),
-      icon: Video,
-      accent: ACCENT.videos,
-    },
-    {
-      label: "Views",
-      value: fmtCompact(data.totalViews),
-      icon: Eye,
-      accent: ACCENT.views,
-    },
-    {
-      label: "Spent",
-      value: fmtCurrency(data.totalSpent),
-      icon: DollarSign,
-      accent: ACCENT.earnings,
-      caption:
-        data.pendingPayments > 0
-          ? `${formatCurrency(data.pendingPayments)} pending`
-          : "All paid out",
-    },
-  ];
-
-  // ── Render ──────────────────────────────────────────────────────────────
 
   return (
     <div className="space-y-10">
@@ -268,141 +204,179 @@ export default function BrandDashboardPage() {
             Brand analytics
           </p>
           <h1 className="text-3xl sm:text-4xl font-bold leading-[1.05] tracking-tight text-themed">
-            Your{" "}
+            {data.communityName}{" "}
             <span className="font-display italic text-blue-600 dark:text-blue-400">
-              command center
+              analytics
             </span>
           </h1>
           <p className="mt-1.5 text-sm text-themed-muted">
-            {data.campaignCount} active campaign
-            {data.campaignCount !== 1 ? "s" : ""} across{" "}
-            {data.totalCreators} creator
-            {data.totalCreators !== 1 ? "s" : ""}
+            {data.hero.totalMembers} creator
+            {data.hero.totalMembers !== 1 ? "s" : ""} across all their campaigns
           </p>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="border border-themed"
-          onClick={fetchData}
-          disabled={isLoading}
-        >
-          <RefreshCw
-            className={`h-4 w-4 mr-2 ${isLoading ? "animate-spin" : ""}`}
-          />
-          {isLoading ? "Refreshing…" : "Refresh"}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Link href="/brand/payments">
+            <Button variant="ghost" size="sm" className="border border-themed">
+              <DollarSign className="h-4 w-4 mr-2" />
+              Payouts
+            </Button>
+          </Link>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="border border-themed"
+            onClick={() => fetchData(window)}
+            disabled={isLoading}
+          >
+            <RefreshCw
+              className={`h-4 w-4 mr-2 ${isLoading ? "animate-spin" : ""}`}
+            />
+            {isLoading ? "Refreshing…" : "Refresh"}
+          </Button>
+        </div>
       </div>
 
-      {/* Hero KPI row */}
-      <BrandKpiRow kpis={kpis} />
+      {/* Hero KPI row (visual 16) — eager, recharts-free. The shared HeroKpiRow
+          labels the money KPI "Earnings"; for a brand this is accrued spend on
+          creators (same number, brand framing). */}
+      <HeroKpiRow hero={data.hero} />
 
-      {/* Trends — 90-day series for views, videos, engagement, payments. */}
-      {data.timeSeries && data.timeSeries.length > 0 && (
-        <section className="space-y-5">
-          <BrandSectionHeading
-            eyebrow="Trends"
-            title="Program activity"
-          />
-          <DashboardCharts series={data.timeSeries} />
-        </section>
-      )}
+      {/* The 16 visuals — lazy recharts bundle. The 30d/90d toggle lives on the
+          Trends heading inside this module (it scopes the trend series only). */}
+      <DashboardCharts
+        trends={data.trends}
+        creators={data.creators}
+        campaigns={data.campaigns}
+        content={data.content}
+        window={window}
+        onWindowChange={setWindow}
+        isRefreshing={isLoading}
+      />
 
-      {/* Creators band — performance table. */}
-      <section className="space-y-5">
-        <BrandSectionHeading
-          eyebrow="Creators"
-          title="Creator performance"
-          action={
-            <Badge variant="glass">
-              {data.creatorPerformance.length} creator
-              {data.creatorPerformance.length !== 1 ? "s" : ""}
+      {/* Creators table (videos · views · campaigns · brands · earnings). */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: "easeOut", delay: 0.1 }}
+      >
+        <GlassCard>
+          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+            <Users className="h-5 w-5 text-blue-500 dark:text-blue-400" />
+            <h2 className="text-base font-semibold text-themed">Creators</h2>
+            <Badge variant="glass" className="ml-auto">
+              {data.members.length} creator
+              {data.members.length !== 1 ? "s" : ""}
             </Badge>
-          }
-        />
+          </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-          className="chart-card overflow-hidden"
-        >
           {sortedCreators.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center">
               <Users className="h-10 w-10 text-themed-dim mb-3" />
               <p className="text-sm text-themed-muted">
-                No creator activity yet. Invite creators to your campaigns to see
-                performance data.
+                No creators yet. Creators who join your campaigns appear here
+                automatically.
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[700px]">
+            <div className="overflow-x-auto -mx-6">
+              <table className="w-full min-w-[860px]">
                 <thead>
                   <tr className="border-b border-themed">
-                    {(
-                      [
-                        { field: "creatorName" as SortField, label: "Creator" },
-                        { field: "videosPosted" as SortField, label: "Videos" },
-                        { field: "totalViews" as SortField, label: "Total Views" },
-                        { field: "avgViews" as SortField, label: "Avg Views" },
-                        { field: "totalEarnings" as SortField, label: "Earnings" },
-                        {
-                          field: "pendingPayment" as SortField,
-                          label: "Payment Status",
-                        },
-                      ] as const
-                    ).map((col) => (
-                      <th
-                        key={col.field}
-                        className="px-5 py-3.5 text-left text-[11px] font-semibold text-themed-dim uppercase tracking-wide cursor-pointer hover:text-themed transition-colors select-none"
-                        onClick={() => handleSort(col.field)}
-                      >
-                        <div className="flex items-center gap-1.5">
-                          {col.label}
-                          <SortIcon
-                            field={col.field}
-                            activeField={sortField}
-                            direction={sortDirection}
-                          />
-                        </div>
-                      </th>
-                    ))}
+                    <SortableHeader
+                      label="Creator"
+                      sortKey="name"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Videos"
+                      sortKey="videoCount"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Views"
+                      sortKey="totalViews"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Campaigns"
+                      sortKey="campaignCount"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Brands"
+                      sortKey="brandCount"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
+                    <SortableHeader
+                      label="Earnings"
+                      sortKey="totalEarnings"
+                      currentKey={sortKey}
+                      currentDir={sortDir}
+                      onClick={toggleSort}
+                    />
                   </tr>
                 </thead>
                 <tbody>
-                  {sortedCreators.map((creator) => (
+                  {sortedCreators.map((m) => (
                     <tr
-                      key={creator.creatorId}
+                      key={m.creatorId}
                       className="border-b border-themed last:border-0 hover:bg-[var(--surface-hover)] transition-colors"
                     >
-                      <td className="px-5 py-3.5 text-sm">
-                        <span className="font-medium text-themed">
-                          {creator.creatorName}
+                      <td className="px-4 py-3 text-sm">
+                        <div className="flex items-center gap-3">
+                          {m.image ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={m.image}
+                              alt={m.name ?? "Creator"}
+                              className="w-8 h-8 rounded-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-8 h-8 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
+                              {(m.name ?? "?")[0]?.toUpperCase()}
+                            </div>
+                          )}
+                          <span className="font-medium text-themed">
+                            {m.name ?? "Unknown Creator"}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-themed-muted nums">
+                        {m.videoCount.toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-themed-muted nums">
+                        {m.totalViews.toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-themed-muted">
+                        <span
+                          className="inline-flex items-center gap-1.5"
+                          title={m.campaigns.join(", ")}
+                        >
+                          <Megaphone className="h-3.5 w-3.5 text-themed-dim" />
+                          {m.campaignCount}
                         </span>
                       </td>
-                      <td className="px-5 py-3.5 text-sm text-themed-muted nums">
-                        {creator.videosPosted}
+                      <td className="px-4 py-3 text-sm text-themed-muted">
+                        <span
+                          className="inline-flex items-center gap-1.5"
+                          title={m.brands.join(", ")}
+                        >
+                          <Building2 className="h-3.5 w-3.5 text-themed-dim" />
+                          {m.brandCount}
+                        </span>
                       </td>
-                      <td className="px-5 py-3.5 text-sm text-themed-muted nums">
-                        {creator.totalViews.toLocaleString()}
-                      </td>
-                      <td className="px-5 py-3.5 text-sm text-themed-muted nums">
-                        {creator.avgViews.toLocaleString()}
-                      </td>
-                      <td className="px-5 py-3.5 text-sm font-medium text-themed nums">
-                        {formatCurrency(creator.totalEarnings)}
-                      </td>
-                      <td className="px-5 py-3.5">
-                        {creator.pendingPayment > 0 ? (
-                          <Badge variant="warning">
-                            {formatCurrency(creator.pendingPayment)} pending
-                          </Badge>
-                        ) : creator.paidAmount > 0 ? (
-                          <Badge variant="success">Paid</Badge>
-                        ) : (
-                          <Badge variant="glass">No payments</Badge>
-                        )}
+                      <td className="px-4 py-3 text-sm font-medium text-themed nums">
+                        {formatCurrency(m.totalEarnings)}
                       </td>
                     </tr>
                   ))}
@@ -410,262 +384,84 @@ export default function BrandDashboardPage() {
               </table>
             </div>
           )}
-        </motion.div>
-      </section>
-
-      {/* Activity band — recent creator posts. */}
-      <section className="space-y-5">
-        <BrandSectionHeading eyebrow="Activity" title="Recent creator posts" />
-
-        <motion.div
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1], delay: 0.05 }}
-          className="chart-card p-5 sm:p-6"
-        >
-          <div className="space-y-2">
-            {data.recentActivity.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-10 text-center">
-                <Activity className="h-10 w-10 text-themed-dim mb-3" />
-                <p className="text-sm text-themed-muted">
-                  No recent activity. Creator posts will appear here once
-                  published.
-                </p>
-              </div>
-            ) : (
-              data.recentActivity.map((item) => (
-                <div
-                  key={item.postId}
-                  className="flex items-center justify-between rounded-lg p-4 surface-secondary hover:bg-[var(--surface-hover)] transition-colors"
-                >
-                  <div className="flex items-start gap-4 flex-1 min-w-0">
-                    <span
-                      aria-hidden
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
-                      style={{
-                        background: `color-mix(in srgb, ${ACCENT.videos} 14%, transparent)`,
-                        color: ACCENT.videos,
-                      }}
-                    >
-                      <Video className="h-4 w-4" />
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-themed truncate">
-                        {item.creatorName}
-                      </p>
-                      <div className="mt-1 flex items-center gap-2 text-xs text-themed-dim flex-wrap">
-                        <span>{item.campaignName}</span>
-                        <span>·</span>
-                        <span>{timeAgo(item.publishedAt)}</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-themed-muted">
-                    <Eye className="h-4 w-4" />
-                    <span className="text-sm font-medium nums">
-                      {item.views.toLocaleString()}
-                    </span>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </motion.div>
-      </section>
+        </GlassCard>
+      </motion.div>
     </div>
   );
 }
 
-// ─── Charts ─────────────────────────────────────────────────────────────────
-
-function fmtDateShort(iso: string): string {
-  return format(new Date(iso), "MMM d");
+interface SortableHeaderProps {
+  label: string;
+  sortKey: SortKey;
+  currentKey: SortKey;
+  currentDir: SortDir;
+  onClick: (key: SortKey) => void;
 }
 
-function DashboardCharts({ series }: { series: TimeSeriesPoint[] }) {
-  // Pre-format x-axis labels once
-  const data = series.map((p) => ({
-    ...p,
-    dateLabel: fmtDateShort(p.date),
-  }));
-  const interval = axisInterval(data.length);
-
+function SortableHeader({
+  label,
+  sortKey,
+  currentKey,
+  currentDir,
+  onClick,
+}: SortableHeaderProps) {
+  const active = sortKey === currentKey;
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <ChartCard
-        title="Views over time"
-        subtitle="Platform views, last 90 days"
-        icon={Eye}
-        accent={ACCENT.views}
-        delay={0.05}
+    <th className="px-4 py-3 text-left text-xs font-medium text-themed-dim uppercase tracking-wide">
+      <button
+        type="button"
+        onClick={() => onClick(sortKey)}
+        className={`inline-flex items-center gap-1 transition-colors hover:text-themed ${
+          active ? "text-themed" : ""
+        }`}
       >
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-            <defs>
-              <linearGradient id="brandViewsFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor={ACCENT.views} stopOpacity={0.35} />
-                <stop offset="95%" stopColor={ACCENT.views} stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid stroke={GRID_STROKE} strokeDasharray="3 3" vertical={false} />
-            <XAxis
-              dataKey="dateLabel"
-              tick={axisTick}
-              axisLine={false}
-              tickLine={false}
-              interval={interval}
-            />
-            <YAxis
-              tick={axisTick}
-              axisLine={false}
-              tickLine={false}
-              tickFormatter={fmtCompact}
-              width={44}
-            />
-            <Tooltip
-              contentStyle={chartTooltipStyle}
-              labelStyle={chartTooltipLabelStyle}
-              itemStyle={chartTooltipItemStyle}
-              formatter={(v) => [Number(v ?? 0).toLocaleString(), "Views"]}
-            />
-            <Area
-              type="monotone"
-              dataKey="views"
-              stroke={ACCENT.views}
-              strokeWidth={2}
-              fill="url(#brandViewsFill)"
-            />
-          </AreaChart>
-        </ResponsiveContainer>
-      </ChartCard>
+        {label}
+        <ArrowUpDown
+          className={`h-3 w-3 ${active ? "opacity-100" : "opacity-40"}`}
+          style={{
+            transform: active && currentDir === "asc" ? "scaleY(-1)" : undefined,
+          }}
+        />
+      </button>
+    </th>
+  );
+}
 
-      <ChartCard
-        title="Videos posted"
-        subtitle="New videos per day, last 90 days"
-        icon={Video}
-        accent={ACCENT.videos}
-        delay={0.1}
-      >
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-            <CartesianGrid stroke={GRID_STROKE} strokeDasharray="3 3" vertical={false} />
-            <XAxis
-              dataKey="dateLabel"
-              tick={axisTick}
-              axisLine={false}
-              tickLine={false}
-              interval={interval}
-            />
-            <YAxis
-              tick={axisTick}
-              axisLine={false}
-              tickLine={false}
-              allowDecimals={false}
-              width={30}
-            />
-            <Tooltip
-              contentStyle={chartTooltipStyle}
-              labelStyle={chartTooltipLabelStyle}
-              itemStyle={chartTooltipItemStyle}
-              formatter={(v) => [Number(v ?? 0), "Videos"]}
-            />
-            <Bar dataKey="videos" fill={ACCENT.videos} radius={[4, 4, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </ChartCard>
+/**
+ * On-brand loading state mirroring the real layout (header → hero KPI row →
+ * lead chart → 3-up grid → table) so the page doesn't jump on hydrate.
+ */
+function DashboardSkeleton() {
+  return (
+    <div className="space-y-10" aria-busy="true" aria-label="Loading dashboard">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="space-y-2">
+          <div className="skeleton-shimmer h-7 w-64 rounded-lg bg-[var(--surface-secondary)]" />
+          <div className="skeleton-shimmer h-4 w-44 rounded bg-[var(--surface-secondary)]" />
+        </div>
+        <div className="skeleton-shimmer h-9 w-40 rounded-lg bg-[var(--surface-secondary)]" />
+      </div>
 
-      <ChartCard
-        title="Engagement"
-        subtitle="Post comments, last 90 days"
-        icon={MessageSquare}
-        accent={ACCENT.members}
-        delay={0.15}
-      >
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-            <defs>
-              <linearGradient id="brandEngagementFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor={ACCENT.members} stopOpacity={0.35} />
-                <stop offset="95%" stopColor={ACCENT.members} stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid stroke={GRID_STROKE} strokeDasharray="3 3" vertical={false} />
-            <XAxis
-              dataKey="dateLabel"
-              tick={axisTick}
-              axisLine={false}
-              tickLine={false}
-              interval={interval}
-            />
-            <YAxis
-              tick={axisTick}
-              axisLine={false}
-              tickLine={false}
-              allowDecimals={false}
-              width={30}
-            />
-            <Tooltip
-              contentStyle={chartTooltipStyle}
-              labelStyle={chartTooltipLabelStyle}
-              itemStyle={chartTooltipItemStyle}
-              formatter={(v) => [Number(v ?? 0), "Engagements"]}
-            />
-            <Area
-              type="monotone"
-              dataKey="engagements"
-              stroke={ACCENT.members}
-              strokeWidth={2}
-              fill="url(#brandEngagementFill)"
-            />
-          </AreaChart>
-        </ResponsiveContainer>
-      </ChartCard>
+      {/* Hero KPI row */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="chart-card skeleton-shimmer h-[148px]" />
+        ))}
+      </div>
 
-      <ChartCard
-        title="Payments sent"
-        subtitle="Amount paid per day, last 90 days"
-        icon={TrendingUp}
-        accent={ACCENT.earnings}
-        delay={0.2}
-      >
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-            <CartesianGrid stroke={GRID_STROKE} strokeDasharray="3 3" vertical={false} />
-            <XAxis
-              dataKey="dateLabel"
-              tick={axisTick}
-              axisLine={false}
-              tickLine={false}
-              interval={interval}
-            />
-            <YAxis
-              tick={axisTick}
-              axisLine={false}
-              tickLine={false}
-              tickFormatter={fmtCurrencyCompact}
-              width={50}
-            />
-            <Tooltip
-              contentStyle={chartTooltipStyle}
-              labelStyle={chartTooltipLabelStyle}
-              itemStyle={chartTooltipItemStyle}
-              formatter={(_v, _name, ctx) => {
-                const p = (ctx as { payload?: TimeSeriesPoint })?.payload;
-                if (!p) return [formatCurrency(Number(_v ?? 0)), "Paid"];
-                return [
-                  `${formatCurrency(p.paymentAmount)} · ${p.paymentCount} payment${p.paymentCount === 1 ? "" : "s"}`,
-                  "Paid",
-                ];
-              }}
-            />
-            <Bar
-              dataKey="paymentAmount"
-              fill={ACCENT.earnings}
-              radius={[4, 4, 0, 0]}
-            />
-          </BarChart>
-        </ResponsiveContainer>
-      </ChartCard>
+      {/* Lead chart + 3-up */}
+      <div className="space-y-5">
+        <div className="chart-card skeleton-shimmer h-[372px]" />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="chart-card skeleton-shimmer h-[292px]" />
+          ))}
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="chart-card skeleton-shimmer h-[320px]" />
     </div>
   );
 }
