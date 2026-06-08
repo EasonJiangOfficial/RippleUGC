@@ -140,13 +140,19 @@ export async function POST(req: NextRequest) {
           }
           throw err;
         });
-      const existingItem = subscription?.items.data[0];
       const LIVE_STATUSES = new Set(["active", "trialing", "past_due"]);
-      if (
-        subscription &&
-        existingItem &&
-        LIVE_STATUSES.has(subscription.status)
-      ) {
+      // A LIVE subscription must be upgraded IN PLACE — it must never fall
+      // through to a second Checkout (that would double-bill). Only a non-live
+      // or missing sub falls through. A live sub with no billable item is an
+      // abnormal Stripe state → 409, not a silent duplicate.
+      if (subscription && LIVE_STATUSES.has(subscription.status)) {
+        const existingItem = subscription.items.data[0];
+        if (!existingItem) {
+          return NextResponse.json(
+            { error: "Existing subscription has no billable item" },
+            { status: 409 },
+          );
+        }
         const updatedSubscription = await stripe.subscriptions.update(
           user.stripeSubscriptionId,
           {

@@ -195,6 +195,32 @@ describe("POST /api/stripe/checkout", () => {
     expect(body.error).toMatch(/couldn't start checkout/i);
   });
 
+  it("returns 409 (no duplicate) when a LIVE subscription has no billable item (Bugbot)", async () => {
+    // A live sub with an empty items list is abnormal — it must NOT fall through
+    // to a fresh Checkout (double-bill); return 409 instead.
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "noitem@example.com",
+      name: null,
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_live2",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_live2",
+      status: "active",
+      items: { data: [] },
+    });
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(body.error).toMatch(/no billable item/i);
+  });
+
   it("keeps normal Checkout Session flow when there is no existing real subscription", async () => {
     mockUserFindUnique.mockResolvedValue({
       id: "u1",
