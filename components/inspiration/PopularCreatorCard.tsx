@@ -143,7 +143,7 @@ function VideoThumb({
         <CopyLinkButton
           postUrl={video.postUrl}
           platform={platform}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 group-hover:opacity-100"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 pointer-events-none backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 group-hover:opacity-100 group-hover:pointer-events-auto"
         />
       </div>
       <a
