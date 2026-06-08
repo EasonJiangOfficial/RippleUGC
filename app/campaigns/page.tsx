@@ -38,6 +38,7 @@ import {
   getCurrentPhase,
 } from "@/lib/tutorial-state";
 import { useToast } from "@/lib/toast-context";
+import { categorizeCampaigns } from "@/lib/campaign-categories";
 
 const CAMPAIGN_COLORS = [
   "#2563eb", "#3b82f6", "#8b5cf6", "#10b981",
@@ -265,6 +266,44 @@ function CampaignCard({
   );
 }
 
+/**
+ * One titled section ("Campaigns" / "Communities" / "Partnered Brands") of
+ * campaign cards, reusing the shared card design. Rendered only when its bucket
+ * is non-empty (caller hides empty sections).
+ */
+function CampaignSection({
+  title,
+  campaigns,
+  onDeleteRequest,
+  gridProps,
+}: {
+  title: string;
+  campaigns: Campaign[];
+  onDeleteRequest: (campaign: Campaign) => void;
+  gridProps?: React.HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, string>;
+}) {
+  return (
+    <section>
+      <h2 className="text-lg font-semibold text-themed-muted mb-4">{title}</h2>
+      <div
+        className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+        {...gridProps}
+      >
+        {campaigns.map((campaign, i) => (
+          <motion.div
+            key={campaign.id}
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ delay: i * 0.05 }}
+          >
+            <CampaignCard campaign={campaign} onDeleteRequest={onDeleteRequest} />
+          </motion.div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export default function CampaignsPage() {
   const router = useRouter();
   const toast = useToast();
@@ -349,6 +388,13 @@ export default function CampaignsPage() {
   const chartData = useMemo(
     () => buildChartData(graphEntries, timeRange, chartPlatform),
     [graphEntries, timeRange, chartPlatform]
+  );
+
+  // Split the flat list into three sections: own campaigns, community programs,
+  // and external partnered brands. Derived (immutable) — never mutates state.
+  const { own, communities, partneredBrands } = useMemo(
+    () => categorizeCampaigns(campaigns),
+    [campaigns]
   );
 
   // Summary stats from unified graph data
@@ -624,11 +670,11 @@ export default function CampaignsPage() {
         </div>
       </GlassCard>
 
-      {/* ── Campaign grid ── */}
-      <div>
-        <h2 className="text-lg font-semibold text-themed-muted mb-4">Your Campaigns</h2>
-        <div data-tutorial="campaign-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {campaigns.length === 0 ? (
+      {/* ── Campaign sections ── */}
+      {campaigns.length === 0 ? (
+        <div>
+          <h2 className="text-lg font-semibold text-themed-muted mb-4">Your Campaigns</h2>
+          <div data-tutorial="campaign-list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             <div className="col-span-full py-16 text-center text-themed-dim border border-dashed border-themed rounded-2xl glass-panel">
               <Folders className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
               <p className="text-lg">No campaigns yet.</p>
@@ -640,20 +686,40 @@ export default function CampaignsPage() {
                 Create your first campaign →
               </button>
             </div>
-          ) : (
-            campaigns.map((campaign, i) => (
-              <motion.div
-                key={campaign.id}
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: i * 0.05 }}
-              >
-                <CampaignCard campaign={campaign} onDeleteRequest={setCampaignToDelete} />
-              </motion.div>
-            ))
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-10">
+          {/* Campaigns — the creator's own campaigns. The tutorial targets this
+              first grid, so it always renders when any own-campaigns exist. */}
+          {own.length > 0 && (
+            <CampaignSection
+              title="Campaigns"
+              campaigns={own}
+              onDeleteRequest={setCampaignToDelete}
+              gridProps={{ "data-tutorial": "campaign-list" }}
+            />
+          )}
+
+          {/* Communities — community programs the creator is a member of. */}
+          {communities.length > 0 && (
+            <CampaignSection
+              title="Communities"
+              campaigns={communities}
+              onDeleteRequest={setCampaignToDelete}
+            />
+          )}
+
+          {/* Partnered Brands — campaigns from external partner brands. */}
+          {partneredBrands.length > 0 && (
+            <CampaignSection
+              title="Partnered Brands"
+              campaigns={partneredBrands}
+              onDeleteRequest={setCampaignToDelete}
+            />
           )}
         </div>
-      </div>
+      )}
 
       {/* Delete confirmation modal */}
       <AnimatePresence>
