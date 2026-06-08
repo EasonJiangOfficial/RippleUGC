@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Mail, Lock, AlertCircle, ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { establishTrustedDevice } from "@/lib/auth/client";
 
 type Step = "email" | "code" | "password";
 
@@ -61,6 +62,14 @@ export default function ForgotPasswordPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Reset failed");
+
+      // The reset code just proved ownership of this email, so a redundant 2FA
+      // email code before the auto sign-in is bad UX. Establish this device's
+      // 2fa-passed state server-side (same infra /2fa/verify uses) so the
+      // credential gate admits the immediate signIn. Best-effort: if it fails
+      // the signIn below still works (the gate would just email a code), so we
+      // never block on it — worst case is a redundant code, not a lockout.
+      await establishTrustedDevice(email, newPassword);
 
       // Auto sign-in after reset
       const result = await signIn("credentials", {
