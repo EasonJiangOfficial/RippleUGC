@@ -166,8 +166,10 @@ function CampaignCard({
   // Community campaigns (brand org is COMMUNITY) open the member-facing
   // community view; everything else opens the normal campaign detail.
   const isCommunity = campaign.brand?.orgType === "COMMUNITY";
+  // The member-facing community view is keyed on the community ORG id (the
+  // owning brand's id), not the campaign id.
   const destination = isCommunity
-    ? `/communities/${campaign.id}`
+    ? `/community-view/${campaign.brandId ?? campaign.brand?.id ?? ""}`
     : `/campaigns/${campaign.id}`;
   const openCampaign = () => router.push(destination);
 
