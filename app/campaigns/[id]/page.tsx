@@ -2201,9 +2201,11 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    {/* Auto Warmup — brand-only: rendered only on a
-                        brand-sponsored campaign with the feature flag on. */}
-                    {warmupAvailable && (
+                    {/* Auto Warmup — brand-only to ENABLE (brand-sponsored
+                        campaign + flag on). ALSO shown whenever autoWarmup is
+                        already true so a persisted flag can always be turned
+                        OFF here, matching the accounts page (Bugbot). */}
+                    {(warmupAvailable || a.autoWarmup) && (
                       <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
                         <div className="flex items-center gap-1.5">
                           <span className="text-[10px] text-themed-dim">Auto Warmup</span>
@@ -2218,7 +2220,7 @@ export default function CampaignDetailPage() {
                           )}
                         </div>
                         <div className="flex items-center gap-2">
-                          {a.cookieLinked && !a.cookieExpired ? (
+                          {(a.cookieLinked && !a.cookieExpired) || a.autoWarmup ? (
                             <Toggle
                               checked={a.autoWarmup}
                               onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
@@ -2292,9 +2294,11 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    {/* Auto Warmup — brand-only: rendered only on a
-                        brand-sponsored campaign with the feature flag on. */}
-                    {warmupAvailable && (
+                    {/* Auto Warmup — brand-only to ENABLE (brand-sponsored
+                        campaign + flag on). ALSO shown whenever autoWarmup is
+                        already true so a persisted flag can always be turned
+                        OFF here, matching the accounts page (Bugbot). */}
+                    {(warmupAvailable || a.autoWarmup) && (
                       <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
                         <div className="flex items-center gap-1.5">
                           <span className="text-[10px] text-themed-dim">Auto Warmup</span>
@@ -2309,7 +2313,7 @@ export default function CampaignDetailPage() {
                           )}
                         </div>
                         <div className="flex items-center gap-2">
-                          {a.cookieLinked && !a.cookieExpired ? (
+                          {(a.cookieLinked && !a.cookieExpired) || a.autoWarmup ? (
                             <Toggle
                               checked={a.autoWarmup}
                               onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
