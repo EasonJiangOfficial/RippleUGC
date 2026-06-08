@@ -56,6 +56,9 @@ export default function BrandLoginPage() {
       return;
     }
 
+    // Keep isLoading true through the redirect so a double-tap can't fire a
+    // second login before navigation completes (Codex); the component unmounts
+    // on navigation so the spinner never sticks.
     router.push("/brand/dashboard");
     router.refresh();
   };

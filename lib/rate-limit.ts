@@ -112,6 +112,64 @@ export async function checkRateLimit(
 }
 
 /**
+ * Read-only counterpart to {@link checkRateLimit}: report whether `key` is at or
+ * over its limit WITHOUT recording a new request. Prunes the sliding window
+ * first (same as the consuming path) so the count reflects only live entries.
+ *
+ * Used by continuation calls that must HONOUR a limit already tripped by an
+ * earlier counting call, but must not themselves add an entry — e.g. a single
+ * 2FA login runs verifyCredentials three times (start, verify, authorize) but
+ * may only consume ONE slot. start counts; verify + authorize peek.
+ *
+ * Fail-closed mirrors checkRateLimit: when Redis is unavailable, a `failClosed`
+ * peek denies (so a blip can't wave a continuation through a tripped limit),
+ * otherwise it allows.
+ */
+export async function peekRateLimit(
+  key: string,
+  { maxRequests, windowSec, failClosed }: RateLimitOptions,
+): Promise<RateLimitResult> {
+  try {
+    const client = getRedis();
+    const redisKey = `rl:${key}`;
+    const now = Date.now();
+    const windowStart = now - windowSec * 1000;
+
+    // Prune expired entries, then count — no ZADD, so this is non-consuming.
+    await client.zremrangebyscore(redisKey, 0, windowStart);
+    const count = await client.zcard(redisKey);
+
+    if (count >= maxRequests) {
+      const oldest = await client.zrange(redisKey, 0, 0, "WITHSCORES");
+      const oldestTime = oldest[1] ? Number(oldest[1]) : now;
+      const retryAfterSec = Math.ceil(
+        (oldestTime + windowSec * 1000 - now) / 1000,
+      );
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfterSec: Math.max(1, retryAfterSec),
+      };
+    }
+    return {
+      allowed: true,
+      remaining: Math.max(0, maxRequests - count),
+      retryAfterSec: 0,
+    };
+  } catch (err) {
+    if (failClosed) {
+      console.error(
+        "[rate-limit] Redis error on peek, failing CLOSED for security-critical endpoint:",
+        err,
+      );
+      return { allowed: false, remaining: 0, retryAfterSec: 60 };
+    }
+    console.error("[rate-limit] Redis error on peek, failing open:", err);
+    return { allowed: true, remaining: maxRequests, retryAfterSec: 0 };
+  }
+}
+
+/**
  * Get the client IP from a request, for security-sensitive rate limiting.
  *
  * Only trusts `x-real-ip` — Vercel (and any standard reverse proxy) sets it

@@ -109,6 +109,101 @@ describe.skip("checkRateLimit", () => {
   });
 });
 
+describe("peekRateLimit (non-consuming)", () => {
+  // peek must report whether the key is already over its limit WITHOUT adding a
+  // new entry — it's the read used by the 2FA continuation calls (/2fa/verify,
+  // authorize) so one login isn't triple-counted, while still honouring a limit
+  // already tripped by /2fa/start. We mock ioredis so it runs without a server.
+  afterEach(() => {
+    // Clear the ioredis mock registration AND the cached module graph so the
+    // fake never leaks into sibling test files that import @/lib/rate-limit for
+    // real (e.g. the credentials suite running in the same worker).
+    vi.doUnmock("ioredis");
+    vi.resetModules();
+    vi.unstubAllGlobals();
+  });
+
+  async function withFakeRedis(state: {
+    zcard: number;
+    oldestScore?: number;
+    throws?: boolean;
+  }) {
+    vi.resetModules();
+    const zadd = vi.fn();
+    // A real class so `new IORedis(...)` in getRedis() constructs cleanly.
+    class FakeRedis {
+      on() {}
+      async zremrangebyscore() {
+        if (state.throws) throw new Error("redis down");
+        return 0;
+      }
+      async zcard() {
+        return state.zcard;
+      }
+      async zrange() {
+        return state.oldestScore ? ["member", String(state.oldestScore)] : [];
+      }
+      zadd(...args: unknown[]) {
+        return zadd(...args);
+      }
+      async eval() {
+        return [1, 1, "0"];
+      }
+      async expire() {
+        return 1;
+      }
+    }
+    vi.doMock("ioredis", () => ({ default: FakeRedis }));
+    const mod = await import("@/lib/rate-limit");
+    return { mod, zadd };
+  }
+
+  it("allows when under the limit and never records a new entry (no zadd)", async () => {
+    const { mod, zadd } = await withFakeRedis({ zcard: 3 });
+    const r = await mod.peekRateLimit("login:a@b.com", {
+      maxRequests: 10,
+      windowSec: 900,
+      failClosed: true,
+    });
+    expect(r.allowed).toBe(true);
+    expect(r.remaining).toBe(7);
+    expect(zadd).not.toHaveBeenCalled();
+  });
+
+  it("denies when already at/over the limit (honours a limit start tripped)", async () => {
+    const { mod } = await withFakeRedis({
+      zcard: 10,
+      oldestScore: Date.now(),
+    });
+    const r = await mod.peekRateLimit("login:a@b.com", {
+      maxRequests: 10,
+      windowSec: 900,
+      failClosed: true,
+    });
+    expect(r.allowed).toBe(false);
+    expect(r.retryAfterSec).toBeGreaterThan(0);
+  });
+
+  it("fails CLOSED on a Redis error when failClosed is set", async () => {
+    const { mod } = await withFakeRedis({ zcard: 0, throws: true });
+    const r = await mod.peekRateLimit("login:a@b.com", {
+      maxRequests: 10,
+      windowSec: 900,
+      failClosed: true,
+    });
+    expect(r.allowed).toBe(false);
+  });
+
+  it("fails OPEN on a Redis error when failClosed is not set", async () => {
+    const { mod } = await withFakeRedis({ zcard: 0, throws: true });
+    const r = await mod.peekRateLimit("login:a@b.com", {
+      maxRequests: 10,
+      windowSec: 900,
+    });
+    expect(r.allowed).toBe(true);
+  });
+});
+
 describe("getClientIp", () => {
   // Audit scenarios P2-2: getClientIp must only trust `x-real-ip` (set by
   // the trusted reverse proxy). `x-forwarded-for` is client-controllable and

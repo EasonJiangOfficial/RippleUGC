@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Mail, Lock, User, AlertCircle, ShieldCheck, Video, Building2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { establishTrustedDevice } from "@/lib/auth/client";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -88,14 +87,12 @@ export default function RegisterPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Verification failed");
 
-      // Email ownership was just proven by the verify-email code above, so a
-      // redundant 2FA email code before the auto sign-in is bad UX. Establish
-      // this device's 2fa-passed state server-side (same infra /2fa/verify
-      // uses) so the credential gate admits the immediate signIn. Best-effort:
-      // if it fails the signIn below still works (the gate would just email a
-      // code), so we never block on it — worst case is a redundant code, not a
-      // lockout.
-      await establishTrustedDevice(email, password);
+      // Email ownership was just proven by the verify-email code above. The
+      // verify-email API ALREADY established this device's trust + 2fa-passed
+      // state server-side (see lib/auth/establish-device.ts) and set the
+      // rc_device cookie on its response, so the credential 2FA gate admits the
+      // auto sign-in below WITHOUT a redundant emailed code. Nothing to do on
+      // the client — there is no public password-only trust endpoint to call.
 
       // Auto sign-in after verification
       const result = await signIn("credentials", {

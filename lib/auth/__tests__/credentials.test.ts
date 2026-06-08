@@ -12,11 +12,13 @@ const mockPrisma = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
 }));
 const mockCheckRateLimit = vi.hoisted(() => vi.fn());
+const mockPeekRateLimit = vi.hoisted(() => vi.fn());
 const mockBcryptCompare = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: (...a: unknown[]) => mockCheckRateLimit(...a),
+  peekRateLimit: (...a: unknown[]) => mockPeekRateLimit(...a),
 }));
 vi.mock("bcryptjs", () => ({
   default: { compare: (...a: unknown[]) => mockBcryptCompare(...a) },
@@ -40,6 +42,7 @@ const USER = {
 beforeEach(() => {
   vi.clearAllMocks();
   mockCheckRateLimit.mockResolvedValue({ allowed: true });
+  mockPeekRateLimit.mockResolvedValue({ allowed: true });
   mockPrisma.user.findUnique.mockResolvedValue(USER);
   mockBcryptCompare.mockResolvedValue(true);
 });
@@ -105,5 +108,63 @@ describe("verifyCredentials", () => {
       "login:user@example.com",
       expect.objectContaining({ failClosed: true }),
     );
+  });
+
+  // ── countTowardRateLimit (the triple-count fix) ──────────────────────────────
+  // A single real 2FA login funnels the SAME password through three calls
+  // (/2fa/start → /2fa/verify → authorize). Only the first counts; the rest peek.
+  describe("countTowardRateLimit", () => {
+    it("CONSUMES a slot by default (the real attempt — /2fa/start path)", async () => {
+      await verifyCredentials("user@example.com", "pw");
+      expect(mockCheckRateLimit).toHaveBeenCalledTimes(1);
+      expect(mockPeekRateLimit).not.toHaveBeenCalled();
+    });
+
+    it("CONSUMES when explicitly countTowardRateLimit:true", async () => {
+      await verifyCredentials("user@example.com", "pw", {
+        countTowardRateLimit: true,
+      });
+      expect(mockCheckRateLimit).toHaveBeenCalledTimes(1);
+      expect(mockPeekRateLimit).not.toHaveBeenCalled();
+    });
+
+    it("PEEKS (non-consuming) when countTowardRateLimit:false (verify/authorize)", async () => {
+      const res = await verifyCredentials("user@example.com", "pw", {
+        countTowardRateLimit: false,
+      });
+      expect(res.ok).toBe(true);
+      // Continuation calls must NOT add a new entry...
+      expect(mockCheckRateLimit).not.toHaveBeenCalled();
+      // ...but they DO peek the same per-email key (fail-closed) so a limit
+      // already tripped by /2fa/start still blocks them.
+      expect(mockPeekRateLimit).toHaveBeenCalledTimes(1);
+      expect(mockPeekRateLimit).toHaveBeenCalledWith(
+        "login:user@example.com",
+        expect.objectContaining({ maxRequests: 10, failClosed: true }),
+      );
+    });
+
+    it("a peek that reports rate_limited still blocks a continuation call", async () => {
+      mockPeekRateLimit.mockResolvedValue({ allowed: false });
+      const res = await verifyCredentials("user@example.com", "pw", {
+        countTowardRateLimit: false,
+      });
+      expect(res).toEqual({ ok: false, reason: "rate_limited" });
+      expect(mockBcryptCompare).not.toHaveBeenCalled();
+    });
+
+    it("one login of start+verify+authorize consumes exactly ONE slot", async () => {
+      // Simulate the three calls of a single 2FA login: start counts, the other
+      // two peek. Exactly one consuming call lands on the limiter.
+      await verifyCredentials("user@example.com", "pw"); // /2fa/start (counts)
+      await verifyCredentials("user@example.com", "pw", {
+        countTowardRateLimit: false,
+      }); // /2fa/verify (peek)
+      await verifyCredentials("user@example.com", "pw", {
+        countTowardRateLimit: false,
+      }); // authorize (peek)
+      expect(mockCheckRateLimit).toHaveBeenCalledTimes(1);
+      expect(mockPeekRateLimit).toHaveBeenCalledTimes(2);
+    });
   });
 });

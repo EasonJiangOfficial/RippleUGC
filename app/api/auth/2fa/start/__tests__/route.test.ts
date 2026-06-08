@@ -85,6 +85,16 @@ describe("POST /api/auth/2fa/start", () => {
     expect(mockTouchDevice).toHaveBeenCalledTimes(1);
   });
 
+  it("COUNTS toward the per-email login limiter (the real attempt)", async () => {
+    // /2fa/start is the user-initiated attempt and the only password oracle, so
+    // it must consume a slot (default — no countTowardRateLimit:false). The
+    // downstream /2fa/verify + authorize calls peek instead, so one login is
+    // metered exactly once but brute-force against start stays limited.
+    await POST(req({ email: "user@example.com", password: "pw" }));
+    // Called with just (email, password) — no opts → defaults to counting.
+    expect(mockVerifyCredentials).toHaveBeenCalledWith("user@example.com", "pw");
+  });
+
   it("unrecognized device → 2fa_required, stores a hashed code, sends email", async () => {
     const res = await POST(req({ email: "user@example.com", password: "pw" }));
     const json = await res.json();

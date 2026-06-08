@@ -85,6 +85,18 @@ describe("POST /api/auth/2fa/verify", () => {
     expect(setCookie).toContain("rc_device=");
   });
 
+  it("does NOT consume a per-email login slot (continuation of /2fa/start)", async () => {
+    // The triple-count fix: this re-check of the same password the user already
+    // submitted at /2fa/start must not burn another slot of the ~10/15-min
+    // budget. The route passes countTowardRateLimit:false to verifyCredentials.
+    await POST(await req(GOOD));
+    expect(mockVerifyCredentials).toHaveBeenCalledWith(
+      "user@example.com",
+      "pw",
+      expect.objectContaining({ countTowardRateLimit: false }),
+    );
+  });
+
   it("verifies the code under the SAME deviceId from the cookie", async () => {
     await POST(await req(GOOD, { rawDeviceId: "specific-device" }));
     expect(mockVerifyCode).toHaveBeenCalledWith(

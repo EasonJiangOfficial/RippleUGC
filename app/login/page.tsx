@@ -71,6 +71,9 @@ export default function LoginPage() {
       return;
     }
 
+    // Keep the button disabled (isLoading stays true) through the redirect so a
+    // fast double-tap can't fire a SECOND login before navigation completes
+    // (Codex). The component unmounts on navigation, so the spinner never sticks.
     router.push(callbackUrl);
     router.refresh();
   };
