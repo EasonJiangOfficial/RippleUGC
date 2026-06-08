@@ -689,15 +689,15 @@ export default function CampaignsPage() {
           </div>
         </div>
       ) : (
-        <div className="space-y-10">
-          {/* Campaigns — the creator's own campaigns. The tutorial targets this
-              first grid, so it always renders when any own-campaigns exist. */}
+        <div data-tutorial="campaign-list" className="space-y-10">
+          {/* Campaigns — the creator's own campaigns. The tutorial marker lives
+              on this always-rendered container so it survives even when the user
+              has no OWN campaigns (only communities / partnered brands). */}
           {own.length > 0 && (
             <CampaignSection
               title="Campaigns"
               campaigns={own}
               onDeleteRequest={setCampaignToDelete}
-              gridProps={{ "data-tutorial": "campaign-list" }}
             />
           )}
 
