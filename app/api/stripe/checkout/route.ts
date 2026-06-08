@@ -125,7 +125,21 @@ export async function POST(req: NextRequest) {
       // to a fresh Checkout session below.
       const subscription = await stripe.subscriptions
         .retrieve(user.stripeSubscriptionId)
-        .catch(() => null);
+        .catch((err: unknown) => {
+          // ONLY a genuinely-missing subscription (deleted on Stripe) should
+          // fall through to a new checkout. A transient error (network / 5xx)
+          // must NOT silently create a DUPLICATE sub for a customer whose
+          // existing sub is actually live — rethrow so it surfaces as a 502.
+          if (
+            err &&
+            typeof err === "object" &&
+            "code" in err &&
+            (err as { code?: string }).code === "resource_missing"
+          ) {
+            return null;
+          }
+          throw err;
+        });
       const existingItem = subscription?.items.data[0];
       const LIVE_STATUSES = new Set(["active", "trialing", "past_due"]);
       if (
