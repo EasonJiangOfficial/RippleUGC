@@ -8,7 +8,7 @@
  *   Header (brand name · creators · 30d/90d window · refresh · Payouts link)
  *   → Hero KPI row (Creators · Videos · Views · Spent — visual 16, eager)
  *   → Trends · Creators · Campaigns · Content (the 16 visuals, lazy recharts)
- *   → Creators table (videos · views · campaigns · brands · earnings)
+ *   → Creators table (videos · views · campaigns · earnings)
  *
  * The chart sections are the SAME data-driven components the community dashboard
  * renders — imported directly from `app/community/dashboard/charts` (no chart
@@ -26,7 +26,6 @@ import {
   ArrowUpDown,
   RefreshCw,
   AlertOctagon,
-  Building2,
   Megaphone,
   DollarSign,
 } from "lucide-react";
@@ -77,7 +76,6 @@ type SortKey =
   | "name"
   | "videoCount"
   | "totalViews"
-  | "brandCount"
   | "campaignCount"
   | "totalEarnings";
 type SortDir = "asc" | "desc";
@@ -151,9 +149,6 @@ export default function BrandDashboardPage() {
           break;
         case "totalViews":
           cmp = a.totalViews - b.totalViews;
-          break;
-        case "brandCount":
-          cmp = a.brandCount - b.brandCount;
           break;
         case "campaignCount":
           cmp = a.campaignCount - b.campaignCount;
@@ -253,7 +248,9 @@ export default function BrandDashboardPage() {
         isRefreshing={isLoading}
       />
 
-      {/* Creators table (videos · views · campaigns · brands · earnings). */}
+      {/* Creators table (videos · views · campaigns · earnings). The community
+          dashboard adds a "Brands" column, but a brand dashboard is scoped to
+          THIS brand alone, so that column would always read 1 — it's omitted. */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
@@ -279,7 +276,7 @@ export default function BrandDashboardPage() {
             </div>
           ) : (
             <div className="overflow-x-auto -mx-6">
-              <table className="w-full min-w-[860px]">
+              <table className="w-full min-w-[720px]">
                 <thead>
                   <tr className="border-b border-themed">
                     <SortableHeader
@@ -306,13 +303,6 @@ export default function BrandDashboardPage() {
                     <SortableHeader
                       label="Campaigns"
                       sortKey="campaignCount"
-                      currentKey={sortKey}
-                      currentDir={sortDir}
-                      onClick={toggleSort}
-                    />
-                    <SortableHeader
-                      label="Brands"
-                      sortKey="brandCount"
                       currentKey={sortKey}
                       currentDir={sortDir}
                       onClick={toggleSort}
@@ -364,15 +354,6 @@ export default function BrandDashboardPage() {
                         >
                           <Megaphone className="h-3.5 w-3.5 text-themed-dim" />
                           {m.campaignCount}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-sm text-themed-muted">
-                        <span
-                          className="inline-flex items-center gap-1.5"
-                          title={m.brands.join(", ")}
-                        >
-                          <Building2 className="h-3.5 w-3.5 text-themed-dim" />
-                          {m.brandCount}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-sm font-medium text-themed nums">

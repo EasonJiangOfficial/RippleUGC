@@ -92,6 +92,14 @@ export async function aggregateMembers(
    * === scopeBrandId`, and posts via `connectedAccount.campaign.brandId`), so a
    * brand dashboard never surfaces a shared creator's activity from ANOTHER
    * brand. Omit for the community dashboard (all the member's campaigns).
+   *
+   * It ALSO suppresses the `communityId` brand-set exclusion: on the brand path
+   * `communityId === scopeBrandId === the only brandId present`, so excluding it
+   * (the community rule) would drop every row → `brandCount: 0` / `brands: []`.
+   * Instead the brand's own campaigns ARE the relevant brand, so `brands`
+   * resolves to this single brand's name and `brandCount` to 1 (never a bugged
+   * empty). The brand UI omits the now-redundant column; the value stays correct
+   * for any consumer of the payload.
    */
   scopeBrandId?: string,
 ): Promise<CommunityMemberRow[]> {
@@ -135,10 +143,18 @@ export async function aggregateMembers(
   // campaign names cover every campaign the member owns (FIX 2).
   const brandsByMember = new Map<string, Set<string>>();
   const campaignsByMember = new Map<string, Set<string>>();
+  // COMMUNITY excludes the org's OWN campaigns from each member's "brands they
+  // work with" set (a community is a BRAND-role user but not one of the member's
+  // external partners). BRAND scope is the inverse lens: the campaign query is
+  // ALREADY pinned to `brandId === scopeBrandId`, so the ONLY brand present IS
+  // this brand — excluding it here would drop every row and leave `brandCount: 0`
+  // / `brands: []` (the cross-brand-leak-fix regression). On the brand path the
+  // brand's own campaigns ARE the relevant brand, so apply NO exclusion: the set
+  // resolves to this single brand's name. (The brand UI omits the now-redundant
+  // "Brands" column — see app/brand/dashboard/page.tsx.)
+  const excludeBrandId = scopeBrandId ? undefined : communityId;
   for (const c of campaigns) {
-    // Count campaigns attached to a real external brand, excluding the community
-    // org itself (it's a BRAND-role user but not one of the member's partners).
-    if (c.brandId && c.brandId !== communityId) {
+    if (c.brandId && c.brandId !== excludeBrandId) {
       const label = c.brand?.brandName ?? c.brand?.name;
       if (label) {
         const set = brandsByMember.get(c.userId) ?? new Set<string>();

@@ -117,6 +117,56 @@ describe("aggregateMembers · brand scope", () => {
     const ppWhere = wheres(mockPrisma.platformPost.findMany)[0];
     expect((ppWhere.connectedAccount as Record<string, unknown>).campaign).toBeUndefined();
   });
+
+  it("BRAND: the brand-set loop does NOT drop the scoped brand (no bugged brandCount: 0)", async () => {
+    // Regression for the Bugbot finding: buildOrgDashboard calls
+    // aggregateMembers(communityId = orgId, scopeBrandId = orgId) for the brand
+    // path, and the campaign query is pinned to `brandId === orgId`. The old
+    // `brandId === communityId` skip therefore dropped EVERY scoped row, leaving
+    // every creator at brandCount: 0 / brands: []. The scope must suppress that
+    // skip so the brand's own campaigns surface as the (single) relevant brand.
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: "creator-1", name: "Cara", image: null },
+    ]);
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      {
+        userId: "creator-1",
+        name: "Launch",
+        brandId: BRAND,
+        brand: { brandName: "Brand A", name: null },
+      },
+    ]);
+    const out = await aggregateMembers(["creator-1"], "all", BRAND, BRAND);
+    const row = out.find((m) => m.creatorId === "creator-1")!;
+    expect(row.brands).toEqual(["Brand A"]);
+    expect(row.brandCount).toBe(1);
+  });
+
+  it("COMMUNITY: the org's OWN campaign is still excluded from the brand set (skip preserved)", async () => {
+    // The community rule is untouched: a campaign whose brand IS the community
+    // org must NOT count as one of the member's external partner brands.
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: "creator-1", name: "Cara", image: null },
+    ]);
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      {
+        userId: "creator-1",
+        name: "Partner Drop",
+        brandId: "brand-real",
+        brand: { brandName: "Real Brand", name: null },
+      },
+      {
+        userId: "creator-1",
+        name: "Own Program",
+        brandId: "community-x",
+        brand: { brandName: "Community X", name: null },
+      },
+    ]);
+    const out = await aggregateMembers(["creator-1"], "all", "community-x");
+    const row = out.find((m) => m.creatorId === "creator-1")!;
+    expect(row.brands).toEqual(["Real Brand"]);
+    expect(row.brandCount).toBe(1);
+  });
 });
 
 // ───────────────────────── aggregateMemberEarnings ─────────────────────────

@@ -306,6 +306,37 @@ describe("aggregateMembers · campaigns-per-member (FIX 2) + brands", () => {
     const a = out.find((m) => m.creatorId === "A")!;
     expect(a.brands).toEqual(["Creator Catalyst"]);
   });
+
+  it("BRAND scope: a creator on the brand's campaign shows this brand (brandCount 1, not a bugged empty)", async () => {
+    // On the brand path `communityId === scopeBrandId === the only brandId
+    // present`. Excluding it (the community rule) would drop every row and leave
+    // brandCount: 0 / brands: [] — the cross-brand-leak-fix regression Bugbot
+    // flagged. The brand's own campaigns ARE the relevant brand, so the set
+    // resolves to this one brand and the per-creator data stays correct.
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      campaign({ userId: "A", name: "Spring Launch", brandId: "brand-1", brandName: "Acme" }),
+      campaign({ userId: "A", name: "Summer Launch", brandId: "brand-1", brandName: "Acme" }),
+    ]);
+    // communityId AND scopeBrandId are both the brand id (how buildOrgDashboard
+    // calls it for the brand scope).
+    const out = await aggregateMembers(["A"], "all", "brand-1", "brand-1");
+    const a = out.find((m) => m.creatorId === "A")!;
+    expect(a.brands).toEqual(["Acme"]);
+    expect(a.brandCount).toBe(1);
+    // The per-creator campaign data is untouched (both campaign names present).
+    expect(a.campaigns).toEqual(["Spring Launch", "Summer Launch"]);
+    expect(a.campaignCount).toBe(2);
+  });
+
+  it("BRAND scope: a creator with NO brand campaign in scope shows an empty brand set (correctly, not by the skip bug)", async () => {
+    // The campaign query is brand-pinned, so a creator with no rows simply has no
+    // brand — brandCount 0 here means "no scoped campaign", NOT the dropped-all bug.
+    mocks.prisma.campaign.findMany.mockResolvedValue([]);
+    const out = await aggregateMembers(["A"], "all", "brand-1", "brand-1");
+    const a = out.find((m) => m.creatorId === "A")!;
+    expect(a.brands).toEqual([]);
+    expect(a.brandCount).toBe(0);
+  });
 });
 
 // ────────────────────────── aggregateMemberEarnings ─────────────────────────
