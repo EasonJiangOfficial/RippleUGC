@@ -52,7 +52,9 @@ interface MemberAccumulator {
   firstPostedAt: Date | null;
   lastPostedAt: Date | null;
   postCount: number; // dated posts (cadence numerator span uses first/last)
-  videos: MemberVideo[];
+  // Drill-down videos, de-duped per UnifiedVideo (cross-platform copies collapse
+  // to the best-views row) so the list length equals the displayed videoCount.
+  videoGroups: Map<string, { video: MemberVideo; views: number }>;
 }
 
 function emptyAccumulator(): MemberAccumulator {
@@ -63,7 +65,7 @@ function emptyAccumulator(): MemberAccumulator {
     firstPostedAt: null,
     lastPostedAt: null,
     postCount: 0,
-    videos: [],
+    videoGroups: new Map(),
   };
 }
 
@@ -130,6 +132,7 @@ export async function aggregateMemberLeaderboard(
         commentCount: true,
         postedAt: true,
         connectedAccount: { select: { userId: true } },
+        unifiedVideoLink: { select: { unifiedVideoId: true } },
       },
     }),
     prisma.connectedAccount.findMany({
@@ -164,17 +167,27 @@ export async function aggregateMemberLeaderboard(
       }
     }
 
-    acc.videos.push({
-      id: p.id,
-      platform: p.platform,
-      thumbnailUrl: p.mediaUrl ?? null,
-      caption: p.caption ?? null,
-      views,
-      likes,
-      comments,
-      engagementRate: engagementRate(likes + comments, views),
-      postedAt: p.postedAt ? p.postedAt.toISOString() : null,
-    });
+    // One drill-down row per UnifiedVideo (cross-platform copies collapse to the
+    // best-views row); a post with no unified link is its own group. This keeps
+    // the drill-down list length equal to the de-duped videoCount.
+    const groupKey = p.unifiedVideoLink?.unifiedVideoId ?? `solo:${p.id}`;
+    const prevGroup = acc.videoGroups.get(groupKey);
+    if (!prevGroup || views > prevGroup.views) {
+      acc.videoGroups.set(groupKey, {
+        views,
+        video: {
+          id: p.id,
+          platform: p.platform,
+          thumbnailUrl: p.mediaUrl ?? null,
+          caption: p.caption ?? null,
+          views,
+          likes,
+          comments,
+          engagementRate: engagementRate(likes + comments, views),
+          postedAt: p.postedAt ? p.postedAt.toISOString() : null,
+        },
+      });
+    }
   }
 
   // Followers per member (sum across their currently-connected accounts).
@@ -200,13 +213,17 @@ export async function aggregateMemberLeaderboard(
     const acc = accByMember.get(id) ?? emptyAccumulator();
     const stats = viewStats.byCreator.get(id);
     const totalViews = stats?.totalViews ?? 0;
-    const videoCount = stats?.videosPosted ?? 0;
-    // Newest videos first for the drill-down.
-    const videos = [...acc.videos].sort((a, b) => {
-      const at = a.postedAt ? Date.parse(a.postedAt) : 0;
-      const bt = b.postedAt ? Date.parse(b.postedAt) : 0;
-      return bt - at;
-    });
+    // Newest videos first for the drill-down (de-duped per UnifiedVideo above).
+    const videos = [...acc.videoGroups.values()]
+      .map((g) => g.video)
+      .sort((a, b) => {
+        const at = a.postedAt ? Date.parse(a.postedAt) : 0;
+        const bt = b.postedAt ? Date.parse(b.postedAt) : 0;
+        return bt - at;
+      });
+    // videoCount IS the de-duped drill-down list length, so the count shown on
+    // the leaderboard always matches the number of videos in the drill-down.
+    const videoCount = videos.length;
     return {
       creatorId: id,
       name: nameById.get(id) ?? null,

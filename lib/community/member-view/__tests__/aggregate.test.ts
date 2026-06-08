@@ -52,6 +52,7 @@ interface EngagementPost {
   commentCount: number;
   postedAt: Date | null;
   connectedAccount: { userId: string };
+  unifiedVideoLink: { unifiedVideoId: string } | null;
 }
 
 /** A PlatformPost row as the DE-DUP (view-stats) scan selects it. */
@@ -69,8 +70,10 @@ function setPosts(engagement: EngagementPost[], dedup: DedupPost[]): void {
   mockPrisma.platformPost.findMany.mockImplementation((args: {
     select?: Record<string, unknown>;
   }) => {
-    if (args?.select?.unifiedVideoLink) return Promise.resolve(dedup);
-    return Promise.resolve(engagement);
+    // Both scans now select unifiedVideoLink, so differentiate by a field unique
+    // to the engagement scan (likeCount); the view-stats de-dup scan omits it.
+    if (args?.select?.likeCount) return Promise.resolve(engagement);
+    return Promise.resolve(dedup);
   });
 }
 
@@ -99,6 +102,7 @@ function post(
     commentCount: 0,
     postedAt: new Date("2026-01-01T00:00:00Z"),
     connectedAccount: { userId },
+    unifiedVideoLink: null,
     ...opts,
   };
 }
@@ -142,8 +146,14 @@ describe("aggregateMemberLeaderboard — metric correctness", () => {
 
     // Alice cross-posts ONE video to 2 platforms (same UnifiedVideo "uv-1") plus
     // a standalone video → de-duped video count = 2, total views = 600.
-    const p1 = post("p1", A, 300, { platform: "INSTAGRAM" });
-    const p2 = post("p2", A, 200, { platform: "TIKTOK" });
+    const p1 = post("p1", A, 300, {
+      platform: "INSTAGRAM",
+      unifiedVideoLink: { unifiedVideoId: "uv-1" },
+    });
+    const p2 = post("p2", A, 200, {
+      platform: "TIKTOK",
+      unifiedVideoLink: { unifiedVideoId: "uv-1" },
+    });
     const p3 = post("p3", A, 100, {
       platform: "INSTAGRAM",
       postedAt: new Date("2026-01-08T00:00:00Z"),
