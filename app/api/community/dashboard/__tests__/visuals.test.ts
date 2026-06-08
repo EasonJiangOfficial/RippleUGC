@@ -338,15 +338,17 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
               name: "Summer Drop",
               brandId: "brand-x",
               brand: { brandName: "BrandX", name: null },
+              // CURRENT campaign rate (not a per-post snapshot) → $300/video.
+              paymentPerVideo: 300,
+              basePayMinViews: 0,
+              viewBonuses: null,
+              viewBonusMode: "MAX",
             },
             targets: [
               {
                 platformPost: {
                   viewCount: 10_000,
-                  paymentPerVideoSnapshot: 300,
-                  basePayMinViewsSnapshot: 0,
-                  viewBonusesSnapshot: null,
-                  viewBonusModeSnapshot: "MAX",
+                  manualEarningsOverride: null,
                   unifiedVideoLink: { unifiedVideoId: "uv1" },
                 },
               },
@@ -358,15 +360,17 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
               name: "Summer Drop",
               brandId: "brand-x",
               brand: { brandName: "BrandX", name: null },
+              // Bob's copy of the campaign has no current rate set → $0.
+              paymentPerVideo: null,
+              basePayMinViews: 0,
+              viewBonuses: null,
+              viewBonusMode: "MAX",
             },
             targets: [
               {
                 platformPost: {
                   viewCount: 500,
-                  paymentPerVideoSnapshot: null,
-                  basePayMinViewsSnapshot: 0,
-                  viewBonusesSnapshot: null,
-                  viewBonusModeSnapshot: "MAX",
+                  manualEarningsOverride: null,
                   unifiedVideoLink: null,
                 },
               },
@@ -493,12 +497,14 @@ describe("GET /api/community/dashboard · 16 visuals (populated)", () => {
       (s: number, p: { earnings: number }) => s + p.earnings,
       0,
     );
-    // uv1 paid once @ 300 (on its winning day) + YT standalone @ 150 = 450.
+    // CURRENT-rate basis (acc-alice $200/video, acc-bob $50/video):
+    // Alice uv1 paid once @ $200 (on its winning IG day) + YT standalone @ $200
+    // + Bob's 40d-old IG @ $50 = $450. Reconciles with the hero/members total.
     expect(total).toBe(450);
     const igDay = body.trends.earnings.find(
       (p: { date: string }) => p.date === dayKey(daysAgo(2)),
     );
-    expect(igDay.earnings).toBe(300);
+    expect(igDay.earnings).toBe(200);
   });
 
   it("trends 4 (new members over time): joined-per-day + cumulative", async () => {

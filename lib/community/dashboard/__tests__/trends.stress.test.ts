@@ -22,6 +22,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mockPrisma = vi.hoisted(() => ({
   platformPost: { findMany: vi.fn() },
   brandMembership: { findMany: vi.fn() },
+  // Earnings now read the members' CURRENT campaign rate per connected account.
+  campaign: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -49,21 +51,21 @@ interface PostStub {
   viewCount?: number | null;
   platform?: DashboardPlatform;
   postedAt?: Date | null;
-  paymentPerVideoSnapshot?: number | null;
+  /** Owning connected account — maps to a campaign rate via the campaign mock. */
+  accountId?: string;
   userId?: string;
   unifiedVideoId?: string | null;
 }
 
 function post(stub: PostStub) {
+  const userId = stub.userId ?? "creator-a";
   return {
     viewCount: stub.viewCount ?? null,
     platform: stub.platform ?? "INSTAGRAM",
     postedAt: stub.postedAt ?? null,
-    paymentPerVideoSnapshot: stub.paymentPerVideoSnapshot ?? null,
-    basePayMinViewsSnapshot: null,
-    viewBonusesSnapshot: null,
-    viewBonusModeSnapshot: "MAX",
-    connectedAccount: { userId: stub.userId ?? "creator-a" },
+    connectedAccountId: stub.accountId ?? `acc-${userId}`,
+    manualEarningsOverride: null,
+    connectedAccount: { userId },
     unifiedVideoLink: stub.unifiedVideoId
       ? { unifiedVideoId: stub.unifiedVideoId }
       : null,
@@ -74,6 +76,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+  mockPrisma.campaign.findMany.mockResolvedValue([]);
 });
 
 describe("aggregateTrends · STRESS (400 members × 9,000 posts, 90d)", () => {
@@ -85,6 +88,10 @@ describe("aggregateTrends · STRESS (400 members × 9,000 posts, 90d)", () => {
     const rows = [];
     let expectedViews = 0;
     let paidExpected = 0;
+    // A "paid" post lives on the member's PAYING account (acc-pay-<member>),
+    // mapped to a $10/video campaign below; an unpaid post lives on a non-paying
+    // account (no campaign → $0 at the current rate). Mirrors how only some of a
+    // member's connected accounts belong to a paying campaign.
     for (let i = 0; i < POSTS; i++) {
       const views = (i % 1000) + 1; // 1..1000, never null here
       expectedViews += views;
@@ -92,17 +99,28 @@ describe("aggregateTrends · STRESS (400 members × 9,000 posts, 90d)", () => {
       const dayBack = i % 90;
       const paid = i % 5 === 0;
       if (paid) paidExpected += 10;
+      const member = `m-${i % MEMBERS}`;
       rows.push(
         post({
-          userId: `m-${i % MEMBERS}`,
+          userId: member,
           platform: PLATFORMS[i % 3],
           viewCount: views,
           postedAt: daysAgo(dayBack),
-          paymentPerVideoSnapshot: paid ? 10 : null,
+          accountId: paid ? `acc-pay-${member}` : `acc-free-${member}`,
         }),
       );
     }
     mockPrisma.platformPost.findMany.mockResolvedValue(rows);
+    // One $10/video paying campaign per member, owning that member's paying account.
+    mockPrisma.campaign.findMany.mockResolvedValue(
+      memberIds.map((m) => ({
+        paymentPerVideo: 10,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: `acc-pay-${m}` }],
+      })),
+    );
     mockPrisma.brandMembership.findMany.mockResolvedValue(
       memberIds.map((_, i) => ({ joinedAt: daysAgo(i % 90) })),
     );
@@ -150,7 +168,6 @@ describe("aggregateTrends · STRESS (400 members × 9,000 posts, 90d)", () => {
             platform: PLATFORMS[p],
             viewCount: 100 * (p + 1) + v, // distinct so a unique max exists
             postedAt: daysAgo(v % 30),
-            paymentPerVideoSnapshot: 7,
             unifiedVideoId: `uv-${v}`,
           }),
         );
@@ -158,6 +175,16 @@ describe("aggregateTrends · STRESS (400 members × 9,000 posts, 90d)", () => {
     }
     mockPrisma.platformPost.findMany.mockResolvedValue(rows);
     const memberIds = Array.from({ length: 50 }, (_, i) => `m-${i}`);
+    // Every member's account pays $7/video at the current rate.
+    mockPrisma.campaign.findMany.mockResolvedValue(
+      memberIds.map((m) => ({
+        paymentPerVideo: 7,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: `acc-${m}` }],
+      })),
+    );
 
     const t0 = performance.now();
     const trends = await aggregateTrends(memberIds, "30d", "community-1");
@@ -182,11 +209,20 @@ describe("aggregateHeroKpis · STRESS (300 members × 12,000 posts)", () => {
         viewCount: (i % 5000) + 1,
         // Straddle the 60d delta boundary: half current/prior 30d, half older.
         postedAt: daysAgo(i % 120),
-        paymentPerVideoSnapshot: i % 3 === 0 ? 5 : null,
         unifiedVideoId: i % 7 === 0 ? `uv-${i % 1500}` : null,
       }),
     );
     mockPrisma.platformPost.findMany.mockResolvedValue(rows);
+    // Every member's account pays $5/video at the current rate.
+    mockPrisma.campaign.findMany.mockResolvedValue(
+      memberIds.map((m) => ({
+        paymentPerVideo: 5,
+        basePayMinViews: 0,
+        viewBonuses: null,
+        viewBonusMode: "MAX",
+        connectedAccounts: [{ id: `acc-${m}` }],
+      })),
+    );
     mockPrisma.brandMembership.findMany.mockResolvedValue(
       memberIds.map((_, i) => ({ joinedAt: daysAgo(i % 120) })),
     );

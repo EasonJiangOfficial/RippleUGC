@@ -5,6 +5,9 @@
  * These pin the data-correctness invariants the leader dashboard depends on:
  *  - Views/cadence/earnings source from `PlatformPost` across each member's
  *    CONNECTED ACCOUNTS (never a single campaignId), grouped by member userId.
+ *  - Earnings use the CURRENT campaign rate per connected account (NOT a per-post
+ *    snapshot), override-first, so the trend/hero numbers reconcile with the
+ *    members table.
  *  - Series are zero-seeded for every UTC day in the window (continuous x-axis)
  *    and every number coalesces null views/earnings to 0 — NEVER NaN.
  *  - Cross-platform posts (one UnifiedVideo) pay ONCE and count as one video.
@@ -23,6 +26,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const mockPrisma = vi.hoisted(() => ({
   platformPost: { findMany: vi.fn() },
   brandMembership: { findMany: vi.fn() },
+  // Earnings now read the members' CURRENT campaign rate per connected account.
+  campaign: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
@@ -51,28 +56,45 @@ interface PostStub {
   viewCount?: number | null;
   platform?: DashboardPlatform;
   postedAt?: Date | null;
-  paymentPerVideoSnapshot?: number | null;
-  basePayMinViewsSnapshot?: number | null;
-  viewBonusesSnapshot?: unknown;
-  viewBonusModeSnapshot?: string | null;
+  /** Owning connected account — maps to a campaign rate via the campaign mock. */
+  accountId?: string;
+  /** Manual per-video override (override-first), or null. */
+  override?: number | null;
   userId?: string;
   unifiedVideoId?: string | null;
 }
 
-/** Build a PlatformPost row shaped like the trends select. */
+/** Build a PlatformPost row shaped like the trends select (current-rate model). */
 function post(stub: PostStub) {
+  const userId = stub.userId ?? "creator-a";
   return {
     viewCount: stub.viewCount ?? null,
     platform: stub.platform ?? "INSTAGRAM",
     postedAt: stub.postedAt ?? null,
-    paymentPerVideoSnapshot: stub.paymentPerVideoSnapshot ?? null,
-    basePayMinViewsSnapshot: stub.basePayMinViewsSnapshot ?? null,
-    viewBonusesSnapshot: stub.viewBonusesSnapshot ?? null,
-    viewBonusModeSnapshot: stub.viewBonusModeSnapshot ?? null,
-    connectedAccount: { userId: stub.userId ?? "creator-a" },
+    // Default the account to a per-member id so a single campaign row can map it.
+    connectedAccountId: stub.accountId ?? `acc-${userId}`,
+    manualEarningsOverride: stub.override ?? null,
+    connectedAccount: { userId },
     unifiedVideoLink: stub.unifiedVideoId
       ? { unifiedVideoId: stub.unifiedVideoId }
       : null,
+  };
+}
+
+/** Build a Campaign row shaped like buildAccountToCampaign's select. */
+function earnCampaign(opts: {
+  accountIds: string[];
+  pay: number;
+  minViews?: number;
+  bonuses?: { views: number; bonus: number }[] | null;
+  mode?: string;
+}) {
+  return {
+    paymentPerVideo: opts.pay,
+    basePayMinViews: opts.minViews ?? 0,
+    viewBonuses: opts.bonuses ?? null,
+    viewBonusMode: opts.mode ?? "MAX",
+    connectedAccounts: opts.accountIds.map((id) => ({ id })),
   };
 }
 
@@ -85,6 +107,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
   mockPrisma.brandMembership.findMany.mockResolvedValue([]);
+  mockPrisma.campaign.findMany.mockResolvedValue([]);
 });
 
 describe("aggregateTrends · empty community (no members)", () => {
@@ -193,14 +216,12 @@ describe("aggregateTrends · single member, real data", () => {
 
 describe("aggregateTrends · posts with no postedAt", () => {
   it("drops null-postedAt posts from every dated series (no crash)", async () => {
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ accountIds: ["acc-creator-a"], pay: 500 }),
+    ]);
     mockPrisma.platformPost.findMany.mockResolvedValue([
       post({ viewCount: 9999, postedAt: null, platform: "INSTAGRAM" }),
-      post({
-        viewCount: 9999,
-        postedAt: null,
-        paymentPerVideoSnapshot: 500,
-        viewBonusModeSnapshot: "MAX",
-      }),
+      post({ viewCount: 9999, postedAt: null }),
     ]);
 
     const trends = await aggregateTrends(["creator-a"], "30d", "community-1");
@@ -214,6 +235,10 @@ describe("aggregateTrends · posts with no postedAt", () => {
 describe("aggregateTrends · creator on multiple platforms (dedup earnings)", () => {
   it("pays a cross-platform UnifiedVideo ONCE on the max-views post", async () => {
     const day = daysAgo(3);
+    // m1's account pays $200/video at the CURRENT campaign rate.
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ accountIds: ["acc-m1"], pay: 200 }),
+    ]);
     // Same UnifiedVideo posted to 3 platforms; max views = 5000 (YouTube).
     mockPrisma.platformPost.findMany.mockResolvedValue([
       post({
@@ -222,8 +247,6 @@ describe("aggregateTrends · creator on multiple platforms (dedup earnings)", ()
         platform: "INSTAGRAM",
         userId: "m1",
         unifiedVideoId: "uv-1",
-        paymentPerVideoSnapshot: 200,
-        viewBonusModeSnapshot: "MAX",
       }),
       post({
         viewCount: 3000,
@@ -231,8 +254,6 @@ describe("aggregateTrends · creator on multiple platforms (dedup earnings)", ()
         platform: "TIKTOK",
         userId: "m1",
         unifiedVideoId: "uv-1",
-        paymentPerVideoSnapshot: 200,
-        viewBonusModeSnapshot: "MAX",
       }),
       post({
         viewCount: 5000,
@@ -240,8 +261,6 @@ describe("aggregateTrends · creator on multiple platforms (dedup earnings)", ()
         platform: "YOUTUBE",
         userId: "m1",
         unifiedVideoId: "uv-1",
-        paymentPerVideoSnapshot: 200,
-        viewBonusModeSnapshot: "MAX",
       }),
     ]);
 
@@ -258,6 +277,75 @@ describe("aggregateTrends · creator on multiple platforms (dedup earnings)", ()
     // Earnings pay ONCE for the unified video: $200 on that day, not $600.
     expect(trends.earnings.find((e) => e.date === dayKey(day))!.earnings).toBe(200);
     expect(trends.earnings.reduce((s, e) => s + e.earnings, 0)).toBe(200);
+  });
+});
+
+describe("aggregateTrends · earnings use the CURRENT campaign rate (not snapshots)", () => {
+  it("pays EVERY post at the account's current rate, even posts that never carried a snapshot", async () => {
+    const d2 = daysAgo(2);
+    const d4 = daysAgo(4);
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ accountIds: ["acc-creator-a"], pay: 10 }),
+    ]);
+    // Plain synced posts — no snapshot fields at all.
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ viewCount: 5000, postedAt: d2 }),
+      post({ viewCount: 1200, postedAt: d2 }),
+      post({ viewCount: 90, postedAt: d4 }),
+    ]);
+
+    const trends = await aggregateTrends(["creator-a"], "30d", "community-1");
+    // 3 videos × $10 = $30 — none would have paid under the old snapshot gate.
+    expect(trends.earnings.reduce((s, e) => s + e.earnings, 0)).toBe(30);
+    expect(trends.earnings.find((e) => e.date === dayKey(d2))!.earnings).toBe(20);
+    expect(trends.earnings.find((e) => e.date === dayKey(d4))!.earnings).toBe(10);
+    // The campaign query is scoped to the members (paying campaigns).
+    const where = mockPrisma.campaign.findMany.mock.calls[0][0].where;
+    expect(where.userId.in).toEqual(["creator-a"]);
+    expect(where.paymentPerVideo).toEqual({ not: null });
+  });
+
+  it("applies a manual override OVERRIDE-FIRST (bypassing base/bonus)", async () => {
+    const day = daysAgo(2);
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ accountIds: ["acc-creator-a"], pay: 10 }),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      // Standalone overridden post → $99 (not the $10 base rate).
+      post({ viewCount: 5000, postedAt: day, override: 99 }),
+      // Plain post → $10 base rate.
+      post({ viewCount: 5000, postedAt: day }),
+    ]);
+
+    const trends = await aggregateTrends(["creator-a"], "30d", "community-1");
+    expect(trends.earnings.find((e) => e.date === dayKey(day))!.earnings).toBe(109);
+  });
+
+  it("pays an overridden cross-platform UnifiedVideo its override ONCE", async () => {
+    const day = daysAgo(2);
+    mockPrisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ accountIds: ["acc-m1"], pay: 10 }),
+    ]);
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      // Override only on the NON-winning row — it must still win for the group.
+      post({ viewCount: 1000, postedAt: day, userId: "m1", unifiedVideoId: "uv-1", override: 77 }),
+      post({ viewCount: 5000, postedAt: day, userId: "m1", unifiedVideoId: "uv-1" }),
+    ]);
+
+    const trends = await aggregateTrends(["m1"], "30d", "community-1");
+    // $77 once (the override), not $10 base and not $154.
+    expect(trends.earnings.reduce((s, e) => s + e.earnings, 0)).toBe(77);
+  });
+
+  it("earns $0 for posts on accounts with no paying campaign (config miss)", async () => {
+    const day = daysAgo(2);
+    mockPrisma.campaign.findMany.mockResolvedValue([]); // no paying campaigns
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ viewCount: 5000, postedAt: day }),
+    ]);
+
+    const trends = await aggregateTrends(["creator-a"], "30d", "community-1");
+    expect(trends.earnings.reduce((s, e) => s + e.earnings, 0)).toBe(0);
   });
 });
 
@@ -329,10 +417,11 @@ describe("aggregateHeroKpis · all-null viewCounts", () => {
     mockPrisma.brandMembership.findMany.mockResolvedValue([
       { joinedAt: daysAgo(2) },
     ]);
-    // Same set returned for the all-time and the 60d windowed query.
+    // Same set returned for the all-time and the 60d windowed query. No campaign
+    // mock → no paying campaign → $0 earnings (the point here is null-view safety).
     mockPrisma.platformPost.findMany.mockResolvedValue([
-      post({ viewCount: null, postedAt: daysAgo(2), paymentPerVideoSnapshot: null }),
-      post({ viewCount: null, postedAt: daysAgo(40), paymentPerVideoSnapshot: null }),
+      post({ viewCount: null, postedAt: daysAgo(2) }),
+      post({ viewCount: null, postedAt: daysAgo(40) }),
     ]);
 
     const hero = await aggregateHeroKpis(["creator-a"], "community-1");

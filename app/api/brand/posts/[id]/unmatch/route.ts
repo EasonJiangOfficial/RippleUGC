@@ -17,8 +17,12 @@
  *       → link THIS (currently standalone) post into the same UnifiedVideo as
  *         targetPostId, creating the group if the target is also standalone.
  *         Both posts must be on the same campaign, on different platforms, and
- *         belong to a creator in THIS brand's program. Clears any prior
- *         MatchExclusion between the pair (a deliberate match supersedes it).
+ *         belong to a creator in THIS brand's program. When the target is
+ *         already in a group, the WHOLE resulting group is validated: no member
+ *         may share src's platform, the group stays ≤3 posts, and every member
+ *         must be the same creator + campaign as src. Clears any prior
+ *         MatchExclusion between src and the target AND every existing group
+ *         member (both directions) so a deliberate match isn't re-split.
  *
  * The next pay-cycle calc reflects the change; closed cycles aren't eagerly
  * recomputed.
@@ -33,6 +37,16 @@ import { guardBrandPost } from "../../_guard";
 
 /** Thrown inside the rematch transaction to surface a 409. */
 class ConflictError extends Error {}
+
+/**
+ * Thrown inside the rematch transaction when the target group fails a validity
+ * gate (platform collision, group too large, cross-creator/campaign). Surfaces
+ * as a 400 — the request is well-formed but the resulting group is invalid.
+ */
+class GroupValidationError extends Error {}
+
+/** A UnifiedVideo group holds at most this many platform posts (IG+TikTok+YT). */
+const MAX_GROUP_SIZE = 3;
 
 const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("unmatch") }),
@@ -207,7 +221,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   const ownerId = src.connectedAccount.userId;
-  const [a, b] = pair(postId, targetPostId);
+  const srcCampaignId = src.connectedAccount.campaignId;
 
   const result = await prisma.$transaction(async (tx) => {
     // Re-read the source link state inside the tx — a concurrent match may
@@ -220,18 +234,81 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       throw new ConflictError("Post is already matched");
     }
 
-    // A deliberate re-match supersedes any earlier unmatch exclusion.
-    await tx.matchExclusion.deleteMany({
-      where: { userId: ownerId, platformPostIdA: a, platformPostIdB: b },
-    });
-
     const targetLink = await tx.unifiedVideoLink.findUnique({
       where: { platformPostId: targetPostId },
       select: { unifiedVideoId: true },
     });
 
     if (targetLink) {
-      // Target already in a group — join it.
+      // Target is already in a group. Load EVERY current member of that group
+      // (with platform + creator + campaign) and validate the resulting group
+      // before joining — the old code only compared src.platform vs the single
+      // target, so it could (a) duplicate a platform already in the group,
+      // (b) overflow past 3 members, or (c) splice a post into a group that
+      // belongs to a different creator/campaign.
+      const members = await tx.unifiedVideoLink.findMany({
+        where: { unifiedVideoId: targetLink.unifiedVideoId },
+        select: {
+          platformPostId: true,
+          platformPost: {
+            select: {
+              platform: true,
+              connectedAccount: {
+                select: { userId: true, campaignId: true },
+              },
+            },
+          },
+        },
+      });
+
+      // (b) Adding src must not push the group past the platform ceiling.
+      if (members.length + 1 > MAX_GROUP_SIZE) {
+        throw new GroupValidationError(
+          "Group already has the maximum number of platforms",
+        );
+      }
+
+      for (const m of members) {
+        // (a) No existing member may share src's platform — a unified video is
+        // one post per platform.
+        if (m.platformPost.platform === src.platform) {
+          throw new GroupValidationError(
+            "Group already has a post on this platform",
+          );
+        }
+        // (c) No cross-creator / cross-campaign groups.
+        if (
+          m.platformPost.connectedAccount.userId !== ownerId ||
+          m.platformPost.connectedAccount.campaignId === null ||
+          m.platformPost.connectedAccount.campaignId !== srcCampaignId
+        ) {
+          throw new GroupValidationError(
+            "Group belongs to a different creator or campaign",
+          );
+        }
+      }
+
+      // A deliberate re-match supersedes any earlier unmatch exclusion between
+      // src and the target AS WELL AS every existing member of the group (both
+      // directions). The old code cleared only the (src, target) pair, leaving
+      // stale exclusions that would let the auto-matcher fight this manual join.
+      const memberIds = members.map((m) => m.platformPostId);
+      const exclusionPairs = [targetPostId, ...memberIds]
+        .filter((id) => id !== postId)
+        .map((id) => pair(postId, id));
+      if (exclusionPairs.length > 0) {
+        await tx.matchExclusion.deleteMany({
+          where: {
+            userId: ownerId,
+            OR: exclusionPairs.map(([pa, pb]) => ({
+              platformPostIdA: pa,
+              platformPostIdB: pb,
+            })),
+          },
+        });
+      }
+
+      // Join the existing group.
       await tx.unifiedVideoLink.create({
         data: {
           unifiedVideoId: targetLink.unifiedVideoId,
@@ -242,7 +319,14 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       return { unifiedVideoId: targetLink.unifiedVideoId };
     }
 
-    // Neither is grouped — create a fresh UnifiedVideo holding both.
+    // Neither is grouped — create a fresh UnifiedVideo holding both. The
+    // pairwise platform / creator / campaign checks above already validated
+    // this pair. Clear any prior exclusion between them.
+    const [a, b] = pair(postId, targetPostId);
+    await tx.matchExclusion.deleteMany({
+      where: { userId: ownerId, platformPostIdA: a, platformPostIdB: b },
+    });
+
     const uv = await tx.unifiedVideo.create({
       data: {
         userId: ownerId,
@@ -257,6 +341,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     });
     return { unifiedVideoId: uv.id };
   }).catch((err) => {
+    if (err instanceof GroupValidationError) {
+      return { invalid: true as const, message: err.message };
+    }
     if (err instanceof ConflictError) return { conflict: true as const };
     // P2002 = a concurrent match claimed one of the posts (unique
     // platformPostId). Surface as a 409, not a 500.
@@ -270,6 +357,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
     throw err;
   });
+
+  if ("invalid" in result) {
+    return NextResponse.json({ error: result.message }, { status: 400 });
+  }
 
   if ("conflict" in result) {
     return NextResponse.json(

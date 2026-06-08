@@ -30,10 +30,8 @@ import { aggregateCampaigns } from "@/lib/community/dashboard/campaigns";
 
 interface TargetStub {
   viewCount?: number | null;
-  paymentPerVideoSnapshot?: number | null;
-  basePayMinViewsSnapshot?: number | null;
-  viewBonusesSnapshot?: unknown;
-  viewBonusModeSnapshot?: string | null;
+  /** Manual per-video override on the linked PlatformPost (override-first). */
+  override?: number | null;
   unifiedVideoId?: string | null;
   /** When false, the target has no linked PlatformPost (unpublished/missing). */
   hasPost?: boolean;
@@ -44,10 +42,7 @@ function target(s: TargetStub) {
   return {
     platformPost: {
       viewCount: s.viewCount ?? null,
-      paymentPerVideoSnapshot: s.paymentPerVideoSnapshot ?? null,
-      basePayMinViewsSnapshot: s.basePayMinViewsSnapshot ?? null,
-      viewBonusesSnapshot: s.viewBonusesSnapshot ?? null,
-      viewBonusModeSnapshot: s.viewBonusModeSnapshot ?? "REPLACE",
+      manualEarningsOverride: s.override ?? null,
       unifiedVideoLink: s.unifiedVideoId
         ? { unifiedVideoId: s.unifiedVideoId }
         : null,
@@ -60,6 +55,8 @@ interface PostStub {
   campaignName: string | null;
   brandId?: string | null;
   brandName?: string | null;
+  /** Campaign CURRENT pay rate (drives base/bonus for every attributed target). */
+  pay?: number | null;
   targets: TargetStub[];
 }
 
@@ -73,6 +70,10 @@ function schedPost(s: PostStub) {
           brand: s.brandId
             ? { brandName: s.brandName ?? null, name: null }
             : null,
+          paymentPerVideo: s.pay ?? null,
+          basePayMinViews: 0,
+          viewBonuses: null,
+          viewBonusMode: "MAX",
         }
       : null,
     targets: s.targets.map(target),
@@ -114,7 +115,8 @@ describe("aggregateCampaigns · empty + BUG A guard", () => {
       schedPost({
         userId: "a",
         campaignName: "Live",
-        targets: [{ hasPost: false }, { viewCount: 100, paymentPerVideoSnapshot: 5 }],
+        pay: 5,
+        targets: [{ hasPost: false }, { viewCount: 100 }],
       }),
     ]);
     const out = await aggregateCampaigns(["a"]);
@@ -136,27 +138,31 @@ describe("aggregateCampaigns · correctness (9–12)", () => {
         campaignName: "Summer Drop",
         brandId: "brand-x",
         brandName: "BrandX",
-        targets: [{ viewCount: 1000, paymentPerVideoSnapshot: 50 }],
+        pay: 50,
+        targets: [{ viewCount: 1000 }],
       }),
       schedPost({
         userId: "a",
         campaignName: "Summer Drop",
         brandId: "brand-x",
         brandName: "BrandX",
-        targets: [{ viewCount: 500, paymentPerVideoSnapshot: 50 }],
+        pay: 50,
+        targets: [{ viewCount: 500 }],
       }),
       schedPost({
         userId: "b",
         campaignName: "Summer Drop",
         brandId: "brand-x",
         brandName: "BrandX",
-        targets: [{ viewCount: 2000, paymentPerVideoSnapshot: 50 }],
+        pay: 50,
+        targets: [{ viewCount: 2000 }],
       }),
       // "Holiday Push": creator-a only
       schedPost({
         userId: "a",
         campaignName: "Holiday Push",
-        targets: [{ viewCount: 100, paymentPerVideoSnapshot: 50 }],
+        pay: 50,
+        targets: [{ viewCount: 100 }],
       }),
     ]);
     const out = await aggregateCampaigns(["a", "b"]);
@@ -188,9 +194,9 @@ describe("aggregateCampaigns · correctness (9–12)", () => {
 
   it("ranks the leaderboard by views (1-based, dense) and exposes earnings", async () => {
     mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      schedPost({ userId: "a", campaignName: "Low", targets: [{ viewCount: 100, paymentPerVideoSnapshot: 5 }] }),
-      schedPost({ userId: "a", campaignName: "High", targets: [{ viewCount: 9000, paymentPerVideoSnapshot: 5 }] }),
-      schedPost({ userId: "a", campaignName: "Mid", targets: [{ viewCount: 3000, paymentPerVideoSnapshot: 5 }] }),
+      schedPost({ userId: "a", campaignName: "Low", pay: 5, targets: [{ viewCount: 100 }] }),
+      schedPost({ userId: "a", campaignName: "High", pay: 5, targets: [{ viewCount: 9000 }] }),
+      schedPost({ userId: "a", campaignName: "Mid", pay: 5, targets: [{ viewCount: 3000 }] }),
     ]);
     const out = await aggregateCampaigns(["a"]);
     expect(out.leaderboard.map((e) => [e.rank, e.campaign])).toEqual([
@@ -211,9 +217,10 @@ describe("aggregateCampaigns · correctness (9–12)", () => {
       schedPost({
         userId: "a",
         campaignName: "Unified",
+        pay: 80,
         targets: [
-          { viewCount: 1000, paymentPerVideoSnapshot: 80, unifiedVideoId: "uv-1" },
-          { viewCount: 4000, paymentPerVideoSnapshot: 80, unifiedVideoId: "uv-1" },
+          { viewCount: 1000, unifiedVideoId: "uv-1" },
+          { viewCount: 4000, unifiedVideoId: "uv-1" },
         ],
       }),
     ]);
@@ -250,7 +257,8 @@ describe("aggregateCampaigns · STRESS (300 campaigns, 6,000 attributed posts)",
           campaignName: campaign,
           brandId: `brand-${i % 25}`,
           brandName: `Brand ${i % 25}`,
-          targets: [{ viewCount: views, paymentPerVideoSnapshot: 3 }],
+          pay: 3,
+          targets: [{ viewCount: views }],
         }),
       );
       expectedViews.set(campaign, (expectedViews.get(campaign) ?? 0) + views);
@@ -309,13 +317,12 @@ describe("aggregateCampaigns · STRESS (300 campaigns, 6,000 attributed posts)",
       for (let p = 0; p < 3; p++) {
         targets.push({
           viewCount: 100 * (p + 1) + v,
-          paymentPerVideoSnapshot: 2,
           unifiedVideoId: `uv-${v}`,
         });
       }
     }
     mockPrisma.scheduledPost.findMany.mockResolvedValue([
-      schedPost({ userId: "a", campaignName: "Mega", targets }),
+      schedPost({ userId: "a", campaignName: "Mega", pay: 2, targets }),
     ]);
 
     const t0 = performance.now();

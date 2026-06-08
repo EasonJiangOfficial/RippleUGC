@@ -5,12 +5,16 @@
  * Community is a LAYER ABOVE BRANDS: every series groups by member `userId`
  * across ALL their campaigns/brands (never a single `campaignId`). Views/videos
  * come from `PlatformPost` (all synced content across each member's CONNECTED
- * ACCOUNTS), NOT `ScheduledPost`. Earnings reuse the same pay-snapshot path as
- * `aggregate.ts::aggregateMemberEarnings` (pay once per de-duped UnifiedVideo,
- * on the best-performing platform), attributed to the post's `postedAt` day.
+ * ACCOUNTS), NOT `ScheduledPost`. Earnings use the SAME basis as
+ * `aggregate.ts::aggregateMemberEarnings`: the CURRENT campaign pay rate per
+ * connected account applied to ALL posts (no per-post snapshot), pay once per
+ * de-duped UnifiedVideo on the best-performing platform, OVERRIDE-FIRST when a
+ * post carries a `manualEarningsOverride`, attributed to the post's `postedAt`
+ * day. This keeps the trend/hero earnings reconciled with the members table.
  *
  * Money is a read-only LEADER METRIC — these helpers must NEVER reach the
- * member-facing path. All Decimal pay snapshots cross the boundary via `toNum`.
+ * member-facing path. All Decimal pay rates/overrides cross the boundary via
+ * `toNum`.
  *
  * Conventions (shared with the other dashboard modules):
  *  - Accepts `memberIds` resolved once via `getCommunityMemberIds` so lanes
@@ -22,9 +26,9 @@
  *
  * See docs/plans/community-dashboard.md.
  */
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { toNum } from "@/lib/money";
+import { toNum, type MaybeDecimal } from "@/lib/money";
+import type { CampaignConfig } from "@/lib/dashboard-earnings";
 import type {
   DashboardWindow,
   DashboardPlatform,
@@ -75,17 +79,19 @@ function dayKeysInWindow(start: Date): string[] {
   return keys;
 }
 
-// ─────────────────────────── pay-snapshot calc ───────────────────────────
+// ───────────────────────── current-rate pay calc ─────────────────────────
 // Mirrors aggregate.ts::aggregateMemberEarnings so a leader sees the same
-// accrued earnings here as in the per-member rollup. Kept local to this module
-// so the four dashboard lanes never edit the same file.
+// accrued earnings here as in the per-member rollup: the CURRENT campaign rate
+// per connected account (NOT a per-post snapshot), pay once per de-duped
+// UnifiedVideo, override-first. Kept local to this module so the four dashboard
+// lanes never edit the same file.
 
 interface ViewBonusTier {
   views: number;
   bonus: number;
 }
 
-/** Parse a JSON view-bonus snapshot into a typed tier list (defensive). */
+/** Parse a JSON view-bonus config into a typed tier list (defensive). */
 function parseViewBonuses(raw: unknown): ViewBonusTier[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -99,48 +105,105 @@ function parseViewBonuses(raw: unknown): ViewBonusTier[] {
 }
 
 /**
- * Pay one video at its locked-in snapshot rate: base pay (gated by a min-views
+ * Pay one video at the CURRENT campaign rate: base pay (gated by a min-views
  * floor) plus the highest matching view-bonus tier (ADD = stack on base,
- * otherwise MAX). Mirrors aggregate.ts::payForVideo.
+ * otherwise MAX). Mirrors lib/dashboard-earnings::_applyConfig.
  */
-function payForVideo(
-  views: number,
-  paymentPerVideo: number,
-  basePayMinViews: number,
-  viewBonuses: ViewBonusTier[],
-  viewBonusMode: string,
-): number {
+function payForVideo(views: number, config: CampaignConfig): number {
   const basePay =
-    basePayMinViews > 0 && views < basePayMinViews ? 0 : paymentPerVideo;
+    config.basePayMinViews > 0 && views < config.basePayMinViews
+      ? 0
+      : config.paymentPerVideo;
   let bonus = 0;
-  if (views > 0 && viewBonuses.length > 0) {
-    const sorted = [...viewBonuses].sort((a, b) => a.views - b.views);
+  if (views > 0 && config.viewBonuses.length > 0) {
+    const sorted = [...config.viewBonuses].sort((a, b) => a.views - b.views);
     for (const tier of sorted) if (views >= tier.views) bonus = tier.bonus;
   }
   return bonus > 0
-    ? viewBonusMode === "ADD"
+    ? config.viewBonusMode === "ADD"
       ? basePay + bonus
       : Math.max(basePay, bonus)
     : basePay;
 }
 
+/**
+ * Build the `connectedAccountId → CampaignConfig` map from the members' CURRENT
+ * paying campaigns — the same source the per-member rollup uses, so the trend /
+ * hero earnings reconcile with the members table. Posts on accounts NOT in a
+ * paying campaign earn $0 (config lookup misses).
+ */
+async function buildAccountToCampaign(
+  memberIds: readonly string[],
+): Promise<Map<string, CampaignConfig>> {
+  const map = new Map<string, CampaignConfig>();
+  if (memberIds.length === 0) return map;
+  const campaigns = await prisma.campaign.findMany({
+    where: { userId: { in: [...memberIds] }, paymentPerVideo: { not: null } },
+    select: {
+      paymentPerVideo: true,
+      basePayMinViews: true,
+      viewBonuses: true,
+      viewBonusMode: true,
+      connectedAccounts: { select: { id: true } },
+    },
+  });
+  for (const c of campaigns) {
+    const config: CampaignConfig = {
+      paymentPerVideo: toNum(c.paymentPerVideo),
+      basePayMinViews: c.basePayMinViews,
+      viewBonuses: parseViewBonuses(c.viewBonuses),
+      viewBonusMode: c.viewBonusMode,
+    };
+    for (const acc of c.connectedAccounts ?? []) map.set(acc.id, config);
+  }
+  return map;
+}
+
 // ─────────────────────────── shared PlatformPost row ──────────────────────
 
 /**
- * Pay snapshot + identity fields needed to compute per-day earnings, plus the
- * fields the views/cadence series need. One query feeds all PlatformPost-backed
- * series in `aggregateTrends`.
+ * Identity + override fields needed to compute per-day earnings at the current
+ * campaign rate, plus the fields the views/cadence series need. One query feeds
+ * all PlatformPost-backed series in `aggregateTrends`. The pay RATE is resolved
+ * from the post's `connectedAccountId` via the account→campaign map (current
+ * rate), NOT a per-post snapshot.
  */
 interface PlatformPostRow {
   viewCount: number | null;
   platform: DashboardPlatform;
   postedAt: Date | null;
-  paymentPerVideoSnapshot: Prisma.Decimal | null;
-  basePayMinViewsSnapshot: number | null;
-  viewBonusesSnapshot: unknown;
-  viewBonusModeSnapshot: string | null;
+  connectedAccountId: string;
+  manualEarningsOverride: number | null;
+  excludeFromEarnings: boolean;
   connectedAccount: { userId: string };
   unifiedVideoLink: { unifiedVideoId: string } | null;
+}
+
+/** Raw row shape as selected from Prisma (override is a Decimal before toNum). */
+interface RawPlatformPostRow {
+  viewCount: number | null;
+  platform: DashboardPlatform;
+  postedAt: Date | null;
+  connectedAccountId: string;
+  manualEarningsOverride: MaybeDecimal;
+  excludeFromEarnings: boolean;
+  connectedAccount: { userId: string };
+  unifiedVideoLink: { unifiedVideoId: string } | null;
+}
+
+/** Collapse a raw row's Decimal override to a plain number at the boundary. */
+function normalizeRow(r: RawPlatformPostRow): PlatformPostRow {
+  return {
+    viewCount: r.viewCount,
+    platform: r.platform,
+    postedAt: r.postedAt,
+    connectedAccountId: r.connectedAccountId,
+    manualEarningsOverride:
+      r.manualEarningsOverride == null ? null : toNum(r.manualEarningsOverride),
+    excludeFromEarnings: r.excludeFromEarnings,
+    connectedAccount: r.connectedAccount,
+    unifiedVideoLink: r.unifiedVideoLink,
+  };
 }
 
 /**
@@ -165,15 +228,14 @@ async function fetchWindowPosts(
       viewCount: true,
       platform: true,
       postedAt: true,
-      paymentPerVideoSnapshot: true,
-      basePayMinViewsSnapshot: true,
-      viewBonusesSnapshot: true,
-      viewBonusModeSnapshot: true,
+      connectedAccountId: true,
+      manualEarningsOverride: true,
+      excludeFromEarnings: true,
       connectedAccount: { select: { userId: true } },
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
   });
-  return posts as unknown as PlatformPostRow[];
+  return (posts as unknown as RawPlatformPostRow[]).map(normalizeRow);
 }
 
 // ───────────────────────── visual 1 — views by platform ───────────────────
@@ -228,45 +290,72 @@ function buildCadence(
 // ───────────────────────── visual 3 — earnings over time ──────────────────
 
 /**
- * (3) Earnings over time — accrued pay-snapshot earnings summed per UTC day by
+ * Resolve a single post's pay at the CURRENT campaign rate, override-first.
+ * A non-null `manualEarningsOverride` IS the pay (bypassing base/min/bonus);
+ * otherwise the account's campaign config drives base/min/bonus. A post on an
+ * account with no paying campaign (config miss) and no override earns $0.
+ */
+function resolvePostPay(
+  p: PlatformPostRow,
+  views: number,
+  accountToCampaign: Map<string, CampaignConfig>,
+): number {
+  if (p.manualEarningsOverride != null) return p.manualEarningsOverride;
+  const config = accountToCampaign.get(p.connectedAccountId);
+  return config ? payForVideo(views, config) : 0;
+}
+
+/**
+ * (3) Earnings over time — accrued current-rate earnings summed per UTC day by
  * `postedAt` (zero-seeded). Cross-platform posts (one UnifiedVideo) pay ONCE,
  * on the highest-view post in the group, attributed to that winning post's day
  * (mirrors aggregateMemberEarnings's de-dup, projected onto the timeline).
- * Leader-only.
+ * OVERRIDE-FIRST: a group with an overridden post pays the override on its
+ * winning day. Leader-only.
  */
 function buildEarnings(
   posts: readonly PlatformPostRow[],
   dayKeys: readonly string[],
+  accountToCampaign: Map<string, CampaignConfig>,
 ): EarningsPoint[] {
   interface PayPoint {
     day: string;
     views: number;
     pay: number;
+    override: number | null;
   }
   // Per member + unified video, keep only the best-performing post (pay once),
-  // remembering which day to attribute the pay to. Standalone posts pay each.
+  // remembering which day to attribute the pay to. An override on ANY of the
+  // group's rows sticks (override-first). Standalone posts pay each.
   const bestByGroup = new Map<string, PayPoint>(); // `${userId}::${uvId}`
   const standalone: PayPoint[] = [];
 
   for (const p of posts) {
     if (!p.postedAt) continue;
-    if (p.paymentPerVideoSnapshot == null) continue;
+    if (p.excludeFromEarnings) continue; // excluded videos earn $0 (match members table)
     const views = p.viewCount ?? 0;
-    const pay = payForVideo(
-      views,
-      toNum(p.paymentPerVideoSnapshot),
-      p.basePayMinViewsSnapshot ?? 0,
-      parseViewBonuses(p.viewBonusesSnapshot),
-      p.viewBonusModeSnapshot ?? "MAX",
-    );
+    const pay = resolvePostPay(p, views, accountToCampaign);
     const day = toDateKey(p.postedAt);
     const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
     if (uvId) {
       const key = `${p.connectedAccount.userId}::${uvId}`;
       const prev = bestByGroup.get(key);
-      if (!prev || views > prev.views) bestByGroup.set(key, { day, views, pay });
+      const override = p.manualEarningsOverride ?? prev?.override ?? null;
+      if (!prev || views > prev.views) {
+        // Best-views row drives the day + base pay; an override seen on ANY row
+        // wins and replaces the base pay (override-first).
+        bestByGroup.set(key, {
+          day,
+          views,
+          pay: override != null ? override : pay,
+          override,
+        });
+      } else if (override != null && prev.override == null) {
+        // A non-winning row carried the only override → apply it to the group.
+        bestByGroup.set(key, { ...prev, pay: override, override });
+      }
     } else {
-      standalone.push({ day, views, pay });
+      standalone.push({ day, views, pay, override: p.manualEarningsOverride });
     }
   }
 
@@ -337,8 +426,9 @@ export async function aggregateTrends(
   const start = startOfWindow(days);
   const dayKeys = dayKeysInWindow(start);
 
-  const [posts, newMembers] = await Promise.all([
+  const [posts, accountToCampaign, newMembers] = await Promise.all([
     fetchWindowPosts(memberIds, start),
+    buildAccountToCampaign(memberIds),
     buildNewMembers(communityId, start, dayKeys),
   ]);
 
@@ -346,7 +436,7 @@ export async function aggregateTrends(
     window,
     viewsByPlatform: buildViewsByPlatform(posts, dayKeys),
     cadence: buildCadence(posts, dayKeys),
-    earnings: buildEarnings(posts, dayKeys),
+    earnings: buildEarnings(posts, dayKeys, accountToCampaign),
     newMembers,
   };
 }
@@ -399,11 +489,17 @@ function periodTotals(
   posts: readonly PlatformPostRow[],
   start: Date,
   end: Date,
+  accountToCampaign: Map<string, CampaignConfig>,
 ): PeriodTotals {
-  const bestPayByGroup = new Map<string, number>(); // `${userId}::${uvId}` → best-views pay
+  // Video count + views span EVERY in-window post (an excluded-from-earnings
+  // video is still a real video with reach). Earnings, however, skip excluded
+  // posts so the hero/trend total reconciles with the members table.
+  const videoGroups = new Set<string>(); // `${userId}::${uvId}` — dedup videos (all posts)
+  let standaloneVideoCount = 0;
+  const bestPayByGroup = new Map<string, number>(); // group → best-views pay (non-excluded)
   const bestViewsByGroup = new Map<string, number>(); // tracks the max views seen per group
+  const overrideByGroup = new Map<string, number>(); // group → override (override-first)
   let standalonePay = 0;
-  let standaloneCount = 0;
   let totalViews = 0; // TOTAL REACH — every in-window post counts.
 
   for (const p of posts) {
@@ -411,17 +507,13 @@ function periodTotals(
     if (p.postedAt < start || p.postedAt >= end) continue;
     const views = p.viewCount ?? 0;
     totalViews += views;
-    const pay =
-      p.paymentPerVideoSnapshot == null
-        ? 0
-        : payForVideo(
-            views,
-            toNum(p.paymentPerVideoSnapshot),
-            p.basePayMinViewsSnapshot ?? 0,
-            parseViewBonuses(p.viewBonusesSnapshot),
-            p.viewBonusModeSnapshot ?? "MAX",
-          );
     const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
+    // Count the video (every post, deduped per unified group).
+    if (uvId) videoGroups.add(`${p.connectedAccount.userId}::${uvId}`);
+    else standaloneVideoCount += 1;
+    // Earnings skip earnings-excluded posts (match the members table).
+    if (p.excludeFromEarnings) continue;
+    const pay = resolvePostPay(p, views, accountToCampaign);
     if (uvId) {
       const key = `${p.connectedAccount.userId}::${uvId}`;
       const prevViews = bestViewsByGroup.get(key);
@@ -429,17 +521,20 @@ function periodTotals(
         bestViewsByGroup.set(key, views);
         bestPayByGroup.set(key, pay);
       }
+      // An override on ANY of the group's rows wins (override-first).
+      if (p.manualEarningsOverride != null && !overrideByGroup.has(key)) {
+        overrideByGroup.set(key, p.manualEarningsOverride);
+      }
     } else {
       standalonePay += pay;
-      standaloneCount += 1;
     }
   }
 
-  let videos = standaloneCount;
+  const videos = standaloneVideoCount + videoGroups.size;
   let earnings = standalonePay;
-  for (const pay of bestPayByGroup.values()) {
-    videos += 1;
-    earnings += pay;
+  for (const [key, pay] of bestPayByGroup) {
+    const override = overrideByGroup.get(key);
+    earnings += override != null ? override : pay;
   }
   return { videos, views: totalViews, earnings };
 }
@@ -462,39 +557,47 @@ export async function aggregateHeroKpis(
   const start30 = utcDaysAgo(30);
   const start60 = utcDaysAgo(60);
 
-  const [allPosts, recentPosts, memberships] = await Promise.all([
-    // All-time PlatformPost set for the totals.
-    memberIds.length === 0
-      ? Promise.resolve<PlatformPostRow[]>([])
-      : (prisma.platformPost.findMany({
-          where: {
-            connectedAccount: {
-              userId: { in: [...memberIds] },
-              disconnectedAt: null,
+  const [rawAllPosts, recentPosts, accountToCampaign, memberships] =
+    await Promise.all([
+      // All-time PlatformPost set for the totals.
+      memberIds.length === 0
+        ? Promise.resolve<RawPlatformPostRow[]>([])
+        : (prisma.platformPost.findMany({
+            where: {
+              connectedAccount: {
+                userId: { in: [...memberIds] },
+                disconnectedAt: null,
+              },
             },
-          },
-          select: {
-            viewCount: true,
-            platform: true,
-            postedAt: true,
-            paymentPerVideoSnapshot: true,
-            basePayMinViewsSnapshot: true,
-            viewBonusesSnapshot: true,
-            viewBonusModeSnapshot: true,
-            connectedAccount: { select: { userId: true } },
-            unifiedVideoLink: { select: { unifiedVideoId: true } },
-          },
-        }) as unknown as Promise<PlatformPostRow[]>),
-    // Trailing 60d window powers both the current and prior period deltas.
-    fetchWindowPosts(memberIds, start60),
-    prisma.brandMembership.findMany({
-      where: { brandId: communityId },
-      select: { joinedAt: true },
-    }),
-  ]);
+            select: {
+              viewCount: true,
+              platform: true,
+              postedAt: true,
+              connectedAccountId: true,
+              manualEarningsOverride: true,
+              excludeFromEarnings: true,
+              connectedAccount: { select: { userId: true } },
+              unifiedVideoLink: { select: { unifiedVideoId: true } },
+            },
+          }) as unknown as Promise<RawPlatformPostRow[]>),
+      // Trailing 60d window powers both the current and prior period deltas.
+      fetchWindowPosts(memberIds, start60),
+      buildAccountToCampaign(memberIds),
+      prisma.brandMembership.findMany({
+        where: { brandId: communityId },
+        select: { joinedAt: true },
+      }),
+    ]);
+
+  const allPosts = rawAllPosts.map(normalizeRow);
 
   // All-time totals (de-duped across the entire set).
-  const allTime = periodTotals(allPosts, new Date(0), new Date(8.64e15));
+  const allTime = periodTotals(
+    allPosts,
+    new Date(0),
+    new Date(8.64e15),
+    accountToCampaign,
+  );
 
   // Members.
   const totalMembers = memberships.length;
@@ -507,8 +610,8 @@ export async function aggregateHeroKpis(
   }
 
   // Videos / views / earnings deltas over current vs prior 30d.
-  const current = periodTotals(recentPosts, start30, now);
-  const previous = periodTotals(recentPosts, start60, start30);
+  const current = periodTotals(recentPosts, start30, now, accountToCampaign);
+  const previous = periodTotals(recentPosts, start60, start30, accountToCampaign);
 
   return {
     totalMembers,
