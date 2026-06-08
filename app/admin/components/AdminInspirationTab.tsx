@@ -313,6 +313,7 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rescrapingId, setRescrapingId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   // Add-creator form state.
   const [addInput, setAddInput] = useState("");
@@ -432,6 +433,44 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
       }
     } finally {
       setBusyId(null);
+    }
+  };
+
+  // ── Remove a creator from the inspiration list ──
+  //
+  // Clears isPopular (durable — the daily sync only scrapes isPopular
+  // creators, so it won't re-add them). The PublicCreator row + videos are
+  // kept, so re-adding later is one checkbox click. We update local state
+  // immutably to reflect the removal without a full refetch.
+  const removeFromInspiration = async (creator: AdminCreator) => {
+    if (
+      !confirm(
+        `Remove @${creator.username} from the inspiration list? They'll no longer show on the Inspiration page. (Their scraped videos are kept — you can re-add them anytime.)`,
+      )
+    )
+      return;
+    setRemovingId(creator.id);
+    try {
+      const res = await fetch("/api/admin/inspiration/popular", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ creatorId: creator.id }),
+      });
+      await readAdminApiResponse(res);
+      setCreators((prev) =>
+        prev.map((c) =>
+          c.id === creator.id
+            ? { ...c, isPopular: false, popularNicheId: null, popularRank: 0 }
+            : c,
+        ),
+      );
+      toast.success(`Removed @${creator.username} from the inspiration list.`);
+    } catch (err) {
+      toast.error(
+        `Couldn't remove @${creator.username}: ${describeAdminApiError(err)}`,
+      );
+    } finally {
+      setRemovingId(null);
     }
   };
 
@@ -633,6 +672,23 @@ function PopularCreatorsView({ niches }: { niches: Niche[] }) {
                     <RefreshCw className="w-4 h-4" />
                   )}
                 </button>
+                {/* Remove from inspiration — only shown for creators that are
+                    currently on the list (isPopular). Durable: the daily sync
+                    won't re-add a removed creator. */}
+                {c.isPopular && (
+                  <button
+                    onClick={() => removeFromInspiration(c)}
+                    disabled={removingId === c.id}
+                    className="text-themed/40 hover:text-red-400 disabled:opacity-40"
+                    title="Remove from the inspiration list"
+                  >
+                    {removingId === c.id ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-4 h-4" />
+                    )}
+                  </button>
+                )}
                 {busyId === c.id && (
                   <Loader2 className="w-4 h-4 animate-spin text-themed/40" />
                 )}
