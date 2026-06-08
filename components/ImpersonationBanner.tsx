@@ -31,6 +31,9 @@ import { Eye, LogOut } from "lucide-react";
 interface ImpersonationStatus {
   impersonating: boolean;
   name: string | null;
+  /** Leader's correct dashboard (community vs brand) — used as the exit
+   *  fallback so a failed exit POST doesn't bounce them to the wrong surface. */
+  home: string | null;
 }
 
 interface ImpersonationContextValue {
@@ -75,6 +78,7 @@ export function ImpersonationBanner({
   const [status, setStatus] = useState<ImpersonationStatus>({
     impersonating: false,
     name: null,
+    home: null,
   });
   const [exiting, setExiting] = useState(false);
 
@@ -82,18 +86,19 @@ export function ImpersonationBanner({
     try {
       const res = await fetch(STATUS_PATH, { cache: "no-store" });
       if (!res.ok) {
-        setStatus({ impersonating: false, name: null });
+        setStatus({ impersonating: false, name: null, home: null });
         return;
       }
       const data = (await res.json()) as Partial<ImpersonationStatus>;
       setStatus({
         impersonating: data.impersonating === true,
         name: typeof data.name === "string" ? data.name : null,
+        home: typeof data.home === "string" ? data.home : null,
       });
     } catch {
       // Network/parse failure → assume not impersonating (fail closed for UX;
       // the backend still enforces read-only regardless of this banner).
-      setStatus({ impersonating: false, name: null });
+      setStatus({ impersonating: false, name: null, home: null });
     }
   }, []);
 
@@ -106,7 +111,9 @@ export function ImpersonationBanner({
   const handleExit = useCallback(async () => {
     if (exiting) return;
     setExiting(true);
-    let home = LEADER_HOME_FALLBACK;
+    // Prefer the leader's home learned from the status poll; the exit response
+    // refines it, and only a total failure falls back to the brand default.
+    let home = status.home ?? LEADER_HOME_FALLBACK;
     try {
       const res = await fetch(EXIT_PATH, { method: "POST" });
       // The exit route returns the leader's correct dashboard (community vs
@@ -123,7 +130,7 @@ export function ImpersonationBanner({
       // the leader lands back on their own dashboard.
       window.location.assign(home);
     }
-  }, [exiting]);
+  }, [exiting, status.home]);
 
   const value: ImpersonationContextValue = {
     readOnly: status.impersonating,
