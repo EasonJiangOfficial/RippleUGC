@@ -1,23 +1,22 @@
 // @vitest-environment jsdom
 /**
- * Component tests for app/register/page.tsx — the Codex lockout fix for the
- * post-registration auto sign-in.
+ * Component tests for app/register/page.tsx — the post-registration auto
+ * sign-in.
  *
- * The user just proved email ownership via the verify-email code, so a SECOND
- * 2FA email code before the auto sign-in is bad UX. The fix: before the auto
- * signIn, call establishTrustedDevice() to set the device's 2fa-passed state
- * server-side so the `authorize` gate admits the immediate signIn WITHOUT a
- * code.
+ * The user proves email ownership via the verify-email code. That endpoint now
+ * establishes this device's trust + 2fa-passed state SERVER-SIDE (see
+ * lib/auth/establish-device.ts) and sets the rc_device cookie on its response,
+ * so the credential 2FA gate admits the immediate auto signIn WITHOUT a
+ * redundant emailed code. The page therefore does NOT call any client-side
+ * trust helper — there is deliberately no public password-only trust endpoint.
  *
  * Asserts:
- *  - On a successful verify, establishTrustedDevice is called BEFORE signIn
- *    (the gate needs the passed state first), then the user is redirected — no
- *    code step, no lockout.
- *  - establishTrustedDevice is best-effort: even if it errors, signIn still
- *    runs (worst case a redundant code, never a hard block).
+ *  - On a successful verify, the page signs in and redirects (no code step, no
+ *    lockout) without invoking any establishTrustedDevice client helper.
+ *  - The client module exposes no establishTrustedDevice symbol (regression for
+ *    the removed 2FA-bypass endpoint).
  *
- * Mocks next-auth/react, next/navigation, the 2FA client helper, and fetch
- * (register + verify-email endpoints).
+ * Mocks next-auth/react, next/navigation, and fetch (register + verify-email).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -25,16 +24,12 @@ import userEvent from "@testing-library/user-event";
 
 const mockSignIn = vi.hoisted(() => vi.fn());
 const mockPush = vi.hoisted(() => vi.fn());
-const mockEstablish = vi.hoisted(() => vi.fn());
 
 vi.mock("next-auth/react", () => ({
   signIn: (...a: unknown[]) => mockSignIn(...a),
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush }),
-}));
-vi.mock("@/lib/auth/client", () => ({
-  establishTrustedDevice: (...a: unknown[]) => mockEstablish(...a),
 }));
 
 import RegisterPage from "@/app/register/page";
@@ -49,7 +44,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   global.fetch = fetchMock as unknown as typeof fetch;
   mockSignIn.mockResolvedValue({ error: null });
-  mockEstablish.mockResolvedValue({ kind: "ok" });
   // window.location.search is read for callbackUrl — default empty is fine.
 });
 
@@ -70,17 +64,16 @@ async function reachVerifyStep() {
 }
 
 describe("RegisterPage post-verification auto sign-in", () => {
-  it("establishes the device-pass BEFORE signIn, then redirects (no extra code)", async () => {
+  it("signs in and redirects after verify (server established trust; no extra code)", async () => {
     const { user, codeInput } = await reachVerifyStep();
-    // verify-email POST succeeds.
+    // verify-email POST succeeds (and, server-side, establishes the device-pass
+    // + sets the rc_device cookie — opaque to the client).
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { message: "verified" }));
 
     await user.type(codeInput, "654321");
     await user.click(screen.getByRole("button", { name: /verify & sign in/i }));
 
-    await waitFor(() =>
-      expect(mockEstablish).toHaveBeenCalledWith("jane@example.com", "password123"),
-    );
+    // It calls verify-email, then signs in with the same credentials.
     await waitFor(() =>
       expect(mockSignIn).toHaveBeenCalledWith("credentials", {
         redirect: false,
@@ -88,22 +81,17 @@ describe("RegisterPage post-verification auto sign-in", () => {
         password: "password123",
       }),
     );
-    // Ordering: the device-pass must be set before signIn or the gate rejects.
-    expect(mockEstablish.mock.invocationCallOrder[0]).toBeLessThan(
-      mockSignIn.mock.invocationCallOrder[0],
+    // The verify-email POST happens before signIn (the gate needs the
+    // server-side trust state, set on that response, first).
+    const verifyEmailCall = fetchMock.mock.calls.find(
+      (c) => typeof c[0] === "string" && c[0].includes("/api/auth/verify-email"),
     );
+    expect(verifyEmailCall).toBeTruthy();
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/dashboard"));
   });
 
-  it("still signs in when establishTrustedDevice errors (best-effort, no hard block)", async () => {
-    const { user, codeInput } = await reachVerifyStep();
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, { message: "verified" }));
-    mockEstablish.mockResolvedValue({ kind: "error", message: "redis down" });
-
-    await user.type(codeInput, "654321");
-    await user.click(screen.getByRole("button", { name: /verify & sign in/i }));
-
-    await waitFor(() => expect(mockSignIn).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/dashboard"));
+  it("uses no client-side password-only trust helper (2FA-bypass endpoint removed)", async () => {
+    const mod = (await import("@/lib/auth/client")) as Record<string, unknown>;
+    expect(mod.establishTrustedDevice).toBeUndefined();
   });
 });

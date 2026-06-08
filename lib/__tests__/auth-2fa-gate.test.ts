@@ -80,6 +80,18 @@ describe("authorizeCredentials — 2FA gate", () => {
     expect(mockPassesGate).toHaveBeenCalledWith("u1", REQ.headers);
   });
 
+  it("does NOT consume a per-email login slot (continuation of /2fa/start)", async () => {
+    // The triple-count fix: this signIn re-checks the same password the user
+    // already submitted at /2fa/start (which counted it). authorize passes
+    // countTowardRateLimit:false so one login isn't metered three times.
+    await authorize();
+    expect(mockVerifyCredentials).toHaveBeenCalledWith(
+      CREDS.email,
+      CREDS.password,
+      expect.objectContaining({ countTowardRateLimit: false }),
+    );
+  });
+
   it("denies a missing-credentials call (verifyCredentials returns invalid)", async () => {
     mockVerifyCredentials.mockResolvedValue({ ok: false, reason: "invalid" });
     expect(await authorize(undefined)).toBeNull();

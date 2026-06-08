@@ -1,20 +1,21 @@
 // @vitest-environment jsdom
 /**
- * Component tests for app/forgot-password/page.tsx — the Codex lockout fix for
- * the post-password-reset auto sign-in.
+ * Component tests for app/forgot-password/page.tsx — the post-password-reset
+ * auto sign-in.
  *
- * The reset code just proved email ownership, so a redundant 2FA email code
- * before the auto sign-in is bad UX. The fix: before the auto signIn, call
- * establishTrustedDevice() to set the device's 2fa-passed state server-side so
- * the `authorize` gate admits the immediate signIn WITHOUT a code.
+ * The reset code proves email ownership. The reset-password endpoint now
+ * establishes this device's trust + 2fa-passed state SERVER-SIDE (see
+ * lib/auth/establish-device.ts) and sets the rc_device cookie on its response,
+ * so the credential 2FA gate admits the immediate auto signIn WITHOUT a
+ * redundant emailed code. The page therefore does NOT call any client-side
+ * trust helper — there is deliberately no public password-only trust endpoint.
  *
  * Asserts:
- *  - On a successful reset, establishTrustedDevice is called (with the NEW
- *    password) BEFORE signIn, then the user is redirected — no lockout.
- *  - Best-effort: even if it errors, signIn still runs.
+ *  - On a successful reset, the page signs in (with the NEW password) and
+ *    redirects — no lockout — without invoking any establishTrustedDevice helper.
  *
- * Mocks next-auth/react, next/navigation, the 2FA client helper, and fetch
- * (forgot-password + reset-password endpoints).
+ * Mocks next-auth/react, next/navigation, and fetch (forgot-password +
+ * reset-password endpoints).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -22,16 +23,12 @@ import userEvent from "@testing-library/user-event";
 
 const mockSignIn = vi.hoisted(() => vi.fn());
 const mockPush = vi.hoisted(() => vi.fn());
-const mockEstablish = vi.hoisted(() => vi.fn());
 
 vi.mock("next-auth/react", () => ({
   signIn: (...a: unknown[]) => mockSignIn(...a),
 }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mockPush }),
-}));
-vi.mock("@/lib/auth/client", () => ({
-  establishTrustedDevice: (...a: unknown[]) => mockEstablish(...a),
 }));
 
 import ForgotPasswordPage from "@/app/forgot-password/page";
@@ -46,7 +43,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   global.fetch = fetchMock as unknown as typeof fetch;
   mockSignIn.mockResolvedValue({ error: null });
-  mockEstablish.mockResolvedValue({ kind: "ok" });
 });
 
 /** Drive email → code → password steps up to (but not submitting) the reset. */
@@ -68,17 +64,15 @@ async function reachPasswordStep() {
 }
 
 describe("ForgotPasswordPage post-reset auto sign-in", () => {
-  it("establishes the device-pass (new password) BEFORE signIn, then redirects", async () => {
+  it("signs in with the new password and redirects (server established trust)", async () => {
     const { user, pwInput } = await reachPasswordStep();
-    // reset-password POST succeeds.
+    // reset-password POST succeeds (and server-side establishes the device-pass
+    // + sets the rc_device cookie — opaque to the client).
     fetchMock.mockResolvedValueOnce(jsonResponse(200, { message: "reset" }));
 
     await user.type(pwInput, "newpass123");
     await user.click(screen.getByRole("button", { name: /reset password & sign in/i }));
 
-    await waitFor(() =>
-      expect(mockEstablish).toHaveBeenCalledWith("jane@example.com", "newpass123"),
-    );
     await waitFor(() =>
       expect(mockSignIn).toHaveBeenCalledWith("credentials", {
         redirect: false,
@@ -86,21 +80,17 @@ describe("ForgotPasswordPage post-reset auto sign-in", () => {
         password: "newpass123",
       }),
     );
-    expect(mockEstablish.mock.invocationCallOrder[0]).toBeLessThan(
-      mockSignIn.mock.invocationCallOrder[0],
+    // The reset-password POST happens before signIn (the gate needs the
+    // server-side trust state, set on that response, first).
+    const resetCall = fetchMock.mock.calls.find(
+      (c) => typeof c[0] === "string" && c[0].includes("/api/auth/reset-password"),
     );
+    expect(resetCall).toBeTruthy();
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/dashboard"));
   });
 
-  it("still signs in when establishTrustedDevice errors (best-effort)", async () => {
-    const { user, pwInput } = await reachPasswordStep();
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, { message: "reset" }));
-    mockEstablish.mockResolvedValue({ kind: "error", message: "redis down" });
-
-    await user.type(pwInput, "newpass123");
-    await user.click(screen.getByRole("button", { name: /reset password & sign in/i }));
-
-    await waitFor(() => expect(mockSignIn).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/dashboard"));
+  it("uses no client-side password-only trust helper (2FA-bypass endpoint removed)", async () => {
+    const mod = (await import("@/lib/auth/client")) as Record<string, unknown>;
+    expect(mod.establishTrustedDevice).toBeUndefined();
   });
 });

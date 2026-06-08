@@ -7,11 +7,7 @@
  *  - network throw → generic error (never crashes the login page)
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import {
-  startTwoFactor,
-  verifyTwoFactorCode,
-  establishTrustedDevice,
-} from "@/lib/auth/client";
+import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
 
 function jsonResponse(status: number, body: unknown) {
   return {
@@ -103,34 +99,14 @@ describe("verifyTwoFactorCode", () => {
   });
 });
 
-describe("establishTrustedDevice", () => {
-  it("posts email+password to /api/auth/2fa/establish-device as same-origin JSON", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, { status: "ok" }));
-    await establishTrustedDevice("a@b.com", "pw");
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("/api/auth/2fa/establish-device");
-    expect(init.method).toBe("POST");
-    // same-origin so the Set-Cookie (rc_device) sticks for the immediate signIn.
-    expect(init.credentials).toBe("same-origin");
-    expect(JSON.parse(init.body)).toEqual({ email: "a@b.com", password: "pw" });
-  });
-
-  it("maps status:ok → { kind: 'ok' }", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, { status: "ok" }));
-    expect(await establishTrustedDevice("a@b.com", "pw")).toEqual({ kind: "ok" });
-  });
-
-  it("maps an error response to { kind: 'error' } with the server message", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(401, { error: "Invalid email or password" }));
-    expect(await establishTrustedDevice("a@b.com", "pw")).toEqual({
-      kind: "error",
-      message: "Invalid email or password",
-    });
-  });
-
-  it("maps a network throw to a generic error (never throws → never blocks signIn)", async () => {
-    fetchMock.mockRejectedValue(new Error("offline"));
-    const r = await establishTrustedDevice("a@b.com", "pw");
-    expect(r.kind).toBe("error");
+describe("no public password-only device-trust helper", () => {
+  it("does NOT export an establishTrustedDevice client helper (2FA bypass removed)", async () => {
+    // Regression for the HIGH-severity 2FA bypass: trusting a device on
+    // email+password alone must NOT be reachable from the client. Trust is now
+    // established only server-side inside the verify-email / reset-password
+    // handlers, which prove email ownership. Importing the module must expose
+    // no establishTrustedDevice symbol.
+    const mod = (await import("@/lib/auth/client")) as Record<string, unknown>;
+    expect(mod.establishTrustedDevice).toBeUndefined();
   });
 });

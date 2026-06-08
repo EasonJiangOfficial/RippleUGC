@@ -72,6 +72,13 @@ export async function authorizeCredentials(
   const result = await verifyCredentials(
     credentials?.email,
     credentials?.password,
+    // countTowardRateLimit:false — this signIn re-checks the SAME password the
+    // user already submitted at /2fa/start (which counted it). The credential
+    // login funnels start → (verify) → authorize for ONE attempt; counting here
+    // too would burn a third slot of the ~10/15-min per-email budget per login.
+    // A limit already tripped by start still blocks this call (peek), so brute
+    // force stays metered at the oracle (start) without triple-counting.
+    { countTowardRateLimit: false },
   );
   if (!result.ok) return null;
 

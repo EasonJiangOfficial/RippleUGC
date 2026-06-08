@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { establishTrustedDeviceForUser } from "@/lib/auth/establish-device";
 import crypto from "crypto";
 
 const verifySchema = z.object({
@@ -47,12 +48,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Incorrect code" }, { status: 400 });
     }
 
-    await prisma.user.update({
+    const updated = await prisma.user.update({
       where: { email },
       data: { emailVerified: true, verificationCode: null, verificationExpiry: null },
     });
 
-    return NextResponse.json({ message: "Email verified" }, { status: 200 });
+    // Ownership of this email is now proven (the user entered the emailed code),
+    // so establish this device's trust + 2fa-passed state server-side. The
+    // post-registration auto sign-in that immediately follows is then admitted
+    // by the credential 2FA gate WITHOUT a redundant emailed code — and crucially
+    // this happens inside a flow that proved ownership, NOT a public
+    // password-only endpoint. Best-effort: a Redis/DB blip here must not fail the
+    // verification (worst case the next sign-in emails a code), so we never throw.
+    const res = NextResponse.json({ message: "Email verified" }, { status: 200 });
+    try {
+      await establishTrustedDeviceForUser(updated.id, req, res, getClientIp(req));
+    } catch (deviceErr) {
+      console.error("[verify-email] establishTrustedDevice failed (non-fatal):", deviceErr);
+    }
+    return res;
   } catch (err) {
     console.error("[verify-email]", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

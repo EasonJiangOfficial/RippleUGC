@@ -56,6 +56,10 @@ export default function BrandLoginPage() {
       return;
     }
 
+    // Clear the loading state on the success path too (see app/login/page.tsx):
+    // the completeSignIn refactor left this terminal branch without a reset, so
+    // the button stayed spinning through the redirect / if navigation stalled.
+    setIsLoading(false);
     router.push("/brand/dashboard");
     router.refresh();
   };

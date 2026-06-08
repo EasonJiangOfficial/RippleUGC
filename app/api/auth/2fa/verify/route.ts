@@ -68,7 +68,14 @@ export async function POST(req: NextRequest) {
   const { email, password, code } = parsed.data;
 
   // Re-verify the password so a leaked code alone can't trust a device.
-  const result = await verifyCredentials(email, password);
+  // countTowardRateLimit:false — this is the SAME password the user already
+  // submitted at /2fa/start moments ago (which counted it). Counting again here
+  // would burn a second slot of the ~10/15-min per-email login budget for one
+  // genuine login. A `rate_limited` already tripped by start still blocks this
+  // call (peek), so the protection is preserved without triple-counting.
+  const result = await verifyCredentials(email, password, {
+    countTowardRateLimit: false,
+  });
   if (!result.ok) {
     if (result.reason === "rate_limited") {
       return NextResponse.json(

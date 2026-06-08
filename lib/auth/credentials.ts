@@ -11,7 +11,7 @@
  */
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
-import { checkRateLimit } from "@/lib/rate-limit";
+import { checkRateLimit, peekRateLimit } from "@/lib/rate-limit";
 import { normaliseEmail } from "@/lib/email/outbox";
 
 /** The session-shaping fields `authorize` returns to NextAuth on success. */
@@ -41,22 +41,48 @@ export type VerifyCredentialsResult =
  *
  * Email is normalised (trim+lowercase) before the lookup so case/whitespace
  * variants resolve to the same row — matching the register write boundary.
+ *
+ * `countTowardRateLimit` (default true) controls whether this call CONSUMES a
+ * slot in the per-email `login:{email}` limiter. A single real 2FA login funnels
+ * the SAME password through three calls — /2fa/start, /2fa/verify, then NextAuth
+ * `authorize` (signIn). If every call consumed a slot, one genuine login would
+ * burn 3 of the ~10/15-min budget and users would lock out after ~3 attempts.
+ * So only the FIRST, user-initiated call (/2fa/start — the documented step-1 and
+ * the only password oracle, returning 401-vs-2fa_required) counts; the two
+ * downstream continuations (/2fa/verify, authorize) pass false. They still RUN
+ * the limiter as a read (a `rate_limited` already tripped by start still blocks
+ * them — see `peekRateLimit` below) but do not add a new entry, so the genuine
+ * attempt is metered exactly once while a real brute-force against the oracle
+ * (start) stays fully limited at the intended ~10/15min.
  */
 export async function verifyCredentials(
   email: string | undefined | null,
   password: string | undefined | null,
+  options: { countTowardRateLimit?: boolean } = {},
 ): Promise<VerifyCredentialsResult> {
   if (!email || !password) return { ok: false, reason: "invalid" };
+
+  const { countTowardRateLimit = true } = options;
 
   const normEmail = normaliseEmail(email);
 
   // Redis-backed rate limit (works across all instances). Keyed on the
   // normalised email so case variants share one bucket. fail-closed.
-  const rl = await checkRateLimit(`login:${normEmail}`, {
-    maxRequests: 10,
-    windowSec: 900,
-    failClosed: true,
-  });
+  //
+  // Counting calls (start) use the consuming check; continuation calls (verify,
+  // authorize) only PEEK so they still honour a limit already tripped by start
+  // without each adding a fresh entry (which would triple-count one login).
+  const rl = countTowardRateLimit
+    ? await checkRateLimit(`login:${normEmail}`, {
+        maxRequests: 10,
+        windowSec: 900,
+        failClosed: true,
+      })
+    : await peekRateLimit(`login:${normEmail}`, {
+        maxRequests: 10,
+        windowSec: 900,
+        failClosed: true,
+      });
   if (!rl.allowed) return { ok: false, reason: "rate_limited" };
 
   const user = await prisma.user.findUnique({ where: { email: normEmail } });

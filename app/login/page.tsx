@@ -71,6 +71,12 @@ export default function LoginPage() {
       return;
     }
 
+    // Clear the loading state on the success path too. After the completeSignIn
+    // refactor the early-return branches reset isLoading but this terminal one
+    // didn't, so the button stayed spinning through (and after) the redirect —
+    // and if the client-side navigation stalled the user was stuck on a frozen
+    // loading button. Clearing here keeps the button honest regardless.
+    setIsLoading(false);
     router.push(callbackUrl);
     router.refresh();
   };
