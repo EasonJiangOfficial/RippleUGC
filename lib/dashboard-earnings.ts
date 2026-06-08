@@ -19,6 +19,18 @@ export interface PlatformPostSlim {
 }
 
 /**
+ * A {@link PlatformPostSlim} that may carry a manual per-video earnings override.
+ * When non-null, the override is the truth for this video's pay — it bypasses
+ * all base-pay / min-views / bonus calc, mirroring `lib/pay-cycle-service.ts`
+ * and `manualEarningsOverride` on the PlatformPost model. Collapse the Decimal
+ * to a plain number via `lib/money::toNum` at the boundary before passing it in.
+ */
+export interface PlatformPostSlimWithOverride extends PlatformPostSlim {
+  /** Manual per-video earnings override (already toNum'd), or null. */
+  manualEarningsOverride: number | null;
+}
+
+/**
  * Calculate total earnings from a list of platform posts.
  *
  * Logic:
@@ -73,6 +85,62 @@ export function calcDashboardEarnings(
   }
 
   return totalEarnings;
+}
+
+/**
+ * Like {@link calcDashboardEarnings}, but honours per-video manual overrides
+ * OVERRIDE-FIRST: any video (standalone post, or a cross-platform UnifiedVideo
+ * group where ANY platform row carries a `manualEarningsOverride`) is paid that
+ * override and SKIPS base/min/bonus calc entirely — mirroring
+ * `lib/pay-cycle-service.ts`. Non-overridden videos fall through to the exact
+ * current-rate calc in {@link calcDashboardEarnings} (cross-platform dedup on
+ * MAX views, base/min/bonus rules).
+ *
+ * Implementation: partition the posts into "overridden" and "the rest", sum the
+ * (de-duped) overrides directly, then run the standard calc on the remainder and
+ * add the two. De-dup for overrides is scoped per UnifiedVideo group — an
+ * overridden cross-platform video pays its override ONCE; ALL of that group's
+ * platform rows are removed from the base-rate calc so it is never double-paid.
+ *
+ * Time complexity: O(n) — one pass to find overridden groups, one to partition,
+ * then the O(n) base calc on the remainder.
+ */
+export function calcDashboardEarningsWithOverrides(
+  platformPosts: PlatformPostSlimWithOverride[],
+  accountToCampaign: Map<string, CampaignConfig>,
+): number {
+  // First pass: collect the override amount per UnifiedVideo group (any row's
+  // non-null override wins; first seen is kept) and mark standalone overrides.
+  const overrideByGroup = new Map<string, number>(); // uvId → override
+  for (const post of platformPosts) {
+    const uvId = post.unifiedVideoLink?.unifiedVideoId;
+    if (uvId && post.manualEarningsOverride != null && !overrideByGroup.has(uvId)) {
+      overrideByGroup.set(uvId, post.manualEarningsOverride);
+    }
+  }
+
+  let overrideTotal = 0;
+  // Sum each overridden UnifiedVideo group ONCE.
+  for (const amount of overrideByGroup.values()) overrideTotal += amount;
+
+  // Partition: drop every row belonging to an overridden group (paid above),
+  // pay standalone-overridden rows directly, and keep the rest for the base calc.
+  const remainder: PlatformPostSlim[] = [];
+  for (const post of platformPosts) {
+    const uvId = post.unifiedVideoLink?.unifiedVideoId;
+    if (uvId && overrideByGroup.has(uvId)) {
+      // Already accounted for via overrideByGroup — skip entirely.
+      continue;
+    }
+    if (!uvId && post.manualEarningsOverride != null) {
+      // Standalone override → pay it directly, exclude from the base calc.
+      overrideTotal += post.manualEarningsOverride;
+      continue;
+    }
+    remainder.push(post);
+  }
+
+  return overrideTotal + calcDashboardEarnings(remainder, accountToCampaign);
 }
 
 function _applyConfig(bestViews: number, config: CampaignConfig): number {

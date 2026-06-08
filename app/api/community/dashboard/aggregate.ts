@@ -21,9 +21,9 @@ import { toNum } from "@/lib/money";
 import { resolveDisplayImage } from "@/lib/resolve-image";
 import { aggregateMemberViewStats } from "@/lib/brand-view-stats";
 import {
-  calcDashboardEarnings,
+  calcDashboardEarningsWithOverrides,
   type CampaignConfig,
-  type PlatformPostSlim,
+  type PlatformPostSlimWithOverride,
 } from "@/lib/dashboard-earnings";
 import type {
   CommunityMemberRow,
@@ -196,8 +196,11 @@ function parseViewBonuses(raw: unknown): ViewBonusTier[] {
  * relinked accounts — so the coaching dashboard undercounted vs what the creator
  * actually earned.) Spans ALL the member's campaigns (each account → its
  * campaign rate). Cross-platform posts (one `UnifiedVideo`) pay ONCE on the MAX
- * views. Posts flagged `excludeFromEarnings` are skipped. It is NOT confirmed
- * payouts. NEVER call this on the member-facing path.
+ * views. A post (or UnifiedVideo group) carrying a non-null
+ * `manualEarningsOverride` is paid that override OVERRIDE-FIRST (bypassing
+ * base/min/bonus), mirroring `lib/pay-cycle-service.ts`. Posts flagged
+ * `excludeFromEarnings` are skipped. It is NOT confirmed payouts. NEVER call
+ * this on the member-facing path.
  */
 export async function aggregateMemberEarnings(
   memberIds: string[],
@@ -239,7 +242,7 @@ export async function aggregateMemberEarnings(
 
   // ALL posts on those accounts (currently-connected, not earnings-excluded) —
   // no snapshot filter. Earnings come from the current campaign rate, same as
-  // the creator's own dashboard.
+  // the creator's own dashboard, plus per-video manual overrides.
   const posts = await prisma.platformPost.findMany({
     where: {
       connectedAccountId: { in: accountIds },
@@ -249,14 +252,16 @@ export async function aggregateMemberEarnings(
     select: {
       viewCount: true,
       connectedAccountId: true,
+      manualEarningsOverride: true,
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
   });
 
   // Group each member's posts, then reuse the creator-side earnings calc
-  // (cross-platform UnifiedVideo dedup on MAX views + base/min/bonus rules) so
-  // the leader sees the exact number the creator sees.
-  const postsByMember = new Map<string, PlatformPostSlim[]>();
+  // (cross-platform UnifiedVideo dedup on MAX views + base/min/bonus rules,
+  // override-first per pay-cycle-service) so the leader sees the exact number
+  // the creator sees.
+  const postsByMember = new Map<string, PlatformPostSlimWithOverride[]>();
   for (const p of posts) {
     const userId = accountToUser.get(p.connectedAccountId);
     if (!userId) continue;
@@ -264,13 +269,18 @@ export async function aggregateMemberEarnings(
     list.push({
       viewCount: p.viewCount ?? 0,
       connectedAccountId: p.connectedAccountId,
+      manualEarningsOverride:
+        p.manualEarningsOverride == null ? null : toNum(p.manualEarningsOverride),
       unifiedVideoLink: p.unifiedVideoLink,
     });
     postsByMember.set(userId, list);
   }
 
   for (const [userId, memberPosts] of postsByMember) {
-    result.set(userId, calcDashboardEarnings(memberPosts, accountToCampaign));
+    result.set(
+      userId,
+      calcDashboardEarningsWithOverrides(memberPosts, accountToCampaign),
+    );
   }
 
   return result;

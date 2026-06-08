@@ -8,10 +8,12 @@
  * ATTRIBUTION (the leader's core lens): a campaign's attributed content =
  * `ScheduledPost` rows in that campaign (status PUBLISHED, campaignId not null,
  * owned by a member) whose published `PostTarget` links a `PlatformPost`. Views
- * sum the linked `PlatformPost.viewCount`; earnings sum the per-video pay
- * snapshot on that PlatformPost. This is the SAME pay-snapshot source as
- * `aggregateMemberEarnings` (app/api/community/dashboard/aggregate.ts) so a
- * leader sees the same earnings a creator sees.
+ * sum the linked `PlatformPost.viewCount`; earnings apply the campaign's CURRENT
+ * pay rate (base/min/bonus from the Campaign row, NOT a per-post snapshot),
+ * OVERRIDE-FIRST when the linked PlatformPost carries a `manualEarningsOverride`.
+ * This is the SAME current-rate basis as `aggregateMemberEarnings`
+ * (app/api/community/dashboard/aggregate.ts) so a leader sees the same earnings
+ * a creator sees.
  *
  * Grouping is by campaign NAME across members (the community is a layer above
  * brands — a campaign name can recur across members' own campaign copies and a
@@ -24,12 +26,14 @@
  * underlying video pays once within each campaign / brand bucket.
  *
  * Money is read-only METRICS, LEADER PATH ONLY — never call this on the
- * member-facing path. All Decimal pay snapshots cross the boundary via `toNum`.
+ * member-facing path. All Decimal pay rates/overrides cross the boundary via
+ * `toNum`.
  *
  * See docs/plans/community-dashboard.md and lib/community/dashboard-types.ts.
  */
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
+import type { CampaignConfig } from "@/lib/dashboard-earnings";
 import type {
   CampaignsData,
   CampaignPerformanceRow,
@@ -45,7 +49,7 @@ interface ViewBonusTier {
 }
 
 /**
- * Parse a JSON view-bonus snapshot into a typed tier list (defensive).
+ * Parse a JSON view-bonus config into a typed tier list (defensive).
  * Mirrors `aggregate.ts::parseViewBonuses` — kept local so this lane owns its
  * own logic and never edits the shared aggregate module.
  */
@@ -62,26 +66,22 @@ function parseViewBonuses(raw: unknown): ViewBonusTier[] {
 }
 
 /**
- * Pay one video at its locked-in snapshot rate: base pay (gated by a min-views
+ * Pay one video at the campaign's CURRENT rate: base pay (gated by a min-views
  * floor) plus the highest matching view-bonus tier (ADD stacks on base, else
- * MAX). Mirrors `aggregate.ts::payForVideo` / `lib/dashboard-earnings.ts`.
+ * MAX). Mirrors `lib/dashboard-earnings::_applyConfig`.
  */
-function payForVideo(
-  views: number,
-  paymentPerVideo: number,
-  basePayMinViews: number,
-  viewBonuses: ViewBonusTier[],
-  viewBonusMode: string,
-): number {
+function payForVideo(views: number, config: CampaignConfig): number {
   const basePay =
-    basePayMinViews > 0 && views < basePayMinViews ? 0 : paymentPerVideo;
+    config.basePayMinViews > 0 && views < config.basePayMinViews
+      ? 0
+      : config.paymentPerVideo;
   let bonus = 0;
-  if (views > 0 && viewBonuses.length > 0) {
-    const sorted = [...viewBonuses].sort((a, b) => a.views - b.views);
+  if (views > 0 && config.viewBonuses.length > 0) {
+    const sorted = [...config.viewBonuses].sort((a, b) => a.views - b.views);
     for (const tier of sorted) if (views >= tier.views) bonus = tier.bonus;
   }
   return bonus > 0
-    ? viewBonusMode === "ADD"
+    ? config.viewBonusMode === "ADD"
       ? basePay + bonus
       : Math.max(basePay, bonus)
     : basePay;
@@ -92,6 +92,8 @@ interface AttributedVideo {
   userId: string;
   views: number;
   pay: number;
+  /** Manual per-video override (override-first), or null. */
+  override: number | null;
   /** UnifiedVideo id for cross-platform de-dup, or null for standalone. */
   unifiedVideoId: string | null;
 }
@@ -104,8 +106,9 @@ interface AttributedVideo {
 interface GroupAccumulator {
   rawViews: number; // sum of every attributed post's views (reach, no de-dup)
   creators: Set<string>;
-  // De-dup state, scoped per (member, unifiedVideoId):
-  bestByUnified: Map<string, { views: number; pay: number }>; // key `${userId}::${uvId}`
+  // De-dup state, scoped per (member, unifiedVideoId). `override` is the
+  // group's manual override (override-first) — any row's non-null override wins.
+  bestByUnified: Map<string, { views: number; pay: number; override: number | null }>; // key `${userId}::${uvId}`
   standalonePay: number;
   standaloneViews: number;
   videoKeys: Set<string>; // distinct de-duped videos for the video count
@@ -133,12 +136,18 @@ function addVideo(group: GroupAccumulator, v: AttributedVideo): void {
   if (v.unifiedVideoId) {
     const key = `${v.userId}::${v.unifiedVideoId}`;
     const prev = group.bestByUnified.get(key);
+    // Best-views row drives the base pay; an override on ANY of the group's
+    // rows sticks (override-first).
+    const override = v.override ?? prev?.override ?? null;
     if (!prev || v.views > prev.views) {
-      group.bestByUnified.set(key, { views: v.views, pay: v.pay });
+      group.bestByUnified.set(key, { views: v.views, pay: v.pay, override });
+    } else if (override !== null && prev.override === null) {
+      group.bestByUnified.set(key, { ...prev, override });
     }
     group.videoKeys.add(key);
   } else {
-    group.standalonePay += v.pay;
+    // A standalone override is the video's pay (override-first), else base pay.
+    group.standalonePay += v.override ?? v.pay;
     group.standaloneViews += v.views;
     // Each standalone target is its own video; key on a monotonic marker so
     // distinct standalone posts each count once.
@@ -146,10 +155,13 @@ function addVideo(group: GroupAccumulator, v: AttributedVideo): void {
   }
 }
 
-/** Summed de-duped earnings for a group (cross-platform paid once on best row). */
+/** Summed de-duped earnings for a group (cross-platform paid once on best row,
+ * override-first per group). */
 function groupEarnings(group: GroupAccumulator): number {
   let total = group.standalonePay;
-  for (const best of group.bestByUnified.values()) total += best.pay;
+  for (const best of group.bestByUnified.values()) {
+    total += best.override !== null ? best.override : best.pay;
+  }
   return total;
 }
 
@@ -189,6 +201,12 @@ export async function aggregateCampaigns(
           name: true,
           brandId: true,
           brand: { select: { brandName: true, name: true } },
+          // CURRENT pay rate (not a per-post snapshot) — same basis as
+          // aggregateMemberEarnings so the leader sees one reconciled number.
+          paymentPerVideo: true,
+          basePayMinViews: true,
+          viewBonuses: true,
+          viewBonusMode: true,
         },
       },
       targets: {
@@ -197,10 +215,7 @@ export async function aggregateCampaigns(
           platformPost: {
             select: {
               viewCount: true,
-              paymentPerVideoSnapshot: true,
-              basePayMinViewsSnapshot: true,
-              viewBonusesSnapshot: true,
-              viewBonusModeSnapshot: true,
+              manualEarningsOverride: true,
               unifiedVideoLink: { select: { unifiedVideoId: true } },
             },
           },
@@ -220,6 +235,15 @@ export async function aggregateCampaigns(
       ? (post.campaign.brand?.brandName ?? post.campaign.brand?.name ?? null)
       : null;
 
+    // The campaign's CURRENT pay rate drives every attributed target's base/
+    // bonus pay — no per-post snapshot. A campaign with no rate set pays $0.
+    const config: CampaignConfig = {
+      paymentPerVideo: toNum(post.campaign?.paymentPerVideo ?? null),
+      basePayMinViews: post.campaign?.basePayMinViews ?? 0,
+      viewBonuses: parseViewBonuses(post.campaign?.viewBonuses),
+      viewBonusMode: post.campaign?.viewBonusMode ?? "REPLACE",
+    };
+
     const campaignGroup = byCampaign.get(campaignName) ?? newGroup();
     const brandGroup = brandLabel
       ? (byBrand.get(brandLabel) ?? newGroup())
@@ -229,17 +253,16 @@ export async function aggregateCampaigns(
       const pp = t.platformPost;
       if (!pp) continue;
       const views = pp.viewCount ?? 0;
-      const pay = payForVideo(
-        views,
-        toNum(pp.paymentPerVideoSnapshot),
-        pp.basePayMinViewsSnapshot ?? 0,
-        parseViewBonuses(pp.viewBonusesSnapshot),
-        pp.viewBonusModeSnapshot ?? "REPLACE",
-      );
+      const pay = payForVideo(views, config);
+      const override =
+        pp.manualEarningsOverride == null
+          ? null
+          : toNum(pp.manualEarningsOverride);
       const video: AttributedVideo = {
         userId: post.userId,
         views,
         pay,
+        override,
         unifiedVideoId: pp.unifiedVideoLink?.unifiedVideoId ?? null,
       };
       addVideo(campaignGroup, video);

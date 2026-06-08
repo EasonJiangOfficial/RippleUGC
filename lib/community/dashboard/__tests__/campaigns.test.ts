@@ -10,6 +10,8 @@
  *    campaign copies rolls into ONE row.
  *  - Views are RAW reach (every platform target counts); earnings + the de-duped
  *    video count pay/count ONCE per UnifiedVideo (max-views row wins).
+ *  - Earnings use the campaign's CURRENT pay rate (NOT a per-post snapshot),
+ *    override-first when a linked PlatformPost carries a manualEarningsOverride.
  *  - null viewCounts coalesce to 0 (no NaN); the leaderboard ranks by views desc.
  *  - Money is read-only leader METRICS.
  *
@@ -30,10 +32,8 @@ import { aggregateCampaigns } from "@/lib/community/dashboard/campaigns";
 
 interface TargetStub {
   viewCount?: number | null;
-  paymentPerVideoSnapshot?: number | null;
-  basePayMinViewsSnapshot?: number | null;
-  viewBonusesSnapshot?: unknown;
-  viewBonusModeSnapshot?: string | null;
+  /** Manual per-video override on the linked PlatformPost (override-first). */
+  override?: number | null;
   unifiedVideoId?: string | null;
   /** Set null to simulate a target with no linked PlatformPost. */
   noPlatformPost?: boolean;
@@ -43,10 +43,7 @@ function target(stub: TargetStub) {
   return {
     platformPost: {
       viewCount: stub.viewCount ?? null,
-      paymentPerVideoSnapshot: stub.paymentPerVideoSnapshot ?? null,
-      basePayMinViewsSnapshot: stub.basePayMinViewsSnapshot ?? null,
-      viewBonusesSnapshot: stub.viewBonusesSnapshot ?? null,
-      viewBonusModeSnapshot: stub.viewBonusModeSnapshot ?? null,
+      manualEarningsOverride: stub.override ?? null,
       unifiedVideoLink: stub.unifiedVideoId
         ? { unifiedVideoId: stub.unifiedVideoId }
         : null,
@@ -59,6 +56,11 @@ interface PostStub {
   campaignName?: string | null;
   brandId?: string | null;
   brandName?: string | null;
+  /** Campaign CURRENT pay rate (drives base/bonus for every attributed target). */
+  pay?: number | null;
+  minViews?: number;
+  bonuses?: { views: number; bonus: number }[] | null;
+  mode?: string;
   targets?: ReturnType<typeof target>[];
 }
 function post(stub: PostStub) {
@@ -73,6 +75,10 @@ function post(stub: PostStub) {
             brand: stub.brandId
               ? { brandName: stub.brandName ?? null, name: null }
               : null,
+            paymentPerVideo: stub.pay ?? null,
+            basePayMinViews: stub.minViews ?? 0,
+            viewBonuses: stub.bonuses ?? null,
+            viewBonusMode: stub.mode ?? "MAX",
           },
     targets: stub.targets ?? [],
   };
@@ -177,18 +183,16 @@ describe("aggregateCampaigns · single member, real attribution", () => {
         campaignName: "Summer Drop",
         brandId: "brand-x",
         brandName: "BrandX",
-        targets: [
-          target({ viewCount: 1000, paymentPerVideoSnapshot: 100, viewBonusModeSnapshot: "MAX" }),
-        ],
+        pay: 100,
+        targets: [target({ viewCount: 1000 })],
       }),
       post({
         userId: "solo",
         campaignName: "Holiday Push",
         brandId: "brand-y",
         brandName: "BrandY",
-        targets: [
-          target({ viewCount: 4000, paymentPerVideoSnapshot: 250, viewBonusModeSnapshot: "MAX" }),
-        ],
+        pay: 250,
+        targets: [target({ viewCount: 4000 })],
       }),
     ]);
 
@@ -258,10 +262,11 @@ describe("aggregateCampaigns · creator on multiple platforms (dedup)", () => {
         campaignName: "Launch",
         brandId: "brand-z",
         brandName: "BrandZ",
+        pay: 300,
         targets: [
-          target({ viewCount: 1000, unifiedVideoId: "uv-1", paymentPerVideoSnapshot: 300, viewBonusModeSnapshot: "MAX" }),
-          target({ viewCount: 5000, unifiedVideoId: "uv-1", paymentPerVideoSnapshot: 300, viewBonusModeSnapshot: "MAX" }),
-          target({ viewCount: 2000, unifiedVideoId: "uv-1", paymentPerVideoSnapshot: 300, viewBonusModeSnapshot: "MAX" }),
+          target({ viewCount: 1000, unifiedVideoId: "uv-1" }),
+          target({ viewCount: 5000, unifiedVideoId: "uv-1" }),
+          target({ viewCount: 2000, unifiedVideoId: "uv-1" }),
         ],
       }),
     ]);
@@ -282,16 +287,18 @@ describe("aggregateCampaigns · creator on multiple platforms (dedup)", () => {
 });
 
 describe("aggregateCampaigns · base-pay min-views gate", () => {
-  it("withholds base pay below the snapshot min-views floor (no NaN)", async () => {
+  it("withholds base pay below the campaign min-views floor (no NaN)", async () => {
     mockPrisma.scheduledPost.findMany.mockResolvedValue([
       post({
         userId: "a",
         campaignName: "Gated",
+        pay: 200,
+        minViews: 1000,
         targets: [
           // 50 views < 1000 floor → $0 base pay.
-          target({ viewCount: 50, paymentPerVideoSnapshot: 200, basePayMinViewsSnapshot: 1000, viewBonusModeSnapshot: "MAX" }),
+          target({ viewCount: 50 }),
           // 2000 views >= floor → full $200.
-          target({ viewCount: 2000, paymentPerVideoSnapshot: 200, basePayMinViewsSnapshot: 1000, viewBonusModeSnapshot: "MAX" }),
+          target({ viewCount: 2000 }),
         ],
       }),
     ]);
@@ -303,5 +310,70 @@ describe("aggregateCampaigns · base-pay min-views gate", () => {
     // Only the above-floor target pays.
     expect(row.earnings).toBe(200);
     expect(Number.isNaN(row.earnings)).toBe(false);
+  });
+});
+
+describe("aggregateCampaigns · current campaign rate + overrides", () => {
+  it("pays attributed posts at the campaign's CURRENT rate, not a per-post snapshot", async () => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      post({
+        userId: "a",
+        campaignName: "Now",
+        pay: 75,
+        // Plain targets with no snapshot — the current rate still pays them.
+        targets: [target({ viewCount: 1000 }), target({ viewCount: 2000 })],
+      }),
+    ]);
+    const data = await aggregateCampaigns(["a"]);
+    const row = data.performance[0];
+    expect(row.earnings).toBe(150); // 2 videos × $75 current rate
+  });
+
+  it("applies a manual override OVERRIDE-FIRST on a standalone attributed post", async () => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      post({
+        userId: "a",
+        campaignName: "Override",
+        pay: 50,
+        targets: [
+          target({ viewCount: 1000, override: 123 }), // override → $123, not $50
+          target({ viewCount: 1000 }), // plain → $50 base
+        ],
+      }),
+    ]);
+    const data = await aggregateCampaigns(["a"]);
+    expect(data.performance[0].earnings).toBe(173);
+  });
+
+  it("pays an overridden cross-platform UnifiedVideo its override ONCE", async () => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      post({
+        userId: "a",
+        campaignName: "OverrideUV",
+        pay: 50,
+        targets: [
+          // Override on the non-winning row still wins for the whole group.
+          target({ viewCount: 1000, unifiedVideoId: "uv-1", override: 88 }),
+          target({ viewCount: 5000, unifiedVideoId: "uv-1" }),
+        ],
+      }),
+    ]);
+    const data = await aggregateCampaigns(["a"]);
+    const row = data.performance[0];
+    expect(row.videos).toBe(1);
+    expect(row.earnings).toBe(88); // override once, not $50 base, not $176
+  });
+
+  it("pays $0 when the campaign has no current rate set", async () => {
+    mockPrisma.scheduledPost.findMany.mockResolvedValue([
+      post({
+        userId: "a",
+        campaignName: "Unpaid",
+        pay: null,
+        targets: [target({ viewCount: 9999 })],
+      }),
+    ]);
+    const data = await aggregateCampaigns(["a"]);
+    expect(data.performance[0].earnings).toBe(0);
   });
 });

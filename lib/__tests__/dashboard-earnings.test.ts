@@ -8,8 +8,10 @@
 import { describe, it, expect } from "vitest";
 import {
   calcDashboardEarnings,
+  calcDashboardEarningsWithOverrides,
   type CampaignConfig,
   type PlatformPostSlim,
+  type PlatformPostSlimWithOverride,
 } from "@/lib/dashboard-earnings";
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -194,5 +196,75 @@ describe("calcDashboardEarnings", () => {
     const configB = makeConfig({ paymentPerVideo: 100 });
     const map = new Map([["acct-A", configA], ["acct-B", configB]]);
     expect(calcDashboardEarnings(posts, map)).toBe(10);
+  });
+});
+
+// ── calcDashboardEarningsWithOverrides ───────────────────────────────────────
+
+function makeOverridePost(
+  connectedAccountId: string,
+  viewCount: number,
+  opts: { uvId?: string; override?: number | null } = {},
+): PlatformPostSlimWithOverride {
+  return {
+    viewCount,
+    connectedAccountId,
+    manualEarningsOverride: opts.override ?? null,
+    unifiedVideoLink: opts.uvId ? { unifiedVideoId: opts.uvId } : null,
+  };
+}
+
+describe("calcDashboardEarningsWithOverrides", () => {
+  it("matches calcDashboardEarnings when there are no overrides", () => {
+    const posts = [
+      makeOverridePost("acct1", 1000),
+      makeOverridePost("acct1", 2000, { uvId: "uv1" }),
+      makeOverridePost("acct1", 5000, { uvId: "uv1" }),
+    ];
+    const map = new Map([["acct1", makeConfig({ paymentPerVideo: 25 })]]);
+    // 1 standalone + 1 de-duped unified video = 2 videos × $25 = $50.
+    expect(calcDashboardEarningsWithOverrides(posts, map)).toBe(50);
+  });
+
+  it("pays a standalone override OVERRIDE-FIRST, bypassing base/min/bonus", () => {
+    const posts = [
+      // Below the min-views floor (would be $0 base) but overridden to $99.
+      makeOverridePost("acct1", 5, { override: 99 }),
+      // Plain post → $40 base.
+      makeOverridePost("acct1", 1000),
+    ];
+    const map = new Map([
+      ["acct1", makeConfig({ paymentPerVideo: 40, basePayMinViews: 100 })],
+    ]);
+    expect(calcDashboardEarningsWithOverrides(posts, map)).toBe(139);
+  });
+
+  it("pays an overridden UnifiedVideo group its override ONCE (any row's override wins)", () => {
+    const posts = [
+      // Override only on the non-winning row — still wins for the group.
+      makeOverridePost("acct1", 1000, { uvId: "uv1", override: 77 }),
+      makeOverridePost("acct1", 5000, { uvId: "uv1" }),
+    ];
+    const map = new Map([["acct1", makeConfig({ paymentPerVideo: 25 })]]);
+    expect(calcDashboardEarningsWithOverrides(posts, map)).toBe(77);
+  });
+
+  it("mixes overridden and base-rate videos correctly", () => {
+    const posts = [
+      makeOverridePost("acct1", 1000, { override: 100 }), // override $100
+      makeOverridePost("acct1", 2000), // base $25
+      makeOverridePost("acct1", 9000, { uvId: "uv2" }), // base $25 (deduped)
+      makeOverridePost("acct1", 3000, { uvId: "uv2" }),
+    ];
+    const map = new Map([["acct1", makeConfig({ paymentPerVideo: 25 })]]);
+    // 100 (override) + 25 (standalone) + 25 (unified video once) = 150.
+    expect(calcDashboardEarningsWithOverrides(posts, map)).toBe(150);
+  });
+
+  it("treats a zero override as a real override (not a missing one)", () => {
+    const posts = [makeOverridePost("acct1", 9999, { override: 0 })];
+    const map = new Map([["acct1", makeConfig({ paymentPerVideo: 50 })]]);
+    // override 0 → paid $0, NOT the $50 base rate.
+    expect(calcDashboardEarningsWithOverrides(posts, map)).toBe(0);
   });
 });

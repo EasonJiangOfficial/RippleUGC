@@ -104,10 +104,13 @@ function earnPost(opts: {
   accountId: string;
   views: number | null;
   uvId?: string | null;
+  /** Manual per-video override (override-first), or null. */
+  override?: number | null;
 }) {
   return {
     viewCount: opts.views,
     connectedAccountId: opts.accountId,
+    manualEarningsOverride: opts.override ?? null,
     unifiedVideoLink: opts.uvId ? { unifiedVideoId: opts.uvId } : null,
   };
 }
@@ -408,5 +411,42 @@ describe("aggregateMemberEarnings · all-posts, current campaign rate", () => {
     const out = await aggregateMemberEarnings(["A", "B"]);
     expect(out.get("A")).toBe(80);
     expect(out.get("B")).toBe(50);
+  });
+
+  it("selects manualEarningsOverride on the PlatformPost query", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a1"], pay: 10 }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([]);
+    await aggregateMemberEarnings(["A"]);
+    const select = mocks.prisma.platformPost.findMany.mock.calls[0][0].select;
+    expect(select.manualEarningsOverride).toBe(true);
+  });
+
+  it("applies a standalone manual override OVERRIDE-FIRST (bypassing base/min/bonus)", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a1"], pay: 10, minViews: 100 }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      // Below the min-views floor (would be $0 base) but overridden to $99.
+      earnPost({ accountId: "a1", views: 5, override: 99 }),
+      // Plain post → $10 base rate.
+      earnPost({ accountId: "a1", views: 200 }),
+    ]);
+    const out = await aggregateMemberEarnings(["A"]);
+    expect(out.get("A")).toBe(109);
+  });
+
+  it("pays an overridden cross-platform UnifiedVideo its override ONCE", async () => {
+    mocks.prisma.campaign.findMany.mockResolvedValue([
+      earnCampaign({ userId: "A", accountIds: ["a1"], pay: 10 }),
+    ]);
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      // Override on ANY of the group's rows wins; the group pays it once.
+      earnPost({ accountId: "a1", views: 1000, uvId: "uv1", override: 77 }),
+      earnPost({ accountId: "a1", views: 400, uvId: "uv1" }),
+    ]);
+    const out = await aggregateMemberEarnings(["A"]);
+    expect(out.get("A")).toBe(77);
   });
 });
