@@ -544,6 +544,15 @@ interface BreakdownVideo {
 interface BreakdownResponse {
   videos: BreakdownVideo[];
   totalEarnings: number;
+  // The view bonus is ONE aggregate line (matched on the creator's summed
+  // non-excluded views), not a per-video amount — so the per-video `totalPay`
+  // column plus this bonus reconciles to `totalEarnings`.
+  bonus: {
+    amount: number;
+    mode: string;
+    basePay: number;
+    totalViews: number;
+  };
   rate: {
     paymentPerVideo: number;
     basePayMinViews: number;
@@ -762,6 +771,29 @@ function CreatorVideoBreakdown({ creatorId }: { creatorId: string }) {
               );
             })}
           </tbody>
+          {data.bonus.amount > 0 && (
+            <tfoot>
+              <tr className="border-t border-themed">
+                <td
+                  colSpan={3}
+                  className="px-4 py-3 text-left text-sm text-themed"
+                >
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-500">
+                    Bonus
+                  </span>{" "}
+                  <span className="text-themed-dim">
+                    {data.bonus.mode === "REPLACE" ? "replaces base if higher" : "added on top"}{" "}
+                    · {formatNumber(data.bonus.totalViews)} total views
+                  </span>
+                </td>
+                <td className="px-4 py-3 text-right text-sm font-medium text-emerald-500 tabular-nums">
+                  {data.bonus.mode === "REPLACE" ? "" : "+"}
+                  {formatMoney(data.bonus.amount)}
+                </td>
+                <td />
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
     </GlassCard>
