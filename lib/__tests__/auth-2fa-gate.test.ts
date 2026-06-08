@@ -43,6 +43,7 @@ const mockPassesGate = vi.hoisted(() => vi.fn());
 const mockDeviceIdFromHeaders = vi.hoisted(() => vi.fn());
 const mockHasPassedFlag = vi.hoisted(() => vi.fn());
 const mockHasLoginCountedMarker = vi.hoisted(() => vi.fn());
+const mockConsumeState = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/credentials", () => ({
   verifyCredentials: (...a: unknown[]) => mockVerifyCredentials(...a),
@@ -55,6 +56,7 @@ vi.mock("@/lib/auth/authorize-gate", () => ({
 vi.mock("@/lib/auth/two-factor-store", () => ({
   hasPassedFlag: (...a: unknown[]) => mockHasPassedFlag(...a),
   hasLoginCountedMarker: (...a: unknown[]) => mockHasLoginCountedMarker(...a),
+  consumeLoginCountedState: (...a: unknown[]) => mockConsumeState(...a),
 }));
 // Prisma + alerts are imported by lib/auth.ts but not exercised here.
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -85,6 +87,7 @@ beforeEach(() => {
   mockDeviceIdFromHeaders.mockResolvedValue("dev-raw");
   mockHasPassedFlag.mockResolvedValue(false);
   mockHasLoginCountedMarker.mockResolvedValue(false);
+  mockConsumeState.mockResolvedValue(false);
 });
 
 describe("authorizeCredentials — 2FA gate", () => {
@@ -220,8 +223,59 @@ describe("authorizeCredentials — rate-limit metering (Bugbot fix)", () => {
     mockPassesGate.mockResolvedValue(true);
     mockDeviceIdFromHeaders.mockResolvedValue("dev-raw");
     mockHasPassedFlag.mockResolvedValue(true);
+    mockConsumeState.mockResolvedValue(true);
     await authorize();
     expect(mockCountLoginAttempt).toHaveBeenCalledTimes(0);
+  });
+});
+
+describe("authorizeCredentials — single-use skip consume (Bugbot: stale flag)", () => {
+  function authorize(creds: typeof CREDS | undefined = CREDS, req = REQ) {
+    return authorizeCredentials(creds, req);
+  }
+
+  it("CONSUMES the flag/marker for the resolved user + cookie deviceId on success", async () => {
+    mockHasPassedFlag.mockResolvedValue(true);
+    const user = await authorize();
+    expect(user).toMatchObject({ id: "u1" });
+    expect(mockConsumeState).toHaveBeenCalledTimes(1);
+    expect(mockConsumeState).toHaveBeenCalledWith("u1", "dev-raw");
+  });
+
+  it("runs the consume AFTER the device gate (gate still reads the live passed flag)", async () => {
+    const order: string[] = [];
+    mockPassesGate.mockImplementation(async () => {
+      order.push("gate");
+      return true;
+    });
+    mockConsumeState.mockImplementation(async () => {
+      order.push("consume");
+      return true;
+    });
+    mockHasPassedFlag.mockResolvedValue(true);
+    await authorize();
+    expect(order).toEqual(["gate", "consume"]);
+  });
+
+  it("does NOT consume on an invalid password (wrong creds can't burn the flag)", async () => {
+    mockHasPassedFlag.mockResolvedValue(true); // victim's flag is alive
+    mockVerifyCredentials.mockResolvedValue({ ok: false, reason: "invalid" });
+    expect(await authorize()).toBeNull();
+    expect(mockConsumeState).not.toHaveBeenCalled();
+  });
+
+  it("does NOT consume when the device gate rejects", async () => {
+    mockHasLoginCountedMarker.mockResolvedValue(true);
+    mockPassesGate.mockResolvedValue(false);
+    expect(await authorize()).toBeNull();
+    expect(mockConsumeState).not.toHaveBeenCalled();
+  });
+
+  it("does NOT consume when there is no valid device cookie (nothing to key)", async () => {
+    mockDeviceIdFromHeaders.mockResolvedValue(null);
+    const user = await authorize();
+    expect(user).toMatchObject({ id: "u1" }); // direct login still counts + passes
+    expect(mockConsumeState).not.toHaveBeenCalled();
   });
 });
 

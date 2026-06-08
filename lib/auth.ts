@@ -13,7 +13,11 @@ import {
   passesTwoFactorGate,
   deviceIdFromHeaders,
 } from "@/lib/auth/authorize-gate";
-import { hasPassedFlag, hasLoginCountedMarker } from "@/lib/auth/two-factor-store";
+import {
+  hasPassedFlag,
+  hasLoginCountedMarker,
+  consumeLoginCountedState,
+} from "@/lib/auth/two-factor-store";
 
 /**
  * Redirect target returned from the `signIn` callback when the Google-linking
@@ -91,6 +95,24 @@ interface AuthorizeRequest {
  *     count's result: if a close race pushed it over the limit, we deny rather
  *     than fail open.
  *
+ * SINGLE-USE skip (Bugbot "Stale flag skips metering"): the flag/marker last
+ * ~5 min. If we only READ them, a LATER credentials signIn for the same
+ * (userId, deviceId) that bypassed /2fa/start within that window would still
+ * see the stale signal and complete WITHOUT spending a slot — a window of
+ * uncounted logins. So once a login fully succeeds we CONSUME both
+ * (`consumeLoginCountedState`), making the upstream-already-counted skip a
+ * one-shot: the next signIn finds no signal and meters normally.
+ *   - We peek (not consume) for the count decision and consume only at the END,
+ *     AFTER the device gate runs, because the gate (`passesTwoFactorGate`) also
+ *     consults the still-present 2fa-passed flag to admit a freshly-verified
+ *     new device before its TrustedDevice row is visible. Consuming earlier
+ *     would yank that flag out from under the gate and deny a legitimate
+ *     new-device login. Consuming after a successful gate keeps the count
+ *     coverage (count stays before the gate, so an untrusted valid-password
+ *     submission still meters) while closing the stale-skip window.
+ *   - An invalid login never reaches the consume (we bail on !result.ok before
+ *     it), so a wrong password can't burn the flag.
+ *
  * Returns the session user on success, or null (NextAuth renders a generic
  * "invalid" error and re-shows the login page) on any failure.
  */
@@ -116,7 +138,9 @@ export async function authorizeCredentials(
   // path) OR the "login-counted" marker (set by /2fa/start on BOTH paths,
   // including the recognized one that never sets a passed flag). Both only exist
   // for a resolved user + a valid device cookie; an invalid/unverified attempt
-  // can't legitimately carry one.
+  // can't legitimately carry one. We only PEEK here — the single-use CONSUME
+  // happens at the very end, after the device gate (which also reads the passed
+  // flag) has run on a fully-successful login.
   const rawDeviceId = await deviceIdFromHeaders(req?.headers);
   const funnelAlreadyCounted =
     result.ok && rawDeviceId
@@ -137,6 +161,19 @@ export async function authorizeCredentials(
 
   const passed = await passesTwoFactorGate(result.user.id, req?.headers);
   if (!passed) return null;
+
+  // Login fully succeeded. Make the "already counted upstream" skip SINGLE-USE:
+  // consume the 2fa-passed flag AND the login-counted marker now (Bugbot "Stale
+  // flag skips metering"). They otherwise linger for their ~5-min TTL, so a
+  // LATER credentials signIn for the same (userId, deviceId) that bypassed
+  // /2fa/start would reuse the stale signal and skip metering. Consuming here —
+  // AFTER the gate, which itself reads the passed flag to admit a freshly-
+  // verified new device — closes that uncounted window without breaking the
+  // gate. (deviceId is required to key the flags; a login without one carries
+  // no flag to consume anyway.)
+  if (rawDeviceId) {
+    await consumeLoginCountedState(result.user.id, rawDeviceId);
+  }
 
   return result.user;
 }

@@ -16,10 +16,12 @@
  *  4. The "login-counted" marker — a short-lived marker set by /2fa/start when
  *     it has ALREADY spent a per-email login limiter slot for this login (both
  *     the recognized-"ok" branch and the "2fa_required" branch consume a slot
- *     via verifyCredentials). NextAuth `authorize` reads it so the downstream
- *     signIn does not count a SECOND slot for the same login. Distinct from the
- *     2fa-passed flag because a RECOGNIZED device never goes through /2fa/verify
- *     (no passed flag is ever set), yet start still counted it.
+ *     via verifyCredentials). NextAuth `authorize` peeks it so the downstream
+ *     signIn does not count a SECOND slot for the same login, then SINGLE-USE
+ *     consumes it (with the 2fa-passed flag) once the login succeeds so a LATER
+ *     signIn within the TTL meters normally. Distinct from the 2fa-passed flag
+ *     because a RECOGNIZED device never goes through /2fa/verify (no passed flag
+ *     is ever set), yet start still counted it.
  *
  * All keys are namespaced under `2fa:` so they never collide with the rate
  * limiter's `rl:` keys.
@@ -200,6 +202,11 @@ export async function setPassedFlag(
  * the flag self-expires; we don't consume it here so a transient retry of the
  * NextAuth signIn (e.g. the brand/creator role re-check that signs out + the
  * UI's single retry) still succeeds within the short window.
+ *
+ * Note: the rate-limit metering decision in `authorize` uses the SINGLE-USE
+ * `consumeLoginCountedState` below, not this read. This stays read-only because
+ * the device-GATE (`passesTwoFactorGate`) may consult the flag across the same
+ * short retry window and must not race the metering consume.
  */
 export async function hasPassedFlag(
   userId: string,
@@ -235,6 +242,10 @@ export async function setLoginCountedMarker(
  * Whether a fresh "login-counted" marker exists for (userId, deviceId).
  * Read-only — like the 2fa-passed flag it self-expires; we don't consume it so
  * a transient retry of the signIn within the short window still skips counting.
+ *
+ * Note: the rate-limit metering decision in `authorize` PEEKS this (and the
+ * passed flag) to decide whether to count, then SINGLE-USE consumes both via
+ * `consumeLoginCountedState` once the login fully succeeds — see below.
  */
 export async function hasLoginCountedMarker(
   userId: string,
@@ -243,4 +254,36 @@ export async function hasLoginCountedMarker(
   const client = getRedis();
   const v = await client.get(loginCountedKey(userId, deviceId));
   return v === "1";
+}
+
+// ─── Single-use consume (metering) ───────────────────────────────────────────
+
+/**
+ * Consume BOTH the "2fa-passed" flag and the "login-counted" marker for
+ * (userId, deviceId) in one atomic step, returning whether EITHER was present.
+ *
+ * This makes the "this login was already metered upstream" signal SINGLE-USE.
+ * `authorize` peeks the flag/marker to decide whether to count the current
+ * login, lets the device gate consult the still-present passed flag, and then —
+ * once the login has fully succeeded — calls this to delete both keys. Without
+ * the delete the flag/marker would linger for their full ~5-min TTL, so a LATER
+ * credentials signIn for the same (userId, deviceId) that bypassed /2fa/start
+ * would still see the stale signal and complete WITHOUT spending a limiter slot
+ * (Bugbot "Stale flag skips metering"). Consuming closes that uncounted window:
+ * the next signIn finds no signal and meters normally.
+ *
+ * Atomic + returns existence: a single `DEL k1 k2` pipelined op deletes both and
+ * reports how many keys it removed, so the caller learns whether the skip was
+ * legitimately backed by an upstream count without a separate read+delete race.
+ */
+export async function consumeLoginCountedState(
+  userId: string,
+  deviceId: string,
+): Promise<boolean> {
+  const client = getRedis();
+  const removed = await client.del(
+    passedKey(userId, deviceId),
+    loginCountedKey(userId, deviceId),
+  );
+  return Number(removed) > 0;
 }

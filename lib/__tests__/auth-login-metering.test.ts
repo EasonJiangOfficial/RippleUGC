@@ -75,6 +75,7 @@ vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
 // COUNTING, not the gate decision. hasPassedFlag drives the count branch.
 const mockHasPassedFlag = vi.hoisted(() => vi.fn());
 const mockHasLoginCountedMarker = vi.hoisted(() => vi.fn());
+const mockConsumeState = vi.hoisted(() => vi.fn());
 const mockPassesGate = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/auth/authorize-gate", () => ({
   passesTwoFactorGate: (...a: unknown[]) => mockPassesGate(...a),
@@ -83,6 +84,7 @@ vi.mock("@/lib/auth/authorize-gate", () => ({
 vi.mock("@/lib/auth/two-factor-store", () => ({
   hasPassedFlag: (...a: unknown[]) => mockHasPassedFlag(...a),
   hasLoginCountedMarker: (...a: unknown[]) => mockHasLoginCountedMarker(...a),
+  consumeLoginCountedState: (...a: unknown[]) => mockConsumeState(...a),
 }));
 
 import { verifyCredentials } from "@/lib/auth/credentials";
@@ -119,14 +121,18 @@ beforeEach(() => {
   mockPassesGate.mockResolvedValue(true);
   mockHasPassedFlag.mockResolvedValue(false);
   mockHasLoginCountedMarker.mockResolvedValue(false);
+  mockConsumeState.mockResolvedValue(true);
 });
 
 describe("login metering — direct trusted-device path", () => {
   it("a direct trusted-device login consumes EXACTLY one slot", async () => {
     mockHasPassedFlag.mockResolvedValue(false); // no funnel flag
+    mockConsumeState.mockResolvedValue(false); // nothing upstream to consume
     const user = await authorizeCredentials(CREDS, REQ);
     expect(user).toMatchObject({ id: "u1" });
     expect(slots.get(LOGIN_KEY)).toBe(1);
+    // Consume still runs on success (no-op here — no flag/marker existed).
+    expect(mockConsumeState).toHaveBeenCalledWith("u1", "dev-raw");
   });
 
   it("ten direct logins fill the bucket; the 11th is rate-limited", async () => {
@@ -139,6 +145,75 @@ describe("login metering — direct trusted-device path", () => {
     const denied = await authorizeCredentials(CREDS, REQ);
     expect(denied).toBeNull();
     expect(slots.get(LOGIN_KEY)).toBe(LOGIN_MAX);
+  });
+});
+
+describe("login metering — single-use skip (Bugbot: stale flag skips metering)", () => {
+  // The flag/marker last ~5 min. authorize must CONSUME them once the login
+  // succeeds so a LATER signIn within the TTL meters normally instead of riding
+  // the stale signal for a free (uncounted) login.
+
+  it("consumes the flag/marker on a successful login (after the gate)", async () => {
+    mockHasPassedFlag.mockResolvedValue(true); // funnel already counted upstream
+    const user = await authorizeCredentials(CREDS, REQ);
+    expect(user).toMatchObject({ id: "u1" });
+    expect(slots.get(LOGIN_KEY) ?? 0).toBe(0); // skipped count this login
+    // …but the skip is single-use: the flag/marker were consumed.
+    expect(mockConsumeState).toHaveBeenCalledTimes(1);
+    expect(mockConsumeState).toHaveBeenCalledWith("u1", "dev-raw");
+  });
+
+  it("a SECOND signIn within the TTL now COUNTS (flag was consumed)", async () => {
+    // First login: flag present → skip count, then consume it.
+    mockHasPassedFlag.mockResolvedValue(true);
+    await authorizeCredentials(CREDS, REQ);
+    expect(slots.get(LOGIN_KEY) ?? 0).toBe(0);
+
+    // Model the consume: the flag is gone for the next signIn.
+    mockHasPassedFlag.mockResolvedValue(false);
+    mockHasLoginCountedMarker.mockResolvedValue(false);
+
+    // Second signIn (same user+device, bypassing /2fa/start) → no stale signal
+    // → it meters normally instead of getting a free pass.
+    const user2 = await authorizeCredentials(CREDS, REQ);
+    expect(user2).toMatchObject({ id: "u1" });
+    expect(slots.get(LOGIN_KEY)).toBe(1); // the previously-uncounted login now counts
+  });
+
+  it("does NOT consume on an INVALID-password login (wrong creds can't burn the flag)", async () => {
+    // A would-be victim's flag is alive (e.g. they just verified on this device).
+    mockHasPassedFlag.mockResolvedValue(true);
+    mockBcryptCompare.mockResolvedValue(false); // attacker submits a wrong password
+    const denied = await authorizeCredentials(CREDS, REQ);
+    expect(denied).toBeNull();
+    // The flag must survive: authorize bailed on !result.ok before the consume.
+    expect(mockConsumeState).not.toHaveBeenCalled();
+  });
+
+  it("does NOT consume when the device gate rejects the login", async () => {
+    mockHasLoginCountedMarker.mockResolvedValue(true); // upstream counted
+    mockPassesGate.mockResolvedValue(false); // …but the device gate denies
+    const denied = await authorizeCredentials(CREDS, REQ);
+    expect(denied).toBeNull();
+    expect(mockConsumeState).not.toHaveBeenCalled(); // flag/marker preserved
+  });
+
+  it("consume runs AFTER the gate (gate still sees the un-consumed passed flag)", async () => {
+    // Ordering guard for the new-device path: the gate reads the passed flag to
+    // admit a device whose TrustedDevice row isn't visible yet, so the consume
+    // must not run before the gate. Assert the call order.
+    const order: string[] = [];
+    mockPassesGate.mockImplementation(async () => {
+      order.push("gate");
+      return true;
+    });
+    mockConsumeState.mockImplementation(async () => {
+      order.push("consume");
+      return true;
+    });
+    mockHasPassedFlag.mockResolvedValue(true);
+    await authorizeCredentials(CREDS, REQ);
+    expect(order).toEqual(["gate", "consume"]);
   });
 });
 
@@ -157,13 +232,15 @@ describe("login metering — full 2FA path", () => {
     //    separate.) Then the freshly-set 2fa-passed flag is present:
     mockHasPassedFlag.mockResolvedValue(true);
 
-    // 3) signIn → authorize PEEKS (flag present) → no additional slot.
+    // 3) signIn → authorize PEEKS (flag present) → no additional slot, and
+    //    SINGLE-USE consumes the flag so a later signIn can't reuse it.
     const user = await authorizeCredentials(CREDS, REQ);
     expect(user).toMatchObject({ id: "u1" });
     expect(slots.get(LOGIN_KEY)).toBe(1); // still exactly one
+    expect(mockConsumeState).toHaveBeenCalledWith("u1", "dev-raw");
   });
 
-  it("authorize does NOT consume when the 2fa-passed flag is present", async () => {
+  it("authorize does NOT count a slot when the 2fa-passed flag is present", async () => {
     mockHasPassedFlag.mockResolvedValue(true);
     await authorizeCredentials(CREDS, REQ);
     expect(slots.get(LOGIN_KEY) ?? 0).toBe(0); // funnel already counted elsewhere
@@ -183,10 +260,12 @@ describe("login metering — recognized-device path (Codex finding #1)", () => {
     mockHasPassedFlag.mockResolvedValue(false);
     mockHasLoginCountedMarker.mockResolvedValue(true);
 
-    // 3) signIn → authorize sees the marker → no additional slot.
+    // 3) signIn → authorize sees the marker → no additional slot, and
+    //    SINGLE-USE consumes the marker so a later signIn can't reuse it.
     const user = await authorizeCredentials(CREDS, REQ);
     expect(user).toMatchObject({ id: "u1" });
     expect(slots.get(LOGIN_KEY)).toBe(1); // still exactly one
+    expect(mockConsumeState).toHaveBeenCalledWith("u1", "dev-raw");
   });
 
   it("WITHOUT the marker (pre-fix behavior) authorize would have double-counted", async () => {

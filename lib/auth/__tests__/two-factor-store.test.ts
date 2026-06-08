@@ -69,6 +69,7 @@ import {
   hasPassedFlag,
   setLoginCountedMarker,
   hasLoginCountedMarker,
+  consumeLoginCountedState,
   hashCode,
   __setRedisForTests,
   MAX_ATTEMPTS,
@@ -215,5 +216,46 @@ describe("login-counted marker", () => {
     fake.store.clear();
     await setPassedFlag("user-1", DEVICE);
     expect(await hasLoginCountedMarker("user-1", DEVICE)).toBe(false);
+  });
+});
+
+describe("consumeLoginCountedState — single-use metering skip", () => {
+  it("returns false and deletes nothing when neither flag nor marker exists", async () => {
+    expect(await consumeLoginCountedState("user-1", DEVICE)).toBe(false);
+  });
+
+  it("consumes the 2fa-passed flag (true), and a second consume is false", async () => {
+    await setPassedFlag("user-1", DEVICE);
+    expect(await consumeLoginCountedState("user-1", DEVICE)).toBe(true);
+    // Flag is gone → the skip is single-use → a later login sees no signal.
+    expect(await hasPassedFlag("user-1", DEVICE)).toBe(false);
+    expect(await consumeLoginCountedState("user-1", DEVICE)).toBe(false);
+  });
+
+  it("consumes the login-counted marker (true), and a second consume is false", async () => {
+    await setLoginCountedMarker("user-1", DEVICE);
+    expect(await consumeLoginCountedState("user-1", DEVICE)).toBe(true);
+    expect(await hasLoginCountedMarker("user-1", DEVICE)).toBe(false);
+    expect(await consumeLoginCountedState("user-1", DEVICE)).toBe(false);
+  });
+
+  it("deletes BOTH keys when both are present (returns true)", async () => {
+    await setPassedFlag("user-1", DEVICE);
+    await setLoginCountedMarker("user-1", DEVICE);
+    expect(await consumeLoginCountedState("user-1", DEVICE)).toBe(true);
+    expect(await hasPassedFlag("user-1", DEVICE)).toBe(false);
+    expect(await hasLoginCountedMarker("user-1", DEVICE)).toBe(false);
+  });
+
+  it("is scoped per (userId, deviceId) — consuming one leaves others intact", async () => {
+    await setPassedFlag("user-1", DEVICE);
+    await setLoginCountedMarker("user-2", DEVICE);
+    await setPassedFlag("user-1", "other-device");
+    // Consume only (user-1, DEVICE).
+    expect(await consumeLoginCountedState("user-1", DEVICE)).toBe(true);
+    expect(await hasPassedFlag("user-1", DEVICE)).toBe(false);
+    // Other principals/devices untouched.
+    expect(await hasLoginCountedMarker("user-2", DEVICE)).toBe(true);
+    expect(await hasPassedFlag("user-1", "other-device")).toBe(true);
   });
 });
