@@ -17,6 +17,8 @@ import { useToast } from "@/lib/toast-context";
 // import { Toggle } from "@/components/ui/Toggle";
 
 import { openOAuthPopup } from "@/lib/oauth-popup";
+import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
+import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
   CONNECT_PHASE1_MAX_ATTEMPTS,
   CONNECT_PHASE2_MAX_ATTEMPTS,
@@ -340,7 +342,11 @@ export default function AccountsPage() {
   //      storage / focus never reach the opener).
   //   2. hard cap → clear the spinner after CONNECT_SPINNER_CAP_MS if a
   //      poll never even started, so the UI is never trapped in a spinner.
-  const startConnect = (platform: "instagram" | "tiktok" | "youtube") => {
+  //
+  // This is the RAW connect action. It is NOT wired to buttons directly —
+  // every Connect/Reconnect button goes through `startConnect` below, which
+  // gates this behind the warmed-up-account warning modal (fires every time).
+  const runConnect = (platform: "instagram" | "tiktok" | "youtube") => {
     oauthPendingRef.current = true;
     pendingPlatformRef.current = platform;
     setConnectingPlatform(
@@ -389,6 +395,13 @@ export default function AccountsPage() {
     }, CONNECT_SPINNER_CAP_MS);
     connectTimersRef.current.timeouts.push(cap);
   };
+
+  // Gate every connect-initiation behind the warmed-up-account warning.
+  // `startConnect` opens the warning modal; only on "I understand — continue"
+  // does it run `runConnect` (which opens the OAuth popup). Fires every time,
+  // from every button — there is no path to OAuth that skips the warning.
+  const { requestConnect: startConnect, modalProps: connectWarningProps } =
+    useConnectWithWarning(runConnect);
 
   // Poll after a connect completes: reconcile the PFM account, then keep
   // refetching while its feed scrapes — account + posts appear with no
@@ -1006,6 +1019,10 @@ export default function AccountsPage() {
           onSuccess={() => fetchAccounts()}
         />
       )}
+
+      {/* Warmed-up-account warning — shown before every IG/TikTok/YouTube
+          connect-initiation (header buttons + per-card Reconnect). */}
+      <ConnectWarmupWarningModal {...connectWarningProps} />
 
       {/* ProxyConfigModal — hidden for now; managed proxy pool is deferred.
       <ProxyConfigModal
