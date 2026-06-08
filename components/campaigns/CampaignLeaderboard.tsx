@@ -26,7 +26,6 @@ import {
   ChevronRight,
   DollarSign,
 } from "lucide-react";
-import { GlassCard } from "@/components/ui/GlassCard";
 import { TikTokIcon, InstagramIcon } from "@/components/ui/PlatformIcon";
 
 type View = "creators" | "videos";
@@ -216,15 +215,25 @@ export function CampaignLeaderboard({
   const showPagination = !loading && !empty && rows.length > PAGE_SIZE;
 
   return (
-    <GlassCard className="p-0 overflow-hidden">
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+      className="chart-card overflow-hidden"
+    >
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="w-full px-5 py-4 border-b border-themed flex items-center gap-2"
+        className="w-full px-5 py-4 border-b border-themed flex items-center gap-3"
         aria-expanded={expanded}
       >
-        <Trophy className="w-4 h-4 text-amber-500" />
-        <h3 className="text-sm font-semibold text-themed flex-1 text-left">
+        <span
+          aria-hidden
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/12 text-amber-500"
+        >
+          <Trophy className="w-[18px] h-[18px]" />
+        </span>
+        <h3 className="text-[15px] font-semibold tracking-tight text-themed flex-1 text-left">
           Leaderboard
         </h3>
         <ChevronDown
@@ -433,7 +442,7 @@ export function CampaignLeaderboard({
           )}
         </>
       )}
-    </GlassCard>
+    </motion.div>
   );
 }
 
