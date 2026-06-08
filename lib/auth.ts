@@ -4,7 +4,7 @@ import GoogleProvider from "next-auth/providers/google";
 import { prisma } from "@/lib/prisma";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
-import { verifyCredentials } from "@/lib/auth/credentials";
+import { verifyCredentials, type VerifiedUser } from "@/lib/auth/credentials";
 import { passesTwoFactorGate } from "@/lib/auth/authorize-gate";
 
 /**
@@ -43,6 +43,44 @@ export function shouldRefreshRole(
   return now - (roleCheckedAt ?? 0) > ROLE_REFRESH_INTERVAL_MS;
 }
 
+/** Minimal shape of the request NextAuth hands `authorize` (headers only). */
+interface AuthorizeRequest {
+  headers?: Record<string, unknown>;
+}
+
+/**
+ * The Credentials-provider `authorize` logic, extracted + exported so it can be
+ * unit-tested directly (NextAuth's CredentialsProvider does not expose the
+ * user-supplied authorize on the returned provider object).
+ *
+ * Two gates, in order:
+ *   1. `verifyCredentials` — shared password check (rate limit + email-verified
+ *      + bcrypt). Identical to the check /api/auth/2fa/start runs.
+ *   2. `passesTwoFactorGate` — the device MUST be trusted (TrustedDevice row +
+ *      matching IP) OR carry a fresh "2fa-passed" flag from /api/auth/2fa/verify.
+ *      Without this, a caller could skip the email-code step by invoking
+ *      signIn("credentials") directly. Scoped to this provider only — Google
+ *      OAuth flows through the `signIn` callback and is never gated.
+ *
+ * Returns the session user on success, or null (NextAuth renders a generic
+ * "invalid" error and re-shows the login page) on any failure.
+ */
+export async function authorizeCredentials(
+  credentials: Record<"email" | "password", string> | undefined,
+  req: AuthorizeRequest | undefined,
+): Promise<VerifiedUser | null> {
+  const result = await verifyCredentials(
+    credentials?.email,
+    credentials?.password,
+  );
+  if (!result.ok) return null;
+
+  const passed = await passesTwoFactorGate(result.user.id, req?.headers);
+  if (!passed) return null;
+
+  return result.user;
+}
+
 export const authOptions: NextAuthOptions = {
   // No adapter — we handle Google OAuth user creation/linking manually in signIn callback
   // to support merging with existing email+password accounts
@@ -76,31 +114,12 @@ export const authOptions: NextAuthOptions = {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials, req) {
-        // Step 1: shared credential check (rate limit + email-verified gate +
-        // bcrypt). Identical to the check /api/auth/2fa/start runs, so the two
-        // can never drift.
-        const result = await verifyCredentials(
-          credentials?.email,
-          credentials?.password,
-        );
-        if (!result.ok) return null;
-
-        // Step 2: the 2FA device gate. The credential login MUST come from a
-        // trusted device (TrustedDevice row + matching IP) OR carry a fresh
-        // "2fa-passed" flag set by /api/auth/2fa/verify. Without this, a caller
-        // could skip the email-code step by invoking signIn("credentials")
-        // directly. Scoped to this Credentials provider only — Google OAuth
-        // logins go through the `signIn` callback and never reach here, so they
-        // are not gated. Fail-closed: if the gate can't confirm the device,
-        // deny (return null) and force the user back through /2fa/start.
-        const passed = await passesTwoFactorGate(
-          result.user.id,
-          req?.headers as Record<string, unknown> | undefined,
-        );
-        if (!passed) return null;
-
-        return result.user;
+      // Delegates to the exported `authorizeCredentials` (verifyCredentials +
+      // the 2FA device gate). Kept as a thin wrapper so the gate logic is
+      // unit-testable directly — NextAuth does not expose this inner authorize
+      // on the constructed provider object.
+      authorize(credentials, req) {
+        return authorizeCredentials(credentials, req);
       },
     }),
   ],
