@@ -484,3 +484,37 @@ export function viewOnLabel(platform: string | null): string {
   if (p === "instagram") return "View on Instagram";
   return `View on ${platform}`;
 }
+
+// ─── Copy source-link helpers ─────────────────────────────────────────────────
+//
+// The "copy IG/TikTok link" action copies the original post permalink so the
+// user doesn't have to open the thumbnail, land on IG/TikTok, and copy the URL
+// by hand. We prefer the permalink (`postUrl`) and fall back to the direct
+// media URL (`videoUrl`) only when no permalink exists — that's the same order
+// the viewer uses for its "open original" link. The chosen URL is validated
+// with `safeExternalHref` so a poisoned snapshot containing e.g.
+// `javascript:alert(1)` is never written to the clipboard.
+
+/**
+ * Resolve the URL the "copy link" action should copy for a reference-video
+ * snapshot. Returns a safe http(s) URL, or null when neither field holds a
+ * parseable external link (in which case the copy button is hidden).
+ */
+export function resolveCopyLinkUrl(
+  snapshot: Pick<ReferenceVideoSnapshot, "postUrl" | "videoUrl">,
+): string | null {
+  return safeExternalHref(snapshot.postUrl ?? snapshot.videoUrl ?? null);
+}
+
+/**
+ * Button label for the copy-source-link action — names the platform so the
+ * user knows exactly what gets copied. Mirrors `viewOnLabel`'s casing rules.
+ */
+export function copyLinkLabel(platform: string | null): string {
+  if (!platform) return "Copy link";
+  const p = platform.toLowerCase();
+  if (p === "youtube") return "Copy YouTube link";
+  if (p === "tiktok") return "Copy TikTok link";
+  if (p === "instagram") return "Copy Instagram link";
+  return `Copy ${platform} link`;
+}

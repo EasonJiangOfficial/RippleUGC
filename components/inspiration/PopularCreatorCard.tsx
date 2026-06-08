@@ -5,6 +5,7 @@ import { Instagram, Users, Eye, Play, ArrowUpRight } from "lucide-react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
 import { proxiedThumbUrl } from "@/lib/inspiration/thumbnail-proxy";
+import { CopyLinkButton } from "./CopyLinkButton";
 import { formatCompact } from "./format";
 
 export interface PopularCreatorCardData {
@@ -112,7 +113,7 @@ export function PopularCreatorCard({
       {creator.topVideos.length > 0 && (
         <div className="grid grid-cols-3 gap-1.5">
           {creator.topVideos.map((v) => (
-            <VideoThumb key={v.id} video={v} />
+            <VideoThumb key={v.id} video={v} platform={creator.platform} />
           ))}
         </div>
       )}
@@ -127,40 +128,53 @@ export function PopularCreatorCard({
  */
 function VideoThumb({
   video,
+  platform,
 }: {
   video: PopularCreatorCardData["topVideos"][number];
+  platform: PopularCreatorCardData["platform"];
 }) {
   const [broken, setBroken] = useState(false);
   const proxied = proxiedThumbUrl(video.thumbnailUrl);
+  // The copy-link button lives OUTSIDE the anchor (a <button> can't nest in an
+  // <a>), so wrap the tile in a relative container and overlay the button.
   return (
-    <a
-      href={video.postUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="group relative block aspect-[9/16] overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
-      aria-label={`Open video with ${formatCompact(video.viewCount)} views`}
-    >
-      {proxied && !broken ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={proxied}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          onError={() => setBroken(true)}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
+    <div className="group relative aspect-[9/16]">
+      <div className="absolute right-1 top-1 z-10">
+        <CopyLinkButton
+          postUrl={video.postUrl}
+          platform={platform}
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 group-hover:opacity-100"
         />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center text-themed-dim">
-          <Play className="h-5 w-5" />
-        </div>
-      )}
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 py-1">
-        <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
-          <Eye className="h-3 w-3" />
-          {formatCompact(video.viewCount)}
-        </span>
       </div>
-    </a>
+      <a
+        href={video.postUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="block h-full w-full overflow-hidden rounded-lg surface-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60"
+        aria-label={`Open video with ${formatCompact(video.viewCount)} views`}
+      >
+        {proxied && !broken ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={proxied}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => setBroken(true)}
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.05]"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center text-themed-dim">
+            <Play className="h-5 w-5" />
+          </div>
+        )}
+        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-1.5 py-1">
+          <span className="flex items-center gap-0.5 text-[10px] font-medium text-white">
+            <Eye className="h-3 w-3" />
+            {formatCompact(video.viewCount)}
+          </span>
+        </div>
+      </a>
+    </div>
   );
 }

@@ -46,9 +46,14 @@ import {
   ArrowLeft,
   FileText,
   ExternalLink,
+  Link as LinkIcon,
+  Check,
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
-import { SlideoutPanel } from "@/components/ui/SlideoutPanel";
+import {
+  SlideoutPanel,
+  SLIDEOUT_LAYER_ELEVATED,
+} from "@/components/ui/SlideoutPanel";
 import { Spinner } from "@/components/ui/Spinner";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/lib/toast-context";
@@ -57,11 +62,13 @@ import { ReferenceFromUrlInput } from "@/components/posts/ReferenceFromUrlInput"
 import { EmbedFrame } from "@/components/posts/ReferenceVideoViewer";
 import { useReferenceTranscript } from "@/components/posts/useReferenceTranscript";
 import {
+  copyLinkLabel,
   deriveEmbed,
   filterInspirationByQuery,
   keyForCard,
   mergeInspirationPages,
   nextFocusIndex,
+  resolveCopyLinkUrl,
   safeExternalHref,
   snapshotFromCard,
   viewOnLabel,
@@ -433,6 +440,10 @@ export function InspirationPickerPanel({
       onClose={onClose}
       title={previewCard ? "Preview video" : "Pick a reference video"}
       width="max-w-xl"
+      // This panel opens ON TOP of the Post Planner slideout. Without the
+      // elevated layer it shares the base z-index and renders BEHIND the
+      // planner — the user clicks an inspiration video and sees nothing.
+      layer={SLIDEOUT_LAYER_ELEVATED}
     >
       {previewCard ? (
         <PickerPreview
@@ -676,6 +687,7 @@ interface PickerPreviewProps {
 }
 
 function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps) {
+  const toast = useToast();
   const snapshot = useMemo(() => snapshotFromCard(card), [card]);
   const effectiveUrl = snapshot.videoUrl ?? snapshot.postUrl;
   const embed = useMemo(
@@ -695,6 +707,24 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
   });
 
   const externalHref = safeExternalHref(effectiveUrl);
+
+  // Copy the IG/TikTok source link so the user doesn't have to open the video
+  // and copy the URL by hand. Picker cards carry only `videoUrl` (postUrl is
+  // null), so resolveCopyLinkUrl falls back to it; the button is hidden when
+  // neither field is a safe external URL.
+  const copyUrl = resolveCopyLinkUrl(snapshot);
+  const [copied, setCopied] = useState(false);
+  const handleCopyLink = useCallback(async () => {
+    if (!copyUrl) return;
+    try {
+      await navigator.clipboard.writeText(copyUrl);
+      setCopied(true);
+      toast.success("Link copied");
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error("Couldn't copy link");
+    }
+  }, [copyUrl, toast]);
 
   return (
     <div className="space-y-4">
@@ -793,6 +823,24 @@ function PickerPreview({ card, attaching, onBack, onAttach }: PickerPreviewProps
             </span>
           )}
         </div>
+
+        {/* Copy IG/TikTok source link */}
+        {copyUrl && (
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={handleCopyLink}
+          >
+            <span className="inline-flex items-center gap-2">
+              {copied ? (
+                <Check className="w-4 h-4" />
+              ) : (
+                <LinkIcon className="w-4 h-4" />
+              )}
+              {copied ? "Copied" : copyLinkLabel(snapshot.platform)}
+            </span>
+          </Button>
+        )}
       </div>
 
       {/* Transcript / error */}

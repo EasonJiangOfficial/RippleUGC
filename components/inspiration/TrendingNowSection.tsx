@@ -19,6 +19,7 @@ import { SectionHeader } from "./SectionHeader";
 import { EmptyState } from "./EmptyState";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { ErrorRetry } from "./ErrorRetry";
+import { CopyLinkButton } from "./CopyLinkButton";
 import { formatCompact } from "./format";
 
 const PAGE_SIZE = 10;
@@ -252,7 +253,16 @@ function TrendingVideoCard({
   // Signed IG/TikTok CDN URLs expire — route through the proxy + handle 410.
   const proxied = proxiedThumbUrl(item.thumbnailUrl);
   return (
-    <GlassCard className="group flex flex-col overflow-hidden !p-0">
+    <GlassCard className="group relative flex flex-col overflow-hidden !p-0">
+      {/* Copy-link sits OUTSIDE the anchor (a <button> can't nest in an <a>),
+          absolutely positioned over the thumbnail. Reveals on card hover/focus. */}
+      <div className="absolute right-1.5 top-1.5 z-10">
+        <CopyLinkButton
+          postUrl={item.postUrl}
+          platform={item.platform}
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/80 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/60 group-hover:opacity-100"
+        />
+      </div>
       <a
         href={item.postUrl}
         target="_blank"
@@ -280,12 +290,12 @@ function TrendingVideoCard({
         <div className="absolute left-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-white backdrop-blur-sm">
           {rank}
         </div>
-        {/* Platform icon */}
+        {/* Platform icon (copy-link button is a sibling overlay, above) */}
         <div className="absolute right-1.5 top-1.5">
           {item.platform === "TIKTOK" ? (
-            <TikTokIcon className="h-4 w-4 text-white drop-shadow" />
+            <TikTokIcon className="h-4 w-4 text-white drop-shadow opacity-100 transition-opacity group-hover:opacity-0" />
           ) : (
-            <Instagram className="h-4 w-4 text-white drop-shadow" />
+            <Instagram className="h-4 w-4 text-white drop-shadow opacity-100 transition-opacity group-hover:opacity-0" />
           )}
         </div>
         {/* Velocity overlay */}
