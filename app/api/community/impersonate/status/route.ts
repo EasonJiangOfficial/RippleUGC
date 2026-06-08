@@ -14,12 +14,31 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveActingUserId } from "@/lib/community";
+import { requireBrandSession } from "@/lib/brand-auth";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 export interface ImpersonationStatusResponse {
   impersonating: boolean;
   creatorId: string | null;
   name: string | null;
   image: string | null;
+  /** The leader's correct dashboard, so the banner's Exit routes there even if
+   *  the exit POST later fails (community → /community/dashboard, else brand). */
+  home: string | null;
+}
+
+// Mirrors the exit route's resolver: a COMMUNITY leader → /community/dashboard,
+// any other brand owner/manager → /brand/dashboard. Best-effort.
+async function resolveLeaderHome(): Promise<string> {
+  const brand = await requireBrandSession();
+  if (brand.error) return "/brand/dashboard";
+  const org = await prisma.user.findUnique({
+    where: { id: brand.brandId },
+    select: { orgType: true },
+  });
+  return org?.orgType === COMMUNITY_ORG_TYPE
+    ? "/community/dashboard"
+    : "/brand/dashboard";
 }
 
 export async function GET() {
@@ -32,6 +51,7 @@ export async function GET() {
       creatorId: null,
       name: null,
       image: null,
+      home: null,
     };
     return NextResponse.json(body);
   }
@@ -46,6 +66,7 @@ export async function GET() {
     creatorId: actingUserId,
     name: creator?.name ?? null,
     image: creator?.image ?? null,
+    home: await resolveLeaderHome(),
   };
   return NextResponse.json(body);
 }

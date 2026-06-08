@@ -9,10 +9,12 @@
  *
  * Security mirrors `resolveImpersonation` but in a request-less server context
  * (Route Handlers using `requireSession`): the cookie's `leaderId` must equal
- * the COMMUNITY the live session controls (resolved via `requireBrandSession`),
- * and the audit row must still be live. Keying on the controlled community id —
- * rather than the raw session user id — is what lets a team manager "View as",
- * not only the role=BRAND owner login (where userId === communityId).
+ * the ORG the live session controls (resolved via `requireBrandSession`, which
+ * authorizes owners AND team managers for ANY org type), and the audit row must
+ * still be live. Keying on the controlled org id — rather than the raw session
+ * user id — is what lets a team manager "View as", not only the role=BRAND owner
+ * login (where userId === orgId). Org-type AGNOSTIC: a BRAND owner/manager
+ * viewing their own member resolves here exactly like a COMMUNITY leader.
  *
  * See docs/plans/community-feature.md.
  */
@@ -44,9 +46,9 @@ export interface ActingUserError {
  *
  * - Unauthenticated → 401 error (from requireSession).
  * - No valid live impersonation cookie → acts as the session user.
- * - Valid cookie whose leaderId matches the COMMUNITY the session controls AND
- *   that community's org is COMMUNITY AND the audit row is live → acts as the
- *   impersonated creator.
+ * - Valid cookie whose leaderId matches the ORG the session controls (owner or
+ *   team manager, any org type) AND the target is a current member of that org
+ *   AND the audit row is live → acts as the impersonated creator.
  */
 export async function resolveActingUserId(sessionUserId?: string): Promise<
   ActingUserResult | ActingUserError
@@ -86,25 +88,23 @@ export async function resolveActingUserId(sessionUserId?: string): Promise<
     return { actingUserId: userId, impersonating: false, error: null };
   }
 
-  // Resolve the community the live session controls (its own org for a BRAND
-  // login, or the brand it belongs to for a team member) and require the
-  // cookie's leaderId to equal it. For a role=BRAND owner login this is just the
-  // session user id (userId === communityId); for a team manager it is the
-  // brand they manage. This keeps the read-only security model intact: a stolen
-  // cookie minted for another community cannot act here, even though it is
-  // signed. `requireBrandSession` re-reads the session — acceptable since we
-  // only reach this branch when an impersonation cookie is actually present.
+  // Resolve the org the live session controls (its own org for a BRAND login, or
+  // the brand it belongs to for a team member) and require the cookie's leaderId
+  // to equal it. For a role=BRAND owner login this is just the session user id
+  // (userId === orgId); for a team manager it is the brand they manage.
+  // `requireBrandSession` authorizes owners AND team managers for ANY org type,
+  // so this keeps the read-only security model intact for BRAND and COMMUNITY
+  // orgs alike: a stolen cookie minted for another org cannot act here, even
+  // though it is signed. `requireBrandSession` re-reads the session — acceptable
+  // since we only reach this branch when an impersonation cookie is present.
   const brand = await requireBrandSession();
-  const communityId = brand.error ? null : brand.brandId;
+  const orgId = brand.error ? null : brand.brandId;
 
-  if (!communityId || claim.leaderId !== communityId) {
+  if (!orgId || claim.leaderId !== orgId) {
     return { actingUserId: userId, impersonating: false, error: null };
   }
 
-  const validClaim = await validateImpersonationClaimForSession(
-    communityId,
-    claim,
-  );
+  const validClaim = await validateImpersonationClaimForSession(orgId, claim);
   if (!validClaim) {
     return { actingUserId: userId, impersonating: false, error: null };
   }

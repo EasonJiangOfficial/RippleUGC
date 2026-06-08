@@ -31,6 +31,9 @@ import { Eye, LogOut } from "lucide-react";
 interface ImpersonationStatus {
   impersonating: boolean;
   name: string | null;
+  /** Leader's correct dashboard (community vs brand) — used as the exit
+   *  fallback so a failed exit POST doesn't bounce them to the wrong surface. */
+  home: string | null;
 }
 
 interface ImpersonationContextValue {
@@ -56,7 +59,11 @@ export function useImpersonation(): ImpersonationContextValue {
 
 const STATUS_PATH = "/api/community/impersonate/status";
 const EXIT_PATH = "/api/community/impersonate/exit";
-const LEADER_HOME = "/community/dashboard";
+// Fallback when the exit response does not carry a `home` (e.g. network/parse
+// failure). The exit route returns the leader's correct dashboard — /community/
+// dashboard for a COMMUNITY leader, /brand/dashboard for a plain brand owner/
+// manager — so brand impersonators are not bounced to the community surface.
+const LEADER_HOME_FALLBACK = "/brand/dashboard";
 
 /**
  * Provider + banner. Wraps the app shell children so descendants can consult
@@ -71,6 +78,7 @@ export function ImpersonationBanner({
   const [status, setStatus] = useState<ImpersonationStatus>({
     impersonating: false,
     name: null,
+    home: null,
   });
   const [exiting, setExiting] = useState(false);
 
@@ -78,18 +86,19 @@ export function ImpersonationBanner({
     try {
       const res = await fetch(STATUS_PATH, { cache: "no-store" });
       if (!res.ok) {
-        setStatus({ impersonating: false, name: null });
+        setStatus({ impersonating: false, name: null, home: null });
         return;
       }
       const data = (await res.json()) as Partial<ImpersonationStatus>;
       setStatus({
         impersonating: data.impersonating === true,
         name: typeof data.name === "string" ? data.name : null,
+        home: typeof data.home === "string" ? data.home : null,
       });
     } catch {
       // Network/parse failure → assume not impersonating (fail closed for UX;
       // the backend still enforces read-only regardless of this banner).
-      setStatus({ impersonating: false, name: null });
+      setStatus({ impersonating: false, name: null, home: null });
     }
   }, []);
 
@@ -102,17 +111,26 @@ export function ImpersonationBanner({
   const handleExit = useCallback(async () => {
     if (exiting) return;
     setExiting(true);
+    // Prefer the leader's home learned from the status poll; the exit response
+    // refines it, and only a total failure falls back to the brand default.
+    let home = status.home ?? LEADER_HOME_FALLBACK;
     try {
-      await fetch(EXIT_PATH, { method: "POST" });
+      const res = await fetch(EXIT_PATH, { method: "POST" });
+      // The exit route returns the leader's correct dashboard (community vs
+      // brand) so we don't bounce a brand impersonator to the community surface.
+      const data = (await res.json().catch(() => null)) as {
+        home?: unknown;
+      } | null;
+      if (data && typeof data.home === "string") home = data.home;
     } catch {
       // Even on failure, navigate away; the cookie is cleared server-side and
       // a stale cookie simply yields no impersonation on the next read.
     } finally {
       // Full navigation so the now-cleared cookie is re-read by the server and
       // the leader lands back on their own dashboard.
-      window.location.assign(LEADER_HOME);
+      window.location.assign(home);
     }
-  }, [exiting]);
+  }, [exiting, status.home]);
 
   const value: ImpersonationContextValue = {
     readOnly: status.impersonating,
