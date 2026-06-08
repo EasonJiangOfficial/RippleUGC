@@ -84,3 +84,20 @@ export function isPartneredBrandCampaign(campaign: CategorizableCampaign): boole
 export function isOwnCampaign(campaign: CategorizableCampaign): boolean {
   return campaign.brandId == null && !campaign.brand;
 }
+
+/**
+ * Filter a flat campaign list down to the ones a creator can actually POST to.
+ *
+ * Communities (owning brand orgType === "COMMUNITY") are metrics-only programs —
+ * a creator can VIEW their stats but cannot publish content into them, so they
+ * must NOT appear in any postable-campaign picker (e.g. the Post Planner
+ * slide-out's "Campaign" selector). Own campaigns and partnered-brand campaigns
+ * are both postable and are kept.
+ *
+ * Returns a NEW array (immutable — never mutates the input), preserving order.
+ */
+export function excludeCommunityCampaigns<T extends CategorizableCampaign>(
+  campaigns: readonly T[],
+): T[] {
+  return campaigns.filter((c) => !isCommunityCampaign(c));
+}

@@ -57,6 +57,11 @@ import {
   type YouTubeSettings,
 } from "@/components/posts/YouTubePostSettings";
 import { canPostForUser, YOUTUBE_ENABLED } from "@/lib/feature-flags";
+// Communities (brand orgType === "COMMUNITY") are metrics-only — a creator
+// can view them but cannot post into them, so they're excluded from the
+// postable "Campaign" picker. The helper imports the COMMUNITY discriminator
+// from the client-safe constants leaf (NOT the @/lib/community barrel).
+import { excludeCommunityCampaigns } from "@/lib/campaign-categories";
 // (hidden: auto-warmup feature disabled in UI — Cancel warmup button removed)
 // import { showCancelWarmupButton } from "@/lib/posts/warmup-gate";
 import { useSession } from "next-auth/react";
@@ -92,6 +97,13 @@ interface CampaignOption {
   brandId?: string | null;
   /** Human-friendly brand label used for badges. */
   brandName?: string | null;
+  /**
+   * Owning brand's org sub-type. "COMMUNITY" marks a metrics-only program the
+   * creator can view but NOT post to — such campaigns are filtered out of the
+   * postable "Campaign" picker below. Absent/`null` brand = own or partnered
+   * brand campaign (both postable).
+   */
+  brand?: { orgType?: "BRAND" | "COMMUNITY" | null } | null;
 }
 
 // The reference-video picker (inspiration grid + paste-a-link) is heavy and
@@ -377,6 +389,22 @@ export function PlannerSlideout({
   const activeCampaign = selectedCampaignId && allCampaigns
     ? allCampaigns.find((c) => c.id === selectedCampaignId)
     : null;
+
+  // The "Campaign" picker lists only campaigns the creator can POST to. A
+  // community (owning brand orgType === "COMMUNITY") is a metrics-only program
+  // — viewable but not postable — so it's filtered out here. Own + partnered-
+  // brand campaigns remain. `CampaignOption` is a structural superset of
+  // `CategorizableCampaign` for the fields the filter reads (brandId? + brand),
+  // so it satisfies the helper's constraint.
+  const postableCampaigns = allCampaigns
+    ? excludeCommunityCampaigns(
+        allCampaigns.map((c) => ({
+          ...c,
+          brandId: c.brandId ?? null,
+          brand: c.brand ?? null,
+        })),
+      )
+    : undefined;
 
   const campaignId = selectedCampaignId || initialCampaignId;
   const campaignName = activeCampaign?.name ?? initialCampaignName;
@@ -2246,13 +2274,13 @@ export function PlannerSlideout({
 
         {/* Campaign selector or tag */}
         <div>
-          {needsCampaignPicker && allCampaigns && allCampaigns.length > 0 ? (
+          {needsCampaignPicker && postableCampaigns && postableCampaigns.length > 0 ? (
             <div>
               <label className="block text-sm font-medium text-themed-muted mb-2">
                 Campaign
               </label>
               <div className="grid gap-2">
-                {allCampaigns.map((c) => (
+                {postableCampaigns.map((c) => (
                   <button
                     key={c.id}
                     type="button"

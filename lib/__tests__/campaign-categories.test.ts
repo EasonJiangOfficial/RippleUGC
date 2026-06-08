@@ -11,6 +11,7 @@
 import { describe, it, expect } from "vitest";
 import {
   categorizeCampaigns,
+  excludeCommunityCampaigns,
   isCommunityCampaign,
   isPartneredBrandCampaign,
   isOwnCampaign,
@@ -128,6 +129,60 @@ describe("categorizeCampaigns", () => {
     const input = [ownCampaign];
     const result = categorizeCampaigns(input);
     expect(result.own).not.toBe(input);
+  });
+});
+
+describe("excludeCommunityCampaigns (Post Planner postable-campaign picker)", () => {
+  it("drops community campaigns, keeps own + partnered-brand", () => {
+    const result = excludeCommunityCampaigns([
+      ownCampaign,
+      communityCampaign,
+      partnerCampaign,
+    ]);
+    // The community must NOT appear in the planner's "Campaign" picker.
+    expect(result.map((c) => c.id)).toEqual(["own", "partner"]);
+    expect(result.some((c) => c.id === "community")).toBe(false);
+  });
+
+  it("excludes a community even when it is the only entry", () => {
+    const result = excludeCommunityCampaigns([communityCampaign]);
+    expect(result).toEqual([]);
+  });
+
+  it("keeps own and partner campaigns untouched when no community is present", () => {
+    const result = excludeCommunityCampaigns([ownCampaign, partnerCampaign]);
+    expect(result.map((c) => c.id)).toEqual(["own", "partner"]);
+  });
+
+  it("preserves input order of the kept campaigns", () => {
+    const result = excludeCommunityCampaigns([
+      partnerCampaign,
+      communityCampaign,
+      ownCampaign,
+    ]);
+    expect(result.map((c) => c.id)).toEqual(["partner", "own"]);
+  });
+
+  it("keeps a legacy brand link with missing orgType (treated as postable partner)", () => {
+    const legacy = makeCampaign({
+      id: "legacy",
+      brandId: "brand-x",
+      brand: {} as CategorizableCampaign["brand"],
+    });
+    const result = excludeCommunityCampaigns([legacy, communityCampaign]);
+    expect(result.map((c) => c.id)).toEqual(["legacy"]);
+  });
+
+  it("returns a new array and does not mutate the input", () => {
+    const input = [ownCampaign, communityCampaign, partnerCampaign];
+    const snapshot = [...input];
+    const result = excludeCommunityCampaigns(input);
+    expect(result).not.toBe(input);
+    expect(input).toEqual(snapshot);
+  });
+
+  it("returns an empty array for an empty list", () => {
+    expect(excludeCommunityCampaigns([])).toEqual([]);
   });
 });
 
