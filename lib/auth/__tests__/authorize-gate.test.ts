@@ -98,10 +98,13 @@ describe("passesTwoFactorGate", () => {
     expect(mockIsRecognized).not.toHaveBeenCalled();
   });
 
-  it("DENIES a known device arriving from a NEW IP (recognized=false)", async () => {
-    mockIsRecognized.mockResolvedValue({ recognized: false, knownDeviceNewIp: true });
+  it("PASSES a known device arriving from a NEW IP (device-only recognition)", async () => {
+    // Device-only: a trusted row makes the device recognized even from a new
+    // IP. recognition.recognized is true; knownDeviceNewIp is purely advisory.
+    mockIsRecognized.mockResolvedValue({ recognized: true, knownDeviceNewIp: true });
     const headers = await headersWithDevice("dev", "9.9.9.9");
-    expect(await passesTwoFactorGate("u1", headers)).toBe(false);
+    expect(await passesTwoFactorGate("u1", headers)).toBe(true);
+    expect(mockTouchDevice).toHaveBeenCalledTimes(1);
   });
 
   it("fails closed (deny) if recognition throws", async () => {

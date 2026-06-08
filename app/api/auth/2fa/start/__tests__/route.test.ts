@@ -85,6 +85,22 @@ describe("POST /api/auth/2fa/start", () => {
     expect(mockTouchDevice).toHaveBeenCalledTimes(1);
   });
 
+  it("known device from a NEW IP → ok, no code (device-only recognition)", async () => {
+    // CHANGE 1: recognition is device-only. A trusted row makes the device
+    // recognized even when isDeviceRecognized reports a differing IP, so /start
+    // returns ok and never emails a code. lastSeenAt/lastIp is still refreshed.
+    mockIsRecognized.mockResolvedValue({ recognized: true, knownDeviceNewIp: true });
+    const res = await POST(
+      req({ email: "user@example.com", password: "pw" }, "9.9.9.9"),
+    );
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json.status).toBe("ok");
+    expect(mockStoreCode).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(mockTouchDevice).toHaveBeenCalledTimes(1);
+  });
+
   it("unrecognized device → 2fa_required, stores a hashed code, sends email", async () => {
     const res = await POST(req({ email: "user@example.com", password: "pw" }));
     const json = await res.json();

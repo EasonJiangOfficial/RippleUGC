@@ -6,8 +6,9 @@
  *      NextAuth `authorize` runs — they can't drift).
  *   2. Resolve a stable deviceId: read the signed `rc_device` cookie, or mint a
  *      fresh one and set it on the response (so start + verify agree on it).
- *   3. Decide recognition (trusted device row AND matching IP). Per the user's
- *      spec, a different IP OR an unrecognized device needs a code.
+ *   3. Decide recognition (trusted device row exists — device-only, regardless
+ *      of IP). Only a genuinely unrecognized device (no cookie / no row) needs
+ *      a code.
  *      - Recognized → { status: "ok" }; client proceeds straight to signIn.
  *      - Not        → generate a 6-digit code, store it hashed in Redis
  *                     (~10-min TTL, keyed by email+deviceId), email it via
@@ -118,14 +119,15 @@ export async function POST(req: NextRequest) {
   };
 
   if (recognition.recognized) {
-    // Known device + matching IP → no code. Refresh lastSeenAt best-effort.
+    // Known device (device-only, any IP) → no code. Refresh lastIp/lastSeenAt
+    // best-effort so the row reflects the most recent login.
     await touchDevice(userId, deviceId, ip);
     return attachDeviceCookie(
       NextResponse.json({ status: "ok" }, { status: 200 }),
     );
   }
 
-  // Unrecognized (new device, or known device from a new IP) → email a code.
+  // Genuinely unrecognized (no cookie / no trusted row) → email a code.
   const code = generateCode();
   await storeCode(normEmail, deviceId, code);
 

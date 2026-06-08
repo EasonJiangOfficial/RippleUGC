@@ -3,15 +3,16 @@
  *
  * The `rc_device` cookie carries a signed raw deviceId. Here we hash it
  * (SHA-256) and look it up in the TrustedDevice table. A login is "recognized"
- * (skips the 2FA code) only when BOTH hold:
+ * (skips the 2FA code) when a TrustedDevice row exists for
+ * (userId, hashedDeviceId) — i.e. this browser previously passed an email code.
  *
- *   1. a TrustedDevice row exists for (userId, hashedDeviceId), AND
- *   2. that row's lastIp matches the current request IP.
- *
- * Per the user's spec — "a different IP address OR a browser instance that is
- * not recognized" — a known device arriving from a NEW IP is treated as
- * unrecognized and must pass a fresh code. A null stored IP (legacy/unknown)
- * also fails the IP match, erring on the side of asking for a code.
+ * Recognition is DEVICE-ONLY: a known device is recognized REGARDLESS of the
+ * current request IP. Only a genuinely unrecognized device — no `rc_device`
+ * cookie at all, or no matching TrustedDevice row — must pass a fresh code.
+ * (Previously a known device from a NEW IP was forced to re-verify; that IP
+ * gate has been dropped per the user's request. We still record lastIp/
+ * lastSeenAt on the row for information, but the IP no longer gates the
+ * recognition decision.)
  *
  * deviceId is hashed at rest so a DB leak can't be replayed as a cookie.
  */
@@ -24,14 +25,20 @@ export function hashDeviceId(rawDeviceId: string): string {
 }
 
 export interface DeviceRecognition {
-  /** True when the device is trusted AND the IP matches — skip the code. */
+  /** True when a TrustedDevice row exists for this device — skip the code. */
   recognized: boolean;
-  /** True when a TrustedDevice row exists but the IP differs (new-IP case). */
+  /**
+   * True when this is a known device arriving from an IP that differs from the
+   * one last recorded on its row. Purely informational now — it no longer gates
+   * recognition (device-only recognition), but callers may still log it.
+   */
   knownDeviceNewIp: boolean;
 }
 
 /**
- * Decide whether a (userId, rawDeviceId, ip) tuple is recognized.
+ * Decide whether a (userId, rawDeviceId) pair is recognized. The `ip` is used
+ * only to compute the informational `knownDeviceNewIp` flag — it does NOT gate
+ * recognition (device-only recognition per the user's request).
  *
  * `rawDeviceId` is null when there is no valid `rc_device` cookie at all —
  * always unrecognized (new device). Fail-closed: any DB error → not recognized
@@ -55,9 +62,10 @@ export async function isDeviceRecognized(
     if (!row) {
       return { recognized: false, knownDeviceNewIp: false };
     }
-    // Known device. Recognized only if the IP matches the last-seen IP.
-    const ipMatches = row.lastIp !== null && row.lastIp === ip;
-    return { recognized: ipMatches, knownDeviceNewIp: !ipMatches };
+    // Known device → recognized, regardless of IP. The IP comparison only
+    // populates the informational `knownDeviceNewIp` flag.
+    const ipDiffers = row.lastIp === null || row.lastIp !== ip;
+    return { recognized: true, knownDeviceNewIp: ipDiffers };
   } catch {
     return { recognized: false, knownDeviceNewIp: false };
   }

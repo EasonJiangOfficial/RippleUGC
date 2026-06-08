@@ -3,10 +3,11 @@
  *
  * `authorize` runs the password check via the shared `verifyCredentials`. This
  * module adds the SECOND requirement: the credential login must come from a
- * device that is either already trusted (TrustedDevice row + matching IP) OR
- * that just passed the emailed code (a fresh "2fa-passed" Redis flag set by
- * /2fa/verify). Without this, a caller could skip /2fa/start entirely and call
- * NextAuth signIn directly to bypass the email-code step.
+ * device that is either already trusted (a TrustedDevice row exists — device-
+ * only, IP-independent) OR that just passed the emailed code (a fresh
+ * "2fa-passed" Redis flag set by /2fa/verify). Without this, a caller could
+ * skip /2fa/start entirely and call NextAuth signIn directly to bypass the
+ * email-code step.
  *
  * The pieces it needs — the raw `rc_device` deviceId and the request IP — are
  * not handed to `authorize` as a parsed cookie map; NextAuth v4 only exposes
@@ -51,11 +52,27 @@ export function ipFromHeaders(
 }
 
 /**
+ * Resolve the verified raw `rc_device` deviceId from a NextAuth request header
+ * bag, or null when there is no valid cookie. Centralised so `authorize` (for
+ * its rate-limit metering decision) and `passesTwoFactorGate` parse the cookie
+ * identically. Never throws — a malformed/absent/tampered token yields null.
+ */
+export async function deviceIdFromHeaders(
+  headers: Record<string, unknown> | undefined,
+): Promise<string | null> {
+  const cookieHeader =
+    (headers?.["cookie"] as string | undefined) ??
+    (headers?.["Cookie"] as string | undefined);
+  return verifyDeviceToken(readCookieFromHeader(cookieHeader, DEVICE_COOKIE));
+}
+
+/**
  * Decide whether a credential login for `userId` may proceed past the 2FA gate.
  *
- * Returns true when the device is recognized (trusted row + matching IP) OR a
- * fresh 2fa-passed flag exists. Fail-closed: any unexpected error → false (deny)
- * so a Redis/DB blip can't wave an untrusted login through.
+ * Returns true when the device is recognized (a trusted row exists — device-
+ * only, regardless of IP) OR a fresh 2fa-passed flag exists. Fail-closed: any
+ * unexpected error → false (deny) so a Redis/DB blip can't wave an untrusted
+ * login through.
  *
  * On a recognized-device pass it refreshes lastSeenAt best-effort.
  */
@@ -64,12 +81,7 @@ export async function passesTwoFactorGate(
   headers: Record<string, unknown> | undefined,
 ): Promise<boolean> {
   try {
-    const cookieHeader =
-      (headers?.["cookie"] as string | undefined) ??
-      (headers?.["Cookie"] as string | undefined);
-    const rawDeviceId = await verifyDeviceToken(
-      readCookieFromHeader(cookieHeader, DEVICE_COOKIE),
-    );
+    const rawDeviceId = await deviceIdFromHeaders(headers);
     const ip = ipFromHeaders(headers);
 
     // Fast path: device already passed the code in this flow.

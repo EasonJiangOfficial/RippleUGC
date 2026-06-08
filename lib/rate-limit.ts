@@ -112,6 +112,80 @@ export async function checkRateLimit(
 }
 
 /**
+ * Non-consuming sliding-window read. Prunes expired entries and counts the
+ * current window WITHOUT recording a new request (no ZADD). Used when a caller
+ * needs to know whether it WOULD be allowed without spending a slot — e.g.
+ * NextAuth `authorize` re-checking the login limiter for a login that already
+ * counted at /api/auth/2fa/start, so the same login isn't metered twice.
+ *
+ * `allowed` is true iff the current window is strictly below `maxRequests`.
+ * Returns {allowed(1|0), current-count, oldestScoreMs} — same shape as the
+ * consuming script minus the add.
+ */
+const SLIDING_WINDOW_PEEK_LUA = `
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local windowStart = tonumber(ARGV[2])
+local maxRequests = tonumber(ARGV[3])
+redis.call('ZREMRANGEBYSCORE', key, 0, windowStart)
+local count = redis.call('ZCARD', key)
+if count >= maxRequests then
+  local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+  return {0, count, oldest[2] or tostring(now)}
+end
+return {1, count, tostring(now)}
+`;
+
+/**
+ * Read whether `key` is currently under its limit WITHOUT consuming a slot.
+ *
+ * Mirrors {@link checkRateLimit}'s window semantics and fail-closed behaviour,
+ * but never records the request, so calling it any number of times does not
+ * move the bucket. Use this when an attempt was (or will be) counted elsewhere
+ * and this call only needs to honour an already-tripped limit.
+ */
+export async function peekRateLimit(
+  key: string,
+  { maxRequests, windowSec, failClosed }: RateLimitOptions,
+): Promise<RateLimitResult> {
+  try {
+    const client = getRedis();
+    const redisKey = `rl:${key}`;
+    const now = Date.now();
+    const windowStart = now - windowSec * 1000;
+
+    const res = (await client.eval(
+      SLIDING_WINDOW_PEEK_LUA,
+      1,
+      redisKey,
+      String(now),
+      String(windowStart),
+      String(maxRequests),
+    )) as [number, number, string];
+
+    const allowed = res[0] === 1;
+    const count = res[1];
+    if (!allowed) {
+      const oldestTime = res[2] ? Number(res[2]) : now;
+      const retryAfterSec = Math.ceil((oldestTime + windowSec * 1000 - now) / 1000);
+      return { allowed: false, remaining: 0, retryAfterSec: Math.max(1, retryAfterSec) };
+    }
+    return {
+      allowed: true,
+      remaining: Math.max(0, maxRequests - count),
+      retryAfterSec: 0,
+    };
+  } catch (err) {
+    if (failClosed) {
+      console.error("[rate-limit] Redis error on peek, failing CLOSED for security-critical endpoint:", err);
+      return { allowed: false, remaining: 0, retryAfterSec: 60 };
+    }
+    console.error("[rate-limit] Redis error on peek, failing open:", err);
+    return { allowed: true, remaining: maxRequests, retryAfterSec: 0 };
+  }
+}
+
+/**
  * Get the client IP from a request, for security-sensitive rate limiting.
  *
  * Only trusts `x-real-ip` — Vercel (and any standard reverse proxy) sets it

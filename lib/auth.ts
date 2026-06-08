@@ -4,8 +4,16 @@ import GoogleProvider from "next-auth/providers/google";
 import { prisma } from "@/lib/prisma";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
-import { verifyCredentials, type VerifiedUser } from "@/lib/auth/credentials";
-import { passesTwoFactorGate } from "@/lib/auth/authorize-gate";
+import {
+  verifyCredentials,
+  countLoginAttempt,
+  type VerifiedUser,
+} from "@/lib/auth/credentials";
+import {
+  passesTwoFactorGate,
+  deviceIdFromHeaders,
+} from "@/lib/auth/authorize-gate";
+import { hasPassedFlag } from "@/lib/auth/two-factor-store";
 
 /**
  * Redirect target returned from the `signIn` callback when the Google-linking
@@ -56,11 +64,26 @@ interface AuthorizeRequest {
  * Two gates, in order:
  *   1. `verifyCredentials` — shared password check (rate limit + email-verified
  *      + bcrypt). Identical to the check /api/auth/2fa/start runs.
- *   2. `passesTwoFactorGate` — the device MUST be trusted (TrustedDevice row +
- *      matching IP) OR carry a fresh "2fa-passed" flag from /api/auth/2fa/verify.
- *      Without this, a caller could skip the email-code step by invoking
- *      signIn("credentials") directly. Scoped to this provider only — Google
- *      OAuth flows through the `signIn` callback and is never gated.
+ *   2. `passesTwoFactorGate` — the device MUST be trusted (a TrustedDevice row
+ *      exists — device-only, regardless of IP) OR carry a fresh "2fa-passed"
+ *      flag from /api/auth/2fa/verify. Without this, a caller could skip the
+ *      email-code step by invoking signIn("credentials") directly. Scoped to
+ *      this provider only — Google OAuth flows through the `signIn` callback and
+ *      is never gated.
+ *
+ * Rate-limit metering (Bugbot fix): every real login attempt must count against
+ * the per-email login limiter EXACTLY once.
+ *   - A full 2FA login already spent its slot at /api/auth/2fa/start (which sets
+ *     the "2fa-passed" flag). When that flag is present here we PEEK the limiter
+ *     (countTowardRateLimit:false) so the same login isn't metered twice.
+ *   - A DIRECT trusted-device login never hits /2fa/start, so no flag exists.
+ *     This `authorize` call IS the password-submission point, so we consume one
+ *     slot here. We can't pass the right boolean to verifyCredentials up front
+ *     (the flag is keyed by userId, which only the credential lookup yields), so
+ *     we PEEK the credentials first (one bcrypt, no slot spent) and then, when
+ *     no fresh flag is present, spend exactly one slot via `countLoginAttempt`
+ *     — mirroring /2fa/start, which counts every non-over-limit attempt
+ *     regardless of password validity.
  *
  * Returns the session user on success, or null (NextAuth renders a generic
  * "invalid" error and re-shows the login page) on any failure.
@@ -69,10 +92,34 @@ export async function authorizeCredentials(
   credentials: Record<"email" | "password", string> | undefined,
   req: AuthorizeRequest | undefined,
 ): Promise<VerifiedUser | null> {
+  // Peek the credentials: runs the bcrypt compare ONCE and still honours an
+  // already-tripped limit, but does not record a slot yet. The metering
+  // decision below depends on the resolved userId, so we can't decide before
+  // this call.
   const result = await verifyCredentials(
     credentials?.email,
     credentials?.password,
+    { countTowardRateLimit: false },
   );
+
+  // Already over the limit (the peek tripped) → deny without recording more.
+  if (!result.ok && result.reason === "rate_limited") return null;
+
+  // A fresh 2fa-passed flag means this login was already counted at /2fa/start
+  // (the 2FA funnel). It only exists for a resolved user + a valid device
+  // cookie; an invalid/unverified attempt can't legitimately carry one.
+  const rawDeviceId = await deviceIdFromHeaders(req?.headers);
+  const funnelAlreadyCounted =
+    result.ok && rawDeviceId
+      ? await hasPassedFlag(result.user.id, rawDeviceId)
+      : false;
+
+  // No flag → this is the metering point for this login. Spend exactly one slot
+  // (we already confirmed via the peek that we're under the limit).
+  if (!funnelAlreadyCounted) {
+    await countLoginAttempt(credentials?.email);
+  }
+
   if (!result.ok) return null;
 
   const passed = await passesTwoFactorGate(result.user.id, req?.headers);
