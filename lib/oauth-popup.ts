@@ -1,7 +1,7 @@
 /**
- * Opens the OAuth flow in a centered popup window.
+ * OAuth launch — popup on desktop, full-page redirect on mobile.
  *
- * Why a popup instead of same-tab redirect?
+ * Why a popup on desktop?
  * When a user connects multiple Instagram/TikTok accounts across campaigns,
  * the browser's existing cookies auto-select the logged-in account.
  * A popup gives the user a separate context to log out / switch accounts
@@ -11,11 +11,117 @@
  * The popup navigates to /api/oauth/<platform>, which redirects to the
  * platform's authorize page. After the callback completes, the callback
  * route closes the popup and signals the opener via postMessage.
+ *
+ * Why NOT a popup on mobile?
+ * Mobile browsers — iOS Safari in particular — routinely block or mishandle
+ * `window.open`. Even when a popup opens, the cross-origin OAuth redirect
+ * (instagram.com / tiktok.com / accounts.google.com) severs `window.opener`
+ * via COOP, so the popup's `postMessage` never reaches the opener tab. The
+ * `storage` event only fires in OTHER same-origin tabs (the OAuth tab is
+ * cross-origin mid-flow), and the focus/visibility fallbacks are unreliable
+ * on mobile tab switching. The net result on mobile is a connect that the
+ * opener never learns completed: an infinite "Connecting…" spinner (cleared
+ * only by the 90s hard cap) with no account added, or an account that's added
+ * but never reflected without a manual refresh.
+ *
+ * On mobile we therefore do a FULL-PAGE redirect to the OAuth start route.
+ * The callback's `popupCloseOrRedirect` helper already falls back to a
+ * full-page redirect (to `/accounts?success=…` or
+ * `/campaigns/[id]?success=…`) when `window.opener` is unusable, so the user
+ * lands back on the originating page, which detects the just-connected
+ * account from the `?success`/`?error` query param plus an on-mount re-fetch.
  */
 
 const POPUP_WIDTH = 500;
 const POPUP_HEIGHT = 700;
 
+/**
+ * Outcome of launching the OAuth flow. Callers branch on `mode` so the
+ * desktop popup path can wire up its popup-closed + spinner-cap watchdogs,
+ * while the mobile redirect path skips them entirely (the page is about to
+ * unload — there is no opener to watch).
+ *
+ *   - `popup`    → a popup window was opened; `window` is the handle (or
+ *                  `null` if the browser blocked it even on desktop, in
+ *                  which case the caller should fall back to its watchdogs).
+ *   - `redirect` → the current page is navigating to the OAuth route; the
+ *                  component is about to unmount.
+ */
+export type OAuthLaunchResult =
+  | { readonly mode: "popup"; readonly window: Window | null }
+  | { readonly mode: "redirect" };
+
+/**
+ * Decide whether the OAuth flow should use a full-page redirect instead of
+ * a popup. Pure + injectable so it's unit-testable without a real browser.
+ *
+ * Redirect (mobile path) when ANY of:
+ *   - the user-agent looks like a phone/tablet, OR
+ *   - the device reports touch points and a coarse pointer (touch-primary),
+ *
+ * Desktop (popup path) otherwise. Defaults to the popup path when the
+ * environment can't be inspected (SSR / missing globals) — desktop is the
+ * safe default since the popup flow has a redirect fallback of its own.
+ */
+export function shouldUseRedirectFlow(
+  env: {
+    readonly userAgent?: string | null;
+    readonly maxTouchPoints?: number | null;
+    readonly coarsePointer?: boolean | null;
+  } = readBrowserEnv(),
+): boolean {
+  const ua = (env.userAgent ?? "").toLowerCase();
+  // Covers iPhone, iPad (modern iPadOS reports "Macintosh", caught below by
+  // touch), Android phones/tablets, and the common mobile UA tokens.
+  const mobileUaRe =
+    /android|iphone|ipad|ipod|iemobile|blackberry|opera mini|opera mobi|mobile|silk|kindle|windows phone/;
+  if (mobileUaRe.test(ua)) return true;
+
+  // iPadOS 13+ masquerades as desktop Safari ("Macintosh") but reports
+  // touch points. A touch-primary device with a coarse pointer is a phone
+  // or tablet regardless of UA.
+  const touchPoints = env.maxTouchPoints ?? 0;
+  if (touchPoints > 1 && env.coarsePointer === true) return true;
+
+  return false;
+}
+
+/** Snapshot the browser globals `shouldUseRedirectFlow` inspects. */
+function readBrowserEnv(): {
+  userAgent: string | null;
+  maxTouchPoints: number | null;
+  coarsePointer: boolean | null;
+} {
+  if (typeof navigator === "undefined") {
+    return { userAgent: null, maxTouchPoints: null, coarsePointer: null };
+  }
+  let coarsePointer: boolean | null = null;
+  try {
+    coarsePointer =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(pointer: coarse)").matches
+        : null;
+  } catch {
+    coarsePointer = null;
+  }
+  return {
+    userAgent: navigator.userAgent ?? null,
+    maxTouchPoints:
+      typeof navigator.maxTouchPoints === "number"
+        ? navigator.maxTouchPoints
+        : null,
+    coarsePointer,
+  };
+}
+
+/**
+ * Opens the OAuth flow in a centered popup window (desktop path).
+ *
+ * Still used directly by flows that genuinely need a popup regardless of
+ * device (e.g. the Google Drive file picker on /posts/create). The
+ * account-connect flow should call `startOAuthFlow` instead so it picks the
+ * mobile-friendly redirect path automatically.
+ */
 export function openOAuthPopup(url: string): Window | null {
   const left = Math.round(window.screenX + (window.innerWidth - POPUP_WIDTH) / 2);
   const top = Math.round(window.screenY + (window.innerHeight - POPUP_HEIGHT) / 2);
@@ -25,4 +131,38 @@ export function openOAuthPopup(url: string): Window | null {
     "oauth_popup",
     `width=${POPUP_WIDTH},height=${POPUP_HEIGHT},left=${left},top=${top},toolbar=no,menubar=no,location=yes,status=no`,
   );
+}
+
+/**
+ * Launch the account-connect OAuth flow, picking the right transport for the
+ * device: a popup on desktop, a full-page redirect on mobile.
+ *
+ * Returns an `OAuthLaunchResult` so the caller can decide whether to arm its
+ * popup watchdogs (desktop) or simply let the page navigate away (mobile).
+ *
+ * `forceRedirect` lets tests / callers force the redirect path. The redirect
+ * navigation goes through the injectable `navigate` callback (defaults to
+ * `window.location.assign`) so it can be asserted in unit tests without a
+ * real navigation.
+ */
+export function startOAuthFlow(
+  url: string,
+  opts: {
+    readonly forceRedirect?: boolean;
+    readonly navigate?: (url: string) => void;
+  } = {},
+): OAuthLaunchResult {
+  const useRedirect = opts.forceRedirect ?? shouldUseRedirectFlow();
+  if (useRedirect) {
+    const navigate =
+      opts.navigate ??
+      ((to: string) => {
+        // `assign` keeps the originating page in history so the browser Back
+        // button returns the user to /accounts or /campaigns/[id].
+        window.location.assign(to);
+      });
+    navigate(url);
+    return { mode: "redirect" };
+  }
+  return { mode: "popup", window: openOAuthPopup(url) };
 }

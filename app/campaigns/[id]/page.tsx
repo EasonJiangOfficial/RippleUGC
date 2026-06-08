@@ -19,7 +19,7 @@ import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard"
 
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
-import { openOAuthPopup } from "@/lib/oauth-popup";
+import { startOAuthFlow } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
@@ -472,6 +472,46 @@ export default function CampaignDetailPage() {
     fetchCampaign();
   }, [id]);
 
+  // Mobile redirect return: when the connect runs as a full-page redirect
+  // (mobile, where popups don't work), the callback lands the browser back
+  // on /campaigns/[id]?success=<platform> (or ?error=<reason>). There's no
+  // popup, so postMessage/storage/focus never fire — read the query param
+  // here instead. Kick the same post-connect polling loop the popup path
+  // uses (guarded by pollingActiveRef) so the account + its posts appear,
+  // then strip the param so a refresh doesn't re-toast / re-poll. Runs once
+  // on mount via window.location (the page doesn't otherwise need
+  // useSearchParams, which would force a Suspense boundary).
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const success = params.get("success");
+    const errorReason = params.get("error");
+    if (!success && !errorReason) return;
+
+    if (errorReason) {
+      const reasonText: Record<string, string> = {
+        instagram_denied: "you cancelled the authorization",
+        instagram_failed: "the token exchange failed — please try again",
+        session_expired: "your session expired during login — please try again",
+        invalid_state: "the OAuth session was invalid — please retry",
+        youtube_denied: "you cancelled the authorization",
+        youtube_failed: "the token exchange failed — please try again",
+        youtube_no_channel: "no YouTube channel was found for that Google account",
+        post_for_me_failed: "the connection failed — please try again",
+      };
+      const explanation = reasonText[errorReason] ?? errorReason;
+      toast.error(`Connection failed: ${explanation}`);
+    } else if (success) {
+      const platform = normalisePlatform(success);
+      if (platform) void runConnectPolling(platform);
+    }
+
+    // Strip the query param without a navigation so a manual refresh doesn't
+    // re-fire this.
+    window.history.replaceState({}, "", `/campaigns/${id}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
   // Track whether an OAuth popup is in-flight so we can re-fetch on focus
   const oauthPendingRef = useRef(false);
   // Platform the user is currently connecting (set on Connect click) — the
@@ -527,7 +567,16 @@ export default function CampaignDetailPage() {
       platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
     );
 
-    const popup = openOAuthPopup(`/api/oauth/${platform}?campaignId=${id}`);
+    const launch = startOAuthFlow(`/api/oauth/${platform}?campaignId=${id}`);
+
+    // Mobile path: a full-page redirect to the OAuth route is underway and
+    // this page is about to unmount. No opener to watch, no spinner to cap.
+    // The user returns to /campaigns/[id]?success=<platform> after the
+    // callback, where the redirect-return mount effect reads the query param
+    // + kicks runConnectPolling so the account + its posts surface.
+    if (launch.mode === "redirect") return;
+
+    const popup = launch.window;
 
     // Watchdog 1: if the popup closes and no signal arrives within 2s,
     // force runConnectPolling. Covers PFM's hosted success page + COOP
@@ -2124,13 +2173,14 @@ export default function CampaignDetailPage() {
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
-                          className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
                           title="Reconnect account"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} className="text-themed-dim hover:text-red-400 transition-colors disabled:opacity-50">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
@@ -2212,13 +2262,14 @@ export default function CampaignDetailPage() {
                       {expired ? (
                         <button
                           onClick={() => startConnect(a.platform.toLowerCase() as "instagram" | "tiktok")}
-                          className="flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-blue-400 hover:text-blue-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
                           title="Reconnect account"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} className="text-themed-dim hover:text-red-400 transition-colors disabled:opacity-50">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
@@ -2298,13 +2349,14 @@ export default function CampaignDetailPage() {
                       {expired ? (
                         <button
                           onClick={() => startConnect("youtube")}
-                          className="flex items-center gap-1 text-xs text-red-400 hover:text-red-300 transition-colors"
+                          className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-red-400 hover:text-red-300 hover:bg-black/5 dark:hover:bg-white/5 transition-colors touch-manipulation"
+                          aria-label="Reconnect account"
                           title="Reconnect account"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
                       ) : (
-                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} className="text-themed-dim hover:text-red-400 transition-colors disabled:opacity-50">
+                        <button onClick={() => handleDisconnect(a.id)} disabled={disconnecting === a.id} aria-label="Disconnect account" className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-themed-dim hover:text-red-400 hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 touch-manipulation">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}

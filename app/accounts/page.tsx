@@ -16,7 +16,7 @@ import { useToast } from "@/lib/toast-context";
 // (hidden: auto-warmup feature disabled in UI — Auto Warmup toggle row removed)
 // import { Toggle } from "@/components/ui/Toggle";
 
-import { openOAuthPopup } from "@/lib/oauth-popup";
+import { startOAuthFlow } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import {
@@ -167,8 +167,20 @@ export default function AccountsPage() {
       toast.error("No YouTube channel found for that Google account.");
     } else if (success === "instagram") {
       toast.success("Instagram connected successfully!");
+    } else if (success === "tiktok") {
+      toast.success("TikTok connected successfully!");
     } else if (success === "youtube") {
       toast.success("YouTube connected successfully!");
+    }
+
+    // Mobile redirect return: the connect completed via a full-page redirect
+    // (no popup), so the postMessage/storage/focus signals never fired. Kick
+    // the same post-connect polling loop the popup path uses so the account
+    // row + its scraped posts appear without a manual refresh. Guarded by
+    // pollingActiveRef inside runConnectPolling, so it's safe if some other
+    // signal also fires.
+    if (success === "instagram" || success === "tiktok" || success === "youtube") {
+      void runConnectPolling(success);
     }
 
     if (error || success) {
@@ -353,7 +365,15 @@ export default function AccountsPage() {
       platform.toUpperCase() as "INSTAGRAM" | "TIKTOK" | "YOUTUBE",
     );
 
-    const popup = openOAuthPopup(`/api/oauth/${platform}`);
+    const launch = startOAuthFlow(`/api/oauth/${platform}`);
+
+    // Mobile path: the page is doing a full-page redirect to the OAuth route
+    // and is about to unmount. There is no opener to watch and no spinner to
+    // cap — the user lands back on /accounts?success=<platform> after the
+    // callback, where the mount effect reads the query param + re-fetches.
+    if (launch.mode === "redirect") return;
+
+    const popup = launch.window;
 
     // Watchdog 1: when the popup closes, give the signal a grace window to
     // arrive; if it doesn't, force the poll.
