@@ -117,46 +117,73 @@ export async function POST(req: NextRequest) {
     }
 
     if (isRealStripeSubscriptionId(user.stripeSubscriptionId)) {
-      const subscription = await stripe.subscriptions.retrieve(
-        user.stripeSubscriptionId,
-      );
-      const existingItem = subscription.items.data[0];
-      if (!existingItem) {
-        return NextResponse.json(
-          { error: "Existing subscription has no billable item" },
-          { status: 409 },
+      // Only upgrade IN PLACE when the subscription is still LIVE. A trial that
+      // ended (canceled / incomplete_expired / unpaid) can no longer be updated
+      // by Stripe — attempting `subscriptions.update` throws, which is exactly
+      // why a trial-expired user got "Couldn't start checkout" and could never
+      // re-subscribe. For any non-live (or vanished) subscription, fall through
+      // to a fresh Checkout session below.
+      const subscription = await stripe.subscriptions
+        .retrieve(user.stripeSubscriptionId)
+        .catch((err: unknown) => {
+          // ONLY a genuinely-missing subscription (deleted on Stripe) should
+          // fall through to a new checkout. A transient error (network / 5xx)
+          // must NOT silently create a DUPLICATE sub for a customer whose
+          // existing sub is actually live — rethrow so it surfaces as a 502.
+          if (
+            err &&
+            typeof err === "object" &&
+            "code" in err &&
+            (err as { code?: string }).code === "resource_missing"
+          ) {
+            return null;
+          }
+          throw err;
+        });
+      const LIVE_STATUSES = new Set(["active", "trialing", "past_due"]);
+      // A LIVE subscription must be upgraded IN PLACE — it must never fall
+      // through to a second Checkout (that would double-bill). Only a non-live
+      // or missing sub falls through. A live sub with no billable item is an
+      // abnormal Stripe state → 409, not a silent duplicate.
+      if (subscription && LIVE_STATUSES.has(subscription.status)) {
+        const existingItem = subscription.items.data[0];
+        if (!existingItem) {
+          return NextResponse.json(
+            { error: "Existing subscription has no billable item" },
+            { status: 409 },
+          );
+        }
+        const updatedSubscription = await stripe.subscriptions.update(
+          user.stripeSubscriptionId,
+          {
+            items: [{ id: existingItem.id, price: priceId }],
+            proration_behavior: "create_prorations",
+            metadata: { userId: user.id },
+          },
         );
+        const updatedPriceId =
+          updatedSubscription.items.data[0]?.price.id ?? priceId;
+        const updatedPlan = planForPriceId(updatedPriceId) ?? parsed.data.tier;
+        const planExpiresAt = updatedSubscription.cancel_at
+          ? new Date(updatedSubscription.cancel_at * 1000)
+          : null;
+
+        await prisma.user.update({
+          where: { id: user.id },
+          data: {
+            plan: updatedPlan,
+            stripeSubscriptionId: updatedSubscription.id,
+            stripePriceId: updatedPriceId,
+            planExpiresAt,
+            trialDecisionMade: true,
+          },
+        });
+
+        return NextResponse.json({
+          url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
+        });
       }
-
-      const updatedSubscription = await stripe.subscriptions.update(
-        user.stripeSubscriptionId,
-        {
-          items: [{ id: existingItem.id, price: priceId }],
-          proration_behavior: "create_prorations",
-          metadata: { userId: user.id },
-        },
-      );
-      const updatedPriceId =
-        updatedSubscription.items.data[0]?.price.id ?? priceId;
-      const updatedPlan = planForPriceId(updatedPriceId) ?? parsed.data.tier;
-      const planExpiresAt = updatedSubscription.cancel_at
-        ? new Date(updatedSubscription.cancel_at * 1000)
-        : null;
-
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          plan: updatedPlan,
-          stripeSubscriptionId: updatedSubscription.id,
-          stripePriceId: updatedPriceId,
-          planExpiresAt,
-          trialDecisionMade: true,
-        },
-      });
-
-      return NextResponse.json({
-        url: `${process.env.NEXTAUTH_URL}/dashboard?upgraded=true`,
-      });
+      // Non-live subscription → fall through to a new Checkout session.
     }
 
     const session = await stripe.checkout.sessions.create({

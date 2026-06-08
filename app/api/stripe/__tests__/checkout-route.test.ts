@@ -89,6 +89,7 @@ describe("POST /api/stripe/checkout", () => {
     });
     mockSubscriptionRetrieve.mockResolvedValue({
       id: "sub_1",
+      status: "active",
       items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
     });
     mockSubscriptionUpdate.mockResolvedValue({
@@ -116,6 +117,108 @@ describe("POST /api/stripe/checkout", () => {
       }),
     });
     expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+  });
+
+  it("falls through to a fresh Checkout when the existing subscription is canceled (trial ended)", async () => {
+    // Regression: a user whose trial subscription ended (canceled in Stripe) but
+    // whose stripeSubscriptionId is still set must be able to re-subscribe. The
+    // route must NOT call subscriptions.update on a canceled sub (Stripe throws);
+    // it must fall through to a fresh Checkout Session.
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "expired@example.com",
+      name: "Expired Trial",
+      plan: "FREE",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_dead",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_dead",
+      status: "canceled",
+      items: { data: [{ id: "si_dead", price: { id: "price_pro_month" } }] },
+    });
+    mockCheckoutCreate.mockResolvedValue({
+      url: "https://checkout.stripe.test/fresh",
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).toHaveBeenCalled();
+    expect(body.url).toBe("https://checkout.stripe.test/fresh");
+  });
+
+  it("falls through to a fresh Checkout when the subscription was deleted on Stripe (resource_missing)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "gone@example.com",
+      name: null,
+      plan: "FREE",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_gone",
+    });
+    mockSubscriptionRetrieve.mockRejectedValue({ code: "resource_missing" });
+    mockCheckoutCreate.mockResolvedValue({
+      url: "https://checkout.stripe.test/gone",
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).toHaveBeenCalled();
+    expect(body.url).toBe("https://checkout.stripe.test/gone");
+  });
+
+  it("returns 502 and does NOT create a duplicate sub on a transient retrieve error (Codex)", async () => {
+    // A network/5xx error retrieving a possibly-live sub must NOT fall through
+    // to a new checkout — that would double-bill. Surface a 502 to retry.
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "live@example.com",
+      name: null,
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_live",
+    });
+    mockSubscriptionRetrieve.mockRejectedValue(new Error("network blip"));
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(502);
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(body.error).toMatch(/couldn't start checkout/i);
+  });
+
+  it("returns 409 (no duplicate) when a LIVE subscription has no billable item (Bugbot)", async () => {
+    // A live sub with an empty items list is abnormal — it must NOT fall through
+    // to a fresh Checkout (double-bill); return 409 instead.
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "noitem@example.com",
+      name: null,
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_live2",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_live2",
+      status: "active",
+      items: { data: [] },
+    });
+
+    const res = await POST(req({ tier: "MAX", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(mockCheckoutCreate).not.toHaveBeenCalled();
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(body.error).toMatch(/no billable item/i);
   });
 
   it("keeps normal Checkout Session flow when there is no existing real subscription", async () => {
