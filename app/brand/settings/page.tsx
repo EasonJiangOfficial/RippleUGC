@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { signOut, useSession } from "next-auth/react";
+import { useSession } from "next-auth/react";
+import { fullLogout } from "@/lib/auth/logout";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -376,7 +377,7 @@ export default function BrandSettingsPage() {
       });
       if (res.ok) {
         toast.success("Account deleted");
-        signOut({ callbackUrl: "/" });
+        fullLogout({ callbackUrl: "/" });
       } else {
         const data = await res.json().catch(() => ({ error: "Failed to delete" }));
         toast.error(data.error ?? "Failed to delete account");

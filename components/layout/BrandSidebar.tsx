@@ -17,7 +17,8 @@ import {
   Users,
   UserCog,
 } from "lucide-react";
-import { signOut, useSession } from "next-auth/react";
+import { useSession } from "next-auth/react";
+import { fullLogout } from "@/lib/auth/logout";
 import { AnimatePresence, motion } from "framer-motion";
 import { useTheme } from "@/lib/theme-context";
 
@@ -184,7 +185,7 @@ export const BrandSidebar = () => {
               </button>
               <div className="my-1 border-t border-themed" />
               <button
-                onClick={() => signOut({ callbackUrl: "/" })}
+                onClick={() => fullLogout({ callbackUrl: "/" })}
                 className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-red-500 dark:text-red-300/80 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300 transition-colors"
               >
                 <LogOut className="h-4 w-4" />

@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { signOut, useSession } from "next-auth/react";
+import { useSession } from "next-auth/react";
+import { fullLogout } from "@/lib/auth/logout";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -193,7 +194,7 @@ export default function SettingsPage() {
       });
       if (res.ok) {
         toast.success("Account deleted");
-        signOut({ callbackUrl: "/" });
+        fullLogout({ callbackUrl: "/" });
       } else {
         const data = await res.json();
         toast.error(data.error ?? "Failed to delete account");
