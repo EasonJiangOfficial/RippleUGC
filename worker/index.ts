@@ -70,6 +70,7 @@ import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import {
   isWarmupEligibleAccount,
+  isBrandSponsoredCampaign,
   shouldEnqueueWarmupAtPublish,
 } from "@/lib/posts/warmup-gate";
 import { generateHashes } from "@/lib/matching/hash";
@@ -1546,8 +1547,26 @@ const engagementWorker = new Worker<EngagementJobData>(
     // Fetch browser cookies for this account
     const account = await prisma.connectedAccount.findUnique({
       where: { id: connectedAccountId },
-      select: { browserCookies: true, cookieExpiresAt: true },
+      select: {
+        browserCookies: true,
+        cookieExpiresAt: true,
+        campaign: { select: { brandId: true, brand: { select: { orgType: true } } } },
+      },
     });
+
+    // Brand-sponsored gate (defense-in-depth): never run an engagement session
+    // for an account not on a brand-sponsored campaign — a stale or directly
+    // enqueued job for an own/community-campaign account must not warm up (Codex).
+    if (!isBrandSponsoredCampaign(account?.campaign)) {
+      console.log(
+        `[engagement-worker] @${username} not on a brand-sponsored campaign — skipping`
+      );
+      await prisma.engagementSession.update({
+        where: { id: sessionId },
+        data: { status: "SKIPPED" },
+      });
+      return;
+    }
 
     let cookies: Array<{ name: string; value: string; domain: string; path: string }> | undefined;
 

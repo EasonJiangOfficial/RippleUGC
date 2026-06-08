@@ -50,12 +50,15 @@ export interface BrandSponsoredCampaignInput {
 export function isBrandSponsoredCampaign(
   campaign: BrandSponsoredCampaignInput | null | undefined,
 ): boolean {
-  if (!campaign || campaign.brandId == null) return false;
-  // A loaded brand relation with orgType === COMMUNITY is explicitly excluded.
-  // If the brand relation isn't loaded we can't prove it's a community, but a
-  // non-null brandId on a campaign already means a partnering org; default to
-  // brand (orgType defaults to BRAND in the schema) unless proven COMMUNITY.
-  return campaign.brand?.orgType !== COMMUNITY_ORG_TYPE;
+  // FAIL-CLOSED: a non-null brandId is necessary but NOT sufficient — we must be
+  // able to confirm the brand is NOT a community. If the brand relation/orgType
+  // isn't loaded we cannot prove that, so DENY (callers MUST select
+  // campaign.brand.orgType). Own campaigns (brandId null) are excluded too. This
+  // keeps a community campaign (or an unloaded relation) from slipping through.
+  if (!campaign || campaign.brandId == null || campaign.brand?.orgType == null) {
+    return false;
+  }
+  return campaign.brand.orgType !== COMMUNITY_ORG_TYPE;
 }
 
 /** The minimal account shape the warmup-eligibility predicate needs. */

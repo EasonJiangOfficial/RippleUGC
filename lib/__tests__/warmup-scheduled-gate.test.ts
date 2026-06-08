@@ -114,10 +114,12 @@ describe("isBrandSponsoredCampaign", () => {
     ).toBe(true);
   });
 
-  it("is true when brandId is set but the brand relation isn't loaded (defaults to brand)", () => {
-    // orgType defaults to BRAND in the schema; only an explicit COMMUNITY excludes.
-    expect(isBrandSponsoredCampaign({ brandId: "b1", brand: null })).toBe(true);
-    expect(isBrandSponsoredCampaign({ brandId: "b1" })).toBe(true);
+  it("is FALSE (fail-closed) when brandId is set but the brand relation/orgType isn't loaded", () => {
+    // Fail-closed (Codex): we can't prove it's a non-community brand without
+    // orgType, so deny — callers MUST select campaign.brand.orgType. This keeps
+    // a community campaign (or an unloaded relation) from slipping through.
+    expect(isBrandSponsoredCampaign({ brandId: "b1", brand: null })).toBe(false);
+    expect(isBrandSponsoredCampaign({ brandId: "b1" })).toBe(false);
   });
 
   it("is false for an own/creator-only campaign (brandId null)", () => {
