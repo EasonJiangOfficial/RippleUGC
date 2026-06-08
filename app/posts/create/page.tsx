@@ -68,7 +68,14 @@ interface Campaign {
   defaultHashtags?: string | null;
   connectedAccounts: CampaignAccount[];
   brandId?: string | null;
-  brand?: { id: string; brandName: string | null; name?: string | null } | null;
+  brand?: {
+    id: string;
+    brandName: string | null;
+    name?: string | null;
+    // Org sub-type — "COMMUNITY" marks a metrics-only program a creator can
+    // view but NOT post to. Drives the planner's postable-campaign filter.
+    orgType?: "BRAND" | "COMMUNITY" | null;
+  } | null;
 }
 
 interface DriveWatchConfig {
@@ -840,6 +847,10 @@ export default function CreatePostPage() {
               })),
               brandId: c.brandId ?? null,
               brandName: c.brand?.brandName ?? c.brand?.name ?? null,
+              // Forward the owning brand's orgType so the slideout can filter
+              // out COMMUNITY programs (metrics-only, not postable) from the
+              // "Campaign" picker.
+              brand: c.brand ? { orgType: c.brand.orgType ?? null } : null,
             }))}
             prefillDate={slideoutDate}
             existingPostId={slideoutPostId}
