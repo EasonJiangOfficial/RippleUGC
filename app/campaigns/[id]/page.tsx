@@ -22,7 +22,8 @@ import { useToast } from "@/lib/toast-context";
 import { startOAuthFlow } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
 import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
-import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
+import { WARMUP_FEATURE_ENABLED_PUBLIC } from "@/lib/feature-flags";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import {
   isPfmManaged,
   normalisePlatform,
@@ -122,7 +123,12 @@ interface Campaign {
   color: string | null;
   description: string | null;
   brandId: string | null;
-  brand?: { id: string; brandName: string | null; name: string | null } | null;
+  brand?: {
+    id: string;
+    brandName: string | null;
+    name: string | null;
+    orgType?: string | null;
+  } | null;
   createdAt: string;
   paymentPerVideo: number | null;
   basePayMinViews: number;
@@ -1151,9 +1157,12 @@ export default function CampaignDetailPage() {
   };
 
   const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
-    // Feature shelved — the toggle is greyed out, but guard the handler too so
-    // no stale code path can flip it on.
-    if (!WARMUP_FEATURE_ENABLED) return;
+    // Brand-only + feature-flag guard. The toggle only renders when both hold,
+    // but guard the handler too so no stale code path can flip warmup on for a
+    // non-brand-sponsored campaign. (The backend enforces this authoritatively;
+    // this is the client mirror.)
+    if (!WARMUP_FEATURE_ENABLED_PUBLIC) return;
+    if (!isBrandSponsoredCampaign(campaign)) return;
     // If enabling, check if cookies are linked first
     if (!currentValue) {
       const account = campaign?.connectedAccounts.find((a) => a.id === accountId);
@@ -1364,6 +1373,12 @@ export default function CampaignDetailPage() {
   const instagramAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "instagram");
   const tiktokAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "tiktok");
   const youtubeAccounts = campaign.connectedAccounts.filter((a) => a.platform.toLowerCase() === "youtube");
+
+  // Auto Warmup is brand-only: it's surfaced ONLY when the feature flag is on
+  // (public mirror) AND this is a brand-sponsored campaign (brandId set + the
+  // brand isn't a COMMUNITY org). Own/creator campaigns never show the toggle.
+  const warmupAvailable =
+    WARMUP_FEATURE_ENABLED_PUBLIC && isBrandSponsoredCampaign(campaign);
 
   // "Finished" posts leave the Scheduled Posts list once they're done —
   // published content shows in the per-platform sections below; cancelled /
@@ -2185,33 +2200,35 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] text-themed-dim">Auto Warmup</span>
-                        {a.cookieLinked ? (
-                          a.cookieExpired ? (
-                            <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
+                    {/* Auto Warmup — brand-only: rendered only on a
+                        brand-sponsored campaign with the feature flag on. */}
+                    {warmupAvailable && (
+                      <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] text-themed-dim">Auto Warmup</span>
+                          {a.cookieLinked ? (
+                            a.cookieExpired ? (
+                              <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
+                            ) : (
+                              <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
+                            )
                           ) : (
-                            <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
-                          )
-                        ) : (
-                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
-                        )}
+                            <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {a.cookieLinked && !a.cookieExpired ? (
+                            <Toggle
+                              checked={a.autoWarmup}
+                              onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
+                              ariaLabel="Auto Warmup"
+                              tone="emerald"
+                              size="sm"
+                            />
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        {!WARMUP_FEATURE_ENABLED ? (
-                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4 opacity-60">Paused</Badge>
-                        ) : a.cookieLinked && !a.cookieExpired ? (
-                          <Toggle
-                            checked={a.autoWarmup}
-                            onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
-                            ariaLabel="Auto Warmup"
-                            tone="emerald"
-                            size="sm"
-                          />
-                        ) : null}
-                      </div>
-                    </div>
+                    )}
                   </div>
                 );
               })}
@@ -2274,33 +2291,35 @@ export default function CampaignDetailPage() {
                         </button>
                       )}
                     </div>
-                    <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] text-themed-dim">Auto Warmup</span>
-                        {a.cookieLinked ? (
-                          a.cookieExpired ? (
-                            <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
+                    {/* Auto Warmup — brand-only: rendered only on a
+                        brand-sponsored campaign with the feature flag on. */}
+                    {warmupAvailable && (
+                      <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] text-themed-dim">Auto Warmup</span>
+                          {a.cookieLinked ? (
+                            a.cookieExpired ? (
+                              <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
+                            ) : (
+                              <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
+                            )
                           ) : (
-                            <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
-                          )
-                        ) : (
-                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
-                        )}
+                            <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {a.cookieLinked && !a.cookieExpired ? (
+                            <Toggle
+                              checked={a.autoWarmup}
+                              onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
+                              ariaLabel="Auto Warmup"
+                              tone="emerald"
+                              size="sm"
+                            />
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        {!WARMUP_FEATURE_ENABLED ? (
-                          <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4 opacity-60">Paused</Badge>
-                        ) : a.cookieLinked && !a.cookieExpired ? (
-                          <Toggle
-                            checked={a.autoWarmup}
-                            onChange={() => handleToggleAutoWarmup(a.id, a.autoWarmup)}
-                            ariaLabel="Auto Warmup"
-                            tone="emerald"
-                            size="sm"
-                          />
-                        ) : null}
-                      </div>
-                    </div>
+                    )}
                   </div>
                 );
               })}

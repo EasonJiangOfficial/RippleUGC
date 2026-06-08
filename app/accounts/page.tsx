@@ -13,8 +13,9 @@ import { BatchLinkCookiesModal } from "@/components/engagement/BatchLinkCookiesM
 // import { ProxyConfigModal } from "@/components/engagement/ProxyConfigModal"; // re-enable when proxies ship
 import { format } from "date-fns";
 import { useToast } from "@/lib/toast-context";
-// (hidden: auto-warmup feature disabled in UI — Auto Warmup toggle row removed)
-// import { Toggle } from "@/components/ui/Toggle";
+import { Toggle } from "@/components/ui/Toggle";
+import { WARMUP_FEATURE_ENABLED_PUBLIC } from "@/lib/feature-flags";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 
 import { startOAuthFlow } from "@/lib/oauth-popup";
 import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
@@ -48,6 +49,11 @@ interface Campaign {
   id: string;
   name: string;
   color: string | null;
+  // Present on the campaign attached to an account (via /api/accounts); used to
+  // apply the brand-only auto-warmup gate. Optional because the campaign-picker
+  // list (/api/campaigns) doesn't carry brand info.
+  brandId?: string | null;
+  brand?: { orgType?: string | null } | null;
 }
 
 interface ConnectedAccount {
@@ -591,31 +597,36 @@ export default function AccountsPage() {
     }
   };
 
-  // (hidden: auto-warmup feature disabled in UI — Auto Warmup toggle row + its
-  // empty-state CTA were removed, so this handler is now unused. Backend route
-  // /api/accounts/[id]/auto-warmup stays intact. Restore alongside the toggle.)
-  // const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
-  //   try {
-  //     const res = await fetch(`/api/accounts/${accountId}/auto-warmup`, {
-  //       method: "PATCH",
-  //       headers: { "Content-Type": "application/json" },
-  //       body: JSON.stringify({ autoWarmup: !currentValue }),
-  //     });
-  //     if (res.ok) {
-  //       setAccounts((prev) =>
-  //         prev.map((a) =>
-  //           a.id === accountId ? { ...a, autoWarmup: !currentValue } : a
-  //         )
-  //       );
-  //       toast.success(`Auto warmup ${!currentValue ? "enabled" : "disabled"}`);
-  //     } else {
-  //       const d = await res.json().catch(() => ({}));
-  //       toast.error(d.error || "Failed to toggle auto warmup");
-  //     }
-  //   } catch {
-  //     toast.error("Failed to toggle auto warmup");
-  //   }
-  // };
+  // Auto Warmup — RESTORED but brand-only. The toggle is rendered only for an
+  // account on a brand-sponsored campaign (and only when the feature flag is
+  // on); this handler guards the same conditions so no stale path can flip
+  // warmup on. The backend route is authoritative (it re-checks brand-
+  // sponsorship + the server kill-switch).
+  const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
+    if (!WARMUP_FEATURE_ENABLED_PUBLIC) return;
+    const account = accounts.find((a) => a.id === accountId);
+    if (!account || !isBrandSponsoredCampaign(account.campaign)) return;
+    try {
+      const res = await fetch(`/api/accounts/${accountId}/auto-warmup`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoWarmup: !currentValue }),
+      });
+      if (res.ok) {
+        setAccounts((prev) =>
+          prev.map((a) =>
+            a.id === accountId ? { ...a, autoWarmup: !currentValue } : a
+          )
+        );
+        toast.success(`Auto warmup ${!currentValue ? "enabled" : "disabled"}`);
+      } else {
+        const d = await res.json().catch(() => ({}));
+        toast.error(d.error || "Failed to toggle auto warmup");
+      }
+    } catch {
+      toast.error("Failed to toggle auto warmup");
+    }
+  };
 
   if (isLoading) {
     return (
@@ -921,42 +932,44 @@ export default function AccountsPage() {
                 </div>
 
 
-                {/* (hidden: auto-warmup feature disabled in UI — "Auto Warmup"
-                    toggle row removed. The autoWarmup field + backend route
-                    stay intact. Original JSX preserved below for recovery;
-                    restoring also requires un-commenting handleToggleAutoWarmup.)
-
-                <div className={`mt-4 p-3 rounded-lg surface-secondary border border-themed ${!isPro ? "opacity-50" : ""}`}>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Link2 className="w-4 h-4 text-themed-muted" />
-                      <span className="text-xs font-medium text-themed-muted">Auto Warmup</span>
-                      {!isPro ? (
-                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Pro</Badge>
-                      ) : account.cookieLinked ? (
-                        account.cookieExpired ? (
-                          <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
-                        ) : (
-                          <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
-                        )
-                      ) : (
-                        <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
-                      )}
+                {/* Auto Warmup — RESTORED but brand-only. Rendered ONLY for an
+                    account on a brand-sponsored campaign (brandId set + the
+                    brand isn't a COMMUNITY org) AND when the feature flag is on.
+                    Own/creator-campaign accounts never see this row. The Pro
+                    plan + daily-cap checks are enforced server-side. */}
+                {WARMUP_FEATURE_ENABLED_PUBLIC &&
+                  isBrandSponsoredCampaign(account.campaign) && (
+                    <div className={`mt-4 p-3 rounded-lg surface-secondary border border-themed ${!isPro ? "opacity-50" : ""}`}>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Link2 className="w-4 h-4 text-themed-muted" />
+                          <span className="text-xs font-medium text-themed-muted">Auto Warmup</span>
+                          {!isPro ? (
+                            <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Pro</Badge>
+                          ) : account.cookieLinked ? (
+                            account.cookieExpired ? (
+                              <Badge variant="error" className="text-[10px] px-1.5 py-0 h-4">Expired</Badge>
+                            ) : (
+                              <Badge variant="success" className="text-[10px] px-1.5 py-0 h-4">Linked</Badge>
+                            )
+                          ) : (
+                            <Badge variant="default" className="text-[10px] px-1.5 py-0 h-4">Not linked</Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {isPro && account.cookieLinked && !account.cookieExpired && (
+                            <Toggle
+                              checked={account.autoWarmup}
+                              onChange={() => handleToggleAutoWarmup(account.id, account.autoWarmup)}
+                              ariaLabel="Auto Warmup"
+                              tone="emerald"
+                              size="sm"
+                            />
+                          )}
+                        </div>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      {isPro && account.cookieLinked && !account.cookieExpired && (
-                        <Toggle
-                          checked={account.autoWarmup}
-                          onChange={() => handleToggleAutoWarmup(account.id, account.autoWarmup)}
-                          ariaLabel="Auto Warmup"
-                          tone="emerald"
-                          size="sm"
-                        />
-                      )}
-                    </div>
-                  </div>
-                </div>
-                */}
+                  )}
 
                 {/* Warmup Proxy row — hidden for now; managed proxy pool is deferred.
                     Re-enable when BYO/auto-assigned proxies ship.

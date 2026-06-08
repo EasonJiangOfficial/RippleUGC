@@ -12,6 +12,7 @@ import {
   type Plan,
 } from "@/lib/plan";
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 
 const schema = z.object({
   autoWarmup: z.boolean(),
@@ -41,14 +42,39 @@ export async function PATCH(
       );
     }
 
-    // Verify account belongs to user
+    // Verify account belongs to user. Include the account's campaign + brand
+    // orgType so we can enforce the brand-only rule below.
     const account = await prisma.connectedAccount.findFirst({
       where: { id, userId: userId! },
-      select: { id: true, browserCookies: true },
+      select: {
+        id: true,
+        browserCookies: true,
+        campaign: {
+          select: {
+            brandId: true,
+            brand: { select: { orgType: true } },
+          },
+        },
+      },
     });
 
     if (!account) {
       return NextResponse.json({ error: "Account not found" }, { status: 404 });
+    }
+
+    // Brand-only: auto warmup may only be ENABLED for accounts on a
+    // brand-sponsored campaign (brandId != null AND the brand isn't a
+    // metrics-only COMMUNITY org). Own/creator-only campaigns and community
+    // orgs are rejected. Disabling stays allowed for everyone (see above), so a
+    // stale autoWarmup=true on a now-own campaign can always be cleared.
+    if (parsed.data.autoWarmup && !isBrandSponsoredCampaign(account.campaign)) {
+      return NextResponse.json(
+        {
+          error:
+            "Auto warmup is available only for accounts on a brand-sponsored campaign.",
+        },
+        { status: 409 },
+      );
     }
 
     // Can only enable autoWarmup if cookies are linked

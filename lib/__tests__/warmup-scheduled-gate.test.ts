@@ -18,6 +18,7 @@ vi.mock("@/lib/feature-flags", () => ({ WARMUP_FEATURE_ENABLED: true }));
 
 import {
   isWarmupEligibleAccount,
+  isBrandSponsoredCampaign,
   shouldScheduleWarmupAtCreation,
   shouldEnqueueWarmupAtPublish,
   showCancelWarmupButton,
@@ -27,15 +28,20 @@ import {
 const FUTURE = new Date(Date.now() + 60 * 60 * 1000).toISOString(); // +1 hour
 const PAST = new Date(Date.now() - 60 * 60 * 1000).toISOString(); // -1 hour
 
+// A brand-sponsored campaign — required for an account to be warmup-eligible.
+const brandCampaign = { brandId: "brand_1", brand: { orgType: "BRAND" } };
+
 const eligibleIG: WarmupEligibleAccountInput = {
   autoWarmup: true,
   browserCookies: "enc-cookies",
   platform: "INSTAGRAM",
+  campaign: brandCampaign,
 };
 const eligibleTikTok: WarmupEligibleAccountInput = {
   autoWarmup: true,
   browserCookies: "enc-cookies",
   platform: "TIKTOK",
+  campaign: brandCampaign,
 };
 
 // ─── isWarmupEligibleAccount ──────────────────────────────────────────────────
@@ -60,6 +66,76 @@ describe("isWarmupEligibleAccount", () => {
 
   it("is false for YouTube (API-only, no browser bot)", () => {
     expect(isWarmupEligibleAccount({ ...eligibleIG, platform: "YOUTUBE" })).toBe(false);
+  });
+
+  // ── Brand-only gate (the new scoping) ───────────────────────────────────────
+
+  it("is false on an own/creator-only campaign (brandId == null)", () => {
+    expect(
+      isWarmupEligibleAccount({
+        ...eligibleIG,
+        campaign: { brandId: null, brand: null },
+      }),
+    ).toBe(false);
+  });
+
+  it("is false when the account has no campaign at all", () => {
+    expect(isWarmupEligibleAccount({ ...eligibleIG, campaign: null })).toBe(false);
+    expect(
+      isWarmupEligibleAccount({ ...eligibleIG, campaign: undefined }),
+    ).toBe(false);
+  });
+
+  it("is false on a COMMUNITY org campaign (brandId set but orgType=COMMUNITY)", () => {
+    expect(
+      isWarmupEligibleAccount({
+        ...eligibleIG,
+        campaign: { brandId: "community_1", brand: { orgType: "COMMUNITY" } },
+      }),
+    ).toBe(false);
+  });
+
+  it("is true on a real brand-sponsored campaign (orgType=BRAND)", () => {
+    expect(
+      isWarmupEligibleAccount({
+        ...eligibleIG,
+        campaign: { brandId: "brand_1", brand: { orgType: "BRAND" } },
+      }),
+    ).toBe(true);
+  });
+});
+
+// ─── Brand-sponsored predicate: isBrandSponsoredCampaign ─────────────────────
+
+describe("isBrandSponsoredCampaign", () => {
+  it("is true for a brand campaign (brandId set, orgType BRAND)", () => {
+    expect(
+      isBrandSponsoredCampaign({ brandId: "b1", brand: { orgType: "BRAND" } }),
+    ).toBe(true);
+  });
+
+  it("is true when brandId is set but the brand relation isn't loaded (defaults to brand)", () => {
+    // orgType defaults to BRAND in the schema; only an explicit COMMUNITY excludes.
+    expect(isBrandSponsoredCampaign({ brandId: "b1", brand: null })).toBe(true);
+    expect(isBrandSponsoredCampaign({ brandId: "b1" })).toBe(true);
+  });
+
+  it("is false for an own/creator-only campaign (brandId null)", () => {
+    expect(isBrandSponsoredCampaign({ brandId: null })).toBe(false);
+    expect(
+      isBrandSponsoredCampaign({ brandId: null, brand: { orgType: "BRAND" } }),
+    ).toBe(false);
+  });
+
+  it("is false for a COMMUNITY org (brandId set, orgType COMMUNITY)", () => {
+    expect(
+      isBrandSponsoredCampaign({ brandId: "c1", brand: { orgType: "COMMUNITY" } }),
+    ).toBe(false);
+  });
+
+  it("is false for null / undefined campaign", () => {
+    expect(isBrandSponsoredCampaign(null)).toBe(false);
+    expect(isBrandSponsoredCampaign(undefined)).toBe(false);
   });
 });
 

@@ -8,6 +8,7 @@ import { requireSession } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { engagementQueue } from "@/lib/queue";
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 import { z } from "zod";
 
 const engagementBodySchema = z.object({
@@ -71,9 +72,29 @@ export async function POST(
 
   const account = await prisma.connectedAccount.findFirst({
     where: { id, userId: userId! },
+    include: {
+      campaign: {
+        select: {
+          brandId: true,
+          brand: { select: { orgType: true } },
+        },
+      },
+    },
   });
   if (!account) {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  // Brand-only: engagement / warm-up sessions may only run for accounts on a
+  // brand-sponsored campaign (not own / community campaigns).
+  if (!isBrandSponsoredCampaign(account.campaign)) {
+    return NextResponse.json(
+      {
+        error:
+          "Auto warmup is available only for accounts on a brand-sponsored campaign.",
+      },
+      { status: 409 },
+    );
   }
 
   const raw = await req.json().catch(() => ({}));
