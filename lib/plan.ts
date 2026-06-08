@@ -620,3 +620,69 @@ export async function getPlanStatus(userId: string) {
     },
   };
 }
+
+/**
+ * Plan status returned to the frontend while a community/brand LEADER is doing a
+ * read-only "View as" of a creator. A leader viewing-as should see EVERY page
+ * exactly as the creator would — including Pro/Max-gated surfaces (Research
+ * Desk, Tools, the research console). The client plan gates (`InspirationCreatorsPage`,
+ * `Sidebar`) key off `isPro` / `isMax` / `trial.isTrialing` from `/api/user/plan`,
+ * so the simplest, broadest fix is to make that endpoint resolve to FULL access
+ * whenever a valid live impersonation is in effect — unlocking all gated creator
+ * pages in one place rather than patching each gate.
+ *
+ * This is a VIEW-only grant: the middleware non-GET block guarantees a leader
+ * can never mutate while impersonating, and the leader is already a paying
+ * community/brand owner, so widening their read view to MAX is safe. We do NOT
+ * touch the impersonated creator's real DB plan — this is a synthetic, in-memory
+ * status purely for rendering. Shape mirrors `getPlanStatus` so every consumer
+ * (the Pro gate, the Sidebar nav filter) works unchanged.
+ *
+ * Returns MAX-level access (the broadest tier) so even Max-only features render.
+ * No DB read is needed — the access decision is the same for any creator.
+ */
+export function impersonationViewPlanStatus() {
+  const plan: Plan = "MAX";
+  const limits = PLAN_LIMITS[plan];
+  return {
+    plan,
+    storedPlan: plan,
+    planExpiresAt: null,
+    isPro: true,
+    isMax: true,
+    isAdmin: false,
+    // Not a real trial — a leader viewing-as is not on a creator trial. Leaving
+    // these false avoids the Sidebar rendering trial countdown CTAs over the
+    // creator's app while impersonating.
+    trialUser: false,
+    trialDecisionMade: true,
+    needsDecision: false,
+    // Signals to consumers that this status is a read-only impersonation grant,
+    // not the leader's (or creator's) real billing plan. Optional for existing
+    // consumers; lets new ones branch if needed.
+    impersonating: true as const,
+    limits,
+    trial: {
+      isTrialing: false,
+      trialExpired: false,
+      daysLeft: 0,
+      trialEndsAt: null,
+      postsUsed: 0,
+      postsLimit: limits.postsPerDay,
+      campaignsUsed: 0,
+      campaignsLimit: limits.campaigns,
+    },
+    posts: {
+      today: 0,
+      limit: limits.postsPerDay,
+    },
+    uploads: {
+      today: 0,
+      limit: limits.postsPerDay,
+    },
+    campaigns: {
+      used: 0,
+      limit: limits.campaigns,
+    },
+  };
+}
