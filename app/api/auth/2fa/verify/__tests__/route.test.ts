@@ -18,8 +18,11 @@ process.env.NEXTAUTH_SECRET = "test-secret-verify-route";
 
 const mockCheckRateLimit = vi.hoisted(() => vi.fn());
 const mockVerifyCredentials = vi.hoisted(() => vi.fn());
+const mockCountLoginAttempt = vi.hoisted(() => vi.fn());
 const mockVerifyCode = vi.hoisted(() => vi.fn());
 const mockSetPassedFlag = vi.hoisted(() => vi.fn());
+const mockHasPassedFlag = vi.hoisted(() => vi.fn());
+const mockHasLoginCountedMarker = vi.hoisted(() => vi.fn());
 const mockTrustDevice = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/rate-limit", () => ({
@@ -28,10 +31,13 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 vi.mock("@/lib/auth/credentials", () => ({
   verifyCredentials: (...a: unknown[]) => mockVerifyCredentials(...a),
+  countLoginAttempt: (...a: unknown[]) => mockCountLoginAttempt(...a),
 }));
 vi.mock("@/lib/auth/two-factor-store", () => ({
   verifyCode: (...a: unknown[]) => mockVerifyCode(...a),
   setPassedFlag: (...a: unknown[]) => mockSetPassedFlag(...a),
+  hasPassedFlag: (...a: unknown[]) => mockHasPassedFlag(...a),
+  hasLoginCountedMarker: (...a: unknown[]) => mockHasLoginCountedMarker(...a),
 }));
 vi.mock("@/lib/auth/device", () => ({
   trustDevice: (...a: unknown[]) => mockTrustDevice(...a),
@@ -67,9 +73,15 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockCheckRateLimit.mockResolvedValue({ allowed: true });
   mockVerifyCredentials.mockResolvedValue(OK_USER);
+  mockCountLoginAttempt.mockResolvedValue(true);
   mockVerifyCode.mockResolvedValue({ status: "ok" });
   mockTrustDevice.mockResolvedValue(undefined);
   mockSetPassedFlag.mockResolvedValue(undefined);
+  // Default = legit funnel: /2fa/start already counted this login and set the
+  // "login-counted" marker, so verify PEEKS (does not count a second slot).
+  // Direct-hit tests below clear this to assert the COUNT path.
+  mockHasLoginCountedMarker.mockResolvedValue(true);
+  mockHasPassedFlag.mockResolvedValue(false);
 });
 
 describe("POST /api/auth/2fa/verify", () => {
@@ -90,13 +102,103 @@ describe("POST /api/auth/2fa/verify", () => {
     // verify must re-verify the password WITHOUT consuming another slot — else a
     // full 2FA login spends two slots (start + verify). It passes
     // countTowardRateLimit:false (a peek that still denies an already-tripped
-    // limit).
+    // limit) and, since the login-counted marker is present, does NOT count via
+    // countLoginAttempt either.
     await POST(await req(GOOD));
     expect(mockVerifyCredentials).toHaveBeenCalledWith(
       "user@example.com",
       "pw",
       { countTowardRateLimit: false },
     );
+    expect(mockCountLoginAttempt).not.toHaveBeenCalled();
+  });
+
+  // ── Bugbot finding #1: /2fa/verify must NOT be an unmetered oracle ──────────
+  describe("per-email metering (Bugbot: unmetered oracle)", () => {
+    it("legit funnel (login-counted marker present) → PEEKS, does NOT count", async () => {
+      mockHasLoginCountedMarker.mockResolvedValue(true);
+      mockHasPassedFlag.mockResolvedValue(false);
+      const res = await POST(await req(GOOD));
+      expect(res.status).toBe(200);
+      expect(mockCountLoginAttempt).not.toHaveBeenCalled();
+    });
+
+    it("legit funnel (2fa-passed flag present) → PEEKS, does NOT count", async () => {
+      mockHasLoginCountedMarker.mockResolvedValue(false);
+      mockHasPassedFlag.mockResolvedValue(true);
+      const res = await POST(await req(GOOD));
+      expect(res.status).toBe(200);
+      expect(mockCountLoginAttempt).not.toHaveBeenCalled();
+    });
+
+    it("DIRECT hit (no marker, no flag) → COUNTS exactly one slot", async () => {
+      mockHasLoginCountedMarker.mockResolvedValue(false);
+      mockHasPassedFlag.mockResolvedValue(false);
+      const res = await POST(await req(GOOD));
+      expect(res.status).toBe(200);
+      expect(mockCountLoginAttempt).toHaveBeenCalledTimes(1);
+      expect(mockCountLoginAttempt).toHaveBeenCalledWith("user@example.com");
+    });
+
+    it("DIRECT hit with a WRONG password STILL COUNTS (metered oracle)", async () => {
+      // The oracle is the verifyCredentials password check. A direct probe with
+      // a bad password must spend a slot BEFORE we learn it was wrong — otherwise
+      // an attacker probes passwords capped only by the looser per-IP limiter.
+      mockHasLoginCountedMarker.mockResolvedValue(false);
+      mockHasPassedFlag.mockResolvedValue(false);
+      mockVerifyCredentials.mockResolvedValue({ ok: false, reason: "invalid" });
+      const res = await POST(await req(GOOD));
+      expect(res.status).toBe(401);
+      // Counted despite the wrong password — the slot is spent at the oracle.
+      expect(mockCountLoginAttempt).toHaveBeenCalledTimes(1);
+      expect(mockCountLoginAttempt).toHaveBeenCalledWith("user@example.com");
+      // And it never reached the code check (bailed on !result.ok).
+      expect(mockVerifyCode).not.toHaveBeenCalled();
+    });
+
+    it("DIRECT hits exhaust the per-email limiter (oracle is NOT bypassable)", async () => {
+      // Drive countLoginAttempt against a real per-email bucket: 10 wrong-password
+      // probes each spend a slot; the 11th is denied with 429.
+      mockHasLoginCountedMarker.mockResolvedValue(false);
+      mockHasPassedFlag.mockResolvedValue(false);
+      mockVerifyCredentials.mockResolvedValue({ ok: false, reason: "invalid" });
+      let count = 0;
+      const MAX = 10;
+      mockCountLoginAttempt.mockImplementation(async () => {
+        if (count >= MAX) return false;
+        count += 1;
+        return true;
+      });
+      for (let i = 0; i < MAX; i++) {
+        const res = await POST(await req(GOOD));
+        expect(res.status).toBe(401); // wrong password, but a slot was spent
+      }
+      expect(count).toBe(MAX);
+      // 11th probe: the limiter is full → countLoginAttempt returns false → 429.
+      const denied = await POST(await req(GOOD));
+      expect(denied.status).toBe(429);
+    });
+
+    it("DIRECT hit denied when the count comes back over-limit (fail-closed)", async () => {
+      // A close race after the peek: countLoginAttempt reports over-limit → deny
+      // with 429 rather than fall through to the code check (no fail-open).
+      mockHasLoginCountedMarker.mockResolvedValue(false);
+      mockHasPassedFlag.mockResolvedValue(false);
+      mockCountLoginAttempt.mockResolvedValue(false);
+      const res = await POST(await req(GOOD));
+      expect(res.status).toBe(429);
+      expect(mockVerifyCode).not.toHaveBeenCalled();
+      expect(mockTrustDevice).not.toHaveBeenCalled();
+    });
+
+    it("an already-tripped peek (rate_limited) → 429 before any count", async () => {
+      // The peek inside verifyCredentials honours an already-tripped limit even
+      // before we decide whether to count. Deny without recording more.
+      mockVerifyCredentials.mockResolvedValue({ ok: false, reason: "rate_limited" });
+      const res = await POST(await req(GOOD));
+      expect(res.status).toBe(429);
+      expect(mockCountLoginAttempt).not.toHaveBeenCalled();
+    });
   });
 
   it("verifies the code under the SAME deviceId from the cookie", async () => {

@@ -198,6 +198,42 @@ describe("POST /api/auth/2fa/start", () => {
     expect(json.status).not.toBe("2fa_required");
   });
 
+  it("email send failure → leaves NO login-counted marker (Bugbot finding #3)", async () => {
+    // The marker is set only AFTER a successful email send in the 2fa_required
+    // branch. A 502 here means the client got no success, so a lingering marker
+    // would wrongly let the NEXT signIn / verify skip metering. The per-email
+    // slot stays spent (a password WAS submitted), but no stale marker remains.
+    mockSendEmail.mockRejectedValue(new Error("resend down"));
+    const res = await POST(req({ email: "user@example.com", password: "pw" }));
+    expect(res.status).toBe(502);
+    expect(mockSetLoginCountedMarker).not.toHaveBeenCalled();
+  });
+
+  it("successful email send → sets the marker AFTER the send (ordering)", async () => {
+    // Ordering guard for finding #3: the marker must be set strictly after the
+    // email send resolves, so a send failure can never strand a marker.
+    const order: string[] = [];
+    mockSendEmail.mockImplementation(async () => {
+      order.push("send");
+    });
+    mockSetLoginCountedMarker.mockImplementation(async () => {
+      order.push("marker");
+    });
+    const res = await POST(req({ email: "user@example.com", password: "pw" }));
+    expect(res.status).toBe(200);
+    expect(order).toEqual(["send", "marker"]);
+  });
+
+  it("recognized device → sets the marker WITHOUT any email send", async () => {
+    // The recognized branch has no email step that could fail, so it sets the
+    // marker up front (no send to gate it on).
+    mockIsRecognized.mockResolvedValue({ recognized: true, knownDeviceNewIp: false });
+    const res = await POST(req({ email: "user@example.com", password: "pw" }));
+    expect(res.status).toBe(200);
+    expect(mockSetLoginCountedMarker).toHaveBeenCalledTimes(1);
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
   it("malformed JSON body → 400", async () => {
     const badReq = new NextRequest("http://localhost/api/auth/2fa/start", {
       method: "POST",

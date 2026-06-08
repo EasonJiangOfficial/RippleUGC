@@ -87,7 +87,7 @@ vi.mock("@/lib/auth/two-factor-store", () => ({
   consumeLoginCountedState: (...a: unknown[]) => mockConsumeState(...a),
 }));
 
-import { verifyCredentials } from "@/lib/auth/credentials";
+import { verifyCredentials, countLoginAttempt } from "@/lib/auth/credentials";
 import { authorizeCredentials } from "@/lib/auth";
 
 const EMAIL = "user@example.com";
@@ -111,6 +111,25 @@ const DB_USER = {
 /** Simulate what /2fa/start does for metering: a default (counting) verify. */
 function startVerify() {
   return verifyCredentials(EMAIL, "pw"); // countTowardRateLimit defaults true
+}
+
+/**
+ * Simulate what /2fa/verify now does for metering (Bugbot finding #1). It PEEKS
+ * the credentials (never counts via verifyCredentials), then CONDITIONALLY spends
+ * a slot via the real countLoginAttempt: PEEK when the login-counted marker /
+ * 2fa-passed flag is present (legit funnel), COUNT otherwise (direct hit).
+ * Returns whether the limiter admitted the attempt (false = over-limit deny).
+ */
+async function verifyMeter(opts: { funnelAlreadyCounted: boolean }) {
+  const peek = await verifyCredentials(EMAIL, "pw", {
+    countTowardRateLimit: false,
+  });
+  // Honour an already-tripped limit even before deciding to count.
+  if (!peek.ok && peek.reason === "rate_limited") return false;
+  if (!opts.funnelAlreadyCounted) {
+    return countLoginAttempt(EMAIL);
+  }
+  return true;
 }
 
 beforeEach(() => {
@@ -218,21 +237,25 @@ describe("login metering — single-use skip (Bugbot: stale flag skips metering)
 });
 
 describe("login metering — full 2FA path", () => {
-  it("start(+1) → verify → authorize(peek, +0) = ONE slot total", async () => {
-    // 1) /2fa/start verifies with counting → 1 slot.
+  it("start(+1) → verify(peek, +0) → authorize(peek, +0) = ONE slot total", async () => {
+    // 1) /2fa/start verifies with counting → 1 slot, and sets the login-counted
+    //    marker (modeled by funnelAlreadyCounted:true at the verify step below).
     const started = await startVerify();
     expect(started.ok).toBe(true);
     expect(slots.get(LOGIN_KEY)).toBe(1);
 
-    // 2) /2fa/verify re-verifies the password; in production it also counts
-    //    (default verify). But to honor "ONE slot per genuine login" the funnel
-    //    counts only at the oracle (start). We model verify's metering as the
-    //    same single login — so we do NOT count it again here; the spec's unit
-    //    of "one login" is start's slot. (verify's own per-IP/email limiter is
-    //    separate.) Then the freshly-set 2fa-passed flag is present:
+    // 2) /2fa/verify re-verifies the password. Bugbot finding #1: it PEEKS the
+    //    per-email limiter because the login-counted marker is present (the legit
+    //    funnel came through /2fa/start), so it spends NO second slot. This is
+    //    the REAL verifyMeter decision (real countLoginAttempt), not a model.
+    const verified = await verifyMeter({ funnelAlreadyCounted: true });
+    expect(verified).toBe(true);
+    expect(slots.get(LOGIN_KEY)).toBe(1); // verify peeked → still one slot
+
+    // 3) The freshly-set 2fa-passed flag is present for signIn:
     mockHasPassedFlag.mockResolvedValue(true);
 
-    // 3) signIn → authorize PEEKS (flag present) → no additional slot, and
+    // 4) signIn → authorize PEEKS (flag present) → no additional slot, and
     //    SINGLE-USE consumes the flag so a later signIn can't reuse it.
     const user = await authorizeCredentials(CREDS, REQ);
     expect(user).toMatchObject({ id: "u1" });
@@ -331,5 +354,46 @@ describe("login metering — /2fa/start oracle stays metered", () => {
     expect(r1).toEqual({ ok: false, reason: "invalid" });
     // A wrong password still spent a slot at the oracle.
     expect(slots.get(LOGIN_KEY)).toBe(1);
+  });
+});
+
+describe("login metering — DIRECT /2fa/verify is a METERED oracle (Bugbot finding #1)", () => {
+  // The pre-fix /2fa/verify peeked UNCONDITIONALLY, so a direct hit (no
+  // /2fa/start, hence no marker/flag) tried passwords capped only by the looser
+  // per-IP limiter — an unmetered per-email oracle. The fix COUNTS the direct
+  // hit, so each probe spends a per-email slot exactly like /2fa/start.
+
+  it("a direct /2fa/verify hit (no marker) COUNTS exactly one slot", async () => {
+    const ok = await verifyMeter({ funnelAlreadyCounted: false });
+    expect(ok).toBe(true);
+    expect(slots.get(LOGIN_KEY)).toBe(1);
+  });
+
+  it("direct wrong-password probes CONSUME slots (oracle is metered)", async () => {
+    mockBcryptCompare.mockResolvedValue(false); // every probe is a wrong guess
+    for (let i = 0; i < LOGIN_MAX; i++) {
+      const ok = await verifyMeter({ funnelAlreadyCounted: false });
+      expect(ok).toBe(true); // within the limit, slot spent despite wrong pw
+    }
+    expect(slots.get(LOGIN_KEY)).toBe(LOGIN_MAX);
+    // The bucket is now full → the next direct probe is denied (over-limit).
+    const denied = await verifyMeter({ funnelAlreadyCounted: false });
+    expect(denied).toBe(false);
+    expect(slots.get(LOGIN_KEY)).toBe(LOGIN_MAX); // no extra slot recorded
+  });
+
+  it("a direct hit whose peek already tripped is denied without counting", async () => {
+    slots.set(LOGIN_KEY, LOGIN_MAX); // already at the cap
+    const denied = await verifyMeter({ funnelAlreadyCounted: false });
+    expect(denied).toBe(false);
+    expect(slots.get(LOGIN_KEY)).toBe(LOGIN_MAX);
+  });
+
+  it("a LEGIT-funnel verify (marker present) does NOT count — still one slot", async () => {
+    await startVerify(); // start counts 1
+    expect(slots.get(LOGIN_KEY)).toBe(1);
+    const ok = await verifyMeter({ funnelAlreadyCounted: true });
+    expect(ok).toBe(true);
+    expect(slots.get(LOGIN_KEY)).toBe(1); // verify peeked
   });
 });

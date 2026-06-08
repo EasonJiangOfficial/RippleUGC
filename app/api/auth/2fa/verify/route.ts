@@ -16,11 +16,20 @@
  * device for an account whose password the caller doesn't have — knowing only a
  * leaked code + email must not be enough. Rate-limited per IP and per email; the
  * code itself is single-use and attempt-capped in Redis.
+ *
+ * Per-email metering (Bugbot "unmetered oracle"): the password check is
+ * CONDITIONALLY counted against the per-email login limiter, mirroring
+ * `authorize`. In the legit funnel /2fa/start already counted this login (a
+ * "login-counted" marker / 2fa-passed flag exists for the (userId, deviceId)),
+ * so we PEEK to avoid double-counting one login. On a DIRECT hit — calling
+ * /2fa/verify without /2fa/start — no marker exists, so we COUNT: a direct
+ * password submission must be metered exactly like /2fa/start, leaving no
+ * unmetered password-guessing path.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
-import { verifyCredentials } from "@/lib/auth/credentials";
+import { verifyCredentials, countLoginAttempt } from "@/lib/auth/credentials";
 import { normaliseEmail } from "@/lib/email/outbox";
 import {
   DEVICE_COOKIE,
@@ -29,7 +38,12 @@ import {
   verifyDeviceToken,
 } from "@/lib/auth/device-cookie";
 import { trustDevice } from "@/lib/auth/device";
-import { verifyCode, setPassedFlag } from "@/lib/auth/two-factor-store";
+import {
+  verifyCode,
+  setPassedFlag,
+  hasPassedFlag,
+  hasLoginCountedMarker,
+} from "@/lib/auth/two-factor-store";
 
 const bodySchema = z.object({
   email: z.string().trim().toLowerCase().email(),
@@ -67,21 +81,65 @@ export async function POST(req: NextRequest) {
 
   const { email, password, code } = parsed.data;
 
+  // The deviceId must be the SAME one /2fa/start stored the code under, which
+  // lives in the signed cookie start set. No valid cookie → the code can't
+  // match any stored entry; treat as expired so the user restarts. Resolved
+  // FIRST because the metering decision below is keyed by (userId, deviceId).
+  const rawDeviceId = await verifyDeviceToken(req.cookies.get(DEVICE_COOKIE)?.value);
+  if (!rawDeviceId) {
+    return NextResponse.json(
+      { error: "Your code has expired. Please sign in again." },
+      { status: 400 },
+    );
+  }
+
   // Re-verify the password so a leaked code alone can't trust a device. PEEK
-  // the per-email login limiter (countTowardRateLimit:false): /2fa/start already
-  // spent this login's single slot. Counting again here would make a full 2FA
-  // login spend two slots (start + verify). The peek still denies an
-  // already-tripped limit, so we don't fail open.
+  // the per-email login limiter first (countTowardRateLimit:false): this runs
+  // the bcrypt compare once and still honours an already-tripped limit, but
+  // does not yet record a slot. The metering decision depends on the resolved
+  // userId, which only this lookup yields — same chicken-and-egg as `authorize`.
   const result = await verifyCredentials(email, password, {
     countTowardRateLimit: false,
   });
-  if (!result.ok) {
-    if (result.reason === "rate_limited") {
+  // Already over the limit (the peek tripped) → deny without recording more.
+  if (!result.ok && result.reason === "rate_limited") {
+    return NextResponse.json(
+      { error: "Too many attempts. Please try again later." },
+      { status: 429 },
+    );
+  }
+
+  // The per-email login limiter is metered exactly once per genuine login flow.
+  // CONDITIONAL count (Bugbot finding #1 — "/2fa/verify is an unmetered
+  // oracle"): the EARLIER fix peeked unconditionally, so hitting /2fa/verify
+  // DIRECTLY (without /2fa/start) let an attacker probe many passwords per email
+  // capped only by the looser, IP-rotatable per-IP limiter. We mirror
+  // `authorize`:
+  //   - Legit funnel: /2fa/start already counted this login's slot and set the
+  //     "login-counted" marker (and, if a code was emailed, /2fa/verify is the
+  //     next hop) → a fresh marker / 2fa-passed flag for (userId, deviceId) is
+  //     present → PEEK (don't count). Counting here would make a full 2FA login
+  //     spend two slots (start + verify).
+  //   - Direct hit (no /2fa/start): no marker/flag → COUNT, because this IS a
+  //     password-submission point and must be metered like /2fa/start.
+  // Fail-closed: when we count and the limiter reports over-limit (a close race
+  // after the peek), DENY rather than fail open. The marker/flag is only peeked
+  // here; it is single-use CONSUMED downstream by `authorize` once the login
+  // fully succeeds, so it can't be reused to skip metering on a later attempt.
+  const funnelAlreadyCounted = result.ok
+    ? (await hasLoginCountedMarker(result.user.id, rawDeviceId)) ||
+      (await hasPassedFlag(result.user.id, rawDeviceId))
+    : false;
+  if (!funnelAlreadyCounted) {
+    if (!(await countLoginAttempt(email))) {
       return NextResponse.json(
         { error: "Too many attempts. Please try again later." },
         { status: 429 },
       );
     }
+  }
+
+  if (!result.ok) {
     return NextResponse.json(
       { error: "Invalid email or password" },
       { status: 401 },
@@ -90,17 +148,6 @@ export async function POST(req: NextRequest) {
 
   const userId = result.user.id;
   const normEmail = normaliseEmail(email);
-
-  // The deviceId must be the SAME one /2fa/start stored the code under, which
-  // lives in the signed cookie start set. No valid cookie → the code can't
-  // match any stored entry; treat as expired so the user restarts.
-  const rawDeviceId = await verifyDeviceToken(req.cookies.get(DEVICE_COOKIE)?.value);
-  if (!rawDeviceId) {
-    return NextResponse.json(
-      { error: "Your code has expired. Please sign in again." },
-      { status: 400 },
-    );
-  }
 
   const check = await verifyCode(normEmail, rawDeviceId, code);
   if (check.status !== "ok") {

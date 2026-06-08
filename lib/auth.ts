@@ -141,6 +141,18 @@ export async function authorizeCredentials(
   // can't legitimately carry one. We only PEEK here — the single-use CONSUME
   // happens at the very end, after the device gate (which also reads the passed
   // flag) has run on a fully-successful login.
+  //
+  // deviceId comes from the SAME source /2fa/start uses to key the marker: the
+  // signed `rc_device` cookie (deviceIdFromHeaders → verifyDeviceToken, the same
+  // verify /2fa/start runs). So a normal recognized-device flow — where the
+  // browser carries the cookie /2fa/start set — finds the marker and skips the
+  // second count. Bugbot finding #2 (cookie-missing double-count): if the signIn
+  // request genuinely lacks a valid cookie, deviceIdFromHeaders returns null and
+  // we CANNOT prove this flow was counted. We deliberately fall through to
+  // COUNT (safe over-count) rather than skip — skipping on an unprovable flow
+  // would open an UNMETERED password-guessing path (call authorize directly with
+  // no cookie). An over-count only costs the legit user a fraction of their
+  // generous per-email budget on an edge case; an under-count is a security gap.
   const rawDeviceId = await deviceIdFromHeaders(req?.headers);
   const funnelAlreadyCounted =
     result.ok && rawDeviceId

@@ -123,12 +123,15 @@ export async function POST(req: NextRequest) {
   // "login-counted" so the NextAuth signIn that follows does NOT count a second
   // slot for the same login. This is essential for the RECOGNIZED path: it sets
   // NO 2fa-passed flag (no /2fa/verify), so without this marker `authorize`
-  // would see no flag and double-count. Set on BOTH counting branches.
-  await setLoginCountedMarker(userId, deviceId);
+  // would see no flag and double-count. Set on BOTH counting branches — but the
+  // unrecognized branch sets it only AFTER the email send succeeds (see below).
 
   if (recognition.recognized) {
     // Known device (device-only, any IP) → no code. Refresh lastIp/lastSeenAt
-    // best-effort so the row reflects the most recent login.
+    // best-effort so the row reflects the most recent login. The client
+    // proceeds straight to signIn here, so set the marker now (this branch has
+    // no email-send step that could fail and strand a stale marker).
+    await setLoginCountedMarker(userId, deviceId);
     await touchDevice(userId, deviceId, ip);
     return attachDeviceCookie(
       NextResponse.json({ status: "ok" }, { status: 200 }),
@@ -142,7 +145,11 @@ export async function POST(req: NextRequest) {
   try {
     await sendTwoFactorCodeEmail(result.user.email, code);
   } catch (err) {
-    // Don't leak why; log without the code.
+    // Don't leak why; log without the code. Bugbot finding #3: we have NOT set
+    // the login-counted marker yet, so a 502 here leaves no stale marker. The
+    // per-email slot stays spent (a password WAS submitted — the oracle is
+    // metered), but the next genuine attempt won't be wrongly skipped: with no
+    // marker, the downstream signIn / a /2fa/verify retry meters normally.
     console.error("[2fa/start] failed to send code email:", err instanceof Error ? err.message : err);
     return attachDeviceCookie(
       NextResponse.json(
@@ -151,6 +158,10 @@ export async function POST(req: NextRequest) {
       ),
     );
   }
+
+  // Email sent → THIS login flow is committed; mark it counted so the next hop
+  // (/2fa/verify, then signIn) doesn't count a second slot for the same login.
+  await setLoginCountedMarker(userId, deviceId);
 
   return attachDeviceCookie(
     NextResponse.json(
