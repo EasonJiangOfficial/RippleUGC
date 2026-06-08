@@ -96,6 +96,8 @@ interface AttributedVideo {
   override: number | null;
   /** UnifiedVideo id for cross-platform de-dup, or null for standalone. */
   unifiedVideoId: string | null;
+  /** Excluded from earnings — still a real video with views, but pays $0. */
+  excluded: boolean;
 }
 
 /**
@@ -135,6 +137,8 @@ function addVideo(group: GroupAccumulator, v: AttributedVideo): void {
   group.creators.add(v.userId);
   if (v.unifiedVideoId) {
     const key = `${v.userId}::${v.unifiedVideoId}`;
+    group.videoKeys.add(key); // a video counts even when excluded from earnings
+    if (v.excluded) return; // ...but it pays $0 (match the members table)
     const prev = group.bestByUnified.get(key);
     // Best-views row drives the base pay; an override on ANY of the group's
     // rows sticks (override-first).
@@ -144,14 +148,14 @@ function addVideo(group: GroupAccumulator, v: AttributedVideo): void {
     } else if (override !== null && prev.override === null) {
       group.bestByUnified.set(key, { ...prev, override });
     }
-    group.videoKeys.add(key);
   } else {
+    // Each standalone target is its own video; key on a monotonic marker so
+    // distinct standalone posts each count once (excluded ones still count).
+    group.videoKeys.add(`standalone::${group.videoKeys.size}`);
+    if (v.excluded) return; // excluded → no pay
     // A standalone override is the video's pay (override-first), else base pay.
     group.standalonePay += v.override ?? v.pay;
     group.standaloneViews += v.views;
-    // Each standalone target is its own video; key on a monotonic marker so
-    // distinct standalone posts each count once.
-    group.videoKeys.add(`standalone::${group.videoKeys.size}`);
   }
 }
 
@@ -216,6 +220,7 @@ export async function aggregateCampaigns(
             select: {
               viewCount: true,
               manualEarningsOverride: true,
+              excludeFromEarnings: true,
               unifiedVideoLink: { select: { unifiedVideoId: true } },
             },
           },
@@ -264,6 +269,7 @@ export async function aggregateCampaigns(
         pay,
         override,
         unifiedVideoId: pp.unifiedVideoLink?.unifiedVideoId ?? null,
+        excluded: pp.excludeFromEarnings ?? false,
       };
       addVideo(campaignGroup, video);
       if (brandGroup) addVideo(brandGroup, video);

@@ -174,6 +174,7 @@ interface PlatformPostRow {
   postedAt: Date | null;
   connectedAccountId: string;
   manualEarningsOverride: number | null;
+  excludeFromEarnings: boolean;
   connectedAccount: { userId: string };
   unifiedVideoLink: { unifiedVideoId: string } | null;
 }
@@ -185,6 +186,7 @@ interface RawPlatformPostRow {
   postedAt: Date | null;
   connectedAccountId: string;
   manualEarningsOverride: MaybeDecimal;
+  excludeFromEarnings: boolean;
   connectedAccount: { userId: string };
   unifiedVideoLink: { unifiedVideoId: string } | null;
 }
@@ -198,6 +200,7 @@ function normalizeRow(r: RawPlatformPostRow): PlatformPostRow {
     connectedAccountId: r.connectedAccountId,
     manualEarningsOverride:
       r.manualEarningsOverride == null ? null : toNum(r.manualEarningsOverride),
+    excludeFromEarnings: r.excludeFromEarnings,
     connectedAccount: r.connectedAccount,
     unifiedVideoLink: r.unifiedVideoLink,
   };
@@ -227,6 +230,7 @@ async function fetchWindowPosts(
       postedAt: true,
       connectedAccountId: true,
       manualEarningsOverride: true,
+      excludeFromEarnings: true,
       connectedAccount: { select: { userId: true } },
       unifiedVideoLink: { select: { unifiedVideoId: true } },
     },
@@ -328,6 +332,7 @@ function buildEarnings(
 
   for (const p of posts) {
     if (!p.postedAt) continue;
+    if (p.excludeFromEarnings) continue; // excluded videos earn $0 (match members table)
     const views = p.viewCount ?? 0;
     const pay = resolvePostPay(p, views, accountToCampaign);
     const day = toDateKey(p.postedAt);
@@ -486,11 +491,15 @@ function periodTotals(
   end: Date,
   accountToCampaign: Map<string, CampaignConfig>,
 ): PeriodTotals {
-  const bestPayByGroup = new Map<string, number>(); // `${userId}::${uvId}` → best-views pay
+  // Video count + views span EVERY in-window post (an excluded-from-earnings
+  // video is still a real video with reach). Earnings, however, skip excluded
+  // posts so the hero/trend total reconciles with the members table.
+  const videoGroups = new Set<string>(); // `${userId}::${uvId}` — dedup videos (all posts)
+  let standaloneVideoCount = 0;
+  const bestPayByGroup = new Map<string, number>(); // group → best-views pay (non-excluded)
   const bestViewsByGroup = new Map<string, number>(); // tracks the max views seen per group
   const overrideByGroup = new Map<string, number>(); // group → override (override-first)
   let standalonePay = 0;
-  let standaloneCount = 0;
   let totalViews = 0; // TOTAL REACH — every in-window post counts.
 
   for (const p of posts) {
@@ -498,8 +507,13 @@ function periodTotals(
     if (p.postedAt < start || p.postedAt >= end) continue;
     const views = p.viewCount ?? 0;
     totalViews += views;
-    const pay = resolvePostPay(p, views, accountToCampaign);
     const uvId = p.unifiedVideoLink?.unifiedVideoId ?? null;
+    // Count the video (every post, deduped per unified group).
+    if (uvId) videoGroups.add(`${p.connectedAccount.userId}::${uvId}`);
+    else standaloneVideoCount += 1;
+    // Earnings skip earnings-excluded posts (match the members table).
+    if (p.excludeFromEarnings) continue;
+    const pay = resolvePostPay(p, views, accountToCampaign);
     if (uvId) {
       const key = `${p.connectedAccount.userId}::${uvId}`;
       const prevViews = bestViewsByGroup.get(key);
@@ -513,14 +527,12 @@ function periodTotals(
       }
     } else {
       standalonePay += pay;
-      standaloneCount += 1;
     }
   }
 
-  let videos = standaloneCount;
+  const videos = standaloneVideoCount + videoGroups.size;
   let earnings = standalonePay;
   for (const [key, pay] of bestPayByGroup) {
-    videos += 1;
     const override = overrideByGroup.get(key);
     earnings += override != null ? override : pay;
   }
