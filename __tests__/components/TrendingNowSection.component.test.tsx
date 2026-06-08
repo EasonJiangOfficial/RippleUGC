@@ -17,6 +17,17 @@ import { render, screen, waitFor, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TrendingNowSection } from '@/components/inspiration/TrendingNowSection';
 
+// Each tile renders CopyLinkButton, which calls useToast() — provide a stub so
+// the section renders without a real ToastProvider in the test tree.
+vi.mock('@/lib/toast-context', () => ({
+  useToast: () => ({
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  }),
+}));
+
 interface MockTrendingItem {
   id: string;
   platform: 'INSTAGRAM' | 'TIKTOK' | 'YOUTUBE';
