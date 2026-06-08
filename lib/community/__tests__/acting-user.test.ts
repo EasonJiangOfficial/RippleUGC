@@ -2,19 +2,22 @@
  * Unit tests for lib/community/acting-user.ts — resolveActingUserId.
  *
  * The request-less bridge (Route Handlers) that lets creator GET reads serve an
- * IMPERSONATED creator's data. Returns the impersonated creator id only when:
- * the session is valid, a valid cookie's leaderId matches the COMMUNITY the
- * session controls (resolved via requireBrandSession), that community is still a
- * COMMUNITY org, and the audit row is live. Otherwise acts as the session user
- * (or 401s).
+ * IMPERSONATED creator's data. ORG-TYPE AGNOSTIC: returns the impersonated
+ * creator id only when the session is valid, a valid cookie's leaderId matches
+ * the ORG the session controls (resolved via requireBrandSession, which
+ * authorizes owners AND team managers for ANY org type), the target is a CURRENT
+ * member of that org, and the audit row is live. Otherwise acts as the session
+ * user (or 401s). The COMMUNITY org-type gate was removed — authority over the
+ * org + current membership are the trust boundary, so brand owners/managers
+ * resolve here exactly like community leaders.
  *
  * verifyImpersonationToken is mocked so we drive the claim directly without
  * signing. prisma, session, brand-auth, and next/headers cookies are mocked.
  *
- * Keying is on the controlled COMMUNITY id, not the raw session user id, so a
- * team manager (userId != communityId) works, not only the owner login. For the
- * owner case requireBrandSession returns brandId === userId, so the existing
- * tests still hold by setting the controlled community to LEADER.
+ * Keying is on the controlled ORG id, not the raw session user id, so a team
+ * manager (userId != orgId) works, not only the owner login. For the owner case
+ * requireBrandSession returns brandId === userId, so the existing tests still
+ * hold by setting the controlled org to LEADER.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextResponse } from "next/server";
@@ -206,14 +209,46 @@ describe("lib/community/acting-user — resolveActingUserId", () => {
     expect(result.actingUserId).toBe(CREATOR);
   });
 
-  it("acts as self when the leader is no longer a COMMUNITY org", async () => {
+  it("acts as the creator for a NON-community (brand) org leader", async () => {
+    // Org-type agnostic: a brand owner/manager (orgType=BRAND) viewing a current
+    // member resolves to the creator exactly like a community leader. The
+    // COMMUNITY org-type gate was removed; authority over the org (the leaderId
+    // === controlled brandId check, already enforced by requireBrandSession) and
+    // current membership are what matter. resolveActingUserId no longer reads
+    // user.orgType at all.
     seedSession(LEADER);
     mocks.verifyImpersonationToken.mockResolvedValue({
       sessionId: SESSION_ID,
       leaderId: LEADER,
       creatorId: CREATOR,
     });
-    mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
+    mocks.prisma.impersonationSession.findUnique.mockResolvedValue({
+      endedAt: null,
+      leaderId: LEADER,
+      creatorId: CREATOR,
+    });
+
+    const result = await resolveActingUserId();
+
+    expect(result.error).toBeNull();
+    expect(result.impersonating).toBe(true);
+    expect(result.actingUserId).toBe(CREATOR);
+    // Org-type is never consulted.
+    expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("acts as self when the target is NOT a current member (non-member / other brand's creator)", async () => {
+    // Security: a brand cannot impersonate a creator who has no BrandMembership
+    // to the org the session controls — even with a validly signed cookie bound
+    // to that org. This is the read-layer guard mirroring the start-route 404.
+    seedSession(LEADER);
+    mocks.verifyImpersonationToken.mockResolvedValue({
+      sessionId: SESSION_ID,
+      leaderId: LEADER,
+      creatorId: CREATOR,
+    });
+    // No membership row for this (org, creator) pair.
+    mocks.prisma.brandMembership.findUnique.mockResolvedValue(null);
     mocks.prisma.impersonationSession.findUnique.mockResolvedValue({
       endedAt: null,
       leaderId: LEADER,

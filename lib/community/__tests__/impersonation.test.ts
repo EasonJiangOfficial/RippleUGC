@@ -1,12 +1,16 @@
 /**
  * Unit tests for lib/community/impersonation.ts — read-only "View as".
  *
- * Covers the four exported helpers:
- *  - startImpersonation: validates COMMUNITY org + member, creates the audit
- *    row, returns a signed httpOnly cookie directive (and the 403/404 paths).
+ * The trust model is ORG-TYPE AGNOSTIC (brand AND community): the COMMUNITY
+ * org-type gate was removed and replaced by "caller proves org authority +
+ * target is a current member". Covers the four exported helpers:
+ *  - startImpersonation: validates the target is a current member (NO org-type
+ *    check — the caller proves authority), creates the audit row, returns a
+ *    signed httpOnly cookie directive (and the 404 path).
  *  - resolveImpersonation: returns the impersonated creator id only when the
- *    cookie is valid, its leaderId matches the live JWT, and the audit row is
- *    live; otherwise acts as self.
+ *    cookie is valid, its leaderId matches the org the live session controls,
+ *    the target is a current member, and the audit row is live; else acts as
+ *    self.
  *  - endImpersonation: closes the live audit row and clears the cookie.
  *  - assertNotImpersonatingMutation: 403s any non-GET while a cookie is present
  *    (exit route exempt), passes GET/HEAD/OPTIONS through.
@@ -125,19 +129,31 @@ describe("lib/community/impersonation", () => {
       });
     });
 
-    it("403s when the leader's org is not COMMUNITY (no row created)", async () => {
-      mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
+    it("succeeds for a NON-community (brand) org when the target is a member", async () => {
+      // The COMMUNITY org-type gate was removed: startImpersonation is org-type
+      // agnostic. The CALLER (the brand vs community start route) proves the
+      // session is authorized for `orgId`; here the only remaining gate is
+      // current membership. A brand org (orgType=BRAND) now succeeds. Note the
+      // function no longer reads user.orgType at all.
+      mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
+      mocks.prisma.impersonationSession.create.mockResolvedValue({
+        id: SESSION_ID,
+      });
 
       const result = await startImpersonation(LEADER, CREATOR);
 
-      expect(result.session).toBeNull();
-      expect(result.cookie).toBeNull();
-      expect(result.error!.status).toBe(403);
-      expect(mocks.prisma.impersonationSession.create).not.toHaveBeenCalled();
+      expect(result.error).toBeNull();
+      expect(result.session).toEqual({
+        sessionId: SESSION_ID,
+        leaderId: LEADER,
+        creatorId: CREATOR,
+      });
+      expect(mocks.prisma.impersonationSession.create).toHaveBeenCalled();
+      // Org-type is NOT consulted — authority is the caller's responsibility.
+      expect(mocks.prisma.user.findUnique).not.toHaveBeenCalled();
     });
 
     it("404s when the target creator is not a member (no row created)", async () => {
-      mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "COMMUNITY" });
       mocks.prisma.brandMembership.findUnique.mockResolvedValue(null);
 
       const result = await startImpersonation(LEADER, CREATOR);
@@ -310,6 +326,132 @@ describe("lib/community/impersonation", () => {
     });
   });
 
+  // ── BRAND-side impersonation (org-type agnostic) ────────────────────────────
+  // Same engine, same signed cookie, same DB-authority checks — but the org is a
+  // plain BRAND (orgType not consulted). These exercise the generalized trust
+  // model end-to-end for the brand surface.
+  describe("resolveImpersonation · BRAND org", () => {
+    const BRAND = "brand-1";
+    const MGR = "manager-9";
+    const MEMBER = "member-1";
+
+    /** Mint a live signed cookie bound to a brand org (no orgType dependency). */
+    async function brandCookie(
+      leaderId = BRAND,
+      creatorId = MEMBER,
+    ): Promise<string> {
+      mocks.prisma.brandMembership.findUnique.mockResolvedValueOnce({
+        id: "bm-1",
+      });
+      mocks.prisma.impersonationSession.create.mockResolvedValueOnce({
+        id: SESSION_ID,
+      });
+      const r = await startImpersonation(leaderId, creatorId);
+      return r.cookie!.value;
+    }
+
+    it("a brand OWNER (role=BRAND, userId===brandId) views a current member", async () => {
+      const cookie = await brandCookie(BRAND, MEMBER);
+      mocks.getToken.mockResolvedValue({ id: BRAND, role: "BRAND" });
+      mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-1" });
+      mocks.prisma.impersonationSession.findUnique.mockResolvedValue({
+        endedAt: null,
+        leaderId: BRAND,
+        creatorId: MEMBER,
+      });
+
+      const state = await resolveImpersonation(buildReq({ cookie }));
+
+      expect(state.isImpersonating).toBe(true);
+      expect(state.readOnly).toBe(true);
+      expect(state.effectiveUserId).toBe(MEMBER);
+    });
+
+    it("a brand MANAGER (team member, userId != brandId) views a current member", async () => {
+      const cookie = await brandCookie(BRAND, MEMBER);
+      mocks.getToken.mockResolvedValue({ id: MGR, role: "MANAGER" });
+      // resolveControlledOrgId looks up BrandTeamMember → the brand they manage.
+      mocks.prisma.$queryRaw.mockResolvedValue([{ brandId: BRAND }]);
+      mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-1" });
+      mocks.prisma.impersonationSession.findUnique.mockResolvedValue({
+        endedAt: null,
+        leaderId: BRAND,
+        creatorId: MEMBER,
+      });
+
+      const state = await resolveImpersonation(buildReq({ cookie }));
+
+      expect(state.isImpersonating).toBe(true);
+      expect(state.effectiveUserId).toBe(MEMBER);
+      expect(state.claim?.leaderId).toBe(BRAND);
+    });
+
+    it("REJECTS a non-member: brand controls the org but target has no membership", async () => {
+      const cookie = await brandCookie(BRAND, MEMBER);
+      mocks.getToken.mockResolvedValue({ id: BRAND, role: "BRAND" });
+      // No membership row for this (org, creator) pair → reject.
+      mocks.prisma.brandMembership.findUnique.mockResolvedValue(null);
+      mocks.prisma.impersonationSession.findUnique.mockResolvedValue({
+        endedAt: null,
+        leaderId: BRAND,
+        creatorId: MEMBER,
+      });
+
+      const state = await resolveImpersonation(buildReq({ cookie }));
+
+      expect(state.isImpersonating).toBe(false);
+      expect(state.effectiveUserId).toBe(BRAND);
+    });
+
+    it("REJECTS another brand's creator: cookie bound to brand-A, session controls brand-B", async () => {
+      // Cookie minted for brand-A. The live session is a manager who controls a
+      // DIFFERENT brand (brand-B). The leaderId-vs-controlled-org mismatch
+      // rejects before any authority DB read — a brand cannot reach into another
+      // brand's creators even with a validly signed cookie.
+      const cookie = await brandCookie("brand-A", MEMBER);
+      mocks.getToken.mockResolvedValue({ id: MGR, role: "MANAGER" });
+      mocks.prisma.$queryRaw.mockResolvedValue([{ brandId: "brand-B" }]);
+
+      const state = await resolveImpersonation(buildReq({ cookie }));
+
+      expect(state.isImpersonating).toBe(false);
+      expect(state.effectiveUserId).toBe(MGR);
+      expect(
+        mocks.prisma.impersonationSession.findUnique,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("REJECTS a stolen cookie: brand cookie held by an unrelated session user", async () => {
+      const cookie = await brandCookie(BRAND, MEMBER);
+      // A different live user holds the cookie and controls no matching org.
+      mocks.getToken.mockResolvedValue({ id: "thief-7", role: "BRAND" });
+
+      const state = await resolveImpersonation(buildReq({ cookie }));
+
+      expect(state.isImpersonating).toBe(false);
+      expect(state.effectiveUserId).toBe("thief-7");
+      expect(
+        mocks.prisma.impersonationSession.findUnique,
+      ).not.toHaveBeenCalled();
+    });
+
+    it("REJECTS when the brand impersonation audit row is ended", async () => {
+      const cookie = await brandCookie(BRAND, MEMBER);
+      mocks.getToken.mockResolvedValue({ id: BRAND, role: "BRAND" });
+      mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "bm-1" });
+      mocks.prisma.impersonationSession.findUnique.mockResolvedValue({
+        endedAt: new Date(),
+        leaderId: BRAND,
+        creatorId: MEMBER,
+      });
+
+      const state = await resolveImpersonation(buildReq({ cookie }));
+
+      expect(state.isImpersonating).toBe(false);
+      expect(state.effectiveUserId).toBe(BRAND);
+    });
+  });
+
   describe("endImpersonation", () => {
     async function freshSignedCookie(): Promise<string> {
       mocks.prisma.user.findUnique.mockResolvedValueOnce({
@@ -424,6 +566,38 @@ describe("lib/community/impersonation", () => {
         }),
       );
       expect(res).toBeNull();
+    });
+
+    it("403s non-GET on a BRAND api path while impersonating (org-agnostic block)", () => {
+      // The read-only block keys off cookie presence + method, NOT orgType or
+      // path, so a brand impersonator is blocked from mutating /api/brand routes
+      // exactly like a community impersonator. This is the same boundary the
+      // middleware enforces for every /api/ request.
+      for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+        const res = assertNotImpersonatingMutation(
+          buildReq({
+            method,
+            cookie: "anything",
+            path: "/api/brand/creators/creator-1/remove",
+          }),
+        );
+        expect(res!.status).toBe(403);
+      }
+    });
+
+    it("does NOT exempt the BRAND start route — it is only reachable WITHOUT a cookie", () => {
+      // Starting brand impersonation is a POST, but it is initiated before any
+      // rc_impersonate cookie exists, so the block never applies. Once a cookie
+      // IS present, even the start route is correctly blocked (only the exit
+      // route is exempt) — preventing nesting/re-entry while impersonating.
+      const res = assertNotImpersonatingMutation(
+        buildReq({
+          method: "POST",
+          cookie: "anything",
+          path: "/api/brand/impersonate/creator-1",
+        }),
+      );
+      expect(res!.status).toBe(403);
     });
   });
 });
