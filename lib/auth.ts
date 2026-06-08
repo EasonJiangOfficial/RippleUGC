@@ -2,10 +2,10 @@ import { NextAuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import { prisma } from "@/lib/prisma";
-import bcrypt from "bcryptjs";
-import { checkRateLimit } from "@/lib/rate-limit";
 import { recordAlert } from "@/lib/alerts/record";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
+import { verifyCredentials } from "@/lib/auth/credentials";
+import { passesTwoFactorGate } from "@/lib/auth/authorize-gate";
 
 /**
  * Redirect target returned from the `signIn` callback when the Google-linking
@@ -76,32 +76,31 @@ export const authOptions: NextAuthOptions = {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) return null;
-
-        // Redis-backed rate limit (works across all instances, unlike middleware in-memory check)
-        const rl = await checkRateLimit(`login:${credentials.email}`, {
-          maxRequests: 10,
-          windowSec: 900,
-          failClosed: true,
-        });
-        if (!rl.allowed) return null;
-
-        const user = await prisma.user.findUnique({
-          where: { email: credentials.email },
-        });
-
-        if (!user || !user.passwordHash) return null;
-
-        if (!user.emailVerified) return null;
-
-        const valid = await bcrypt.compare(
-          credentials.password,
-          user.passwordHash
+      async authorize(credentials, req) {
+        // Step 1: shared credential check (rate limit + email-verified gate +
+        // bcrypt). Identical to the check /api/auth/2fa/start runs, so the two
+        // can never drift.
+        const result = await verifyCredentials(
+          credentials?.email,
+          credentials?.password,
         );
-        if (!valid) return null;
+        if (!result.ok) return null;
 
-        return { id: user.id, email: user.email, name: user.name, image: user.image, role: user.role, adminRole: (user as { adminRole?: string }).adminRole ?? "USER", onboardingCompleted: user.onboardingCompleted, orgType: (user as { orgType?: string }).orgType ?? "BRAND" };
+        // Step 2: the 2FA device gate. The credential login MUST come from a
+        // trusted device (TrustedDevice row + matching IP) OR carry a fresh
+        // "2fa-passed" flag set by /api/auth/2fa/verify. Without this, a caller
+        // could skip the email-code step by invoking signIn("credentials")
+        // directly. Scoped to this Credentials provider only — Google OAuth
+        // logins go through the `signIn` callback and never reach here, so they
+        // are not gated. Fail-closed: if the gate can't confirm the device,
+        // deny (return null) and force the user back through /2fa/start.
+        const passed = await passesTwoFactorGate(
+          result.user.id,
+          req?.headers as Record<string, unknown> | undefined,
+        );
+        if (!passed) return null;
+
+        return result.user;
       },
     }),
   ],
