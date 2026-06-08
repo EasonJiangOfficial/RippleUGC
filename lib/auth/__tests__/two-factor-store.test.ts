@@ -67,6 +67,8 @@ import {
   verifyCode,
   setPassedFlag,
   hasPassedFlag,
+  setLoginCountedMarker,
+  hasLoginCountedMarker,
   hashCode,
   __setRedisForTests,
   MAX_ATTEMPTS,
@@ -186,5 +188,32 @@ describe("2fa-passed flag", () => {
     await setPassedFlag("user-1", DEVICE);
     expect(await hasPassedFlag("user-2", DEVICE)).toBe(false);
     expect(await hasPassedFlag("user-1", "other-device")).toBe(false);
+  });
+});
+
+describe("login-counted marker", () => {
+  it("is absent by default", async () => {
+    expect(await hasLoginCountedMarker("user-1", DEVICE)).toBe(false);
+  });
+
+  it("is present after setLoginCountedMarker", async () => {
+    await setLoginCountedMarker("user-1", DEVICE);
+    expect(await hasLoginCountedMarker("user-1", DEVICE)).toBe(true);
+  });
+
+  it("is scoped per (userId, deviceId)", async () => {
+    await setLoginCountedMarker("user-1", DEVICE);
+    expect(await hasLoginCountedMarker("user-2", DEVICE)).toBe(false);
+    expect(await hasLoginCountedMarker("user-1", "other-device")).toBe(false);
+  });
+
+  it("does NOT collide with the 2fa-passed flag (distinct key namespace)", async () => {
+    // The marker and the passed flag share (userId, deviceId) but must be
+    // independent — setting one must not imply the other.
+    await setLoginCountedMarker("user-1", DEVICE);
+    expect(await hasPassedFlag("user-1", DEVICE)).toBe(false);
+    fake.store.clear();
+    await setPassedFlag("user-1", DEVICE);
+    expect(await hasLoginCountedMarker("user-1", DEVICE)).toBe(false);
   });
 });

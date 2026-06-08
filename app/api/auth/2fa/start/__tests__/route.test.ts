@@ -21,6 +21,7 @@ const mockVerifyCredentials = vi.hoisted(() => vi.fn());
 const mockIsRecognized = vi.hoisted(() => vi.fn());
 const mockTouchDevice = vi.hoisted(() => vi.fn());
 const mockStoreCode = vi.hoisted(() => vi.fn());
+const mockSetLoginCountedMarker = vi.hoisted(() => vi.fn());
 const mockSendEmail = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/rate-limit", () => ({
@@ -36,6 +37,7 @@ vi.mock("@/lib/auth/device", () => ({
 }));
 vi.mock("@/lib/auth/two-factor-store", () => ({
   storeCode: (...a: unknown[]) => mockStoreCode(...a),
+  setLoginCountedMarker: (...a: unknown[]) => mockSetLoginCountedMarker(...a),
   // generateCode (in two-factor.ts) imports CODE_LENGTH from this module.
   CODE_LENGTH: 6,
 }));
@@ -69,6 +71,7 @@ beforeEach(() => {
   mockVerifyCredentials.mockResolvedValue(OK_USER);
   mockIsRecognized.mockResolvedValue({ recognized: false, knownDeviceNewIp: false });
   mockStoreCode.mockResolvedValue(undefined);
+  mockSetLoginCountedMarker.mockResolvedValue(undefined);
   mockSendEmail.mockResolvedValue(undefined);
   mockTouchDevice.mockResolvedValue(undefined);
 });
@@ -83,6 +86,40 @@ describe("POST /api/auth/2fa/start", () => {
     expect(mockStoreCode).not.toHaveBeenCalled();
     expect(mockSendEmail).not.toHaveBeenCalled();
     expect(mockTouchDevice).toHaveBeenCalledTimes(1);
+  });
+
+  it("recognized device → sets the login-counted marker so authorize won't double-count", async () => {
+    // Codex finding #1: the recognized path counts a slot (via verifyCredentials)
+    // but sets NO 2fa-passed flag. It MUST set the login-counted marker keyed by
+    // (userId, deviceId) so the downstream signIn skips counting.
+    mockIsRecognized.mockResolvedValue({ recognized: true, knownDeviceNewIp: false });
+    const res = await POST(req({ email: "user@example.com", password: "pw" }));
+    expect(res.status).toBe(200);
+    expect(mockSetLoginCountedMarker).toHaveBeenCalledTimes(1);
+    const [userId, deviceId] = mockSetLoginCountedMarker.mock.calls[0];
+    expect(userId).toBe("u1");
+    expect(typeof deviceId).toBe("string");
+    expect((deviceId as string).length).toBeGreaterThan(0);
+  });
+
+  it("unrecognized device → ALSO sets the login-counted marker (start counted the slot)", async () => {
+    // The 2fa_required branch counts a slot too; mark it so authorize doesn't
+    // count again even before /2fa/verify sets the 2fa-passed flag.
+    const res = await POST(req({ email: "user@example.com", password: "pw" }));
+    expect(res.status).toBe(200);
+    expect(mockSetLoginCountedMarker).toHaveBeenCalledTimes(1);
+    const [userId, deviceId] = mockSetLoginCountedMarker.mock.calls[0];
+    expect(userId).toBe("u1");
+    // Same deviceId the code was stored under, so authorize's (userId,deviceId)
+    // lookup matches.
+    const [, storedDeviceId] = mockStoreCode.mock.calls[0];
+    expect(deviceId).toBe(storedDeviceId);
+  });
+
+  it("invalid credentials → does NOT set the login-counted marker", async () => {
+    mockVerifyCredentials.mockResolvedValue({ ok: false, reason: "invalid" });
+    await POST(req({ email: "user@example.com", password: "bad" }));
+    expect(mockSetLoginCountedMarker).not.toHaveBeenCalled();
   });
 
   it("known device from a NEW IP → ok, no code (device-only recognition)", async () => {

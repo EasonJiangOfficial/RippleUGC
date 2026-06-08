@@ -1,16 +1,23 @@
 /**
- * End-to-end rate-limit metering for credential login (Bugbot fix).
+ * End-to-end rate-limit metering for credential login (Codex fix).
  *
  * Goal: every GENUINE login attempt consumes the per-email login limiter
- * EXACTLY once, on BOTH paths, and the /2fa/start password oracle stays metered:
+ * EXACTLY once, on ALL THREE paths, and the /2fa/start password oracle stays
+ * metered:
  *
  *   - DIRECT trusted-device login (signIn straight to NextAuth `authorize`, no
  *     /2fa/start): authorize is the password-submission point → 1 slot.
- *   - FULL 2FA login (/2fa/start → /2fa/verify → signIn): /2fa/start counts 1
- *     slot; authorize PEEKS (does not count) because the 2fa-passed flag is
- *     present → 1 slot total.
+ *   - NEW-DEVICE 2FA login (/2fa/start → /2fa/verify → signIn): /2fa/start
+ *     counts 1 slot; /2fa/verify PEEKS (countTowardRateLimit:false); authorize
+ *     PEEKS (does not count) because the 2fa-passed flag is present → 1 slot.
+ *   - RECOGNIZED-device login (/2fa/start → signIn, no /2fa/verify): /2fa/start
+ *     counts 1 slot AND sets the login-counted marker; authorize sees the marker
+ *     (NO passed flag exists on this path) and does not count → 1 slot. Without
+ *     the marker authorize would double-count (Codex finding #1).
  *   - The oracle /2fa/start always counts → repeated probing exhausts the
  *     bucket (stays metered).
+ *   - Fail-closed: if authorize's own count crosses the cap (a close race after
+ *     its peek), authorize DENIES rather than letting the login through.
  *
  * Strategy: drive the REAL verifyCredentials / countLoginAttempt /
  * authorizeCredentials count-vs-peek logic against a STATEFUL in-memory fake of
@@ -67,6 +74,7 @@ vi.mock("@/lib/alerts/record", () => ({ recordAlert: vi.fn() }));
 // authorize's device gate + flag check are mocked — this suite is about
 // COUNTING, not the gate decision. hasPassedFlag drives the count branch.
 const mockHasPassedFlag = vi.hoisted(() => vi.fn());
+const mockHasLoginCountedMarker = vi.hoisted(() => vi.fn());
 const mockPassesGate = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/auth/authorize-gate", () => ({
   passesTwoFactorGate: (...a: unknown[]) => mockPassesGate(...a),
@@ -74,6 +82,7 @@ vi.mock("@/lib/auth/authorize-gate", () => ({
 }));
 vi.mock("@/lib/auth/two-factor-store", () => ({
   hasPassedFlag: (...a: unknown[]) => mockHasPassedFlag(...a),
+  hasLoginCountedMarker: (...a: unknown[]) => mockHasLoginCountedMarker(...a),
 }));
 
 import { verifyCredentials } from "@/lib/auth/credentials";
@@ -109,6 +118,7 @@ beforeEach(() => {
   mockBcryptCompare.mockResolvedValue(true);
   mockPassesGate.mockResolvedValue(true);
   mockHasPassedFlag.mockResolvedValue(false);
+  mockHasLoginCountedMarker.mockResolvedValue(false);
 });
 
 describe("login metering — direct trusted-device path", () => {
@@ -157,6 +167,69 @@ describe("login metering — full 2FA path", () => {
     mockHasPassedFlag.mockResolvedValue(true);
     await authorizeCredentials(CREDS, REQ);
     expect(slots.get(LOGIN_KEY) ?? 0).toBe(0); // funnel already counted elsewhere
+  });
+});
+
+describe("login metering — recognized-device path (Codex finding #1)", () => {
+  it("start(+1, sets marker) → signIn → authorize(marker present, +0) = ONE slot total", async () => {
+    // 1) /2fa/start verifies WITH counting (recognized device still counts the
+    //    slot) → 1 slot, and sets the login-counted marker (modeled below).
+    const started = await startVerify();
+    expect(started.ok).toBe(true);
+    expect(slots.get(LOGIN_KEY)).toBe(1);
+
+    // 2) Recognized device sets NO 2fa-passed flag (no /2fa/verify) but DOES set
+    //    the login-counted marker.
+    mockHasPassedFlag.mockResolvedValue(false);
+    mockHasLoginCountedMarker.mockResolvedValue(true);
+
+    // 3) signIn → authorize sees the marker → no additional slot.
+    const user = await authorizeCredentials(CREDS, REQ);
+    expect(user).toMatchObject({ id: "u1" });
+    expect(slots.get(LOGIN_KEY)).toBe(1); // still exactly one
+  });
+
+  it("WITHOUT the marker (pre-fix behavior) authorize would have double-counted", async () => {
+    // Sanity guard: prove the marker is load-bearing. With NEITHER signal,
+    // authorize counts → a recognized login would have spent TWO slots.
+    await startVerify(); // start: 1 slot
+    mockHasPassedFlag.mockResolvedValue(false);
+    mockHasLoginCountedMarker.mockResolvedValue(false); // marker absent
+    await authorizeCredentials(CREDS, REQ);
+    expect(slots.get(LOGIN_KEY)).toBe(2); // the bug the marker prevents
+  });
+});
+
+describe("login metering — fail-closed on race (Codex finding #3)", () => {
+  it("denies when the bucket is already full (the peek inside authorize trips)", async () => {
+    slots.set(LOGIN_KEY, LOGIN_MAX); // already at the cap
+    const denied = await authorizeCredentials(CREDS, REQ);
+    expect(denied).toBeNull();
+    expect(slots.get(LOGIN_KEY)).toBe(LOGIN_MAX); // no extra slot recorded
+  });
+
+  it("denies when a concurrent login fills the last slot BETWEEN the peek and the count", async () => {
+    // The race finding #3 closes: authorize's peek passes (one slot free), then
+    // a concurrent login consumes that last slot before authorize's own count
+    // runs, so the count comes back over-limit. Pre-fill to one below the cap and
+    // simulate the concurrent consumer firing on the consuming checkRateLimit
+    // call (the count) but not the peek.
+    slots.set(LOGIN_KEY, LOGIN_MAX - 1); // one free slot
+    const rl = await import("@/lib/rate-limit");
+    const checkSpy = vi.mocked(rl.checkRateLimit);
+    let firstConsume = true;
+    checkSpy.mockImplementationOnce(async (key: string, o) => {
+      if (firstConsume) {
+        firstConsume = false;
+        // Concurrent login grabs the last slot right before our count.
+        consume(key, o.maxRequests);
+      }
+      return consume(key, o.maxRequests);
+    });
+    const denied = await authorizeCredentials(CREDS, REQ);
+    // authorize's count saw the bucket full → returned not-allowed → deny.
+    expect(denied).toBeNull();
+    expect(mockPassesGate).not.toHaveBeenCalled(); // bailed before the gate
   });
 });
 

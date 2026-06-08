@@ -67,8 +67,14 @@ export async function POST(req: NextRequest) {
 
   const { email, password, code } = parsed.data;
 
-  // Re-verify the password so a leaked code alone can't trust a device.
-  const result = await verifyCredentials(email, password);
+  // Re-verify the password so a leaked code alone can't trust a device. PEEK
+  // the per-email login limiter (countTowardRateLimit:false): /2fa/start already
+  // spent this login's single slot. Counting again here would make a full 2FA
+  // login spend two slots (start + verify). The peek still denies an
+  // already-tripped limit, so we don't fail open.
+  const result = await verifyCredentials(email, password, {
+    countTowardRateLimit: false,
+  });
   if (!result.ok) {
     if (result.reason === "rate_limited") {
       return NextResponse.json(

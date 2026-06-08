@@ -85,6 +85,20 @@ describe("POST /api/auth/2fa/verify", () => {
     expect(setCookie).toContain("rc_device=");
   });
 
+  it("PEEKS the per-email login limiter (start already counted this login)", async () => {
+    // Codex finding #2: /2fa/start already spent this login's single slot, so
+    // verify must re-verify the password WITHOUT consuming another slot — else a
+    // full 2FA login spends two slots (start + verify). It passes
+    // countTowardRateLimit:false (a peek that still denies an already-tripped
+    // limit).
+    await POST(await req(GOOD));
+    expect(mockVerifyCredentials).toHaveBeenCalledWith(
+      "user@example.com",
+      "pw",
+      { countTowardRateLimit: false },
+    );
+  });
+
   it("verifies the code under the SAME deviceId from the cookie", async () => {
     await POST(await req(GOOD, { rawDeviceId: "specific-device" }));
     expect(mockVerifyCode).toHaveBeenCalledWith(

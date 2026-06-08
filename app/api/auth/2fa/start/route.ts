@@ -37,7 +37,7 @@ import {
 } from "@/lib/auth/device-cookie";
 import { isDeviceRecognized, touchDevice } from "@/lib/auth/device";
 import { generateCode } from "@/lib/auth/two-factor";
-import { storeCode } from "@/lib/auth/two-factor-store";
+import { storeCode, setLoginCountedMarker } from "@/lib/auth/two-factor-store";
 import { sendTwoFactorCodeEmail } from "@/lib/email/two-factor";
 
 const bodySchema = z.object({
@@ -117,6 +117,14 @@ export async function POST(req: NextRequest) {
     }
     return res;
   };
+
+  // This route already consumed exactly one per-email login slot via the
+  // default (counting) verifyCredentials above. Mark (userId, deviceId) as
+  // "login-counted" so the NextAuth signIn that follows does NOT count a second
+  // slot for the same login. This is essential for the RECOGNIZED path: it sets
+  // NO 2fa-passed flag (no /2fa/verify), so without this marker `authorize`
+  // would see no flag and double-count. Set on BOTH counting branches.
+  await setLoginCountedMarker(userId, deviceId);
 
   if (recognition.recognized) {
     // Known device (device-only, any IP) → no code. Refresh lastIp/lastSeenAt

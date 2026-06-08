@@ -13,6 +13,13 @@
  *     consumed by NextAuth `authorize`, so a freshly-verified device can
  *     complete the NextAuth signIn that immediately follows verification
  *     even before its TrustedDevice row is committed/visible.
+ *  4. The "login-counted" marker — a short-lived marker set by /2fa/start when
+ *     it has ALREADY spent a per-email login limiter slot for this login (both
+ *     the recognized-"ok" branch and the "2fa_required" branch consume a slot
+ *     via verifyCredentials). NextAuth `authorize` reads it so the downstream
+ *     signIn does not count a SECOND slot for the same login. Distinct from the
+ *     2fa-passed flag because a RECOGNIZED device never goes through /2fa/verify
+ *     (no passed flag is ever set), yet start still counted it.
  *
  * All keys are namespaced under `2fa:` so they never collide with the rate
  * limiter's `rl:` keys.
@@ -34,6 +41,14 @@ export const MAX_ATTEMPTS = 5;
  * flag can't be replayed minutes later.
  */
 export const PASSED_FLAG_TTL_SEC = 5 * 60; // 5 min
+/**
+ * Lifetime of the "login-counted" marker (seconds). Mirrors the 2fa-passed flag
+ * — just long enough for the client to call NextAuth signIn right after
+ * /2fa/start returns, so `authorize` sees that this login was already metered
+ * and does not count a second slot. Short so it can't suppress metering for a
+ * later, unrelated login attempt from the same device.
+ */
+export const LOGIN_COUNTED_TTL_SEC = 5 * 60; // 5 min
 
 // ─── Redis client (lazy, fail-closed at the call site) ───────────────────────
 
@@ -84,6 +99,9 @@ function attemptsKey(email: string, deviceId: string): string {
 }
 function passedKey(userId: string, deviceId: string): string {
   return `2fa:passed:${userId}:${deviceId}`;
+}
+function loginCountedKey(userId: string, deviceId: string): string {
+  return `2fa:login-counted:${userId}:${deviceId}`;
 }
 
 // ─── Code lifecycle ──────────────────────────────────────────────────────────
@@ -189,5 +207,40 @@ export async function hasPassedFlag(
 ): Promise<boolean> {
   const client = getRedis();
   const v = await client.get(passedKey(userId, deviceId));
+  return v === "1";
+}
+
+// ─── "login-counted" marker ──────────────────────────────────────────────────
+
+/**
+ * Mark that /2fa/start has already spent a per-email login limiter slot for
+ * this (userId, deviceId). The very next NextAuth signIn reads this and skips
+ * counting so the same login is metered exactly once. Set by BOTH /2fa/start
+ * branches that count a slot (recognized-"ok" and "2fa_required").
+ */
+export async function setLoginCountedMarker(
+  userId: string,
+  deviceId: string,
+): Promise<void> {
+  const client = getRedis();
+  await client.set(
+    loginCountedKey(userId, deviceId),
+    "1",
+    "EX",
+    LOGIN_COUNTED_TTL_SEC,
+  );
+}
+
+/**
+ * Whether a fresh "login-counted" marker exists for (userId, deviceId).
+ * Read-only — like the 2fa-passed flag it self-expires; we don't consume it so
+ * a transient retry of the signIn within the short window still skips counting.
+ */
+export async function hasLoginCountedMarker(
+  userId: string,
+  deviceId: string,
+): Promise<boolean> {
+  const client = getRedis();
+  const v = await client.get(loginCountedKey(userId, deviceId));
   return v === "1";
 }

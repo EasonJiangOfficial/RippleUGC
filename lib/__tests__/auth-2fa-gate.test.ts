@@ -11,19 +11,25 @@
  *   4. NOT gate the Google provider (it has no authorize; its login flows
  *      through the signIn callback, which is not 2FA-gated).
  *
- * Rate-limit metering (Bugbot fix) — `authorize` MUST count the per-email login
+ * Rate-limit metering (Codex fix) — `authorize` MUST count the per-email login
  * limiter EXACTLY once per genuine login:
  *   5. it PEEKS the credentials (countTowardRateLimit:false → one bcrypt, no
  *      slot spent up front),
- *   6. a DIRECT trusted-device login (no fresh 2fa-passed flag) consumes one
- *      slot here via countLoginAttempt (this is its password-submission point),
- *   7. a FULL 2FA login (fresh 2fa-passed flag present) does NOT count again —
- *      it already counted at /2fa/start,
- *   8. an over-limit peek denies WITHOUT recording an extra slot.
+ *   6. a DIRECT trusted-device login (no 2fa-passed flag AND no login-counted
+ *      marker) consumes one slot here via countLoginAttempt (this is its
+ *      password-submission point),
+ *   7. a FULL 2FA login does NOT count again — it already counted at /2fa/start.
+ *      This holds whether the funnel left a 2fa-passed flag (unrecognized path)
+ *      OR only a login-counted marker (recognized path, which never sets a
+ *      passed flag) — authorize reads BOTH,
+ *   8. an over-limit peek denies WITHOUT recording an extra slot,
+ *   9. when authorize DOES count and the count comes back over-limit (a close
+ *      race crossed the cap after the peek), it DENIES (fail-closed).
  *
  * Mocks verifyCredentials/countLoginAttempt, passesTwoFactorGate +
- * deviceIdFromHeaders, and hasPassedFlag so we test the wiring + metering
- * decision, not the underlying checks (those have their own suites).
+ * deviceIdFromHeaders, hasPassedFlag + hasLoginCountedMarker so we test the
+ * wiring + metering decision, not the underlying checks (those have their own
+ * suites).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -36,6 +42,7 @@ const mockCountLoginAttempt = vi.hoisted(() => vi.fn());
 const mockPassesGate = vi.hoisted(() => vi.fn());
 const mockDeviceIdFromHeaders = vi.hoisted(() => vi.fn());
 const mockHasPassedFlag = vi.hoisted(() => vi.fn());
+const mockHasLoginCountedMarker = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth/credentials", () => ({
   verifyCredentials: (...a: unknown[]) => mockVerifyCredentials(...a),
@@ -47,6 +54,7 @@ vi.mock("@/lib/auth/authorize-gate", () => ({
 }));
 vi.mock("@/lib/auth/two-factor-store", () => ({
   hasPassedFlag: (...a: unknown[]) => mockHasPassedFlag(...a),
+  hasLoginCountedMarker: (...a: unknown[]) => mockHasLoginCountedMarker(...a),
 }));
 // Prisma + alerts are imported by lib/auth.ts but not exercised here.
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
@@ -76,6 +84,7 @@ beforeEach(() => {
   // direct trusted-device path (which must count here).
   mockDeviceIdFromHeaders.mockResolvedValue("dev-raw");
   mockHasPassedFlag.mockResolvedValue(false);
+  mockHasLoginCountedMarker.mockResolvedValue(false);
 });
 
 describe("authorizeCredentials — 2FA gate", () => {
@@ -140,6 +149,42 @@ describe("authorizeCredentials — rate-limit metering (Bugbot fix)", () => {
     expect(user).toMatchObject({ id: "u1" });
     // The funnel already metered at /2fa/start — authorize must not double-count.
     expect(mockCountLoginAttempt).not.toHaveBeenCalled();
+  });
+
+  it("RECOGNIZED-device 2FA login (login-counted marker, NO passed flag) does NOT count again", async () => {
+    // Codex finding #1: the recognized path through /2fa/start counts the slot
+    // and sets ONLY the login-counted marker (never a 2fa-passed flag). authorize
+    // must read that marker and skip counting, else it double-counts.
+    mockHasPassedFlag.mockResolvedValue(false);
+    mockHasLoginCountedMarker.mockResolvedValue(true);
+    const user = await authorize();
+    expect(user).toMatchObject({ id: "u1" });
+    expect(mockCountLoginAttempt).not.toHaveBeenCalled();
+  });
+
+  it("reads the login-counted marker for the resolved user + the cookie's deviceId", async () => {
+    await authorize();
+    expect(mockHasLoginCountedMarker).toHaveBeenCalledWith("u1", "dev-raw");
+  });
+
+  it("counts when NEITHER the passed flag NOR the login-counted marker is present", async () => {
+    mockHasPassedFlag.mockResolvedValue(false);
+    mockHasLoginCountedMarker.mockResolvedValue(false);
+    await authorize();
+    expect(mockCountLoginAttempt).toHaveBeenCalledTimes(1);
+  });
+
+  it("DENIES (fail-closed) when authorize counts and the count comes back over-limit", async () => {
+    // Codex finding #3: a close race can cross the cap between the peek and the
+    // count. The count's result must be honoured — deny rather than fail open.
+    mockHasPassedFlag.mockResolvedValue(false);
+    mockHasLoginCountedMarker.mockResolvedValue(false);
+    mockCountLoginAttempt.mockResolvedValue(false); // count reports over-limit
+    expect(await authorize()).toBeNull();
+    // It still attempted the count exactly once, but the gate is never consulted
+    // because we bailed on the over-limit count.
+    expect(mockCountLoginAttempt).toHaveBeenCalledTimes(1);
+    expect(mockPassesGate).not.toHaveBeenCalled();
   });
 
   it("checks the 2fa-passed flag for the resolved user + the cookie's deviceId", async () => {

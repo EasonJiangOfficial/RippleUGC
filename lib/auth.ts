@@ -13,7 +13,7 @@ import {
   passesTwoFactorGate,
   deviceIdFromHeaders,
 } from "@/lib/auth/authorize-gate";
-import { hasPassedFlag } from "@/lib/auth/two-factor-store";
+import { hasPassedFlag, hasLoginCountedMarker } from "@/lib/auth/two-factor-store";
 
 /**
  * Redirect target returned from the `signIn` callback when the Google-linking
@@ -71,19 +71,25 @@ interface AuthorizeRequest {
  *      this provider only — Google OAuth flows through the `signIn` callback and
  *      is never gated.
  *
- * Rate-limit metering (Bugbot fix): every real login attempt must count against
+ * Rate-limit metering (Codex fix): every real login attempt must count against
  * the per-email login limiter EXACTLY once.
- *   - A full 2FA login already spent its slot at /api/auth/2fa/start (which sets
- *     the "2fa-passed" flag). When that flag is present here we PEEK the limiter
- *     (countTowardRateLimit:false) so the same login isn't metered twice.
- *   - A DIRECT trusted-device login never hits /2fa/start, so no flag exists.
- *     This `authorize` call IS the password-submission point, so we consume one
- *     slot here. We can't pass the right boolean to verifyCredentials up front
- *     (the flag is keyed by userId, which only the credential lookup yields), so
- *     we PEEK the credentials first (one bcrypt, no slot spent) and then, when
- *     no fresh flag is present, spend exactly one slot via `countLoginAttempt`
- *     — mirroring /2fa/start, which counts every non-over-limit attempt
- *     regardless of password validity.
+ *   - A full 2FA login already spent its slot at /api/auth/2fa/start (which both
+ *     counts the slot AND sets a short-lived "login-counted" marker, and — on
+ *     the unrecognized path — /api/auth/2fa/verify sets a "2fa-passed" flag).
+ *     When EITHER marker is present here we must NOT count again.
+ *   - A RECOGNIZED-device login through /2fa/start sets the "login-counted"
+ *     marker but NO 2fa-passed flag (it never visits /2fa/verify). Reading only
+ *     the passed flag would miss it and double-count; we read BOTH.
+ *   - A DIRECT trusted-device login never hits /2fa/start, so neither marker
+ *     exists. This `authorize` call IS the password-submission point, so we
+ *     consume one slot here. We can't pass the right boolean to verifyCredentials
+ *     up front (the markers are keyed by userId, which only the credential lookup
+ *     yields), so we PEEK the credentials first (one bcrypt, no slot spent) and
+ *     then, when no fresh marker is present, spend exactly one slot via
+ *     `countLoginAttempt` — mirroring /2fa/start, which counts every
+ *     non-over-limit attempt regardless of password validity. We HONOUR that
+ *     count's result: if a close race pushed it over the limit, we deny rather
+ *     than fail open.
  *
  * Returns the session user on success, or null (NextAuth renders a generic
  * "invalid" error and re-shows the login page) on any failure.
@@ -105,19 +111,26 @@ export async function authorizeCredentials(
   // Already over the limit (the peek tripped) → deny without recording more.
   if (!result.ok && result.reason === "rate_limited") return null;
 
-  // A fresh 2fa-passed flag means this login was already counted at /2fa/start
-  // (the 2FA funnel). It only exists for a resolved user + a valid device
-  // cookie; an invalid/unverified attempt can't legitimately carry one.
+  // A fresh marker means /2fa/start already counted this login. Either marker
+  // suffices: the "2fa-passed" flag (set by /2fa/verify on the unrecognized
+  // path) OR the "login-counted" marker (set by /2fa/start on BOTH paths,
+  // including the recognized one that never sets a passed flag). Both only exist
+  // for a resolved user + a valid device cookie; an invalid/unverified attempt
+  // can't legitimately carry one.
   const rawDeviceId = await deviceIdFromHeaders(req?.headers);
   const funnelAlreadyCounted =
     result.ok && rawDeviceId
-      ? await hasPassedFlag(result.user.id, rawDeviceId)
+      ? (await hasPassedFlag(result.user.id, rawDeviceId)) ||
+        (await hasLoginCountedMarker(result.user.id, rawDeviceId))
       : false;
 
-  // No flag → this is the metering point for this login. Spend exactly one slot
-  // (we already confirmed via the peek that we're under the limit).
+  // No marker → this is the metering point for this login. Spend exactly one
+  // slot. The earlier peek confirmed we were under the limit, but a concurrent
+  // login on the same email could have crossed it in between; honour this
+  // count's result and DENY when it reports over-limit (fail-closed, no race
+  // window to fail open).
   if (!funnelAlreadyCounted) {
-    await countLoginAttempt(credentials?.email);
+    if (!(await countLoginAttempt(credentials?.email))) return null;
   }
 
   if (!result.ok) return null;
