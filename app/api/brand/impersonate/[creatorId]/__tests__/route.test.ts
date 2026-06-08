@@ -25,6 +25,7 @@ import { NextRequest } from "next/server";
 
 const mockRequireBrandSession = vi.hoisted(() => vi.fn());
 const mockStartImpersonation = vi.hoisted(() => vi.fn());
+const mockUserFindUnique = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/brand-auth", () => ({
   requireBrandSession: () => mockRequireBrandSession(),
@@ -32,6 +33,9 @@ vi.mock("@/lib/brand-auth", () => ({
 vi.mock("@/lib/community", () => ({
   startImpersonation: (orgId: string, creatorId: string) =>
     mockStartImpersonation(orgId, creatorId),
+}));
+vi.mock("@/lib/prisma", () => ({
+  prisma: { user: { findUnique: (args: unknown) => mockUserFindUnique(args) } },
 }));
 
 import { POST } from "@/app/api/brand/impersonate/[creatorId]/route";
@@ -76,6 +80,9 @@ const signedCookie = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: the resolved org is a real BRAND (non-community), so the brand-only
+  // gate passes through to startImpersonation.
+  mockUserFindUnique.mockResolvedValue({ orgType: "BRAND" });
 });
 
 describe("POST /api/brand/impersonate/[creatorId] · auth", () => {
@@ -224,5 +231,19 @@ describe("POST /api/brand/impersonate/[creatorId] · cannot target a non-member 
     // so cross-org targeting is impossible: a non-member or another brand's
     // creator both fall through startImpersonation's membership 404 here.
     expect(mockStartImpersonation).toHaveBeenCalledWith("brand-1", "creator-a");
+  });
+});
+
+describe("POST /api/brand/impersonate/[creatorId] · brand-only (rejects COMMUNITY org)", () => {
+  it("returns 403 when the resolved org is a COMMUNITY — must use the community route (Codex)", async () => {
+    // requireBrandSession admits any role=BRAND user, and a COMMUNITY org is also
+    // role=BRAND. The brand route must reject it so a community can't impersonate
+    // via the brand path (it has its own requireCommunityLeader-gated route).
+    mockRequireBrandSession.mockResolvedValue(ownerOk);
+    mockUserFindUnique.mockResolvedValue({ orgType: "COMMUNITY" });
+
+    const res = await POST(req(), ctx("creator-a"));
+    expect(res.status).toBe(403);
+    expect(mockStartImpersonation).not.toHaveBeenCalled();
   });
 });

@@ -30,12 +30,29 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { startImpersonation } from "@/lib/community";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
+import { prisma } from "@/lib/prisma";
 
 type Params = { params: Promise<{ creatorId: string }> };
 
 export async function POST(_req: NextRequest, { params }: Params) {
   const brand = await requireBrandSession();
   if (brand.error) return brand.error;
+
+  // Brand-ONLY: requireBrandSession admits any role=BRAND user — but a COMMUNITY
+  // org is ALSO role=BRAND (orgType="COMMUNITY"). A community must use its own
+  // /api/community/impersonate route (guarded by requireCommunityLeader), never
+  // this brand path. Assert the resolved org is a real BRAND (Codex).
+  const org = await prisma.user.findUnique({
+    where: { id: brand.brandId! },
+    select: { orgType: true },
+  });
+  if (org?.orgType === COMMUNITY_ORG_TYPE) {
+    return NextResponse.json(
+      { error: "Use the community view-as for community organizations" },
+      { status: 403 },
+    );
+  }
 
   const { creatorId } = await params;
   if (!creatorId) {
