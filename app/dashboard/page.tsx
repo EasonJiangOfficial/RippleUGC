@@ -52,6 +52,13 @@ import {
 } from "lucide-react";
 import { PostCard } from "@/components/posts/PostCard";
 import { NotificationInbox } from "@/components/notifications/NotificationInbox";
+// Direct module import (NOT the @/lib/community barrel) — this hook is
+// client-safe by construction and the barrel would drag Prisma/ioredis into
+// the browser bundle. Same import the Sidebar uses.
+import { useImpersonationStatus } from "@/lib/community/use-impersonation";
+// Greeting name selection (creator name while impersonating, else session name).
+// Lives in its own pure module so it is unit-testable without this heavy page.
+import { resolveGreetingName } from "@/lib/dashboard/greeting-name";
 
 interface DashboardData {
   scheduledCount: number;
@@ -336,6 +343,10 @@ function InstagramInsightsWidget() {
 
 export default function DashboardPage() {
   const { data: session } = useSession();
+  // Read-only "View as": when a leader impersonates a creator, the dashboard
+  // greeting (and any other identity surface) must show the CREATOR, not the
+  // leader/brand. Same hook the Sidebar uses to swap its profile name/avatar.
+  const { impersonating, name: impersonatedName } = useImpersonationStatus();
   const searchParams = useSearchParams();
   const toast = useToast();
   const [data, setData] = useState<DashboardData | null>(null);
@@ -448,7 +459,7 @@ export default function DashboardPage() {
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl 2xl:text-3xl font-bold text-themed">
-            {getGreeting()}, <span className="font-display italic text-[1.12em]">{session?.user?.name || "Creator"}</span>
+            {getGreeting()}, <span className="font-display italic text-[1.12em]">{resolveGreetingName(impersonating, impersonatedName, session?.user?.name)}</span>
           </h1>
           <p className="mt-1 text-sm text-themed-muted">
             Here&apos;s your content performance overview.
