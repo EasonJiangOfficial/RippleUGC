@@ -50,6 +50,9 @@ export async function GET(_req: NextRequest) {
           brandName: true,
           brandLogo: true,
           brandColors: true,
+          // Org sub-type drives client categorization (Communities vs Partnered
+          // Brands) and community click-through. COMMUNITY → community section.
+          orgType: true,
         },
       },
       _count: {
