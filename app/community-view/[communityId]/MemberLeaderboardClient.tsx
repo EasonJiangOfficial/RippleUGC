@@ -1,0 +1,464 @@
+"use client";
+
+/**
+ * CREATOR-FACING community leaderboard (client).
+ *
+ * Renders the ranked-by-views leaderboard of a creator's PEERS, with the
+ * viewer's own row highlighted ("You"). Tapping a member expands their video
+ * grid (thumbnails + per-video views/engagement) and a metric breakdown
+ * (avg views, cadence, engagement rate, followers, platforms).
+ *
+ * NO money anywhere — the API never sends earnings and this view never renders
+ * any. Data is fetched from the member-guarded
+ * `GET /api/community/[communityId]/members-view` (no @/lib/community barrel
+ * import — client uses API calls only). See docs/plans/community-feature.md.
+ */
+import { useEffect, useMemo, useState } from "react";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { Spinner } from "@/components/ui/Spinner";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Trophy,
+  Eye,
+  Video,
+  Users,
+  Heart,
+  Activity,
+  CalendarClock,
+  UserPlus,
+  ChevronDown,
+  AlertCircle,
+} from "lucide-react";
+import type {
+  MemberLeaderboardRow,
+  MemberVideo,
+  MemberViewResponse,
+} from "@/lib/community/member-view/types";
+
+function fmtNum(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return Math.round(n).toLocaleString();
+}
+
+function fmtPct(rate: number): string {
+  return `${(rate * 100).toFixed(1)}%`;
+}
+
+function fmtCadence(perWeek: number): string {
+  if (perWeek <= 0) return "—";
+  if (perWeek < 1) return `${perWeek.toFixed(1)}/wk`;
+  return `${perWeek.toFixed(1)}/wk`;
+}
+
+const AVATAR_SIZE: Record<8 | 10, string> = {
+  8: "w-8 h-8",
+  10: "w-10 h-10",
+};
+
+function Avatar({
+  name,
+  image,
+  size = 8,
+}: {
+  name: string | null;
+  image: string | null;
+  size?: 8 | 10;
+}) {
+  const dim = AVATAR_SIZE[size];
+  if (image) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={image}
+        alt={name ?? "Member"}
+        className={`${dim} rounded-full object-cover`}
+      />
+    );
+  }
+  return (
+    <div
+      className={`${dim} rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted`}
+    >
+      {(name ?? "?")[0]?.toUpperCase()}
+    </div>
+  );
+}
+
+function RankBadge({ rank }: { rank: number }) {
+  if (rank === 1)
+    return (
+      <span className="text-lg w-7 text-center" title="1st place">
+        &#x1F947;
+      </span>
+    );
+  if (rank === 2)
+    return (
+      <span className="text-lg w-7 text-center" title="2nd place">
+        &#x1F948;
+      </span>
+    );
+  if (rank === 3)
+    return (
+      <span className="text-lg w-7 text-center" title="3rd place">
+        &#x1F949;
+      </span>
+    );
+  return (
+    <span className="w-7 h-7 rounded-full surface-secondary flex items-center justify-center text-xs font-bold text-themed-muted">
+      {rank}
+    </span>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  icon: Icon,
+  color,
+}: {
+  label: string;
+  value: number;
+  icon: typeof Users;
+  color: string;
+}) {
+  return (
+    <div className="surface-secondary rounded-lg p-4 flex items-center gap-3">
+      <div className={`shrink-0 ${color}`}>
+        <Icon className="w-4 h-4" />
+      </div>
+      <div>
+        <p className="text-xs text-themed-dim">{label}</p>
+        <p className="text-xl font-semibold text-themed tabular-nums">
+          {fmtNum(value)}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** One labelled metric in the expanded member breakdown. */
+function MetricChip({
+  label,
+  value,
+  icon: Icon,
+}: {
+  label: string;
+  value: string;
+  icon: typeof Eye;
+}) {
+  return (
+    <div className="surface-secondary rounded-lg px-3 py-2 flex items-center gap-2 min-w-0">
+      <Icon className="w-3.5 h-3.5 text-themed-dim shrink-0" />
+      <div className="min-w-0">
+        <p className="text-[11px] text-themed-dim leading-tight">{label}</p>
+        <p className="text-sm font-semibold text-themed tabular-nums leading-tight">
+          {value}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function VideoCard({ video }: { video: MemberVideo }) {
+  return (
+    <div className="surface-secondary rounded-lg overflow-hidden flex flex-col">
+      <div className="aspect-[9/16] bg-[var(--surface-secondary)] relative">
+        {video.thumbnailUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={video.thumbnailUrl}
+            alt={video.caption ?? "Video"}
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        ) : (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <Video className="w-6 h-6 text-themed-dim" />
+          </div>
+        )}
+        <span className="absolute top-1.5 left-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
+          {video.platform}
+        </span>
+      </div>
+      <div className="p-2 flex items-center justify-between gap-2 text-xs">
+        <span className="flex items-center gap-1 text-themed font-semibold tabular-nums">
+          <Eye className="w-3 h-3 text-themed-dim" />
+          {fmtNum(video.views)}
+        </span>
+        <span className="flex items-center gap-1 text-themed-muted tabular-nums">
+          <Heart className="w-3 h-3 text-themed-dim" />
+          {fmtPct(video.engagementRate)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function MemberRow({
+  row,
+  expanded,
+  onToggle,
+}: {
+  row: MemberLeaderboardRow;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const viewerRing = row.isViewer
+    ? "ring-2 ring-[var(--primary)] ring-offset-2 ring-offset-[var(--bg)]"
+    : "";
+  return (
+    <div className={`rounded-xl ${viewerRing}`}>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${
+          row.isViewer ? "bg-[var(--primary)]/5" : "hover:bg-[var(--surface)]"
+        } ${expanded ? "rounded-t-xl" : "rounded-xl"}`}
+      >
+        <RankBadge rank={row.rank} />
+        <Avatar name={row.name} image={row.image} size={10} />
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2">
+            <p className="text-sm font-semibold text-themed truncate">
+              {row.name ?? "Creator"}
+            </p>
+            {row.isViewer && (
+              <span className="rounded-full bg-[var(--primary)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                You
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-3 text-xs text-themed-dim mt-0.5">
+            <span className="flex items-center gap-1">
+              <Video className="w-3 h-3" />
+              {row.videoCount} videos
+            </span>
+            {row.platforms.length > 0 && (
+              <span className="truncate">{row.platforms.join(" · ")}</span>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 text-sm font-semibold text-themed shrink-0">
+          <Eye className="w-3.5 h-3.5 text-themed-dim" />
+          {fmtNum(row.totalViews)}
+        </div>
+        <ChevronDown
+          className={`w-4 h-4 text-themed-dim transition-transform shrink-0 ${
+            expanded ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.22 }}
+            className="overflow-hidden"
+          >
+            <div className="px-4 pb-4 pt-1 space-y-4 border-t border-themed">
+              {/* Metric breakdown */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 pt-3">
+                <MetricChip
+                  label="Avg views"
+                  value={fmtNum(row.avgViews)}
+                  icon={Eye}
+                />
+                <MetricChip
+                  label="Engagement"
+                  value={fmtPct(row.engagementRate)}
+                  icon={Activity}
+                />
+                <MetricChip
+                  label="Cadence"
+                  value={fmtCadence(row.postsPerWeek)}
+                  icon={CalendarClock}
+                />
+                <MetricChip
+                  label="Followers"
+                  value={fmtNum(row.followers)}
+                  icon={UserPlus}
+                />
+                <MetricChip
+                  label="Videos"
+                  value={fmtNum(row.videoCount)}
+                  icon={Video}
+                />
+              </div>
+
+              {/* Video grid */}
+              {row.videos.length === 0 ? (
+                <p className="text-xs text-themed-dim italic">
+                  No videos synced yet.
+                </p>
+              ) : (
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
+                  {row.videos.slice(0, 12).map((video) => (
+                    <VideoCard key={video.id} video={video} />
+                  ))}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+export function MemberLeaderboardClient({
+  communityId,
+}: {
+  communityId: string;
+}) {
+  const [data, setData] = useState<MemberViewResponse | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!communityId) return;
+    let cancelled = false;
+    setIsLoading(true);
+    setError(null);
+
+    fetch(`/api/community/${communityId}/members-view`)
+      .then(async (res) => {
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as {
+            error?: string;
+          };
+          throw new Error(body.error ?? "Failed to load community");
+        }
+        return res.json() as Promise<MemberViewResponse>;
+      })
+      .then((payload) => {
+        if (cancelled) return;
+        setData(payload);
+        // Auto-expand the viewer's own row so they see their breakdown first.
+        const me = payload.leaderboard.find((r) => r.isViewer);
+        setExpandedId(me?.creatorId ?? null);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load community",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [communityId]);
+
+  const leaderboard = useMemo(() => data?.leaderboard ?? [], [data]);
+
+  if (isLoading && !data) {
+    return (
+      <div className="flex h-[50vh] items-center justify-center">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="max-w-md mx-auto py-16">
+        <GlassCard className="p-8 text-center space-y-3">
+          <AlertCircle className="w-10 h-10 mx-auto text-red-400" />
+          <p className="text-themed font-semibold">{error}</p>
+          <p className="text-sm text-themed-muted">
+            You can only view communities you belong to.
+          </p>
+        </GlassCard>
+      </div>
+    );
+  }
+
+  if (!data) return null;
+
+  return (
+    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-4xl mx-auto">
+      {/* Header */}
+      <div>
+        <h1 className="text-2xl font-bold text-themed">{data.communityName}</h1>
+        <p className="mt-2 text-themed-muted">
+          See how you rank against other creators in this community.
+          {data.viewerRank != null && (
+            <>
+              {" "}
+              You&rsquo;re{" "}
+              <span className="font-semibold text-themed">
+                #{data.viewerRank}
+              </span>{" "}
+              of {data.totalMembers}.
+            </>
+          )}
+        </p>
+      </div>
+
+      {/* Headline stats */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <StatCard
+          label="Members"
+          value={data.totalMembers}
+          icon={Users}
+          color="text-violet-500"
+        />
+        <StatCard
+          label="Videos"
+          value={data.totalVideos}
+          icon={Video}
+          color="text-blue-500"
+        />
+        <StatCard
+          label="Total Views"
+          value={data.totalViews}
+          icon={Eye}
+          color="text-emerald-500"
+        />
+      </div>
+
+      {/* Leaderboard */}
+      <GlassCard className="p-0 overflow-hidden">
+        <div className="px-5 py-4 border-b border-themed flex items-center gap-2">
+          <Trophy className="w-4 h-4 text-amber-500" />
+          <h2 className="text-sm font-semibold text-themed">
+            Leaderboard — ranked by views
+          </h2>
+        </div>
+
+        {leaderboard.length === 0 ? (
+          <div className="p-12 text-center">
+            <Users className="w-12 h-12 mx-auto mb-4 text-themed-dim" />
+            <p className="text-themed-muted">
+              No members with content yet — you&rsquo;re early.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-themed p-2 space-y-1">
+            {leaderboard.map((row) => (
+              <MemberRow
+                key={row.creatorId}
+                row={row}
+                expanded={expandedId === row.creatorId}
+                onToggle={() =>
+                  setExpandedId((cur) =>
+                    cur === row.creatorId ? null : row.creatorId,
+                  )
+                }
+              />
+            ))}
+          </div>
+        )}
+      </GlassCard>
+    </div>
+  );
+}
