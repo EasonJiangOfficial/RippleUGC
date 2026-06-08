@@ -1161,10 +1161,11 @@ export default function CampaignDetailPage() {
     // but guard the handler too so no stale code path can flip warmup on for a
     // non-brand-sponsored campaign. (The backend enforces this authoritatively;
     // this is the client mirror.)
-    if (!WARMUP_FEATURE_ENABLED_PUBLIC) return;
-    if (!isBrandSponsoredCampaign(campaign)) return;
-    // If enabling, check if cookies are linked first
+    // Disabling is always allowed (clears a stuck flag); only ENABLING requires
+    // the flag + a brand-sponsored campaign (Bugbot), and checks cookies first.
     if (!currentValue) {
+      if (!WARMUP_FEATURE_ENABLED_PUBLIC) return;
+      if (!isBrandSponsoredCampaign(campaign)) return;
       const account = campaign?.connectedAccounts.find((a) => a.id === accountId);
       if (account && !account.cookieLinked) {
         // Check if extension is available

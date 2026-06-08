@@ -603,9 +603,15 @@ export default function AccountsPage() {
   // warmup on. The backend route is authoritative (it re-checks brand-
   // sponsorship + the server kill-switch).
   const handleToggleAutoWarmup = async (accountId: string, currentValue: boolean) => {
-    if (!WARMUP_FEATURE_ENABLED_PUBLIC) return;
-    const account = accounts.find((a) => a.id === accountId);
-    if (!account || !isBrandSponsoredCampaign(account.campaign)) return;
+    // DISABLING (currentValue === true) is always allowed — the backend allows
+    // it too — so an account left with autoWarmup=true after moving off a brand
+    // campaign can always be cleared from the UI. Only ENABLING requires the
+    // feature flag + a brand-sponsored campaign (Bugbot).
+    if (!currentValue) {
+      if (!WARMUP_FEATURE_ENABLED_PUBLIC) return;
+      const account = accounts.find((a) => a.id === accountId);
+      if (!account || !isBrandSponsoredCampaign(account.campaign)) return;
+    }
     try {
       const res = await fetch(`/api/accounts/${accountId}/auto-warmup`, {
         method: "PATCH",
@@ -932,13 +938,16 @@ export default function AccountsPage() {
                 </div>
 
 
-                {/* Auto Warmup — RESTORED but brand-only. Rendered ONLY for an
-                    account on a brand-sponsored campaign (brandId set + the
-                    brand isn't a COMMUNITY org) AND when the feature flag is on.
-                    Own/creator-campaign accounts never see this row. The Pro
-                    plan + daily-cap checks are enforced server-side. */}
-                {WARMUP_FEATURE_ENABLED_PUBLIC &&
-                  isBrandSponsoredCampaign(account.campaign) && (
+                {/* Auto Warmup — RESTORED but brand-only. Shown to ENABLE only
+                    for an account on a brand-sponsored campaign (brandId set +
+                    not a COMMUNITY org) when the flag is on. ALSO shown whenever
+                    autoWarmup is already true — even on an own/non-sponsored
+                    campaign or with the flag off — so a stuck flag can always be
+                    turned OFF (Bugbot). The Pro + daily-cap checks are
+                    enforced server-side. */}
+                {((WARMUP_FEATURE_ENABLED_PUBLIC &&
+                  isBrandSponsoredCampaign(account.campaign)) ||
+                  account.autoWarmup) && (
                     <div className={`mt-4 p-3 rounded-lg surface-secondary border border-themed ${!isPro ? "opacity-50" : ""}`}>
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -957,7 +966,8 @@ export default function AccountsPage() {
                           )}
                         </div>
                         <div className="flex items-center gap-2">
-                          {isPro && account.cookieLinked && !account.cookieExpired && (
+                          {((isPro && account.cookieLinked && !account.cookieExpired) ||
+                            account.autoWarmup) && (
                             <Toggle
                               checked={account.autoWarmup}
                               onChange={() => handleToggleAutoWarmup(account.id, account.autoWarmup)}
