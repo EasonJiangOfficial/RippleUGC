@@ -26,6 +26,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { verifyCredentials } from "@/lib/auth/credentials";
+import { TWO_FACTOR_ENABLED } from "@/lib/feature-flags";
 import { normaliseEmail } from "@/lib/email/outbox";
 import {
   DEVICE_COOKIE,
@@ -91,6 +92,14 @@ export async function POST(req: NextRequest) {
       { error: "Invalid email or password" },
       { status: 401 },
     );
+  }
+
+  // 2FA master kill-switch OFF → the password was valid, so let the client go
+  // straight to signIn with NO emailed code (the authorize gate also passes
+  // when disabled). Credential validation above still ran, so a wrong password
+  // was already rejected with a 401.
+  if (!TWO_FACTOR_ENABLED) {
+    return NextResponse.json({ status: "ok" }, { status: 200 });
   }
 
   const userId = result.user.id;

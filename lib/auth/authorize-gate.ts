@@ -16,6 +16,7 @@
 import { DEVICE_COOKIE, verifyDeviceToken } from "@/lib/auth/device-cookie";
 import { isDeviceRecognized, touchDevice } from "@/lib/auth/device";
 import { hasPassedFlag } from "@/lib/auth/two-factor-store";
+import { TWO_FACTOR_ENABLED } from "@/lib/feature-flags";
 
 /** Parse a single cookie's value out of a raw `Cookie:` header. */
 export function readCookieFromHeader(
@@ -64,6 +65,11 @@ export async function passesTwoFactorGate(
   headers: Record<string, unknown> | undefined,
 ): Promise<boolean> {
   try {
+    // 2FA master kill-switch OFF → admit any valid-password login. The emailed
+    // second factor is bypassed entirely; credential validation (bcrypt + email-
+    // verified + rate limit) already ran upstream in verifyCredentials.
+    if (!TWO_FACTOR_ENABLED) return true;
+
     const cookieHeader =
       (headers?.["cookie"] as string | undefined) ??
       (headers?.["Cookie"] as string | undefined);
