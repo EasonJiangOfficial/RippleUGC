@@ -11,7 +11,39 @@ interface SlideoutPanelProps {
   title?: string;
   width?: string;
   children: React.ReactNode;
+  /**
+   * Stacking layer for the backdrop + panel. Defaults to the base slideout
+   * layer (`z-[100]` backdrop / `z-[101]` panel). A slideout that opens ON TOP
+   * of another slideout (e.g. the inspiration-video action slideout launched
+   * from inside the Post Planner slideout) must pass an ELEVATED layer so it
+   * renders above the parent — otherwise both panels share the base layer and
+   * the child renders behind the parent (the bug where clicking an inspiration
+   * video showed nothing). See `SLIDEOUT_LAYER_ELEVATED`.
+   */
+  layer?: SlideoutLayer;
 }
+
+/** Backdrop + panel z-index classes for one stacking layer. */
+export interface SlideoutLayer {
+  readonly backdrop: string;
+  readonly panel: string;
+}
+
+/** Base layer — every standalone slideout sits here. */
+export const SLIDEOUT_LAYER_BASE: SlideoutLayer = {
+  backdrop: "z-[100]",
+  panel: "z-[101]",
+};
+
+/**
+ * Elevated layer for a slideout opened on top of another slideout. Both
+ * classes sit strictly above the base layer's panel (`z-[101]`) so the child
+ * backdrop dims the parent panel and the child panel renders fully on top.
+ */
+export const SLIDEOUT_LAYER_ELEVATED: SlideoutLayer = {
+  backdrop: "z-[110]",
+  panel: "z-[111]",
+};
 
 /**
  * Slideout panel — rendered via React Portal at document.body so the
@@ -28,6 +60,7 @@ export function SlideoutPanel({
   title,
   width = "max-w-md",
   children,
+  layer = SLIDEOUT_LAYER_BASE,
 }: SlideoutPanelProps) {
   // Portal target — set after mount so SSR doesn't try to use document.
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
@@ -41,7 +74,7 @@ export function SlideoutPanel({
         <>
           {/* Backdrop */}
           <motion.div
-            className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm"
+            className={`fixed inset-0 ${layer.backdrop} bg-black/40 backdrop-blur-sm`}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -51,7 +84,7 @@ export function SlideoutPanel({
 
           {/* Panel */}
           <motion.div
-            className={`fixed inset-y-0 right-0 z-[101] w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)]/95 backdrop-blur-xl border-l border-themed`}
+            className={`fixed inset-y-0 right-0 ${layer.panel} w-full ${width} flex flex-col bg-white/95 dark:bg-[var(--background)]/95 backdrop-blur-xl border-l border-themed`}
             initial={{ x: "100%" }}
             animate={{ x: 0 }}
             exit={{ x: "100%" }}

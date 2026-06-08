@@ -14,6 +14,7 @@ import {
   Check,
   Loader2,
   X,
+  Link as LinkIcon,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { TikTokIcon } from "@/components/ui/PlatformIcon";
@@ -72,6 +73,23 @@ export function InspirationCard({
   );
   const [transcribing, setTranscribing] = useState(false);
   const [copied, setCopied] = useState(false);
+  // Separate from the transcript `copied` flag — this is the "copy IG/TikTok
+  // source link" affordance so the user doesn't have to open the thumbnail,
+  // land on the platform, and copy the URL by hand.
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  const handleCopyLink = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!postUrl) return;
+    try {
+      await navigator.clipboard.writeText(postUrl);
+      setLinkCopied(true);
+      toast.success("Link copied");
+      setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      toast.error("Couldn't copy link");
+    }
+  };
 
   const handleGetTranscript = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -213,9 +231,13 @@ export function InspirationCard({
           <AnimatePresence>
             {detailOpen && (
               <>
-                {/* Backdrop */}
+                {/* Backdrop — elevated layer (z-[110]) so this detail slideout
+                    renders ABOVE the Post Planner slideout (z-[101]) when it's
+                    opened from the planner's inspiration section. At the old
+                    z-[100] it rendered BEHIND the planner and the user saw
+                    nothing on click. */}
                 <motion.div
-                  className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-sm"
+                  className="fixed inset-0 z-[110] bg-black/40 backdrop-blur-sm"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
@@ -223,9 +245,9 @@ export function InspirationCard({
               onClick={() => setDetailOpen(false)}
             />
 
-            {/* Panel */}
+            {/* Panel — elevated layer (z-[111]), above the planner panel. */}
             <motion.div
-              className="fixed inset-y-0 right-0 z-[100] w-full max-w-md flex flex-col bg-white/95 dark:bg-[var(--background)]/95 backdrop-blur-xl border-l border-themed"
+              className="fixed inset-y-0 right-0 z-[111] w-full max-w-md flex flex-col bg-white/95 dark:bg-[var(--background)]/95 backdrop-blur-xl border-l border-themed"
               initial={{ x: "100%" }}
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
@@ -292,6 +314,28 @@ export function InspirationCard({
                     {timeAgo(postedAt)}
                   </span>
                 </div>
+
+                {/* Copy source link — saves the open-platform-and-copy round
+                    trip. Copies the original IG/TikTok post permalink. */}
+                {postUrl && (
+                  <button
+                    type="button"
+                    onClick={handleCopyLink}
+                    className="w-full flex items-center justify-center gap-2 surface-secondary border border-themed text-themed hover:border-blue-600/40 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors"
+                  >
+                    {linkCopied ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-500" />
+                        Link copied
+                      </>
+                    ) : (
+                      <>
+                        <LinkIcon className="w-4 h-4" />
+                        Copy {platform === "INSTAGRAM" ? "Instagram" : "TikTok"} link
+                      </>
+                    )}
+                  </button>
+                )}
 
                 {/* Metrics */}
                 <div className="grid grid-cols-3 gap-3">
