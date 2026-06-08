@@ -575,6 +575,7 @@ export async function aggregateHeroKpis(
               postedAt: true,
               connectedAccountId: true,
               manualEarningsOverride: true,
+              excludeFromEarnings: true,
               connectedAccount: { select: { userId: true } },
               unifiedVideoLink: { select: { unifiedVideoId: true } },
             },
