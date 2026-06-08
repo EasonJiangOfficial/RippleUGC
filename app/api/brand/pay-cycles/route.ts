@@ -7,28 +7,79 @@ import { toNum } from "@/lib/money";
 import { blockIfCommunityOrg } from "@/lib/community";
 
 /**
+ * A creator's payout state for a given cycle, derived from the matching
+ * Payment row (joined on payCycleId + creatorId). "PAID" means money has
+ * actually left (SENT or CONFIRMED) — those entries are NOT counted in the
+ * cycle's "total owed". Everything else is still owed.
+ */
+type PayoutStatus = "PAID" | "PENDING" | "APPROVED" | "FAILED" | "UNPAID";
+
+/** A payout counts as settled (not owed) once it is SENT or CONFIRMED. */
+function isSettled(status: string): boolean {
+  return status === "SENT" || status === "CONFIRMED";
+}
+
+/** Map a raw Payment.status to the creator-facing payout status. */
+function toPayoutStatus(paymentStatus: string | undefined): PayoutStatus {
+  if (!paymentStatus) return "UNPAID";
+  if (isSettled(paymentStatus)) return "PAID";
+  if (paymentStatus === "PENDING") return "PENDING";
+  if (paymentStatus === "APPROVED") return "APPROVED";
+  if (paymentStatus === "FAILED") return "FAILED";
+  return "UNPAID";
+}
+
+/**
  * Serialize a PayCycle (optionally with entries) — Decimal money columns
  * become plain numbers so the JSON response is client-safe (audit P1-8).
+ *
+ * `paymentStatusByCreator` maps `${payCycleId}:${creatorId}` → Payment.status
+ * so each entry can carry its payout status, and so we can compute `totalOwed`
+ * (the sum of entry.totalPay whose creator has NO settled payout yet).
  */
 function serializePayCycle<
   T extends {
+    id: string;
     totalAmount: unknown;
-    entries?: { basePay: unknown; bonusPay: unknown; totalPay: unknown }[];
+    entries?: {
+      creatorId: string;
+      basePay: unknown;
+      bonusPay: unknown;
+      totalPay: unknown;
+    }[];
   },
->(pc: T) {
+>(pc: T, paymentStatusByCreator: Map<string, string>) {
+  const entries = pc.entries
+    ? pc.entries.map((e) => {
+        const rawStatus = paymentStatusByCreator.get(`${pc.id}:${e.creatorId}`);
+        const totalPay = toNum(e.totalPay as Parameters<typeof toNum>[0]);
+        return {
+          ...e,
+          basePay: toNum(e.basePay as Parameters<typeof toNum>[0]),
+          bonusPay: toNum(e.bonusPay as Parameters<typeof toNum>[0]),
+          totalPay,
+          payoutStatus: toPayoutStatus(rawStatus),
+        };
+      })
+    : undefined;
+
+  // "Total owed" for this cycle = sum of each creator's totalPay where their
+  // payout has NOT settled (no SENT/CONFIRMED Payment). When no entries are
+  // computed yet (an OPEN cycle never recalculated), fall back to the cycle's
+  // totalAmount so the brand still sees an obligation figure.
+  let totalOwed = 0;
+  if (entries) {
+    totalOwed = entries.reduce(
+      (sum, e) => (e.payoutStatus === "PAID" ? sum : sum + e.totalPay),
+      0,
+    );
+  }
+
   return {
     ...pc,
     totalAmount: toNum(pc.totalAmount as Parameters<typeof toNum>[0]),
-    ...(pc.entries
-      ? {
-          entries: pc.entries.map((e) => ({
-            ...e,
-            basePay: toNum(e.basePay as Parameters<typeof toNum>[0]),
-            bonusPay: toNum(e.bonusPay as Parameters<typeof toNum>[0]),
-            totalPay: toNum(e.totalPay as Parameters<typeof toNum>[0]),
-          })),
-        }
-      : {}),
+    totalOwed,
+    ...(entries ? { entries } : {}),
   };
 }
 
@@ -73,7 +124,31 @@ export async function GET(req: NextRequest) {
     orderBy: { periodEnd: "desc" },
   });
 
-  return NextResponse.json(payCycles.map(serializePayCycle));
+  // Pull the Payment rows for these cycles in ONE query so each entry can carry
+  // its payout status (and so the per-cycle "total owed" excludes already-paid
+  // creators). closePayCycle creates a Payment keyed on (payCycleId, creatorId);
+  // we join on that pair. Only cycles with an id are queryable.
+  const cycleIds = payCycles.map((c) => c.id);
+  const payments = cycleIds.length === 0
+    ? []
+    : await prisma.payment.findMany({
+        where: { brandId: userId!, payCycleId: { in: cycleIds } },
+        select: { payCycleId: true, creatorId: true, status: true },
+      });
+
+  // Map `${payCycleId}:${creatorId}` → status. A (payCycleId, creatorId) pair
+  // is unique among non-null-payCycle rows (partial unique index), so the last
+  // write here is deterministic.
+  const paymentStatusByCreator = new Map<string, string>();
+  for (const p of payments) {
+    if (p.payCycleId) {
+      paymentStatusByCreator.set(`${p.payCycleId}:${p.creatorId}`, p.status);
+    }
+  }
+
+  return NextResponse.json(
+    payCycles.map((c) => serializePayCycle(c, paymentStatusByCreator)),
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -137,5 +212,9 @@ export async function POST(req: NextRequest) {
     periodEnd,
   });
 
-  return NextResponse.json(serializePayCycle(payCycle), { status: 201 });
+  // A freshly created cycle has no entries and no payments yet — pass an empty
+  // status map so totalOwed serializes to 0.
+  return NextResponse.json(serializePayCycle(payCycle, new Map()), {
+    status: 201,
+  });
 }

@@ -8,6 +8,11 @@ import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { useToast } from "@/lib/toast-context";
 import {
+  cadenceEnumToLabel,
+  cadenceLabelToEnum,
+  type PayoutCadenceLabel,
+} from "@/lib/payout-cadence";
+import {
   Building2,
   Globe,
   Image as ImageIcon,
@@ -18,6 +23,7 @@ import {
   Save,
   User,
   Hash,
+  CalendarClock,
 } from "lucide-react";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -54,6 +60,7 @@ interface BrandCampaignResponse {
   color?: string | null;
   defaultHashtags?: string | null;
   dailyVideos?: number | null;
+  payCycleFrequency?: string | null;
 }
 
 // ─── Main Component ─────────────────────────────────────────────────────────
@@ -91,6 +98,11 @@ export default function BrandSettingsPage() {
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
 
+  // Payout cadence (persisted to Campaign.payCycleFrequency via /api/brand/campaign)
+  const [payoutCadence, setPayoutCadence] =
+    useState<PayoutCadenceLabel>("Monthly");
+  const [isSavingCadence, setIsSavingCadence] = useState(false);
+
   // Danger zone
   const [deleteConfirm, setDeleteConfirm] = useState("");
 
@@ -119,6 +131,7 @@ export default function BrandSettingsPage() {
           typeof campaign.dailyVideos === "number" ? campaign.dailyVideos : 1,
       };
       setSettings(normalized);
+      setPayoutCadence(cadenceEnumToLabel(campaign.payCycleFrequency));
       setColors({
         primary: normalized.brandColors.primary,
         secondary: normalized.brandColors.secondary,
@@ -314,6 +327,39 @@ export default function BrandSettingsPage() {
       toast.error(message);
     } finally {
       setIsSavingColors(false);
+    }
+  };
+
+  // ── Payout Cadence ────────────────────────────────────────────────────
+
+  const handleSaveCadence = async () => {
+    setIsSavingCadence(true);
+    try {
+      // Map the friendly label to the Campaign.payCycleFrequency enum and
+      // persist via the existing campaign PATCH (no new endpoint, no schema
+      // change). The brand's single campaign drives autoCreatePayCycles.
+      const res = await fetch("/api/brand/campaign", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          payCycleFrequency: cadenceLabelToEnum(payoutCadence),
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({ error: "Request failed" }));
+        throw new Error(
+          typeof data.error === "string" ? data.error : "Failed to save",
+        );
+      }
+      const campaign = (await res.json()) as BrandCampaignResponse;
+      setPayoutCadence(cadenceEnumToLabel(campaign.payCycleFrequency));
+      toast.success("Payout cycle saved");
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Failed to save payout cycle";
+      toast.error(message);
+    } finally {
+      setIsSavingCadence(false);
     }
   };
 
@@ -718,6 +764,48 @@ export default function BrandSettingsPage() {
             >
               <Save className="h-4 w-4 mr-1.5" />
               Save Colors
+            </Button>
+          </div>
+        </div>
+      </GlassCard>
+
+      {/* ── Payout Cycle ───────────────────────────────────────────── */}
+      <GlassCard>
+        <div className="flex items-center gap-3 mb-6 pb-4 border-b border-themed">
+          <CalendarClock className="h-5 w-5 text-pink-500 dark:text-pink-400" />
+          <h2 className="text-base font-semibold text-themed">Payout Cycle</h2>
+        </div>
+
+        <div className="space-y-4">
+          <div>
+            <label className="text-sm text-themed-muted mb-1.5 block">
+              How often creators are paid
+            </label>
+            <select
+              value={payoutCadence}
+              onChange={(e) =>
+                setPayoutCadence(e.target.value as PayoutCadenceLabel)
+              }
+              className="glass-input w-full px-4 py-2.5 text-sm rounded-xl sm:max-w-xs"
+            >
+              <option value="Bi-weekly">Bi-weekly</option>
+              <option value="Monthly">Monthly</option>
+            </select>
+            <p className="mt-1.5 text-xs text-themed-dim">
+              Pay cycles automatically aggregate each creator&apos;s earnings
+              into a payout on this schedule.
+            </p>
+          </div>
+
+          <div className="pt-1">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleSaveCadence}
+              isLoading={isSavingCadence}
+            >
+              <Save className="h-4 w-4 mr-1.5" />
+              Save Payout Cycle
             </Button>
           </div>
         </div>
