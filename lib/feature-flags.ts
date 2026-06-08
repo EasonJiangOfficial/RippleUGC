@@ -88,3 +88,19 @@ export const WARMUP_FEATURE_ENABLED: boolean =
  */
 export const WARMUP_FEATURE_ENABLED_PUBLIC: boolean =
   process.env.NEXT_PUBLIC_WARMUP_FEATURE_ENABLED === "true";
+
+/**
+ * Email-code 2FA master kill-switch. ON by default (so removing the env keeps
+ * 2FA enabled); set `TWO_FACTOR_ENABLED=false` in the env to turn 2FA OFF
+ * entirely — credential logins then proceed on password alone, with NO emailed
+ * code on unrecognized devices.
+ *
+ * Wired at two seams: `passesTwoFactorGate` short-circuits to `true` (so the
+ * NextAuth `authorize` gate admits any valid-password login), and
+ * `POST /api/auth/2fa/start` returns `{ status: "ok" }` without sending a code.
+ * Credential VALIDATION (bcrypt + email-verified + rate limit) is unaffected —
+ * only the second factor is bypassed. Safety valve for when code-email delivery
+ * is unreliable; flip back to unset/`true` to re-enable 2FA.
+ */
+export const TWO_FACTOR_ENABLED: boolean =
+  process.env.TWO_FACTOR_ENABLED !== "false";
