@@ -20,6 +20,8 @@ import { CampaignLeaderboard } from "@/components/campaigns/CampaignLeaderboard"
 import { Toggle } from "@/components/ui/Toggle";
 import { useToast } from "@/lib/toast-context";
 import { openOAuthPopup } from "@/lib/oauth-popup";
+import { ConnectWarmupWarningModal } from "@/components/accounts/ConnectWarmupWarningModal";
+import { useConnectWithWarning } from "@/lib/hooks/useConnectWithWarning";
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
 import {
   isPfmManaged,
@@ -514,7 +516,11 @@ export default function CampaignDetailPage() {
   // synchronously here (not inside runConnectPolling) so the UI reacts
   // immediately to the click — the polling loop only fires after the
   // OAuth callback signal arrives, which can be 10s+ later.
-  const startConnect = (platform: "instagram" | "tiktok" | "youtube") => {
+  //
+  // RAW connect action — not wired to buttons directly. Every Connect /
+  // Reconnect button calls `startConnect` below, which gates this behind the
+  // warmed-up-account warning modal (shown on every connect-initiation).
+  const runConnect = (platform: "instagram" | "tiktok" | "youtube") => {
     oauthPendingRef.current = true;
     pendingPlatformRef.current = platform;
     setConnectingPlatform(
@@ -557,6 +563,13 @@ export default function CampaignDetailPage() {
     }, CONNECT_SPINNER_CAP_MS);
     connectTimersRef.current.timeouts.push(cap);
   };
+
+  // Gate every connect-initiation behind the warmed-up-account warning.
+  // `startConnect` opens the warning; only "I understand — continue" runs
+  // `runConnect` (the OAuth popup). Every Connect/Reconnect button on this
+  // page already calls `startConnect`, so all are gated automatically.
+  const { requestConnect: startConnect, modalProps: connectWarningProps } =
+    useConnectWithWarning(runConnect);
 
   // Poll after a connect completes: reconcile the PFM account, then keep
   // refetching campaign data while its feed scrapes and cross-platform
@@ -2598,6 +2611,10 @@ export default function CampaignDetailPage() {
           fetchCampaign();
         }}
       />
+
+      {/* Warmed-up-account warning — shown before every IG/TikTok/YouTube
+          connect-initiation (per-platform Connect + per-account Reconnect). */}
+      <ConnectWarmupWarningModal {...connectWarningProps} />
 
     </div>
   );
