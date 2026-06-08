@@ -232,6 +232,64 @@ export async function setCreatorPopular(input: SetPopularInput) {
   });
 }
 
+// ─── Remove from the inspiration list ────────────────────────────────────────
+
+export const removeFromInspirationSchema = z.object({
+  creatorId: z.string().trim().min(1, "creatorId is required"),
+});
+
+export type RemoveFromInspirationInput = z.infer<
+  typeof removeFromInspirationSchema
+>;
+
+export interface RemoveFromInspirationResult {
+  id: string;
+  username: string;
+  platform: "INSTAGRAM" | "TIKTOK" | "YOUTUBE";
+  isPopular: boolean;
+}
+
+/**
+ * Remove a creator from the inspiration (popular creators) list.
+ *
+ * Clears the `isPopular` flag plus its niche/rank. This is a durable removal:
+ * the daily sync worker (worker/popular-creator-daily-sync.ts) only scrapes
+ * creators where `isPopular = true`, so a removed creator will NOT be re-added
+ * by the next sync. The underlying `PublicCreator` row (and its scraped
+ * videos) is intentionally KEPT so the creator can be re-added later and so any
+ * per-campaign `InspirationSource` links that reference it are not orphaned —
+ * we only un-feature it from the public inspiration feed.
+ *
+ * Throws `Error("Creator not found")` when the id doesn't exist so the route
+ * handler can map it to a 404.
+ */
+export async function removeCreatorFromInspiration(
+  input: RemoveFromInspirationInput,
+): Promise<RemoveFromInspirationResult> {
+  const existing = await prisma.publicCreator.findUnique({
+    where: { id: input.creatorId },
+    select: { id: true },
+  });
+  if (!existing) throw new Error("Creator not found");
+
+  const creator = await prisma.publicCreator.update({
+    where: { id: input.creatorId },
+    data: {
+      isPopular: false,
+      popularNicheId: null,
+      popularRank: 0,
+    },
+    select: { id: true, username: true, platform: true, isPopular: true },
+  });
+
+  return {
+    id: creator.id,
+    username: creator.username,
+    platform: creator.platform,
+    isPopular: creator.isPopular,
+  };
+}
+
 // ─── Add (upsert) by URL or handle ──────────────────────────────────────────
 
 /**
