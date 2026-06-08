@@ -51,10 +51,21 @@ export async function POST(req: NextRequest) {
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
 
-    const updated = await prisma.user.update({
-      where: { email },
+    // Atomic consume: a conditional update matching only while the reset code is
+    // STILL present + unexpired. Exactly one of N concurrent requests replaying
+    // the same code wins (count === 1); the rest get "Incorrect code" — so a
+    // replay can't reset twice or reach device-trust twice (Codex).
+    const consumed = await prisma.user.updateMany({
+      where: {
+        email,
+        verificationCode: storedCode,
+        verificationExpiry: { gt: new Date() },
+      },
       data: { passwordHash, verificationCode: null, verificationExpiry: null },
     });
+    if (consumed.count !== 1) {
+      return NextResponse.json({ error: "Incorrect code" }, { status: 400 });
+    }
 
     // The reset code just proved ownership of this email server-side, so
     // establish this device's trust + 2fa-passed state. The post-reset auto
@@ -64,7 +75,7 @@ export async function POST(req: NextRequest) {
     // not fail the reset (worst case the next sign-in emails a code).
     const res = NextResponse.json({ message: "Password reset successful" }, { status: 200 });
     try {
-      await establishTrustedDeviceForUser(updated.id, req, res, getClientIp(req));
+      await establishTrustedDeviceForUser(user.id, req, res, getClientIp(req));
     } catch (deviceErr) {
       console.error("[reset-password] establishTrustedDevice failed (non-fatal):", deviceErr);
     }

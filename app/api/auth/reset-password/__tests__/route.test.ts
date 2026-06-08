@@ -20,7 +20,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const mockPrisma = vi.hoisted(() => ({
-  user: { findUnique: vi.fn(), update: vi.fn() },
+  user: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
 }));
 const mockCheckRateLimit = vi.hoisted(() => vi.fn());
 const mockEstablish = vi.hoisted(() => vi.fn());
@@ -64,7 +64,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockCheckRateLimit.mockResolvedValue({ allowed: true });
   mockPrisma.user.findUnique.mockResolvedValue(PENDING_USER);
-  mockPrisma.user.update.mockResolvedValue({ ...PENDING_USER });
+  mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
   mockEstablish.mockResolvedValue(undefined);
 });
 
@@ -73,9 +73,12 @@ describe("POST /api/auth/reset-password", () => {
     const res = await POST(req(GOOD));
     expect(res.status).toBe(200);
 
-    expect(mockPrisma.user.update).toHaveBeenCalledWith(
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { email: "user@example.com" },
+        where: expect.objectContaining({
+          email: "user@example.com",
+          verificationCode: expect.anything(),
+        }),
         data: expect.objectContaining({
           passwordHash: "new-hash",
           verificationCode: null,
@@ -98,7 +101,7 @@ describe("POST /api/auth/reset-password", () => {
   it("wrong code → 400, does NOT update password or establish trust", async () => {
     const res = await POST(req({ ...GOOD, code: "000000" }));
     expect(res.status).toBe(400);
-    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
     expect(mockEstablish).not.toHaveBeenCalled();
   });
 

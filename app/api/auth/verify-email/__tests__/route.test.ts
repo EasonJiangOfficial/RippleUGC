@@ -20,7 +20,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const mockPrisma = vi.hoisted(() => ({
-  user: { findUnique: vi.fn(), update: vi.fn() },
+  user: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
 }));
 const mockCheckRateLimit = vi.hoisted(() => vi.fn());
 const mockEstablish = vi.hoisted(() => vi.fn());
@@ -55,7 +55,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockCheckRateLimit.mockResolvedValue({ allowed: true });
   mockPrisma.user.findUnique.mockResolvedValue(PENDING_USER);
-  mockPrisma.user.update.mockResolvedValue({ ...PENDING_USER, emailVerified: true });
+  mockPrisma.user.updateMany.mockResolvedValue({ count: 1 });
   mockEstablish.mockResolvedValue(undefined);
 });
 
@@ -64,10 +64,13 @@ describe("POST /api/auth/verify-email", () => {
     const res = await POST(req({ email: "user@example.com", code: "123456" }));
     expect(res.status).toBe(200);
 
-    // Account marked verified.
-    expect(mockPrisma.user.update).toHaveBeenCalledWith(
+    // Account marked verified via an atomic conditional update (still-present code).
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { email: "user@example.com" },
+        where: expect.objectContaining({
+          email: "user@example.com",
+          verificationCode: expect.anything(),
+        }),
         data: expect.objectContaining({ emailVerified: true }),
       }),
     );
@@ -89,7 +92,7 @@ describe("POST /api/auth/verify-email", () => {
     const res = await POST(req({ email: "user@example.com", code: "000000" }));
     expect(res.status).toBe(400);
     expect(mockEstablish).not.toHaveBeenCalled();
-    expect(mockPrisma.user.update).not.toHaveBeenCalled();
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled();
   });
 
   it("no pending verification → 400, no trust", async () => {

@@ -48,10 +48,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Incorrect code" }, { status: 400 });
     }
 
-    const updated = await prisma.user.update({
-      where: { email },
+    // Atomic consume: a conditional update that only matches while the code is
+    // STILL present + unexpired. Exactly one of N concurrent requests replaying
+    // the same valid code wins (count === 1); the rest get "Incorrect code" —
+    // so a replay can't reach device-trust twice (Codex).
+    const consumed = await prisma.user.updateMany({
+      where: {
+        email,
+        verificationCode: storedCode,
+        verificationExpiry: { gt: new Date() },
+      },
       data: { emailVerified: true, verificationCode: null, verificationExpiry: null },
     });
+    if (consumed.count !== 1) {
+      return NextResponse.json({ error: "Incorrect code" }, { status: 400 });
+    }
 
     // Ownership of this email is now proven (the user entered the emailed code),
     // so establish this device's trust + 2fa-passed state server-side. The
@@ -62,7 +73,7 @@ export async function POST(req: NextRequest) {
     // verification (worst case the next sign-in emails a code), so we never throw.
     const res = NextResponse.json({ message: "Email verified" }, { status: 200 });
     try {
-      await establishTrustedDeviceForUser(updated.id, req, res, getClientIp(req));
+      await establishTrustedDeviceForUser(user.id, req, res, getClientIp(req));
     } catch (deviceErr) {
       console.error("[verify-email] establishTrustedDevice failed (non-fatal):", deviceErr);
     }
