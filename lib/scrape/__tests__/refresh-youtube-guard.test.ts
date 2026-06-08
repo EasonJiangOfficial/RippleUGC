@@ -1,20 +1,26 @@
 /**
- * Guard test: refreshPublicCreator must NEVER fall through to
- * scrapeTikTokInspiration() on a YOUTUBE creator (codex-review-P1-v3).
+ * Guard test: refreshPublicCreator must SKIP a YOUTUBE creator gracefully and
+ * must NEVER fall through to scrapeTikTokInspiration() on it.
  *
  * Background: the original implementation was `if INSTAGRAM { ... } else { TikTok }`,
  * which meant a YOUTUBE PublicCreator row would be silently scraped as TikTok.
- * The fix narrowed the else to an explicit `else if (TIKTOK)` and added an
- * explicit YOUTUBE branch that throws.
+ * That was first fixed by an explicit YOUTUBE branch that THREW. The throw,
+ * however, surfaced a red error to users (worker job failure / 500 from the
+ * scrape routes) for a platform we never intend to scrape per-account. The
+ * current behavior is a graceful no-op SKIP: YouTube returns a clean
+ * success-shaped result (no `error`, no scrapeError write, 0 videos) so any
+ * already-queued YOUTUBE jobs drain silently. YouTube view counts stay current
+ * via the official-API view-sync path, not via this scraper.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const findUniqueMock = vi.hoisted(() => vi.fn());
+const updateMock = vi.hoisted(() => vi.fn(async () => ({})));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
     publicCreator: {
       findUnique: findUniqueMock,
-      update: vi.fn(),
+      update: updateMock,
     },
     publicCreatorVideo: {
       // refreshPublicCreator queries this to build the incremental-sync
@@ -54,7 +60,7 @@ beforeEach(() => {
 });
 
 describe("refreshPublicCreator — platform guard", () => {
-  it("returns an explicit error and does NOT call the TikTok scraper for a YOUTUBE creator", async () => {
+  it("SKIPS a YOUTUBE creator gracefully: no error, no scraper call, no scrapeError write", async () => {
     findUniqueMock.mockResolvedValueOnce({
       id: "c-yt",
       platform: "YOUTUBE",
@@ -64,12 +70,22 @@ describe("refreshPublicCreator — platform guard", () => {
 
     const result = await refreshPublicCreator("c-yt");
 
-    expect(result.error).toMatch(/not yet implemented|YOUTUBE/i);
+    // Clean success-shaped result — no error surfaced to the worker / UI.
+    expect(result.error).toBeUndefined();
+    expect(result.platform).toBe("YOUTUBE");
+    expect(result.username).toBe("mkbhd");
+    expect(result.videosFound).toBe(0);
+
+    // No platform scraper is ever invoked for YouTube.
     expect(tiktokScrape).not.toHaveBeenCalled();
     expect(igWeb).not.toHaveBeenCalled();
     expect(igRapid).not.toHaveBeenCalled();
     expect(igGraph).not.toHaveBeenCalled();
     expect(igCreatorPostsRapid).not.toHaveBeenCalled();
+
+    // The skip returns early — it must NOT write a scrapeError (which would
+    // render as a red error) nor stamp lastScrapedAt.
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it("still routes TIKTOK to the TikTok scraper", async () => {

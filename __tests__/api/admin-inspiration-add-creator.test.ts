@@ -330,8 +330,11 @@ describe("PUT /api/admin/inspiration — add creator by URL or handle", () => {
     expect(scrapeQueueAdd).not.toHaveBeenCalled();
   });
 
-  // codex-review-P1-v3: YouTube creators are saved but NOT enqueued
-  it("YouTube creators are saved with an explanatory scrapeError, never enqueued", async () => {
+  // YouTube creators are saved but NOT enqueued (per-account scraping is not
+  // implemented for YouTube). We no longer write a scrapeError — that field
+  // renders as a red error on the creator card, and a not-scraped-by-design
+  // YouTube row is not an error. The `note` carries the admin context instead.
+  it("YouTube creators are saved without a scrapeError and are never enqueued", async () => {
     const res = await PUT(makeReq({ url: "https://youtube.com/@mkbhd" }));
     expect(res.status).toBe(200);
     const body = await res.json();
@@ -340,7 +343,9 @@ describe("PUT /api/admin/inspiration — add creator by URL or handle", () => {
       username: "mkbhd",
     });
     expect(body.queued).toBe(false);
-    expect(body.creator.scrapeError).toMatch(/YouTube scraping is not yet/);
+    // No red error surfaced for a YouTube row.
+    expect(body.creator.scrapeError ?? null).toBeNull();
+    // Informational note still returned for admin context.
     expect(body.note).toMatch(/YouTube scraping is not yet/);
     // The TikTok/IG scrape queue must NEVER be called for a YouTube row —
     // otherwise the worker would fall through to scrapeTikTokInspiration().

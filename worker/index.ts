@@ -2014,7 +2014,11 @@ cron.schedule("0 * * * *", () => {
       console.log("[cron] Queuing daily public creator inspiration refresh...");
 
       const { scrapeQueue } = await import("@/lib/queue");
+      // Skip YouTube creators — the per-account scraper is not implemented for
+      // YouTube, so enqueueing them would only produce a skipped no-op job.
+      // YouTube view counts stay current via the official-API view-sync path.
       const creators = await prisma.publicCreator.findMany({
+        where: { platform: { not: "YOUTUBE" } },
         orderBy: { lastScrapedAt: "asc" },
         take: settings.inspirationMaxScrapePerRun,
         select: { id: true, username: true, platform: true },

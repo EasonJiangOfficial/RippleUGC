@@ -151,18 +151,15 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 400 });
   }
 
-  // YouTube short-circuit: don't enqueue, record explanatory scrapeError.
+  // YouTube short-circuit: don't enqueue a scrape (the per-account scraper is
+  // not implemented for YouTube). The row is saved for niche/popular curation.
+  // We intentionally do NOT write scrapeError here — that field renders as a
+  // red error on the creator card, and a not-scraped-by-design YouTube row is
+  // not an error. The informational `note` is returned in the API response for
+  // admin context only.
   if (result.creator.platform === "YOUTUBE") {
-    try {
-      await prisma.publicCreator.update({
-        where: { id: result.creator.id },
-        data: { scrapeError: YOUTUBE_SCRAPER_PENDING_MESSAGE },
-      });
-    } catch {
-      // Best-effort.
-    }
     return NextResponse.json({
-      creator: { ...result.creator, scrapeError: YOUTUBE_SCRAPER_PENDING_MESSAGE },
+      creator: result.creator,
       alreadyExisted: result.alreadyExisted,
       queued: false,
       note: YOUTUBE_SCRAPER_PENDING_MESSAGE,
