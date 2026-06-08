@@ -395,7 +395,7 @@ export default function AdminManageTab({
                   onClick={() => onTogglePlan(u.id, u.plan)}
                   disabled={togglingPlanId === u.id}
                   className={`px-2 py-0.5 rounded-full text-xs font-medium cursor-pointer hover:opacity-80 transition-opacity disabled:opacity-50 ${
-                    u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
+                    u.plan === "ADMIN" ? "bg-red-500/20 text-red-300" : u.plan === "MAX" ? "bg-violet-500/20 text-violet-300" : u.plan === "PRO" ? "bg-amber-500/20 text-amber-300" : "bg-zinc-500/20 text-themed-muted"
                   }`}
                   title={`Plan (billing tier) — click to cycle: ${u.plan} → ${u.plan === "FREE" ? "PRO" : u.plan === "PRO" ? "ADMIN" : "FREE"}`}
                 >
