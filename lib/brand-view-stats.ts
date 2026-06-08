@@ -39,6 +39,14 @@ export async function aggregateMemberViewStats(
    * `postedAt`). When provided, only dated posts on/after `since` are counted.
    */
   since?: Date,
+  /**
+   * Optional BRAND scope. When set, only posts on accounts attached to a
+   * `Campaign` owned by this brand (`connectedAccount.campaign.brandId ===
+   * scopeBrandId`) are counted — so a brand dashboard never sees a creator's
+   * reach from ANOTHER brand's campaign (or from a campaign-less account).
+   * Omit for the community dashboard (counts ALL the member's synced content).
+   */
+  scopeBrandId?: string,
 ): Promise<MemberViewAggregate> {
   const byCreator = new Map<string, MemberViewStats>();
   if (creatorIds.length === 0) {
@@ -50,6 +58,7 @@ export async function aggregateMemberViewStats(
       connectedAccount: {
         userId: { in: [...creatorIds] },
         disconnectedAt: null,
+        ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
       },
       ...(since ? { postedAt: { gte: since } } : {}),
     },
