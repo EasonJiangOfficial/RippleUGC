@@ -183,3 +183,100 @@ describe("GET /api/brand/creators/[id]/videos — computed pay", () => {
     expect(body.totalEarnings).toBe(25);
   });
 });
+
+describe("GET /api/brand/creators/[id]/videos — aggregate bonus (Codex #221)", () => {
+  it("applies ONE aggregate view bonus, not a per-video bonus (no double-count)", async () => {
+    // Each video INDIVIDUALLY clears the 100k tier; the old per-video code
+    // would have paid the $100 bonus TWICE. The bonus must be ONE aggregate
+    // line, and per-video rows carry bonusPay: 0.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "pp-a", viewCount: 120000 }),
+      pp({ id: "pp-b", viewCount: 150000 }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    expect(body.videos).toHaveLength(2);
+    // No per-video bonus — it lives on the aggregate `bonus` line only.
+    expect(body.videos.every((v: { bonusPay: number }) => v.bonusPay === 0)).toBe(
+      true,
+    );
+    // ONE bonus tier ($100), not two.
+    expect(body.bonus.amount).toBe(100);
+    expect(body.bonus.mode).toBe("REPLACE");
+    expect(body.bonus.totalViews).toBe(270000);
+    // REPLACE: max(baseSum=50, bonus=100) = 100. NOT 50 + 100 + 100.
+    expect(body.totalEarnings).toBe(100);
+  });
+
+  it("aggregates views so a tier is reached only across videos, never per-video", async () => {
+    // Neither video reaches 100k alone (old per-video bonus = 0), but summed
+    // they cross the tier → the aggregate bonus pays $100.
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "pp-a", viewCount: 60000 }),
+      pp({ id: "pp-b", viewCount: 60000 }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    expect(body.bonus.totalViews).toBe(120000);
+    expect(body.bonus.amount).toBe(100);
+    // REPLACE: max(baseSum=50, bonus=100) = 100.
+    expect(body.totalEarnings).toBe(100);
+  });
+
+  it("STACK mode adds the single aggregate bonus on top of summed base pay", async () => {
+    mocks.getOrCreateBrandCampaign.mockResolvedValue({
+      id: "camp-1",
+      paymentPerVideo: 25,
+      basePayMinViews: 1000,
+      viewBonuses: [{ views: 100000, bonus: 100 }],
+      viewBonusMode: "STACK",
+    });
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "pp-a", viewCount: 120000 }),
+      pp({ id: "pp-b", viewCount: 150000 }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    expect(body.bonus.mode).toBe("STACK");
+    expect(body.bonus.amount).toBe(100);
+    // STACK: baseSum(50) + ONE bonus(100) = 150 — bonus added ONCE.
+    expect(body.totalEarnings).toBe(150);
+    expect(body.bonus.basePay).toBe(50);
+  });
+
+  it("excluded video's views do NOT count toward the aggregate bonus", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "pp-keep", viewCount: 60000 }),
+      // Excluded — its 60k views must not push the aggregate over the tier.
+      pp({ id: "pp-x", viewCount: 60000, excludeFromEarnings: true }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    expect(body.bonus.totalViews).toBe(60000);
+    expect(body.bonus.amount).toBe(0);
+    // Only the kept video's base pay; no bonus tier reached.
+    expect(body.totalEarnings).toBe(25);
+  });
+
+  it("override video pays its override but its views still feed the aggregate bonus", async () => {
+    mocks.prisma.platformPost.findMany.mockResolvedValue([
+      pp({ id: "pp-ov", viewCount: 60000, manualEarningsOverride: 40 }),
+      pp({ id: "pp-base", viewCount: 60000 }),
+    ]);
+    const res = await GET(req(), params());
+    const body = await res.json();
+
+    // Summed views (120k) clear the tier even though neither alone does.
+    expect(body.bonus.totalViews).toBe(120000);
+    expect(body.bonus.amount).toBe(100);
+    // basePay line = override(40) + base(25) = 65.
+    expect(body.bonus.basePay).toBe(65);
+    // REPLACE: max(base+override=65, bonus=100)=100, + overrideSum already in
+    // base... canonical: max(baseSum=25, bonus=100)=100, + overrideSum(40)=140.
+    expect(body.totalEarnings).toBe(140);
+  });
+});

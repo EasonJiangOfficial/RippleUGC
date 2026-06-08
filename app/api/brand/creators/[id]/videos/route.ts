@@ -22,11 +22,13 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@prisma/client";
 import { toNum, roundCents } from "@/lib/money";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
-
-interface ViewBonus {
-  views: number;
-  bonus: number;
-}
+import {
+  resolveRowRate,
+  computeAggregatePay,
+  type ViewBonus,
+  type FallbackRate,
+  type AggregateVideoInput,
+} from "@/lib/pay-aggregate";
 
 interface VideoBreakdownRow {
   // For a cross-platform group this is the UnifiedVideo id; for a standalone
@@ -48,8 +50,15 @@ interface VideoBreakdownRow {
   postedAt: string; // best platform's postedAt
   excluded: boolean;
   hasOverride: boolean;
+  // Per-video base pay (the gated per-video rate, or the override amount when
+  // this video has a manual override). The view bonus is NOT per-video — it is
+  // a single aggregate line on the response (`bonus`), matching how
+  // lib/pay-cycle-service.ts actually pays. `bonusPay` here is therefore always
+  // 0 and is kept only for response-shape back-compat.
   basePay: number;
   bonusPay: number;
+  // This video's own contribution: the override amount, or the gated base pay.
+  // Does NOT include the shared aggregate bonus.
   totalPay: number;
 }
 
@@ -77,11 +86,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   // Fallback rate config (current campaign rate) — used when a row carries no
   // pay-rate snapshot (legacy posts) or for bonus tiers.
-  const fallbackPaymentPerVideo = toNum(campaign.paymentPerVideo);
-  const fallbackBasePayMinViews = campaign.basePayMinViews;
-  const fallbackViewBonuses =
-    (campaign.viewBonuses as ViewBonus[] | null) ?? [];
-  const fallbackViewBonusMode = campaign.viewBonusMode;
+  const fallbackRate: FallbackRate = {
+    paymentPerVideo: toNum(campaign.paymentPerVideo),
+    basePayMinViews: campaign.basePayMinViews,
+    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
+    viewBonusMode: campaign.viewBonusMode,
+  };
 
   // Only posts on accounts that belong to THIS creator AND THIS brand's
   // campaign — the no-IDOR scope.
@@ -111,32 +121,6 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
   type Row = (typeof platformPosts)[number];
 
-  function resolveRowRate(row: Row): {
-    paymentPerVideo: number;
-    basePayMinViews: number;
-    viewBonuses: ViewBonus[];
-    viewBonusMode: string;
-  } {
-    const bonuses = (row.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
-    const hasSnapshot =
-      row.paymentPerVideoSnapshot !== null ||
-      (bonuses !== null && bonuses.length > 0);
-    if (hasSnapshot) {
-      return {
-        paymentPerVideo: toNum(row.paymentPerVideoSnapshot),
-        basePayMinViews: row.basePayMinViewsSnapshot,
-        viewBonuses: bonuses ?? [],
-        viewBonusMode: row.viewBonusModeSnapshot,
-      };
-    }
-    return {
-      paymentPerVideo: fallbackPaymentPerVideo,
-      basePayMinViews: fallbackBasePayMinViews,
-      viewBonuses: fallbackViewBonuses,
-      viewBonusMode: fallbackViewBonusMode,
-    };
-  }
-
   // Group rows by unifiedVideoId (cross-platform), falling back to the post id
   // for unmatched rows — exactly like the pay-cycle grouping.
   const groups = new Map<string, Row[]>();
@@ -148,40 +132,43 @@ export async function GET(_req: NextRequest, { params }: Params) {
     groups.set(key, list);
   }
 
+  // Build the per-video breakdown rows AND the parallel AggregateVideoInput[]
+  // that feeds the SHARED canonical pay helper. The breakdown shows each
+  // video's OWN contribution (gated base pay, or the override amount); the
+  // view bonus is a SINGLE aggregate line (computeAggregatePay), exactly how
+  // lib/pay-cycle-service.ts actually pays. Previously this route applied a
+  // bonus tier PER VIDEO then summed, so the breakdown disagreed with the
+  // payout (Codex #221).
   const videos: VideoBreakdownRow[] = [];
+  const aggregateInputs: AggregateVideoInput[] = [];
+
   for (const [, rows] of groups) {
     // Best (most-viewed) platform row drives the pay structure.
     const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
-    const rate = resolveRowRate(best);
+    const rate = resolveRowRate(best, fallbackRate);
     const excluded = rows.some((r) => r.excludeFromEarnings);
-    const override = rows.find((r) => r.manualEarningsOverride !== null)
-      ?.manualEarningsOverride ?? null;
+    const override =
+      rows.find((r) => r.manualEarningsOverride !== null)
+        ?.manualEarningsOverride ?? null;
 
+    aggregateInputs.push({
+      bestViews: best.viewCount,
+      rate,
+      override,
+      excluded,
+      postedAt: best.postedAt,
+    });
+
+    // This video's OWN contribution (no aggregate bonus): the override amount,
+    // or the gated per-video base pay. Excluded → $0.
     let basePay = new Prisma.Decimal(0);
-    let bonusPay = new Prisma.Decimal(0);
-    let totalPay = new Prisma.Decimal(0);
-
+    let videoTotal = new Prisma.Decimal(0);
     if (!excluded) {
       if (override !== null) {
-        // Override wins — bypasses base/bonus entirely.
-        totalPay = override;
-      } else {
-        if (best.viewCount >= rate.basePayMinViews) {
-          basePay = new Prisma.Decimal(rate.paymentPerVideo);
-        }
-        const sortedBonuses = [...rate.viewBonuses].sort(
-          (a, b) => b.views - a.views,
-        );
-        for (const tier of sortedBonuses) {
-          if (best.viewCount >= tier.views) {
-            bonusPay = new Prisma.Decimal(tier.bonus);
-            break;
-          }
-        }
-        totalPay =
-          rate.viewBonusMode === "REPLACE"
-            ? Prisma.Decimal.max(basePay, bonusPay)
-            : basePay.plus(bonusPay);
+        videoTotal = override;
+      } else if (best.viewCount >= rate.basePayMinViews) {
+        basePay = new Prisma.Decimal(rate.paymentPerVideo);
+        videoTotal = basePay;
       }
     }
 
@@ -204,8 +191,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
       excluded,
       hasOverride: override !== null,
       basePay: roundCents(toNum(basePay)),
-      bonusPay: roundCents(toNum(bonusPay)),
-      totalPay: roundCents(toNum(totalPay)),
+      // The view bonus is aggregate, never per-video — see `bonus` below.
+      bonusPay: 0,
+      totalPay: roundCents(toNum(videoTotal)),
     });
   }
 
@@ -214,13 +202,22 @@ export async function GET(_req: NextRequest, { params }: Params) {
     (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime(),
   );
 
-  const totalEarnings = roundCents(
-    videos.reduce((sum, v) => sum + v.totalPay, 0),
-  );
+  // The canonical creator-level total — the SAME number the pay cycle pays.
+  const agg = computeAggregatePay(aggregateInputs);
 
   return NextResponse.json({
     videos,
-    totalEarnings,
+    totalEarnings: roundCents(toNum(agg.totalPay)),
+    // The ONE aggregate view bonus for this period (matched on the creator's
+    // summed non-excluded best-platform views), shown as its own line so the
+    // breakdown reconciles to totalEarnings under both REPLACE and STACK.
+    bonus: {
+      amount: roundCents(toNum(agg.bonusPay)),
+      mode: agg.bonusMode,
+      // Sum of per-video base pay (+ overrides) the bonus is compared against.
+      basePay: roundCents(toNum(agg.basePay)),
+      totalViews: agg.totalViews,
+    },
     rate: {
       paymentPerVideo: toNum(campaign.paymentPerVideo),
       basePayMinViews: campaign.basePayMinViews,

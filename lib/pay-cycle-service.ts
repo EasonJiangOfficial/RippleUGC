@@ -2,11 +2,13 @@ import { prisma } from "@/lib/prisma";
 import { Prisma, type PayCycle } from "@prisma/client";
 import { addWeeks } from "date-fns";
 import { toNum } from "@/lib/money";
-
-interface ViewBonus {
-  views: number;
-  bonus: number;
-}
+import {
+  resolveRowRate,
+  computeAggregatePay,
+  type ViewBonus,
+  type FallbackRate,
+  type AggregateVideoInput,
+} from "@/lib/pay-aggregate";
 
 export async function createPayCycle(params: {
   campaignId: string;
@@ -50,10 +52,12 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
   const { campaign } = payCycle;
   // campaign.paymentPerVideo is a Decimal column — collapse to a plain number
   // for the per-video rate (a single rate; accumulation below uses Decimal).
-  const fallbackPaymentPerVideo = toNum(campaign.paymentPerVideo);
-  const fallbackBasePayMinViews = campaign.basePayMinViews;
-  const fallbackViewBonuses = (campaign.viewBonuses as ViewBonus[] | null) ?? [];
-  const fallbackViewBonusMode = campaign.viewBonusMode;
+  const fallbackRate: FallbackRate = {
+    paymentPerVideo: toNum(campaign.paymentPerVideo),
+    basePayMinViews: campaign.basePayMinViews,
+    viewBonuses: (campaign.viewBonuses as ViewBonus[] | null) ?? [],
+    viewBonusMode: campaign.viewBonusMode,
+  };
 
   const posts = await prisma.scheduledPost.findMany({
     where: {
@@ -139,42 +143,8 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
     platformPostMap.set(`${row.connectedAccountId}:${row.platformPostId}`, row);
   }
 
-  /**
-   * Resolve the pay rate for a SINGLE platform-post row from its snapshot,
-   * falling back to the campaign's current rate when the row has no snapshot
-   * (legacy posts pre-Apr 2026) or the row is missing. Each row keeps the rate
-   * active when it synced, so a mid-cycle rate change applies only to posts
-   * after it.
-   */
-  type PlatformPostRow = (typeof platformPostRows)[number];
-  function resolveRowRate(row: PlatformPostRow | undefined): {
-    paymentPerVideo: number;
-    basePayMinViews: number;
-    viewBonuses: ViewBonus[];
-    viewBonusMode: string;
-  } {
-    if (row) {
-      const bonuses = (row.viewBonusesSnapshot as ViewBonus[] | null) ?? null;
-      const hasSnapshot =
-        row.paymentPerVideoSnapshot !== null ||
-        (bonuses !== null && bonuses.length > 0);
-      if (hasSnapshot) {
-        return {
-          // Decimal snapshot column → plain number for this single rate.
-          paymentPerVideo: toNum(row.paymentPerVideoSnapshot),
-          basePayMinViews: row.basePayMinViewsSnapshot,
-          viewBonuses: bonuses ?? [],
-          viewBonusMode: row.viewBonusModeSnapshot,
-        };
-      }
-    }
-    return {
-      paymentPerVideo: fallbackPaymentPerVideo,
-      basePayMinViews: fallbackBasePayMinViews,
-      viewBonuses: fallbackViewBonuses,
-      viewBonusMode: fallbackViewBonusMode,
-    };
-  }
+  // resolveRowRate + the aggregate-bonus math now live in lib/pay-aggregate.ts
+  // so this calc and the brand-facing breakdown can never diverge.
 
   // Group every published platform row into VIDEO groups, keyed by the
   // cross-platform matcher's unifiedVideoId (so the SAME video on IG + TikTok
@@ -223,7 +193,7 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
         // the legacy PostTarget.viewCount only when there is no linked
         // PlatformPost row (or, defensively, when the row carries no count).
         viewCount: row?.viewCount ?? target.viewCount ?? 0,
-        rate: resolveRowRate(row),
+        rate: resolveRowRate(row, fallbackRate),
         override: row?.manualEarningsOverride ?? null,
         excluded: row?.excludeFromEarnings ?? false,
         postedAt: row?.postedAt ?? null,
@@ -253,94 +223,34 @@ export async function calculatePayCycleEntries(payCycleId: string): Promise<void
   });
 
   for (const [creatorId, groups] of creatorVideoGroups) {
-    let videoCount = 0;
-    let qualifiedVideoCount = 0;
-    let totalViews = 0;
-    // Money accumulators are Prisma.Decimal — exact, no float drift (audit
-    // P1-8). overrideSum sums manual per-video overrides; basePaySum sums
-    // per-video base pay (each video at its best platform's snapshot rate).
-    let overrideSum = new Prisma.Decimal(0);
-    let basePaySum = new Prisma.Decimal(0);
-    // The cycle's bonus tier table is snapshotted DETERMINISTICALLY from the
-    // chronologically-latest video's rate (the "latest deal"). Previously this
-    // was last-write-wins over the Map's insertion order, which is the DB-
-    // arbitrary order of the unordered scheduledPost.findMany — so a brand
-    // editing tiers mid-cycle could make two recomputes of identical data pay
-    // different bonuses. We track the latest-postedAt non-excluded group here.
-    let bonusTiers: ViewBonus[] = [];
-    let bonusMode = "REPLACE";
-    let bonusTierAt: Date | null = null;
-    let bonusTierSeen = false;
-
+    // Collapse each video group to its best (most-viewed) platform row, then
+    // hand the set to the SHARED aggregate-pay helper. The per-video bonus +
+    // base + override math (and the deterministic latest-deal tier table) live
+    // in lib/pay-aggregate.ts so this calc and the brand-facing breakdown can
+    // never diverge.
+    const videoInputs: AggregateVideoInput[] = [];
     for (const [, rows] of groups) {
       // The platform with the MOST views drives this video's pay structure
       // (base-pay qualification, tier table, and the views it contributes to
       // the creator's aggregate) — never the sum across platforms.
       const best = rows.reduce((a, b) => (b.viewCount > a.viewCount ? b : a));
-      const bestViews = best.viewCount;
-
-      // A video the creator excluded from earnings is paid $0 and its views do
-      // NOT count toward the bonus aggregate — mirroring /api/finances, which
-      // zeroes totalEarned for excluded videos. We treat the group as excluded
-      // when ANY of its platform rows is flagged (same as finances'
-      // `posts.some(p => p.excludeFromEarnings)`). Skip it entirely: no
-      // videoCount, no views, no override pay, no base pay, no tier-table vote.
-      if (rows.some((r) => r.excluded)) {
-        continue;
-      }
-
-      videoCount += 1;
-      totalViews += bestViews;
-
-      // Vote this group's snapshot into the cycle's bonus-tier table only if it
-      // is the chronologically-latest one seen so far. Rows with a null
-      // postedAt (legacy, no snapshot) only win when nothing dated has been
-      // seen yet, so any dated deal deterministically beats them.
-      const at = best.postedAt;
-      const isLater =
-        !bonusTierSeen ||
-        (at !== null && (bonusTierAt === null || at.getTime() > bonusTierAt.getTime()));
-      if (isLater) {
-        bonusTiers = best.rate.viewBonuses;
-        bonusMode = best.rate.viewBonusMode;
-        bonusTierAt = at;
-        bonusTierSeen = true;
-      }
-
-      // A manual override on ANY of the video's platform rows sets its pay.
-      const override = rows.find((r) => r.override !== null)?.override ?? null;
-      if (override !== null) {
-        overrideSum = overrideSum.plus(override);
-        continue;
-      }
-
-      if (bestViews >= best.rate.basePayMinViews) {
-        qualifiedVideoCount += 1;
-        basePaySum = basePaySum.plus(best.rate.paymentPerVideo);
-      }
+      videoInputs.push({
+        bestViews: best.viewCount,
+        rate: best.rate,
+        // A manual override on ANY of the video's platform rows sets its pay.
+        override: rows.find((r) => r.override !== null)?.override ?? null,
+        // Excluded when ANY of its platform rows is flagged (mirrors finances'
+        // `posts.some(p => p.excludeFromEarnings)`).
+        excluded: rows.some((r) => r.excluded),
+        postedAt: best.postedAt,
+      });
     }
 
-    // Bonus tier matches on aggregated views. Override posts still contribute
-    // views to the aggregate but their pay is the override (no double counting).
-    let calcBonusPay = new Prisma.Decimal(0);
-    const sortedBonuses = [...bonusTiers].sort((a, b) => b.views - a.views);
-    for (const tier of sortedBonuses) {
-      if (totalViews >= tier.views) {
-        calcBonusPay = new Prisma.Decimal(tier.bonus);
-        break;
-      }
-    }
-
-    let calcTotalPay: Prisma.Decimal;
-    if (bonusMode === "REPLACE") {
-      calcTotalPay = Prisma.Decimal.max(basePaySum, calcBonusPay);
-    } else {
-      calcTotalPay = basePaySum.plus(calcBonusPay);
-    }
-
-    const basePay = basePaySum.plus(overrideSum);
-    const bonusPay = calcBonusPay;
-    const totalPay = calcTotalPay.plus(overrideSum);
+    const agg = computeAggregatePay(videoInputs);
+    const { videoCount, totalViews } = agg;
+    const basePay = agg.basePay;
+    const bonusPay = agg.bonusPay;
+    const totalPay = agg.totalPay;
 
     await prisma.payCycleEntry.upsert({
       where: { payCycleId_creatorId: { payCycleId, creatorId } },
