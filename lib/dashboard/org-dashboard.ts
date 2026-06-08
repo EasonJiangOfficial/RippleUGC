@@ -90,23 +90,51 @@ function emptyCampaigns(): CommunityDashboardData["campaigns"] {
 }
 
 /**
+ * Org scope for {@link buildOrgDashboard}.
+ *
+ * - `"community"` (default): the coaching lens — a member's activity rolls up
+ *   across ALL their campaigns/brands (group by member `userId`, never gated on
+ *   a single brand). This is the intentional community-leader behavior.
+ * - `"brand"`: the analytics lens — every earnings/campaign/content/creator/
+ *   trend query is ADDITIONALLY scoped to the brand's OWN campaigns
+ *   (`Campaign.brandId === orgId`, posts via `connectedAccount.campaign.brandId`).
+ *   A creator who belongs to two brands only ever exposes THIS brand's
+ *   campaigns/posts/earnings to THIS brand — fixing the cross-brand data leak.
+ */
+export type OrgDashboardScope = "community" | "brand";
+
+/** Options bag for {@link buildOrgDashboard}. */
+export interface BuildOrgDashboardOptions {
+  /** Defaults to `"community"` (existing behavior). */
+  scope?: OrgDashboardScope;
+}
+
+/**
  * Build the full analytics dashboard payload for an org (community OR brand).
  *
  * @param orgId   the org `User` id — its members are `BrandMembership.brandId === orgId`.
  * @param orgName display name for the header (`hero`-independent).
  * @param window  trend-series window (30d default / 90d), widens the trend
  *                charts only; hero deltas stay fixed at 30d-vs-prior-30d.
+ * @param options `{ scope }` — `"community"` (default) rolls up a member's
+ *                activity across ALL their campaigns; `"brand"` scopes every
+ *                campaign/post/account/earnings lane to `Campaign.brandId ===
+ *                orgId` so a shared creator's other-brand data never leaks.
  *
- * Aggregates every member's activity across ALL their campaigns/brands (group
- * by member `userId`, never a single `campaignId`). Returns a fully
- * zeroed-but-shaped payload (no post aggregation) when the org has no members,
- * so the client renders empty states rather than gaps.
+ * Returns a fully zeroed-but-shaped payload (no post aggregation) when the org
+ * has no members, so the client renders empty states rather than gaps.
  */
 export async function buildOrgDashboard(
   orgId: string,
   orgName: string,
   window: DashboardWindow,
+  options: BuildOrgDashboardOptions = {},
 ): Promise<OrgDashboardPayload> {
+  const scope: OrgDashboardScope = options.scope ?? "community";
+  // The brand-scope key threaded into every lane. `undefined` for community
+  // leaves all queries unchanged (member activity across ALL their campaigns).
+  const scopeBrandId = scope === "brand" ? orgId : undefined;
+
   const memberIds = await getCommunityMemberIds(orgId);
 
   // Empty org → 200 with a fully zeroed-but-shaped payload. We still build the
@@ -115,9 +143,9 @@ export async function buildOrgDashboard(
   // `scheduledPost.findMany` is never called for an empty org).
   if (memberIds.length === 0) {
     const [trends, hero, content] = await Promise.all([
-      aggregateTrends([], window, orgId),
-      aggregateHeroKpis([], orgId),
-      aggregateContent([], []),
+      aggregateTrends([], window, orgId, scopeBrandId),
+      aggregateHeroKpis([], orgId, scopeBrandId),
+      aggregateContent([], [], 12, scopeBrandId),
     ]);
     return {
       communityName: orgName,
@@ -142,12 +170,12 @@ export async function buildOrgDashboard(
   // in parallel — each owns its own queries so the lanes never collide.
   const [allTimeRows, earningsByMember, timeSeries, trends, hero, campaigns] =
     await Promise.all([
-      aggregateMembers(memberIds, "all", orgId),
-      aggregateMemberEarnings(memberIds),
-      aggregateTimeSeries(memberIds),
-      aggregateTrends(memberIds, window, orgId),
-      aggregateHeroKpis(memberIds, orgId),
-      aggregateCampaigns(memberIds),
+      aggregateMembers(memberIds, "all", orgId, scopeBrandId),
+      aggregateMemberEarnings(memberIds, scopeBrandId),
+      aggregateTimeSeries(memberIds, 90, scopeBrandId),
+      aggregateTrends(memberIds, window, orgId, scopeBrandId),
+      aggregateHeroKpis(memberIds, orgId, scopeBrandId),
+      aggregateCampaigns(memberIds, scopeBrandId),
     ]);
 
   // Member identities seed the creator-health + content label maps so every
@@ -160,10 +188,12 @@ export async function buildOrgDashboard(
   }));
 
   const [creators, content] = await Promise.all([
-    aggregateCreatorsHealth(memberIds, identities),
+    aggregateCreatorsHealth(memberIds, identities, 30, scopeBrandId),
     aggregateContent(
       memberIds,
       identities.map((m) => ({ creatorId: m.creatorId, name: m.name })),
+      12,
+      scopeBrandId,
     ),
   ]);
 

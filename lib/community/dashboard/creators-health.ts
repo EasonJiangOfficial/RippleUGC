@@ -91,6 +91,14 @@ export async function aggregateCreatorsHealth(
   memberIds: readonly string[],
   members: ReadonlyArray<MemberIdentity>,
   activeWindowDays = 30,
+  /**
+   * Optional BRAND scope. When set, activity/engagement/momentum/avg-views are
+   * computed ONLY from posts on accounts attached to this brand's own campaigns
+   * (`connectedAccount.campaign.brandId === scopeBrandId`), so a brand sees a
+   * shared creator's health on ITS content, not their cross-brand activity.
+   * Omit for the community dashboard (ALL the member's synced content).
+   */
+  scopeBrandId?: string,
 ): Promise<CreatorsHealthData> {
   const total = members.length;
 
@@ -118,6 +126,7 @@ export async function aggregateCreatorsHealth(
         connectedAccount: {
           userId: { in: [...memberIds] },
           disconnectedAt: null,
+          ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
         },
       },
       select: {
@@ -128,7 +137,7 @@ export async function aggregateCreatorsHealth(
         connectedAccount: { select: { userId: true } },
       },
     }),
-    aggregateMemberViewStats(memberIds),
+    aggregateMemberViewStats(memberIds, undefined, scopeBrandId),
   ]);
 
   // Single scan → per-member accumulators (last post, lifetime views/engagement,

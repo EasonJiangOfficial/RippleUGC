@@ -179,6 +179,15 @@ function groupEarnings(group: GroupAccumulator): number {
  */
 export async function aggregateCampaigns(
   memberIds: readonly string[],
+  /**
+   * Optional BRAND scope. When set, attribution is restricted to this brand's
+   * own campaigns (`ScheduledPost.campaign.brandId === scopeBrandId`) so the
+   * performance / creators-per-campaign / brand-breakdown / leaderboard rows
+   * reflect ONLY this brand — a shared creator's other-brand campaigns never
+   * leak. Omit for the community dashboard, which still groups by member
+   * `userId` across ALL their campaigns (the "layer above brands" model).
+   */
+  scopeBrandId?: string,
 ): Promise<CampaignsData> {
   const empty: CampaignsData = {
     performance: [],
@@ -190,13 +199,15 @@ export async function aggregateCampaigns(
 
   // Every campaign-attributed published post owned by a member, with each
   // published target's linked PlatformPost (views + pay snapshot + unified link)
-  // and the campaign's name + brand identity. No campaignId FILTER — community
-  // groups by member userId across ALL their campaigns (BUG A guard).
+  // and the campaign's name + brand identity. COMMUNITY: no campaignId FILTER —
+  // groups by member userId across ALL their campaigns (BUG A guard). BRAND:
+  // additionally pin `campaign.brandId` so only this brand's campaigns count.
   const posts = await prisma.scheduledPost.findMany({
     where: {
       userId: { in: [...memberIds] },
       status: "PUBLISHED",
       campaignId: { not: null },
+      ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
     },
     select: {
       userId: true,

@@ -86,6 +86,14 @@ export async function aggregateMembers(
    * in tests that don't exercise the community-as-brand case.
    */
   communityId?: string,
+  /**
+   * Optional BRAND scope. When set, view/video stats AND the campaign/brand
+   * name sets are restricted to this brand's own campaigns (`Campaign.brandId
+   * === scopeBrandId`, and posts via `connectedAccount.campaign.brandId`), so a
+   * brand dashboard never surfaces a shared creator's activity from ANOTHER
+   * brand. Omit for the community dashboard (all the member's campaigns).
+   */
+  scopeBrandId?: string,
 ): Promise<CommunityMemberRow[]> {
   if (memberIds.length === 0) return [];
 
@@ -102,10 +110,12 @@ export async function aggregateMembers(
       where: { id: { in: memberIds } },
       select: { id: true, name: true, image: true },
     }),
-    aggregateMemberViewStats(memberIds, start ?? undefined),
+    aggregateMemberViewStats(memberIds, start ?? undefined, scopeBrandId),
     prisma.campaign.findMany({
       where: {
         userId: { in: memberIds },
+        // BRAND scope: only this brand's own campaigns (never another brand's).
+        ...(scopeBrandId ? { brandId: scopeBrandId } : {}),
       },
       select: {
         userId: true,
@@ -204,6 +214,15 @@ function parseViewBonuses(raw: unknown): ViewBonusTier[] {
  */
 export async function aggregateMemberEarnings(
   memberIds: string[],
+  /**
+   * Optional BRAND scope. When set, earnings are computed ONLY from this
+   * brand's own campaigns (`Campaign.brandId === scopeBrandId`) — so a brand
+   * sees its accrued spend on a shared creator, NEVER what that creator earned
+   * from another brand. Posts are restricted transitively (only accounts on
+   * those campaigns are in `accountToCampaign`). Omit for the community
+   * dashboard (the creator's accrued earnings across ALL their campaigns).
+   */
+  scopeBrandId?: string,
 ): Promise<Map<string, number>> {
   const result = new Map<string, number>();
   if (memberIds.length === 0) return result;
@@ -211,7 +230,12 @@ export async function aggregateMemberEarnings(
   // CURRENT campaign config per connected account (paying campaigns only),
   // owned by these members — mirrors the creator dashboard's accountToCampaign.
   const campaigns = await prisma.campaign.findMany({
-    where: { userId: { in: memberIds }, paymentPerVideo: { not: null } },
+    where: {
+      userId: { in: memberIds },
+      paymentPerVideo: { not: null },
+      // BRAND scope: only this brand's own paying campaigns.
+      ...(scopeBrandId ? { brandId: scopeBrandId } : {}),
+    },
     select: {
       userId: true,
       paymentPerVideo: true,
@@ -327,6 +351,13 @@ function toDateKey(date: Date): string {
 export async function aggregateTimeSeries(
   memberIds: string[],
   days = 90,
+  /**
+   * Optional BRAND scope. When set, the daily views/videos series counts ONLY
+   * posts attributed to this brand's own campaigns (`ScheduledPost.campaign
+   * .brandId === scopeBrandId`), so a brand never sees a shared creator's
+   * cross-brand timeline. Omit for the community dashboard (all campaigns).
+   */
+  scopeBrandId?: string,
 ): Promise<CommunityTimeSeriesPoint[]> {
   const start = new Date();
   start.setUTCHours(0, 0, 0, 0);
@@ -353,6 +384,8 @@ export async function aggregateTimeSeries(
         userId: { in: memberIds },
         status: "PUBLISHED",
         updatedAt: { gte: start },
+        // BRAND scope: only posts in this brand's own campaigns.
+        ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
       },
       select: { updatedAt: true },
     }),
@@ -362,6 +395,8 @@ export async function aggregateTimeSeries(
         scheduledPost: {
           userId: { in: memberIds },
           status: "PUBLISHED",
+          // BRAND scope: only this brand's own campaigns.
+          ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
         },
         status: "PUBLISHED",
         publishedAt: { gte: start, not: null },

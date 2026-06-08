@@ -134,11 +134,17 @@ function payForVideo(views: number, config: CampaignConfig): number {
  */
 async function buildAccountToCampaign(
   memberIds: readonly string[],
+  scopeBrandId?: string,
 ): Promise<Map<string, CampaignConfig>> {
   const map = new Map<string, CampaignConfig>();
   if (memberIds.length === 0) return map;
   const campaigns = await prisma.campaign.findMany({
-    where: { userId: { in: [...memberIds] }, paymentPerVideo: { not: null } },
+    where: {
+      userId: { in: [...memberIds] },
+      paymentPerVideo: { not: null },
+      // BRAND scope: only this brand's own paying campaigns.
+      ...(scopeBrandId ? { brandId: scopeBrandId } : {}),
+    },
     select: {
       paymentPerVideo: true,
       basePayMinViews: true,
@@ -214,6 +220,7 @@ function normalizeRow(r: RawPlatformPostRow): PlatformPostRow {
 async function fetchWindowPosts(
   memberIds: readonly string[],
   start: Date,
+  scopeBrandId?: string,
 ): Promise<PlatformPostRow[]> {
   if (memberIds.length === 0) return [];
   const posts = await prisma.platformPost.findMany({
@@ -221,6 +228,8 @@ async function fetchWindowPosts(
       connectedAccount: {
         userId: { in: [...memberIds] },
         disconnectedAt: null,
+        // BRAND scope: only accounts on this brand's own campaigns.
+        ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
       },
       postedAt: { gte: start },
     },
@@ -421,14 +430,24 @@ export async function aggregateTrends(
   memberIds: readonly string[],
   window: DashboardWindow,
   communityId: string,
+  /**
+   * Optional BRAND scope. When set, the views/cadence/earnings series count
+   * ONLY posts on accounts attached to this brand's own campaigns
+   * (`connectedAccount.campaign.brandId === scopeBrandId`) and pay at this
+   * brand's campaign rates — a shared creator's cross-brand trends never leak.
+   * New-members reads `BrandMembership(brandId = communityId)` regardless: that
+   * is THIS org's own membership growth and is correct for both scopes. Omit
+   * for the community dashboard (all the member's campaigns).
+   */
+  scopeBrandId?: string,
 ): Promise<TrendsData> {
   const days = windowDays(window);
   const start = startOfWindow(days);
   const dayKeys = dayKeysInWindow(start);
 
   const [posts, accountToCampaign, newMembers] = await Promise.all([
-    fetchWindowPosts(memberIds, start),
-    buildAccountToCampaign(memberIds),
+    fetchWindowPosts(memberIds, start, scopeBrandId),
+    buildAccountToCampaign(memberIds, scopeBrandId),
     buildNewMembers(communityId, start, dayKeys),
   ]);
 
@@ -552,6 +571,15 @@ function periodTotals(
 export async function aggregateHeroKpis(
   memberIds: readonly string[],
   communityId: string,
+  /**
+   * Optional BRAND scope. When set, the videos/views/earnings totals + deltas
+   * count ONLY posts on accounts attached to this brand's own campaigns
+   * (`connectedAccount.campaign.brandId === scopeBrandId`) and pay at this
+   * brand's rates. The members KPI stays sourced from THIS org's
+   * `BrandMembership` (correct for both scopes). Omit for the community
+   * dashboard (all the member's campaigns).
+   */
+  scopeBrandId?: string,
 ): Promise<HeroKpis> {
   const now = new Date();
   const start30 = utcDaysAgo(30);
@@ -567,6 +595,8 @@ export async function aggregateHeroKpis(
               connectedAccount: {
                 userId: { in: [...memberIds] },
                 disconnectedAt: null,
+                // BRAND scope: only accounts on this brand's own campaigns.
+                ...(scopeBrandId ? { campaign: { brandId: scopeBrandId } } : {}),
               },
             },
             select: {
@@ -581,8 +611,8 @@ export async function aggregateHeroKpis(
             },
           }) as unknown as Promise<RawPlatformPostRow[]>),
       // Trailing 60d window powers both the current and prior period deltas.
-      fetchWindowPosts(memberIds, start60),
-      buildAccountToCampaign(memberIds),
+      fetchWindowPosts(memberIds, start60, scopeBrandId),
+      buildAccountToCampaign(memberIds, scopeBrandId),
       prisma.brandMembership.findMany({
         where: { brandId: communityId },
         select: { joinedAt: true },

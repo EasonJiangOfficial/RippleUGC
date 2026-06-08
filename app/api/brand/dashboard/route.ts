@@ -69,7 +69,13 @@ export async function GET(req: NextRequest) {
 
   const orgName = org?.brandName ?? org?.name ?? "Brand";
 
-  const response = await buildOrgDashboard(brand.brandId, orgName, window);
+  // BRAND scope: every campaign/post/account/earnings lane is filtered to this
+  // brand's OWN campaigns (`Campaign.brandId === brand.brandId`). A creator who
+  // belongs to multiple brands only ever exposes THIS brand's data here — never
+  // another brand's campaign names, posts, views, or earnings.
+  const response = await buildOrgDashboard(brand.brandId, orgName, window, {
+    scope: "brand",
+  });
 
   return NextResponse.json(response);
 }

@@ -104,6 +104,15 @@ export async function aggregateContent(
   memberIds: readonly string[],
   members: ReadonlyArray<{ creatorId: string; name: string | null }>,
   topN = 12,
+  /**
+   * Optional BRAND scope. When set, content (top videos / platform donut / view
+   * histogram) is sourced ONLY from posts on accounts attached to this brand's
+   * own campaigns (`connectedAccount.campaign.brandId === scopeBrandId`), so a
+   * brand never sees a shared creator's unrelated viral content from another
+   * brand (or from a campaign-less account). Omit for the community dashboard
+   * (ALL the member's synced content).
+   */
+  scopeBrandId?: string,
 ): Promise<ContentData> {
   const nameByCreator = new Map<string, string | null>(
     members.map((m) => [m.creatorId, m.name]),
@@ -118,6 +127,9 @@ export async function aggregateContent(
               connectedAccount: {
                 userId: { in: [...memberIds] },
                 disconnectedAt: null,
+                ...(scopeBrandId
+                  ? { campaign: { brandId: scopeBrandId } }
+                  : {}),
               },
             },
             select: {
