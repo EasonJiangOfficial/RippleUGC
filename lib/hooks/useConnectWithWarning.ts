@@ -84,12 +84,14 @@ export function useConnectWithWarning(
   }, []);
 
   const onConfirm = useCallback(() => {
-    // Snapshot before clearing so a re-render can't drop the platform.
-    setPendingPlatform((current) => {
-      if (current) runConnect(current);
-      return null;
-    });
-  }, [runConnect]);
+    // Run the connect action DIRECTLY in the click handler (not inside a state
+    // updater): the OAuth popup must open from the trusted user gesture or popup
+    // blockers suppress it, and a state-updater can replay under strict/concurrent
+    // mode (double-open). Snapshot the platform, clear the modal, then connect.
+    const platform = pendingPlatform;
+    setPendingPlatform(null);
+    if (platform) runConnect(platform);
+  }, [pendingPlatform, runConnect]);
 
   const modalProps = useMemo<ConnectWarmupWarningModalProps>(
     () => ({
