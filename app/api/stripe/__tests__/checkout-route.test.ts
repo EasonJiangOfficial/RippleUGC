@@ -89,6 +89,7 @@ describe("POST /api/stripe/checkout", () => {
     });
     mockSubscriptionRetrieve.mockResolvedValue({
       id: "sub_1",
+      status: "active",
       items: { data: [{ id: "si_1", price: { id: "price_pro_month" } }] },
     });
     mockSubscriptionUpdate.mockResolvedValue({
@@ -116,6 +117,37 @@ describe("POST /api/stripe/checkout", () => {
       }),
     });
     expect(body.url).toBe("http://localhost:3000/dashboard?upgraded=true");
+  });
+
+  it("falls through to a fresh Checkout when the existing subscription is canceled (trial ended)", async () => {
+    // Regression: a user whose trial subscription ended (canceled in Stripe) but
+    // whose stripeSubscriptionId is still set must be able to re-subscribe. The
+    // route must NOT call subscriptions.update on a canceled sub (Stripe throws);
+    // it must fall through to a fresh Checkout Session.
+    mockUserFindUnique.mockResolvedValue({
+      id: "u1",
+      email: "expired@example.com",
+      name: "Expired Trial",
+      plan: "FREE",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_dead",
+    });
+    mockSubscriptionRetrieve.mockResolvedValue({
+      id: "sub_dead",
+      status: "canceled",
+      items: { data: [{ id: "si_dead", price: { id: "price_pro_month" } }] },
+    });
+    mockCheckoutCreate.mockResolvedValue({
+      url: "https://checkout.stripe.test/fresh",
+    });
+
+    const res = await POST(req({ tier: "PRO", interval: "monthly" }));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(mockSubscriptionUpdate).not.toHaveBeenCalled();
+    expect(mockCheckoutCreate).toHaveBeenCalled();
+    expect(body.url).toBe("https://checkout.stripe.test/fresh");
   });
 
   it("keeps normal Checkout Session flow when there is no existing real subscription", async () => {
