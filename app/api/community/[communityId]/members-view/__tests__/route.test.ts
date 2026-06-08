@@ -36,6 +36,15 @@ const mockPrisma = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 
+// ── resolveActingUserId: by default mirrors the session (acts as self). The
+//    impersonation test overrides it to return the impersonated creator so a
+//    leader "viewing as" sees the creator's member-view. ──────────────────────
+const mockResolveActingUserId = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/community/acting-user", () => ({
+  resolveActingUserId: (sessionUserId?: string) =>
+    mockResolveActingUserId(sessionUserId),
+}));
+
 // ── Image resolver: identity passthrough ────────────────────────────────────
 vi.mock("@/lib/resolve-image", () => ({
   resolveDisplayImage: (v: string | null) => Promise.resolve(v),
@@ -196,6 +205,13 @@ function seedHealthyCommunity() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Default: act as the session user (no impersonation) — mirrors the real
+  // resolveActingUserId fallback when there is no impersonation cookie.
+  mockResolveActingUserId.mockImplementation(async (uid?: string) => ({
+    actingUserId: uid ?? null,
+    impersonating: false,
+    error: null,
+  }));
 });
 
 // ───────────────────────────── SECURITY ───────────────────────────────────
@@ -292,6 +308,36 @@ describe("members-view — SECURITY guard", () => {
 });
 
 // ───────────────────────────── MONEY PRIVACY ──────────────────────────────
+
+describe("members-view — impersonation (Bugbot #233)", () => {
+  it("acts as the impersonated creator while a leader is viewing-as", async () => {
+    seedHealthyCommunity();
+    // The SESSION is the community LEADER (NOT a member of their own community).
+    // resolveActingUserId returns the impersonated creator (VIEWER_ID, who IS a
+    // member) — so membership + ranking must use the creator, not the leader.
+    mockRequireSession.mockResolvedValue({
+      session: { user: { id: "leader-1" } },
+      userId: "leader-1",
+      error: null,
+    });
+    mockResolveActingUserId.mockResolvedValue({
+      actingUserId: VIEWER_ID,
+      impersonating: true,
+      error: null,
+    });
+
+    const res = await call();
+    expect(res.status).toBe(200);
+    // Membership was checked for the impersonated creator, never the leader.
+    expect(mockPrisma.brandMembership.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          brandId_creatorId: { brandId: COMMUNITY_ID, creatorId: VIEWER_ID },
+        },
+      }),
+    );
+  });
+});
 
 describe("members-view — MONEY privacy", () => {
   it("response contains ZERO money-shaped keys", async () => {

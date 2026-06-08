@@ -22,6 +22,7 @@
  */
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/session";
+import { resolveActingUserId } from "@/lib/community/acting-user";
 import { prisma } from "@/lib/prisma";
 import { COMMUNITY_ORG_TYPE } from "@/lib/community/gating";
 import {
@@ -39,10 +40,16 @@ export async function GET(
   { params }: RouteContext,
 ): Promise<NextResponse> {
   // 1. Authenticate — caller identity comes from the SESSION, never the client.
-  const { userId, error } = await requireSession();
-  if (error || !userId) {
+  const { userId: sessionUserId, error } = await requireSession();
+  if (error || !sessionUserId) {
     return error ?? NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+  // A community/brand leader "viewing as" a creator must see the member-view
+  // that creator sees — GET reads act as the impersonated creator (mutations
+  // are blocked by middleware). resolveActingUserId returns the validated
+  // impersonated creator, else falls back to the session user.
+  const acting = await resolveActingUserId(sessionUserId);
+  const userId = acting.actingUserId ?? sessionUserId;
 
   const { communityId } = await params;
 
