@@ -70,6 +70,7 @@ import { precondition } from "@/lib/guards";
 import { verifyTargetCampaignIntact } from "@/lib/publish-guard";
 import {
   isWarmupEligibleAccount,
+  isBrandSponsoredCampaign,
   shouldEnqueueWarmupAtPublish,
 } from "@/lib/posts/warmup-gate";
 import { generateHashes } from "@/lib/matching/hash";
@@ -304,7 +305,24 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
       where: { id: scheduledPostId },
       include: {
         video: true,
-        targets: { include: { connectedAccount: true } },
+        // connectedAccount.campaign.brand.orgType is needed so the
+        // brand-only warmup gate (isWarmupEligibleAccount) can tell a
+        // brand-sponsored campaign from an own/community one. Without the
+        // relation loaded the gate fails closed and no warmup is enqueued.
+        targets: {
+          include: {
+            connectedAccount: {
+              include: {
+                campaign: {
+                  select: {
+                    brandId: true,
+                    brand: { select: { orgType: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
         // adminRole is needed to enforce provider eligibility at publish
         // time — a demoted reviewer must not keep publishing through a
         // direct (unapproved) Meta/TikTok/YouTube app (cross-feature P0-3).
@@ -419,6 +437,12 @@ const worker = PUBLISH_WORKER_DISABLED ? null : new Worker<PublishJobData>(
     //
     // jobIds are postId-scoped (`warmup-pre-<postId>-<accountId>`) so
     // cancelWarmupJobs(postId) removes exactly these jobs.
+    // Brand-only: isWarmupEligibleAccount requires each candidate to be on a
+    // brand-sponsored campaign (loaded via connectedAccount.campaign.brand
+    // above). An own-campaign / community account with a stale autoWarmup=true
+    // is filtered out here — defense-in-depth against a toggle that slipped
+    // through before the brand gate, or a campaign that changed brand after the
+    // toggle was set.
     const warmupCandidates = post.targets.map((t) => t.connectedAccount);
     const warmupAccounts = shouldEnqueueWarmupAtPublish(
       post.warmupScheduled,
@@ -1523,8 +1547,26 @@ const engagementWorker = new Worker<EngagementJobData>(
     // Fetch browser cookies for this account
     const account = await prisma.connectedAccount.findUnique({
       where: { id: connectedAccountId },
-      select: { browserCookies: true, cookieExpiresAt: true },
+      select: {
+        browserCookies: true,
+        cookieExpiresAt: true,
+        campaign: { select: { brandId: true, brand: { select: { orgType: true } } } },
+      },
     });
+
+    // Brand-sponsored gate (defense-in-depth): never run an engagement session
+    // for an account not on a brand-sponsored campaign — a stale or directly
+    // enqueued job for an own/community-campaign account must not warm up (Codex).
+    if (!isBrandSponsoredCampaign(account?.campaign)) {
+      console.log(
+        `[engagement-worker] @${username} not on a brand-sponsored campaign — skipping`
+      );
+      await prisma.engagementSession.update({
+        where: { id: sessionId },
+        data: { status: "SKIPPED" },
+      });
+      return;
+    }
 
     let cookies: Array<{ name: string; value: string; domain: string; path: string }> | undefined;
 

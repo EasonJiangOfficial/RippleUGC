@@ -50,7 +50,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
     where: { id, userId: userId! },
     include: {
       brand: {
-        select: { id: true, brandName: true, name: true },
+        // orgType is needed client-side to apply the brand-only auto-warmup
+        // gate (a COMMUNITY org is excluded even though it has a brandId).
+        select: { id: true, brandName: true, name: true, orgType: true },
       },
       connectedAccounts: {
         select: {

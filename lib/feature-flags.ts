@@ -52,21 +52,39 @@ export const PLANNER_OPTIMISTIC_DRAFTS: boolean =
   process.env.PLANNER_OPTIMISTIC_DRAFTS !== "false";
 
 /**
- * Warm-up / engagement browser-bot automation.
+ * Warm-up / engagement browser-bot automation. GLOBAL kill-switch.
  *
- * SHELVED (2026-06): the headless-browser engagement bot (likes / follows /
- * comments / views via Patchright Chromium) is the highest account-ban-risk
- * surface in the product — exactly the "inauthentic automated behavior"
- * platforms suspend for. It is turned OFF end-to-end while we reassess:
- *   - backend: `isWarmupEligibleAccount` returns false, so neither the
- *     creation route marks a post warmup-scheduled nor the worker enqueues
- *     any warmup session — even for accounts that previously enabled it.
- *   - API: the enable + manual-trigger routes reject while this is false.
- *   - UI: the per-account toggle is greyed out; the /engagement page already
- *     redirects to the dashboard.
+ * The headless-browser engagement bot (likes / follows / comments / views via
+ * Patchright Chromium) is the highest account-ban-risk surface in the product.
+ * It was SHELVED (2026-06) and is now RESTORED but SCOPED to brand-sponsored
+ * campaigns only (Campaign.brandId != null AND the brand isn't a COMMUNITY org
+ * — see `isBrandSponsoredCampaign` in lib/posts/warmup-gate.ts). Own/creator
+ * campaigns and community orgs can never auto-warmup, even with this flag ON.
  *
- * Flip to `true` (or unset the env override) to fully restore the feature —
- * no other code change is needed for the backend path.
+ * This flag stays the authoritative server-side kill-switch (default OFF):
+ *   - backend: `isWarmupEligibleAccount` returns false when this is false, so
+ *     neither the creation route marks a post warmup-scheduled nor the worker
+ *     enqueues any warmup session — regardless of stored autoWarmup.
+ *   - API: the enable + manual-trigger routes reject while this is false, and
+ *     reject non-brand-sponsored accounts even while it's true.
+ *   - worker: the warmup job skips any account not on a brand-sponsored campaign.
+ *
+ * Set `WARMUP_FEATURE_ENABLED=true` in the env to activate the backend path.
+ * The UI render gate uses the public mirror below (must also be set to show
+ * the toggle in the browser).
  */
 export const WARMUP_FEATURE_ENABLED: boolean =
   process.env.WARMUP_FEATURE_ENABLED === "true";
+
+/**
+ * Client-visible mirror of {@link WARMUP_FEATURE_ENABLED} for UI render gating.
+ *
+ * Non-`NEXT_PUBLIC_` env vars are inlined as `undefined` in the browser bundle,
+ * so a client component reading WARMUP_FEATURE_ENABLED would always see false.
+ * The accounts + campaign pages use THIS flag to decide whether to render the
+ * Auto Warmup toggle (alongside the brand-sponsored check). Set
+ * `NEXT_PUBLIC_WARMUP_FEATURE_ENABLED=true` to surface the toggle; the server
+ * kill-switch above still authoritatively gates the backend.
+ */
+export const WARMUP_FEATURE_ENABLED_PUBLIC: boolean =
+  process.env.NEXT_PUBLIC_WARMUP_FEATURE_ENABLED === "true";

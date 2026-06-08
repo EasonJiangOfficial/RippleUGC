@@ -143,6 +143,18 @@ export async function POST(req: NextRequest) {
   // worker with the user none the wiser (scenarios P0-4).
   const accounts = await prisma.connectedAccount.findMany({
     where: { id: { in: accountIds }, userId: userId!, disconnectedAt: null },
+    // Include the account's campaign + brand orgType so the brand-only warmup
+    // gate (isWarmupEligibleAccount, via shouldScheduleWarmupAtCreation) can
+    // tell a brand-sponsored campaign from an own/community one. Without it the
+    // gate fails closed and no post is ever marked warmup-scheduled.
+    include: {
+      campaign: {
+        select: {
+          brandId: true,
+          brand: { select: { orgType: true } },
+        },
+      },
+    },
   });
   if (accounts.length !== accountIds.length) {
     const foundIds = new Set(accounts.map((a) => a.id));

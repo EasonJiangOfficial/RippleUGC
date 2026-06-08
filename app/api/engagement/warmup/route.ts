@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { warmupQueue, WarmupJobData } from "@/lib/queue";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { WARMUP_FEATURE_ENABLED } from "@/lib/feature-flags";
+import { isBrandSponsoredCampaign } from "@/lib/posts/warmup-gate";
 
 const startWarmupSchema = z.object({
   accountId: z.string().min(1),
@@ -55,6 +56,12 @@ export async function POST(req: NextRequest) {
         username: true,
         autoWarmup: true,
         browserCookies: true,
+        campaign: {
+          select: {
+            brandId: true,
+            brand: { select: { orgType: true } },
+          },
+        },
       },
     });
 
@@ -62,6 +69,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Connected account not found" },
         { status: 404 },
+      );
+    }
+
+    // Brand-only: warmup sessions may only run for accounts on a
+    // brand-sponsored campaign (not own / community campaigns).
+    if (!isBrandSponsoredCampaign(account.campaign)) {
+      return NextResponse.json(
+        {
+          error:
+            "Auto warmup is available only for accounts on a brand-sponsored campaign.",
+        },
+        { status: 409 },
       );
     }
 
