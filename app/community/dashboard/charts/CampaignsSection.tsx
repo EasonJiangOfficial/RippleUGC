@@ -30,7 +30,7 @@ import {
   ResponsiveContainer,
   Cell,
 } from "recharts";
-import { Megaphone, Users, Building2, Trophy } from "lucide-react";
+import { Megaphone, Users, Building2, Trophy, DollarSign } from "lucide-react";
 import type {
   CampaignsData,
   CampaignLeaderboardEntry,
@@ -352,6 +352,27 @@ function BrandCampaignSection({ data }: BrandCampaignSectionProps) {
     color: seqColor(i),
   }));
 
+  // "Top earners": the same roster ranked by ACCRUED SPEND. Money is fine
+  // here — this is the brand's own payout ledger (the community variant never
+  // reaches this component branch). Fills the second cell of the 2-up grid
+  // that previously rendered empty (owner: "there's just an empty space next
+  // to this block").
+  const earnerItems: RankedBarItem[] = [...byCreator]
+    .sort((a, b) => b.earnings - a.earnings)
+    .slice(0, 8)
+    .map((c, i) => ({
+      id: c.creatorId,
+      label: (
+        <span className="inline-flex items-center gap-2 min-w-0">
+          <Avatar name={c.name} image={c.image} size={22} />
+          <span className="truncate">{c.name ?? "Unknown Creator"}</span>
+        </span>
+      ),
+      value: c.earnings,
+      display: fmtCurrency(c.earnings),
+      color: seqColor(i),
+    }));
+
   const perfSubtitle = campaignName
     ? `Views by creator · ${campaignName}`
     : "Views by creator";
@@ -443,6 +464,23 @@ function BrandCampaignSection({ data }: BrandCampaignSectionProps) {
             <ChartEmpty icon={Users} message="No creators yet" />
           ) : (
             <RankedBarList items={creatorItems} limit={7} />
+          )}
+        </ChartCard>
+
+        {/* "Top earners" — accrued spend per creator. Fills the second grid
+            cell that used to render as an empty gap (owner report). */}
+        <ChartCard
+          title="Top earners"
+          subtitle="Creators on this campaign, by accrued earnings"
+          icon={DollarSign}
+          accent="var(--chart-earnings)"
+          height={260}
+          delay={0.15}
+        >
+          {earnerItems.length === 0 ? (
+            <ChartEmpty icon={DollarSign} message="No earnings accrued yet" />
+          ) : (
+            <RankedBarList items={earnerItems} limit={7} />
           )}
         </ChartCard>
       </div>
