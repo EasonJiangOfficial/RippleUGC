@@ -60,9 +60,14 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    // Verify the campaign belongs to this user
+    // Verify the campaign belongs to this user AND is not archived. An archived
+    // campaign is excluded from the plan count and rejects new posts, so we must
+    // not persist a Drive token binding for it — otherwise a downgraded user
+    // could complete OAuth and store Drive credentials on a campaign that the
+    // drive-watch POST/batch routes already block. The `archivedAt: null` here
+    // mirrors `verifyActiveCampaignOwnership` on the drive-watch POST route.
     const campaign = await prisma.campaign.findFirst({
-      where: { id: campaignId, userId: userId! },
+      where: { id: campaignId, userId: userId!, archivedAt: null },
     });
     if (!campaign) {
       return popupCloseOrRedirect(

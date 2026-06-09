@@ -39,6 +39,14 @@ vi.mock("@/lib/alerts/record", () => ({
   recordAlert: (...args: unknown[]) => mockRecordAlert(...args),
 }));
 
+// restoreCampaignsOnUpgrade is dynamically imported inside syncPlanFromStripe.
+// Mock it so we can assert WHEN re-upgrade auto-restore is (and isn't) invoked.
+const mockRestoreCampaignsOnUpgrade = vi.fn();
+vi.mock("@/lib/campaign-archive", () => ({
+  restoreCampaignsOnUpgrade: (...args: unknown[]) =>
+    mockRestoreCampaignsOnUpgrade(...args),
+}));
+
 import { syncPlanFromStripe } from "@/lib/plan";
 import { ALERT_CODES, ALERT_SOURCES } from "@/lib/alerts/registry";
 
@@ -317,6 +325,122 @@ describe("syncPlanFromStripe — auto-warmup not auto-restored on re-activation"
     // The connectedAccount table is only touched to DISABLE on downgrade —
     // re-activation never writes autoWarmup at all.
     expect(mockConnectedAccountUpdateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("syncPlanFromStripe — re-upgrade auto-restore (decoupled from plan-write count)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    // restoreCampaignsOnUpgrade is idempotent / headroom-serialized; default it
+    // to a benign no-op result so the await inside the sync resolves.
+    mockRestoreCampaignsOnUpgrade.mockResolvedValue({
+      restoredCount: 0,
+      restoredIds: [],
+    });
+  });
+
+  it("runs restore on an active-sub upgrade write that actually applied (count 1)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(subList("sub_real", "price_pro"));
+    mockPlanForPriceId.mockReturnValue("PRO");
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    expect(mockRestoreCampaignsOnUpgrade).toHaveBeenCalledTimes(1);
+    expect(mockRestoreCampaignsOnUpgrade).toHaveBeenCalledWith("u1");
+  });
+
+  it("STILL runs restore when the plan row was already committed (webhook won, count 0)", async () => {
+    // The webhook already wrote plan=PRO before this sync. The guarded
+    // updateMany matches 0 rows — but the user's effective plan IS the upgrade
+    // tier and any downgrade-archived campaigns must still be restored. The fix
+    // decouples restore from count, so it runs even on the count===0 path.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_old",
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(subList("sub_real", "price_max"));
+    mockPlanForPriceId.mockReturnValue("MAX");
+    // The plan row no longer matches the observed (sub_old, PRO) guard.
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+
+    const result = await syncPlanFromStripe("u1");
+
+    expect(result).toEqual({ success: true });
+    // The whole point of the fix: restore is NOT skipped just because this
+    // particular sync wrote no plan row.
+    expect(mockRestoreCampaignsOnUpgrade).toHaveBeenCalledTimes(1);
+    expect(mockRestoreCampaignsOnUpgrade).toHaveBeenCalledWith("u1");
+  });
+
+  it("delegates over-restore prevention to restoreCampaignsOnUpgrade (calls it exactly once)", async () => {
+    // syncPlanFromStripe must not pre-filter or loop — it calls restore exactly
+    // once and trusts restoreCampaignsOnUpgrade's headroom-serialized,
+    // advisory-locked logic to never over-restore past the new cap.
+    mockUserFindUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_old",
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(subList("sub_new", "price_pro"));
+    mockPlanForPriceId.mockReturnValue("PRO");
+    mockUserUpdateMany.mockResolvedValue({ count: 0 });
+
+    await syncPlanFromStripe("u1");
+
+    expect(mockRestoreCampaignsOnUpgrade).toHaveBeenCalledTimes(1);
+  });
+
+  it("does NOT run restore on a downgrade-to-FREE sync (no active sub)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "PRO",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: "sub_old",
+      trialEndsAt: null,
+    });
+    // No active / trialing / past_due → downgrade to FREE branch.
+    mockSubscriptionsList
+      .mockResolvedValueOnce(EMPTY)
+      .mockResolvedValueOnce(EMPTY)
+      .mockResolvedValueOnce(EMPTY);
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    mockConnectedAccountUpdateMany.mockResolvedValue({ count: 0 });
+
+    await syncPlanFromStripe("u1");
+
+    // A downgrade must never trigger auto-restore.
+    expect(mockRestoreCampaignsOnUpgrade).not.toHaveBeenCalled();
+  });
+
+  it("never fails the sync when restore throws (best-effort, non-fatal)", async () => {
+    mockUserFindUnique.mockResolvedValue({
+      plan: "FREE",
+      stripeCustomerId: "cus_1",
+      stripeSubscriptionId: null,
+      trialEndsAt: null,
+    });
+    mockSubscriptionsList.mockResolvedValue(subList("sub_real", "price_pro"));
+    mockPlanForPriceId.mockReturnValue("PRO");
+    mockUserUpdateMany.mockResolvedValue({ count: 1 });
+    mockRestoreCampaignsOnUpgrade.mockRejectedValue(new Error("lock contention"));
+
+    const result = await syncPlanFromStripe("u1");
+
+    // The upgrade itself succeeded — a restore hiccup must not fail the sync.
+    expect(result).toEqual({ success: true });
+    expect(mockRestoreCampaignsOnUpgrade).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -87,3 +87,55 @@ describe("GET /api/oauth/google-drive/callback — Pro gate", () => {
     expect(prismaMock.driveWatchFolder.upsert).toHaveBeenCalled();
   });
 });
+
+describe("GET /api/oauth/google-drive/callback — archived campaign", () => {
+  beforeEach(() => {
+    // A valid Pro user with a verified nonce — the ONLY thing that should stop
+    // the handshake in these cases is that the target campaign is archived.
+    requireProUserMock.mockResolvedValue({ userId: "user-1", error: null });
+    verifyOAuthNonceMock.mockResolvedValue(true);
+  });
+
+  it("rejects when the target campaign is archived — token NOT bound", async () => {
+    // The campaign lookup is scoped to `archivedAt: null`, so an archived
+    // campaign resolves to null (no row) exactly like a non-owned one. The
+    // handler must NOT exchange the OAuth code or upsert any Drive token.
+    prismaMock.campaign.findFirst.mockResolvedValue(null);
+
+    const res = await GET(makeReq());
+    const body = (await res.json()) as { url: string; ok: boolean };
+
+    expect(body.ok).toBe(false);
+    expect(body.url).toContain("error=campaign_not_found");
+    // No token exchange and no persistence for an archived target.
+    expect(axiosPostMock).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.upsert).not.toHaveBeenCalled();
+  });
+
+  it("scopes the campaign lookup to non-archived (archivedAt: null)", async () => {
+    prismaMock.campaign.findFirst.mockResolvedValue(null);
+
+    await GET(makeReq());
+
+    // The fix: the lookup WHERE must include archivedAt: null so an archived
+    // campaign can never be resolved as a valid token-binding target.
+    expect(prismaMock.campaign.findFirst).toHaveBeenCalledWith({
+      where: { id: "camp-1", userId: "user-1", archivedAt: null },
+    });
+  });
+
+  it("still 403s a Free user before the campaign lookup even runs", async () => {
+    // The earlier Pro-gate fix stays intact: a Free user is rejected before any
+    // campaign/archive logic is reached.
+    requireProUserMock.mockResolvedValue({
+      userId: null,
+      error: NextResponse.json({ error: "Pro only" }, { status: 403 }),
+    });
+
+    const res = await GET(makeReq());
+
+    expect(res.status).toBe(403);
+    expect(prismaMock.campaign.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.driveWatchFolder.upsert).not.toHaveBeenCalled();
+  });
+});

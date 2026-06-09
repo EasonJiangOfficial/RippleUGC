@@ -359,16 +359,28 @@ export async function syncPlanFromStripe(userId: string): Promise<SyncPlanResult
           "[syncPlanFromStripe] Skipped active-sub write — concurrent update won",
           { userId },
         );
-      } else {
-        // Healed a missed upgrade (e.g. dropped checkout webhook). If a prior
-        // downgrade soft-archived campaigns, re-upgrade auto-restore brings the
-        // most-recently-dropped ones back up to the new headroom. Lazily
-        // imported to avoid a static import cycle (campaign-archive imports
-        // effectivePlan + PLAN_LIMITS from this module).
-        //
-        // Best-effort: a restore failure must NEVER fail the plan sync (the
-        // upgrade itself already succeeded). Swallow + log so the caller still
-        // gets success — the next /api/user/plan load re-attempts restore.
+      }
+
+      // Re-upgrade auto-restore is DECOUPLED from this sync's plan-write count.
+      // The webhook may have already committed the upgraded plan row, in which
+      // case this guarded updateMany matches 0 rows (count === 0) — but the
+      // user's effective plan IS still the upgrade tier and any downgrade-
+      // archived campaigns must still be restored. Gating restore on count > 0
+      // silently skipped restore in exactly that webhook-won-the-race case.
+      //
+      // So we run restore whenever the ACTIVE subscription resolves to an
+      // upgrade tier (PRO/MAX). restoreCampaignsOnUpgrade re-reads the user's
+      // effective plan + headroom INSIDE its own advisory-lock transaction and
+      // only restores DOWNGRADE-archived campaigns up to the headroom — so it's
+      // a no-op when there's nothing to restore / no headroom, and it never
+      // over-restores even if called redundantly across racing syncs.
+      //
+      // Lazily imported to avoid a static import cycle (campaign-archive imports
+      // effectivePlan + PLAN_LIMITS from this module). Best-effort: a restore
+      // failure must NEVER fail the plan sync (the upgrade already succeeded) —
+      // swallow + log so the caller still gets success and the next
+      // /api/user/plan load re-attempts restore.
+      if (plan === "PRO" || plan === "MAX") {
         try {
           const { restoreCampaignsOnUpgrade } = await import(
             "@/lib/campaign-archive"
