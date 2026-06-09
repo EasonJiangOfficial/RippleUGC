@@ -11,9 +11,9 @@ import {
  * post limit) → 15 min saved/video → reinvested at 54 min/film → $20/video.
  *
  * The campaign/post caps come from the CANONICAL PLAN_LIMITS (Free 1/3,
- * Pro 3/10, Max 7/25), so these expectations move in lockstep with the
+ * Pro 3/10, Max 10/30), so these expectations move in lockstep with the
  * marketed limits — recompute here if either the limits or the assumptions
- * change. Yields roughly $500 (Free) / $1,500 (Pro) / $3,500 (Max) per month.
+ * change. Yields roughly $500 (Free) / $1,500 (Pro) / $5,000 (Max) per month.
  */
 describe("computePlanEarnings", () => {
   it("uses the product-confirmed assumptions", () => {
@@ -42,13 +42,13 @@ describe("computePlanEarnings", () => {
     expect(e.monthlyEarnings).toBe(1500); // 75 × $20
   });
 
-  it("computes Max: 7 brands → 21 videos/day → $3,500/mo", () => {
+  it("computes Max: 10 brands → 30 videos/day → $5,000/mo", () => {
     const e = computePlanEarnings("max");
-    expect(e.brands).toBe(7);
-    expect(e.videosPerDay).toBe(21); // min(7×3=21, 25)
-    expect(e.hoursSavedPerMonth).toBe(158); // round(9450/60)
-    expect(e.extraVideosPerMonth).toBe(175); // round(9450/54)
-    expect(e.monthlyEarnings).toBe(3500); // 175 × $20
+    expect(e.brands).toBe(10);
+    expect(e.videosPerDay).toBe(30); // min(10×3=30, 30)
+    expect(e.hoursSavedPerMonth).toBe(225); // round(13500/60)
+    expect(e.extraVideosPerMonth).toBe(250); // round(13500/54)
+    expect(e.monthlyEarnings).toBe(5000); // 250 × $20
   });
 
   it("formats USD with thousands separators and no cents", () => {

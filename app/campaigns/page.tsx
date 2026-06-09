@@ -335,7 +335,7 @@ export default function CampaignsPage() {
 
   // Plan campaign cap (null = unlimited). Drives the "{used}/{limit}" label and
   // disables the create button at the limit. Fetched from /api/campaigns/limit
-  // so it reflects the user's actual plan (Free 1, Pro 3, Max 7) — never a
+  // so it reflects the user's actual plan (Free 1, Pro 3, Max 10) — never a
   // hardcoded number.
   const [campaignLimit, setCampaignLimit] = useState<number | null>(null);
 

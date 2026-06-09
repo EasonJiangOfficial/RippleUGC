@@ -347,8 +347,8 @@ describe("restoreCampaignsOnUpgrade — re-upgrade auto-restore", () => {
   });
 
   it("restores DOWNGRADE-archived campaigns newest-first, up to headroom", async () => {
-    db.user.findUnique.mockResolvedValue(MAX_USER); // cap 7
-    db.campaign.count.mockResolvedValue(3); // headroom 4
+    db.user.findUnique.mockResolvedValue(MAX_USER); // cap 10
+    db.campaign.count.mockResolvedValue(3); // headroom 7
     db.campaign.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }]);
     db.campaign.updateMany.mockResolvedValue({ count: 2 });
 
@@ -365,7 +365,7 @@ describe("restoreCampaignsOnUpgrade — re-upgrade auto-restore", () => {
       },
       orderBy: { archivedAt: "desc" },
       select: { id: true },
-      take: 4,
+      take: 7,
     });
   });
 
@@ -529,8 +529,8 @@ describe("restoreCampaignsOnUpgrade — concurrency never over-restores", () => 
     expect(new Set(allIds).size).toBe(allIds.length);
   });
 
-  it("many concurrent restores still cap at MAX (7) headroom", async () => {
-    // 2 active + 10 DOWNGRADE-archived. Headroom on MAX = 7 - 2 = 5.
+  it("many concurrent restores still cap at MAX (10) headroom", async () => {
+    // 2 active + 10 DOWNGRADE-archived. Headroom on MAX = 10 - 2 = 8.
     const initial: Row[] = [
       { id: "act1", archivedAt: null, archiveReason: null, userId: "u1" },
       { id: "act2", archivedAt: null, archiveReason: null, userId: "u1" },
@@ -552,7 +552,7 @@ describe("restoreCampaignsOnUpgrade — concurrency never over-restores", () => 
     );
 
     const totalRestored = results.reduce((s, r) => s + r.restoredCount, 0);
-    expect(totalRestored).toBe(5); // exactly the headroom
-    expect(activeCount()).toBe(7); // the MAX cap, never above
+    expect(totalRestored).toBe(8); // exactly the headroom
+    expect(activeCount()).toBe(10); // the MAX cap, never above
   });
 });

@@ -41,8 +41,8 @@ export type LimitCheckResult =
  * SINGLE SOURCE OF TRUTH: the Free/Pro/Max numbers are RE-EXPORTED from the
  * canonical, marketed `PLAN_LIMITS` in lib/plan-features.ts — never redefined
  * here. This is the fix for the historical drift where this module and
- * plan-features.ts disagreed (Max 10/30 here vs 7/25 marketed). They are now
- * mechanically the same object; ADMIN (unlimited) is the only key added on top
+ * plan-features.ts disagreed (the enforced and marketed Max limits diverged).
+ * They are now mechanically the same object; ADMIN (unlimited) is the only key added on top
  * of the three billable tiers. A test (lib/__tests__/plan-limits-agree.test.ts)
  * pins that the two modules agree for every tier.
  */

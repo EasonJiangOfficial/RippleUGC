@@ -68,7 +68,7 @@ RippleUGC is a social media auto-posting platform for UGC creators. It lets you 
 
 **Pro Plan** ($29/mo, or $19/mo billed yearly) — Everything in Free plus: inspiration research, Google Drive auto-import, Discord/Slack auto-feedback, up to 3 campaigns, 10 posts/day, 3 view refreshes/day.
 
-**Max Plan** ($49/mo, or $39/mo billed yearly) — Everything in Pro plus: the AI research agent, free Portfolio Maker, up to 7 campaigns, 25 posts/day, 5 view refreshes/day.
+**Max Plan** ($49/mo, or $39/mo billed yearly) — Everything in Pro plus: the AI research agent, free Portfolio Maker, up to 10 campaigns, 30 posts/day, 5 view refreshes/day.
 
 To upgrade: go to Settings → Billing, or visit the Pricing page.
 
@@ -78,7 +78,7 @@ To upgrade: go to Settings → Billing, or visit the Pricing page.
 
 **"Can't connect Instagram"** — You need an Instagram Professional account (Business or Creator) linked to a Facebook Page. Personal accounts won't work.
 
-**"Hit my daily post limit"** — Daily limits are per plan (Free 3, Pro 10, Max 25). A post that cross-posts to several platforms still counts as one. Upgrade in Settings → Billing for a higher cap.
+**"Hit my daily post limit"** — Daily limits are per plan (Free 3, Pro 10, Max 30). A post that cross-posts to several platforms still counts as one. Upgrade in Settings → Billing for a higher cap.
 
 **"Videos not showing views"** — View counts refresh periodically. On the Finances page, click the refresh button. Daily refreshes: Free 1, Pro 3, Max 5.
 

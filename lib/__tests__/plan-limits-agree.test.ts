@@ -1,7 +1,7 @@
 /**
  * Drift guard: lib/plan.ts (backend enforcement) and lib/plan-features.ts
  * (canonical, marketed) MUST expose the same numeric limits for every billable
- * tier. They historically drifted (Max 10/30 in plan.ts vs 7/25 marketed),
+ * tier. They historically drifted (the enforced and marketed Max limits diverged),
  * which silently over-delivered vs. the pricing page. plan.ts now re-exports
  * from plan-features.ts; this test pins that they never diverge again, and that
  * the numbers match exactly what the pricing surfaces market to users.
@@ -32,7 +32,7 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     expect(BACKEND.MAX).toBe(MARKETED.max);
   });
 
-  it("matches the values MARKETED on the pricing surfaces (Free 3/1, Pro 10/3, Max 25/7)", () => {
+  it("matches the values MARKETED on the pricing surfaces (Free 3/1, Pro 10/3, Max 30/10)", () => {
     // These literals are duplicated intentionally: if a future edit changes a
     // marketed limit, this assertion forces the pricing cards / decide page /
     // competitor table to be updated in lockstep (they're reviewed together).
@@ -40,8 +40,8 @@ describe("PLAN_LIMITS — backend and marketed modules agree", () => {
     expect(MARKETED.free.campaigns).toBe(1);
     expect(MARKETED.pro.postsPerDay).toBe(10);
     expect(MARKETED.pro.campaigns).toBe(3);
-    expect(MARKETED.max.postsPerDay).toBe(25);
-    expect(MARKETED.max.campaigns).toBe(7);
+    expect(MARKETED.max.postsPerDay).toBe(30);
+    expect(MARKETED.max.campaigns).toBe(10);
   });
 
   it("ADMIN is unlimited on the backend", () => {
