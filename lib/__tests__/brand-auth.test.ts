@@ -1,6 +1,9 @@
 /**
  * Tests for brand auth helpers in lib/brand-auth.ts.
- * Validates session checking, role gating, and team membership lookup.
+ * Validates session checking, role gating, and team membership lookup —
+ * including the DETERMINISTIC multi-org resolution (Bugbot: the previous
+ * LIMIT 1 with no ORDER BY made the resolved org arbitrary for users on
+ * more than one staff team).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -16,11 +19,11 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 // ── Mock Prisma ────────────────────────────────────────────────────────────
-const { mockPrisma, mockQueryRaw } = vi.hoisted(() => {
-  const mockQueryRaw = vi.fn();
+const { mockPrisma, mockFindMany } = vi.hoisted(() => {
+  const mockFindMany = vi.fn();
   return {
-    mockQueryRaw,
-    mockPrisma: { $queryRaw: mockQueryRaw },
+    mockFindMany,
+    mockPrisma: { brandTeamMember: { findMany: mockFindMany } },
   };
 });
 
@@ -28,7 +31,16 @@ vi.mock("@/lib/prisma", () => ({
   prisma: mockPrisma,
 }));
 
-import { requireBrandSession, requireBrandOwner } from "@/lib/brand-auth";
+import {
+  requireBrandSession,
+  requireBrandOwner,
+  requireOrgSession,
+} from "@/lib/brand-auth";
+
+/** Membership row in the shape the new findMany select returns. */
+function row(brandId: string, role: string, orgType: "BRAND" | "COMMUNITY") {
+  return { brandId, role, brand: { orgType } };
+}
 
 describe("requireBrandSession", () => {
   beforeEach(() => {
@@ -74,9 +86,7 @@ describe("requireBrandSession", () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "creator-1", role: "CREATOR" },
     });
-    mockQueryRaw.mockResolvedValue([
-      { brandId: "brand-xyz", role: "MANAGER" },
-    ]);
+    mockFindMany.mockResolvedValue([row("brand-xyz", "MANAGER", "BRAND")]);
 
     const result = await requireBrandSession();
 
@@ -90,20 +100,63 @@ describe("requireBrandSession", () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "creator-1", role: "CREATOR" },
     });
-    mockQueryRaw.mockResolvedValue([
-      { brandId: "brand-xyz", role: "OWNER" },
-    ]);
+    mockFindMany.mockResolvedValue([row("brand-xyz", "OWNER", "BRAND")]);
 
     const result = await requireBrandSession();
 
     expect(result.teamRole).toBe("OWNER");
   });
 
+  it("queries memberships with a DETERMINISTIC order (oldest invite first)", async () => {
+    mockGetServerSession.mockResolvedValue({
+      user: { id: "creator-1", role: "CREATOR" },
+    });
+    mockFindMany.mockResolvedValue([row("brand-xyz", "MANAGER", "BRAND")]);
+
+    await requireBrandSession();
+
+    expect(mockFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: "creator-1" },
+        orderBy: [{ invitedAt: "asc" }, { id: "asc" }],
+      }),
+    );
+  });
+
+  it("prefers the BRAND-org membership for a multi-org member regardless of row order", async () => {
+    mockGetServerSession.mockResolvedValue({
+      user: { id: "dual-coach", role: "CREATOR" },
+    });
+    // Community membership is OLDER (sorts first) — brand must still win.
+    mockFindMany.mockResolvedValue([
+      row("community-1", "OWNER", "COMMUNITY"),
+      row("brand-1", "MANAGER", "BRAND"),
+    ]);
+
+    const result = await requireBrandSession();
+
+    expect(result.error).toBeNull();
+    expect(result.brandId).toBe("brand-1");
+    expect(result.teamRole).toBe("MANAGER");
+  });
+
+  it("falls back to the community org when the member has ONLY community memberships", async () => {
+    mockGetServerSession.mockResolvedValue({
+      user: { id: "community-coach", role: "CREATOR" },
+    });
+    mockFindMany.mockResolvedValue([row("community-1", "MANAGER", "COMMUNITY")]);
+
+    const result = await requireBrandSession();
+
+    expect(result.error).toBeNull();
+    expect(result.brandId).toBe("community-1");
+  });
+
   it("returns 403 for CREATOR who is NOT a team member", async () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "creator-no-team", role: "CREATOR" },
     });
-    mockQueryRaw.mockResolvedValue([]);
+    mockFindMany.mockResolvedValue([]);
 
     const result = await requireBrandSession();
 
@@ -117,7 +170,7 @@ describe("requireBrandSession", () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "creator-1", role: "CREATOR" },
     });
-    mockQueryRaw.mockRejectedValue(new Error("DB error"));
+    mockFindMany.mockRejectedValue(new Error("DB error"));
 
     const result = await requireBrandSession();
 
@@ -133,6 +186,58 @@ describe("requireBrandSession", () => {
 
     const result = await requireBrandSession();
     expect(result.error!.status).toBe(401);
+  });
+});
+
+describe("requireOrgSession — org-kind scoped resolution", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("filters memberships to the requested org kind in the query", async () => {
+    mockGetServerSession.mockResolvedValue({
+      user: { id: "dual-coach", role: "CREATOR" },
+    });
+    mockFindMany.mockResolvedValue([row("community-1", "MANAGER", "COMMUNITY")]);
+
+    const result = await requireOrgSession("COMMUNITY");
+
+    expect(mockFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          userId: "dual-coach",
+          brand: { orgType: "COMMUNITY" },
+        },
+      }),
+    );
+    expect(result.error).toBeNull();
+    expect(result.brandId).toBe("community-1");
+  });
+
+  it("returns 403 when the member has no membership of the requested kind", async () => {
+    mockGetServerSession.mockResolvedValue({
+      user: { id: "brand-only-coach", role: "CREATOR" },
+    });
+    // The orgKind filter is part of the query — a brand-only member yields
+    // zero COMMUNITY rows.
+    mockFindMany.mockResolvedValue([]);
+
+    const result = await requireOrgSession("COMMUNITY");
+
+    expect(result.error).not.toBeNull();
+    expect(result.error!.status).toBe(403);
+  });
+
+  it("returns the BRAND-role org itself without a membership query", async () => {
+    mockGetServerSession.mockResolvedValue({
+      user: { id: "org-1", role: "BRAND" },
+    });
+
+    const result = await requireOrgSession("COMMUNITY");
+
+    expect(result.error).toBeNull();
+    expect(result.brandId).toBe("org-1");
+    expect(mockFindMany).not.toHaveBeenCalled();
   });
 });
 
@@ -156,9 +261,7 @@ describe("requireBrandOwner", () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "creator-1", role: "CREATOR" },
     });
-    mockQueryRaw.mockResolvedValue([
-      { brandId: "brand-xyz", role: "MANAGER" },
-    ]);
+    mockFindMany.mockResolvedValue([row("brand-xyz", "MANAGER", "BRAND")]);
 
     const result = await requireBrandOwner();
 
@@ -180,9 +283,7 @@ describe("requireBrandOwner", () => {
     mockGetServerSession.mockResolvedValue({
       user: { id: "creator-1", role: "CREATOR" },
     });
-    mockQueryRaw.mockResolvedValue([
-      { brandId: "brand-xyz", role: "OWNER" },
-    ]);
+    mockFindMany.mockResolvedValue([row("brand-xyz", "OWNER", "BRAND")]);
 
     const result = await requireBrandOwner();
 

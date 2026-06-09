@@ -86,6 +86,15 @@ campaigns than the new cap allows. Resolution (see `lib/campaign-archive.ts`):
 - Frontend: fetch `/api/user/plan` (returns plan + limits); show features
   greyed with an upgrade CTA rather than hiding them.
 
+## Coaching (team) accounts — NOT a plan tier
+Brand/community TEAM invites (`/api/brand/team`, `/api/community/team`) can
+auto-provision a **coaching account** (`User.isCoachingAccount`, see
+`lib/team/provision.ts`): FREE plan, **no trial** (`trialEndsAt: null`), so
+`needsTrialDecision()` can never gate them and no tier is consumed. Coaching is
+an org-side role authorized by the `BrandTeamMember` row — never gate team
+features on the coach's own plan. An existing creator who also coaches keeps
+their own plan/trial untouched.
+
 ## Inspiration Creators v2 — External Service Keys
 The Inspiration feature (Pro-gated above) depends on these env vars. None are
 hard requirements — each step degrades gracefully when its key is absent:

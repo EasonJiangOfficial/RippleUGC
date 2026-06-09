@@ -10,6 +10,10 @@ import { Input } from "@/components/ui/Input";
 import { Mail, Lock, AlertCircle, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
 import { startTwoFactor, verifyTwoFactorCode } from "@/lib/auth/client";
+import {
+  resolveHomeWorkspace,
+  workspaceDashboard,
+} from "@/lib/team/workspace";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -71,10 +75,33 @@ export default function LoginPage() {
       return;
     }
 
+    // Coaching accounts (auto-provisioned by a brand/community TEAM invite,
+    // no creator life of their own) home in their org workspace — never the
+    // creator dashboard/onboarding. Only the DEFAULT landing is overridden;
+    // an explicit callbackUrl deep link is honored. Existing creators who
+    // ALSO coach keep the normal creator landing (isCoachingAccount=false).
+    //
+    // The workspace pick follows the ONE deterministic home rule
+    // (lib/team/workspace.ts): brand wins over community for multi-org
+    // coaches, and memberships with a missing orgType claim pick nothing
+    // (never `teamMemberships[0]` — Bugbot: row order is arbitrary). The
+    // claims are fresh: this very sign-in just re-read them from the DB.
+    const sessionUser = session?.user as
+      | {
+          isCoachingAccount?: boolean;
+          teamMemberships?: { orgType?: string }[];
+        }
+      | undefined;
+    const homeKind = resolveHomeWorkspace(sessionUser?.teamMemberships ?? []);
+    const coachHome =
+      sessionUser?.isCoachingAccount && homeKind
+        ? workspaceDashboard(homeKind)
+        : null;
+
     // Keep the button disabled (isLoading stays true) through the redirect so a
     // fast double-tap can't fire a SECOND login before navigation completes
     // (Codex). The component unmounts on navigation, so the spinner never sticks.
-    router.push(callbackUrl);
+    router.push(coachHome && !rawCallback ? coachHome : callbackUrl);
     router.refresh();
   };
 

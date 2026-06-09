@@ -1,16 +1,25 @@
 "use client";
 
 /**
- * Community LEADER team page — invite CREATORS into the community. An accepted
- * invite adds the creator as a community member (a BrandMembership with
- * brandId = communityId). Mirrors the brand→creator invite flow
- * (`/api/brand/invites`), NOT the brand staff flow. Metrics-only: no role
- * controls, no payouts. See docs/plans/community-routing.md (LANE team).
+ * Community team page — TWO surfaces:
+ *
+ *  1. LEADERSHIP team (CommunityLeadersCard): the staff who run the community
+ *     (BrandTeamMember rows on the community org). Inviting an email with no
+ *     account auto-provisions a COACHING account with emailed credentials —
+ *     mirrors the brand staff flow (`/api/brand/team`).
+ *
+ *  2. CREATOR invites: magic-link invites that add creators as community
+ *     MEMBERS (a BrandMembership with brandId = communityId). Mirrors the
+ *     brand→creator invite flow (`/api/brand/invites`), NOT the staff flow.
+ *     Metrics-only: no role controls, no payouts.
+ *
+ * See docs/plans/community-routing.md (LANE team).
  */
 import { useState, useEffect, useCallback } from "react";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { CommunityLeadersCard } from "@/components/community/CommunityLeadersCard";
 import { Users, UserPlus, Mail, Clock, CheckCircle2, XCircle } from "lucide-react";
 
 interface CommunityInvite {
@@ -121,10 +130,12 @@ export default function CommunityTeamPage() {
           </span>
         </h1>
         <p className="mt-1 text-sm text-themed-muted">
-          Invite creators to join your community. They appear in your metrics
-          once they accept.
+          Manage your leadership team and invite creators to join your
+          community.
         </p>
       </div>
+
+      <CommunityLeadersCard />
 
       <GlassCard>
         <div className="mb-6 flex items-center gap-3 border-b border-themed pb-4">

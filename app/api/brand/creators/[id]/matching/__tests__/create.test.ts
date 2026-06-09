@@ -45,8 +45,8 @@ const store = vi.hoisted(() => ({
     campaignId: string | null;
     linked: boolean;
   }[],
-  // null → unauthenticated; role "BRAND" → owner; otherwise the $queryRaw
-  // team-member lookup decides (teamRows).
+  // null → unauthenticated; role "BRAND" → owner; otherwise the
+  // BrandTeamMember findMany lookup decides (teamRows).
   sessionUser: null as { id: string; role: string } | null,
   teamRows: [] as { brandId: string; role: string }[],
   // The org sub-type the guard re-reads from the DB (COMMUNITY → 403).
@@ -85,8 +85,11 @@ function keyOf(a: string, b: string): string {
 
 vi.mock("@/lib/prisma", () => {
   const prisma = {
-    // requireBrandSession's team-member fallback (tagged template call).
-    $queryRaw: async () => store.teamRows,
+    // requireBrandSession's team-member fallback (deterministic findMany).
+    brandTeamMember: {
+      findMany: async () =>
+        store.teamRows.map((r) => ({ ...r, brand: { orgType: "BRAND" } })),
+    },
     // The guard's brand-only re-verification of the org sub-type.
     user: {
       findUnique: async () => ({ orgType: store.orgType }),

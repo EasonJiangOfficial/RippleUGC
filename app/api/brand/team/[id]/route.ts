@@ -1,71 +1,34 @@
+/**
+ * Brand TEAM (staff) member routes — role changes and removal.
+ *
+ * PATCH  /api/brand/team/[id] — change a member's role (owner only).
+ * DELETE /api/brand/team/[id] — remove a team member (owner only).
+ *
+ * Thin HTTP shims over lib/team/manage.ts (shared with the community staff
+ * routes); cross-org access is rejected inside the helpers (no IDOR via a
+ * guessed membership id).
+ */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { requireSession } from "@/lib/session";
-import { prisma } from "@/lib/prisma";
-
-async function getBrandId(userId: string): Promise<string | null> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { role: true },
-  });
-
-  if (user?.role === "BRAND") return userId;
-
-  const membership = await prisma.brandTeamMember.findFirst({
-    where: { userId },
-    select: { brandId: true },
-  });
-
-  return membership?.brandId ?? null;
-}
-
-async function isOwner(brandId: string, userId: string): Promise<boolean> {
-  const brand = await prisma.user.findUnique({
-    where: { id: brandId },
-    select: { id: true },
-  });
-
-  if (brand?.id === userId) return true;
-
-  const member = await prisma.brandTeamMember.findUnique({
-    where: { brandId_userId: { brandId, userId } },
-    select: { role: true },
-  });
-
-  return member?.role === "OWNER";
-}
+import { requireBrandOwner } from "@/lib/brand-auth";
+import { changeTeamRole, removeTeamMember } from "@/lib/team/manage";
 
 const patchSchema = z.object({
   role: z.enum(["OWNER", "MANAGER"]),
 });
 
 /**
- * PATCH /api/brand/team/[id] — change a member's role
+ * PATCH /api/brand/team/[id] — change a member's role. Promoting to OWNER
+ * demotes the current membership-row owner (ownership transfer).
  */
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { userId, error } = await requireSession();
+  const { brandId, error } = await requireBrandOwner();
   if (error) return error;
 
   const { id: memberId } = await params;
-
-  const brandId = await getBrandId(userId!);
-  if (!brandId) {
-    return NextResponse.json(
-      { error: "Not a brand account" },
-      { status: 403 },
-    );
-  }
-
-  const ownerCheck = await isOwner(brandId, userId!);
-  if (!ownerCheck) {
-    return NextResponse.json(
-      { error: "Only the owner can change roles" },
-      { status: 403 },
-    );
-  }
 
   let body: unknown;
   try {
@@ -82,100 +45,43 @@ export async function PATCH(
     );
   }
 
-  const member = await prisma.brandTeamMember.findUnique({
-    where: { id: memberId },
-    select: { brandId: true, userId: true },
-  });
-
-  if (!member || member.brandId !== brandId) {
+  const result = await changeTeamRole(brandId!, memberId, parsed.data.role);
+  if (result.status === "not-found") {
     return NextResponse.json(
       { error: "Team member not found" },
       { status: 404 },
     );
   }
 
-  const { role } = parsed.data;
-
-  if (role === "OWNER") {
-    // Transfer ownership: demote current owner (if they have a BrandTeamMember record)
-    const currentOwnerMember = await prisma.brandTeamMember.findFirst({
-      where: { brandId, role: "OWNER" },
-    });
-
-    if (currentOwnerMember) {
-      await prisma.brandTeamMember.update({
-        where: { id: currentOwnerMember.id },
-        data: { role: "MANAGER" },
-      });
-    }
-  }
-
-  const updated = await prisma.brandTeamMember.update({
-    where: { id: memberId },
-    data: { role },
-    include: {
-      user: { select: { id: true, name: true, email: true, image: true } },
-    },
-  });
-
-  return NextResponse.json({
-    id: updated.id,
-    userId: updated.userId,
-    name: updated.user.name,
-    email: updated.user.email,
-    image: updated.user.image,
-    role: updated.role,
-  });
+  return NextResponse.json(result.member);
 }
 
 /**
- * DELETE /api/brand/team/[id] — remove a team member
+ * DELETE /api/brand/team/[id] — remove a team member. The acting owner may
+ * not remove themself.
  */
 export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { userId, error } = await requireSession();
+  const { userId, brandId, error } = await requireBrandOwner();
   if (error) return error;
 
   const { id: memberId } = await params;
 
-  const brandId = await getBrandId(userId!);
-  if (!brandId) {
-    return NextResponse.json(
-      { error: "Not a brand account" },
-      { status: 403 },
-    );
-  }
-
-  const ownerCheck = await isOwner(brandId, userId!);
-  if (!ownerCheck) {
-    return NextResponse.json(
-      { error: "Only the owner can remove team members" },
-      { status: 403 },
-    );
-  }
-
-  const member = await prisma.brandTeamMember.findUnique({
-    where: { id: memberId },
-    select: { brandId: true, userId: true },
-  });
-
-  if (!member || member.brandId !== brandId) {
+  const result = await removeTeamMember(brandId!, memberId, userId!);
+  if (result.status === "not-found") {
     return NextResponse.json(
       { error: "Team member not found" },
       { status: 404 },
     );
   }
-
-  if (member.userId === userId) {
+  if (result.status === "self") {
     return NextResponse.json(
       { error: "You cannot remove yourself" },
       { status: 400 },
     );
   }
-
-  await prisma.brandTeamMember.delete({ where: { id: memberId } });
 
   return NextResponse.json({ success: true });
 }

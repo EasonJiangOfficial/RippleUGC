@@ -61,6 +61,18 @@ model User {
   verificationCode     String?
   verificationExpiry   DateTime?
 
+  /// Coaching-account provenance. True ONLY when this User row was
+  /// auto-provisioned by a brand/community TEAM invite (no account existed for
+  /// the email, so we created one with a random emailed password). The
+  /// BrandTeamMember row remains the authoritative coaching LINK (which org
+  /// they coach for) — this flag only records HOW the account came to exist so
+  /// post-login routing can land a coach-only login on the org workspace
+  /// instead of creator onboarding. It is NOT a plan tier (coaches need no
+  /// plan/trial) and is NEVER consulted for team authorization. An existing
+  /// creator who is invited keeps this false — coaching and creating are not
+  /// mutually exclusive, and their creator login experience is unchanged.
+  isCoachingAccount Boolean @default(false)
+
   // Dashboard refresh rate-limiting
   dashboardRefreshCount Int       @default(0)
   dashboardRefreshDate  DateTime?
