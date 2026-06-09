@@ -106,6 +106,7 @@ export default function CommunityCreatorsPage() {
   // the membership, then refetches. Rolls back the prior roster on failure.
   const confirmRemove = useCallback(async () => {
     if (!pendingRemove) return;
+    if (removingId) return; // a removal is already in flight — ignore re-entry
     const member = pendingRemove;
     const prev = creators;
     setRemovingId(member.creatorId);
@@ -114,7 +115,10 @@ export default function CommunityCreatorsPage() {
       const res = await fetch(`/api/community/creators/${member.creatorId}`, {
         method: "DELETE",
       });
-      if (!res.ok) {
+      // 404 = already removed (idempotent — duplicate/concurrent confirm). Treat
+      // as success: keep the optimistic removal, never roll back. Only a real
+      // error rolls back.
+      if (!res.ok && res.status !== 404) {
         const body = await res
           .json()
           .catch(() => ({ error: "Could not remove member" }));
@@ -131,7 +135,7 @@ export default function CommunityCreatorsPage() {
     } finally {
       setRemovingId(null);
     }
-  }, [pendingRemove, creators, toast, load]);
+  }, [pendingRemove, removingId, creators, toast, load]);
 
   const sorted = useMemo(() => {
     return [...creators].sort((a, b) => {

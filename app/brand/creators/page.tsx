@@ -114,6 +114,7 @@ export default function BrandCreatorsPage() {
   // detached accounts). On failure we restore the prior roster.
   const confirmRemove = useCallback(async () => {
     if (!pendingRemove) return;
+    if (removingId) return; // a removal is already in flight — ignore re-entry
     const creator = pendingRemove;
     const prev = creators;
     setRemovingId(creator.id);
@@ -123,7 +124,10 @@ export default function BrandCreatorsPage() {
       const res = await fetch(`/api/brand/creators/${creator.id}`, {
         method: "DELETE",
       });
-      if (!res.ok) {
+      // 404 = the creator was already removed (idempotent — e.g. a duplicate or
+      // concurrent confirm). Treat it as success: keep the optimistic removal,
+      // never roll the row back. Only a real error (500, etc.) rolls back.
+      if (!res.ok && res.status !== 404) {
         const body = await res
           .json()
           .catch(() => ({ error: "Could not remove creator" }));
@@ -142,7 +146,7 @@ export default function BrandCreatorsPage() {
     } finally {
       setRemovingId(null);
     }
-  }, [pendingRemove, creators, toast, loadCreators]);
+  }, [pendingRemove, removingId, creators, toast, loadCreators]);
 
   const kpis: BrandKpi[] = [
     {
