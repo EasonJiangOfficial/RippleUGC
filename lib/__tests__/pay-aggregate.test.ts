@@ -166,3 +166,101 @@ describe("computeAggregatePay — aggregate bonus, never per-video", () => {
     expect(agg.bonusPay.toNumber()).toBe(100);
   });
 });
+
+/**
+ * The brand-side "match / unmatch a video TO the campaign" toggle drives the
+ * `excluded` input here (matched → excluded:false, unmatched → excluded:true).
+ * These cases prove the payout RECOMPUTE honors that toggle exactly: an
+ * unmatched video leaves the total AND the bonus aggregate; re-matching restores
+ * both; the toggle is per-video; it dedups by UnifiedVideo group (the caller
+ * collapses a group to one input); and it interacts correctly with overrides.
+ */
+describe("computeAggregatePay — match/unmatch toggle drives the recompute", () => {
+  it("unmatching a video removes it from the total AND the bonus tier", () => {
+    // Two 60k videos together clear the 100k bonus tier → $100 (REPLACE).
+    const bothMatched = computeAggregatePay([
+      video({ bestViews: 60000 }),
+      video({ bestViews: 60000 }),
+    ]);
+    expect(bothMatched.totalViews).toBe(120000);
+    expect(bothMatched.bonusPay.toNumber()).toBe(100);
+    expect(bothMatched.totalPay.toNumber()).toBe(100);
+
+    // Unmatch one (excluded:true). Now only 60k views → tier NOT reached, and
+    // the unmatched video pays $0. Total drops to a single base pay ($25).
+    const oneUnmatched = computeAggregatePay([
+      video({ bestViews: 60000 }),
+      video({ bestViews: 60000, excluded: true }),
+    ]);
+    expect(oneUnmatched.videoCount).toBe(1);
+    expect(oneUnmatched.totalViews).toBe(60000);
+    expect(oneUnmatched.bonusPay.toNumber()).toBe(0);
+    expect(oneUnmatched.totalPay.toNumber()).toBe(25);
+  });
+
+  it("re-matching a previously-unmatched video restores its pay + bonus", () => {
+    const unmatched = computeAggregatePay([
+      video({ bestViews: 60000 }),
+      video({ bestViews: 60000, excluded: true }),
+    ]);
+    expect(unmatched.totalPay.toNumber()).toBe(25);
+
+    // Flip the toggle back on (matched → excluded:false): full state returns.
+    const reMatched = computeAggregatePay([
+      video({ bestViews: 60000 }),
+      video({ bestViews: 60000, excluded: false }),
+    ]);
+    expect(reMatched.videoCount).toBe(2);
+    expect(reMatched.totalViews).toBe(120000);
+    expect(reMatched.bonusPay.toNumber()).toBe(100);
+    expect(reMatched.totalPay.toNumber()).toBe(100);
+  });
+
+  it("unmatching is per-video — other videos keep counting", () => {
+    const agg = computeAggregatePay([
+      video({ bestViews: 5000 }), // matched → +25
+      video({ bestViews: 5000, excluded: true }), // unmatched → $0
+      video({ bestViews: 5000 }), // matched → +25
+    ]);
+    expect(agg.videoCount).toBe(2);
+    expect(agg.qualifiedVideoCount).toBe(2);
+    expect(agg.totalPay.toNumber()).toBe(50);
+  });
+
+  it("a cross-platform video unmatched once is dropped ONCE (UnifiedVideo dedup)", () => {
+    // The caller (pay-cycle-service / videos route) collapses a UnifiedVideo
+    // group's IG+TikTok rows into ONE input and marks it excluded when ANY row
+    // is flagged. So unmatching the group contributes a single excluded input —
+    // never double-counted, never half-paid.
+    const matched = computeAggregatePay([video({ bestViews: 80000 })]);
+    expect(matched.totalPay.toNumber()).toBe(25);
+
+    const unmatched = computeAggregatePay([
+      video({ bestViews: 80000, excluded: true }),
+    ]);
+    expect(unmatched.videoCount).toBe(0);
+    expect(unmatched.totalViews).toBe(0);
+    expect(unmatched.totalPay.toNumber()).toBe(0);
+  });
+
+  it("unmatching an override video removes BOTH its override and its views", () => {
+    // Matched: override(40) rides on base; its 60k views feed the aggregate with
+    // the other 60k to reach the 100k tier → REPLACE max(25,100)+40 = 140.
+    const matched = computeAggregatePay([
+      video({ bestViews: 60000, override: new Prisma.Decimal(40) }),
+      video({ bestViews: 60000 }),
+    ]);
+    expect(matched.totalPay.toNumber()).toBe(140);
+
+    // Unmatch the override video: its override AND its views leave. Now only the
+    // plain 60k video remains → no tier, just its $25 base. The manual override
+    // does NOT survive an unmatch.
+    const unmatched = computeAggregatePay([
+      video({ bestViews: 60000, override: new Prisma.Decimal(40), excluded: true }),
+      video({ bestViews: 60000 }),
+    ]);
+    expect(unmatched.overrideSum.toNumber()).toBe(0);
+    expect(unmatched.totalViews).toBe(60000);
+    expect(unmatched.totalPay.toNumber()).toBe(25);
+  });
+});
