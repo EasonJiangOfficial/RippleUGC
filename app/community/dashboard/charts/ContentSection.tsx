@@ -422,10 +422,16 @@ function BrandTopVideos({ initialVideos, fetchTopVideos }: BrandTopVideosProps) 
       const reqId = ++requestIdRef.current;
       const offset = opts.append ? nextOffset ?? 0 : 0;
       setIsLoading(true);
-      // Clear only the matching error channel so an append retry doesn't blow
-      // away a full-card error and vice-versa.
-      if (opts.append) setAppendError("");
-      else setError("");
+      // An append retry clears only its own inline error (keeps any full-card
+      // error). A fresh load (range switch / custom / full-card retry) replaces
+      // the grid, so clear BOTH channels — otherwise a stale "Show more" inline
+      // alert lingers under the new range's grid.
+      if (opts.append) {
+        setAppendError("");
+      } else {
+        setError("");
+        setAppendError("");
+      }
       try {
         const page = await fetchTopVideos({
           range,
