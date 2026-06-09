@@ -16,6 +16,8 @@ import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { toNumOrNull } from "@/lib/money";
 import { INITIAL_TOP_SORT_ORDER } from "@/lib/planner/sort-order";
 import { shouldScheduleWarmupAtCreation } from "@/lib/posts/warmup-gate";
+import { postNeedsApproval } from "@/lib/approval/gate";
+import { notifyApprovalRequest } from "@/lib/messaging";
 
 const createSchema = z.object({
   videoId: z.string().min(1),
@@ -158,11 +160,31 @@ export async function POST(req: NextRequest) {
   // Archived campaigns are read-only — they cannot accept new posts. Excluding
   // archivedAt here means a post can never be scheduled into a soft-archived
   // (downgrade-dropped) campaign, even if the client still references its id.
+  // Widen the select to load the brand fields + approval config the Auto
+  // Feedback gate needs (brand.orgType is REQUIRED — isBrandSponsoredCampaign
+  // fails closed without it, so omitting it would silently route every post to
+  // SCHEDULED).
+  let postCampaign: {
+    id: string;
+    brandId: string | null;
+    name: string;
+    requireApproval: boolean;
+    approvalMode: string;
+    brand: { orgType: string } | null;
+  } | null = null;
   if (campaignId) {
-    const campaign = await prisma.campaign.findFirst({
+    postCampaign = await prisma.campaign.findFirst({
       where: { id: campaignId, userId: userId!, archivedAt: null },
+      select: {
+        id: true,
+        brandId: true,
+        name: true,
+        requireApproval: true,
+        approvalMode: true,
+        brand: { select: { orgType: true } },
+      },
     });
-    if (!campaign) {
+    if (!postCampaign) {
       return NextResponse.json(
         { error: "Campaign not found or is archived" },
         { status: 404 },
@@ -170,13 +192,24 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Auto Feedback gate: a creator's post into a brand-managed campaign whose
+  // brand force-enabled approval is HELD at PENDING_APPROVAL instead of
+  // SCHEDULED — it does NOT publish until the brand approves. Brand-managed
+  // ONLY (isBrandSponsoredCampaign, via postNeedsApproval); own/community
+  // campaigns are never held. Fails closed (see lib/approval/gate.ts).
+  const needsApproval = postNeedsApproval(postCampaign);
+  // R2: held posts start at PENDING_APPROVAL; everything else starts SCHEDULED.
+  const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
+
   // Buffer logic — needs 5 min only when something has to happen BEFORE the
   // scheduled time:
   //   - Pre-post warmup (any selected account with autoWarmup + cookies on a
   //     warmup-eligible platform AND runWarmup=true for this post)
+  //   - Approval: a held post that's later approved publishes via a 5-min
+  //     buffer, so reserve the lead time up front and ignore postNow.
   // Otherwise 30 sec is enough for BullMQ to pick up the publish job.
   const willRunWarmup = shouldScheduleWarmupAtCreation(runWarmup, accounts);
-  const needsLeadTime = willRunWarmup;
+  const needsLeadTime = willRunWarmup || needsApproval;
   // postNow opts into the absolute minimum buffer (10 sec) — barely
   // enough for BullMQ to pick up the job. Only honored when there's
   // no warmup requirement, since warmup needs real lead time and can't
@@ -255,8 +288,10 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Approval was removed — every post starts SCHEDULED and is enqueued below.
-  const initialStatus = "SCHEDULED";
+  // initialStatus was decided by the Auto Feedback gate above (PENDING_APPROVAL
+  // when held for brand approval, else SCHEDULED). The SAME status is written to
+  // the parent post AND every PostTarget so the worker's per-target claim never
+  // publishes a held target.
 
   const post = await prisma.scheduledPost.create({
     data: {
@@ -318,21 +353,49 @@ export async function POST(req: NextRequest) {
   // Enqueue jobs after post creation — failures here shouldn't return 500
   // since the post is already saved in the database.
   try {
-    const jobId = `post-${post.id}-${Date.now()}`;
-    await prisma.scheduledPost.update({
-      where: { id: post.id },
-      data: { publishJobId: jobId },
-    });
-    const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
-    await postQueue.add(
-      "publish-post",
-      { scheduledPostId: post.id } satisfies PublishJobData,
-      { delay: delayMs, jobId }
-    );
+    // Auto Feedback: a HELD post (PENDING_APPROVAL) does NOT get a publish job
+    // here — the brand's approve action mints the publishJobId + enqueues it
+    // later (lib/messaging.handleApprovalDecision). Enqueuing now would let the
+    // worker publish before the brand ever decided. Instead, notify the brand
+    // (per-creator channel — R1) for DISCORD/SLACK modes; ON_SITE needs no send
+    // (it surfaces in the on-site queue). The publish reminder is also skipped
+    // for held posts (it's a pre-publish nudge; there's nothing scheduled yet).
+    if (needsApproval) {
+      if (postCampaign && (postCampaign.approvalMode === "DISCORD" || postCampaign.approvalMode === "SLACK")) {
+        // Fire-and-forget: notify never throws, and a still-stubbed provider or
+        // an unmapped channel just leaves the post decidable on-site.
+        notifyApprovalRequest({
+          id: post.id,
+          userId: post.userId,
+          description: post.description,
+          scheduledAt: post.scheduledAt,
+          videoId: post.videoId,
+          status: post.status,
+          campaign: post.campaign
+            ? { id: post.campaign.id, name: post.campaign.name }
+            : null,
+          user: post.user,
+        }).catch((err) => {
+          console.error("[posts] notifyApprovalRequest failed (post still held):", err);
+        });
+      }
+    } else {
+      const jobId = `post-${post.id}-${Date.now()}`;
+      await prisma.scheduledPost.update({
+        where: { id: post.id },
+        data: { publishJobId: jobId },
+      });
+      const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
+      await postQueue.add(
+        "publish-post",
+        { scheduledPostId: post.id } satisfies PublishJobData,
+        { delay: delayMs, jobId }
+      );
 
-    // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner
-    // than that). Tells the user to warm up the accounts this post targets.
-    await enqueuePostReminder(post.id, scheduledDate);
+      // Warm-up reminder ~5 min before go-live (no-ops if the post is sooner
+      // than that). Tells the user to warm up the accounts this post targets.
+      await enqueuePostReminder(post.id, scheduledDate);
+    }
 
     // Warmup is enqueued by the publish worker (the SINGLE authoritative
     // enqueue site — worker/index.ts), which runs the pre-post warmup right

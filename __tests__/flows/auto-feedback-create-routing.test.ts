@@ -1,0 +1,242 @@
+/**
+ * Integration flow: POST /api/posts create-time routing (R2, E1/E2/E3/E28).
+ *
+ * Covers INT-1 (brand-managed approval campaign ⇒ post + every target held at
+ * PENDING_APPROVAL), INT-2 (held ⇒ NO publish job enqueued; not-held ⇒
+ * enqueued), and EDGE-1/EDGE-2 (own campaign / community ⇒ SCHEDULED, never
+ * held). Drives the REAL route so the gate wiring (campaign select includes
+ * brand.orgType) is exercised end-to-end.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+const store = vi.hoisted(() => ({
+  videos: new Map<string, any>(),
+  accounts: new Map<string, any>(),
+  campaigns: new Map<string, any>(),
+  posts: [] as any[],
+  seq: 0,
+}));
+const queueAdd = vi.hoisted(() => vi.fn(async (..._a: any[]) => {}));
+const notifySpy = vi.hoisted(() =>
+  vi.fn(async (..._a: any[]) => ({ sent: [], skipped: [], failed: [] })),
+);
+
+vi.mock("@/lib/session", () => ({
+  requireSession: vi.fn(async () => ({ userId: "creator-1", error: null })),
+}));
+vi.mock("@/lib/community", () => ({ resolveActingUserId: vi.fn() }));
+vi.mock("@/lib/plan", () => ({
+  canCreatePost: async () => ({ allowed: true }),
+  incrementPostUsage: async () => {},
+}));
+vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: true }) }));
+vi.mock("@/lib/storage", () => ({ getPublicUrl: (p: string) => `https://pub/${p}` }));
+vi.mock("@/lib/queue", () => ({
+  postQueue: { add: (...a: unknown[]) => queueAdd(...a) },
+  enqueuePostReminder: vi.fn(async () => {}),
+}));
+vi.mock("@/lib/messaging", () => ({
+  notifyApprovalRequest: (...a: unknown[]) => notifySpy(...a),
+}));
+
+vi.mock("@/lib/prisma", () => {
+  const genId = () => `id-${++store.seq}`;
+  return {
+    prisma: {
+      video: {
+        findFirst: vi.fn(async ({ where }: any) => {
+          const v = store.videos.get(where.id);
+          return v && v.userId === where.userId ? v : null;
+        }),
+      },
+      connectedAccount: {
+        findMany: vi.fn(async ({ where }: any) =>
+          [...store.accounts.values()].filter(
+            (a) =>
+              where.id.in.includes(a.id) &&
+              a.userId === where.userId &&
+              a.disconnectedAt === null,
+          ),
+        ),
+      },
+      campaign: {
+        findFirst: vi.fn(async ({ where, select }: any) => {
+          const c = store.campaigns.get(where.id);
+          if (!c || c.userId !== where.userId) return null;
+          if (!select) return c;
+          const out: any = {};
+          for (const k of Object.keys(select)) {
+            if (k === "brand" && select.brand) {
+              out.brand = c.brand ?? null;
+            } else if (select[k]) {
+              out[k] = c[k] ?? null;
+            }
+          }
+          return out;
+        }),
+      },
+      scheduledPost: {
+        create: vi.fn(async ({ data, include }: any) => {
+          const id = genId();
+          const targets = (data.targets?.create ?? []).map((t: any, i: number) => ({
+            id: `${id}-t${i}`,
+            ...t,
+          }));
+          const campaign = data.campaignId
+            ? store.campaigns.get(data.campaignId)
+            : null;
+          const rec = {
+            id,
+            ...data,
+            targets,
+            campaign,
+            user: { name: "C", email: "c@x.com" },
+          };
+          store.posts.push(rec);
+          void include;
+          return rec;
+        }),
+        update: vi.fn(async ({ where, data }: any) => {
+          const p = store.posts.find((x) => x.id === where.id);
+          if (p) Object.assign(p, data);
+          return p;
+        }),
+      },
+    },
+  };
+});
+
+const route = await import("@/app/api/posts/route");
+
+function req(campaignId: string) {
+  return new NextRequest("https://t/api/posts", {
+    method: "POST",
+    body: JSON.stringify({
+      videoId: "vid-1",
+      description: "hello",
+      scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      accountIds: ["acc-1"],
+      campaignId,
+    }),
+  });
+}
+
+beforeEach(() => {
+  store.videos.clear();
+  store.accounts.clear();
+  store.campaigns.clear();
+  store.posts.length = 0;
+  store.seq = 0;
+  queueAdd.mockClear();
+  notifySpy.mockClear();
+  store.videos.set("vid-1", { id: "vid-1", userId: "creator-1", storagePath: "p" });
+  store.accounts.set("acc-1", {
+    id: "acc-1",
+    userId: "creator-1",
+    platform: "INSTAGRAM",
+    disconnectedAt: null,
+    campaign: { brandId: null, brand: null },
+  });
+});
+
+describe("create routing — INT-1 brand-managed approval campaign holds the post", () => {
+  it("post + every target at PENDING_APPROVAL; NO publish job; notify fired (DISCORD)", async () => {
+    store.campaigns.set("camp-brand", {
+      id: "camp-brand",
+      userId: "creator-1",
+      name: "Brand Camp",
+      brandId: "brand-1",
+      brand: { orgType: "BRAND" },
+      requireApproval: true,
+      approvalMode: "DISCORD",
+    });
+
+    const res = await route.POST(req("camp-brand"));
+    expect(res.status).toBe(201);
+
+    const post = store.posts[0];
+    expect(post.status).toBe("PENDING_APPROVAL");
+    expect(post.targets.every((t: any) => t.status === "PENDING_APPROVAL")).toBe(true);
+    // INT-2: held ⇒ no publish job enqueued.
+    expect(queueAdd).not.toHaveBeenCalled();
+    // DISCORD mode ⇒ notify fired.
+    expect(notifySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("ON_SITE mode holds the post but does NOT call the bot notify", async () => {
+    store.campaigns.set("camp-onsite", {
+      id: "camp-onsite",
+      userId: "creator-1",
+      name: "Onsite",
+      brandId: "brand-1",
+      brand: { orgType: "BRAND" },
+      requireApproval: true,
+      approvalMode: "ON_SITE",
+    });
+
+    const res = await route.POST(req("camp-onsite"));
+    expect(res.status).toBe(201);
+    expect(store.posts[0].status).toBe("PENDING_APPROVAL");
+    expect(queueAdd).not.toHaveBeenCalled();
+    expect(notifySpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("create routing — INT-2 not held ⇒ SCHEDULED + enqueued", () => {
+  it("brand campaign with requireApproval OFF publishes normally", async () => {
+    store.campaigns.set("camp-off", {
+      id: "camp-off",
+      userId: "creator-1",
+      name: "Off",
+      brandId: "brand-1",
+      brand: { orgType: "BRAND" },
+      requireApproval: false,
+      approvalMode: "NONE",
+    });
+
+    const res = await route.POST(req("camp-off"));
+    expect(res.status).toBe(201);
+    expect(store.posts[0].status).toBe("SCHEDULED");
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(notifySpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("create routing — EDGE-1/2 own + community never held", () => {
+  it("EDGE-1: own campaign (brandId null) ⇒ SCHEDULED + enqueued even with stale approval flags", async () => {
+    store.campaigns.set("camp-own", {
+      id: "camp-own",
+      userId: "creator-1",
+      name: "Own",
+      brandId: null,
+      brand: null,
+      // stale flags that must be ignored:
+      requireApproval: true,
+      approvalMode: "DISCORD",
+    });
+
+    const res = await route.POST(req("camp-own"));
+    expect(res.status).toBe(201);
+    expect(store.posts[0].status).toBe("SCHEDULED");
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+    expect(notifySpy).not.toHaveBeenCalled();
+  });
+
+  it("EDGE-2: community org ⇒ SCHEDULED, never held", async () => {
+    store.campaigns.set("camp-comm", {
+      id: "camp-comm",
+      userId: "creator-1",
+      name: "Community",
+      brandId: "brand-1",
+      brand: { orgType: "COMMUNITY" },
+      requireApproval: true,
+      approvalMode: "DISCORD",
+    });
+
+    const res = await route.POST(req("camp-comm"));
+    expect(res.status).toBe(201);
+    expect(store.posts[0].status).toBe("SCHEDULED");
+    expect(queueAdd).toHaveBeenCalledTimes(1);
+  });
+});

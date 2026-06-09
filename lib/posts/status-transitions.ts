@@ -21,9 +21,31 @@
  *                widen the user matrix instead.
  *
  * The enum mirrors `PostStatus` in prisma/schema.prisma exactly. No DRAFT
- * state exists — posts begin life as SCHEDULED. PENDING_APPROVAL is a legacy
- * enum value kept for backwards compatibility after the brand-approval system
- * was removed; no code path creates it anymore.
+ * state exists — posts begin life as SCHEDULED, OR at PENDING_APPROVAL when a
+ * creator posts into a brand-managed campaign whose brand has force-enabled
+ * approval (Auto Feedback). A held post sits at PENDING_APPROVAL until the
+ * brand approves (→ SCHEDULED, then publishes) or rejects (→ REJECTED). The
+ * worker NEVER publishes a PENDING_APPROVAL post (worker/index.ts skips it),
+ * and the brand approve/reject path runs through dedicated endpoints with an
+ * atomic compare-and-set + enqueue side effects.
+ *
+ * SECURITY — PENDING_APPROVAL is SYSTEM-OWNED, not user-settable (Codex F1/F2):
+ *   - A creator may NOT move a post INTO PENDING_APPROVAL via a PATCH. Holding
+ *     a post is decided EXCLUSIVELY by the post-create / reschedule routing
+ *     (lib/approval/gate.postNeedsApproval). Letting a user set it directly
+ *     would let a creator hold their own (or another's, via a crafted) post
+ *     with no approval-required campaign behind it.
+ *   - A creator may NOT release a held post (PENDING_APPROVAL → SCHEDULED).
+ *     Only the brand, via /api/posts/[id]/approve → handleApprovalDecision
+ *     (which runs the "worker" actor), releases a held post. A creator
+ *     self-releasing would bypass brand approval entirely (IDOR).
+ *   - A creator MAY still move a held post OUT to a non-publishing state:
+ *     PENDING_APPROVAL → CANCELLED is allowed (drop the idea). They simply
+ *     can't push it forward to publish.
+ *   - If a creator re-schedules a post on an approval-required campaign, the
+ *     create/reschedule route re-routes it back into PENDING_APPROVAL via the
+ *     gate (it never lands at SCHEDULED/publish). That re-hold is the routing's
+ *     job — NOT a user-matrix edge.
  */
 
 export const POST_STATUSES = [
@@ -59,23 +81,33 @@ export type StatusActor = "user" | "worker" | "system";
  *     the user creates a new post.
  *   - FAILED → only SCHEDULED (retry) or CANCELLED (give up). Going
  *     straight to PUBLISHED would skip the worker entirely.
- *   - REJECTED → SCHEDULED only. Lets a creator fix the issue and re-queue.
- *     (REJECTED is now only reachable on legacy rows — the brand-approval
- *     system that produced it was removed.)
- *   - PENDING_APPROVAL is a legacy status. The only move kept for it is
- *     → CANCELLED so a stale legacy row isn't stuck; no path creates new
- *     PENDING_APPROVAL posts.
+ *   - REJECTED → SCHEDULED ONLY (fix + re-queue). A creator can re-queue a
+ *     rejected post; the create/reschedule routing re-holds it at
+ *     PENDING_APPROVAL if the campaign still requires approval (the creator
+ *     never sets PENDING_APPROVAL themselves — F1).
+ *   - PENDING_APPROVAL → CANCELLED ONLY. A held post is NOT locked for cancel
+ *     (the creator may drop the idea), but the creator can NEVER release it to
+ *     SCHEDULED (that would bypass brand approval — F2/IDOR). Only the brand's
+ *     approve path (worker actor, below) moves a held post → SCHEDULED/REJECTED.
+ *   - SCHEDULED → CANCELLED ONLY. A creator can NOT push a scheduled post INTO
+ *     PENDING_APPROVAL (F1) — holding is the routing's job, never a user move.
  */
 const USER_TRANSITIONS: Readonly<Record<PostStatus, readonly PostStatus[]>> = {
-  // PENDING_APPROVAL is legacy-only (brand approval removed). Allow cancelling
-  // a stale row; nothing creates this status anymore.
+  // SECURITY (F2): a creator may drop a held post (→ CANCELLED) but may NEVER
+  // release it (→ SCHEDULED). Releasing is brand-only, via the approve endpoint
+  // (worker actor). A creator self-release would bypass brand approval (IDOR).
   PENDING_APPROVAL: ["CANCELLED"],
+  // SECURITY (F1): no → PENDING_APPROVAL. A creator can NOT hold their own (or,
+  // via a crafted PATCH, anyone's) post. Holding is decided solely by the
+  // post-create / reschedule routing gate (lib/approval/gate.postNeedsApproval).
   SCHEDULED: ["CANCELLED"],
   PUBLISHING: [],
   PUBLISHED: [],
   PARTIALLY_PUBLISHED: [],
   FAILED: ["SCHEDULED", "CANCELLED"],
   CANCELLED: [],
+  // Fix + re-queue (SCHEDULED). The reschedule routing re-holds it at
+  // PENDING_APPROVAL if the campaign requires approval — never the user (F1).
   REJECTED: ["SCHEDULED"],
 };
 
@@ -99,9 +131,10 @@ const USER_TRANSITIONS: Readonly<Record<PostStatus, readonly PostStatus[]>> = {
 const WORKER_EXTRA_TRANSITIONS: Readonly<
   Record<PostStatus, readonly PostStatus[]>
 > = {
-  // Legacy PENDING_APPROVAL rows can still be re-homed to SCHEDULED by a
-  // migration/backfill running as the worker actor.
-  PENDING_APPROVAL: ["SCHEDULED"],
+  // The brand approve/reject path runs as the "worker" actor: APPROVED →
+  // SCHEDULED, REJECTED → REJECTED. (Also covers legacy backfill re-homing a
+  // stale row to SCHEDULED.)
+  PENDING_APPROVAL: ["SCHEDULED", "REJECTED"],
   SCHEDULED: ["PUBLISHING", "FAILED"],
   PUBLISHING: ["PUBLISHED", "PARTIALLY_PUBLISHED", "FAILED", "CANCELLED"],
   PUBLISHED: [],

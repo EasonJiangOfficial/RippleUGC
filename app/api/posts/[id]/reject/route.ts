@@ -1,0 +1,112 @@
+/**
+ * POST /api/posts/[id]/reject
+ *
+ * The BRAND (owner or team member) rejects a held post. On success the post
+ * transitions PENDING_APPROVAL → REJECTED, the (optional) reason is recorded,
+ * and the creator is notified. The post is NOT published.
+ *
+ * Authorization (IDOR-safe): identical to the approve route — the caller's
+ * brandId (resolved server-side via requireBrandSession) MUST match the post's
+ * campaign brandId. Never trust a client-supplied brand/campaign id.
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requireBrandSession } from "@/lib/brand-auth";
+import { handleApprovalDecision } from "@/lib/messaging";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { createNotification } from "@/lib/notification-service";
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { userId, brandId, error } = await requireBrandSession();
+  if (error) return error;
+
+  const rl = await checkRateLimit(`reject:${userId}`, {
+    maxRequests: 20,
+    windowSec: 60,
+  });
+  if (!rl.allowed) {
+    return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+  }
+
+  const { id } = await params;
+
+  const body = await req.json().catch(() => ({}));
+  const rawReason = typeof body?.reason === "string" ? body.reason.trim() : "";
+  // Cap the stored reason so a crafted request can't bloat the row.
+  const reason = rawReason ? rawReason.slice(0, 1000) : undefined;
+
+  const post = await prisma.scheduledPost.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      userId: true,
+      status: true,
+      campaign: { select: { name: true, brandId: true } },
+    },
+  });
+
+  if (!post) {
+    return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
+
+  // IDOR guard — see approve route.
+  if (!post.campaign?.brandId || post.campaign.brandId !== brandId) {
+    return NextResponse.json({ error: "Post not found" }, { status: 404 });
+  }
+
+  if (post.status !== "PENDING_APPROVAL") {
+    return NextResponse.json(
+      { error: `Post is ${post.status}, not pending approval` },
+      { status: 409 },
+    );
+  }
+
+  const actor = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { name: true, email: true },
+  });
+
+  // platform = null ⇒ ON-SITE decision: stamp EVERY pending ApprovalRecord for
+  // this post (Discord AND Slack), so an in-app reject never strands a SLACK
+  // record at PENDING. See the approve route for the rationale.
+  const result = await handleApprovalDecision(
+    id,
+    null,
+    "REJECTED",
+    userId,
+    actor?.name ?? actor?.email ?? "Brand",
+  );
+
+  if (!result.success) {
+    const isConflict =
+      typeof result.error === "string" &&
+      result.error.startsWith("Post is already");
+    return NextResponse.json(
+      { error: result.error },
+      { status: isConflict ? 409 : 400 },
+    );
+  }
+
+  // Persist the reason AFTER the atomic claim won, so a losing concurrent
+  // rejecter never overwrites the winner's reason.
+  if (reason) {
+    await prisma.scheduledPost.update({
+      where: { id },
+      data: { rejectionReason: reason },
+    });
+  }
+
+  const reasonText = reason ? ` Reason: "${reason}"` : "";
+  createNotification({
+    userId: post.userId,
+    type: "BRAND_REJECTED",
+    title: "Your post was rejected",
+    body: `Your post in "${post.campaign?.name ?? "a campaign"}" was rejected.${reasonText}`,
+    linkUrl: `/posts/${id}`,
+  }).catch(() => {});
+
+  return NextResponse.json({ ok: true });
+}

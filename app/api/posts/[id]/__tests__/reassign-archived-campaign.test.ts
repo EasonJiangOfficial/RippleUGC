@@ -28,6 +28,10 @@ const {
     },
     campaign: {
       findFirst: vi.fn(),
+      // The Auto-Feedback re-hold gate (added with the approval foundation)
+      // re-evaluates approval on EVERY campaign move of a holdable post — it
+      // loads the destination campaign by id to decide whether to re-hold.
+      findUnique: vi.fn(),
     },
     connectedAccount: { findMany: vi.fn() },
     postTarget: { findMany: vi.fn() },
@@ -104,6 +108,20 @@ beforeEach(() => {
         ) ?? null
       );
     },
+  );
+
+  // The re-hold gate loads the destination campaign by id. Return a
+  // creator-OWNED (non-brand) campaign so the real `postNeedsApproval` gate
+  // fails closed to false — no approval, no re-hold — and the reassignment
+  // behaves exactly as before the approval foundation: a plain campaign move.
+  prismaMock.campaign.findUnique.mockImplementation(
+    async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      brandId: null,
+      requireApproval: false,
+      approvalMode: "NONE",
+      brand: null,
+    }),
   );
 
   prismaMock.scheduledPost.update.mockResolvedValue({

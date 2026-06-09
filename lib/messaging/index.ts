@@ -1,0 +1,523 @@
+/**
+ * Provider-agnostic messaging dispatcher for Auto Feedback (pre-publish brand
+ * approval).
+ *
+ * This is the FOUNDATION's notify abstraction. It owns the platform-agnostic
+ * orchestration — resolving the brand-master campaign, resolving the
+ * PER-CREATOR destination channel (R1), creating ApprovalRecord rows, and the
+ * atomic-claim approve/reject side effects (enqueue / SSE / notification edit).
+ * The actual Discord/Slack SENDING is delegated to `./discord` and `./slack`,
+ * which ship as STUBS in the foundation and are filled in by later workstreams.
+ *
+ * Consumers (the post-create routing, the approve/reject API, the on-site
+ * queue, and eventually the Discord/Slack webhooks) import THIS module's
+ * `notifyApprovalRequest` / `handleApprovalDecision` — they never call the
+ * providers directly. That keeps channel resolution + the atomic claim in ONE
+ * place no matter which surface triggered the decision.
+ *
+ * R1 (per-creator channel): a brand connects ONE guild/workspace per
+ * (brand-master) campaign (CampaignMessaging) and maps each creator → a
+ * distinct channel (CreatorApprovalChannel). `notifyApprovalRequest` resolves
+ * the channel as:
+ *     CreatorApprovalChannel(messagingId, post.userId)
+ *       ?? CampaignMessaging.channelId / slackChannelId   (fallback — R-edge)
+ *       ?? skip that platform                              (post still holds;
+ *                                                           on-site is backstop)
+ * A creator's video is NEVER routed to another creator's channel.
+ */
+import { prisma } from "@/lib/prisma";
+import { decrypt } from "@/lib/encrypt";
+import { postQueue, type PublishJobData } from "@/lib/queue";
+import { publishPostEvent } from "@/lib/redis-pubsub";
+import { createSignedDownloadUrl } from "@/lib/storage";
+import * as discord from "./discord";
+import * as slack from "./slack";
+import type { ApprovalPostInfo } from "./discord";
+
+/** Signed-URL TTL for the video link in a bot message (24h). */
+const VIDEO_URL_TTL_SECONDS = 24 * 60 * 60;
+/** Buffer applied when an approval lands after the post's scheduled time. */
+const APPROVAL_PUBLISH_BUFFER_MS = 5 * 60 * 1000;
+
+/**
+ * Resolve the ID of the campaign that holds messaging configuration for this
+ * post's campaign.
+ *
+ * For brand campaigns (`brandId != null`), the BRAND's master campaign
+ * (`userId == brandId`) is the single source of truth — every creator copy
+ * routes approval to the brand's connected workspace. For personal (non-brand)
+ * campaigns, the creator's own campaign holds the config. If a brand campaign
+ * has no master row, we fall back to the campaign itself so test/legacy setups
+ * still work.
+ */
+export async function resolveMessagingSourceCampaignId(
+  campaignId: string,
+): Promise<string | null> {
+  const campaign = await prisma.campaign.findUnique({
+    where: { id: campaignId },
+    select: { id: true, brandId: true },
+  });
+  if (!campaign) return null;
+  if (!campaign.brandId) return campaign.id;
+
+  const master = await prisma.campaign.findFirst({
+    where: { brandId: campaign.brandId, userId: campaign.brandId },
+    select: { id: true },
+  });
+  return master?.id ?? campaign.id;
+}
+
+/** Minimal post shape `notifyApprovalRequest` needs. */
+export interface PostForNotification {
+  readonly id: string;
+  /** The CREATOR's userId — used to resolve their per-creator channel (R1). */
+  readonly userId: string;
+  readonly description: string;
+  readonly scheduledAt: Date;
+  /** Nullable for draft rows; notify is only called on real scheduled posts. */
+  readonly videoId: string | null;
+  readonly status: string;
+  readonly campaign: { readonly id: string; readonly name: string } | null;
+  readonly user?: { readonly name: string | null; readonly email: string } | null;
+}
+
+export interface NotifyResult {
+  /** Platforms that received the message. */
+  sent: string[];
+  /** Platforms skipped (no config / no resolved channel). */
+  skipped: string[];
+  /** Platforms that threw (e.g. the provider is still a foundation stub). */
+  failed: string[];
+}
+
+/**
+ * Resolve the destination channel id for a creator on a given workspace
+ * connection (R1). Returns the per-creator mapped channel, else the
+ * connection's fallback channel, else null (skip — post still holds for
+ * on-site approval). Pure-ish: one indexed lookup; O(1) per post.
+ */
+async function resolveCreatorChannelId(
+  integration: {
+    id: string;
+    platform: "DISCORD" | "SLACK";
+    channelId: string | null;
+    slackChannelId: string | null;
+  },
+  creatorUserId: string,
+): Promise<string | null> {
+  const mapping = await prisma.creatorApprovalChannel.findUnique({
+    where: {
+      campaignMessagingId_creatorUserId: {
+        campaignMessagingId: integration.id,
+        creatorUserId,
+      },
+    },
+    select: { channelId: true },
+  });
+  if (mapping?.channelId) return mapping.channelId;
+  const fallback =
+    integration.platform === "DISCORD"
+      ? integration.channelId
+      : integration.slackChannelId;
+  return fallback ?? null;
+}
+
+/**
+ * Notify the brand that a creator's post is awaiting approval, on every
+ * messaging platform connected to the brand-master campaign. Resolves the
+ * PER-CREATOR channel (R1), builds a signed video link (D7), dispatches to the
+ * configured provider, and records an ApprovalRecord (stamped with the RESOLVED
+ * channel) for each platform that sent.
+ *
+ * Fire-and-forget from the caller's perspective: it NEVER throws. A provider
+ * that is still a foundation stub lands under `failed[]` and the post simply
+ * stays at PENDING_APPROVAL (decidable on-site). This is the single entry point
+ * the post-create routing calls; the Discord/Slack send specifics are filled in
+ * by later workstreams behind the `discord`/`slack` provider modules.
+ */
+export async function notifyApprovalRequest(
+  post: PostForNotification,
+): Promise<NotifyResult> {
+  const result: NotifyResult = { sent: [], skipped: [], failed: [] };
+
+  if (!post.campaign) {
+    result.skipped.push("No campaign linked");
+    return result;
+  }
+
+  const sourceCampaignId =
+    (await resolveMessagingSourceCampaignId(post.campaign.id)) ?? post.campaign.id;
+
+  const integrations = await prisma.campaignMessaging.findMany({
+    where: { campaignId: sourceCampaignId },
+  });
+
+  if (integrations.length === 0) {
+    result.skipped.push("No messaging integrations configured");
+    return result;
+  }
+
+  // Signed video link (24h). Null videoId (draft) falls back to the in-app
+  // post page so the message always has SOMETHING to link to.
+  const video = post.videoId
+    ? await prisma.video.findUnique({ where: { id: post.videoId } })
+    : null;
+  let videoUrl = "";
+  if (video) {
+    try {
+      videoUrl = await createSignedDownloadUrl(video.storagePath, VIDEO_URL_TTL_SECONDS);
+    } catch (err) {
+      console.warn("[messaging] Failed to create signed video URL:", err);
+    }
+  }
+
+  const baseUrl = process.env.NEXTAUTH_URL ?? "http://localhost:3000";
+  const submittedBy = post.user?.name || post.user?.email || "Unknown";
+
+  const postInfo: ApprovalPostInfo = {
+    id: post.id,
+    description: post.description,
+    scheduledAt: post.scheduledAt,
+    videoUrl: videoUrl || `${baseUrl}/posts/${post.id}`,
+    campaignName: post.campaign.name,
+    submittedBy,
+  };
+
+  for (const integration of integrations) {
+    try {
+      if (integration.platform === "DISCORD") {
+        if (!integration.botAccessToken || !integration.guildId) {
+          result.skipped.push("Discord (not fully connected)");
+          continue;
+        }
+        const channelId = await resolveCreatorChannelId(
+          integration,
+          post.userId,
+        );
+        if (!channelId) {
+          // R-edge: no per-creator mapping AND no fallback channel — skip this
+          // platform; the post still holds at PENDING_APPROVAL (on-site backstop).
+          result.skipped.push("Discord (no channel mapped for creator)");
+          continue;
+        }
+        const botToken = decrypt(integration.botAccessToken);
+        const messageId = await discord.sendApprovalMessage(
+          {
+            botAccessToken: botToken,
+            channelId,
+            guildId: integration.guildId,
+            mentionUserIds: integration.mentionUserIds,
+            mentionRoleIds: integration.mentionRoleIds,
+          },
+          postInfo,
+        );
+        await prisma.approvalRecord.create({
+          data: {
+            scheduledPostId: post.id,
+            platform: "DISCORD",
+            messageId,
+            channelId, // RESOLVED per-creator channel — never another creator's.
+          },
+        });
+        result.sent.push("Discord");
+      }
+
+      if (integration.platform === "SLACK") {
+        if (!integration.slackBotToken) {
+          result.skipped.push("Slack (not fully connected)");
+          continue;
+        }
+        const channelId = await resolveCreatorChannelId(
+          integration,
+          post.userId,
+        );
+        if (!channelId) {
+          result.skipped.push("Slack (no channel mapped for creator)");
+          continue;
+        }
+        const botToken = decrypt(integration.slackBotToken);
+        const messageTs = await slack.sendApprovalMessage(
+          {
+            slackBotToken: botToken,
+            slackChannelId: channelId,
+            mentionUserIds: integration.mentionUserIds,
+          },
+          postInfo,
+        );
+        await prisma.approvalRecord.create({
+          data: {
+            scheduledPostId: post.id,
+            platform: "SLACK",
+            messageId: messageTs,
+            channelId,
+          },
+        });
+        result.sent.push("Slack");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[messaging] Failed to notify via ${integration.platform}:`,
+        err,
+      );
+      result.failed.push(`${integration.platform}: ${msg}`);
+    }
+  }
+
+  return result;
+}
+
+export interface DecisionResult {
+  success: boolean;
+  error?: string;
+}
+
+/**
+ * Apply an approve/reject decision to a held post. The SINGLE core shared by
+ * every decision surface (on-site approve/reject, and later the Discord/Slack
+ * webhooks).
+ *
+ * Concurrency: the PENDING_APPROVAL → SCHEDULED/REJECTED transition is an
+ * atomic compare-and-set via `updateMany(where: { status: PENDING_APPROVAL })`.
+ * Only the caller whose update returns `count === 1` enqueues a BullMQ job,
+ * publishes the SSE event, and runs the rest of the side effects. All other
+ * concurrent approvers/rejectors get `success: false` (the caller maps that to
+ * a 409). This is the crux of the team-member / webhook-retry concurrency
+ * safety — exactly one publish, exactly one notification.
+ *
+ * On APPROVED → SCHEDULED + publishJobId, enqueue `publish-post` (5-min buffer
+ * if the scheduled time already passed), flip PostTargets → SCHEDULED, SSE.
+ * On REJECTED → REJECTED, flip PostTargets → REJECTED, SSE. (The reject reason
+ * is persisted by the calling route AFTER this claim wins, so a loser never
+ * overwrites the winner's reason.)
+ */
+export async function handleApprovalDecision(
+  postId: string,
+  // The surface that made the decision. A specific platform (DISCORD/SLACK)
+  // comes from that platform's webhook and stamps ONLY its own pending record.
+  // `null` is the ON-SITE decision (the brand clicked approve/reject in the
+  // app): it has no single platform, so it must resolve + stamp EVERY pending
+  // ApprovalRecord for the post regardless of platform — otherwise a record
+  // created for the OTHER channel (e.g. SLACK while the route hardcoded
+  // DISCORD) stays PENDING forever. After an on-site decision, no pending
+  // ApprovalRecord for the post remains.
+  platform: "DISCORD" | "SLACK" | null,
+  decision: "APPROVED" | "REJECTED",
+  decidedBy: string,
+  decidedByName: string,
+): Promise<DecisionResult> {
+  const post = await prisma.scheduledPost.findUnique({
+    where: { id: postId },
+    select: { id: true, status: true, scheduledAt: true },
+  });
+
+  if (!post) return { success: false, error: "Post not found" };
+  if (post.status !== "PENDING_APPROVAL") {
+    return { success: false, error: `Post is already ${post.status}` };
+  }
+
+  if (decision === "APPROVED") {
+    const timeUntilScheduled = post.scheduledAt.getTime() - Date.now();
+    const jobId = `post-${postId}-${Date.now()}`;
+    const scheduledTimePassed = timeUntilScheduled <= 0;
+    const newScheduledAt = scheduledTimePassed
+      ? new Date(Date.now() + APPROVAL_PUBLISH_BUFFER_MS)
+      : null;
+
+    // Atomic claim: only the winner transitions PENDING_APPROVAL → SCHEDULED.
+    const claim = await prisma.scheduledPost.updateMany({
+      where: { id: postId, status: "PENDING_APPROVAL" },
+      data: {
+        status: "SCHEDULED",
+        publishJobId: jobId,
+        ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
+      },
+    });
+
+    if (claim.count === 0) {
+      const fresh = await prisma.scheduledPost.findUnique({
+        where: { id: postId },
+        select: { status: true },
+      });
+      return {
+        success: false,
+        error: `Post is already ${fresh?.status ?? "not pending approval"}`,
+      };
+    }
+
+    // Winner only: enqueue exactly once. A passed-due post gets the 5-min
+    // buffer (never a negative delay).
+    //
+    // SECURITY/RELIABILITY (Codex F3): the claim already flipped the row to
+    // SCHEDULED + stored publishJobId. If postQueue.add throws (Redis down,
+    // transient enqueue failure), the post would be left SCHEDULED with a
+    // publishJobId that has NO backing BullMQ job — and the brand could never
+    // retry approve (a second /approve 409s because status !== PENDING_APPROVAL,
+    // and the worker has nothing to pick up → the post is STUCK, never
+    // published). Wrap the enqueue: on failure, atomically roll the row back to
+    // PENDING_APPROVAL and clear publishJobId so the brand can simply retry
+    // approve. The happy path stays atomic — the row is only released once, and
+    // only AFTER the job is safely enqueued.
+    try {
+      await postQueue.add(
+        "publish-post",
+        { scheduledPostId: postId } satisfies PublishJobData,
+        {
+          delay: scheduledTimePassed ? APPROVAL_PUBLISH_BUFFER_MS : timeUntilScheduled,
+          jobId,
+        },
+      );
+    } catch (err) {
+      // Roll back ONLY the row we just claimed (guard on the jobId we minted so
+      // we never clobber a concurrent winner — there is none here since the
+      // claim was atomic, but the guard keeps the reset strictly scoped).
+      await prisma.scheduledPost.updateMany({
+        where: { id: postId, status: "SCHEDULED", publishJobId: jobId },
+        data: { status: "PENDING_APPROVAL", publishJobId: null },
+      });
+      console.error(
+        `[messaging] enqueue failed for ${postId}; reset to PENDING_APPROVAL (retryable):`,
+        err,
+      );
+      return {
+        success: false,
+        error: "Failed to schedule the post for publishing — please retry.",
+      };
+    }
+
+    await prisma.postTarget.updateMany({
+      where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
+      data: { status: "SCHEDULED" },
+    });
+
+    publishPostEvent(postId, { status: "SCHEDULED" });
+  } else {
+    const claim = await prisma.scheduledPost.updateMany({
+      where: { id: postId, status: "PENDING_APPROVAL" },
+      data: { status: "REJECTED" },
+    });
+
+    if (claim.count === 0) {
+      const fresh = await prisma.scheduledPost.findUnique({
+        where: { id: postId },
+        select: { status: true },
+      });
+      return {
+        success: false,
+        error: `Post is already ${fresh?.status ?? "not pending approval"}`,
+      };
+    }
+
+    await prisma.postTarget.updateMany({
+      where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
+      data: { status: "REJECTED" },
+    });
+
+    publishPostEvent(postId, { status: "REJECTED" });
+  }
+
+  // Below runs ONLY for the winner of the atomic claim.
+
+  // Stamp the pending ApprovalRecord(s) with the decision (best-effort — an
+  // on-site approval may have no Discord/Slack record at all).
+  //
+  // ON-SITE (platform === null): stamp EVERY pending record for the post, no
+  // matter which platform created it. The on-site brand decided the post as a
+  // whole, so a record for a channel the brand DIDN'T click in (e.g. a SLACK
+  // record while the brand approved in-app) must still be marked decided — it
+  // can never be acted on again. Leaving it PENDING would strand it forever.
+  //
+  // Platform-scoped (DISCORD/SLACK webhook): stamp only that platform's pending
+  // record; the other platforms are independently updated by updateAllApproval-
+  // Messages and their own webhook stamps if/when they fire.
+  const decisionStamp = {
+    status: decision,
+    decidedBy,
+    decidedByName,
+    decidedAt: new Date(),
+  };
+  await prisma.approvalRecord.updateMany({
+    where: {
+      scheduledPostId: postId,
+      status: "PENDING",
+      ...(platform ? { platform } : {}),
+    },
+    data: decisionStamp,
+  });
+
+  // Edit every platform message for this post (clear buttons, append decision).
+  await updateAllApprovalMessages(postId, decision, decidedByName);
+
+  return { success: true };
+}
+
+/**
+ * Edit all Discord/Slack messages for a post after a decision. Best-effort —
+ * a disconnected/rotated token or a still-stubbed provider never blocks the
+ * decision; each platform edit is independently try/caught.
+ */
+async function updateAllApprovalMessages(
+  postId: string,
+  status: "APPROVED" | "REJECTED",
+  decidedByName: string,
+): Promise<void> {
+  const records = await prisma.approvalRecord.findMany({
+    where: { scheduledPostId: postId },
+  });
+  if (records.length === 0) return;
+
+  const post = await prisma.scheduledPost.findUnique({
+    where: { id: postId },
+    select: { campaignId: true },
+  });
+
+  let integrations: Awaited<
+    ReturnType<typeof prisma.campaignMessaging.findMany>
+  > = [];
+  if (post?.campaignId) {
+    const sourceId =
+      (await resolveMessagingSourceCampaignId(post.campaignId)) ??
+      post.campaignId;
+    integrations = await prisma.campaignMessaging.findMany({
+      where: { campaignId: sourceId },
+    });
+  }
+
+  for (const record of records) {
+    try {
+      if (record.platform === "DISCORD") {
+        const integration = integrations.find(
+          (i) => i.platform === "DISCORD" && i.botAccessToken,
+        );
+        if (integration?.botAccessToken) {
+          await discord.updateApprovalMessage(
+            decrypt(integration.botAccessToken),
+            record.channelId,
+            record.messageId,
+            status,
+            decidedByName,
+          );
+        }
+      }
+      if (record.platform === "SLACK") {
+        const integration = integrations.find(
+          (i) => i.platform === "SLACK" && i.slackBotToken,
+        );
+        if (integration?.slackBotToken) {
+          await slack.updateApprovalMessage(
+            decrypt(integration.slackBotToken),
+            record.channelId,
+            record.messageId,
+            status,
+            decidedByName,
+          );
+        }
+      }
+    } catch (err) {
+      console.error(
+        `[messaging] Failed to update ${record.platform} message:`,
+        err,
+      );
+    }
+  }
+}

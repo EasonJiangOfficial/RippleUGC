@@ -144,6 +144,10 @@ function sampleDashboard(): MemberDashboardData {
         { platform: "TIKTOK", views: 5000, videos: 2, pct: 31 },
         { platform: "YOUTUBE", views: 0, videos: 0, pct: 0 },
       ],
+      // ContentData requires the posted-video COUNT slice + de-duped total
+      // (added by the brand/community content-enrichment work). The member
+      // dashboard ignores these tiles, but the fixture must still satisfy the
+      // type — mirror the platformViews video counts above.
       platformVideos: [
         { platform: "INSTAGRAM", videos: 2, pct: 50 },
         { platform: "TIKTOK", videos: 2, pct: 50 },

@@ -16,6 +16,8 @@ import { canCreatePost, incrementPostUsage, requireProUser } from "@/lib/plan";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isValidYouTubeCategoryId } from "@/lib/youtube/categories";
 import { assertCompleteVideoDownload } from "@/lib/posting/video-download-integrity";
+import { postNeedsApproval } from "@/lib/approval/gate";
+import { notifyApprovalRequest } from "@/lib/messaging";
 
 const MAX_SIZE = 500 * 1024 * 1024; // 500 MB
 
@@ -279,8 +281,19 @@ export async function POST(req: NextRequest) {
 
       // Verify campaign belongs to user AND is not archived. Archived
       // campaigns are read-only — a Drive batch import can't post into one.
+      // Select brand fields + approval config so the Auto Feedback gate can
+      // run (brand.orgType REQUIRED — the gate fails closed without it, see
+      // lib/approval/gate.ts).
       const campaign = await prisma.campaign.findFirst({
         where: { id: file.campaignId, userId: userId!, archivedAt: null },
+        select: {
+          id: true,
+          brandId: true,
+          name: true,
+          requireApproval: true,
+          approvalMode: true,
+          brand: { select: { orgType: true } },
+        },
       });
       if (!campaign) {
         results.push({
@@ -338,8 +351,11 @@ export async function POST(req: NextRequest) {
       // Create ScheduledPost + PostTargets
       const scheduledDate = new Date(file.scheduledAt);
 
-      // Approval was removed — posts go straight to SCHEDULED and are enqueued.
-      const initialStatus = "SCHEDULED";
+      // Auto Feedback: hold the post at PENDING_APPROVAL when the brand has
+      // force-enabled approval on this brand-managed campaign; else SCHEDULED.
+      // Brand-managed ONLY (own/community campaigns never held — fail-closed).
+      const needsApproval = postNeedsApproval(campaign);
+      const initialStatus = needsApproval ? "PENDING_APPROVAL" : "SCHEDULED";
 
       const post = await prisma.scheduledPost.create({
         data: {
@@ -385,20 +401,40 @@ export async function POST(req: NextRequest) {
 
       await incrementPostUsage(userId!);
 
-      const jobId = `post-${post.id}-${Date.now()}`;
-      await prisma.scheduledPost.update({
-        where: { id: post.id },
-        data: { publishJobId: jobId },
-      });
-      const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
-      await postQueue.add(
-        "publish-post",
-        { scheduledPostId: post.id } satisfies PublishJobData,
-        { delay: delayMs, jobId }
-      );
+      if (needsApproval) {
+        // Held post: do NOT enqueue a publish job (approve mints it later).
+        // Notify the brand for DISCORD/SLACK modes (per-creator channel — R1);
+        // ON_SITE surfaces in the on-site queue. notify never throws.
+        if (campaign.approvalMode === "DISCORD" || campaign.approvalMode === "SLACK") {
+          notifyApprovalRequest({
+            id: post.id,
+            userId: post.userId,
+            description: post.description,
+            scheduledAt: post.scheduledAt,
+            videoId: post.videoId,
+            status: post.status,
+            campaign: { id: campaign.id, name: campaign.name },
+            user: null,
+          }).catch((err) => {
+            console.error("[from-drive-batch] notifyApprovalRequest failed (post still held):", err);
+          });
+        }
+      } else {
+        const jobId = `post-${post.id}-${Date.now()}`;
+        await prisma.scheduledPost.update({
+          where: { id: post.id },
+          data: { publishJobId: jobId },
+        });
+        const delayMs = Math.max(0, scheduledDate.getTime() - Date.now());
+        await postQueue.add(
+          "publish-post",
+          { scheduledPostId: post.id } satisfies PublishJobData,
+          { delay: delayMs, jobId }
+        );
 
-      // Warm-up reminder ~5 min before go-live (no-ops if sooner).
-      await enqueuePostReminder(post.id, scheduledDate);
+        // Warm-up reminder ~5 min before go-live (no-ops if sooner).
+        await enqueuePostReminder(post.id, scheduledDate);
+      }
 
       results.push({
         filename: file.filename,

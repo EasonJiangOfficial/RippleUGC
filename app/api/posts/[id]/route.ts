@@ -25,6 +25,8 @@ import {
   type PostStatus,
 } from "@/lib/posts/status-transitions";
 import { canCreatePost } from "@/lib/plan";
+import { postNeedsApproval } from "@/lib/approval/gate";
+import { notifyApprovalRequest } from "@/lib/messaging";
 
 const patchSchema = z.object({
   // Caption is optional and may be cleared to empty — a post can have no
@@ -88,7 +90,13 @@ const patchSchema = z.object({
   // moving between user-controllable states — never PUBLISHED /
   // PUBLISHING / FAILED (the worker owns those). SCHEDULED is the
   // "Filming + Editing" / draft state, CANCELLED ends the post.
-  // (Brand approval was removed, so PENDING_APPROVAL is no longer settable.)
+  //
+  // SECURITY (Codex F1/F2): PENDING_APPROVAL is NOT user-settable. A creator
+  // can neither HOLD a post (move it into PENDING_APPROVAL — that's the
+  // post-create / reschedule routing gate's job) nor RELEASE a held post
+  // (PENDING_APPROVAL → SCHEDULED — that's brand-only, via /approve). The enum
+  // therefore omits PENDING_APPROVAL entirely; the transition MATRIX
+  // (lib/posts/status-transitions.ts, "user") is the second line of defense.
   status: z.enum(["SCHEDULED", "CANCELLED"]).optional(),
   // Planner-only creative-production phase. Drives the planner's section
   // grouping. Independent of `status` — any phase can be set from any
@@ -692,8 +700,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
 
   // Statuses the creator can still edit / move out of via this PATCH route.
   // REJECTED is included so the creator can fix-and-requeue (matrix allows
-  // REJECTED → SCHEDULED). PENDING_APPROVAL is a legacy status (brand approval
-  // removed) — kept editable so a stale legacy row can still be cancelled.
+  // REJECTED → SCHEDULED, re-held by the gate if the campaign requires it).
+  // PENDING_APPROVAL is editable so a creator can still CANCEL a held post (the
+  // only forward move the user matrix allows from PENDING_APPROVAL) — they can
+  // NOT release it to SCHEDULED (brand-only, via /approve — Codex F2).
   // Bypass when the request only touches creativePhase (independent axis).
   const editableStatuses = ["SCHEDULED", "FAILED", "PENDING_APPROVAL", "REJECTED"];
   if (editsOtherFields && !editableStatuses.includes(post.status)) {
@@ -810,6 +820,87 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
+  // ─── Auto Feedback re-hold gate (Codex F2) ───────────────────────────────
+  //
+  // When a creator RE-QUEUES a post (reschedules a FAILED post, or re-queues a
+  // REJECTED post via REJECTED → SCHEDULED), and the destination campaign still
+  // force-enables brand approval, the post must RE-ENTER PENDING_APPROVAL — it
+  // must NOT land at SCHEDULED and publish. A creator can never push their own
+  // post past the brand's approval gate. The hold decision is made HERE by the
+  // routing (postNeedsApproval), never by a user-supplied status (the user
+  // matrix already blocks → PENDING_APPROVAL and PENDING_APPROVAL → SCHEDULED).
+  //
+  // The "final" campaign is the one being reassigned to (nextCampaignId) when
+  // present, else the post's existing campaign. Detach (nextCampaignId === null)
+  // means no campaign ⇒ never held. Fails closed: a campaign that can't be
+  // loaded with brand.orgType routes to SCHEDULED (see lib/approval/gate.ts).
+  const isRequeueToScheduled =
+    isReschedule ||
+    (nextStatus === "SCHEDULED" &&
+      !isReschedule &&
+      nextStatus !== post.status);
+  // Bugbot (HIGH — "Campaign move bypasses approval"): the re-hold gate above
+  // only fires on a FAILED reschedule or an explicit → SCHEDULED re-queue. But
+  // a creator can also PATCH `campaignId` to MOVE an already-SCHEDULED post
+  // onto a brand campaign that force-enables approval WITHOUT touching status
+  // or scheduledAt. Without this branch the post stays SCHEDULED, its existing
+  // publish job keeps running, and it publishes past the brand's gate. Treat a
+  // campaign change on a holdable post as a re-hold trigger too. PENDING_APPROVAL
+  // is included because a held post re-pointed at another approval campaign must
+  // stay held (and re-notify the new destination). Only an actual campaign
+  // change counts — `nextCampaignId === post.campaignId` is a no-op, and a
+  // detach (`null`) drops the post out of every campaign so it can't be held.
+  const isCampaignMoveWhileHoldable =
+    nextCampaignId !== undefined &&
+    nextCampaignId !== null &&
+    nextCampaignId !== post.campaignId &&
+    (post.status === "SCHEDULED" || post.status === "PENDING_APPROVAL");
+  let reHoldForApproval = false;
+  if (isRequeueToScheduled || isCampaignMoveWhileHoldable) {
+    const finalCampaignId =
+      nextCampaignId !== undefined ? nextCampaignId : post.campaignId;
+    if (finalCampaignId) {
+      const finalCampaign = await prisma.campaign.findUnique({
+        where: { id: finalCampaignId },
+        select: {
+          id: true,
+          brandId: true,
+          requireApproval: true,
+          approvalMode: true,
+          brand: { select: { orgType: true } },
+        },
+      });
+      reHoldForApproval = postNeedsApproval(finalCampaign);
+    }
+  }
+  // Bugbot (MEDIUM — "Campaign move leaves held posts stuck"): the SYMMETRIC
+  // case of the re-hold gate. A creator can MOVE an already-HELD post
+  // (PENDING_APPROVAL) onto a campaign that NO LONGER needs approval — an own
+  // campaign, a community campaign, a non-approval brand campaign — or DETACH it
+  // entirely (campaignId → null). The re-hold branches above only ever PIN to
+  // PENDING_APPROVAL; nothing here clears the hold, so the post stays
+  // PENDING_APPROVAL with PENDING_APPROVAL targets, no brand approve path (the
+  // new campaign isn't approval-managed), and no publish job → permanently
+  // stuck unless the creator cancels. RELEASE it: the post must drop back to
+  // SCHEDULED, its targets flip to SCHEDULED, and a publish job is enqueued
+  // against its existing scheduledAt (mirroring the brand /approve release in
+  // handleApprovalDecision — 5-min buffer if the scheduled time already passed).
+  // Only fires on an ACTUAL campaign change/detach off a HELD post; a held post
+  // moved onto another approval campaign is caught by reHoldForApproval above
+  // and stays held, and a no-op campaignId write (=== post.campaignId) is
+  // ignored. A bare edit that never touches campaignId leaves the hold intact.
+  const isCampaignChangeOffHeld =
+    post.status === "PENDING_APPROVAL" &&
+    nextCampaignId !== undefined &&
+    nextCampaignId !== post.campaignId;
+  const releaseFromHold = isCampaignChangeOffHeld && !reHoldForApproval;
+  // The status the re-queue paths persist: PENDING_APPROVAL when the gate holds
+  // it, else SCHEDULED. Used for BOTH the explicit REJECTED → SCHEDULED move and
+  // the FAILED reschedule path so neither can publish past an approval gate.
+  const requeueStatus: PostStatus = reHoldForApproval
+    ? "PENDING_APPROVAL"
+    : "SCHEDULED";
+
   const updated = await prisma.scheduledPost.update({
     where: { id },
     data: {
@@ -829,15 +920,19 @@ export async function PATCH(req: NextRequest, { params }: Params) {
         ? { campaignId: nextCampaignId }
         : {}),
       // Manual status override from Stages planner — zod-restricted to
-      // SCHEDULED / CANCELLED so users can't force PUBLISHED etc.
-      // Reschedule path still sets SCHEDULED below; it
-      // takes precedence over a passed-in status to avoid contradictory
-      // intents on the same request. Transition rules are enforced above
-      // by isValidStatusTransition — only a validated forward move
-      // reaches here. No-ops (from === to) are skipped to avoid a
-      // pointless write + SSE fan-out.
+      // SCHEDULED / CANCELLED so users can't force PUBLISHED / PENDING_APPROVAL.
+      // Reschedule path still sets status below; it takes precedence over a
+      // passed-in status to avoid contradictory intents on the same request.
+      // Transition rules are enforced above by isValidStatusTransition — only a
+      // validated forward move reaches here. No-ops (from === to) are skipped to
+      // avoid a pointless write + SSE fan-out.
+      //
+      // F2 re-hold: a REJECTED → SCHEDULED re-queue on an approval-required
+      // campaign is rewritten to PENDING_APPROVAL (requeueStatus) so the creator
+      // can't publish past the brand gate. Otherwise the user-supplied SCHEDULED
+      // / CANCELLED is honoured verbatim.
       ...(nextStatus && !isReschedule && nextStatus !== post.status
-        ? { status: nextStatus }
+        ? { status: nextStatus === "SCHEDULED" ? requeueStatus : nextStatus }
         : {}),
       // Creative-production phase. Independent of status — purely a
       // content-creation workflow tag. No transition matrix; any value
@@ -854,8 +949,25 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       ...(manualPostUrls
         ? { manualPostUrls: manualPostUrls as object }
         : {}),
-      // Reset status to SCHEDULED when rescheduling a failed post
-      ...(isReschedule ? { status: "SCHEDULED" } : {}),
+      // Reset status when rescheduling a failed post. F2 re-hold: if the
+      // campaign force-enables approval, the reschedule RE-ENTERS
+      // PENDING_APPROVAL (requeueStatus) instead of SCHEDULED — the worker never
+      // publishes it; only the brand's /approve releases it.
+      ...(isReschedule ? { status: requeueStatus } : {}),
+      // Bugbot re-hold: a bare campaign MOVE (no status change, no reschedule)
+      // onto an approval-required brand campaign must flip the post to
+      // PENDING_APPROVAL so its existing publish job is cancelled below and the
+      // worker never claims it. The two status writes above don't cover this
+      // path (nextStatus is unchanged / undefined and isReschedule is false), so
+      // pin it explicitly when isCampaignMoveWhileHoldable drove the re-hold.
+      ...(isCampaignMoveWhileHoldable && reHoldForApproval && !isReschedule
+        ? { status: "PENDING_APPROVAL" as PostStatus }
+        : {}),
+      // Bugbot release: the symmetric case — a HELD post moved/detached onto a
+      // campaign that no longer needs approval is RELEASED to SCHEDULED so it
+      // can publish (its targets + publish job are set below). Without this the
+      // post stays PENDING_APPROVAL forever with no approve path.
+      ...(releaseFromHold ? { status: "SCHEDULED" as PostStatus } : {}),
     },
   });
 
@@ -1058,11 +1170,29 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
-  // Reset failed targets back to SCHEDULED when rescheduling
-  if (isReschedule && !postToAccountIds) {
+  // ─── Re-queue: reset stale targets to match the parent's new status ──────
+  //
+  // A re-queue is EITHER a FAILED post rescheduled (isReschedule) OR a REJECTED
+  // post re-queued via REJECTED → SCHEDULED (isRequeueToScheduled). In both
+  // cases the parent moves to `requeueStatus` (SCHEDULED here — the re-held
+  // PENDING_APPROVAL case is handled below by the reHoldForApproval block,
+  // which pins ALL targets to PENDING_APPROVAL).
+  //
+  // Bugbot: before, this reset ONLY FAILED targets and ONLY on the reschedule
+  // path. So a REJECTED post re-queued to SCHEDULED kept its targets REJECTED —
+  // the parent was SCHEDULED while every target stayed REJECTED and never
+  // published (a brand REJECT sets EVERY PostTarget to REJECTED). Reset BOTH
+  // FAILED and REJECTED targets so targets and parent stay consistent. Only the
+  // stale (FAILED/REJECTED) targets are touched — PUBLISHED/PUBLISHING targets
+  // are never reset. Skipped when postToAccountIds is supplied because the
+  // target set was just fully recreated above at the parent's new status.
+  if (isRequeueToScheduled && !reHoldForApproval && !postToAccountIds) {
     await prisma.postTarget.updateMany({
-      where: { scheduledPostId: id, status: "FAILED" },
-      data: { status: "SCHEDULED" },
+      where: {
+        scheduledPostId: id,
+        status: { in: ["FAILED", "REJECTED"] },
+      },
+      data: { status: requeueStatus },
     });
   }
 
@@ -1087,8 +1217,154 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const isTutorialPost =
     typeof updated.description === "string" &&
     updated.description.startsWith("[Tutorial] ");
+
+  // Auto Feedback re-hold (Codex F2): when a re-queue RE-ENTERED
+  // PENDING_APPROVAL (reHoldForApproval), the post is HELD again — it must NOT
+  // get a publish job here (canEnqueue is gated below), and the targets are
+  // pinned to PENDING_APPROVAL so the worker never claims them. We also notify
+  // the brand on its DISCORD/SLACK connection (per-creator channel — R1),
+  // mirroring the create route; ON_SITE needs no send (it surfaces in the
+  // on-site queue). notifyApprovalRequest never throws.
+  //
+  // NOTE: there is NO creator self-release path. The user transition matrix
+  // blocks PENDING_APPROVAL → SCHEDULED, so a held post can ONLY be released by
+  // the brand via /api/posts/[id]/approve (handleApprovalDecision). A creator
+  // can drop a held post (→ CANCELLED) but can never publish past the gate.
+  if (reHoldForApproval) {
+    await prisma.postTarget.updateMany({
+      where: { scheduledPostId: id },
+      data: { status: "PENDING_APPROVAL" },
+    });
+    // Clear any stale publish job from the prior SCHEDULED/FAILED life so the
+    // worker can't pick it up while the post is held.
+    if (post.publishJobId) {
+      try {
+        const stale = await postQueue.getJob(post.publishJobId);
+        if (stale) await stale.remove();
+      } catch {
+        /* job may be gone/active — publishJobId mismatch guard aborts it */
+      }
+      await prisma.scheduledPost.update({
+        where: { id },
+        data: { publishJobId: null },
+      });
+    }
+    if (!isTutorialPost) {
+      const heldCampaign = updated.campaignId
+        ? await prisma.campaign.findUnique({
+            where: { id: updated.campaignId },
+            select: { id: true, name: true, approvalMode: true },
+          })
+        : null;
+      if (
+        heldCampaign &&
+        (heldCampaign.approvalMode === "DISCORD" ||
+          heldCampaign.approvalMode === "SLACK")
+      ) {
+        const creator = await prisma.user.findUnique({
+          where: { id: userId! },
+          select: { name: true, email: true },
+        });
+        notifyApprovalRequest({
+          id: updated.id,
+          userId: updated.userId,
+          description: updated.description,
+          scheduledAt: updated.scheduledAt,
+          videoId: updated.videoId,
+          status: "PENDING_APPROVAL",
+          campaign: { id: heldCampaign.id, name: heldCampaign.name },
+          user: creator,
+        }).catch((err) => {
+          console.error(
+            "[posts] re-hold notifyApprovalRequest failed (post still held):",
+            err,
+          );
+        });
+      }
+    }
+  }
+
+  // Bugbot release ("Campaign move leaves held posts stuck"): a HELD post moved
+  // off approval is released back to SCHEDULED. The parent row was already
+  // flipped to SCHEDULED in the update above; here we (1) flip its held targets
+  // to SCHEDULED and (2) enqueue a publish job against its EXISTING scheduledAt
+  // so it actually publishes — the normal canEnqueue path below requires a fresh
+  // `newDate` and so never fires on a bare campaign move. Mirrors the brand
+  // /approve release (handleApprovalDecision): a passed-due post gets a 5-min
+  // buffer, and on enqueue failure we roll the row back to PENDING_APPROVAL so
+  // nothing is left SCHEDULED with a phantom publishJobId. Skipped for tutorial
+  // posts (never enqueued) and drafts (no video) — those just drop the hold.
+  const releaseEligible =
+    releaseFromHold &&
+    !isTutorialPost &&
+    Boolean(updated.videoId) &&
+    (await prisma.postTarget.count({ where: { scheduledPostId: id } })) > 0;
+  if (releaseFromHold) {
+    await prisma.postTarget.updateMany({
+      where: { scheduledPostId: id, status: "PENDING_APPROVAL" },
+      data: { status: "SCHEDULED" },
+    });
+  }
+  if (releaseEligible) {
+    const RELEASE_BUFFER_MS = 5 * 60 * 1000;
+    const timeUntilScheduled = updated.scheduledAt.getTime() - Date.now();
+    const scheduledTimePassed = timeUntilScheduled <= 0;
+    const releaseJobId = `post-${id}-${Date.now()}`;
+    // Clear any stale job from the post's pre-hold life before minting a new one.
+    if (post.publishJobId) {
+      try {
+        const stale = await postQueue.getJob(post.publishJobId);
+        if (stale) await stale.remove();
+      } catch {
+        /* job may be gone/active — publishJobId mismatch guard aborts it */
+      }
+    }
+    const newScheduledAt = scheduledTimePassed
+      ? new Date(Date.now() + RELEASE_BUFFER_MS)
+      : null;
+    await prisma.scheduledPost.update({
+      where: { id },
+      data: {
+        publishJobId: releaseJobId,
+        ...(newScheduledAt ? { scheduledAt: newScheduledAt } : {}),
+      },
+    });
+    try {
+      await postQueue.add(
+        "publish-post",
+        { scheduledPostId: id },
+        {
+          delay: scheduledTimePassed ? RELEASE_BUFFER_MS : timeUntilScheduled,
+          jobId: releaseJobId,
+        },
+      );
+      await enqueuePostReminder(id, newScheduledAt ?? updated.scheduledAt);
+    } catch (err) {
+      // Enqueue failed — roll the row back to PENDING_APPROVAL (scoped to the
+      // job we just minted) so the post isn't stranded SCHEDULED with a phantom
+      // publishJobId. The held targets above stay SCHEDULED, but a held post can
+      // still be re-released by re-saving; leaving them is harmless (the worker
+      // only acts on the parent status). Logged, never thrown.
+      await prisma.scheduledPost.updateMany({
+        where: { id, status: "SCHEDULED", publishJobId: releaseJobId },
+        data: { status: "PENDING_APPROVAL", publishJobId: null },
+      });
+      console.error(
+        `[posts] release enqueue failed for ${id}; reset to PENDING_APPROVAL (retryable):`,
+        err,
+      );
+    }
+    publishPostEvent(id, { status: "SCHEDULED" });
+  }
+
+  // A held (re-entered PENDING_APPROVAL) post never enqueues a publish job —
+  // only the brand's /approve does. Gate canEnqueue on !reHoldForApproval.
+  // releaseFromHold has its own enqueue above, so exclude it here to avoid a
+  // double-enqueue when a release coincides with a fresh scheduledAt.
   const canEnqueue =
     !isTutorialPost &&
+    !reHoldForApproval &&
+    !releaseFromHold &&
     Boolean(newDate) &&
     (updated.status === "SCHEDULED" || isReschedule) &&
     Boolean(updated.videoId) &&
