@@ -85,6 +85,33 @@ describe("buildDigestEmail", () => {
     expect(html).not.toContain("<script>x");
     expect(html).toContain("&lt;script&gt;");
   });
+
+  it("true total drives the count + renders a '+N more' line when capped", () => {
+    // Display 2 rows but the incident truly has 60 eligible ERRORs.
+    const { subject, html } = buildDigestEmail(
+      [alert({ severity: "ERROR" }), alert({ severity: "ERROR", id: "a2" })],
+      60,
+    );
+    expect(subject).toBe("[RippleUGC] 60 new system-health alert(s) — ERROR");
+    expect(html).toContain("60 alert(s) fired");
+    expect(html).toContain("and 58 more");
+  });
+
+  it("no '+N more' line when the displayed list is the whole incident", () => {
+    const { subject, html } = buildDigestEmail([alert({ severity: "ERROR" })], 1);
+    expect(subject).toBe("[RippleUGC] 1 new system-health alert(s) — ERROR");
+    expect(html).not.toContain("more —");
+  });
+
+  it("clamps a stale undercount to the displayed length (never under-reports)", () => {
+    // Defensive: if totalCount somehow arrives below the slice, the larger of
+    // the two wins so the count is never smaller than what's shown.
+    const { subject } = buildDigestEmail(
+      [alert({ severity: "ERROR" }), alert({ severity: "ERROR", id: "a2" })],
+      1,
+    );
+    expect(subject).toBe("[RippleUGC] 2 new system-health alert(s) — ERROR");
+  });
 });
 
 describe("sendHealthAlertDigest", () => {

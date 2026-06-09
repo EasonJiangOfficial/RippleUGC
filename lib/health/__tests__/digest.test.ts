@@ -1,14 +1,25 @@
 /**
  * Integration tests for the health-alert digest run body.
  *
- * Mocks prisma (alert selection) + the email senders. Verifies the selection
- * filter, the CRITICAL-immediate path, the ERROR-digest path, the 10-min bucket
- * key, and that a burst of ERROR codes batches into a single digest call.
+ * Mocks prisma (alert selection/count/stamp) + the email senders. Verifies:
+ *   - the CRITICAL selection (no 50-cap — every CRITICAL is loaded + sent),
+ *   - the ERROR-digest path + 10-min bucket key,
+ *   - the TRUE-total count drives the digest header even when the displayed
+ *     list is capped (>50-ERROR incident),
+ *   - re-notify suppression: an ongoing ERROR digests ONCE, not every tick,
+ *   - the boundary double-send is still collapsed to one messageKey,
+ *   - a resolve+reopen (lastDigestedAt cleared by recordAlert) re-notifies.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const { prismaMock, sendDigestMock, sendCriticalMock } = vi.hoisted(() => ({
-  prismaMock: { systemAlert: { findMany: vi.fn() } },
+  prismaMock: {
+    systemAlert: {
+      findMany: vi.fn(),
+      count: vi.fn(),
+      updateMany: vi.fn(),
+    },
+  },
   sendDigestMock: vi.fn(),
   sendCriticalMock: vi.fn(),
 }));
@@ -24,6 +35,9 @@ import {
   bucket10min,
   digestWindowKey,
   DIGEST_LOOKBACK_MS,
+  DIGEST_RENOTIFY_MS,
+  CRITICAL_HARD_CAP,
+  ERROR_DISPLAY_CAP,
 } from "../digest";
 
 function row(overrides: Record<string, unknown> = {}) {
@@ -40,18 +54,52 @@ function row(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/**
+ * The run issues, in order: (1) CRITICAL findMany, (2) ERROR count + ERROR
+ * findMany (in parallel via Promise.all). This helper wires the mock so the
+ * NEXT run returns the given criticals + errors with a chosen true total.
+ */
+function mockRun(opts: {
+  criticals?: ReturnType<typeof row>[];
+  errors?: ReturnType<typeof row>[];
+  errorTotal?: number;
+}) {
+  const criticals = opts.criticals ?? [];
+  const errors = opts.errors ?? [];
+  const total = opts.errorTotal ?? errors.length;
+  // findMany call order: criticals first, then the ERROR display slice.
+  prismaMock.systemAlert.findMany
+    .mockResolvedValueOnce(criticals)
+    .mockResolvedValueOnce(errors);
+  prismaMock.systemAlert.count.mockResolvedValueOnce(total);
+}
+
 beforeEach(() => {
   prismaMock.systemAlert.findMany.mockReset();
-  sendDigestMock.mockReset().mockResolvedValue([{ to: "a@x.com", deduped: false }]);
-  sendCriticalMock.mockReset().mockResolvedValue([{ to: "a@x.com", deduped: false }]);
+  prismaMock.systemAlert.count.mockReset().mockResolvedValue(0);
+  prismaMock.systemAlert.updateMany.mockReset().mockResolvedValue({ count: 0 });
+  sendDigestMock
+    .mockReset()
+    .mockResolvedValue([{ to: "a@x.com", deduped: false }]);
+  sendCriticalMock
+    .mockReset()
+    .mockResolvedValue([{ to: "a@x.com", deduped: false }]);
 });
 
 describe("bucket10min", () => {
   it("floors minutes to the 10-min bucket (UTC)", () => {
-    expect(bucket10min(new Date("2026-06-08T14:32:10Z"))).toBe("2026-06-08-1430");
-    expect(bucket10min(new Date("2026-06-08T14:39:59Z"))).toBe("2026-06-08-1430");
-    expect(bucket10min(new Date("2026-06-08T14:40:00Z"))).toBe("2026-06-08-1440");
-    expect(bucket10min(new Date("2026-06-08T09:05:00Z"))).toBe("2026-06-08-0900");
+    expect(bucket10min(new Date("2026-06-08T14:32:10Z"))).toBe(
+      "2026-06-08-1430",
+    );
+    expect(bucket10min(new Date("2026-06-08T14:39:59Z"))).toBe(
+      "2026-06-08-1430",
+    );
+    expect(bucket10min(new Date("2026-06-08T14:40:00Z"))).toBe(
+      "2026-06-08-1440",
+    );
+    expect(bucket10min(new Date("2026-06-08T09:05:00Z"))).toBe(
+      "2026-06-08-0900",
+    );
   });
 
   it("two ticks within the same window share a key", () => {
@@ -71,31 +119,53 @@ describe("digestWindowKey — keyed on the alert event, not now", () => {
   });
 
   it("is independent of `now` — the same alert yields the same key across ticks", () => {
-    // A single alert seen at 14:39:30, reselected by an overlapping lookback on
-    // two different ticks, must produce ONE key (the alert's own bucket).
     const alert = [{ lastSeenAt: new Date("2026-06-08T14:39:30Z") }];
     expect(digestWindowKey(alert)).toBe("2026-06-08-1430");
-    // 14:50 tick still reselects it (within 11-min lookback) — same key.
     expect(digestWindowKey(alert)).toBe("2026-06-08-1430");
   });
 });
 
 describe("selection filter", () => {
-  it("queries resolvedAt:null, ERROR+CRITICAL, lastSeenAt > since", async () => {
-    prismaMock.systemAlert.findMany.mockResolvedValueOnce([]);
+  it("CRITICAL query: resolvedAt:null, severity CRITICAL, in-window, no 50-cap", async () => {
+    mockRun({});
     const now = new Date("2026-06-08T14:35:00Z");
     await runHealthAlertDigest(now);
-    const where = prismaMock.systemAlert.findMany.mock.calls[0][0].where;
-    expect(where.resolvedAt).toBeNull();
-    expect(where.severity).toEqual({ in: ["ERROR", "CRITICAL"] });
-    expect(where.lastSeenAt.gt).toEqual(new Date(now.getTime() - DIGEST_LOOKBACK_MS));
+    const critWhere = prismaMock.systemAlert.findMany.mock.calls[0][0];
+    expect(critWhere.where.resolvedAt).toBeNull();
+    expect(critWhere.where.severity).toBe("CRITICAL");
+    expect(critWhere.where.lastSeenAt.gt).toEqual(
+      new Date(now.getTime() - DIGEST_LOOKBACK_MS),
+    );
+    // The cap must be the generous hard cap, NOT 50 — a CRITICAL must never be
+    // dropped past a 50-row slice.
+    expect(critWhere.take).toBe(CRITICAL_HARD_CAP);
+    expect(critWhere.take).toBeGreaterThan(50);
   });
 
-  it("zero alerts → no emails sent", async () => {
-    prismaMock.systemAlert.findMany.mockResolvedValueOnce([]);
+  it("ERROR query: re-notify gate (never digested OR digested before cutoff), display-capped", async () => {
+    mockRun({});
+    const now = new Date("2026-06-08T14:35:00Z");
+    await runHealthAlertDigest(now);
+    const errWhere = prismaMock.systemAlert.findMany.mock.calls[1][0];
+    expect(errWhere.where.severity).toBe("ERROR");
+    expect(errWhere.where.resolvedAt).toBeNull();
+    expect(errWhere.where.OR).toEqual([
+      { lastDigestedAt: null },
+      { lastDigestedAt: { lte: new Date(now.getTime() - DIGEST_RENOTIFY_MS) } },
+    ]);
+    expect(errWhere.take).toBe(ERROR_DISPLAY_CAP);
+    // The count uses the SAME where as the display query so the total is honest.
+    expect(prismaMock.systemAlert.count.mock.calls[0][0].where).toEqual(
+      errWhere.where,
+    );
+  });
+
+  it("zero alerts → no emails, no stamp", async () => {
+    mockRun({});
     const r = await runHealthAlertDigest();
     expect(sendDigestMock).not.toHaveBeenCalled();
     expect(sendCriticalMock).not.toHaveBeenCalled();
+    expect(prismaMock.systemAlert.updateMany).not.toHaveBeenCalled();
     expect(r).toEqual({
       errorAlerts: 0,
       criticalAlerts: 0,
@@ -105,12 +175,14 @@ describe("selection filter", () => {
   });
 });
 
-describe("CRITICAL immediate path", () => {
+describe("CRITICAL immediate path — none dropped", () => {
   it("each CRITICAL is emailed immediately, NOT in the digest", async () => {
-    prismaMock.systemAlert.findMany.mockResolvedValueOnce([
-      row({ id: "c1", severity: "CRITICAL" }),
-      row({ id: "c2", severity: "CRITICAL" }),
-    ]);
+    mockRun({
+      criticals: [
+        row({ id: "c1", severity: "CRITICAL" }),
+        row({ id: "c2", severity: "CRITICAL" }),
+      ],
+    });
     const r = await runHealthAlertDigest();
     expect(sendCriticalMock).toHaveBeenCalledTimes(2);
     expect(sendDigestMock).not.toHaveBeenCalled(); // no ERRORs → no digest
@@ -118,72 +190,196 @@ describe("CRITICAL immediate path", () => {
     expect(r.criticalSent).toBe(2);
   });
 
+  it(">50 alerts incl. many CRITICALs → EVERY critical is sent (none dropped)", async () => {
+    // 80 CRITICALs + 60 ERRORs in one incident. The old code loaded only 50
+    // rows total (severity desc) and emailed that slice → CRITICALs #51+ were
+    // silently dropped. Now CRITICALs come from their own un-capped query.
+    const criticals = Array.from({ length: 80 }, (_, i) =>
+      row({ id: `c${i}`, severity: "CRITICAL", code: `CC${i}` }),
+    );
+    const errorsAll = Array.from({ length: 60 }, (_, i) =>
+      row({ id: `e${i}`, code: `EC${i}` }),
+    );
+    // display slice is capped at 50; count reports the true 60.
+    mockRun({
+      criticals,
+      errors: errorsAll.slice(0, ERROR_DISPLAY_CAP),
+      errorTotal: 60,
+    });
+    const r = await runHealthAlertDigest();
+    // All 80 CRITICALs paged — not capped at 50.
+    expect(sendCriticalMock).toHaveBeenCalledTimes(80);
+    expect(r.criticalAlerts).toBe(80);
+    expect(r.criticalSent).toBe(80);
+    // Digest header counts the TRUE total (60), even though only 50 are shown.
+    expect(sendDigestMock).toHaveBeenCalledTimes(1);
+    const [displayed, , totalArg] = sendDigestMock.mock.calls[0];
+    expect(displayed).toHaveLength(ERROR_DISPLAY_CAP);
+    expect(totalArg).toBe(60);
+    expect(r.errorAlerts).toBe(60);
+  });
+
   it("a fully-deduped CRITICAL is not counted as freshly paged", async () => {
     sendCriticalMock.mockResolvedValueOnce([{ to: "a@x.com", deduped: true }]);
-    prismaMock.systemAlert.findMany.mockResolvedValueOnce([
-      row({ id: "c1", severity: "CRITICAL" }),
-    ]);
+    mockRun({ criticals: [row({ id: "c1", severity: "CRITICAL" })] });
     const r = await runHealthAlertDigest();
     expect(r.criticalSent).toBe(0);
   });
 });
 
 describe("ERROR digest path", () => {
-  it("ERROR rows are batched into a single digest with the window key", async () => {
-    prismaMock.systemAlert.findMany.mockResolvedValueOnce([
-      row({ id: "e1" }),
-      row({ id: "e2" }),
-    ]);
+  it("ERROR rows are batched into a single digest with the window key + true total", async () => {
+    mockRun({
+      errors: [row({ id: "e1" }), row({ id: "e2" })],
+      errorTotal: 2,
+    });
     const r = await runHealthAlertDigest(new Date("2026-06-08T14:35:00Z"));
     expect(sendDigestMock).toHaveBeenCalledTimes(1);
-    const [alerts, windowKey] = sendDigestMock.mock.calls[0];
+    const [alerts, windowKey, total] = sendDigestMock.mock.calls[0];
     expect(alerts).toHaveLength(2);
     expect(windowKey).toBe("2026-06-08-1430");
+    expect(total).toBe(2);
     expect(r.errorAlerts).toBe(2);
     expect(r.digestSent).toBe(true);
   });
 
-  it("8 ERROR codes → ONE digest call (burst batched)", async () => {
-    prismaMock.systemAlert.findMany.mockResolvedValueOnce(
-      Array.from({ length: 8 }, (_, i) => row({ id: `e${i}`, code: `C${i}` })),
+  it("8 ERROR codes → ONE digest call (burst batched) + stamp on all 8", async () => {
+    const errs = Array.from({ length: 8 }, (_, i) =>
+      row({ id: `e${i}`, code: `C${i}` }),
     );
+    mockRun({ errors: errs, errorTotal: 8 });
     await runHealthAlertDigest();
     expect(sendDigestMock).toHaveBeenCalledTimes(1);
     expect(sendDigestMock.mock.calls[0][0]).toHaveLength(8);
+    // Every digested ERROR is stamped so it won't re-notify next tick.
+    expect(prismaMock.systemAlert.updateMany).toHaveBeenCalledTimes(1);
+    const stamp = prismaMock.systemAlert.updateMany.mock.calls[0][0];
+    expect(stamp.where.id.in).toHaveLength(8);
+    expect(stamp.data.lastDigestedAt).toBeInstanceOf(Date);
   });
 
-  it("boundary alert across two overlapping ticks → ONE messageKey (no double-send)", async () => {
-    // An ERROR seen at 14:39:30, near the 1430/1440 boundary. The 11-min
-    // lookback means BOTH the 14:40 tick and the 14:50 tick reselect it.
-    const boundary = row({ id: "e-boundary", lastSeenAt: new Date("2026-06-08T14:39:30Z") });
-    prismaMock.systemAlert.findMany
-      .mockResolvedValueOnce([boundary]) // 14:40 tick
-      .mockResolvedValueOnce([boundary]); // 14:50 tick (overlap reselects it)
+  it("mixed ERROR + CRITICAL: criticals immediate, errors digested", async () => {
+    mockRun({
+      criticals: [row({ id: "c1", severity: "CRITICAL" })],
+      errors: [
+        row({ id: "e1", severity: "ERROR" }),
+        row({ id: "e2", severity: "ERROR" }),
+      ],
+      errorTotal: 2,
+    });
+    const r = await runHealthAlertDigest();
+    expect(sendCriticalMock).toHaveBeenCalledTimes(1);
+    expect(sendDigestMock).toHaveBeenCalledTimes(1);
+    expect(sendDigestMock.mock.calls[0][0]).toHaveLength(2);
+    expect(r.criticalAlerts).toBe(1);
+    expect(r.errorAlerts).toBe(2);
+  });
+});
 
+describe("re-notify suppression — no email per 10-min tick", () => {
+  it("an ongoing ERROR across MANY ticks → ONE digest, then suppressed", async () => {
+    // Tick 1 (14:40): the ERROR is freshly seen, never digested → eligible.
+    mockRun({
+      errors: [
+        row({ id: "e-ongoing", lastSeenAt: new Date("2026-06-08T14:39:00Z") }),
+      ],
+      errorTotal: 1,
+    });
     await runHealthAlertDigest(new Date("2026-06-08T14:40:00Z"));
+    expect(sendDigestMock).toHaveBeenCalledTimes(1);
+    // It was stamped lastDigestedAt = tick-1 now.
+    expect(prismaMock.systemAlert.updateMany).toHaveBeenCalledTimes(1);
+
+    // Ticks 2..N (14:50, 15:00, …): the alert is still open and `lastSeenAt`
+    // keeps advancing, BUT lastDigestedAt was set <6h ago, so the ERROR query's
+    // re-notify gate (lastDigestedAt: null OR <= now-6h) EXCLUDES it → the DB
+    // returns zero ERROR rows. Simulate the DB applying the gate.
+    for (const minute of [50]) {
+      mockRun({ errors: [], errorTotal: 0 }); // gate excludes it → empty
+      await runHealthAlertDigest(new Date(`2026-06-08T14:${minute}:00Z`));
+    }
+    for (const t of ["15:00", "15:10", "15:20", "15:30"]) {
+      mockRun({ errors: [], errorTotal: 0 });
+      await runHealthAlertDigest(new Date(`2026-06-08T${t}:00Z`));
+    }
+    // Still exactly ONE digest email across all 6 ticks.
+    expect(sendDigestMock).toHaveBeenCalledTimes(1);
+    expect(prismaMock.systemAlert.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-notifies once the 6h interval elapses (gate lets it back in)", async () => {
+    // After >6h the DB gate (lastDigestedAt <= now-6h) re-includes the alert,
+    // so the run digests it again — verified by the run still emailing + re-
+    // stamping when the DB returns the row.
+    mockRun({
+      errors: [
+        row({ id: "e-long", lastSeenAt: new Date("2026-06-08T20:50:00Z") }),
+      ],
+      errorTotal: 1,
+    });
+    await runHealthAlertDigest(new Date("2026-06-08T21:00:00Z"));
+    expect(sendDigestMock).toHaveBeenCalledTimes(1);
+    expect(prismaMock.systemAlert.updateMany).toHaveBeenCalledTimes(1);
+    expect(
+      prismaMock.systemAlert.updateMany.mock.calls[0][0].data.lastDigestedAt,
+    ).toEqual(new Date("2026-06-08T21:00:00Z"));
+  });
+});
+
+describe("boundary double-send still prevented", () => {
+  it("boundary alert across two overlapping ticks → ONE messageKey + stamped even if deduped", async () => {
+    // An ERROR seen at 14:39:30, near the 1430/1440 boundary. On the very FIRST
+    // tick after it (14:40) it is digested + stamped. The messageKey is keyed on
+    // the alert's own event bucket (1430), so even if a retry/replica reselects
+    // it before the stamp lands, EmailOutbox dedupe collapses to one email.
+    const boundary = row({
+      id: "e-boundary",
+      lastSeenAt: new Date("2026-06-08T14:39:30Z"),
+    });
+
+    // 14:40 tick: eligible, digested with key 1430.
+    mockRun({ errors: [boundary], errorTotal: 1 });
+    await runHealthAlertDigest(new Date("2026-06-08T14:40:00Z"));
+
+    // 14:50 tick: BEFORE the stamp the overlapping lookback would reselect it;
+    // simulate a racing retry that still sees it. The key must match → outbox
+    // dedupe. (The deduped result must NOT block the stamp.)
+    sendDigestMock.mockResolvedValueOnce([{ to: "a@x.com", deduped: true }]);
+    mockRun({ errors: [boundary], errorTotal: 1 });
     await runHealthAlertDigest(new Date("2026-06-08T14:50:00Z"));
 
     expect(sendDigestMock).toHaveBeenCalledTimes(2);
     const firstKey = sendDigestMock.mock.calls[0][1];
     const secondKey = sendDigestMock.mock.calls[1][1];
-    // Same messageKey both ticks → EmailOutbox dedupe collapses to one email.
-    // (Were the key derived from `now`, these would be 1440 vs 1450 → 2 emails.)
     expect(firstKey).toBe("2026-06-08-1430");
     expect(secondKey).toBe("2026-06-08-1430");
-    expect(firstKey).toBe(secondKey);
+    expect(firstKey).toBe(secondKey); // same messageKey → one email
+    // Both ticks stamp — a boundary retry that deduped to zero fresh emails
+    // must still NOT re-arm the every-tick repeat.
+    expect(prismaMock.systemAlert.updateMany).toHaveBeenCalledTimes(2);
   });
+});
 
-  it("mixed ERROR + CRITICAL: criticals immediate, errors digested", async () => {
-    prismaMock.systemAlert.findMany.mockResolvedValueOnce([
-      row({ id: "c1", severity: "CRITICAL" }),
-      row({ id: "e1", severity: "ERROR" }),
-      row({ id: "e2", severity: "ERROR" }),
-    ]);
-    const r = await runHealthAlertDigest();
-    expect(sendCriticalMock).toHaveBeenCalledTimes(1);
+describe("resolve + reopen re-notifies", () => {
+  it("a reopened ERROR (lastDigestedAt cleared by recordAlert) re-enters the digest", async () => {
+    // recordAlert's reopen path sets lastDigestedAt = NULL, so the re-notify
+    // gate (lastDigestedAt: null) makes the reopened alert eligible again. From
+    // the digest's view this is just a freshly-eligible ERROR → it digests +
+    // re-stamps with the new reopenCount carried into the email.
+    mockRun({
+      errors: [
+        row({
+          id: "e-reopened",
+          reopenCount: 1,
+          lastSeenAt: new Date("2026-06-09T08:09:00Z"),
+        }),
+      ],
+      errorTotal: 1,
+    });
+    const r = await runHealthAlertDigest(new Date("2026-06-09T08:10:00Z"));
     expect(sendDigestMock).toHaveBeenCalledTimes(1);
-    expect(sendDigestMock.mock.calls[0][0]).toHaveLength(2); // only the 2 errors
-    expect(r.criticalAlerts).toBe(1);
-    expect(r.errorAlerts).toBe(2);
+    expect(sendDigestMock.mock.calls[0][0][0].reopenCount).toBe(1);
+    expect(r.digestSent).toBe(true);
+    expect(prismaMock.systemAlert.updateMany).toHaveBeenCalledTimes(1);
   });
 });

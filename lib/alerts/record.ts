@@ -268,6 +268,13 @@ export async function recordAlert(input: RecordAlertInput): Promise<void> {
               THEN "SystemAlert"."reopenCount" + 1
             ELSE "SystemAlert"."reopenCount"
           END,
+          -- On reopen (was resolved), clear the digest marker so the fresh
+          -- incident re-notifies via the next digest. A repeat of a STILL-open
+          -- incident keeps its marker, so the digest suppression holds.
+          "lastDigestedAt" = CASE
+            WHEN "SystemAlert"."resolvedAt" IS NOT NULL THEN NULL
+            ELSE "SystemAlert"."lastDigestedAt"
+          END,
           "entityType" = COALESCE(EXCLUDED."entityType", "SystemAlert"."entityType"),
           "entityId" = COALESCE(EXCLUDED."entityId", "SystemAlert"."entityId")
       `,

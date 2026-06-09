@@ -1912,6 +1912,14 @@ model SystemAlert {
   resolvedBy         String?
   /** Count of how many times this fingerprint was auto-reopened. */
   reopenCount        Int       @default(0)
+  /**
+   * Last time this ERROR alert was INCLUDED in a sent digest. Suppresses the
+   * "re-notify every 10-min tick while an incident stays open" storm: an alert
+   * is digested on first occurrence, then again only after a long re-notify
+   * interval (DIGEST_RENOTIFY_MS) or after it resolves+reopens (the reopen path
+   * clears this back to NULL). NULL = never digested yet.
+   */
+  lastDigestedAt     DateTime?
   /** Optional pointer for entity-scoped filtering (ScheduledPost / Campaign / etc.). */
   entityType         String?
   entityId           String?

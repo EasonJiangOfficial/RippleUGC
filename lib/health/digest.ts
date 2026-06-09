@@ -5,10 +5,25 @@
  * Severity routing (per the feature decisions):
  *   - CRITICAL alerts email IMMEDIATELY on their own short path (one email per
  *     alert, deduped on `health-critical:<alertId>:<reopenCount>:<recipient>`),
- *     so a CRITICAL never waits out the 10-minute window.
- *   - ERROR alerts are batched into ONE digest per 10-minute window, deduped on
+ *     so a CRITICAL never waits out the 10-minute window. CRITICALs are fetched
+ *     WITHOUT a tight cap (a generous CRITICAL_HARD_CAP only) — a large incident
+ *     must NEVER silently drop a CRITICAL beyond a 50-row slice.
+ *   - ERROR alerts are batched into ONE digest, deduped on
  *     `health-digest:<windowKey>:<recipient>`. A burst of new ERROR codes (e.g.
  *     a bad deploy throwing 8 codes) becomes a single email, not 8.
+ *
+ * Re-notify suppression (the "every-10-min repeat" fix):
+ *   - An ERROR that stays open and keeps advancing `lastSeenAt` used to enter
+ *     EVERY 10-min digest window → an admin email every tick until it resolved.
+ *   - Now each digested ERROR is stamped with `lastDigestedAt`. An ERROR is
+ *     digest-eligible only when it has NEVER been digested (`lastDigestedAt` is
+ *     NULL) OR was last digested more than DIGEST_RENOTIFY_MS ago (a long 6h
+ *     re-notify so a multi-hour incident pings a couple of times, not 36×/6h).
+ *     `recordAlert`'s reopen path clears `lastDigestedAt` → a resolve+reopen is a
+ *     fresh incident that re-notifies. Net: one email per incident, plus an
+ *     optional 6-hourly re-notify, never one per tick.
+ *   - The displayed-count cap still bases its total on the TRUE eligible count
+ *     (a separate `count`) so a >50-ERROR incident shows "top 50 + N more".
  *
  * Selection:
  *   - resolvedAt: null, severity in (ERROR, CRITICAL), lastSeenAt within the
@@ -17,10 +32,13 @@
  *     every occurrence and clears `resolvedAt` on reopen, so a resolve→reopen
  *     re-enters the window and re-notifies.
  *
- * Dedupe across ticks is the EmailOutbox `messageKey`, not the alert table — so
- * even if two replicas race (only one holds the cron-lock anyway) a window sends
- * once. CRITICALs that persist across windows don't re-page because the
- * alertId+reopenCount key is stable until the incident is resolved+reopened.
+ * Dedupe across ticks is BOTH the EmailOutbox `messageKey` (collapses a
+ * boundary double-send within the same event window) AND the `lastDigestedAt`
+ * marker (suppresses the multi-window repeat). The two are complementary: the
+ * messageKey protects the overlapping-lookback BOUNDARY case (same event bucket,
+ * two adjacent ticks); `lastDigestedAt` protects the LONG-RUNNING case (the
+ * incident spans many windows). CRITICALs that persist across windows don't
+ * re-page because the alertId+reopenCount key is stable until resolved+reopened.
  */
 import { prisma } from "@/lib/prisma";
 import {
@@ -31,6 +49,27 @@ import {
 
 /** Lookback window — slightly wider than the 10-min cadence to avoid gaps. */
 export const DIGEST_LOOKBACK_MS = 11 * 60 * 1000;
+
+/**
+ * Re-notify interval for an ongoing/unresolved ERROR. After an ERROR is
+ * digested it is suppressed from further digests until it has not been digested
+ * for this long (or it resolves+reopens). 6h → a multi-hour incident pings a
+ * handful of times, never every 10-min tick.
+ */
+export const DIGEST_RENOTIFY_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Generous hard cap on CRITICALs loaded per run. CRITICALs email INDIVIDUALLY
+ * (no 50-display-cap), so this exists only to keep a pathological storm bounded
+ * — it sits far above any realistic simultaneous-CRITICAL count, so in practice
+ * NO CRITICAL is ever dropped. If a run ever truly exceeds it, the next tick
+ * picks up the remainder (they stay unresolved and in-window).
+ */
+export const CRITICAL_HARD_CAP = 1_000;
+
+/** Max ERROR rows DISPLAYED in a single digest email. The TRUE total drives the
+ * header + "+N more" line, so a >50-ERROR incident is reported accurately. */
+export const ERROR_DISPLAY_CAP = 50;
 
 /**
  * UTC 10-minute bucket key, e.g. `2026-06-08-1430`. Two ticks inside the same
@@ -69,6 +108,7 @@ export function digestWindowKey(
 }
 
 export interface DigestRunResult {
+  /** TRUE count of digest-eligible ERROR alerts (may exceed the displayed slice). */
   errorAlerts: number;
   criticalAlerts: number;
   digestSent: boolean;
@@ -87,42 +127,67 @@ export async function runHealthAlertDigest(
   now: Date = new Date(),
 ): Promise<DigestRunResult> {
   const since = new Date(now.getTime() - DIGEST_LOOKBACK_MS);
+  // Re-notify cutoff: an ERROR last digested AT OR BEFORE this instant is
+  // eligible again (renotify), and a never-digested ERROR (NULL) is always
+  // eligible.
+  const renotifyBefore = new Date(now.getTime() - DIGEST_RENOTIFY_MS);
 
-  const alerts = await prisma.systemAlert.findMany({
+  const selectFields = {
+    id: true,
+    severity: true,
+    source: true,
+    code: true,
+    message: true,
+    occurrenceCount: true,
+    lastSeenAt: true,
+    reopenCount: true,
+  } as const;
+
+  // ── CRITICALs: load ALL in-window (up to a generous hard cap) so a large
+  // incident can NEVER silently drop one past a 50-row slice. They email
+  // individually, so there is no display constraint to respect.
+  const criticalAlerts = await prisma.systemAlert.findMany({
     where: {
       resolvedAt: null,
-      severity: { in: ["ERROR", "CRITICAL"] },
+      severity: "CRITICAL",
       lastSeenAt: { gt: since },
     },
-    orderBy: [{ severity: "desc" }, { lastSeenAt: "desc" }],
-    take: 50,
-    select: {
-      id: true,
-      severity: true,
-      source: true,
-      code: true,
-      message: true,
-      occurrenceCount: true,
-      lastSeenAt: true,
-      reopenCount: true,
-    },
+    orderBy: [{ lastSeenAt: "desc" }],
+    take: CRITICAL_HARD_CAP,
+    select: selectFields,
   });
 
-  const rows: HealthAlertRow[] = alerts.map((a) => ({
-    id: a.id,
-    severity: a.severity,
-    source: a.source,
-    code: a.code,
-    message: a.message,
-    occurrenceCount: a.occurrenceCount,
-    lastSeenAt: a.lastSeenAt,
-    reopenCount: a.reopenCount,
-  }));
+  // ── ERRORs: only those eligible to (re)notify — never digested, or last
+  // digested longer ago than the re-notify interval. This is the fix for the
+  // "every-10-min repeat while open" storm.
+  const errorWhere = {
+    resolvedAt: null,
+    severity: "ERROR" as const,
+    lastSeenAt: { gt: since },
+    OR: [
+      { lastDigestedAt: null },
+      { lastDigestedAt: { lte: renotifyBefore } },
+    ],
+  };
 
-  const criticals = rows.filter((r) => r.severity === "CRITICAL");
-  const errors = rows.filter((r) => r.severity === "ERROR");
+  // TRUE total of eligible ERRORs (drives the header + "+N more"), and the
+  // DISPLAYED slice (capped). Issued together so the count reflects reality even
+  // when the incident has hundreds of distinct ERROR codes.
+  const [errorTotal, errorRows] = await Promise.all([
+    prisma.systemAlert.count({ where: errorWhere }),
+    prisma.systemAlert.findMany({
+      where: errorWhere,
+      orderBy: [{ lastSeenAt: "desc" }],
+      take: ERROR_DISPLAY_CAP,
+      select: selectFields,
+    }),
+  ]);
 
-  // CRITICAL → immediate, one email per alert (their own dedupe key).
+  const criticals: HealthAlertRow[] = criticalAlerts.map(toRow);
+  const errors: HealthAlertRow[] = errorRows.map(toRow);
+
+  // CRITICAL → immediate, one email per alert (their own dedupe key). No cap on
+  // SENDING — every loaded CRITICAL is sent.
   let criticalSent = 0;
   for (const c of criticals) {
     const sent = await sendCriticalAlert(c);
@@ -140,18 +205,61 @@ export async function runHealthAlertDigest(
   // landed near a window boundary is reselected on the next tick — if the key
   // tracked `now` it would land in a new window and email a second time. Keying
   // on the alert's own event bucket makes an overlapping-lookback retry reuse
-  // the SAME messageKey, so EmailOutbox dedupe collapses it to one email.
+  // the SAME messageKey, so EmailOutbox dedupe collapses it to one email. The
+  // `lastDigestedAt` stamp below ALSO suppresses the long-running repeat across
+  // many windows; the two protections are complementary.
   let digestSent = false;
   if (errors.length > 0) {
     const windowKey = digestWindowKey(errors);
-    const sent = await sendHealthAlertDigest(errors, windowKey);
+    // `errorTotal` may exceed the displayed `errors` slice (>50 ERROR codes in
+    // one incident) — the email shows the slice but counts the true total.
+    const sent = await sendHealthAlertDigest(errors, windowKey, errorTotal);
     digestSent = sent.some((s) => !s.deduped);
+
+    // Stamp the digested ERRORs so they don't re-notify until the re-notify
+    // interval elapses or they resolve+reopen. We stamp the DISPLAYED slice
+    // (the rows actually surfaced); any overflow beyond the slice stays
+    // un-stamped and rolls into the very next tick's digest so nothing is lost —
+    // a >50-ERROR incident drains over a few ticks rather than re-paging the
+    // same top-50 every window. Stamp regardless of EmailOutbox dedupe: a
+    // boundary retry that deduped to zero fresh emails STILL must not re-arm the
+    // every-tick repeat (the email was already delivered on the first tick).
+    const digestedIds = errors.map((e) => e.id);
+    if (digestedIds.length > 0) {
+      await prisma.systemAlert.updateMany({
+        where: { id: { in: digestedIds } },
+        data: { lastDigestedAt: now },
+      });
+    }
   }
 
   return {
-    errorAlerts: errors.length,
+    errorAlerts: errorTotal,
     criticalAlerts: criticals.length,
     digestSent,
     criticalSent,
+  };
+}
+
+/** Map a selected Prisma row to the email-layer `HealthAlertRow` shape. */
+function toRow(a: {
+  id: string;
+  severity: string;
+  source: string;
+  code: string;
+  message: string;
+  occurrenceCount: number;
+  lastSeenAt: Date;
+  reopenCount: number;
+}): HealthAlertRow {
+  return {
+    id: a.id,
+    severity: a.severity,
+    source: a.source,
+    code: a.code,
+    message: a.message,
+    occurrenceCount: a.occurrenceCount,
+    lastSeenAt: a.lastSeenAt,
+    reopenCount: a.reopenCount,
   };
 }

@@ -97,22 +97,36 @@ function alertRowHtml(a: HealthAlertRow): string {
 /**
  * Build the digest HTML + subject. Pure — exported so tests assert structure
  * without the DB/outbox.
+ *
+ * `totalCount` is the TRUE number of eligible ERROR alerts in the incident; it
+ * may exceed `alerts.length` when the displayed list was capped (e.g. a >50-code
+ * incident shows the top 50 + a "and N more" line). Defaults to the displayed
+ * length when omitted. The subject + header always count the true total so a
+ * large incident is never under-reported.
  */
 export function buildDigestEmail(
   alerts: ReadonlyArray<HealthAlertRow>,
+  totalCount: number = alerts.length,
 ): { subject: string; html: string } {
   const worst = worstSeverity(alerts);
-  const subject = `[RippleUGC] ${alerts.length} new system-health alert(s) — ${worst}`;
+  const total = Math.max(totalCount, alerts.length);
+  const overflow = total - alerts.length;
+  const subject = `[RippleUGC] ${total} new system-health alert(s) — ${worst}`;
   const rows = alerts.map(alertRowHtml).join("");
+  const moreLine =
+    overflow > 0
+      ? `<p style="color:#71717a;font-size:12px;margin:10px 0 0;text-align:center;">…and ${overflow} more — showing the ${alerts.length} most recent. <a href="${escapeHtml(APP_URL)}/admin" style="color:${ACCENT};">Open System Health</a> for the full list.</p>`
+      : "";
   const html = shell(`
     <h1 style="font-size:20px;margin:0 0 8px;">New system-health alerts</h1>
     <p style="color:#52525b;margin:0 0 16px;line-height:1.6;font-size:14px;">
-      ${alerts.length} alert(s) fired or re-opened in the last window (worst: <strong style="color:${severityColor(worst)};">${escapeHtml(worst)}</strong>).
+      ${total} alert(s) fired or re-opened in the last window (worst: <strong style="color:${severityColor(worst)};">${escapeHtml(worst)}</strong>).
     </p>
     <table style="width:100%;border-collapse:collapse;">
       <thead><tr><th style="text-align:left;padding:6px 8px;font-size:11px;color:#a1a1aa;text-transform:uppercase;">Sev</th><th style="text-align:left;padding:6px 8px;font-size:11px;color:#a1a1aa;text-transform:uppercase;">Source · Code · Message</th><th style="text-align:left;padding:6px 8px;font-size:11px;color:#a1a1aa;text-transform:uppercase;">Count · Last seen</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
+    ${moreLine}
     <div style="text-align:center;margin:28px 0 8px;">
       <a href="${escapeHtml(APP_URL)}/admin" style="display:inline-block;background:${ACCENT};color:#fff;padding:12px 24px;border-radius:10px;text-decoration:none;font-weight:600;font-size:14px;">Open System Health</a>
     </div>
@@ -126,13 +140,17 @@ export function buildDigestEmail(
  *
  * Returns the per-recipient enqueue results (useful for tests + heartbeat
  * messages). `windowKey` is the 10-minute bucket so the same window sends once.
+ * `totalCount` is the TRUE eligible-ERROR count (≥ `alerts.length`); the email
+ * shows the (possibly capped) `alerts` slice but counts the true total so a
+ * large incident is never under-reported.
  */
 export async function sendHealthAlertDigest(
   alerts: ReadonlyArray<HealthAlertRow>,
   windowKey: string,
+  totalCount: number = alerts.length,
 ): Promise<Array<{ to: string; deduped: boolean }>> {
   if (alerts.length === 0) return [];
-  const { subject, html } = buildDigestEmail(alerts);
+  const { subject, html } = buildDigestEmail(alerts, totalCount);
   const recipients = await adminRecipients();
   const out: Array<{ to: string; deduped: boolean }> = [];
   for (const to of recipients) {
