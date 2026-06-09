@@ -319,10 +319,10 @@ function AccountHandle({
 }: {
   account: TopCreator["accounts"][number];
 }) {
-  const cls = "h-3.5 w-3.5 shrink-0";
+  const cls = "h-3 w-3 shrink-0";
   if (account.platform === "TIKTOK") {
     return (
-      <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-cyan-600 dark:text-cyan-400">
+      <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-medium text-cyan-600 dark:text-cyan-400">
         <TikTokIcon className={cls} />
         <span className="truncate">@{account.username}</span>
       </span>
@@ -330,14 +330,14 @@ function AccountHandle({
   }
   if (account.platform === "INSTAGRAM") {
     return (
-      <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-pink-600 dark:text-pink-400">
+      <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-medium text-pink-600 dark:text-pink-400">
         <InstagramIcon className={cls} />
         <span className="truncate">@{account.username}</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-red-600 dark:text-red-400">
+    <span className="inline-flex min-w-0 items-center gap-1 text-[11px] font-medium text-red-600 dark:text-red-400">
       <YouTubeIcon className={cls} />
       <span className="truncate">@{account.username}</span>
     </span>
@@ -356,10 +356,10 @@ function TopCreatorRow({
   rank: number;
 }) {
   return (
-    <li className="flex items-center gap-4 rounded-xl px-2 py-3 transition-colors hover:bg-[var(--surface-hover)]">
+    <li className="flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--surface-hover)]">
       {/* Rank — plain muted number, like the reference. */}
       <span
-        className="w-6 shrink-0 text-center text-base font-semibold tabular-nums text-themed-dim"
+        className="w-5 shrink-0 text-center text-sm font-semibold tabular-nums text-themed-dim"
         aria-label={`rank ${rank}`}
       >
         {rank}
@@ -371,10 +371,10 @@ function TopCreatorRow({
         <img
           src={creator.image}
           alt={creator.name ?? "Creator"}
-          className="h-10 w-10 shrink-0 rounded-full object-cover"
+          className="h-8 w-8 shrink-0 rounded-full object-cover"
         />
       ) : (
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full surface-secondary text-sm font-bold text-themed-muted">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full surface-secondary text-xs font-bold text-themed-muted">
           {(creator.name ?? "?")[0]?.toUpperCase()}
         </div>
       )}
@@ -385,10 +385,10 @@ function TopCreatorRow({
           {creator.name ?? "Unknown Creator"}
         </p>
         {creator.email && (
-          <p className="truncate text-xs text-themed-dim">{creator.email}</p>
+          <p className="truncate text-[11px] text-themed-dim">{creator.email}</p>
         )}
         {creator.accounts.length > 0 && (
-          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
             {creator.accounts.map((a) => (
               <AccountHandle
                 key={`${a.platform}:${a.username}`}
@@ -401,11 +401,11 @@ function TopCreatorRow({
 
       {/* Metrics — views dominant, video count quiet beneath. */}
       <div className="shrink-0 text-right">
-        <p className="text-base font-bold leading-tight tabular-nums text-themed">
+        <p className="text-sm font-bold leading-tight tabular-nums text-themed">
           {fmtCompact(creator.views)}
         </p>
-        <p className="text-[11px] leading-tight text-themed-dim">views</p>
-        <p className="mt-1 text-xs tabular-nums text-themed-muted">
+        <p className="text-[10px] leading-tight text-themed-dim">views</p>
+        <p className="mt-0.5 text-[11px] tabular-nums text-themed-muted">
           {creator.videos.toLocaleString()} video
           {creator.videos === 1 ? "" : "s"}
         </p>
