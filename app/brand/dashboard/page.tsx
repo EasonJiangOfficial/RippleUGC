@@ -40,8 +40,10 @@ import type {
   CampaignsData,
   ContentData,
   DashboardWindow,
+  TopVideosPage,
 } from "@/lib/community/dashboard-types";
 import { HeroKpiRow } from "@/app/community/dashboard/charts/HeroKpiRow";
+import type { FetchTopVideos } from "@/app/community/dashboard/charts/ContentSection";
 
 /** Full brand dashboard payload (same shape as the community dashboard). */
 interface DashboardData {
@@ -126,6 +128,27 @@ export default function BrandDashboardPage() {
   useEffect(() => {
     fetchData(window);
   }, [fetchData, window]);
+
+  // Top-Videos control fetcher — drives the Content band's range tabs + "Show
+  // more" pagination off the focused `/api/brand/top-videos` endpoint (NOT a full
+  // dashboard refetch). Brand-scoped server-side; throws on a non-2xx so the
+  // ContentSection control surfaces a retry.
+  const fetchTopVideos = useCallback<FetchTopVideos>(async (args) => {
+    const params = new URLSearchParams({
+      range: args.range,
+      offset: String(args.offset),
+    });
+    if (args.range === "custom") {
+      if (args.start) params.set("start", args.start);
+      if (args.end) params.set("end", args.end);
+    }
+    const res = await fetch(`/api/brand/top-videos?${params.toString()}`);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: "Request failed" }));
+      throw new Error(body.error ?? `HTTP ${res.status}`);
+    }
+    return (await res.json()) as TopVideosPage;
+  }, []);
 
   const toggleSort = (key: SortKey) => {
     if (key === sortKey) {
@@ -247,6 +270,7 @@ export default function BrandDashboardPage() {
         onWindowChange={setWindow}
         isRefreshing={isLoading}
         variant="brand"
+        onFetchTopVideos={fetchTopVideos}
       />
 
       {/* Creators table (videos · views · campaigns · earnings). The community

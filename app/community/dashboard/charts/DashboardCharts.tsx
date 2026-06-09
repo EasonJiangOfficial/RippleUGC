@@ -25,6 +25,7 @@ import { CreatorsSection } from "./CreatorsSection";
 import { CampaignsSection } from "./CampaignsSection";
 import type { DashboardVariant } from "./CampaignsSection";
 import { ContentSection } from "./ContentSection";
+import type { FetchTopVideos } from "./ContentSection";
 import { WindowToggle } from "./chart-kit";
 
 interface DashboardChartsProps {
@@ -44,6 +45,13 @@ interface DashboardChartsProps {
    * single campaign and adds the videos-per-platform tile in Content.
    */
   variant?: DashboardVariant;
+  /**
+   * BRAND-only: the Top-Videos page fetcher. When supplied, the Content band's
+   * Top-Videos card gains the Day/Week/Month/Custom range tabs + "Show more"
+   * pagination (wired to `/api/brand/top-videos`). Omitted for community → the
+   * static top-N grid renders, unchanged.
+   */
+  onFetchTopVideos?: FetchTopVideos;
 }
 
 export default function DashboardCharts({
@@ -55,6 +63,7 @@ export default function DashboardCharts({
   onWindowChange,
   isRefreshing,
   variant = "community",
+  onFetchTopVideos,
 }: DashboardChartsProps) {
   return (
     <div className="space-y-10">
@@ -70,7 +79,11 @@ export default function DashboardCharts({
       />
       <CreatorsSection creators={creators} />
       <CampaignsSection campaigns={campaigns} variant={variant} />
-      <ContentSection content={content} variant={variant} />
+      <ContentSection
+        content={content}
+        variant={variant}
+        onFetchTopVideos={onFetchTopVideos}
+      />
     </div>
   );
 }
