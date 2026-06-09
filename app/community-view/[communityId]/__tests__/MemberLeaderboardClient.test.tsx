@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { MemberLeaderboardClient } from "@/app/community-view/[communityId]/MemberLeaderboardClient";
 import type { MemberViewResponse } from "@/lib/community/member-view/types";
+import type { MemberDashboardData } from "@/lib/community/member-view/dashboard-types";
 
 // framer-motion → plain elements (AnimatePresence renders children, motion.* are divs).
 vi.mock("framer-motion", () => {
@@ -36,9 +37,119 @@ vi.mock("framer-motion", () => {
   };
 });
 
+// The lazy `next/dynamic` chart bundle pulls recharts (heavy, jsdom-unfriendly).
+// Stub it to a marker so the page logic (hero KPIs, leaderboard, wiring) is what
+// we test — the chart components have their own coverage. The stub still proves
+// the money-free dashboard data is threaded to the charts.
+vi.mock("next/dynamic", () => ({
+  default: () => {
+    const React = require("react");
+    const Stub = (props: {
+      trends?: unknown;
+      window?: string;
+      onWindowChange?: (w: string) => void;
+    }) =>
+      React.createElement(
+        "div",
+        { "data-testid": "member-dashboard-charts" },
+        props.trends ? "charts" : "",
+        // Surface the window toggle so the parent's refetch (and its
+        // error-handling on a failed toggle) can be exercised from a test. Each
+        // click flips to the OTHER window so every click is a REAL window
+        // change (the parent only refetches when `window` actually changes).
+        React.createElement(
+          "button",
+          {
+            "data-testid": "toggle-window",
+            onClick: () =>
+              props.onWindowChange?.(props.window === "30d" ? "90d" : "30d"),
+          },
+          "toggle window",
+        ),
+      );
+    return Stub;
+  },
+}));
+
 const VIEWER = "viewer";
 const A = "creator-a";
 const B = "creator-b";
+
+/** A fully-shaped MONEY-FREE dashboard bundle (no earnings field anywhere). */
+function sampleDashboard(): MemberDashboardData {
+  return {
+    window: "30d",
+    hero: {
+      totalMembers: 3,
+      totalVideos: 4,
+      totalViews: 16000,
+      deltas: {
+        members: { current: 1, previous: 0, deltaPct: null, direction: "up" },
+        videos: { current: 4, previous: 2, deltaPct: 100, direction: "up" },
+        views: { current: 16000, previous: 8000, deltaPct: 100, direction: "up" },
+      },
+    },
+    trends: {
+      window: "30d",
+      viewsByPlatform: [
+        {
+          date: "2026-01-01",
+          INSTAGRAM: 6000,
+          TIKTOK: 4000,
+          YOUTUBE: 0,
+          total: 10000,
+        },
+      ],
+      cadence: [{ date: "2026-01-01", posts: 2 }],
+      newMembers: [{ date: "2026-01-01", joined: 1, cumulative: 3 }],
+    },
+    creators: {
+      activity: { activeWindowDays: 30, active: 2, dormant: 1, total: 3 },
+      engagement: [
+        { creatorId: "creator-a", name: "Alice", image: null, views: 10000, interactions: 800, rate: 0.08 },
+      ],
+      momentum: [
+        {
+          creatorId: "creator-a",
+          name: "Alice",
+          image: null,
+          recentViews: 10000,
+          priorViews: 0,
+          delta: 10000,
+          deltaPct: null,
+          direction: "up",
+        },
+      ],
+      avgViews: [
+        { creatorId: "creator-a", name: "Alice", image: null, totalViews: 10000, videoCount: 2, avgViews: 5000 },
+      ],
+    },
+    content: {
+      topVideos: [
+        {
+          platformPostId: "a1",
+          platform: "INSTAGRAM",
+          thumbnailUrl: "https://t/a1.jpg",
+          caption: "A1",
+          views: 6000,
+          likes: 400,
+          comments: 80,
+          creatorId: "creator-a",
+          creatorName: "Alice",
+          postedAt: "2026-01-08T00:00:00.000Z",
+        },
+      ],
+      platformViews: [
+        { platform: "INSTAGRAM", views: 11000, videos: 2, pct: 69 },
+        { platform: "TIKTOK", views: 5000, videos: 2, pct: 31 },
+        { platform: "YOUTUBE", views: 0, videos: 0, pct: 0 },
+      ],
+      viewDistribution: [
+        { label: "1K–10K", min: 1000, max: 10000, count: 3 },
+      ],
+    },
+  };
+}
 
 function sampleResponse(): MemberViewResponse {
   return {
@@ -47,6 +158,7 @@ function sampleResponse(): MemberViewResponse {
     totalVideos: 4,
     totalViews: 16000,
     viewerRank: 2,
+    dashboard: sampleDashboard(),
     leaderboard: [
       {
         rank: 1,
@@ -146,6 +258,29 @@ function mockFetchError(status: number, error: string) {
   );
 }
 
+/**
+ * First call resolves OK with `body`; every subsequent call (e.g. a window
+ * toggle refetch) rejects with `status`/`error`. Models "good first load, then
+ * a failed window toggle".
+ */
+function mockFetchOkThenError(
+  body: MemberViewResponse,
+  status: number,
+  error: string,
+) {
+  const f = vi.fn();
+  f.mockResolvedValueOnce({
+    ok: true,
+    json: () => Promise.resolve(body),
+  } as Response).mockResolvedValue({
+    ok: false,
+    status,
+    json: () => Promise.resolve({ error }),
+  } as Response);
+  vi.stubGlobal("fetch", f);
+  return f;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -165,9 +300,37 @@ describe("MemberLeaderboardClient", () => {
 
     render(<MemberLeaderboardClient communityId="community-1" />);
     await waitFor(() => expect(f).toHaveBeenCalled());
+    // The window is threaded into the query so the dashboard trend band scopes
+    // to the selected range (defaults to 30d on first load).
     expect(f).toHaveBeenCalledWith(
-      "/api/community/community-1/members-view",
+      "/api/community/community-1/members-view?window=30d",
     );
+  });
+
+  it("renders the money-free hero KPI row (Members · Videos · Views, NO Earnings)", async () => {
+    mockFetchOk(sampleResponse());
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
+    // The three money-free hero KPI labels render; there is NO "Earnings" card.
+    expect(screen.getAllByText(/^Members$/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Videos$/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^Views$/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/^Earnings$/i)).toBeNull();
+  });
+
+  it("threads the money-free dashboard bundle into the chart bands", async () => {
+    mockFetchOk(sampleResponse());
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("member-dashboard-charts")).toBeTruthy(),
+    );
+    // The stub renders "charts" only when it actually received the trends prop
+    // (it also renders a window-toggle button, hence `toContain` not `toBe`).
+    expect(
+      screen.getByTestId("member-dashboard-charts").textContent,
+    ).toContain("charts");
   });
 
   it("renders the leaderboard ranked by views with the community name", async () => {
@@ -212,7 +375,7 @@ describe("MemberLeaderboardClient", () => {
     });
   });
 
-  it("renders the access-denied state on a 403", async () => {
+  it("renders the FULL-SCREEN access-denied state on an INITIAL-load 403", async () => {
     mockFetchError(403, "You are not a member of this community");
     render(<MemberLeaderboardClient communityId="community-1" />);
 
@@ -221,8 +384,125 @@ describe("MemberLeaderboardClient", () => {
         screen.getByText(/not a member of this community/i),
       ).toBeTruthy(),
     );
-    // No leaderboard rendered for a denied caller.
+    // Initial-load failure → full-screen: no leaderboard, no dashboard, and the
+    // access-denied helper copy is shown (only the full-screen block renders it).
     expect(screen.queryByText(/ranked by views/i)).toBeNull();
+    expect(
+      screen.getByText(/only view communities you belong to/i),
+    ).toBeTruthy();
+    expect(screen.queryByTestId("member-dashboard-charts")).toBeNull();
+  });
+
+  it("KEEPS the dashboard + shows an INLINE error when a window toggle FAILS", async () => {
+    // Good first load, then the 90d toggle refetch fails.
+    mockFetchOkThenError(sampleResponse(), 500, "Trend refetch failed");
+    render(<MemberLeaderboardClient communityId="community-1" />);
+
+    // First load succeeded: the dashboard + leaderboard are on screen.
+    await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
+    expect(screen.getByText("Alice")).toBeTruthy();
+    expect(screen.getByTestId("member-dashboard-charts")).toBeTruthy();
+
+    // Toggle the window → triggers the failing refetch.
+    fireEvent.click(screen.getByTestId("toggle-window"));
+
+    // The inline window-toggle error appears...
+    await waitFor(() =>
+      expect(screen.getByText(/couldn’t update the trend window/i)).toBeTruthy(),
+    );
+    // ...but the dashboard and leaderboard STAY (good data not wiped)...
+    expect(screen.getByText("The Pod")).toBeTruthy();
+    expect(screen.getByText("Alice")).toBeTruthy();
+    expect(screen.getByTestId("member-dashboard-charts")).toBeTruthy();
+    // ...and it is NOT the full-screen error (that copy never renders here).
+    expect(
+      screen.queryByText(/only view communities you belong to/i),
+    ).toBeNull();
+  });
+
+  it("clears the inline window-toggle error once a later toggle SUCCEEDS", async () => {
+    // OK first load, fail the next toggle, succeed the one after.
+    const f = vi.fn();
+    f.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve(sampleResponse()),
+    } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        json: () => Promise.resolve({ error: "Trend refetch failed" }),
+      } as Response)
+      .mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(sampleResponse()),
+      } as Response);
+    vi.stubGlobal("fetch", f);
+
+    render(<MemberLeaderboardClient communityId="community-1" />);
+    await waitFor(() => expect(screen.getByText("The Pod")).toBeTruthy());
+
+    // First toggle (30d → 90d) FAILS → inline error.
+    fireEvent.click(screen.getByTestId("toggle-window"));
+    await waitFor(() =>
+      expect(screen.getByText(/couldn’t update the trend window/i)).toBeTruthy(),
+    );
+
+    // Second toggle (90d → 30d) is a REAL window change → fresh refetch that
+    // SUCCEEDS → the inline error must clear (setError(null) at fetch start).
+    fireEvent.click(screen.getByTestId("toggle-window"));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/couldn’t update the trend window/i),
+      ).toBeNull(),
+    );
+    expect(screen.getByText("The Pod")).toBeTruthy();
+  });
+
+  it("re-arms the one-time viewer auto-expand AND clears a stale selection when communityId changes", async () => {
+    // Same payload for both communities — the point is the auto-expand/selection
+    // RESET on navigation, not differing data.
+    mockFetchOk(sampleResponse());
+
+    const { rerender } = render(
+      <MemberLeaderboardClient communityId="community-1" />,
+    );
+
+    // Helper: the row button is the element with aria-expanded that contains
+    // the creator's name.
+    const rowButton = (name: string): HTMLElement => {
+      const btn = screen.getByText(name).closest("button");
+      expect(btn).toBeTruthy();
+      return btn!;
+    };
+
+    // First community: the viewer's OWN row ("Me") auto-expands once on load.
+    await waitFor(() =>
+      expect(rowButton("Me").getAttribute("aria-expanded")).toBe("true"),
+    );
+    expect(rowButton("Alice").getAttribute("aria-expanded")).toBe("false");
+
+    // Viewer manually browses to a DIFFERENT row (Alice) — this selection is now
+    // "stale" and must NOT survive navigating to another community.
+    fireEvent.click(rowButton("Alice"));
+    await waitFor(() =>
+      expect(rowButton("Alice").getAttribute("aria-expanded")).toBe("true"),
+    );
+    expect(rowButton("Me").getAttribute("aria-expanded")).toBe("false");
+
+    // Navigate to a DIFFERENT community (same mounted component, new prop).
+    rerender(<MemberLeaderboardClient communityId="community-2" />);
+
+    // The new community re-auto-expands the viewer's row...
+    await waitFor(() =>
+      expect(rowButton("Me").getAttribute("aria-expanded")).toBe("true"),
+    );
+    // ...and the prior manual selection (Alice) did NOT carry over.
+    expect(rowButton("Alice").getAttribute("aria-expanded")).toBe("false");
+
+    // And the new community's data WAS refetched with its own id.
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/community/community-2/members-view?window=30d",
+    );
   });
 
   it("never renders money/earnings/payout text in the DOM", async () => {

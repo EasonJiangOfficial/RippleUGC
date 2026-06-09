@@ -51,7 +51,7 @@ vi.mock("@/lib/resolve-image", () => ({
 }));
 
 import { GET } from "@/app/api/community/[communityId]/members-view/route";
-import { NextResponse } from "next/server";
+import { NextResponse, NextRequest } from "next/server";
 
 // ─────────────────────────────── helpers ──────────────────────────────────
 
@@ -64,8 +64,14 @@ function ctx(communityId = COMMUNITY_ID) {
   return { params: Promise.resolve({ communityId }) };
 }
 
-function call(communityId = COMMUNITY_ID) {
-  return GET(new Request(`http://localhost/api/community/${communityId}/members-view`), ctx(communityId));
+function call(communityId = COMMUNITY_ID, window?: string) {
+  const qs = window ? `?window=${window}` : "";
+  return GET(
+    new NextRequest(
+      `http://localhost/api/community/${communityId}/members-view${qs}`,
+    ),
+    ctx(communityId),
+  );
 }
 
 /** Money key fragments that must NEVER appear anywhere in the response. */
@@ -356,19 +362,117 @@ describe("members-view — MONEY privacy", () => {
     expect(mockPrisma.payment.aggregate).not.toHaveBeenCalled();
   });
 
-  it("does not select any pay/earnings column from platformPost", async () => {
+  it("never queries the campaign table (the leader pay-rate source)", async () => {
+    // The leader earnings aggregators resolve per-account campaign pay rates via
+    // `campaign.findMany`. The member-view path — leaderboard AND the money-free
+    // dashboard bundle — must never touch it, so no rate can ever be looked up.
     seedHealthyCommunity();
     await call();
 
-    const select = mockPrisma.platformPost.findMany.mock.calls[0]?.[0]?.select ?? {};
-    const selectedKeys = Object.keys(select).map((k) => k.toLowerCase());
-    for (const k of selectedKeys) {
-      expect(k.includes("payment")).toBe(false);
-      expect(k.includes("earnings")).toBe(false);
-      expect(k.includes("override")).toBe(false);
-      expect(k.includes("snapshot")).toBe(false);
-      expect(k.includes("bonus")).toBe(false);
+    expect(mockPrisma.campaign.findMany).not.toHaveBeenCalled();
+    expect(mockPrisma.campaign.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("does not select any pay/earnings column from platformPost on ANY scan", async () => {
+    // The member-view path now issues SEVERAL platformPost scans (leaderboard
+    // engagement + view-stats dedup, plus the dashboard hero/trends/health/
+    // content lanes). EVERY one must be money-free — assert across all calls,
+    // not just the first.
+    seedHealthyCommunity();
+    await call();
+
+    const calls = mockPrisma.platformPost.findMany.mock.calls;
+    expect(calls.length).toBeGreaterThan(1); // dashboard added more scans
+    for (const [arg] of calls) {
+      const select = arg?.select ?? {};
+      const selectedKeys = Object.keys(select).map((k) => k.toLowerCase());
+      for (const k of selectedKeys) {
+        expect(k.includes("payment")).toBe(false);
+        expect(k.includes("earnings")).toBe(false);
+        expect(k.includes("override")).toBe(false);
+        expect(k.includes("snapshot")).toBe(false);
+        expect(k.includes("bonus")).toBe(false);
+      }
     }
+  });
+});
+
+// ───────────────────────────── DASHBOARD BUNDLE ───────────────────────────
+
+describe("members-view — money-free dashboard bundle", () => {
+  it("attaches a fully-shaped dashboard (hero · trends · creators · content)", async () => {
+    seedHealthyCommunity();
+    const res = await call();
+    const body = (await res.json()) as {
+      dashboard: {
+        window: string;
+        hero: { totalMembers: number; totalViews: number };
+        trends: { viewsByPlatform: unknown[]; cadence: unknown[]; newMembers: unknown[] };
+        creators: { activity: { total: number } };
+        content: { topVideos: unknown[]; platformViews: unknown[] };
+      } | null;
+    };
+
+    expect(body.dashboard).not.toBeNull();
+    const d = body.dashboard!;
+    expect(d.window).toBe("30d");
+    // Hero reconciles with the leaderboard totals (16000 across 3 members).
+    expect(d.hero.totalMembers).toBe(3);
+    expect(d.hero.totalViews).toBe(16000);
+    // Each band is present + shaped.
+    expect(Array.isArray(d.trends.viewsByPlatform)).toBe(true);
+    expect(Array.isArray(d.trends.cadence)).toBe(true);
+    expect(Array.isArray(d.trends.newMembers)).toBe(true);
+    expect(d.creators.activity.total).toBe(3);
+    expect(Array.isArray(d.content.topVideos)).toBe(true);
+    expect(d.content.platformViews.length).toBe(3); // IG / TikTok / YouTube
+  });
+
+  it("the hero KPI bundle has NO earnings field (only members/videos/views)", async () => {
+    seedHealthyCommunity();
+    const res = await call();
+    const body = (await res.json()) as {
+      dashboard: { hero: Record<string, unknown> } | null;
+    };
+    const hero = body.dashboard!.hero;
+    expect("totalEarnings" in hero).toBe(false);
+    expect(Object.keys(hero)).toEqual(["totalMembers", "totalVideos", "totalViews", "deltas"]);
+    const deltas = hero.deltas as Record<string, unknown>;
+    expect("earnings" in deltas).toBe(false);
+    expect(Object.keys(deltas).sort()).toEqual(["members", "videos", "views"]);
+  });
+
+  it("the trends bundle has NO earnings series (only views/cadence/newMembers)", async () => {
+    seedHealthyCommunity();
+    const res = await call();
+    const body = (await res.json()) as {
+      dashboard: { trends: Record<string, unknown> } | null;
+    };
+    const trends = body.dashboard!.trends;
+    expect("earnings" in trends).toBe(false);
+    expect(Object.keys(trends).sort()).toEqual([
+      "cadence",
+      "newMembers",
+      "viewsByPlatform",
+      "window",
+    ]);
+  });
+
+  it("honors the ?window override (90d) for the trend series", async () => {
+    seedHealthyCommunity();
+    const res = await call(COMMUNITY_ID, "90d");
+    const body = (await res.json()) as {
+      dashboard: { window: string; trends: { window: string } } | null;
+    };
+    expect(body.dashboard!.window).toBe("90d");
+    expect(body.dashboard!.trends.window).toBe("90d");
+  });
+
+  it("falls back to 30d for an unknown ?window value", async () => {
+    seedHealthyCommunity();
+    const res = await call(COMMUNITY_ID, "garbage");
+    const body = (await res.json()) as { dashboard: { window: string } | null };
+    expect(body.dashboard!.window).toBe("30d");
   });
 });
 
