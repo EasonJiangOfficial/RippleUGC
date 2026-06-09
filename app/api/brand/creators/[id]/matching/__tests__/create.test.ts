@@ -4,6 +4,7 @@
  *
  * Authz focus:
  *  - 401 unauthenticated; 403 a signed-in user with no brand affiliation;
+ *  - 403 a COMMUNITY org (metrics-only — must never mutate creator matches);
  *  - 404 when the target creator is NOT a member of the caller's brand (a
  *    brand can never touch another brand's creator);
  *  - 404 when a post belongs to a different creator, or lives on a campaign
@@ -48,11 +49,16 @@ const store = vi.hoisted(() => ({
   // team-member lookup decides (teamRows).
   sessionUser: null as { id: string; role: string } | null,
   teamRows: [] as { brandId: string; role: string }[],
+  // The org sub-type the guard re-reads from the DB (COMMUNITY → 403).
+  orgType: "BRAND" as string,
   isMember: true,
   rateAllowed: true,
   // Exclusion rows: userId-scoped canonical pairs.
   exclusions: [] as { userId: string; a: string; b: string }[],
   txClaimedPostIds: [] as string[],
+  // When true, the in-tx group create trips the platformPostId unique
+  // constraint (P2002) — a claim race lost AFTER the in-tx re-check.
+  txCreateThrowsP2002: false,
   createdGroups: [] as {
     userId: string;
     postIds: string[];
@@ -81,6 +87,10 @@ vi.mock("@/lib/prisma", () => {
   const prisma = {
     // requireBrandSession's team-member fallback (tagged template call).
     $queryRaw: async () => store.teamRows,
+    // The guard's brand-only re-verification of the org sub-type.
+    user: {
+      findUnique: async () => ({ orgType: store.orgType }),
+    },
     brandMembership: {
       findUnique: async () => (store.isMember ? { id: "m-1" } : null),
     },
@@ -119,6 +129,11 @@ vi.mock("@/lib/prisma", () => {
         },
         unifiedVideo: {
           create: async ({ data }: any) => {
+            if (store.txCreateThrowsP2002) {
+              throw Object.assign(new Error("Unique constraint failed"), {
+                code: "P2002",
+              });
+            }
             const id = `uv-${++store.seq}`;
             store.createdGroups.push({
               userId: data.userId,
@@ -170,10 +185,12 @@ beforeEach(() => {
   store.posts = [];
   store.sessionUser = { id: BRAND_ID, role: "BRAND" };
   store.teamRows = [];
+  store.orgType = "BRAND";
   store.isMember = true;
   store.rateAllowed = true;
   store.exclusions = [];
   store.txClaimedPostIds = [];
+  store.txCreateThrowsP2002 = false;
   store.createdGroups = [];
   store.seq = 0;
 });
@@ -190,6 +207,17 @@ describe("POST /api/brand/creators/[id]/matching/create — authz", () => {
     store.teamRows = [];
     const res = await POST(makeReq({ platformPostIds: ["a", "b"] }), params());
     expect(res.status).toBe(403);
+  });
+
+  it("returns 403 for a COMMUNITY org (metrics-only — no match mutations)", async () => {
+    store.orgType = "COMMUNITY";
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK"),
+    ];
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(403);
+    expect(store.createdGroups).toHaveLength(0);
   });
 
   it("returns 404 when the creator is not a member of the caller's brand", async () => {
@@ -361,6 +389,21 @@ describe("POST /api/brand/creators/[id]/matching/create — behaviour", () => {
     store.txClaimedPostIds = ["tt"];
     const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
     expect(res.status).toBe(409);
+    expect(store.createdGroups).toHaveLength(0);
+  });
+
+  it("maps a lost P2002 race on platformPostId to 409, never a 500", async () => {
+    store.posts = [
+      brandPost("ig", "INSTAGRAM"),
+      brandPost("tt", "TIKTOK"),
+    ];
+    // The in-tx re-check sees nothing, but a concurrent claim commits between
+    // the re-check and the insert — the unique constraint is the final arbiter.
+    store.txCreateThrowsP2002 = true;
+    const res = await POST(makeReq({ platformPostIds: ["ig", "tt"] }), params());
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe("One or more posts are already linked to a group");
     expect(store.createdGroups).toHaveLength(0);
   });
 });

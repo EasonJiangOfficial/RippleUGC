@@ -8,10 +8,16 @@
  * brand's single UGC campaign (getOrCreateBrandCampaign). This is the same
  * boundary guardBrandPost enforces for the per-post match/exclude routes.
  *
- * Failure is a 404 — not a 403 — so a brand probing foreign creator ids
- * cannot distinguish "exists but not mine" from "doesn't exist" (mirrors
- * app/api/brand/posts/_guard.ts; deliberate divergence from the older
- * /api/brand/creators/[id]/videos route's 403).
+ * BRAND-ONLY: requireBrandSession also passes for a COMMUNITY org (it is
+ * role=BRAND too), so the org sub-type is re-verified from the DB here — the
+ * JWT `orgType` may be stale — and a COMMUNITY org is rejected with 403. A
+ * metrics-only community org must never read or mutate creator matches
+ * (mirrors app/api/brand/top-videos and app/api/brand/creators/[id]).
+ *
+ * Membership failure is a 404 — not a 403 — so a brand probing foreign
+ * creator ids cannot distinguish "exists but not mine" from "doesn't exist"
+ * (mirrors app/api/brand/posts/_guard.ts; deliberate divergence from the
+ * older /api/brand/creators/[id]/videos route's 403).
  *
  * Ownership note (documented decision): UnifiedVideo groups and
  * MatchExclusion rows are CREATOR-owned data. Brand mutations therefore
@@ -21,6 +27,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { getOrCreateBrandCampaign } from "@/lib/brand-campaign";
+import { COMMUNITY_ORG_TYPE } from "@/lib/community/constants";
 
 export interface MatchingGuardOk {
   ok: true;
@@ -30,7 +37,7 @@ export interface MatchingGuardOk {
 
 export interface MatchingGuardFail {
   ok: false;
-  status: 404;
+  status: 403 | 404;
   message: string;
 }
 
@@ -40,6 +47,22 @@ export async function guardBrandMatchingCreator(
   brandId: string,
   creatorId: string,
 ): Promise<MatchingGuardResult> {
+  // Brand-ONLY: a COMMUNITY org also passes requireBrandSession (role=BRAND),
+  // so re-verify the org sub-type from the DB (the JWT orgType may be stale)
+  // and reject it BEFORE any creator/membership lookup. 403 — same code the
+  // other brand-only routes use — reveals nothing about the creator id.
+  const org = await prisma.user.findUnique({
+    where: { id: brandId },
+    select: { orgType: true },
+  });
+  if (org?.orgType === COMMUNITY_ORG_TYPE) {
+    return {
+      ok: false,
+      status: 403,
+      message: "Use the community endpoint for community organizations",
+    };
+  }
+
   // The creator must currently be a member of this brand's program. A
   // removed creator's groups become invisible/immutable to the brand even
   // though the underlying rows still exist (they're the creator's data).

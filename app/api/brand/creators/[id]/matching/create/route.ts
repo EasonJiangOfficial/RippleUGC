@@ -29,6 +29,7 @@ import { requireBrandSession } from "@/lib/brand-auth";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
 import { guardBrandMatchingCreator } from "../_guard";
+import { isUniqueConstraintViolation } from "../_prisma-errors";
 
 const schema = z.object({
   // 2 or 3 posts — one per platform (IG / TikTok / YouTube). Duplicate
@@ -150,6 +151,15 @@ export async function POST(req: NextRequest, { params }: Params) {
   // Create the group in a transaction with an in-tx re-claim check — a
   // concurrent link/match that claims one of these posts between the checks
   // above and the write surfaces as a 409, not an opaque unique-constraint 500.
+  //
+  // Race safety: unlike the add-link route there is no existing group row to
+  // SELECT ... FOR UPDATE — the group is born here, its 2-3 posts are
+  // validated upfront (one per platform, max 3 by schema), so the only
+  // contended resource is the post claim itself. That race is settled by the
+  // UnifiedVideoLink.platformPostId unique constraint: the in-tx re-check
+  // catches stragglers that committed BEFORE this transaction started, and a
+  // race lost AFTER it (concurrent claim commits between the re-check and
+  // the insert) trips P2002, which the catch below maps to the same 409.
   let group;
   try {
     group = await prisma.$transaction(async (tx) => {
@@ -192,6 +202,15 @@ export async function POST(req: NextRequest, { params }: Params) {
   } catch (err) {
     if (err instanceof ConflictError) {
       return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    // Lost race on UnifiedVideoLink.platformPostId AFTER the in-tx re-check:
+    // the unique constraint is the final arbiter — surface the promised 409,
+    // never an uncaught P2002 500.
+    if (isUniqueConstraintViolation(err)) {
+      return NextResponse.json(
+        { error: "One or more posts are already linked to a group" },
+        { status: 409 },
+      );
     }
     throw err;
   }

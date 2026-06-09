@@ -4,14 +4,18 @@
  * POST /api/unified-videos/[id]/link with BRAND authz).
  *
  * Authz focus:
- *  - 401 / 404 (foreign creator, foreign group, cross-campaign group — all
- *    not-found, no existence leak);
+ *  - 401 / 403 COMMUNITY org (metrics-only) / 404 (foreign creator, foreign
+ *    group, cross-campaign group — all not-found, no existence leak);
  *  - 404 when the incoming post belongs to another creator or lives on a
  *    campaign that isn't the brand's (creator-only campaign rejected).
  *
  * Invariant focus (mirror of the creator route):
  *  - one post per platform / max 3 — both pre-checked AND re-checked inside
  *    the transaction (409, never an opaque 500);
+ *  - the transaction takes a SELECT ... FOR UPDATE row lock on the group
+ *    BEFORE the re-checks (serializes concurrent adds; asserted by call
+ *    shape), 404s when the group dissolved while waiting, and maps a lost
+ *    P2002 race on platformPostId to 409;
  *  - exclusions between the incoming post and the group's current members are
  *    deleted under the CREATOR's userId, AFTER the conflict checks;
  *  - the new link is manualOverride=true so auto-matchers never touch it.
@@ -28,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   prisma: {
     $queryRaw: vi.fn(),
+    user: { findUnique: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
     unifiedVideo: { findUnique: vi.fn() },
     platformPost: { findUnique: vi.fn() },
@@ -35,6 +40,8 @@ const mocks = vi.hoisted(() => ({
     $transaction: vi.fn(),
   },
   txClient: {
+    // The in-tx SELECT ... FOR UPDATE row lock on the group.
+    $queryRaw: vi.fn(),
     unifiedVideoLink: {
       findMany: vi.fn(),
       findUnique: vi.fn(),
@@ -125,6 +132,7 @@ beforeEach(() => {
     user: { id: BRAND_ID, role: "BRAND" },
   });
   mocks.prisma.$queryRaw.mockResolvedValue([]);
+  mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
   mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: BRAND_CAMPAIGN_ID });
   mocks.prisma.unifiedVideo.findUnique.mockResolvedValue(groupRow());
@@ -133,6 +141,8 @@ beforeEach(() => {
   mocks.prisma.$transaction.mockImplementation(
     async (fn: (tx: unknown) => unknown) => fn(mocks.txClient),
   );
+  // The FOR UPDATE lock finds the group row by default.
+  mocks.txClient.$queryRaw.mockResolvedValue([{ id: GROUP_ID }]);
   // In-tx state mirrors the pre-read group by default.
   mocks.txClient.unifiedVideoLink.findMany.mockResolvedValue([
     { platformPostId: "pp-ig", platformPost: { platform: "INSTAGRAM" } },
@@ -148,6 +158,13 @@ describe("POST .../matching/[groupId]/link — authz", () => {
     mocks.getServerSession.mockResolvedValue(null);
     const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
     expect(res.status).toBe(401);
+  });
+
+  it("returns 403 for a COMMUNITY org (metrics-only — no match mutations)", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "COMMUNITY" });
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it("returns 404 when the creator is not a member of the caller's brand", async () => {
@@ -260,6 +277,58 @@ describe("POST .../matching/[groupId]/link — invariants", () => {
     const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
     expect(res.status).toBe(409);
     expect(mocks.txClient.unifiedVideoLink.create).not.toHaveBeenCalled();
+  });
+
+  it("takes a FOR UPDATE row lock on the group BEFORE the in-tx re-checks", async () => {
+    const order: string[] = [];
+    mocks.txClient.$queryRaw.mockImplementation(async () => {
+      order.push("lock");
+      return [{ id: GROUP_ID }];
+    });
+    mocks.txClient.unifiedVideoLink.findMany.mockImplementation(async () => {
+      order.push("recheck");
+      return [
+        { platformPostId: "pp-ig", platformPost: { platform: "INSTAGRAM" } },
+        { platformPostId: "pp-tt", platformPost: { platform: "TIKTOK" } },
+      ];
+    });
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(201);
+    // Call shape: a tagged-template $queryRaw whose SQL locks THIS group row.
+    const [strings, ...values] = mocks.txClient.$queryRaw.mock.calls[0];
+    const sql = (strings as readonly string[]).join("?");
+    expect(sql).toContain('FROM "UnifiedVideo"');
+    expect(sql).toContain("FOR UPDATE");
+    expect(values).toContain(GROUP_ID);
+    // ...and it runs BEFORE the invariant re-checks it serializes.
+    expect(order[0]).toBe("lock");
+  });
+
+  it("returns 404 when the group dissolved before the lock was acquired", async () => {
+    mocks.txClient.$queryRaw.mockResolvedValue([]);
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(404);
+    expect(mocks.txClient.unifiedVideoLink.create).not.toHaveBeenCalled();
+    expect(mocks.txClient.matchExclusion.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("maps a lost P2002 race on platformPostId to 409, never a 500", async () => {
+    mocks.txClient.unifiedVideoLink.create.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" }),
+    );
+    const res = await POST(makeReq({ platformPostId: "pp-yt" }), params());
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe("This post is already linked to a group");
+  });
+
+  it("rethrows non-P2002 transaction errors (no blanket 409)", async () => {
+    mocks.txClient.unifiedVideoLink.create.mockRejectedValue(
+      Object.assign(new Error("FK violation"), { code: "P2003" }),
+    );
+    await expect(
+      POST(makeReq({ platformPostId: "pp-yt" }), params()),
+    ).rejects.toThrow("FK violation");
   });
 });
 

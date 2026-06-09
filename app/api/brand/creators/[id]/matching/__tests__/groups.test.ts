@@ -3,11 +3,14 @@
  * groups scoped to the brand's campaign (mirror of GET /api/unified-videos).
  *
  * Covers:
- *  - 401 unauthenticated / 403 no brand affiliation / 404 foreign creator
- *    (a brand can never read another brand's creator — no existence leak);
- *  - the Prisma where-scope: groups OWNED by the creator with at least one
- *    post on THIS brand's campaign (the same-campaign invariant makes one
- *    member sufficient);
+ *  - 401 unauthenticated / 403 no brand affiliation / 403 COMMUNITY org
+ *    (metrics-only orgs can never read creator matches) / 404 foreign
+ *    creator (a brand can never read another brand's creator — no
+ *    existence leak);
+ *  - the Prisma where-scope: groups OWNED by the creator where EVERY post is
+ *    on THIS brand's campaign (`some` + `every` — fail closed on mixed
+ *    groups), plus the serialization-time skip of any group that still
+ *    carries an out-of-scope link;
  *  - the response shape the shared ManualMatchPanel consumes: items with
  *    platformPosts (linkId, platform, username, views, postedAt) + aggregates;
  *  - pagination clamping (limit is capped at 50).
@@ -23,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   prisma: {
     $queryRaw: vi.fn(),
+    user: { findUnique: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
     unifiedVideo: { count: vi.fn(), findMany: vi.fn() },
   },
@@ -49,9 +53,19 @@ function params(id = CREATOR_ID) {
 }
 
 /** One full UnifiedVideo row as Prisma would return it (2-post group). */
-function uvRow() {
+function uvRow(
+  over: Partial<{
+    id: string;
+    /** Per-link campaignId override: [igCampaignId, ttCampaignId]. */
+    campaignIds: (string | null)[];
+  }> = {},
+) {
+  const [igCampaign, ttCampaign] = over.campaignIds ?? [
+    BRAND_CAMPAIGN_ID,
+    BRAND_CAMPAIGN_ID,
+  ];
   return {
-    id: "uv-1",
+    id: over.id ?? "uv-1",
     label: null,
     videoId: null,
     createdAt: new Date("2026-01-02T00:00:00Z"),
@@ -68,7 +82,11 @@ function uvRow() {
           likeCount: 5,
           commentCount: 2,
           postedAt: new Date("2026-01-01T00:00:00Z"),
-          connectedAccount: { username: "ig_user", platform: "INSTAGRAM" },
+          connectedAccount: {
+            username: "ig_user",
+            platform: "INSTAGRAM",
+            campaignId: igCampaign,
+          },
         },
       },
       {
@@ -83,7 +101,11 @@ function uvRow() {
           likeCount: 9,
           commentCount: 1,
           postedAt: new Date("2026-01-01T00:05:00Z"),
-          connectedAccount: { username: "tt_user", platform: "TIKTOK" },
+          connectedAccount: {
+            username: "tt_user",
+            platform: "TIKTOK",
+            campaignId: ttCampaign,
+          },
         },
       },
     ],
@@ -96,6 +118,7 @@ beforeEach(() => {
     user: { id: BRAND_ID, role: "BRAND" },
   });
   mocks.prisma.$queryRaw.mockResolvedValue([]);
+  mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
   mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: BRAND_CAMPAIGN_ID });
   mocks.prisma.unifiedVideo.count.mockResolvedValue(1);
@@ -118,6 +141,15 @@ describe("GET /api/brand/creators/[id]/matching — authz", () => {
     expect(res.status).toBe(403);
   });
 
+  it("returns 403 for a COMMUNITY org (metrics-only — no match access)", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "COMMUNITY" });
+    const res = await GET(makeReq(), params());
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.unifiedVideo.findMany).not.toHaveBeenCalled();
+    // Rejected BEFORE any creator/membership lookup — no probing signal.
+    expect(mocks.prisma.brandMembership.findUnique).not.toHaveBeenCalled();
+  });
+
   it("returns 404 when the creator is not a member of the caller's brand", async () => {
     mocks.prisma.brandMembership.findUnique.mockResolvedValue(null);
     const res = await GET(makeReq(), params());
@@ -137,19 +169,50 @@ describe("GET /api/brand/creators/[id]/matching — authz", () => {
 });
 
 describe("GET /api/brand/creators/[id]/matching — scope + payload", () => {
-  it("scopes groups to the creator AND the brand's campaign", async () => {
+  it("scopes groups to the creator AND requires EVERY link on the brand's campaign", async () => {
     await GET(makeReq(), params());
+    const onBrandCampaign = {
+      platformPost: {
+        connectedAccount: { campaignId: BRAND_CAMPAIGN_ID },
+      },
+    };
     const arg = mocks.prisma.unifiedVideo.findMany.mock.calls[0][0];
     expect(arg.where).toEqual({
       userId: CREATOR_ID,
       links: {
-        some: {
-          platformPost: {
-            connectedAccount: { campaignId: BRAND_CAMPAIGN_ID },
-          },
-        },
+        // `some`: at least one member on the brand campaign; `every`: fail
+        // closed — a mixed group (any foreign/null campaign link) is excluded.
+        some: onBrandCampaign,
+        every: onBrandCampaign,
       },
     });
+  });
+
+  it("SKIPS a mixed group whose links span another campaign (fail closed)", async () => {
+    // Even if the DB filter were bypassed (e.g. a stale mock of reality),
+    // the serializer must never emit a group carrying an out-of-scope link.
+    mocks.prisma.unifiedVideo.findMany.mockResolvedValue([
+      uvRow({
+        id: "uv-mixed",
+        campaignIds: [BRAND_CAMPAIGN_ID, "other-campaign"],
+      }),
+      uvRow({ id: "uv-clean" }),
+    ]);
+    const res = await GET(makeReq(), params());
+    const body = await res.json();
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0].id).toBe("uv-clean");
+    // The foreign post never appears anywhere in the payload.
+    expect(JSON.stringify(body)).not.toContain("uv-mixed");
+  });
+
+  it("SKIPS a group with a NULL-campaign link (fail closed on unattached accounts)", async () => {
+    mocks.prisma.unifiedVideo.findMany.mockResolvedValue([
+      uvRow({ id: "uv-null", campaignIds: [BRAND_CAMPAIGN_ID, null] }),
+    ]);
+    const res = await GET(makeReq(), params());
+    const body = await res.json();
+    expect(body.items).toHaveLength(0);
   });
 
   it("returns the match-panel item shape with per-post stats and aggregates", async () => {

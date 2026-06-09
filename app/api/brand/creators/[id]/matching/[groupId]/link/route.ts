@@ -19,12 +19,23 @@
  * 409 on conflicts. Exclusions between the incoming post and the group's
  * current members are deleted under the CREATOR's userId — a deliberate
  * manual add supersedes a prior unmatch. The link is manualOverride=true.
+ *
+ * Race safety: the in-tx re-checks alone are NOT serialized under READ
+ * COMMITTED (two concurrent adds could both pass them and produce a 4-post
+ * or duplicate-platform group), so the transaction first takes a row-level
+ * lock on the UnifiedVideo (SELECT ... FOR UPDATE). Concurrent adds to the
+ * SAME group queue behind the lock and the loser's re-checks see the
+ * winner's committed link → 409. A group dissolved while waiting for the
+ * lock surfaces as 404. A claim race against the CREATE route (which holds
+ * no group lock) is settled by the UnifiedVideoLink.platformPostId unique
+ * constraint — its P2002 is mapped to the same 409, never a 500.
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireBrandSession } from "@/lib/brand-auth";
 import { prisma } from "@/lib/prisma";
 import { guardBrandMatchingCreator } from "../../_guard";
+import { isUniqueConstraintViolation } from "../../_prisma-errors";
 
 const schema = z.object({
   platformPostId: z.string().min(1),
@@ -32,6 +43,9 @@ const schema = z.object({
 
 /** Thrown inside the link transaction to surface a 409 to the caller. */
 class LinkConflict extends Error {}
+
+/** Thrown when the group vanished (dissolved) before the lock — a 404. */
+class GroupGone extends Error {}
 
 type Params = { params: Promise<{ id: string; groupId: string }> };
 
@@ -142,6 +156,18 @@ export async function POST(req: NextRequest, { params }: Params) {
   let link;
   try {
     link = await prisma.$transaction(async (tx) => {
+      // Serialize concurrent adds to this group: take a row-level lock on
+      // the UnifiedVideo BEFORE the invariant re-checks. Without it, two
+      // concurrent adds under READ COMMITTED can both pass the re-checks and
+      // commit a >3 or duplicate-platform group. The second add blocks here
+      // until the first commits, then its re-checks see the new link → 409.
+      const lockedGroup = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "UnifiedVideo" WHERE "id" = ${groupId} FOR UPDATE
+      `;
+      // Dissolved by a concurrent unmatch while we waited — gone is gone.
+      if (lockedGroup.length === 0) {
+        throw new GroupGone("Not found");
+      }
       const currentLinks = await tx.unifiedVideoLink.findMany({
         where: { unifiedVideoId: groupId },
         select: {
@@ -197,6 +223,18 @@ export async function POST(req: NextRequest, { params }: Params) {
   } catch (err) {
     if (err instanceof LinkConflict) {
       return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    if (err instanceof GroupGone) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    // A lost race on the platformPostId unique constraint (e.g. against the
+    // create route, which doesn't hold this group's lock) is the SAME
+    // conflict the in-tx re-check reports — 409, never an opaque 500.
+    if (isUniqueConstraintViolation(err)) {
+      return NextResponse.json(
+        { error: "This post is already linked to a group" },
+        { status: 409 },
+      );
     }
     throw err;
   }

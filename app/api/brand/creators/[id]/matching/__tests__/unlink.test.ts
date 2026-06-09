@@ -4,8 +4,9 @@
  * DELETE /api/unified-videos/[id]/link/[linkId] with BRAND authz).
  *
  * Authz focus:
- *  - 401 unauthenticated; 404 foreign creator (cross-brand IDOR), foreign
- *    group (another creator's), cross-campaign group (fail closed);
+ *  - 401 unauthenticated; 403 COMMUNITY org (metrics-only); 404 foreign
+ *    creator (cross-brand IDOR), foreign group (another creator's),
+ *    cross-campaign group (fail closed);
  *
  * Behaviour focus (the match/unmatch round-trip semantics):
  *  - the removed post gets a MatchExclusion vs EVERY remaining member, in
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   prisma: {
     $queryRaw: vi.fn(),
+    user: { findUnique: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
     unifiedVideo: { findUnique: vi.fn() },
     $transaction: vi.fn(),
@@ -89,6 +91,7 @@ beforeEach(() => {
     user: { id: BRAND_ID, role: "BRAND" },
   });
   mocks.prisma.$queryRaw.mockResolvedValue([]);
+  mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
   mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: BRAND_CAMPAIGN_ID });
   mocks.prisma.unifiedVideo.findUnique.mockResolvedValue(groupRow());
@@ -106,6 +109,13 @@ describe("DELETE .../matching/[groupId]/link/[linkId] — authz", () => {
     mocks.getServerSession.mockResolvedValue(null);
     const res = await DELETE(makeReq(), params());
     expect(res.status).toBe(401);
+  });
+
+  it("returns 403 for a COMMUNITY org (metrics-only — no match access)", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "COMMUNITY" });
+    const res = await DELETE(makeReq(), params());
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.$transaction).not.toHaveBeenCalled();
   });
 
   it("returns 404 when the creator is not a member of the caller's brand (IDOR)", async () => {

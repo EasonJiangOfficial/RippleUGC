@@ -4,7 +4,8 @@
  * GET /api/unified-videos/unmatched).
  *
  * Covers:
- *  - 401 / 403 / 404 authz (foreign creator → 404, no existence leak);
+ *  - 401 / 403 (no brand affiliation, COMMUNITY org) / 404 authz (foreign
+ *    creator → 404, no existence leak);
  *  - the STRICT platform filter: an invalid value is a 400, never silently
  *    ignored (ignoring would widen one platform to ALL platforms — the
  *    missing-platform picker would fail open);
@@ -23,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   getServerSession: vi.fn(),
   prisma: {
     $queryRaw: vi.fn(),
+    user: { findUnique: vi.fn() },
     brandMembership: { findUnique: vi.fn() },
     platformPost: { count: vi.fn(), findMany: vi.fn() },
   },
@@ -72,6 +74,7 @@ beforeEach(() => {
     user: { id: BRAND_ID, role: "BRAND" },
   });
   mocks.prisma.$queryRaw.mockResolvedValue([]);
+  mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "BRAND" });
   mocks.prisma.brandMembership.findUnique.mockResolvedValue({ id: "m-1" });
   mocks.getOrCreateBrandCampaign.mockResolvedValue({ id: BRAND_CAMPAIGN_ID });
   mocks.prisma.platformPost.count.mockResolvedValue(0);
@@ -91,6 +94,13 @@ describe("GET .../matching/unmatched — authz", () => {
     });
     const res = await GET(makeReq(), params());
     expect(res.status).toBe(403);
+  });
+
+  it("returns 403 for a COMMUNITY org (metrics-only — no match access)", async () => {
+    mocks.prisma.user.findUnique.mockResolvedValue({ orgType: "COMMUNITY" });
+    const res = await GET(makeReq(), params());
+    expect(res.status).toBe(403);
+    expect(mocks.prisma.platformPost.findMany).not.toHaveBeenCalled();
   });
 
   it("returns 404 when the creator is not a member of the caller's brand", async () => {
