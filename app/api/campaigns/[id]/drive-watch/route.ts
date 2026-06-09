@@ -20,6 +20,19 @@ async function verifyCampaignOwnership(campaignId: string, userId: string) {
   return campaign;
 }
 
+// Ownership AND not-archived. POST (link a watch folder) must reject a
+// soft-archived campaign: linking a Drive folder configures automatic
+// scheduling, and an archived campaign is excluded from the plan count, so
+// auto-importing posts into it would bypass the plan limit. GET/PATCH/DELETE
+// keep using the plain ownership check so a downgraded user can still inspect
+// and tear down a watch folder on an archived campaign.
+async function verifyActiveCampaignOwnership(campaignId: string, userId: string) {
+  const campaign = await prisma.campaign.findFirst({
+    where: { id: campaignId, userId, archivedAt: null },
+  });
+  return campaign;
+}
+
 /** Fields safe to return to the client (omit encrypted tokens). */
 function sanitizeWatchFolder(wf: {
   id: string;
@@ -176,7 +189,7 @@ export async function POST(
 
   const { id } = await params;
 
-  const campaign = await verifyCampaignOwnership(id, userId!);
+  const campaign = await verifyActiveCampaignOwnership(id, userId!);
   if (!campaign) {
     return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
   }
@@ -290,7 +303,11 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const { userId, error } = await requireSession();
+  // Updating watch-folder settings (schedule, isActive, post targets) is
+  // Pro-only Drive auto-import config — same gate as POST. Pro-check runs
+  // before body parse / mutation. DELETE stays session-only so a downgraded
+  // user can still tear the folder down.
+  const { userId, error } = await requireProUser();
   if (error) return error;
 
   const { id } = await params;

@@ -262,4 +262,174 @@ describe("restoreCampaignsOnUpgrade — re-upgrade auto-restore", () => {
     expect(r).toEqual({ restoredCount: 0, restoredIds: [] });
     expect(db.campaign.updateMany).not.toHaveBeenCalled();
   });
+
+  it("returns the actual write count (not candidate count) so a lost race reports 0", async () => {
+    db.user.findUnique.mockResolvedValue(MAX_USER); // cap 7
+    db.campaign.count.mockResolvedValue(5); // headroom 2
+    db.campaign.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }]);
+    // A concurrent call already restored these rows; updateMany matches 0.
+    db.campaign.updateMany.mockResolvedValue({ count: 0 });
+    const r = await restoreCampaignsOnUpgrade("u1", asDb(db));
+    expect(r).toEqual({ restoredCount: 0, restoredIds: [] });
+  });
+});
+
+/**
+ * Concurrency: two (or more) Stripe activations can call
+ * restoreCampaignsOnUpgrade for the SAME user at the same time. Without the
+ * advisory-lock + recheck-inside-lock, each reads the same stale headroom and
+ * restores against it, over-restoring past the new plan cap.
+ *
+ * This builds a realistic transactional in-memory DB:
+ *   - `$transaction(fn)` serializes callbacks via a mutex (the advisory-lock
+ *     semantics: per-user restores queue behind one another);
+ *   - `campaign.count` reads the LIVE active count from the shared store;
+ *   - `campaign.findMany` returns DOWNGRADE-archived rows, newest first,
+ *     respecting `take`;
+ *   - `campaign.updateMany` mutates the shared store (un-archives).
+ *
+ * The invariant under test: across any number of concurrent restores, the
+ * active campaign count never exceeds the plan cap.
+ */
+describe("restoreCampaignsOnUpgrade — concurrency never over-restores", () => {
+  interface Row {
+    id: string;
+    archivedAt: Date | null;
+    archiveReason: string | null;
+    userId: string;
+  }
+
+  function makeTxDb(initial: Row[], plan: { plan: string; trialEndsAt: null }) {
+    // Shared mutable store — every tx operates on the SAME array.
+    const store: Row[] = initial.map((r) => ({ ...r }));
+
+    // A simple promise-chain mutex so $transaction callbacks run one-at-a-time,
+    // exactly like a per-user advisory lock held for the transaction's span.
+    let tail: Promise<unknown> = Promise.resolve();
+
+    const activeCount = () => store.filter((r) => r.archivedAt === null).length;
+
+    const client = {
+      user: {
+        findUnique: vi.fn(async () => plan),
+      },
+      campaign: {
+        count: vi.fn(async ({ where }: { where: { archivedAt: null } }) => {
+          // Only the active (archivedAt: null) count is ever requested here.
+          expect(where.archivedAt).toBeNull();
+          return activeCount();
+        }),
+        findMany: vi.fn(
+          async ({ take }: { take?: number }) => {
+            const archived = store
+              .filter(
+                (r) =>
+                  r.archivedAt !== null && r.archiveReason === "DOWNGRADE",
+              )
+              // newest archived first
+              .sort(
+                (a, b) =>
+                  (b.archivedAt as Date).getTime() -
+                  (a.archivedAt as Date).getTime(),
+              )
+              .map((r) => ({ id: r.id }));
+            return take === undefined ? archived : archived.slice(0, take);
+          },
+        ),
+        updateMany: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { id: { in: string[] }; archiveReason?: string };
+          }) => {
+            const ids = new Set(where.id.in);
+            let count = 0;
+            for (const r of store) {
+              if (
+                ids.has(r.id) &&
+                r.archivedAt !== null &&
+                r.archiveReason === "DOWNGRADE"
+              ) {
+                r.archivedAt = null;
+                r.archiveReason = null;
+                count++;
+              }
+            }
+            return { count };
+          },
+        ),
+      },
+      // $executeRaw is the advisory-lock acquire — no-op here; the mutex on
+      // $transaction provides the actual serialization.
+      $executeRaw: vi.fn(async () => 1),
+      // Serialize callbacks: each waits for the previous to finish.
+      $transaction: vi.fn((fn: (tx: unknown) => Promise<unknown>) => {
+        const run = tail.then(() => fn(client));
+        // Swallow rejections on the tail so one failure doesn't poison the chain.
+        tail = run.catch(() => undefined);
+        return run;
+      }),
+    };
+
+    return { client, store, activeCount };
+  }
+
+  it("two concurrent restores on PRO (cap 3) never exceed the cap", async () => {
+    // 1 active + 4 DOWNGRADE-archived. Headroom on PRO = 3 - 1 = 2.
+    const initial: Row[] = [
+      { id: "active", archivedAt: null, archiveReason: null, userId: "u1" },
+      { id: "a1", archivedAt: new Date("2026-01-04"), archiveReason: "DOWNGRADE", userId: "u1" },
+      { id: "a2", archivedAt: new Date("2026-01-03"), archiveReason: "DOWNGRADE", userId: "u1" },
+      { id: "a3", archivedAt: new Date("2026-01-02"), archiveReason: "DOWNGRADE", userId: "u1" },
+      { id: "a4", archivedAt: new Date("2026-01-01"), archiveReason: "DOWNGRADE", userId: "u1" },
+    ];
+    const { client, activeCount } = makeTxDb(initial, {
+      plan: "PRO",
+      trialEndsAt: null,
+    });
+    const db = asDb(client as unknown as MockDb);
+
+    // Fire both at once.
+    const [r1, r2] = await Promise.all([
+      restoreCampaignsOnUpgrade("u1", db),
+      restoreCampaignsOnUpgrade("u1", db),
+    ]);
+
+    // Combined restores fill exactly the headroom (2) — never more.
+    const totalRestored = r1.restoredCount + r2.restoredCount;
+    expect(totalRestored).toBe(2);
+    // Active count = 1 original + 2 restored = 3 = the PRO cap. Not 5.
+    expect(activeCount()).toBe(3);
+    expect(activeCount()).toBeLessThanOrEqual(3);
+    // No campaign id is restored twice across the two calls.
+    const allIds = [...r1.restoredIds, ...r2.restoredIds];
+    expect(new Set(allIds).size).toBe(allIds.length);
+  });
+
+  it("many concurrent restores still cap at MAX (7) headroom", async () => {
+    // 2 active + 10 DOWNGRADE-archived. Headroom on MAX = 7 - 2 = 5.
+    const initial: Row[] = [
+      { id: "act1", archivedAt: null, archiveReason: null, userId: "u1" },
+      { id: "act2", archivedAt: null, archiveReason: null, userId: "u1" },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id: `arch${i}`,
+        archivedAt: new Date(2026, 0, i + 1),
+        archiveReason: "DOWNGRADE",
+        userId: "u1",
+      })),
+    ];
+    const { client, activeCount } = makeTxDb(initial, {
+      plan: "MAX",
+      trialEndsAt: null,
+    });
+    const db = asDb(client as unknown as MockDb);
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => restoreCampaignsOnUpgrade("u1", db)),
+    );
+
+    const totalRestored = results.reduce((s, r) => s + r.restoredCount, 0);
+    expect(totalRestored).toBe(5); // exactly the headroom
+    expect(activeCount()).toBe(7); // the MAX cap, never above
+  });
 });

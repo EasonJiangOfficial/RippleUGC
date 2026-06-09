@@ -19,7 +19,7 @@
  * Prisma client (the real one by default) so the logic is unit-testable with a
  * mock.
  */
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { prisma as defaultPrisma } from "@/lib/prisma";
 import { effectivePlan, PLAN_LIMITS, type Plan } from "@/lib/plan";
@@ -34,8 +34,15 @@ export const ARCHIVE_REASON = {
 
 export type ArchiveReason = (typeof ARCHIVE_REASON)[keyof typeof ARCHIVE_REASON];
 
-/** Minimal Prisma surface this module needs — lets tests inject a mock. */
-type ArchiveDb = Pick<PrismaClient, "user" | "campaign">;
+/**
+ * Minimal Prisma surface this module needs — lets tests inject a mock.
+ * `$transaction` / `$executeRaw` are optional so the simpler unit mocks (which
+ * only stub `user` + `campaign`) keep working for the non-transactional
+ * functions; the concurrency-safe restore path requires them and is exercised
+ * with a mock that provides both.
+ */
+type ArchiveDb = Pick<PrismaClient, "user" | "campaign"> &
+  Partial<Pick<PrismaClient, "$transaction" | "$executeRaw">>;
 
 /**
  * The WHERE clause that defines an ACTIVE campaign for a user. Active =
@@ -268,32 +275,87 @@ export async function restoreCampaignsOnUpgrade(
   if (!resolved) return { restoredCount: 0, restoredIds: [] };
   const { campaignLimit } = resolved;
 
-  const activeCount = await getActiveCampaignCount(userId, db);
-  const headroom =
-    campaignLimit === Infinity
-      ? Number.POSITIVE_INFINITY
-      : Math.max(0, campaignLimit - activeCount);
-  if (headroom <= 0) return { restoredCount: 0, restoredIds: [] };
+  // Resolve the plan limit OUTSIDE the lock (it reads user, not campaigns).
+  // The count → select → update below must run as one atomic unit, otherwise
+  // two concurrent Stripe activations both read the same stale headroom and
+  // each restore against it, over-restoring past the new cap. We serialize
+  // per-user with a Postgres transaction-scoped advisory lock so concurrent
+  // restores for the SAME user queue behind one another; the headroom is then
+  // re-read INSIDE the lock so the second caller sees the first's restores.
+  //
+  // Best-effort: a restore hiccup (lock contention, raw-SQL unsupported in a
+  // mock, tx failure) must never break plan activation. We catch and return a
+  // no-op rather than throw.
+  const restoreUnderLock = async (tx: ArchiveDb): Promise<RestoreOnUpgradeResult> => {
+    // Transaction-scoped advisory lock keyed on a stable hash of the userId.
+    // Auto-released at COMMIT/ROLLBACK. `hashtextextended` yields a bigint;
+    // any concurrent restore for the same user blocks here until we commit.
+    if (tx.$executeRaw) {
+      await tx.$executeRaw(
+        Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`,
+      );
+    }
 
-  // Only DOWNGRADE-archived campaigns are auto-restorable. Newest archive first
-  // = the campaigns the user was most recently forced to drop come back first.
-  const candidates = await db.campaign.findMany({
-    where: {
-      userId,
-      archivedAt: { not: null },
-      archiveReason: ARCHIVE_REASON.DOWNGRADE,
-    },
-    orderBy: { archivedAt: "desc" },
-    select: { id: true },
-    ...(Number.isFinite(headroom) ? { take: headroom as number } : {}),
-  });
-  if (candidates.length === 0) return { restoredCount: 0, restoredIds: [] };
+    // Re-read the active count INSIDE the lock — this is the headroom the
+    // restore is allowed to consume, accounting for any restore a concurrent
+    // call already committed before we acquired the lock.
+    const activeCount = await getActiveCampaignCount(userId, tx);
+    const headroom =
+      campaignLimit === Infinity
+        ? Number.POSITIVE_INFINITY
+        : Math.max(0, campaignLimit - activeCount);
+    if (headroom <= 0) return { restoredCount: 0, restoredIds: [] };
 
-  const ids = candidates.map((c) => c.id);
-  await db.campaign.updateMany({
-    where: { id: { in: ids }, userId, archivedAt: { not: null } },
-    data: { archivedAt: null, archiveReason: null },
-  });
+    // Only DOWNGRADE-archived campaigns are auto-restorable. Newest archive
+    // first = the campaigns the user was most recently forced to drop come
+    // back first. `take` caps at the re-checked headroom so we never restore
+    // more than the new plan allows.
+    const candidates = await tx.campaign.findMany({
+      where: {
+        userId,
+        archivedAt: { not: null },
+        archiveReason: ARCHIVE_REASON.DOWNGRADE,
+      },
+      orderBy: { archivedAt: "desc" },
+      select: { id: true },
+      ...(Number.isFinite(headroom) ? { take: headroom as number } : {}),
+    });
+    if (candidates.length === 0) return { restoredCount: 0, restoredIds: [] };
 
-  return { restoredCount: ids.length, restoredIds: ids };
+    const ids = candidates.map((c) => c.id);
+    const { count } = await tx.campaign.updateMany({
+      // archiveReason: DOWNGRADE in the WHERE makes the write idempotent: if a
+      // concurrent call somehow restored these same rows first they're no
+      // longer DOWNGRADE-archived, so this updates 0 and we report 0.
+      where: {
+        id: { in: ids },
+        userId,
+        archivedAt: { not: null },
+        archiveReason: ARCHIVE_REASON.DOWNGRADE,
+      },
+      data: { archivedAt: null, archiveReason: null },
+    });
+    // Trust the actual write count, not the candidate length, for the result.
+    return {
+      restoredCount: count,
+      restoredIds: count === ids.length ? ids : ids.slice(0, count),
+    };
+  };
+
+  try {
+    if (db.$transaction) {
+      // Cast: Prisma's interactive-transaction client is structurally the same
+      // ArchiveDb surface we use (user/campaign/$executeRaw).
+      return await (db.$transaction as PrismaClient["$transaction"])(
+        (tx) => restoreUnderLock(tx as unknown as ArchiveDb),
+      );
+    }
+    // No $transaction on the injected db (degraded/legacy mock): fall back to a
+    // single-shot best-effort restore without the lock. Still safe in the
+    // single-caller case; the concurrency guarantee only holds with $transaction.
+    return await restoreUnderLock(db);
+  } catch (err) {
+    console.error("[restoreCampaignsOnUpgrade] restore failed (non-fatal):", err);
+    return { restoredCount: 0, restoredIds: [] };
+  }
 }

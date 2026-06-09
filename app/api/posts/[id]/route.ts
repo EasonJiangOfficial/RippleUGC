@@ -795,10 +795,14 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   // Validate campaign ownership if reassigning. nextCampaignId === null
-  // means "detach"; that needs no ownership check.
+  // means "detach"; that needs no ownership check. archivedAt: null is
+  // required so a post can never be reassigned INTO a soft-archived
+  // campaign — archived campaigns are excluded from the plan count, so
+  // accepting posts there would let a downgraded user schedule outside
+  // their limit. Matches the create-path gate in posts/route.ts.
   if (nextCampaignId) {
     const campaign = await prisma.campaign.findFirst({
-      where: { id: nextCampaignId, userId: userId! },
+      where: { id: nextCampaignId, userId: userId!, archivedAt: null },
       select: { id: true },
     });
     if (!campaign) {
