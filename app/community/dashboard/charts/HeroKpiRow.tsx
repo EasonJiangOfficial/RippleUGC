@@ -10,9 +10,10 @@
  * are read-only METRICS (leader path) — see docs/plans/community-dashboard.md.
  */
 import { motion } from "framer-motion";
-import { Users, Video, Eye, DollarSign } from "lucide-react";
+import { Users, Video, Eye, DollarSign, Target } from "lucide-react";
 import type { ComponentType } from "react";
 import type { HeroKpis, KpiDelta } from "@/lib/community/dashboard-types";
+import { cpm as computeCpm, fmtCpm } from "@/lib/brand/cpm";
 import {
   ACCENT,
   DeltaPill,
@@ -22,18 +23,30 @@ import {
 
 interface HeroKpiRowProps {
   hero: HeroKpis;
+  /**
+   * BRAND-only: when true, append a fifth "CPM" tile (Total Paid ÷ Views ×
+   * 1000) after Earnings. Omitted/false on the community dashboard so its hero
+   * row stays the four money-free-framed KPIs, byte-for-byte unchanged. The CPM
+   * is derived from the hero's own `totalEarnings`/`totalViews` so it always
+   * reconciles with the Earnings + Views tiles beside it.
+   */
+  showCpm?: boolean;
 }
 
 interface KpiSpec {
   label: string;
   value: string;
-  delta: KpiDelta;
+  /** Period-over-period delta. `null` for a derived KPI (CPM) that has no
+   *  trailing-window comparison — the card then shows a static caption. */
+  delta: KpiDelta | null;
   icon: ComponentType<{ className?: string }>;
   /** Accent hue (a `--chart-*` var) for the icon chip + top hairline. */
   accent: string;
+  /** Static caption shown under a delta-less KPI (CPM). */
+  caption?: string;
 }
 
-export function HeroKpiRow({ hero }: HeroKpiRowProps) {
+export function HeroKpiRow({ hero, showCpm = false }: HeroKpiRowProps) {
   const cards: KpiSpec[] = [
     {
       label: "Members",
@@ -65,14 +78,31 @@ export function HeroKpiRow({ hero }: HeroKpiRowProps) {
     },
   ];
 
+  // BRAND-only fifth tile: CPM = Total Paid ÷ Views × 1000 (cost to reach 1,000
+  // views). Derived from the hero's own totals so it reconciles with Earnings +
+  // Views; "—" when there are no views (cpm() returns null).
+  if (showCpm) {
+    cards.push({
+      label: "CPM",
+      value: fmtCpm(computeCpm(hero.totalEarnings, hero.totalViews)),
+      delta: null,
+      icon: Target,
+      accent: ACCENT.positive,
+      caption: "cost per 1K views",
+    });
+  }
+
+  // 4 tiles → a clean xl:4-up; 5 tiles (brand CPM) → xl:5-up so CPM sits inline.
+  const gridCols = showCpm ? "xl:grid-cols-5" : "xl:grid-cols-4";
+
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${gridCols}`}>
       {cards.map((card, i) => {
         const Icon = card.icon;
-        const isUp = card.delta.direction === "up";
-        const isDown = card.delta.direction === "down";
+        const isUp = card.delta?.direction === "up";
+        const isDown = card.delta?.direction === "down";
         const deltaTone =
-          card.delta.deltaPct === null
+          !card.delta || card.delta.deltaPct === null
             ? "text-themed-dim"
             : isUp
               ? "text-emerald-600 dark:text-emerald-400"
@@ -126,17 +156,26 @@ export function HeroKpiRow({ hero }: HeroKpiRowProps) {
               {card.value}
             </p>
 
-            {/* Delta + comparison period on one quiet line. */}
+            {/* Delta + comparison period on one quiet line. A delta-less KPI
+                (CPM) shows a static caption instead of the ▲/▼ pill. */}
             <div className="mt-3 flex items-center gap-2">
-              <DeltaPill
-                direction={card.delta.direction}
-                deltaPct={card.delta.deltaPct}
-              />
-              <span className={`text-[11px] font-medium ${deltaTone}`}>
-                {card.delta.deltaPct === null
-                  ? "new this period"
-                  : "vs. prior 30 days"}
-              </span>
+              {card.delta ? (
+                <>
+                  <DeltaPill
+                    direction={card.delta.direction}
+                    deltaPct={card.delta.deltaPct}
+                  />
+                  <span className={`text-[11px] font-medium ${deltaTone}`}>
+                    {card.delta.deltaPct === null
+                      ? "new this period"
+                      : "vs. prior 30 days"}
+                  </span>
+                </>
+              ) : (
+                <span className="text-[11px] font-medium text-themed-dim">
+                  {card.caption}
+                </span>
+              )}
             </div>
           </motion.div>
         );

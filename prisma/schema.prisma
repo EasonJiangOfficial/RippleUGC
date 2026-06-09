@@ -135,6 +135,7 @@ model User {
   // Brand platform relations
   brandMembers          BrandMembership[]     @relation("BrandMembers")
   creatorMemberships    BrandMembership[]     @relation("CreatorMemberships")
+  brandMonthlyDownloads BrandMonthlyDownloads[] @relation("BrandMonthlyDownloads")
   brandInvites          BrandInvite[]         @relation("BrandInvitesCreated")
   brandPayCycles        PayCycle[]            @relation("BrandPayCycles")
   creatorPayCycleEntries PayCycleEntry[]      @relation("CreatorPayCycleEntries")
@@ -1294,6 +1295,37 @@ model BrandMembership {
   @@unique([brandId, creatorId])
   @@index([brandId])
   @@index([creatorId])
+}
+
+// ─── Brand monthly downloads (cost-per-download input) ──────────────────────
+
+/// A brand-entered count of app/site downloads for one calendar month, used to
+/// compute the dashboard's "Cost per download = Total Paid ÷ downloads" metric.
+///
+/// Brand-scoped: keyed on (brandId, year, month) with a unique constraint so a
+/// brand has at most one row per month and an upsert is idempotent. A brand only
+/// ever sets/reads its OWN rows — the API filters every query on the
+/// session-resolved brandId (no IDOR). Months with no row contribute 0
+/// downloads, so the dashboard renders "—" / "add downloads" gracefully.
+///
+/// `downloads` is a non-negative integer (validated at the API boundary). No FK
+/// cascade needed beyond the brand: deleting a brand removes its rows.
+model BrandMonthlyDownloads {
+  id        String   @id @default(cuid())
+  brandId   String
+  /// Four-digit calendar year (e.g. 2026).
+  year      Int
+  /// Calendar month, 1–12.
+  month     Int
+  /// Non-negative download count for that month.
+  downloads Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  brand User @relation("BrandMonthlyDownloads", fields: [brandId], references: [id], onDelete: Cascade)
+
+  @@unique([brandId, year, month])
+  @@index([brandId])
 }
 
 // ─── Community impersonation audit ──────────────────────────────────────────

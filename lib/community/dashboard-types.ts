@@ -379,6 +379,40 @@ export interface TopVideosPage {
   range: TopVideosRange;
 }
 
+// ─────────────────────── TOP-CREATORS · range + pagination ─────────────────
+
+/**
+ * One creator in the brand dashboard's TOP CREATORS section — ranked by views
+ * within a selected range. Sourced from the brand-scoped PlatformPost set
+ * (de-duped per UnifiedVideo), so `videos` is this brand's de-duped reach for the
+ * creator in the range and `views` their total in-range reach. Money-free by
+ * design (the ranking is a performance metric; per-creator spend already lives in
+ * the creators leaderboard).
+ */
+export interface TopCreator {
+  creatorId: string;
+  name: string | null;
+  image: string | null;
+  views: number;
+  videos: number;
+}
+
+/**
+ * A paginated, range-filtered slice of the brand's top creators (by views).
+ * Returned by `GET /api/brand/top-creators`. Mirrors {@link TopVideosPage}:
+ * `nextOffset` is the "Show more" cursor (null when exhausted); `total` is the
+ * deduped creator count across the whole range.
+ */
+export interface TopCreatorsPage {
+  creators: TopCreator[];
+  /** Offset to pass back as `?offset=` for the next batch; null when exhausted. */
+  nextOffset: number | null;
+  /** Total creators with in-range activity (across all pages). */
+  total: number;
+  /** The range the server actually resolved (echoes the request). */
+  range: TopVideosRange;
+}
+
 // ─────────────────────────── FULL API RESPONSE ────────────────────────────
 
 /**
