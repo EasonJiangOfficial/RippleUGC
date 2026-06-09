@@ -184,6 +184,71 @@ describe("handleApprovalDecision — INT-4 approve releases + enqueues", () => {
   });
 });
 
+describe("handleApprovalDecision — F3 enqueue failure is retryable (not stuck)", () => {
+  it("a thrown postQueue.add resets the post to PENDING_APPROVAL + clears publishJobId, returns failure", async () => {
+    seedHeldPost("post-enqfail", new Date(Date.now() + 60_000));
+    // The enqueue fails (e.g. Redis is down) AFTER the atomic claim already
+    // flipped the row to SCHEDULED + minted a publishJobId.
+    queueAdd.mockImplementationOnce(async () => {
+      throw new Error("redis unavailable");
+    });
+
+    const res = await handleApprovalDecision(
+      "post-enqfail",
+      "DISCORD",
+      "APPROVED",
+      "u",
+      "Acme",
+    );
+
+    // Decision reports failure (caller surfaces an error / 4xx).
+    expect(res.success).toBe(false);
+    // The post is rolled back to PENDING_APPROVAL with NO orphan publishJobId,
+    // so a second approve can re-claim it — it is NOT stuck at SCHEDULED.
+    const post = store.posts.get("post-enqfail");
+    expect(post.status).toBe("PENDING_APPROVAL");
+    expect(post.publishJobId).toBeNull();
+    // Targets were never flipped to SCHEDULED, and no SSE "SCHEDULED" fan-out.
+    expect(store.targets.every((t) => t.status === "PENDING_APPROVAL")).toBe(true);
+    expect(publishEvent).not.toHaveBeenCalledWith("post-enqfail", {
+      status: "SCHEDULED",
+    });
+  });
+
+  it("RETRY after an enqueue failure succeeds (post was left re-approvable)", async () => {
+    seedHeldPost("post-retry", new Date(Date.now() + 60_000));
+    queueAdd.mockImplementationOnce(async () => {
+      throw new Error("redis unavailable");
+    });
+
+    const first = await handleApprovalDecision(
+      "post-retry",
+      "DISCORD",
+      "APPROVED",
+      "u",
+      "Acme",
+    );
+    expect(first.success).toBe(false);
+    expect(store.posts.get("post-retry").status).toBe("PENDING_APPROVAL");
+
+    // Redis recovered — the brand retries approve. This time it succeeds.
+    const second = await handleApprovalDecision(
+      "post-retry",
+      "DISCORD",
+      "APPROVED",
+      "u",
+      "Acme",
+    );
+    expect(second.success).toBe(true);
+    const post = store.posts.get("post-retry");
+    expect(post.status).toBe("SCHEDULED");
+    expect(post.publishJobId).toMatch(/^post-post-retry-\d+$/);
+    // Exactly one successful enqueue across both attempts.
+    expect(queueAdd).toHaveBeenCalledTimes(2); // 1 throwing + 1 succeeding
+    expect(store.targets.every((t) => t.status === "SCHEDULED")).toBe(true);
+  });
+});
+
 describe("handleApprovalDecision — INT-5 reject records", () => {
   it("PENDING_APPROVAL → REJECTED, flips targets, SSE, no enqueue", async () => {
     seedHeldPost("post-2", new Date(Date.now() + 60_000));

@@ -169,6 +169,19 @@ export async function DELETE(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  // IDOR (Codex F4): the target MUST be a creator in THIS brand's roster —
+  // same membership check PUT does. Without it, a brand could delete a mapping
+  // keyed to an arbitrary userId under its own (validly owned) connection,
+  // probing user existence / tampering with rows it has no business touching.
+  // The mapping is keyed (connectionId, creatorUserId); gating on membership
+  // keeps DELETE symmetric with PUT.
+  if (!(await isBrandCreator(brandId, creatorUserId))) {
+    return NextResponse.json(
+      { error: "Creator is not a member of this brand" },
+      { status: 403 },
+    );
+  }
+
   await removeCreatorChannel({
     campaignMessagingId: connectionId,
     creatorUserId,

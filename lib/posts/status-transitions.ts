@@ -25,10 +25,27 @@
  * creator posts into a brand-managed campaign whose brand has force-enabled
  * approval (Auto Feedback). A held post sits at PENDING_APPROVAL until the
  * brand approves (→ SCHEDULED, then publishes) or rejects (→ REJECTED). The
- * creator is NOT locked while it is held — they may move it among the allowed
- * USER_TRANSITIONS below — but the worker NEVER publishes a PENDING_APPROVAL
- * post (worker/index.ts skips it). The brand approve/reject path runs through
- * dedicated endpoints with an atomic compare-and-set + enqueue side effects.
+ * worker NEVER publishes a PENDING_APPROVAL post (worker/index.ts skips it),
+ * and the brand approve/reject path runs through dedicated endpoints with an
+ * atomic compare-and-set + enqueue side effects.
+ *
+ * SECURITY — PENDING_APPROVAL is SYSTEM-OWNED, not user-settable (Codex F1/F2):
+ *   - A creator may NOT move a post INTO PENDING_APPROVAL via a PATCH. Holding
+ *     a post is decided EXCLUSIVELY by the post-create / reschedule routing
+ *     (lib/approval/gate.postNeedsApproval). Letting a user set it directly
+ *     would let a creator hold their own (or another's, via a crafted) post
+ *     with no approval-required campaign behind it.
+ *   - A creator may NOT release a held post (PENDING_APPROVAL → SCHEDULED).
+ *     Only the brand, via /api/posts/[id]/approve → handleApprovalDecision
+ *     (which runs the "worker" actor), releases a held post. A creator
+ *     self-releasing would bypass brand approval entirely (IDOR).
+ *   - A creator MAY still move a held post OUT to a non-publishing state:
+ *     PENDING_APPROVAL → CANCELLED is allowed (drop the idea). They simply
+ *     can't push it forward to publish.
+ *   - If a creator re-schedules a post on an approval-required campaign, the
+ *     create/reschedule route re-routes it back into PENDING_APPROVAL via the
+ *     gate (it never lands at SCHEDULED/publish). That re-hold is the routing's
+ *     job — NOT a user-matrix edge.
  */
 
 export const POST_STATUSES = [
@@ -64,35 +81,34 @@ export type StatusActor = "user" | "worker" | "system";
  *     the user creates a new post.
  *   - FAILED → only SCHEDULED (retry) or CANCELLED (give up). Going
  *     straight to PUBLISHED would skip the worker entirely.
- *   - REJECTED → SCHEDULED (fix + re-queue) or PENDING_APPROVAL (re-submit
- *     for approval after fixing). A creator whose post the brand rejected can
- *     either self-release or re-submit.
- *   - PENDING_APPROVAL → SCHEDULED or CANCELLED (R2: the creator is NOT locked
- *     while a post is held for brand approval). → SCHEDULED is a creator
- *     self-release; → CANCELLED drops it. The brand's own approve/reject path
- *     drives PENDING_APPROVAL → SCHEDULED/REJECTED via dedicated endpoints
- *     (atomic claim + enqueue), NOT this user matrix.
- *   - SCHEDULED → CANCELLED or PENDING_APPROVAL (R2: a creator may re-submit a
- *     scheduled post for approval). Note: a creator-driven SCHEDULED →
- *     PENDING_APPROVAL is just a status flip in the matrix; the create/PATCH
- *     route owns any publish-job side effects.
+ *   - REJECTED → SCHEDULED ONLY (fix + re-queue). A creator can re-queue a
+ *     rejected post; the create/reschedule routing re-holds it at
+ *     PENDING_APPROVAL if the campaign still requires approval (the creator
+ *     never sets PENDING_APPROVAL themselves — F1).
+ *   - PENDING_APPROVAL → CANCELLED ONLY. A held post is NOT locked for cancel
+ *     (the creator may drop the idea), but the creator can NEVER release it to
+ *     SCHEDULED (that would bypass brand approval — F2/IDOR). Only the brand's
+ *     approve path (worker actor, below) moves a held post → SCHEDULED/REJECTED.
+ *   - SCHEDULED → CANCELLED ONLY. A creator can NOT push a scheduled post INTO
+ *     PENDING_APPROVAL (F1) — holding is the routing's job, never a user move.
  */
 const USER_TRANSITIONS: Readonly<Record<PostStatus, readonly PostStatus[]>> = {
-  // R2: the creator is NOT locked on a held post. They may self-release to
-  // SCHEDULED or cancel it. The brand approve/reject path (dedicated endpoints,
-  // atomic claim) is what normally moves it; this is the creator's parallel,
-  // non-locking option. Own/community campaigns never reach PENDING_APPROVAL in
-  // the first place, so widening this is brand-campaign-only in practice.
-  PENDING_APPROVAL: ["SCHEDULED", "CANCELLED"],
-  // R2: a creator may re-submit a scheduled post into the approval queue.
-  SCHEDULED: ["PENDING_APPROVAL", "CANCELLED"],
+  // SECURITY (F2): a creator may drop a held post (→ CANCELLED) but may NEVER
+  // release it (→ SCHEDULED). Releasing is brand-only, via the approve endpoint
+  // (worker actor). A creator self-release would bypass brand approval (IDOR).
+  PENDING_APPROVAL: ["CANCELLED"],
+  // SECURITY (F1): no → PENDING_APPROVAL. A creator can NOT hold their own (or,
+  // via a crafted PATCH, anyone's) post. Holding is decided solely by the
+  // post-create / reschedule routing gate (lib/approval/gate.postNeedsApproval).
+  SCHEDULED: ["CANCELLED"],
   PUBLISHING: [],
   PUBLISHED: [],
   PARTIALLY_PUBLISHED: [],
   FAILED: ["SCHEDULED", "CANCELLED"],
   CANCELLED: [],
-  // Fix + re-queue (SCHEDULED) OR fix + re-submit for approval (PENDING_APPROVAL).
-  REJECTED: ["SCHEDULED", "PENDING_APPROVAL"],
+  // Fix + re-queue (SCHEDULED). The reschedule routing re-holds it at
+  // PENDING_APPROVAL if the campaign requires approval — never the user (F1).
+  REJECTED: ["SCHEDULED"],
 };
 
 /**

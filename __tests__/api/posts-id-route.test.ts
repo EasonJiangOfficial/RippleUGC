@@ -46,6 +46,11 @@ const postQueueAddMock = vi.fn();
 const engagementQueueGetJobMock = vi.fn();
 const publishPostEventMock = vi.fn();
 const deleteStorageObjectMock = vi.fn();
+const campaignFindUniqueMock = vi.fn();
+const campaignFindFirstMock = vi.fn();
+const userFindUniqueMock = vi.fn();
+const postNeedsApprovalMock = vi.fn();
+const notifyApprovalRequestMock = vi.fn();
 
 vi.mock("@/lib/session", () => ({
   requireSession: () => requireSessionMock(),
@@ -100,7 +105,24 @@ vi.mock("@/lib/prisma", () => ({
       findMany: (args: unknown) => engagementSessionFindManyMock(args),
       updateMany: (args: unknown) => engagementSessionUpdateManyMock(args),
     },
+    campaign: {
+      findUnique: (args: unknown) => campaignFindUniqueMock(args),
+      findFirst: (args: unknown) => campaignFindFirstMock(args),
+    },
+    user: {
+      findUnique: (args: unknown) => userFindUniqueMock(args),
+    },
   },
+}));
+
+// Auto Feedback gate + notify (Codex F2). The gate decides whether a re-queue
+// re-enters PENDING_APPROVAL; default OFF so unrelated reschedule tests publish
+// normally. notifyApprovalRequest is fire-and-forget; mock as a no-op.
+vi.mock("@/lib/approval/gate", () => ({
+  postNeedsApproval: (...args: unknown[]) => postNeedsApprovalMock(...args),
+}));
+vi.mock("@/lib/messaging", () => ({
+  notifyApprovalRequest: (...args: unknown[]) => notifyApprovalRequestMock(...args),
 }));
 
 const cancelWarmupJobsMock = vi.fn();
@@ -212,6 +234,13 @@ beforeEach(() => {
   cancelPostReminderJobMock.mockResolvedValue(undefined);
   enqueuePostReminderMock.mockResolvedValue(undefined);
   canCreatePostMock.mockResolvedValue({ allowed: true });
+  campaignFindUniqueMock.mockResolvedValue(null);
+  campaignFindFirstMock.mockResolvedValue({ id: "cmp-1" });
+  userFindUniqueMock.mockResolvedValue({ name: "Creator", email: "c@x.com" });
+  // Default: the campaign does NOT require approval, so re-queues publish
+  // normally. Individual F2 tests flip this on.
+  postNeedsApprovalMock.mockReturnValue(false);
+  notifyApprovalRequestMock.mockResolvedValue({ sent: [], skipped: [], failed: [] });
 });
 
 // ─── PATCH — auth + ownership ──────────────────────────────────────────────
@@ -642,6 +671,133 @@ describe("publish job lookup uses the versioned publishJobId", () => {
     // No publish-job lookup at all (engagement jobs are looked up via a
     // different mock), so the publish queue getJob is never the bogus id.
     expect(postQueueGetJobMock).not.toHaveBeenCalledWith("post-1");
+  });
+});
+
+// ─── Auto Feedback security — PENDING_APPROVAL is system-owned (F1/F2) ──────
+
+describe("PATCH /api/posts/[id] — Auto Feedback PENDING_APPROVAL guards", () => {
+  const HELD_POST = {
+    ...SCHEDULED_POST,
+    id: "post-held",
+    status: "PENDING_APPROVAL",
+    videoId: "vid-held",
+  };
+  const FAILED_POST = {
+    ...SCHEDULED_POST,
+    id: "post-failed",
+    status: "FAILED",
+    videoId: "vid-failed",
+  };
+
+  it("F1: a creator CANNOT set PENDING_APPROVAL via PATCH — zod rejects the status (400)", async () => {
+    // PENDING_APPROVAL is no longer in the user-settable status enum, so the
+    // schema rejects it before any transition logic runs.
+    const res = await PATCH(
+      makePatch("post-1", { status: "PENDING_APPROVAL" }),
+      { params: Promise.resolve({ id: "post-1" }) },
+    );
+    expect(res.status).toBe(400);
+    // No write, no enqueue.
+    expect(scheduledPostUpdateMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("F2: a creator CANNOT release a held post (PENDING_APPROVAL → SCHEDULED) — 409, no publish", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(HELD_POST);
+    const res = await PATCH(
+      makePatch("post-held", { status: "SCHEDULED" }),
+      { params: Promise.resolve({ id: "post-held" }) },
+    );
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.phase).toBe("status-transition");
+    expect(body.from).toBe("PENDING_APPROVAL");
+    expect(body.to).toBe("SCHEDULED");
+    // Critically: the post was NOT released and NO publish job was enqueued —
+    // only the brand's /approve can release a held post.
+    expect(scheduledPostUpdateMock).not.toHaveBeenCalled();
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("F2: a creator CAN still drop a held post (PENDING_APPROVAL → CANCELLED)", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(HELD_POST);
+    scheduledPostUpdateMock.mockImplementationOnce(({ where, data }: any) =>
+      Promise.resolve({ ...HELD_POST, ...data, id: where.id }),
+    );
+    const res = await PATCH(
+      makePatch("post-held", { status: "CANCELLED" }),
+      { params: Promise.resolve({ id: "post-held" }) },
+    );
+    expect(res.status).toBe(200);
+    const updateArgs = scheduledPostUpdateMock.mock.calls[0][0];
+    expect(updateArgs.data.status).toBe("CANCELLED");
+    // Dropping a held post never enqueues a publish job.
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+  });
+
+  it("F2 re-hold: rescheduling a FAILED post on an approval-required campaign RE-ENTERS PENDING_APPROVAL (no publish job)", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(FAILED_POST);
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({ ...FAILED_POST, ...data, id: where.id }),
+    );
+    // The destination campaign force-enables approval.
+    campaignFindUniqueMock.mockResolvedValue({
+      id: "cmp-1",
+      brandId: "brand-1",
+      requireApproval: true,
+      approvalMode: "ON_SITE",
+      brand: { orgType: "BRAND" },
+    });
+    postNeedsApprovalMock.mockReturnValue(true);
+    postTargetCountMock.mockResolvedValue(1);
+
+    const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const res = await PATCH(
+      makePatch("post-failed", { scheduledAt: future }),
+      { params: Promise.resolve({ id: "post-failed" }) },
+    );
+    expect(res.status).toBe(200);
+
+    // The persisted status is PENDING_APPROVAL — NOT SCHEDULED.
+    const statusWrites = scheduledPostUpdateMock.mock.calls
+      .map((c) => c[0].data?.status)
+      .filter(Boolean);
+    expect(statusWrites).toContain("PENDING_APPROVAL");
+    expect(statusWrites).not.toContain("SCHEDULED");
+
+    // The held post does NOT get a publish job — only the brand's /approve does.
+    expect(postQueueAddMock).not.toHaveBeenCalled();
+    // Targets are pinned back to PENDING_APPROVAL so the worker never claims them.
+    expect(postTargetUpdateManyMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "PENDING_APPROVAL" }),
+      }),
+    );
+  });
+
+  it("re-queue WITHOUT an approval campaign still publishes normally (gate OFF ⇒ SCHEDULED + enqueue)", async () => {
+    scheduledPostFindFirstMock.mockResolvedValueOnce(FAILED_POST);
+    scheduledPostUpdateMock.mockImplementation(({ where, data }: any) =>
+      Promise.resolve({ ...FAILED_POST, ...data, id: where.id }),
+    );
+    postNeedsApprovalMock.mockReturnValue(false); // own/non-approval campaign
+    postTargetCountMock.mockResolvedValue(1);
+
+    const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const res = await PATCH(
+      makePatch("post-failed", { scheduledAt: future }),
+      { params: Promise.resolve({ id: "post-failed" }) },
+    );
+    expect(res.status).toBe(200);
+
+    const statusWrites = scheduledPostUpdateMock.mock.calls
+      .map((c) => c[0].data?.status)
+      .filter(Boolean);
+    expect(statusWrites).toContain("SCHEDULED");
+    expect(statusWrites).not.toContain("PENDING_APPROVAL");
+    // Normal publish path enqueues the job.
+    expect(postQueueAddMock).toHaveBeenCalled();
   });
 });
 

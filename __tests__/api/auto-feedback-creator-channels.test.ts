@@ -163,4 +163,30 @@ describe("DELETE — remove mapping", () => {
       }),
     );
   });
+
+  it("F4 IDOR: a NON-member creatorId ⇒ 403, no remove (symmetric with PUT)", async () => {
+    channelsLib.isCreator = false;
+    const res = await DELETE(
+      body({ creatorUserId: "stranger" }),
+      ctx("discord"),
+    );
+    expect(res.status).toBe(403);
+    expect(channelsLib.remove).not.toHaveBeenCalled();
+  });
+
+  it("missing creatorUserId ⇒ 400, no remove", async () => {
+    const res = await DELETE(body({}), ctx("discord"));
+    expect(res.status).toBe(400);
+    expect(channelsLib.remove).not.toHaveBeenCalled();
+  });
+
+  it("platform not connected ⇒ 404, no remove", async () => {
+    store.messaging.length = 0;
+    const res = await DELETE(
+      body({ creatorUserId: "creatorA" }),
+      ctx("discord"),
+    );
+    expect(res.status).toBe(404);
+    expect(channelsLib.remove).not.toHaveBeenCalled();
+  });
 });

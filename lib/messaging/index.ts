@@ -339,14 +339,43 @@ export async function handleApprovalDecision(
 
     // Winner only: enqueue exactly once. A passed-due post gets the 5-min
     // buffer (never a negative delay).
-    await postQueue.add(
-      "publish-post",
-      { scheduledPostId: postId } satisfies PublishJobData,
-      {
-        delay: scheduledTimePassed ? APPROVAL_PUBLISH_BUFFER_MS : timeUntilScheduled,
-        jobId,
-      },
-    );
+    //
+    // SECURITY/RELIABILITY (Codex F3): the claim already flipped the row to
+    // SCHEDULED + stored publishJobId. If postQueue.add throws (Redis down,
+    // transient enqueue failure), the post would be left SCHEDULED with a
+    // publishJobId that has NO backing BullMQ job — and the brand could never
+    // retry approve (a second /approve 409s because status !== PENDING_APPROVAL,
+    // and the worker has nothing to pick up → the post is STUCK, never
+    // published). Wrap the enqueue: on failure, atomically roll the row back to
+    // PENDING_APPROVAL and clear publishJobId so the brand can simply retry
+    // approve. The happy path stays atomic — the row is only released once, and
+    // only AFTER the job is safely enqueued.
+    try {
+      await postQueue.add(
+        "publish-post",
+        { scheduledPostId: postId } satisfies PublishJobData,
+        {
+          delay: scheduledTimePassed ? APPROVAL_PUBLISH_BUFFER_MS : timeUntilScheduled,
+          jobId,
+        },
+      );
+    } catch (err) {
+      // Roll back ONLY the row we just claimed (guard on the jobId we minted so
+      // we never clobber a concurrent winner — there is none here since the
+      // claim was atomic, but the guard keeps the reset strictly scoped).
+      await prisma.scheduledPost.updateMany({
+        where: { id: postId, status: "SCHEDULED", publishJobId: jobId },
+        data: { status: "PENDING_APPROVAL", publishJobId: null },
+      });
+      console.error(
+        `[messaging] enqueue failed for ${postId}; reset to PENDING_APPROVAL (retryable):`,
+        err,
+      );
+      return {
+        success: false,
+        error: "Failed to schedule the post for publishing — please retry.",
+      };
+    }
 
     await prisma.postTarget.updateMany({
       where: { scheduledPostId: postId, status: "PENDING_APPROVAL" },
