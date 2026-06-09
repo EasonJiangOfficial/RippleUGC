@@ -124,7 +124,14 @@ export const ALERT_CODES = {
   ALERT_RECORD_DROPPED: "ALERT_RECORD_DROPPED",
   EMAIL_DELIVERY_FAILED: "EMAIL_DELIVERY_FAILED",
   // Email outbox (post-mortem #12)
+  // SYSTEMIC: every provider failed for a reason that affects ALL sends
+  // (a provider is unconfigured, or returned an auth/config 4xx). This is the
+  // loud one — email is effectively down for everyone. ERROR severity.
   EMAIL_PROVIDER_DOWN: "EMAIL_PROVIDER_DOWN",
+  // PER-RECIPIENT: a configured provider hard-rejected THIS recipient (invalid
+  // address, suppression-list / hard-bounce 4xx). Email is NOT down — one
+  // address is bad. Quieter, entity-scoped (deduped per recipient), WARN.
+  EMAIL_RECIPIENT_REJECTED: "EMAIL_RECIPIENT_REJECTED",
   EMAIL_OUTBOX_DRAIN_FAILED: "EMAIL_OUTBOX_DRAIN_FAILED",
   // Capacity early-warning (system-health/capacity feature)
   CAPACITY_NEAR_LIMIT: "CAPACITY_NEAR_LIMIT",
