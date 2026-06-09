@@ -21,6 +21,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockPrisma = vi.hoisted(() => ({
   platformPost: { findMany: vi.fn() },
+  // Account-handle lookup for the page slice (TopCreator.accounts). Default
+  // (empty) set in beforeEach; per-test overrides exercise the handle mapping.
+  connectedAccount: { findMany: vi.fn() },
 }));
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/resolve-image", () => ({
@@ -58,6 +61,7 @@ const IDENTS = [
 beforeEach(() => {
   vi.clearAllMocks();
   mockPrisma.platformPost.findMany.mockResolvedValue([]);
+  mockPrisma.connectedAccount.findMany.mockResolvedValue([]);
 });
 
 describe("aggregateTopCreators · query shape + scoping", () => {
@@ -259,6 +263,68 @@ describe("aggregateTopCreators · ranking + dedup", () => {
       "b",
     );
     expect(page.creators[0].image).toBe("resolved:a.jpg");
+  });
+
+  it("passes through the identity email (null when the caller omits it)", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ userId: "alice", views: 100 }),
+      post({ userId: "bob", views: 50 }),
+    ]);
+    const page = await aggregateTopCreators(
+      ["alice", "bob"],
+      [
+        { creatorId: "alice", name: "Alice", email: "alice@ex.com", image: null },
+        { creatorId: "bob", name: "Bob", image: null }, // no email passed
+      ],
+      { range: "all" },
+      "b",
+    );
+    expect(page.creators[0].email).toBe("alice@ex.com");
+    expect(page.creators[1].email).toBeNull();
+  });
+
+  it("maps connected-account handles per page creator, deduped, brand-scoped", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([
+      post({ userId: "alice", views: 100 }),
+    ]);
+    mockPrisma.connectedAccount.findMany.mockResolvedValueOnce([
+      { userId: "alice", platform: "INSTAGRAM", username: "alice_ig" },
+      // Duplicate handle on the same platform (e.g. reconnect) → deduped.
+      { userId: "alice", platform: "INSTAGRAM", username: "Alice_IG" },
+      { userId: "alice", platform: "TIKTOK", username: "alice_tt" },
+      // Handle-less legacy row → skipped.
+      { userId: "alice", platform: "YOUTUBE", username: null },
+    ]);
+    const page = await aggregateTopCreators(
+      ["alice"],
+      IDENTS,
+      { range: "all" },
+      "brand-1",
+    );
+    expect(page.creators[0].accounts).toEqual([
+      { platform: "INSTAGRAM", username: "alice_ig" },
+      { platform: "TIKTOK", username: "alice_tt" },
+    ]);
+    // The account lookup is pinned to the brand's campaign accounts (#244) and
+    // excludes disconnected accounts.
+    const args = mockPrisma.connectedAccount.findMany.mock.calls[0][0];
+    expect(args.where).toMatchObject({
+      userId: { in: ["alice"] },
+      disconnectedAt: null,
+      campaign: { brandId: "brand-1" },
+    });
+  });
+
+  it("returns empty accounts (and runs NO account query) for an empty page", async () => {
+    mockPrisma.platformPost.findMany.mockResolvedValue([]);
+    const page = await aggregateTopCreators(
+      ["alice"],
+      IDENTS,
+      { range: "all" },
+      "b",
+    );
+    expect(page.creators).toEqual([]);
+    expect(mockPrisma.connectedAccount.findMany).not.toHaveBeenCalled();
   });
 });
 

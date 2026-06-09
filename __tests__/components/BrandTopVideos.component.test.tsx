@@ -98,6 +98,8 @@ function video(id: string, views = 1000): TopVideo {
     comments: 0,
     creatorId: "c-a",
     creatorName: "Alice",
+    username: "alice_ig",
+    creatorEmail: "alice@example.com",
     postedAt: "2026-06-01T00:00:00.000Z",
   };
 }
@@ -130,11 +132,12 @@ function page(
 }
 
 /**
- * A video tile renders its caption as `"<caption> · <date>"`, so an exact text
- * match fails. These helpers match the caption as a substring of that line.
+ * The brand ranked row renders the caption on its own line (exact text). The
+ * matcher also tolerates the legacy `"<caption> · <date>"` grid format so the
+ * helpers don't care which layout a future variant renders.
  */
 const captionMatcher = (caption: string) => (content: string) =>
-  content.startsWith(`${caption} · `);
+  content === caption || content.startsWith(`${caption} · `);
 
 function findCaption(caption: string) {
   return screen.findByText(captionMatcher(caption));
@@ -181,6 +184,59 @@ describe("ContentSection · brand interactive Top Videos", () => {
     expect(getCaption("baked-b")).toBeInTheDocument();
     // No fetch on the initial all-time render (reuses the payload).
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("renders the ranked-row identity block: rank, @handle, email, platform, likes", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    render(
+      <ContentSection
+        content={content([video("only-one", 12_500)])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    // Rank number (plain, not a medal) + @handle headline + email line —
+    // scoped to the ROW (the platform donut legend also says "Instagram").
+    const rankEl = screen.getByLabelText("rank 1");
+    expect(rankEl).toHaveTextContent("1");
+    const row = within(rankEl.closest("li")!);
+    expect(row.getByText("@alice_ig")).toBeInTheDocument();
+    expect(row.getByText("alice@example.com")).toBeInTheDocument();
+    // Platform byline + metric block (views value + label + likes line).
+    expect(row.getByText("Instagram")).toBeInTheDocument();
+    expect(row.getByText("12.5K")).toBeInTheDocument();
+    expect(row.getByText("views")).toBeInTheDocument();
+    expect(row.getByText("0 likes")).toBeInTheDocument();
+  });
+
+  it("falls back to the creator name as the headline when the row has no handle", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    const v = { ...video("legacy"), username: null };
+    render(
+      <ContentSection
+        content={content([v])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+  });
+
+  it("suppresses the age for an epoch postedAt (missing date) instead of '56 years ago'", () => {
+    const fetcher: FetchTopVideos = vi.fn(async () => page([], null, 0));
+    const v = { ...video("no-date"), postedAt: "1970-01-01T00:00:00.000Z" };
+    render(
+      <ContentSection
+        content={content([v])}
+        variant="brand"
+        onFetchTopVideos={fetcher}
+      />,
+    );
+    const row = within(screen.getByLabelText("rank 1").closest("li")!);
+    expect(row.queryByText(/years ago/)).toBeNull();
+    // A real date still renders the age line (sibling check via the platform
+    // byline staying intact).
+    expect(row.getByText("Instagram")).toBeInTheDocument();
   });
 
   it("selecting a range fetches that range and REPLACES the grid", async () => {
