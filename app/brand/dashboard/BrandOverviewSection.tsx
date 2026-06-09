@@ -7,11 +7,12 @@
  * (community hero untouched).
  *
  *   Heading ("Overview") · [All time · Day · Week · Month · Cycle ▾ · Custom]
- *   → Videos · Views · Audience · Payouts · CPM tiles, each with per-platform
+ *   → Videos · Views · Audience · Payouts tiles, each with per-platform
  *     IG/TT/YT chips under the number (reference design).
  *
  * Data comes from `GET /api/brand/overview` (brand-scoped server-side). The
- * CPM tile recomputes client-side from the RANGED paid ÷ views (lib/brand/cpm)
+ * No CPM tile by owner decision — CPM lives inside the payout CALCULATIONS
+ * (the CPM payment component), not as a headline stat.
  * so it always reconciles with the Payouts + Views tiles beside it. Deltas
  * (▲/▼ vs the prior equal window) render ONLY for the trailing day/week/month
  * ranges — all-time/custom/cycle have no meaningful prior period, so those
@@ -29,7 +30,6 @@ import {
   Eye,
   Users,
   Wallet,
-  Target,
   ChevronDown,
   AlertOctagon,
   RefreshCw,
@@ -46,7 +46,6 @@ import {
   fmtCompact,
   fmtCurrency,
 } from "@/app/community/dashboard/charts/chart-kit";
-import { cpm as computeCpm, fmtCpm } from "@/lib/brand/cpm";
 import type {
   BrandOverviewData,
   BrandOverviewRange,
@@ -462,11 +461,6 @@ export function BrandOverviewSection() {
   );
 
   const deltaCaption = DELTA_CAPTION[range] ?? "";
-  // CPM recomputes from the RANGED paid + views so it reconciles with the
-  // Payouts and Views tiles beside it ("—" when the range has no views).
-  const rangedCpm = data
-    ? computeCpm(data.payouts.paid, data.views.total)
-    : null;
 
   return (
     <section className="space-y-4">
@@ -523,7 +517,7 @@ export function BrandOverviewSection() {
         <div
           aria-busy="true"
           aria-label="Loading overview"
-          className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5"
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
         >
           {Array.from({ length: 5 }).map((_, i) => (
             <div key={i} className="chart-card skeleton-shimmer h-[172px]" />
@@ -531,7 +525,7 @@ export function BrandOverviewSection() {
         </div>
       ) : (
         <div
-          className={`grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 xl:grid-cols-5 ${
+          className={`grid grid-cols-1 gap-4 transition-opacity sm:grid-cols-2 xl:grid-cols-4 ${
             isLoading ? "opacity-60" : ""
           }`}
         >
@@ -594,15 +588,6 @@ export function BrandOverviewSection() {
             </div>
           </OverviewTile>
 
-          <OverviewTile
-            label="CPM"
-            value={fmtCpm(rangedCpm)}
-            icon={Target}
-            accent={ACCENT.positive}
-            index={4}
-            delta={null}
-            caption="paid ÷ views × 1K, in range"
-          />
         </div>
       )}
     </section>

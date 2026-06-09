@@ -5,7 +5,7 @@
  *
  * Pinned:
  *  - Mounts with an all-time fetch and renders the five tiles (Videos · Views ·
- *    Audience · Payouts · CPM) with per-platform IG/TT/YT chips; the CPM tile
+ *    Audience · Payouts) with per-platform IG/TT/YT chips; no CPM tile (owner:
  *    recomputes from the RANGED paid ÷ views.
  *  - Deltas render ONLY when the server returns them (trailing ranges); the
  *    all-time response shows static captions instead.
@@ -94,14 +94,14 @@ beforeEach(() => {
 });
 
 describe("BrandOverviewSection · mount + tiles", () => {
-  it("fetches all-time on mount and renders the five tiles with platform chips", async () => {
+  it("fetches all-time on mount and renders the four tiles with platform chips", async () => {
     const fetchMock = mockFetchOk(overview());
     render(<BrandOverviewSection />);
 
     await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
     expect(fetchUrl(fetchMock, 0)).toBe("/api/brand/overview?range=all");
 
-    for (const label of ["Videos", "Views", "Audience", "Payouts", "CPM"]) {
+    for (const label of ["Videos", "Views", "Audience", "Payouts"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
     // Headline numbers.
@@ -118,20 +118,11 @@ describe("BrandOverviewSection · mount + tiles", () => {
     expect(screen.getByText("Pending $250")).toBeInTheDocument();
   });
 
-  it("CPM recomputes from the RANGED paid ÷ views ($500 / 100K → $5.00)", async () => {
+  it("renders NO CPM tile — CPM lives in the payout calculations (owner)", async () => {
     mockFetchOk(overview());
     render(<BrandOverviewSection />);
-    await waitFor(() => expect(screen.getByText("$5.00")).toBeInTheDocument());
-  });
-
-  it("CPM renders '—' when the range has no views (no divide-by-zero)", async () => {
-    mockFetchOk(
-      overview({
-        views: { total: 0, byPlatform: { INSTAGRAM: 0, TIKTOK: 0, YOUTUBE: 0 } },
-      }),
-    );
-    render(<BrandOverviewSection />);
-    await waitFor(() => expect(screen.getByText("—")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Videos")).toBeInTheDocument());
+    expect(screen.queryByText("CPM")).toBeNull();
   });
 });
 
